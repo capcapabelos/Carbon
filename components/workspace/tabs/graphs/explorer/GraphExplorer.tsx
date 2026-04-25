@@ -63,6 +63,18 @@ interface CanvasEdge {
   targetId: string;
 }
 
+interface SavedView {
+  id: string;
+  name: string;
+  zoom: number;
+  panX: number;
+  panY: number;
+  hiddenLabels: string[];
+  collapsedLabels: string[];
+  layout: string;
+  createdAt: number;
+}
+
 interface Props {
   userId: string;
   onBack: () => void;
@@ -106,8 +118,20 @@ export default function GraphExplorer({ userId, onBack }: Props) {
     elasticity: 50,
     gravity: 0.05,
   });
+
+  // Visual metrics state
+  const [nodeSizeMode, setNodeSizeMode] = useState<'constant' | 'degree' | 'property'>('constant');
+  const [nodeSizeRange, setNodeSizeRange] = useState<[number, number]>([20, 60]);
+  const [nodeSizeProperty, setNodeSizeProperty] = useState<string>('');
+  const [scaleEdgesByDegree, setScaleEdgesByDegree] = useState(true);
   type SimNode = d3.SimulationNodeDatum & { id: string };
   const simulationRef = useRef<d3.Simulation<SimNode, d3.SimulationLinkDatum<SimNode>> | null>(null);
+
+  // Phase 4: Filters, Grouping, Bookmarks
+  const [hiddenLabels, setHiddenLabels] = useState<Set<string>>(() => new Set());
+  const [collapsedLabels, setCollapsedLabels] = useState<Set<string>>(() => new Set());
+  const [savedViews, setSavedViews] = useState<SavedView[]>([]);
+  const [bookmarksOpen, setBookmarksOpen] = useState(false);
 
   // Persisted positions — rehidrated from DB, updated on drag/layout
   const [positions, setPositions] = useState<Record<string, { x: number; y: number; pinned?: boolean }>>({});
@@ -168,10 +192,21 @@ export default function GraphExplorer({ userId, onBack }: Props) {
           relStyles: relStylesObj,
           layout: activeLayout,
           hierarchicalDir,
+          nodeSizeMode,
+          nodeSizeProperty,
+          nodeSizeRange,
+          scaleEdgesByDegree,
+          hiddenLabels: Array.from(hiddenLabels),
+          collapsedLabels: Array.from(collapsedLabels),
+          savedViews,
         }),
       }).catch(() => {});
     }, AUTOSAVE_DELAY);
-  }, [userId, canvasNodes, canvasEdges, positions, labelStyles, relStyles, activeLayout, hierarchicalDir]);
+  }, [
+    userId, canvasNodes, canvasEdges, positions, labelStyles, relStyles, 
+    activeLayout, hierarchicalDir, nodeSizeMode, nodeSizeProperty, 
+    nodeSizeRange, scaleEdgesByDegree, hiddenLabels, collapsedLabels, savedViews
+  ]);
 
   // Trigger autosave when canvas state changes
   useEffect(() => {
@@ -246,6 +281,27 @@ export default function GraphExplorer({ userId, onBack }: Props) {
         }
         if (data.hierarchicalDir) {
           setHierarchicalDir(data.hierarchicalDir);
+        }
+        if (data.nodeSizeMode) {
+          setNodeSizeMode(data.nodeSizeMode);
+        }
+        if (data.nodeSizeProperty) {
+          setNodeSizeProperty(data.nodeSizeProperty);
+        }
+        if (data.nodeSizeRange) {
+          setNodeSizeRange(data.nodeSizeRange);
+        }
+        if (data.scaleEdgesByDegree !== undefined) {
+          setScaleEdgesByDegree(data.scaleEdgesByDegree);
+        }
+        if (data.hiddenLabels) {
+          setHiddenLabels(new Set(data.hiddenLabels));
+        }
+        if (data.collapsedLabels) {
+          setCollapsedLabels(new Set(data.collapsedLabels));
+        }
+        if (data.savedViews) {
+          setSavedViews(data.savedViews);
         }
 
         // Mark hydration complete — autosave can start
@@ -426,34 +482,141 @@ export default function GraphExplorer({ userId, onBack }: Props) {
     // Cleanup on unmount handled by stopping if deps change to inactive state
   }, [activeLayout, frozenLayout, canvasNodes, canvasEdges, positions, forceSettings]);
 
+  // ── Visual Metrics Calculations ───────────────────────────────
+  const availableProperties = useMemo(() => {
+    const props = new Set<string>();
+    for (const label of schemaLabels) {
+      for (const p of label.properties) {
+        props.add(p.name);
+      }
+    }
+    return Array.from(props).sort();
+  }, [schemaLabels]);
+
+  const degreeMap = useMemo(() => {
+    const map = new Map<string, number>();
+    if (nodeSizeMode !== 'degree' && !scaleEdgesByDegree) return map;
+    for (const edge of canvasEdges.values()) {
+      map.set(edge.sourceId, (map.get(edge.sourceId) ?? 0) + 1);
+      map.set(edge.targetId, (map.get(edge.targetId) ?? 0) + 1);
+    }
+    return map;
+  }, [canvasEdges, nodeSizeMode, scaleEdgesByDegree]);
+
+  const maxDegree = useMemo(() => {
+    if (degreeMap.size === 0) return 1;
+    return Math.max(1, ...Array.from(degreeMap.values()));
+  }, [degreeMap]);
+
+  const maxPropertyValue = useMemo(() => {
+    if (nodeSizeMode !== 'property' || !nodeSizeProperty) return 1;
+    let max = 0;
+    for (const cn of canvasNodes.values()) {
+      const val = parseFloat(cn.properties[nodeSizeProperty] as string);
+      if (!isNaN(val) && val > max) max = val;
+    }
+    return Math.max(1, max);
+  }, [canvasNodes, nodeSizeMode, nodeSizeProperty]);
+
+  const scaleValue = useCallback((val: number, maxVal: number, range: [number, number]) => {
+    if (maxVal <= 0) return range[0];
+    const ratio = Math.min(1, Math.max(0, val / maxVal));
+    return range[0] + ratio * (range[1] - range[0]);
+  }, []);
+
   // ── Build NVL nodes ─────────────────────────────────────────
   const nvlNodes: NvlNode[] = useMemo(() => {
-    return [...canvasNodes.values()].map((cn) => {
-      const pos = positions[cn.id];
-      return {
-        id: cn.id,
-        size: NODE_SIZE,
-        color: labelColorMap.get(cn.label) ?? PASTEL_PALETTE[0],
-        caption: '',
-        ...(pos ? { x: pos.x, y: pos.y, pinned: pos.pinned ?? true } : {}),
-      } as NvlNode;
-    });
-  }, [canvasNodes, labelColorMap, positions]);
+    const nodes: NvlNode[] = [];
+    const groupAgg: Record<string, { count: number; x: number; y: number }> = {};
+
+    for (const cn of canvasNodes.values()) {
+      if (hiddenLabels.has(cn.label)) continue;
+
+      if (collapsedLabels.has(cn.label)) {
+        const g = groupAgg[cn.label] ||= { count: 0, x: 0, y: 0 };
+        g.count++;
+        const pos = positions[cn.id];
+        if (pos) { g.x += pos.x; g.y += pos.y; }
+      } else {
+        const pos = positions[cn.id];
+        let size = NODE_SIZE;
+        if (nodeSizeMode === 'degree') {
+          size = scaleValue(degreeMap.get(cn.id) ?? 0, maxDegree, nodeSizeRange);
+        } else if (nodeSizeMode === 'property' && nodeSizeProperty) {
+          const val = parseFloat(cn.properties[nodeSizeProperty] as string) || 0;
+          size = scaleValue(val, maxPropertyValue, nodeSizeRange);
+        }
+
+        nodes.push({
+          id: cn.id,
+          size,
+          color: labelColorMap.get(cn.label) ?? PASTEL_PALETTE[0],
+          caption: '',
+          ...(pos ? { x: pos.x, y: pos.y, pinned: pos.pinned ?? true } : {}),
+        } as NvlNode);
+      }
+    }
+
+    for (const [label, g] of Object.entries(groupAgg)) {
+      nodes.push({
+        id: `__group:${label}`,
+        caption: `${label} (${g.count})`,
+        color: labelColorMap.get(label) ?? PASTEL_PALETTE[0],
+        size: 30 + Math.sqrt(g.count) * 6,
+        pinned: false,
+        x: g.count > 0 ? g.x / g.count : 0,
+        y: g.count > 0 ? g.y / g.count : 0,
+      } as NvlNode);
+    }
+
+    return nodes;
+  }, [canvasNodes, labelColorMap, positions, nodeSizeMode, nodeSizeProperty, nodeSizeRange, degreeMap, maxDegree, maxPropertyValue, scaleValue, hiddenLabels, collapsedLabels]);
 
   // ── Build NVL rels ──────────────────────────────────────────
   const nvlRels: NvlRelationship[] = useMemo(() => {
-    const nodeIds = canvasNodes;
-    return [...canvasEdges.values()]
-      .filter((e) => nodeIds.has(e.sourceId) && nodeIds.has(e.targetId))
-      .map((e) => ({
+    const rels: NvlRelationship[] = [];
+    const seenEdges = new Set<string>();
+
+    const remap = (id: string): string | null => {
+      const n = canvasNodes.get(id);
+      if (!n || hiddenLabels.has(n.label)) return null;
+      if (collapsedLabels.has(n.label)) return `__group:${n.label}`;
+      return id;
+    };
+
+    for (const e of canvasEdges.values()) {
+      const s = remap(e.sourceId);
+      const t = remap(e.targetId);
+      
+      if (!s || !t) continue;
+      if (s === t && s.startsWith('__group:')) continue;
+
+      if (s.startsWith('__group:') || t.startsWith('__group:')) {
+        const dedupKey = `${s}::${t}`;
+        if (seenEdges.has(dedupKey)) continue;
+        seenEdges.add(dedupKey);
+      }
+
+      let width = relStyles.get(e.label)?.width ?? 1;
+      if (scaleEdgesByDegree) {
+        const sourceDeg = degreeMap.get(e.sourceId) ?? 0;
+        const targetDeg = degreeMap.get(e.targetId) ?? 0;
+        const avgDeg = (sourceDeg + targetDeg) / 2;
+        width = scaleValue(avgDeg, maxDegree, [1, 5]);
+      }
+
+      rels.push({
         id: e.id,
-        from: e.sourceId,
-        to: e.targetId,
+        from: s,
+        to: t,
         caption: e.label,
         color: relStyles.get(e.label)?.color ?? REL_COLOR,
-        width: relStyles.get(e.label)?.width ?? 1,
-      } as NvlRelationship));
-  }, [canvasEdges, canvasNodes, relStyles]);
+        width,
+      } as NvlRelationship);
+    }
+
+    return rels;
+  }, [canvasEdges, canvasNodes, relStyles, scaleEdgesByDegree, degreeMap, maxDegree, scaleValue, hiddenLabels, collapsedLabels]);
 
   // ── Label summaries for sidebar ─────────────────────────────
   const labelCounts = useMemo(() => {
@@ -708,6 +871,11 @@ export default function GraphExplorer({ userId, onBack }: Props) {
       setEdgeCtxMenu({ edgeId: rel.id, x: evt.clientX, y: evt.clientY });
     },
     onNodeDoubleClick: (node: NvlNode) => {
+      if (node.id.startsWith('__group:')) {
+        const label = node.id.replace('__group:', '');
+        setCollapsedLabels((prev) => { const n = new Set(prev); n.delete(label); return n; });
+        return;
+      }
       const cn = canvasNodes.get(node.id);
       if (cn && !expanding) {
         expandNode(cn.id, cn.label, cn.datasetId, cn.properties);
@@ -825,6 +993,30 @@ export default function GraphExplorer({ userId, onBack }: Props) {
               <button
                 type="button"
                 className={styles.sidebarToggle}
+                onClick={() => {
+                  try {
+                    nvlRef.current?.saveToFile({ filename: 'graph-explorer', backgroundColor: '#111113' });
+                  } catch {}
+                }}
+                title="Export Snapshot"
+                aria-label="Export canvas as PNG"
+              >
+                {renderIconByName('download', 16, 'currentColor')}
+              </button>
+
+              <button
+                type="button"
+                className={`${styles.sidebarToggle} ${bookmarksOpen ? styles.configToggleActive : ''}`}
+                onClick={() => setBookmarksOpen((o) => !o)}
+                title="Saved Views"
+                aria-label="Toggle bookmarks panel"
+              >
+                {renderIconByName('bookmark', 16, 'currentColor')}
+              </button>
+
+              <button
+                type="button"
+                className={styles.sidebarToggle}
                 onClick={() => setColorSidebarOpen((o) => !o)}
                 title={colorSidebarOpen ? 'Close style sidebar' : 'Open style sidebar'}
                 aria-label="Toggle style sidebar"
@@ -857,6 +1049,82 @@ export default function GraphExplorer({ userId, onBack }: Props) {
           );
         })()}
 
+        {/* ── Bookmarks Popover ── */}
+        {bookmarksOpen && (
+          <div className={styles.bookmarksPopover}>
+            <div className={styles.bookmarksHeader}>
+              <span className={styles.bookmarksTitle}>Saved Views</span>
+              <button
+                className={styles.actionBtn}
+                onClick={() => {
+                  const name = prompt('Name this view:');
+                  if (!name) return;
+                  const z = nvlRef.current?.getScale() || 1;
+                  const p = nvlRef.current?.getPan() || { x: 0, y: 0 };
+                  setSavedViews((prev) => [
+                    ...prev,
+                    {
+                      id: crypto.randomUUID(),
+                      name,
+                      zoom: z,
+                      panX: p.x,
+                      panY: p.y,
+                      hiddenLabels: Array.from(hiddenLabels),
+                      collapsedLabels: Array.from(collapsedLabels),
+                      layout: activeLayout,
+                      createdAt: Date.now(),
+                    },
+                  ]);
+                }}
+              >
+                Save Current View
+              </button>
+            </div>
+            <div className={styles.bookmarksList}>
+              {savedViews.length === 0 ? (
+                <div className={styles.noBookmarks}>No saved views yet.</div>
+              ) : (
+                savedViews.map((v) => (
+                  <div key={v.id} className={styles.bookmarkItem}>
+                    <div className={styles.bookmarkInfo}>
+                      <span className={styles.bookmarkName}>{v.name}</span>
+                      <span className={styles.bookmarkDate}>
+                        {new Date(v.createdAt).toLocaleDateString()}
+                      </span>
+                    </div>
+                    <div className={styles.bookmarkActions}>
+                      <button
+                        className={styles.bookmarkActionBtn}
+                        title="Restore view"
+                        onClick={() => {
+                          nvlRef.current?.setZoomAndPan(v.zoom, v.panX, v.panY);
+                          setHiddenLabels(new Set(v.hiddenLabels));
+                          setCollapsedLabels(new Set(v.collapsedLabels));
+                          if (v.layout) {
+                            setActiveLayout(v.layout as Layout);
+                            try { nvlRef.current?.setLayout(v.layout as Layout); } catch {}
+                          }
+                        }}
+                      >
+                        {renderIconByName('play', 14, 'currentColor')}
+                      </button>
+                      <button
+                        className={styles.bookmarkActionBtn}
+                        title="Delete view"
+                        onClick={() => {
+                          setSavedViews((prev) => prev.filter((sv) => sv.id !== v.id));
+                        }}
+                      >
+                        {renderIconByName('trash', 14, 'currentColor')}
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Expanding indicator */}
         {expanding && (
           <div className={styles.expandingBadge}>Expanding…</div>
@@ -877,13 +1145,43 @@ export default function GraphExplorer({ userId, onBack }: Props) {
                     dotSt?.pattern && dotSt?.icon
                       ? { backgroundImage: `url("${dotSt.icon}")`, backgroundSize: 'cover', backgroundColor: dotSt.color || lc.color }
                       : { backgroundColor: dotSt?.color || lc.color };
+                  const isHidden = hiddenLabels.has(lc.label);
+                  const isCollapsed = collapsedLabels.has(lc.label);
                   return (
-                    <div key={lc.label} className={styles.colorItem}>
+                    <div key={lc.label} className={`${styles.colorItem} ${isHidden ? styles.colorItemHidden : ''}`}>
                       <button className={styles.colorDot} style={bgStyle}
                         onClick={(e) => setNodeEditor({ label: lc.label, rect: e.currentTarget.getBoundingClientRect() })}
                         title="Edit style" />
                       <span className={styles.colorLabel}>{lc.label}</span>
                       <span className={styles.colorMeta}>{lc.count}</span>
+                      <div className={styles.colorActions}>
+                        <button
+                          className={`${styles.colorActionBtn} ${isCollapsed ? styles.colorActionBtnActive : ''}`}
+                          onClick={() => {
+                            setCollapsedLabels((prev) => {
+                              const n = new Set(prev);
+                              if (n.has(lc.label)) n.delete(lc.label); else n.add(lc.label);
+                              return n;
+                            });
+                          }}
+                          title={isCollapsed ? 'Uncollapse group' : 'Collapse into group'}
+                        >
+                          {renderIconByName('layers', 14, 'currentColor')}
+                        </button>
+                        <button
+                          className={`${styles.colorActionBtn} ${isHidden ? styles.colorActionBtnActive : ''}`}
+                          onClick={() => {
+                            setHiddenLabels((prev) => {
+                              const n = new Set(prev);
+                              if (n.has(lc.label)) n.delete(lc.label); else n.add(lc.label);
+                              return n;
+                            });
+                          }}
+                          title={isHidden ? 'Show nodes' : 'Hide nodes'}
+                        >
+                          {renderIconByName(isHidden ? 'eye-off' : 'eye', 14, 'currentColor')}
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -995,6 +1293,15 @@ export default function GraphExplorer({ userId, onBack }: Props) {
           edgeCount={canvasEdges.size}
           forceSettings={forceSettings}
           onForceSettingsChange={setForceSettings}
+          nodeSizeMode={nodeSizeMode}
+          onNodeSizeModeChange={setNodeSizeMode}
+          nodeSizeProperty={nodeSizeProperty}
+          onNodeSizePropertyChange={setNodeSizeProperty}
+          nodeSizeRange={nodeSizeRange}
+          onNodeSizeRangeChange={setNodeSizeRange}
+          availableProperties={availableProperties}
+          scaleEdgesByDegree={scaleEdgesByDegree}
+          onToggleScaleEdges={() => setScaleEdgesByDegree((v) => !v)}
         />
       </div>
 

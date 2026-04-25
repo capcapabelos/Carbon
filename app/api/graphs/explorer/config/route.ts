@@ -54,6 +54,13 @@ export async function GET(_req: NextRequest) {
       relStyles: data.rel_styles ?? {},
       layout: meta.layout ?? null,
       hierarchicalDir: meta.hierarchicalDir ?? null,
+      nodeSizeMode: meta.nodeSizeMode ?? 'constant',
+      nodeSizeProperty: meta.nodeSizeProperty ?? '',
+      nodeSizeRange: meta.nodeSizeRange ?? [20, 60],
+      scaleEdgesByDegree: meta.scaleEdgesByDegree ?? true,
+      hiddenLabels: meta.hiddenLabels ?? [],
+      collapsedLabels: meta.collapsedLabels ?? [],
+      savedViews: meta.savedViews ?? [],
       updatedAt: data.updated_at,
     },
     { headers: NO_CACHE },
@@ -68,7 +75,11 @@ export async function PUT(req: NextRequest) {
   const { userId, workspaceId } = ctx;
 
   const body = await req.json();
-  const { nodes, edges, positions, labelStyles, relStyles, layout, hierarchicalDir } = body;
+  const { 
+    nodes, edges, positions, labelStyles, relStyles, layout, hierarchicalDir,
+    nodeSizeMode, nodeSizeProperty, nodeSizeRange, scaleEdgesByDegree,
+    hiddenLabels, collapsedLabels, savedViews
+  } = body;
 
   // Embed layout preferences inside positions JSONB under __meta__
   const positionsWithMeta = {
@@ -76,6 +87,13 @@ export async function PUT(req: NextRequest) {
     __meta__: {
       layout: layout ?? 'forceDirected',
       hierarchicalDir: hierarchicalDir ?? 'down',
+      nodeSizeMode: nodeSizeMode ?? 'constant',
+      nodeSizeProperty: nodeSizeProperty ?? '',
+      nodeSizeRange: nodeSizeRange ?? [20, 60],
+      scaleEdgesByDegree: scaleEdgesByDegree ?? true,
+      hiddenLabels: hiddenLabels ?? [],
+      collapsedLabels: collapsedLabels ?? [],
+      savedViews: savedViews ?? [],
     },
   };
 

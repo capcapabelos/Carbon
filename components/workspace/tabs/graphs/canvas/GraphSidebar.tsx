@@ -72,6 +72,17 @@ export interface GraphSidebarProps {
   // Force simulation
   forceSettings?: ForceSettings;
   onForceSettingsChange?: (settings: ForceSettings) => void;
+
+  // Visual metrics
+  nodeSizeMode?: 'constant' | 'degree' | 'property';
+  onNodeSizeModeChange?: (mode: 'constant' | 'degree' | 'property') => void;
+  nodeSizeRange?: [number, number];
+  onNodeSizeRangeChange?: (range: [number, number]) => void;
+  nodeSizeProperty?: string;
+  onNodeSizePropertyChange?: (prop: string) => void;
+  availableProperties?: string[];
+  scaleEdgesByDegree?: boolean;
+  onToggleScaleEdges?: () => void;
 }
 
 export default function GraphSidebar({
@@ -95,6 +106,15 @@ export default function GraphSidebar({
   edgeCount,
   forceSettings,
   onForceSettingsChange,
+  nodeSizeMode,
+  onNodeSizeModeChange,
+  nodeSizeRange,
+  onNodeSizeRangeChange,
+  nodeSizeProperty,
+  onNodeSizePropertyChange,
+  availableProperties,
+  scaleEdgesByDegree,
+  onToggleScaleEdges,
 }: GraphSidebarProps) {
 
   return (
@@ -215,6 +235,102 @@ export default function GraphSidebar({
             </div>
           )}
         </section>
+
+        {/* ── Visual Metrics ────────────────────────────────────── */}
+        {nodeSizeMode && onNodeSizeModeChange && (
+          <section className={styles.section}>
+            <div className={styles.sectionHead}>
+              <h3 className={styles.sectionTitle}>Visual Metrics</h3>
+            </div>
+            <p className={styles.sectionHint}>
+              Scale nodes and edges based on network topology or data properties.
+            </p>
+
+            <div className={styles.subBlock}>
+              <div className={styles.sliderRow}>
+                <span className={styles.sliderLabel}>Node size</span>
+              </div>
+              <div className={styles.layoutPills}>
+                <button
+                  type="button"
+                  className={`${styles.layoutPill} ${nodeSizeMode === 'constant' ? styles.layoutPillActive : ''}`}
+                  onClick={() => onNodeSizeModeChange('constant')}
+                >
+                  Constant
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.layoutPill} ${nodeSizeMode === 'degree' ? styles.layoutPillActive : ''}`}
+                  onClick={() => onNodeSizeModeChange('degree')}
+                >
+                  Degree
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.layoutPill} ${nodeSizeMode === 'property' ? styles.layoutPillActive : ''}`}
+                  onClick={() => onNodeSizeModeChange('property')}
+                >
+                  Property
+                </button>
+              </div>
+            </div>
+
+            {nodeSizeMode === 'property' && availableProperties && onNodeSizePropertyChange && (
+              <div className={styles.subBlock}>
+                <div className={styles.sliderRow}>
+                  <span className={styles.sliderLabel}>Size property</span>
+                </div>
+                <select 
+                  className={styles.selectField}
+                  value={nodeSizeProperty ?? ''} 
+                  onChange={(e) => onNodeSizePropertyChange(e.target.value)}
+                >
+                  <option value="" disabled>Select property...</option>
+                  {availableProperties.map(p => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {nodeSizeMode !== 'constant' && nodeSizeRange && onNodeSizeRangeChange && (
+              <div className={styles.subBlock}>
+                <div className={styles.sliderRow}>
+                  <span className={styles.sliderLabel}>Size range</span>
+                  <span className={styles.sliderValue}>{nodeSizeRange[0]} - {nodeSizeRange[1]}</span>
+                </div>
+                {/* Note: In a real app we'd use a dual thumb slider. For now we use two sliders. */}
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  step={1}
+                  value={nodeSizeRange[0]}
+                  onChange={(e) => onNodeSizeRangeChange([parseInt(e.target.value, 10), nodeSizeRange[1]])}
+                  className={styles.slider}
+                />
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  step={1}
+                  value={nodeSizeRange[1]}
+                  onChange={(e) => onNodeSizeRangeChange([nodeSizeRange[0], parseInt(e.target.value, 10)])}
+                  className={styles.slider}
+                />
+              </div>
+            )}
+
+            {onToggleScaleEdges && (
+              <div className={styles.subBlock} style={{ marginTop: 16 }}>
+                <div className={styles.sectionHead}>
+                  <span className={styles.sliderLabel}>Scale edges by connectivity</span>
+                  <Toggle checked={scaleEdgesByDegree ?? false} onChange={onToggleScaleEdges} />
+                </div>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* ── Interaction ──────────────────────────────────────── */}
         <section className={styles.section}>
