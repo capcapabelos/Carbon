@@ -39,13 +39,21 @@ export async function GET(_req: NextRequest) {
     );
   }
 
+  // Extract layout preferences stored under __meta__ inside positions
+  const rawPositions = (data.positions ?? {}) as Record<string, unknown>;
+  const meta = (rawPositions.__meta__ ?? {}) as Record<string, unknown>;
+  // Return positions without the __meta__ key
+  const { __meta__: _discard, ...cleanPositions } = rawPositions;
+
   return NextResponse.json(
     {
       nodes: data.nodes ?? {},
       edges: data.edges ?? {},
-      positions: data.positions ?? {},
+      positions: cleanPositions,
       labelStyles: data.label_styles ?? {},
       relStyles: data.rel_styles ?? {},
+      layout: meta.layout ?? null,
+      hierarchicalDir: meta.hierarchicalDir ?? null,
       updatedAt: data.updated_at,
     },
     { headers: NO_CACHE },
@@ -60,7 +68,16 @@ export async function PUT(req: NextRequest) {
   const { userId, workspaceId } = ctx;
 
   const body = await req.json();
-  const { nodes, edges, positions, labelStyles, relStyles } = body;
+  const { nodes, edges, positions, labelStyles, relStyles, layout, hierarchicalDir } = body;
+
+  // Embed layout preferences inside positions JSONB under __meta__
+  const positionsWithMeta = {
+    ...(positions ?? {}),
+    __meta__: {
+      layout: layout ?? 'forceDirected',
+      hierarchicalDir: hierarchicalDir ?? 'down',
+    },
+  };
 
   const { error } = await supabaseRLS
     .from('explorer_config')
@@ -70,7 +87,7 @@ export async function PUT(req: NextRequest) {
         created_by: userId,
         nodes: nodes ?? {},
         edges: edges ?? {},
-        positions: positions ?? {},
+        positions: positionsWithMeta,
         label_styles: labelStyles ?? {},
         rel_styles: relStyles ?? {},
       },

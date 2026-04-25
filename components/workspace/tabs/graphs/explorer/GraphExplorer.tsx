@@ -15,15 +15,17 @@ import type { default as NVLClass } from '@neo4j-nvl/base';
 import type {
   Node as NvlNode,
   Relationship as NvlRelationship,
+  Layout,
 } from '@neo4j-nvl/base';
 import type { MouseEventCallbacks } from '@neo4j-nvl/react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import * as d3 from 'd3-force';
 import {
   NodeStyleEditor,
   RelStyleEditor,
 } from '@/components/workspace/tabs/twin/TwinStyleEditor';
 import type { NodeLabelStyle, RelTypeStyle } from '@/components/workspace/tabs/twin/hooks/useTwinGraph';
-import GraphSidebar from '../canvas/GraphSidebar';
+import GraphSidebar, { type ForceSettings } from '../canvas/GraphSidebar';
 import ExplorerSearch, { type SearchResult, type SchemaLabel, type SchemaEdgeLabel, type PatternResult } from './ExplorerSearch';
 import NodeContextMenu from './NodeContextMenu';
 import NodeInspector, { type SchemaProperty } from './NodeInspector';
@@ -73,11 +75,17 @@ export default function GraphExplorer({ userId, onBack }: Props) {
   const [colorSidebarOpen, setColorSidebarOpen] = useState(true);
   const [configSidebarOpen, setConfigSidebarOpen] = useState(false);
 
-  // GraphSidebar controls — kept as local state. Wiring into the NVL
-  // layout is deferred; toggles here just drive the panel UI for now.
+  // GraphSidebar controls — kept as local state.
   const [clickToAdd, setClickToAdd] = useState(false);
   const [onionEnabled, setOnionEnabled] = useState(false);
   const [minLayer, setMinLayer] = useState(0);
+
+  // Layout state — wired into NVL
+  const [activeLayout, setActiveLayout] = useState<Layout>('forceDirected');
+  const [frozenLayout, setFrozenLayout] = useState(false);
+  const [hierarchicalDir, setHierarchicalDir] = useState<'up' | 'down' | 'left' | 'right'>('down');
+  // Ref to store the layout before freezing, so we can restore it
+  const preFreezeLayoutRef = useRef<Layout>('forceDirected');
 
   // Schema — loaded on mount for the faceted search
   const [schemaLabels, setSchemaLabels] = useState<SchemaLabel[]>([]);
@@ -91,6 +99,15 @@ export default function GraphExplorer({ userId, onBack }: Props) {
   // Style state
   const [labelStyles, setLabelStyles] = useState<Map<string, NodeLabelStyle>>(() => new Map());
   const [relStyles, setRelStyles] = useState<Map<string, RelTypeStyle>>(() => new Map());
+
+  // Force simulation state
+  const [forceSettings, setForceSettings] = useState<ForceSettings>({
+    charge: -150,
+    elasticity: 50,
+    gravity: 0.05,
+  });
+  type SimNode = d3.SimulationNodeDatum & { id: string };
+  const simulationRef = useRef<d3.Simulation<SimNode, d3.SimulationLinkDatum<SimNode>> | null>(null);
 
   // Persisted positions — rehidrated from DB, updated on drag/layout
   const [positions, setPositions] = useState<Record<string, { x: number; y: number; pinned?: boolean }>>({});
@@ -149,10 +166,12 @@ export default function GraphExplorer({ userId, onBack }: Props) {
           positions: pos,
           labelStyles: labelStylesObj,
           relStyles: relStylesObj,
+          layout: activeLayout,
+          hierarchicalDir,
         }),
       }).catch(() => {});
     }, AUTOSAVE_DELAY);
-  }, [userId, canvasNodes, canvasEdges, positions, labelStyles, relStyles]);
+  }, [userId, canvasNodes, canvasEdges, positions, labelStyles, relStyles, activeLayout, hierarchicalDir]);
 
   // Trigger autosave when canvas state changes
   useEffect(() => {
@@ -218,6 +237,15 @@ export default function GraphExplorer({ userId, onBack }: Props) {
         }
         if (Object.keys(savedRelStyles).length > 0) {
           setRelStyles(new Map(Object.entries(savedRelStyles)) as Map<string, RelTypeStyle>);
+        }
+
+        // Hydrate layout preference
+        if (data.layout) {
+          setActiveLayout(data.layout);
+          preFreezeLayoutRef.current = data.layout;
+        }
+        if (data.hierarchicalDir) {
+          setHierarchicalDir(data.hierarchicalDir);
         }
 
         // Mark hydration complete — autosave can start
@@ -345,6 +373,58 @@ export default function GraphExplorer({ userId, onBack }: Props) {
     },
     [userId],
   );
+
+  // ── D3 Physics Simulation ───────────────────────────────────────
+  useEffect(() => {
+    // Only run if activeLayout is forceDirected and not frozen
+    if (activeLayout !== 'forceDirected' || frozenLayout) {
+      if (simulationRef.current) {
+        simulationRef.current.stop();
+        simulationRef.current = null;
+      }
+      return;
+    }
+
+    const nodes = [...canvasNodes.values()].map(n => {
+      const pos = positions[n.id];
+      return { 
+        id: n.id, 
+        ...(pos ? { x: pos.x, y: pos.y, fx: pos.pinned ? pos.x : null, fy: pos.pinned ? pos.y : null } : {})
+      } as d3.SimulationNodeDatum & { id: string };
+    });
+
+    const links = [...canvasEdges.values()]
+      .filter(e => canvasNodes.has(e.sourceId) && canvasNodes.has(e.targetId))
+      .map(e => ({ source: e.sourceId, target: e.targetId }) as d3.SimulationLinkDatum<d3.SimulationNodeDatum>);
+
+    if (!simulationRef.current) {
+      // Create new simulation
+      simulationRef.current = d3.forceSimulation<SimNode, d3.SimulationLinkDatum<SimNode>>(nodes)
+        .force('link', d3.forceLink(links).id((d: any) => d.id).distance(forceSettings.elasticity))
+        .force('charge', d3.forceManyBody().strength(forceSettings.charge))
+        .force('center', d3.forceCenter(0, 0).strength(forceSettings.gravity))
+        .alphaDecay(0.02)
+        .on('tick', () => {
+          const nvl = nvlRef.current;
+          if (!nvl) return;
+          const simNodes = simulationRef.current?.nodes() || [];
+          const posUpdates = simNodes.map(sn => ({ id: (sn as any).id, x: sn.x || 0, y: sn.y || 0 }));
+          (nvl as any).setNodePositions(posUpdates);
+        });
+    } else {
+      // Update existing simulation
+      const sim = simulationRef.current;
+      sim.nodes(nodes);
+      (sim.force('link') as d3.ForceLink<any, any>).links(links).distance(forceSettings.elasticity);
+      (sim.force('charge') as d3.ForceManyBody<any>).strength(forceSettings.charge);
+      (sim.force('center') as d3.ForceCenter<any>).strength(forceSettings.gravity);
+      
+      // Heat up simulation slightly if parameters changed or nodes added
+      sim.alpha(0.3).restart();
+    }
+
+    // Cleanup on unmount handled by stopping if deps change to inactive state
+  }, [activeLayout, frozenLayout, canvasNodes, canvasEdges, positions, forceSettings]);
 
   // ── Build NVL nodes ─────────────────────────────────────────
   const nvlNodes: NvlNode[] = useMemo(() => {
@@ -603,8 +683,18 @@ export default function GraphExplorer({ userId, onBack }: Props) {
   const mouseCallbacks: MouseEventCallbacks = useMemo(() => ({
     onPan: true,
     onZoom: true,
-    onDrag: (nodes: NvlNode[]) => {
-      for (const n of nodes) n.pinned = true;
+    onDrag: frozenLayout ? false : (nodes: NvlNode[]) => {
+      for (const n of nodes) {
+        n.pinned = true;
+        // Also update simulation position so it doesn't fight the user drag immediately
+        if (simulationRef.current) {
+          const simNode = simulationRef.current.nodes().find((sn: any) => sn.id === n.id);
+          if (simNode) {
+            simNode.fx = n.x;
+            simNode.fy = n.y;
+          }
+        }
+      }
       capturePositions();
     },
     onNodeRightClick: (node: NvlNode, _hits: any, evt: any) => {
@@ -623,7 +713,7 @@ export default function GraphExplorer({ userId, onBack }: Props) {
         expandNode(cn.id, cn.label, cn.datasetId, cn.properties);
       }
     },
-  }), [canvasNodes, expanding, expandNode, capturePositions]);
+  }), [canvasNodes, expanding, expandNode, capturePositions, frozenLayout]);
 
   // ── Smart fit — zoom to newly added nodes, not the whole graph ──
   const prevCount = useRef(0);
@@ -696,7 +786,12 @@ export default function GraphExplorer({ userId, onBack }: Props) {
               ref={nvlRef}
               nodes={nvlNodes}
               rels={nvlRels}
-              layout="forceDirected"
+              layout={frozenLayout ? 'free' : activeLayout}
+              layoutOptions={
+                activeLayout === 'hierarchical'
+                  ? { direction: hierarchicalDir }
+                  : undefined
+              }
               nvlOptions={{
                 initialZoom: 0.8,
                 minZoom: 0.05,
@@ -850,6 +945,42 @@ export default function GraphExplorer({ userId, onBack }: Props) {
         <GraphSidebar
           open={configSidebarOpen}
           onClose={() => setConfigSidebarOpen(false)}
+          activeLayout={activeLayout}
+          onLayoutChange={(layout) => {
+            setActiveLayout(layout);
+            preFreezeLayoutRef.current = layout;
+            if (frozenLayout) setFrozenLayout(false);
+            // Apply layout change to NVL immediately
+            try { nvlRef.current?.setLayout(layout); } catch {}
+            scheduleSave();
+          }}
+          frozenLayout={frozenLayout}
+          onToggleFrozen={() => {
+            setFrozenLayout((prev) => {
+              if (!prev) {
+                // Freezing: switch to free layout
+                preFreezeLayoutRef.current = activeLayout;
+                try { nvlRef.current?.setLayout('free'); } catch {}
+              } else {
+                // Unfreezing: restore previous layout
+                try { nvlRef.current?.setLayout(preFreezeLayoutRef.current); } catch {}
+              }
+              return !prev;
+            });
+            scheduleSave();
+          }}
+          hierarchicalDir={hierarchicalDir}
+          onHierarchicalDirChange={(dir) => {
+            setHierarchicalDir(dir);
+            if (activeLayout === 'hierarchical') {
+              try {
+                nvlRef.current?.setLayoutOptions({ direction: dir });
+                // Force NVL to re-calculate layout with new direction
+                nvlRef.current?.setLayout('hierarchical');
+              } catch {}
+            }
+            scheduleSave();
+          }}
           clickToAdd={clickToAdd}
           onToggleClickToAdd={() => setClickToAdd((v) => !v)}
           onionEnabled={onionEnabled}
@@ -861,6 +992,9 @@ export default function GraphExplorer({ userId, onBack }: Props) {
             try { nvlRef.current?.fit(Array.from(canvasNodes.keys())); } catch {}
           }}
           nodeCount={canvasNodes.size}
+          edgeCount={canvasEdges.size}
+          forceSettings={forceSettings}
+          onForceSettingsChange={setForceSettings}
         />
       </div>
 

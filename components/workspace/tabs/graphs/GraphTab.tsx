@@ -40,7 +40,17 @@ export default function GraphTab({ deepState }: Props = {}) {
   const { currentView } = useWorkspace();
   const navToken = currentView.id;
 
-  const [view, setView] = useState<GraphView>('home');
+  const [view, setView] = useState<GraphView>(() => {
+    if (typeof window !== 'undefined') {
+      return (sessionStorage.getItem(`graph_view_${navToken}`) as GraphView) || 'home';
+    }
+    return 'home';
+  });
+
+  useEffect(() => {
+    sessionStorage.setItem(`graph_view_${navToken}`, view);
+  }, [view, navToken]);
+
   const [activeGraph, setActiveGraph] = useState<ActiveGraph | null>(null);
   const [homeInitialTab, setHomeInitialTab] = useState<HomeInitialTab | null>(null);
 
