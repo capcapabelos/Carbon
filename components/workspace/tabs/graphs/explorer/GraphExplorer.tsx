@@ -245,6 +245,10 @@ export default function GraphExplorer({ userId, onBack }: Props) {
     return m;
   }, [schemaLabels, canvasNodes, labelStyles]);
 
+  // Ref tracking IDs of nodes just added — used by the smart-fit effect
+  // so the camera zooms to the *new* subgraph instead of the whole canvas.
+  const pendingFitIds = useRef<string[]>([]);
+
   // ── Add node from search ────────────────────────────────────
   const handleSearchSelect = useCallback((result: SearchResult) => {
     setCanvasNodes((prev) => {
@@ -262,18 +266,19 @@ export default function GraphExplorer({ userId, onBack }: Props) {
       });
       return next;
     });
-
-    // Also expand this node's neighbours immediately
-    expandNode(result.id, result.label, result.datasetId, result.properties);
+    // Queue this ID for smart camera focus
+    pendingFitIds.current = [result.id];
   }, []);
 
   // ── Add pattern results (nodes + edges) to canvas ──────────
   const handlePatternResult = useCallback((result: PatternResult) => {
+    const newIds: string[] = [];
     if (result.nodes.length > 0) {
       setCanvasNodes((prev) => {
         const next = new Map(prev);
         for (const n of result.nodes) {
           if (!next.has(n.id)) {
+            newIds.push(n.id);
             next.set(n.id, {
               id: n.id,
               label: n.label,
@@ -295,6 +300,8 @@ export default function GraphExplorer({ userId, onBack }: Props) {
         return next;
       });
     }
+    // Queue new node IDs for smart camera focus
+    if (newIds.length > 0) pendingFitIds.current = newIds;
   }, []);
 
   // ── Expand neighbours ───────────────────────────────────────
@@ -618,13 +625,23 @@ export default function GraphExplorer({ userId, onBack }: Props) {
     },
   }), [canvasNodes, expanding, expandNode, capturePositions]);
 
-  // Fit when nodes change
+  // ── Smart fit — zoom to newly added nodes, not the whole graph ──
   const prevCount = useRef(0);
   useEffect(() => {
     if (nvlNodes.length > 0 && nvlNodes.length !== prevCount.current) {
+      const isFirstPaint = prevCount.current === 0;
       prevCount.current = nvlNodes.length;
       setTimeout(() => {
-        try { nvlRef.current?.fit(nvlNodes.map((n) => n.id)); } catch {}
+        try {
+          if (isFirstPaint) {
+            // Very first render — fit everything so the user sees the full picture
+            nvlRef.current?.fit(nvlNodes.map((n) => n.id));
+          } else if (pendingFitIds.current.length > 0) {
+            // Subsequent additions — zoom only to the new subgraph
+            nvlRef.current?.fit(pendingFitIds.current);
+          }
+          pendingFitIds.current = [];
+        } catch {}
       }, 400);
     }
   }, [nvlNodes]);
@@ -665,10 +682,13 @@ export default function GraphExplorer({ userId, onBack }: Props) {
             <div className={styles.emptyCanvas}>
               {renderIconByName('graph', 48, 'rgba(255,255,255,0.08)')}
               <span className={styles.emptyCanvasText}>
-                Search for a node to start exploring
+                Search for a starting node, or build a pattern
               </span>
               <span className={styles.emptyCanvasHint}>
-                Double-click any node to expand its neighbours
+                Pick a label → add filters or chain relationships → press ▶ to execute
+              </span>
+              <span className={styles.emptyCanvasHint}>
+                Double-click any node on the canvas to expand its neighbours
               </span>
             </div>
           ) : (

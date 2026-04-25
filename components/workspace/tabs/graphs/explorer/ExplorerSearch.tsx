@@ -82,6 +82,16 @@ type Step =
   | 'pathDepth'    // Pick depth range
   | 'value';       // Enter filter value for current node
 
+// Human-readable step label — shown as a visual badge in the input bar
+const STEP_LABELS: Record<Step, string> = {
+  labels:     'Node',
+  afterNode:  'Filter / Connect',
+  relTarget:  'Target',
+  pathTarget: 'Destination',
+  pathDepth:  'Depth',
+  value:      'Value',
+};
+
 interface Props {
   labels: SchemaLabel[];
   edgeLabels: SchemaEdgeLabel[];
@@ -399,10 +409,10 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
-      if (step === 'value' && filterProp && filterValue.trim()) {
-        // Confirm filter, don't execute
-        confirmFilter();
-      } else {
+      if (step === 'value') {
+        // Always confirm the filter — never accidentally execute from here
+        if (filterProp && filterValue.trim()) confirmFilter();
+      } else if (canExecute) {
         executeSearch();
       }
       return;
@@ -499,6 +509,11 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
 
         {renderChips()}
 
+        {/* Visual step badge — shows what the input is expecting */}
+        {chips.length > 0 && (
+          <span className={styles.stepBadge}>{STEP_LABELS[step]}</span>
+        )}
+
         {/* Active filter prop chip (while typing value) */}
         {filterProp && step === 'value' && (
           <span className={styles.chipProp}>{filterProp.name}:</span>
@@ -509,10 +524,12 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
           className={styles.input}
           type="text"
           placeholder={
-            step === 'labels' ? 'Search nodes…'
-              : step === 'afterNode' ? 'Relationship or property…'
-              : step === 'relTarget' ? 'Target node…'
-              : 'value (Enter to confirm)'
+            step === 'labels' ? 'Search nodes or start building a pattern…'
+              : step === 'afterNode' ? 'Filter by property or chain a relationship…'
+              : step === 'relTarget' ? 'Pick a target node label…'
+              : step === 'pathTarget' ? 'Pick destination label…'
+              : step === 'pathDepth' ? 'Choose traversal depth…'
+              : 'Type value then Enter to confirm'
           }
           value={step === 'value' ? filterValue : filterText}
           onChange={(e) => {
@@ -678,7 +695,28 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
                     .filter((dv) => !filterValue.trim() || dv.value.toLowerCase().includes(filterValue.toLowerCase()))
                     .map((dv) => (
                       <button key={dv.value} type="button" className={styles.valueItem}
-                        onClick={() => { setFilterValue(dv.value); }}>
+                        onClick={() => {
+                          // Auto-confirm filter on click (don't force extra Enter)
+                          if (filterProp) {
+                            const filter: NodeFilter = { column: filterProp.column, propName: filterProp.name, value: dv.value };
+                            setChips((prev) => {
+                              const next = [...prev];
+                              for (let i = next.length - 1; i >= 0; i--) {
+                                if (next[i].kind === 'node') {
+                                  next[i] = { ...next[i], filter } as ChipNode;
+                                  break;
+                                }
+                              }
+                              return next;
+                            });
+                            setFilterProp(null);
+                            setFilterValue('');
+                            setDistinctValues([]);
+                            setNoResults(false);
+                            setStep('afterNode');
+                            setTimeout(() => inputRef.current?.focus(), 50);
+                          }
+                        }}>
                         <span className={styles.valueName}>{dv.value}</span>
                         <span className={styles.valueCount}>{dv.count}</span>
                       </button>
