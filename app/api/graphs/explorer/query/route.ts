@@ -74,22 +74,14 @@ export async function POST(req: NextRequest) {
     // ── pg-single ───────────────────────────────────────────────
     if (route === 'pg-single') {
       const nodeChip = chips.find((c) => c.kind === 'node') as QueryNodeChip;
-      try {
-        const result = await executePgSingle(nodeChip, limit);
-        return NextResponse.json(result, { headers: NO_CACHE });
-      } catch {
-        // Fallback to kuzu-guided
-      }
+      const result = await executePgSingle(nodeChip, limit);
+      return NextResponse.json(result, { headers: NO_CACHE });
     }
 
     // ── pg-chain ────────────────────────────────────────────────
     if (route === 'pg-chain') {
-      try {
-        const result = await executePgChain(chips, resolvedEdges, limit);
-        return NextResponse.json(result, { headers: NO_CACHE });
-      } catch {
-        // Fallback to kuzu-guided
-      }
+      const result = await executePgChain(chips, resolvedEdges, limit);
+      return NextResponse.json(result, { headers: NO_CACHE });
     }
 
     // ── kuzu-guided ─────────────────────────────────────────────
@@ -132,42 +124,20 @@ export async function POST(req: NextRequest) {
       display: n.display,
     });
 
-    try {
-      const t0 = Date.now();
-      const kResult = useRemote
-        ? await kuzuGuidedQueryRemote(scope, cypher)
-        : await kuzuGuidedQueryLegacy(userId, cypher, scope);
-      return NextResponse.json(
-        {
-          nodes: kResult.nodes.map(enrichGuidedNode),
-          edges: kResult.edges,
-          route: 'kuzu-guided',
-          elapsed: Date.now() - t0,
-        },
-        { headers: NO_CACHE },
-      );
-    } catch {
-      // Final fallback: full graph hydration. Same engine selection.
-      const t0 = Date.now();
-      const kResult = useRemote
-        ? await kuzuQueryRemote(resolvedGraphId as string, cypher)
-        : await kuzuQueryLegacy(userId, cypher);
-      return NextResponse.json(
-        {
-          nodes: kResult.nodes.map((n) => ({
-            id: n.id,
-            label: n.label,
-            datasetId: '',
-            properties: n.properties,
-            display: n.display,
-          })),
-          edges: kResult.edges,
-          route: 'kuzu-guided',
-          elapsed: Date.now() - t0,
-        },
-        { headers: NO_CACHE },
-      );
-    }
+    const t0 = Date.now();
+    const kResult = useRemote
+      ? await kuzuGuidedQueryRemote(scope, cypher)
+      : await kuzuGuidedQueryLegacy(userId, cypher, scope);
+    
+    return NextResponse.json(
+      {
+        nodes: kResult.nodes.map(enrichGuidedNode),
+        edges: kResult.edges,
+        route: 'kuzu-guided',
+        elapsed: Date.now() - t0,
+      },
+      { headers: NO_CACHE },
+    );
   } catch (err: any) {
     if (err instanceof KuzuServiceError) {
       return NextResponse.json(

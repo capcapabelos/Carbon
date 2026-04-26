@@ -12,6 +12,7 @@ import { mkdirSync, writeFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import type { HydrationScope } from './query-types';
+import { buildNodeId } from './query-types';
 
 // ── Types ───────────────────────────────────────────────────────
 
@@ -228,9 +229,7 @@ async function hydrateEngine(userId: string): Promise<CachedEngine> {
         const data = (row.data ?? {}) as Record<string, unknown>;
         rawMap.set(rowId, data);
 
-        const nodeId = def.idColumns.length > 0
-          ? `${def.label}:${def.idColumns.map((c) => String(data[c] ?? '')).join(':')}`
-          : `${def.label}:row:${row.row_index}`;
+        const nodeId = buildNodeId(def.label, def.idColumns, data, row.row_index);
 
         for (const col of def.idColumns) {
           const v = String(data[col] ?? '');
@@ -462,9 +461,7 @@ export async function kuzuGuidedQuery(
         const data = (row.data ?? {}) as Record<string, unknown>;
         rawMap.set(rowId, data);
 
-        const nodeId = ns.idColumns.length > 0
-          ? `${ns.label}:${ns.idColumns.map((c) => String(data[c] ?? '')).join(':')}`
-          : `${ns.label}:row:${row.row_index}`;
+        const nodeId = buildNodeId(ns.label, ns.idColumns, data, row.row_index);
 
         for (const col of ns.idColumns) {
           const v = String(data[col] ?? '');

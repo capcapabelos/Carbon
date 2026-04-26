@@ -95,10 +95,11 @@ export function buildNodeId(
   data: Record<string, unknown>,
   rowIndex: number,
 ): string {
+  const encLabel = encodeURIComponent(label);
   if (idColumns.length > 0) {
-    return `${label}:${idColumns.map((c) => String(data[c] ?? '')).join(':')}`;
+    return `${encLabel}:${idColumns.map((c) => encodeURIComponent(String(data[c] ?? ''))).join(':')}`;
   }
-  return `${label}:row:${rowIndex}`;
+  return `${encLabel}:row:${rowIndex}`;
 }
 
 /** Pick a human-readable display string from node properties. */
