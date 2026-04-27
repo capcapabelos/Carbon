@@ -1,16 +1,9 @@
 // lib/graphs/ir-compiler-cypher.ts
 // ═══════════════════════════════════════════════════════════════════
-// Compiler 2: Cypher string → GraphQueryIR
+// Parses a Cypher MATCH query string → GraphQueryIR.
 //
-// Lightweight regex-based parser that extracts the essential structure
-// from a Cypher MATCH/WHERE/RETURN query. This is NOT a full Cypher
-// parser — it handles the subset that our system generates and that
-// users typically write in the manual Cypher box.
-//
-// Supported patterns:
-//   MATCH (n0:Label)-[r0:REL]->(n1:Label) WHERE ... RETURN ... LIMIT n
-//   MATCH path = (n0:Label)-[*1..3]->(n1:Label) RETURN nodes(path), ...
-//   MATCH (n0:Label) WHERE n0.prop CONTAINS 'val' RETURN n0 LIMIT 30
+// Lightweight regex-based parser — handles the subset of Cypher
+// that our system generates and users typically write manually.
 // ═══════════════════════════════════════════════════════════════════
 
 import type { CompiledCatalog, CompiledNodeLabel } from './catalog-types';

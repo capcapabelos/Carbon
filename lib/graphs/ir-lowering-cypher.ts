@@ -1,12 +1,6 @@
 // lib/graphs/ir-lowering-cypher.ts
 // ═══════════════════════════════════════════════════════════════════
-// Lowering 2: GraphQueryIR → Cypher query string
-//
-// Generates a valid Kuzu-compatible Cypher query from an IR.
-// Used when the planner routes to `kuzu-guided`.
-//
-// This replaces the legacy cypher-compiler.ts which compiled
-// directly from chips. Now the pipeline is: chips → IR → Cypher.
+// Lowers GraphQueryIR → Kuzu-compatible Cypher query string.
 // ═══════════════════════════════════════════════════════════════════
 
 import type { GraphQueryIR, IRFilter } from './graph-query-ir';

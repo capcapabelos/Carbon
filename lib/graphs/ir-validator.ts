@@ -1,10 +1,7 @@
 // lib/graphs/ir-validator.ts
 // ═══════════════════════════════════════════════════════════════════
-// IR Validator — validates a GraphQueryIR against the catalog schema.
-//
-// This runs AFTER Zod validation (structural) and checks semantic
-// correctness: labels exist, properties exist, edge connections are
-// valid, filter types are compatible, etc.
+// Validates a GraphQueryIR against the compiled catalog schema.
+// Checks: labels exist, properties exist, edge connections valid, etc.
 // ═══════════════════════════════════════════════════════════════════
 
 import type { GraphQueryIR } from './graph-query-ir';

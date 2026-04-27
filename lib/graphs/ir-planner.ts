@@ -1,13 +1,7 @@
 // lib/graphs/ir-planner.ts
 // ═══════════════════════════════════════════════════════════════════
-// IR Planner — analyzes a GraphQueryIR and decides the execution route.
-//
-// Pipeline step: analyze → plan → (lower → execute)
-//
-// Route decision rules:
-//   pg-single   : 1 node, 0 edges, no path
-//   pg-chain    : N nodes, N-1 edges, all edges have FK resolution
-//   kuzu-guided : variable-length path, unresolvable edges, "any" rels
+// Analyzes a GraphQueryIR and decides the execution route:
+// pg-single, pg-chain, or kuzu-guided.
 // ═══════════════════════════════════════════════════════════════════
 
 import type { GraphQueryIR, IRRoute, IRExecutionPlan } from './graph-query-ir';

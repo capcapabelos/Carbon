@@ -1,40 +1,14 @@
 // lib/graphs/graph-query-ir.ts
 // ═══════════════════════════════════════════════════════════════════
-// GraphQueryIR — the single Intermediate Representation that every
-// query in the system passes through before execution.
+// GraphQueryIR — Intermediate Representation for all graph queries.
 //
-// THREE compilers produce IR:
-//   chips → IR    (ExplorerSearch UI)
-//   Cypher → IR   (manual Cypher input / legacy)
-//   NL → IR       (Claude natural language)
-//
-// TWO lowerings consume IR:
-//   IR → SQL      (PG pushdown for simple patterns)
-//   IR → Cypher   (Kuzu for complex / variable-length patterns)
-//
-// Pipeline: compile → validate → plan → lower → execute
+// Every query (chip-based, Cypher, or NL) compiles to this IR before
+// being lowered to SQL (PG pushdown) or Cypher (Kuzu) for execution.
 // ═══════════════════════════════════════════════════════════════════
 
 import { z } from 'zod';
 
 // ── Filter Operators ────────────────────────────────────────────
-
-/**
- * All supported filter operators.
- *
- * - `eq`       : exact match (=)
- * - `neq`      : not equal (!=)
- * - `gt`       : greater than (>)
- * - `lt`       : less than (<)
- * - `gte`      : greater than or equal (>=)
- * - `lte`      : less than or equal (<=)
- * - `between`  : range match (value is [min, max])
- * - `in`       : set membership (value is string[])
- * - `null`     : IS NULL (value is ignored)
- * - `not_null` : IS NOT NULL (value is ignored)
- * - `contains` : substring match (ILIKE / CONTAINS)
- * - `regex`    : regex match (~)
- */
 export const FilterOperatorSchema = z.enum([
   'eq', 'neq', 'gt', 'lt', 'gte', 'lte',
   'between', 'in',
@@ -164,14 +138,6 @@ export const GraphQueryIRSchema = z.object({
 export type GraphQueryIR = z.infer<typeof GraphQueryIRSchema>;
 
 // ── Execution Route ─────────────────────────────────────────────
-
-/**
- * The planner assigns one of these routes after analyzing the IR.
- *
- * - `pg-single`    : single node scan, optional filter → PG index scan
- * - `pg-chain`     : multi-hop FK/join resolved → PG sequential hops
- * - `kuzu-guided`  : requires Cypher engine (var-length, unresolvable)
- */
 export type IRRoute = 'pg-single' | 'pg-chain' | 'kuzu-guided';
 
 /**

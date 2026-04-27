@@ -1,13 +1,8 @@
 // lib/graphs/ir-lowering-sql.ts
 // ═══════════════════════════════════════════════════════════════════
-// Lowering 1: GraphQueryIR → Parameterized SQL
-//
-// Generates parameterized SQL queries for execution against the
-// dataset_rows table in Postgres. Used by the PG pushdown executor
-// for `pg-single` and `pg-chain` routes.
+// Lowers GraphQueryIR nodes → parameterized SQL for PG pushdown.
 //
 // All values are parameterized ($1, $2, ...) — never interpolated.
-// Column names are validated via isSafeColumn before interpolation.
 // ═══════════════════════════════════════════════════════════════════
 
 import type { GraphQueryIR, IRNode, IRFilter } from './graph-query-ir';

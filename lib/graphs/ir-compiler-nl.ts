@@ -1,15 +1,9 @@
 // lib/graphs/ir-compiler-nl.ts
 // ═══════════════════════════════════════════════════════════════════
-// Compiler 3: Natural Language → GraphQueryIR
+// Translates a natural language question → GraphQueryIR using Claude.
 //
-// Uses Claude to translate a user's natural language question into
-// a GraphQueryIR JSON directly (NOT raw Cypher). The IR is then
-// validated against the catalog before execution.
-//
-// This is safer than text2cypher because:
-//   1. IR is a constrained JSON schema — no SQL injection risk
-//   2. Every field is validated by Zod before touching the DB
-//   3. Labels and properties are cross-checked against the catalog
+// Claude outputs structured IR JSON (not raw Cypher), which is then
+// validated and enriched with catalog metadata before execution.
 // ═══════════════════════════════════════════════════════════════════
 
 import type { CompiledCatalog } from './catalog-types';

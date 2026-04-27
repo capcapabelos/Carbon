@@ -2,16 +2,8 @@
 // ═══════════════════════════════════════════════════════════════════
 // POST /api/graphs/explorer/text2cypher
 //
-// Translates natural language to GraphQueryIR using Claude.
-// The IR is then lowered to Cypher for display and execution.
-//
-// NEW pipeline (Phase 1):
-//   question → Claude → IR JSON → validate → lower → Cypher
-//
-// LEGACY compatibility:
-//   Still returns { cypher, explanation, confidence } so the
-//   frontend doesn't break. But now also returns { ir } for
-//   consumers that want structured access.
+// Translates natural language → Cypher using Claude + IR pipeline.
+// Falls back to direct Cypher generation when no catalog exists.
 //
 // Body: { question: string }
 // Returns: { cypher, explanation, confidence, ir? }
@@ -63,7 +55,7 @@ export async function POST(req: NextRequest) {
       const { ir, explanation, confidence } = await compileNLToIR(question, catalog);
       const cypher = lowerIRToCypher(ir);
 
-      // Defence-in-depth: validate the generated Cypher
+      // Safety: double-check the generated Cypher
       const safety = checkCypherSafe(cypher);
       if (!safety.safe) {
         return NextResponse.json(
@@ -89,7 +81,7 @@ export async function POST(req: NextRequest) {
     return await legacyText2Cypher(question);
   } catch (err: any) {
     // If the IR pipeline fails (e.g. Claude returns invalid JSON),
-    // try the legacy path as a graceful degradation.
+    // If the IR pipeline fails, try the legacy path as fallback.
     try {
       return await legacyText2Cypher(question);
     } catch (fallbackErr: any) {

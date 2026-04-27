@@ -1,10 +1,6 @@
 // lib/graphs/ir-compiler-chips.ts
 // ═══════════════════════════════════════════════════════════════════
-// Compiler 1: Frontend chips → GraphQueryIR
-//
-// Transforms the chip array produced by ExplorerSearch into a
-// validated IR. This is the most commonly used compiler — every
-// interactive query goes through here.
+// Compiles ExplorerSearch chip array → GraphQueryIR.
 // ═══════════════════════════════════════════════════════════════════
 
 import type { QueryChip, QueryNodeChip, QueryEdgeLabel } from './query-types';

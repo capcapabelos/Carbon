@@ -2,23 +2,8 @@
 // ═══════════════════════════════════════════════════════════════════
 // POST /api/graphs/explorer/cypher
 //
-// Executes a Cypher query against the user's graph data.
-// Now with optional IR pipeline: Cypher → IR → validate → execute.
-//
-// When catalog is available, the Cypher is parsed into IR first for
-// validation. If parsing fails (complex/unsupported Cypher), it
-// falls back to direct execution (safe because checkCypherSafe
-// already validates destructive keywords).
-//
-// Auth: requires a Clerk session. The userId is read from the session
-// (never from the body). Any body-supplied userId is ignored.
-//
-// Body: { cypher: string, graphId?: string }
-// Returns: { nodes, edges, elapsed, ir? }
-//
-// Engine selection (feature flag):
-//   - KUZU_SERVICE_URL set  → remote per-graph kuzu-service (HTTP+HMAC)
-//   - otherwise              → in-process per-user kuzu-engine (legacy)
+// Raw Cypher execution. Tries IR pipeline for caching when catalog
+// is available, falls back to direct Kuzu execution otherwise.
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -33,11 +18,11 @@ import { requirePermission } from '@/lib/graphs/auth';
 import { checkCypherSafe } from '@/lib/graphs/cypher-safety';
 import { checkRateLimit, rateLimitResponseBody } from '@/lib/graphs/rate-limit';
 
-// ── IR pipeline (best-effort) ──────────────────────────────────
+// ── IR pipeline ────────────────────────────────────────────────
 import { compileCypherToIR } from '@/lib/graphs/ir-compiler-cypher';
+import { executeIR } from '@/lib/graphs/ir-executor';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import type { CompiledCatalog } from '@/lib/graphs/catalog-types';
-import type { GraphQueryIR } from '@/lib/graphs/graph-query-ir';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 
@@ -74,21 +59,31 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // ── Best-effort IR parsing ────────────────────────────────────
-  // Try to parse the Cypher into IR for validation. If parsing fails
-  // (unsupported Cypher syntax), fall through to direct execution.
-  let parsedIR: GraphQueryIR | null = null;
+  // Try IR pipeline for caching
+  // If the Cypher can be parsed into IR, we get caching and unified
+  // routing for free. If parsing fails, fall back to direct execution.
   try {
     const catalog = await loadCatalog();
     if (catalog) {
-      parsedIR = compileCypherToIR(cypher, catalog);
+      const ir = compileCypherToIR(cypher, catalog);
+      const result = await executeIR(ir, { userId, workspaceId, graphId });
+
+      return NextResponse.json(
+        {
+          nodes: result.nodes,
+          edges: result.edges,
+          elapsed: result.elapsed,
+          route: result.route,
+          cacheHit: result.cacheHit,
+        },
+        { headers: NO_CACHE },
+      );
     }
   } catch {
-    // IR parsing failed — that's OK, we still execute the raw Cypher.
-    // This handles complex Cypher that our lightweight parser can't handle.
-    parsedIR = null;
+    // IR parsing failed — fall through to direct execution
   }
 
+  // ── Direct execution fallback ────────────────────────────────
   const t0 = Date.now();
 
   try {
@@ -103,25 +98,15 @@ export async function POST(req: NextRequest) {
 
       const result = await kuzuQueryRemote(resolved.graphId, cypher);
       return NextResponse.json(
-        {
-          nodes: result.nodes,
-          edges: result.edges,
-          elapsed: result.elapsed ?? Date.now() - t0,
-          ...(parsedIR ? { ir: parsedIR } : {}),
-        },
+        { nodes: result.nodes, edges: result.edges, elapsed: result.elapsed ?? Date.now() - t0 },
         { headers: NO_CACHE },
       );
     }
 
-    // Legacy in-process path — per-user merged graph
+    // Legacy in-process path
     const result = await kuzuQueryLegacy(userId, cypher);
     return NextResponse.json(
-      {
-        nodes: result.nodes,
-        edges: result.edges,
-        elapsed: Date.now() - t0,
-        ...(parsedIR ? { ir: parsedIR } : {}),
-      },
+      { nodes: result.nodes, edges: result.edges, elapsed: Date.now() - t0 },
       { headers: NO_CACHE },
     );
   } catch (err) {
@@ -141,10 +126,6 @@ export async function POST(req: NextRequest) {
 
 // ── Helpers ────────────────────────────────────────────────────
 
-/**
- * Load the latest compiled catalog for the current user's workspace.
- * Returns null if no catalog exists (graph not yet compiled).
- */
 async function loadCatalog(): Promise<CompiledCatalog | null> {
   const { data } = await supabaseRLS
     .from('graph_catalogs')
