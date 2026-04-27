@@ -2,27 +2,32 @@
 // ═══════════════════════════════════════════════════════════════════
 // POST /api/graphs/explorer/query
 //
-// Hybrid query endpoint — routes chip-based queries to the optimal
-// engine: PG pushdown for simple patterns, KuZu for complex ones.
+// Hybrid query endpoint — all queries go through the IR pipeline:
+//   chips → IR → validate → plan → lower → execute
 //
-// Body: { userId, chips, edgeLabels, limit? }
-// Returns: { nodes, edges, route, elapsed }
+// Body: { userId, chips, edgeLabels, limit?, graphId? }
+// Returns: { nodes, edges, route, elapsed, ir? }
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
-import { classifyChips } from '@/lib/graphs/query-router';
+
+// ── IR pipeline ────────────────────────────────────────────────
+import { compileChipsToIR } from '@/lib/graphs/ir-compiler-chips';
+import { planIR } from '@/lib/graphs/ir-planner';
+import { lowerNodeToSQL } from '@/lib/graphs/ir-lowering-sql';
+import { lowerIRToCypher } from '@/lib/graphs/ir-lowering-cypher';
+
+// ── Legacy executors (still used for the actual DB calls) ──────
 import { executePgSingle, executePgChain } from '@/lib/graphs/pg-executor';
-import { kuzuGuidedQuery as kuzuGuidedQueryLegacy, kuzuQuery as kuzuQueryLegacy } from '@/lib/graphs/kuzu-engine';
+import { kuzuGuidedQuery as kuzuGuidedQueryLegacy } from '@/lib/graphs/kuzu-engine';
 import {
   isKuzuServiceEnabled,
   kuzuGuidedQuery as kuzuGuidedQueryRemote,
-  kuzuQuery as kuzuQueryRemote,
   KuzuServiceError,
 } from '@/lib/graphs/kuzu-client';
 import { resolveGraphId } from '@/lib/graphs/resolve-graph-id';
 import { requirePermission } from '@/lib/graphs/auth';
 import { checkRateLimit, rateLimitResponseBody } from '@/lib/graphs/rate-limit';
-import { compileCypher } from '@/lib/graphs/cypher-compiler';
 import type { QueryChip, QueryNodeChip, QueryEdgeLabel } from '@/lib/graphs/query-types';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
@@ -69,42 +74,80 @@ export async function POST(req: NextRequest) {
   const edges = edgeLabels ?? [];
 
   try {
-    const { route, scope, resolvedEdges } = classifyChips(chips, edges);
+    // ────────────────────────────────────────────────────────────
+    // STEP 1: Compile chips → IR
+    // ────────────────────────────────────────────────────────────
+    const ir = compileChipsToIR(chips, edges, limit);
+
+    // ────────────────────────────────────────────────────────────
+    // STEP 2: Plan — pick the optimal execution route
+    // ────────────────────────────────────────────────────────────
+    const plan = planIR(ir);
+
+    // ────────────────────────────────────────────────────────────
+    // STEP 3: Execute based on route
+    // ────────────────────────────────────────────────────────────
 
     // ── pg-single ───────────────────────────────────────────────
-    if (route === 'pg-single') {
+    if (plan.route === 'pg-single') {
       const nodeChip = chips.find((c) => c.kind === 'node') as QueryNodeChip;
       const result = await executePgSingle(nodeChip, limit);
-      return NextResponse.json(result, { headers: NO_CACHE });
-    }
-
-    // ── pg-chain ────────────────────────────────────────────────
-    if (route === 'pg-chain') {
-      const result = await executePgChain(chips, resolvedEdges, limit);
-      return NextResponse.json(result, { headers: NO_CACHE });
-    }
-
-    // ── kuzu-guided ─────────────────────────────────────────────
-    // Compile chips → Cypher, then execute with scoped hydration
-    const compilerChips = chips.map((c) => {
-      if (c.kind === 'node') return { kind: 'node' as const, label: c.label, filter: c.filter };
-      if (c.kind === 'path') return { kind: 'path' as const, minDepth: c.minDepth, maxDepth: c.maxDepth };
-      return { kind: 'rel' as const, label: c.label };
-    });
-    const cypher = compileCypher(compilerChips, limit);
-
-    if (!cypher) {
       return NextResponse.json(
-        { nodes: [], edges: [], route, elapsed: 0 },
+        { ...result, ir },
         { headers: NO_CACHE },
       );
     }
 
-    // Engine selection — same flag as /cypher route
+    // ── pg-chain ────────────────────────────────────────────────
+    if (plan.route === 'pg-chain') {
+      // Convert IR edges back to QueryEdgeLabel format for the legacy executor
+      const resolvedEdges: QueryEdgeLabel[] = plan.resolvedEdges.map(e => ({
+        label: e.label ?? '',
+        sourceLabel: ir.nodes.find(n => n.alias === e.source)?.label ?? '',
+        targetLabel: ir.nodes.find(n => n.alias === e.target)?.label ?? '',
+        datasetId: e.datasetId,
+        fromColumn: e.fromColumn,
+        toColumn: e.toColumn,
+      }));
+      const result = await executePgChain(chips, resolvedEdges, limit);
+      return NextResponse.json(
+        { ...result, ir },
+        { headers: NO_CACHE },
+      );
+    }
+
+    // ── kuzu-guided ─────────────────────────────────────────────
+    // STEP 3b: Lower IR → Cypher for Kuzu execution
+    const cypher = lowerIRToCypher(ir);
+
+    if (!cypher) {
+      return NextResponse.json(
+        { nodes: [], edges: [], route: plan.route, elapsed: 0, ir },
+        { headers: NO_CACHE },
+      );
+    }
+
+    // Build hydration scope from IR (replaces legacy classifyChips scope)
+    const scope = {
+      nodeScopes: ir.nodes.map(n => ({
+        label: n.label,
+        datasetId: n.datasetId,
+        idColumns: n.idColumns,
+        properties: n.properties.map(p => ({
+          name: p.name,
+          column: p.column,
+          dataType: p.dataType,
+        })),
+        filter: n.filters[0]
+          ? { column: n.filters[0].column, value: String(n.filters[0].value ?? '') }
+          : undefined,
+      })),
+      edgeScopes: edges,
+    };
+
+    // Engine selection
     const useRemote = isKuzuServiceEnabled();
 
-    // Resolve graphId once for both guided + fallback paths when remote is on
-    let resolvedGraphId: string | null = null;
     if (useRemote) {
       const r = await resolveGraphId(userId, graphId);
       if (!r.ok) {
@@ -113,7 +156,6 @@ export async function POST(req: NextRequest) {
           { status: r.status, headers: NO_CACHE },
         );
       }
-      resolvedGraphId = r.graphId;
     }
 
     const enrichGuidedNode = (n: { id: string; label: string; properties: Record<string, unknown>; display: string }) => ({
@@ -128,13 +170,14 @@ export async function POST(req: NextRequest) {
     const kResult = useRemote
       ? await kuzuGuidedQueryRemote(scope, cypher)
       : await kuzuGuidedQueryLegacy(userId, cypher, scope);
-    
+
     return NextResponse.json(
       {
         nodes: kResult.nodes.map(enrichGuidedNode),
         edges: kResult.edges,
         route: 'kuzu-guided',
         elapsed: Date.now() - t0,
+        ir,
       },
       { headers: NO_CACHE },
     );

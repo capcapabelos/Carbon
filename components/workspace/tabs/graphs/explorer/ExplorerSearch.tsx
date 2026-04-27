@@ -58,7 +58,7 @@ export interface SchemaEdgeLabel {
 
 // ── Chip types ──────────────────────────────────────────────────
 
-interface NodeFilter { column: string; propName: string; value: string }
+interface NodeFilter { column: string; propName: string; value: string; dataType?: string }
 interface ChipNode { kind: 'node'; label: SchemaLabel; filter?: NodeFilter }
 interface ChipRel  { kind: 'rel';  label: string | null }
 interface ChipPath { kind: 'path'; minDepth: number; maxDepth: number }
@@ -276,7 +276,7 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
   // Confirm filter value → stamp it on the current node chip → back to afterNode
   const confirmFilter = useCallback(() => {
     if (!filterProp || !filterValue.trim()) return;
-    const filter: NodeFilter = { column: filterProp.column, propName: filterProp.name, value: filterValue.trim() };
+    const filter: NodeFilter = { column: filterProp.column, propName: filterProp.name, value: filterValue.trim(), dataType: filterProp.dataType };
     setChips((prev) => {
       const next = [...prev];
       // Find last node chip and stamp the filter
@@ -698,7 +698,7 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
                         onClick={() => {
                           // Auto-confirm filter on click (don't force extra Enter)
                           if (filterProp) {
-                            const filter: NodeFilter = { column: filterProp.column, propName: filterProp.name, value: dv.value };
+                            const filter: NodeFilter = { column: filterProp.column, propName: filterProp.name, value: dv.value, dataType: filterProp.dataType };
                             setChips((prev) => {
                               const next = [...prev];
                               for (let i = next.length - 1; i >= 0; i--) {
