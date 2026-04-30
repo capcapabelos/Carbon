@@ -225,6 +225,7 @@ export async function POST(req: NextRequest) {
         cacheHit: result.cacheHit,
         source,
         ir: result.ir,
+        ...(result.tabular ? { tabular: result.tabular } : {}),
         ...(validationWarnings.length > 0 ? { warnings: validationWarnings } : {}),
         ...(nlMeta.explanation ? { explanation: nlMeta.explanation, confidence: nlMeta.confidence } : {}),
       },

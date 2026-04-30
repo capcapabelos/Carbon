@@ -43,11 +43,21 @@ export function compileChipsToIR(
         // Determine operator from the filter.
         // Legacy chips only have column/value — default to smart detection.
         const operator = detectOperator(chip);
+        let parsedValue: string | string[] | undefined = chip.filter.value;
+        
+        if (operator === 'between') {
+          parsedValue = chip.filter.value.split(',').map(v => v.trim());
+        } else if (operator === 'in') {
+          parsedValue = chip.filter.value.split(',').map(v => v.trim()).filter(Boolean);
+        } else if (operator === 'null' || operator === 'not_null') {
+          parsedValue = undefined;
+        }
+
         filters.push({
           property: chip.filter.propName,
           column: chip.filter.column,
           operator,
-          value: chip.filter.value,
+          value: parsedValue,
           dataType: chip.properties.find(p => p.column === chip.filter!.column)?.dataType,
         });
       }

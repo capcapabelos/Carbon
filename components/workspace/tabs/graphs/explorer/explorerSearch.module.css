@@ -233,15 +233,68 @@
 .spinner {
   width: 14px;
   height: 14px;
-  border: 2px solid rgba(255, 255, 255, 0.1);
+  border: 1.8px solid rgba(255, 255, 255, 0.2);
   border-top-color: var(--ws-text-tertiary, #8a8a92);
   border-radius: 50%;
-  animation: spin 0.6s linear infinite;
-  flex-shrink: 0;
+  animation: spin 0.8s linear infinite;
 }
 
 @keyframes spin {
   to { transform: rotate(360deg); }
+}
+
+/* ── Operator UI ── */
+
+.operatorRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+}
+
+.operatorBtn {
+  background: var(--ws-bg-subtle, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  border-radius: 6px;
+  color: var(--ws-text-secondary, #b4b4ba);
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: all 0.1s;
+}
+.operatorBtn:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.08));
+  color: var(--ws-text, #e6e6e8);
+}
+.operatorBtnActive {
+  background: rgba(45, 114, 210, 0.2);
+  border-color: rgba(45, 114, 210, 0.4);
+  color: #5e9ee8;
+}
+
+.betweenRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.betweenInput {
+  flex: 1;
+  background: var(--ws-bg-subtle, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  border-radius: 6px;
+  color: var(--ws-text, #e6e6e8);
+  font-size: 13px;
+  padding: 6px 10px;
+  outline: none;
+}
+.betweenInput:focus {
+  border-color: rgba(45, 114, 210, 0.5);
+}
+.betweenSep {
+  color: var(--ws-text-tertiary, #8a8a92);
+  font-size: 12px;
 }
 
 /* ── Dropdown ── */

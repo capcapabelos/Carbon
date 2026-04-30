@@ -36,6 +36,8 @@ export interface KuzuClientResult {
   edges: UnifiedEdge[];
   /** Server-measured execution time in ms (excludes network). */
   elapsed: number;
+  /** Raw tabular rows for aggregation queries. */
+  raw?: Record<string, unknown>[];
 }
 
 export interface EvictResult {

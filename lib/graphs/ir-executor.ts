@@ -6,7 +6,9 @@
 
 import { planIR } from './ir-planner';
 import { lowerIRToCypher } from './ir-lowering-cypher';
-import { executePgSingle, executePgChain } from './pg-executor';
+import { lowerNodeToSQL } from './ir-lowering-sql';
+import { executePgChain, rowToNodeFromIR } from './pg-executor';
+import { workerDb } from '@/lib/db/worker-pool';
 import { kuzuGuidedQuery as kuzuGuidedQueryLegacy } from './kuzu-engine';
 import {
   isKuzuServiceEnabled,
@@ -16,8 +18,7 @@ import {
 import { resolveGraphId } from './resolve-graph-id';
 import { cacheGet, cacheSet, irCacheKey } from './ir-cache';
 import type { GraphQueryIR, IRRoute, IRExecutionPlan } from './graph-query-ir';
-import type { QueryChip, QueryNodeChip, QueryEdgeLabel } from './query-types';
-import type { UnifiedNode, UnifiedEdge } from './query-types';
+import type { QueryChip, QueryEdgeLabel } from './query-types';
 
 // ── Types ───────────────────────────────────────────────────────
 
@@ -44,6 +45,7 @@ export interface ExecuteIRResult {
   cacheHit: boolean;
   ir: GraphQueryIR;
   plan: IRExecutionPlan;
+  tabular?: { columns: string[]; rows: Record<string, unknown>[] };
 }
 
 // ── Main Entry Point ────────────────────────────────────────────
@@ -76,7 +78,7 @@ export async function executeIR(
   const t0 = Date.now();
 
   // Lower & execute────
-  let result: { nodes: any[]; edges: any[] };
+  let result: { nodes: any[]; edges: any[]; tabular?: { columns: string[]; rows: Record<string, unknown>[] } };
 
   switch (plan.route) {
     case 'pg-single':
@@ -114,6 +116,7 @@ export async function executeIR(
     cacheHit: false,
     ir,
     plan,
+    tabular: result.tabular,
   };
 }
 
@@ -123,17 +126,13 @@ async function executePgSingleFromIR(
   ir: GraphQueryIR,
   ctx: ExecuteIRContext,
 ): Promise<{ nodes: any[]; edges: any[] }> {
-  // Find the matching chip from the original request
-  const nodeChip = ctx.chips?.find((c) => c.kind === 'node') as QueryNodeChip | undefined;
+  const node = ir.nodes[0];
+  const { sql, params } = lowerNodeToSQL(node, ir.limit);
 
-  if (nodeChip) {
-    // Use the legacy executor with the original chip (it knows how to
-    // build the SQL + map rows to UnifiedNodes)
-    return executePgSingle(nodeChip, ir.limit);
-  }
+  const { rows } = await workerDb.query<{ row_index: number; data: Record<string, unknown> }>(sql, params);
+  const nodes = rows.map(r => rowToNodeFromIR(node, r));
 
-  // Fallback for non-chip sources — route through Kuzu
-  return executeKuzuFromIR(ir, ctx);
+  return { nodes, edges: [] };
 }
 
 // ── PG Chain ────────────────────────────────────────────────────
@@ -166,7 +165,7 @@ async function executePgChainFromIR(
 async function executeKuzuFromIR(
   ir: GraphQueryIR,
   ctx: ExecuteIRContext,
-): Promise<{ nodes: any[]; edges: any[] }> {
+): Promise<{ nodes: any[]; edges: any[]; tabular?: { columns: string[]; rows: Record<string, unknown>[] } }> {
   const cypher = lowerIRToCypher(ir);
 
   if (!cypher) {
@@ -187,6 +186,15 @@ async function executeKuzuFromIR(
       filter: n.filters[0]
         ? { column: n.filters[0].column, value: String(n.filters[0].value ?? '') }
         : undefined,
+      irFilters: n.filters.length > 0
+        ? n.filters.map(f => ({
+            property: f.property,
+            column: f.column,
+            operator: f.operator,
+            value: f.value,
+            dataType: f.dataType,
+          }))
+        : undefined,
     })),
     edgeScopes: ctx.edgeLabels ?? [],
   };
@@ -203,6 +211,17 @@ async function executeKuzuFromIR(
   const kResult = useRemote
     ? await kuzuGuidedQueryRemote(scope, cypher)
     : await kuzuGuidedQueryLegacy(ctx.userId, cypher, scope);
+
+  // If aggregation query, extract raw tabular data
+  const hasAggregations = ir.projection.aggregations.length > 0;
+  if (hasAggregations && kResult.raw && kResult.raw.length > 0) {
+    const columns = Object.keys(kResult.raw[0]);
+    return {
+      nodes: [],
+      edges: [],
+      tabular: { columns, rows: kResult.raw },
+    };
+  }
 
   // Enrich guided nodes with datasetId
   const nodes = kResult.nodes.map(n => ({

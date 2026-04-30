@@ -18,7 +18,7 @@ export interface QueryNodeChip {
     dataType: string;
     isId: boolean;
   }>;
-  filter?: { column: string; propName: string; value: string };
+  filter?: { column: string; propName: string; value: string; operator?: string };
 }
 
 export interface QueryRelChip {
@@ -82,6 +82,13 @@ export interface HydrationScope {
     idColumns: string[];
     properties: Array<{ name: string; column: string; dataType: string }>;
     filter?: { column: string; value: string };
+    irFilters?: Array<{
+      property: string;
+      column: string;
+      operator: string;
+      value?: string | string[];
+      dataType?: string;
+    }>;
   }>;
   edgeScopes: QueryEdgeLabel[];
 }

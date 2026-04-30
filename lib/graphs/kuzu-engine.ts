@@ -8,10 +8,12 @@
 
 import { Database, Connection, type QueryResult, type NodeValue, type RelValue } from 'kuzu';
 import supabaseAdmin from '@/lib/db/client';
+import { workerDb } from '@/lib/db/worker-pool';
 import { mkdirSync, writeFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import type { HydrationScope } from './query-types';
+import { isSafeColumn } from './pg-edge-resolver';
 import { buildNodeId } from './query-types';
 
 // ── Types ───────────────────────────────────────────────────────
@@ -427,36 +429,78 @@ export async function kuzuGuidedQuery(
       const propCols = ns.properties.map((p) => `${ident(p.name)} STRING`).join(', ');
       await conn.query(`CREATE NODE TABLE ${lbl} (_row_id INT64, _node_id STRING${propCols ? ', ' + propCols : ''}, PRIMARY KEY(_row_id))`);
 
-      // Push filter to PG if available
-      let sql = `SELECT row_index, data FROM dataset_rows WHERE dataset_id = $1`;
-      const params: unknown[] = [ns.datasetId];
+      let rows: Array<{ row_index: number; data: Record<string, unknown> }>;
 
-      if (ns.filter && /^[a-zA-Z0-9_ .\-]+$/.test(ns.filter.column)) {
-        sql += ` AND data->>'${ns.filter.column}' ILIKE '%' || $2 || '%'`;
-        params.push(ns.filter.value);
+      // Use parameterized SQL with workerDb when IR filters available
+      if (ns.irFilters && ns.irFilters.length > 0) {
+        let sql = `SELECT row_index, data FROM dataset_rows WHERE dataset_id = $1`;
+        const params: unknown[] = [ns.datasetId];
+
+        for (const f of ns.irFilters) {
+          if (!isSafeColumn(f.column)) continue;
+          const col = `data->>'${f.column}'`;
+          const pi = () => `$${params.length + 1}`;
+
+          switch (f.operator) {
+            case 'eq':      params.push(f.value ?? ''); sql += ` AND ${col} = ${pi()}`; break;
+            case 'neq':     params.push(f.value ?? ''); sql += ` AND ${col} != ${pi()}`; break;
+            case 'gt':      params.push(f.value ?? ''); sql += ` AND ${col} > ${pi()}`; break;
+            case 'lt':      params.push(f.value ?? ''); sql += ` AND ${col} < ${pi()}`; break;
+            case 'gte':     params.push(f.value ?? ''); sql += ` AND ${col} >= ${pi()}`; break;
+            case 'lte':     params.push(f.value ?? ''); sql += ` AND ${col} <= ${pi()}`; break;
+            case 'contains': params.push(f.value ?? ''); sql += ` AND ${col} ILIKE '%' || ${pi()} || '%'`; break;
+            case 'regex':   params.push(f.value ?? ''); sql += ` AND ${col} ~ ${pi()}`; break;
+            case 'null':    sql += ` AND ${col} IS NULL`; break;
+            case 'not_null': sql += ` AND ${col} IS NOT NULL`; break;
+            case 'between': {
+              const parts = Array.isArray(f.value) ? f.value : String(f.value ?? '').split(',');
+              if (parts.length === 2) {
+                params.push(parts[0].trim()); sql += ` AND ${col} >= ${pi()}`;
+                params.push(parts[1].trim()); sql += ` AND ${col} <= ${pi()}`;
+              }
+              break;
+            }
+            case 'in': {
+              const vals = Array.isArray(f.value) ? f.value : String(f.value ?? '').split(',').map(v => v.trim()).filter(Boolean);
+              if (vals.length > 0) { params.push(vals); sql += ` AND ${col} = ANY(${pi()}::text[])`; }
+              break;
+            }
+          }
+        }
+
+        sql += ` ORDER BY row_index LIMIT ${MAX_ROWS_PER_LABEL}`;
+        const result = await workerDb.query<{ row_index: number; data: Record<string, unknown> }>(sql, params);
+        rows = result.rows;
+      } else if (ns.filter && /^[a-zA-Z0-9_ .\-]+$/.test(ns.filter.column)) {
+        // Legacy single filter via Supabase client
+        const { data } = await supabaseAdmin
+          .from('dataset_rows')
+          .select('row_index, data')
+          .eq('dataset_id', ns.datasetId)
+          .order('row_index', { ascending: true })
+          .limit(MAX_ROWS_PER_LABEL);
+        
+        // Client-side filter as safety net
+        rows = (data ?? []).filter(row => {
+          const val = String((row.data as any)?.[ns.filter!.column] ?? '').toLowerCase();
+          return val.includes(ns.filter!.value.toLowerCase());
+        }) as any;
+      } else {
+        // No filter — load up to cap
+        const { data } = await supabaseAdmin
+          .from('dataset_rows')
+          .select('row_index, data')
+          .eq('dataset_id', ns.datasetId)
+          .order('row_index', { ascending: true })
+          .limit(MAX_ROWS_PER_LABEL);
+        rows = (data ?? []) as any;
       }
-
-      sql += ` ORDER BY row_index LIMIT ${MAX_ROWS_PER_LABEL}`;
-
-      const { data: rows } = await supabaseAdmin
-        .from('dataset_rows')
-        .select('row_index, data')
-        .eq('dataset_id', ns.datasetId)
-        .order('row_index', { ascending: true })
-        .limit(MAX_ROWS_PER_LABEL);
 
       const pkMap = new Map<string, number>();
       const rawMap = new Map<number, Record<string, unknown>>();
       const csvLines: string[] = [];
 
-      for (const row of rows ?? []) {
-        // If filter provided, skip non-matching rows client-side as safety net
-        if (ns.filter) {
-          const col = ns.filter.column;
-          const val = String((row.data as any)?.[col] ?? '').toLowerCase();
-          if (!val.includes(ns.filter.value.toLowerCase())) continue;
-        }
-
+      for (const row of rows) {
         const rowId = rawMap.size;
         const data = (row.data ?? {}) as Record<string, unknown>;
         rawMap.set(rowId, data);

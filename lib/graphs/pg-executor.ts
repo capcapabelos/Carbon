@@ -160,3 +160,33 @@ async function loadNodes(chip: QueryNodeChip, limit: number): Promise<UnifiedNod
   const { rows } = await workerDb.query<{ row_index: number; data: Record<string, unknown> }>(sql, params);
   return rows.map((r) => rowToNode(chip, r));
 }
+
+// ── IR-based node mapping ──────────────────────────────────────
+
+import type { IRNode } from './graph-query-ir';
+import { buildNodeId, buildDisplay } from './query-types';
+
+/**
+ * Map a raw PG row to a UnifiedNode using IR node metadata.
+ * Used by ir-executor when running SQL generated from IR lowering.
+ */
+export function rowToNodeFromIR(
+  irNode: IRNode,
+  row: { row_index: number; data: Record<string, unknown> },
+): UnifiedNode {
+  const d = row.data ?? {};
+  const id = buildNodeId(irNode.label, irNode.idColumns, d, row.row_index);
+  const props: Record<string, unknown> = {};
+  for (const p of irNode.properties) {
+    const col = p.column ?? p.name;
+    if (col in d) props[p.name] = d[col];
+  }
+  return {
+    id,
+    label: irNode.label,
+    datasetId: irNode.datasetId,
+    properties: props,
+    display: buildDisplay(props, id),
+  };
+}
+
