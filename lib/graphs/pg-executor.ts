@@ -181,12 +181,19 @@ export function rowToNodeFromIR(
     const col = p.column ?? p.name;
     if (col in d) props[p.name] = d[col];
   }
+
+  // 4C: Lineage Tracking
+  const _lineage: Record<string, unknown> = { sourceTable: irNode.datasetId };
+  if (d._source_url) _lineage.sourceUrl = d._source_url;
+  if (d._created_at) _lineage.ingestedAt = d._created_at;
+
   return {
     id,
     label: irNode.label,
     datasetId: irNode.datasetId,
     properties: props,
     display: buildDisplay(props, id),
+    _lineage,
   };
 }
 

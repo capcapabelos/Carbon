@@ -34,12 +34,18 @@ export function rowToNode(
     const col = p.column ?? p.name;
     if (col in d) props[p.name] = d[col];
   }
+
+  const _lineage: Record<string, unknown> = { sourceTable: def.datasetId };
+  if (d._source_url) _lineage.sourceUrl = d._source_url;
+  if (d._created_at) _lineage.ingestedAt = d._created_at;
+
   return {
     id,
     label: def.label,
     datasetId: def.datasetId,
     properties: props,
     display: buildDisplay(props, id),
+    _lineage,
   };
 }
 

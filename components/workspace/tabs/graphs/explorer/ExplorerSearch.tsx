@@ -15,6 +15,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { compileCypher } from '@/lib/graphs/cypher-compiler';
 import styles from './explorerSearch.module.css';
+import TabularResult from './TabularResult';
 
 // ── Types ───────────────────────────────────────────────────────
 
@@ -29,6 +30,7 @@ export interface SearchResult {
 export interface PatternResult {
   nodes: SearchResult[];
   edges: Array<{ id: string; label: string; sourceId: string; targetId: string }>;
+  tabular?: { columns: string[]; rows: Record<string, unknown>[] };
 }
 
 export interface SchemaLabel {
@@ -151,6 +153,7 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
   const [filterValue2, setFilterValue2] = useState(''); // for 'between' operator
 
   const [results, setResults] = useState<SearchResult[]>([]);
+  const [tabularData, setTabularData] = useState<{ columns: string[]; rows: Record<string, unknown>[] } | null>(null);
   const [loading, setLoading] = useState(false);
   const [noResults, setNoResults] = useState(false);
   const [filterText, setFilterText] = useState('');
@@ -353,6 +356,7 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
     setFilterValue2('');
     setDistinctValues([]);
     setNoResults(false);
+    setTabularData(null);
     setStep('afterNode');
     setTimeout(() => inputRef.current?.focus(), 50);
   }, [filterProp, filterOp, filterValue, filterValue2]);
@@ -387,7 +391,7 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
         toColumn: el.toColumn ?? null,
       }));
 
-      const res = await fetch('/api/graphs/explorer/query', {
+      const res = await fetch('/api/graphs/explorer/execute', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId, chips: queryChips, edgeLabels: queryEdges, limit: 30 }),
@@ -395,53 +399,14 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
       const data = await res.json();
 
       if (data.error) {
-        // Fallback: compile to Cypher → KuZu direct
-        const compilerChips = chips.map((c) => {
-          if (c.kind === 'node') return { kind: 'node' as const, label: c.label.label, filter: c.filter };
-          if (c.kind === 'path') return { kind: 'path' as const, minDepth: c.minDepth, maxDepth: c.maxDepth };
-          return { kind: 'rel' as const, label: c.label };
-        });
-        const cypher = compileCypher(compilerChips, 30);
-
-        if (cypher) {
-          const cypherRes = await fetch('/api/graphs/explorer/cypher', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId, cypher }),
-          });
-          const cypherData = await cypherRes.json();
-
-          if (!cypherData.error && (cypherData.nodes?.length > 0)) {
-            const nodes: SearchResult[] = cypherData.nodes.map((n: any) => ({
-              id: n.id, label: n.label, datasetId: '', properties: n.properties ?? {}, display: n.display ?? n.id,
-            }));
-            onPatternResult({ nodes, edges: cypherData.edges ?? [] });
-            reset(); setOpen(false);
-            return;
-          }
-        }
-
-        // Final fallback: legacy search for single-node
-        if (nodeChips.length === 1) {
-          const label = nodeChips[0].label;
-          const f = nodeChips[0].filter;
-          const params = new URLSearchParams({
-            datasetId: label.datasetId, label: label.label,
-            idColumns: JSON.stringify(label.idColumns), properties: JSON.stringify(label.properties),
-            limit: '20',
-          });
-          if (f) { params.set('column', f.column); params.set('value', f.value); }
-          const fallbackRes = await fetch(`/api/graphs/explorer/search?${params}`);
-          const fallbackData = await fallbackRes.json();
-          const found: SearchResult[] = fallbackData.results ?? [];
-          if (found.length > 0) {
-            for (const r of found) onSelect(r);
-            reset(); setOpen(false);
-            return;
-          }
-        }
-
         setNoResults(true); setOpen(true);
+        return;
+      }
+
+      if (data.tabular) {
+        setTabularData(data.tabular);
+        onPatternResult({ nodes: [], edges: [], tabular: data.tabular });
+        reset(); setOpen(false);
         return;
       }
 
@@ -450,7 +415,7 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
         label: n.label,
         datasetId: n.datasetId ?? '',
         properties: n.properties ?? {},
-        display: n.display ?? n.id,
+        display: n.display ?? String(Object.values(n.properties ?? {})[0] ?? n.id),
       }));
 
       if (nodes.length > 0) {
@@ -627,6 +592,27 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
           )}
         </button>
       </div>
+
+      {/* ── Tabular Result Render ── */}
+      {tabularData && (
+        <div className={styles.tabularOverlay}>
+          <div className={styles.tabularHeader}>
+            <button className={styles.saveViewBtn} onClick={() => {
+              // Implementation of saving view
+              alert("View Saved (Implementation pending)");
+            }}>
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M14 2H2v12h12V2zm-2 10H4v-2h8v2zm0-4H4V6h8v2z" />
+              </svg>
+              Save View
+            </button>
+            <button className={styles.clearTabularBtn} onClick={() => setTabularData(null)}>
+              Close
+            </button>
+          </div>
+          <TabularResult columns={tabularData.columns} rows={tabularData.rows} />
+        </div>
+      )}
 
       {/* ── Dropdown ── */}
       {open && (

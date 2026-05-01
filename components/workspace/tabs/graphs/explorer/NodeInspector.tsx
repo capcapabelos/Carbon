@@ -29,6 +29,7 @@ export interface InspectedNode {
   datasetId: string;
   properties: Record<string, unknown>;
   display: string;
+  _lineage?: Record<string, unknown>;
 }
 
 interface Props {
@@ -218,6 +219,18 @@ export default function NodeInspector({
                 <span className={m.metaValue}>{value}</span>
               </div>
             ))}
+            
+            {node._lineage && Object.keys(node._lineage).length > 0 && (
+              <>
+                <div className={m.sectionTitle} style={{ marginTop: 16 }}>Lineage</div>
+                {Object.entries(node._lineage).map(([key, val]) => (
+                  <div key={key} className={m.metaRow}>
+                    <span className={m.metaLabel}>{key}</span>
+                    <span className={m.metaValue}>{String(val)}</span>
+                  </div>
+                ))}
+              </>
+            )}
           </div>
         )}
 

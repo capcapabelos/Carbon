@@ -57,6 +57,12 @@ export interface UnifiedNode {
   datasetId: string;
   properties: Record<string, unknown>;
   display: string;
+  _lineage?: {
+    sourceTable?: string;
+    sourceUrl?: string;
+    ingestedAt?: string;
+    [key: string]: unknown;
+  };
 }
 
 export interface UnifiedEdge {

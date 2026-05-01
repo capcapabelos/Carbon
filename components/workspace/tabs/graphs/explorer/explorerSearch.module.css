@@ -480,3 +480,56 @@
   font-size: 12.5px;
   color: var(--ws-text-tertiary, #8a8a92);
 }
+
+/* ── Tabular Overlay ── */
+
+.tabularOverlay {
+  position: absolute;
+  top: 60px; /* Below the input bar */
+  left: 0;
+  width: 100%;
+  max-width: 600px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tabularHeader {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.saveViewBtn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--ws-brand, #2d72d2);
+  color: white;
+  border: none;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+.saveViewBtn:hover {
+  opacity: 0.9;
+}
+
+.clearTabularBtn {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ws-text, #e6e6e8);
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.clearTabularBtn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
