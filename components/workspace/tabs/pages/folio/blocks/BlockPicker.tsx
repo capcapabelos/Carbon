@@ -566,6 +566,18 @@ export default function BlockPicker({ onInsert, onClose }: BlockPickerProps) {
     if (!selectedId) return;
     if (selectedId === 'table') {
       onInsert(selectedId, { rows: tableRows, cols: tableCols });
+    } else if (selectedId === 'image') {
+      const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/*';
+      input.onchange = (ev) => {
+        const file = (ev.target as HTMLInputElement)?.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (re) => {
+          onInsert('image', { url: re.target?.result, layout: 'inline' });
+        };
+        reader.readAsDataURL(file);
+      };
+      input.click();
     } else {
       onInsert(selectedId);
     }
@@ -612,6 +624,18 @@ export default function BlockPicker({ onInsert, onClose }: BlockPickerProps) {
                     onDoubleClick={() => {
                       if (block.id === 'table') {
                         onInsert(block.id, { rows: tableRows, cols: tableCols });
+                      } else if (block.id === 'image') {
+                        const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/*';
+                        input.onchange = (ev) => {
+                          const file = (ev.target as HTMLInputElement)?.files?.[0];
+                          if (!file) return;
+                          const reader = new FileReader();
+                          reader.onload = (re) => {
+                            onInsert('image', { url: re.target?.result, layout: 'inline' });
+                          };
+                          reader.readAsDataURL(file);
+                        };
+                        input.click();
                       } else {
                         onInsert(block.id);
                       }

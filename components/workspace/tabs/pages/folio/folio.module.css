@@ -253,7 +253,7 @@
 }
 
 /* Selected — blue accent border */
-.editorContent [data-block-id][data-block-selected="true"] {
+.editorContent [data-block-id]:not([data-block-type="image"])[data-block-selected="true"] {
   border-color: #2d72d2;
   box-shadow: 0 0 0 1px rgba(45, 114, 210, 0.15);
 }

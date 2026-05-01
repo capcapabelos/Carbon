@@ -8,7 +8,15 @@
 
 'use client';
 
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
+import { BlockEditorAPI } from './blocks/types';
+import { buildImageDOM, upgradeRawImageToBlock } from './blocks/ImageBlock';
+import { buildVideoDOM } from './blocks/VideoBlock';
+import { buildToggleDOM } from './blocks/ToggleBlock';
+import { buildCalloutDOM } from './blocks/CalloutBlock';
+import { buildMermaidDOM } from './blocks/MermaidBlock';
+import { buildFileDOM, buildBookmarkDOM, buildChartDOM, buildChecklistDOM, buildQuoteDOM, buildCodeBlockDOM, buildMathEquationDOM, buildColumnsDOM } from './blocks/BasicBlocks';
+
 import { renderToStaticMarkup } from 'react-dom/server';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
@@ -76,27 +84,27 @@ const SAVE_URL = '/api/pages/save';
 // ============================================================================
 
 const I = {
-  undo: <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M3 7h7a3 3 0 110 6H8"/><path d="M6 4L3 7l3 3"/></svg>,
-  redo: <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M13 7H6a3 3 0 100 6h2"/><path d="M10 4l3 3-3 3"/></svg>,
-  bold: <span style={{fontWeight:700,fontSize:14}}>B</span>,
-  italic: <span style={{fontStyle:'italic',fontWeight:600,fontSize:14}}>I</span>,
-  underline: <span style={{textDecoration:'underline',fontWeight:600,fontSize:14}}>U</span>,
-  strike: <span style={{textDecoration:'line-through',fontWeight:600,fontSize:14}}>S</span>,
-  code: <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M5 4L2 8l3 4M11 4l3 4-3 4"/></svg>,
-  link: <svg width={15} height={15} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M6.5 9.5a3 3 0 004 0l2-2a3 3 0 00-4-4l-1 1"/><path d="M9.5 6.5a3 3 0 00-4 0l-2 2a3 3 0 004 4l1-1"/></svg>,
-  align: <svg width={15} height={15} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3h12M2 6.5h8M2 10h12M2 13.5h6"/></svg>,
-  image: <svg width={15} height={15} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.5" cy="6.5" r="1.2"/><path d="M2 11l3-3 2 2 3-3 4 4"/></svg>,
-  comment: <svg width={15} height={15} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M2 3a1 1 0 011-1h10a1 1 0 011 1v7a1 1 0 01-1 1H6l-3 3V3z"/></svg>,
-  more: <svg width={16} height={16} viewBox="0 0 16 16" fill="currentColor"><circle cx="3" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="13" cy="8" r="1.3"/></svg>,
-  settings: <svg width={15} height={15} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><circle cx="8" cy="8" r="2"/><path d="M8 2v2M8 12v2M2 8h2M12 8h2M3.8 3.8l1.4 1.4M10.8 10.8l1.4 1.4M3.8 12.2l1.4-1.4M10.8 5.2l1.4-1.4"/></svg>,
-  textColor: <svg width={15} height={15} viewBox="0 0 16 16" fill="none"><text x="4" y="11" fontSize="11" fontWeight="700" fill="currentColor">A</text><rect x="3" y="13" width="10" height="2" rx="0.5" fill="#2d72d2"/></svg>,
-  highlight: <svg width={15} height={15} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M3 13l2-2 6-6 2 2-6 6-2 2-2-2z"/><path d="M9 3l4 4"/></svg>,
-  widget: <svg width={14} height={14} viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M7 2v10M2 7h10"/></svg>,
-  outline: <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M4 3h8M4 6h6M4 9h8M4 12h5"/></svg>,
-  docLinks: <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M6.5 9.5a2.5 2.5 0 003.5 0l1.5-1.5a2.5 2.5 0 00-3.5-3.5L7 5.5"/><path d="M9.5 6.5a2.5 2.5 0 00-3.5 0L4.5 8a2.5 2.5 0 003.5 3.5L9 10.5"/></svg>,
-  history: <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><circle cx="8" cy="8" r="6"/><path d="M8 5v3l2 1.5"/></svg>,
-  docInfo: <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M10 2H5a1.5 1.5 0 00-1.5 1.5v9A1.5 1.5 0 005 14h6a1.5 1.5 0 001.5-1.5V5.5L10 2z"/><path d="M10 2v4h2.5"/><path d="M7 8h2M7 10.5h1"/></svg>,
-  chev: <svg width={8} height={8} viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3l2 2 2-2"/></svg>,
+  undo: <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M3 7h7a3 3 0 110 6H8" /><path d="M6 4L3 7l3 3" /></svg>,
+  redo: <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M13 7H6a3 3 0 100 6h2" /><path d="M10 4l3 3-3 3" /></svg>,
+  bold: <span style={{ fontWeight: 700, fontSize: 14 }}>B</span>,
+  italic: <span style={{ fontStyle: 'italic', fontWeight: 600, fontSize: 14 }}>I</span>,
+  underline: <span style={{ textDecoration: 'underline', fontWeight: 600, fontSize: 14 }}>U</span>,
+  strike: <span style={{ textDecoration: 'line-through', fontWeight: 600, fontSize: 14 }}>S</span>,
+  code: <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M5 4L2 8l3 4M11 4l3 4-3 4" /></svg>,
+  link: <svg width={15} height={15} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M6.5 9.5a3 3 0 004 0l2-2a3 3 0 00-4-4l-1 1" /><path d="M9.5 6.5a3 3 0 00-4 0l-2 2a3 3 0 004 4l1-1" /></svg>,
+  align: <svg width={15} height={15} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3h12M2 6.5h8M2 10h12M2 13.5h6" /></svg>,
+  image: <svg width={15} height={15} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><rect x="2" y="3" width="12" height="10" rx="1.5" /><circle cx="5.5" cy="6.5" r="1.2" /><path d="M2 11l3-3 2 2 3-3 4 4" /></svg>,
+  comment: <svg width={15} height={15} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M2 3a1 1 0 011-1h10a1 1 0 011 1v7a1 1 0 01-1 1H6l-3 3V3z" /></svg>,
+  more: <svg width={16} height={16} viewBox="0 0 16 16" fill="currentColor"><circle cx="3" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="13" cy="8" r="1.3" /></svg>,
+  settings: <svg width={15} height={15} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><circle cx="8" cy="8" r="2" /><path d="M8 2v2M8 12v2M2 8h2M12 8h2M3.8 3.8l1.4 1.4M10.8 10.8l1.4 1.4M3.8 12.2l1.4-1.4M10.8 5.2l1.4-1.4" /></svg>,
+  textColor: <svg width={15} height={15} viewBox="0 0 16 16" fill="none"><text x="4" y="11" fontSize="11" fontWeight="700" fill="currentColor">A</text><rect x="3" y="13" width="10" height="2" rx="0.5" fill="#2d72d2" /></svg>,
+  highlight: <svg width={15} height={15} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M3 13l2-2 6-6 2 2-6 6-2 2-2-2z" /><path d="M9 3l4 4" /></svg>,
+  widget: <svg width={14} height={14} viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M7 2v10M2 7h10" /></svg>,
+  outline: <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M4 3h8M4 6h6M4 9h8M4 12h5" /></svg>,
+  docLinks: <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M6.5 9.5a2.5 2.5 0 003.5 0l1.5-1.5a2.5 2.5 0 00-3.5-3.5L7 5.5" /><path d="M9.5 6.5a2.5 2.5 0 00-3.5 0L4.5 8a2.5 2.5 0 003.5 3.5L9 10.5" /></svg>,
+  history: <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><circle cx="8" cy="8" r="6" /><path d="M8 5v3l2 1.5" /></svg>,
+  docInfo: <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M10 2H5a1.5 1.5 0 00-1.5 1.5v9A1.5 1.5 0 005 14h6a1.5 1.5 0 001.5-1.5V5.5L10 2z" /><path d="M10 2v4h2.5" /><path d="M7 8h2M7 10.5h1" /></svg>,
+  chev: <svg width={8} height={8} viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3l2 2 2-2" /></svg>,
 };
 
 // ============================================================================
@@ -188,12 +196,12 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     try {
       const parser = new DOMParser();
       const doc = parser.parseFromString(htmlString, 'text/html');
-      
+
       const scripts = doc.querySelectorAll('script');
       scripts.forEach(s => s.remove());
-      
+
       const allowedBlocks = ['quote', 'toggle', 'code-block', 'math-equation', 'table', 'checklist', 'page-break', 'callout', 'image', 'video', 'file', 'bookmark', 'mermaid', 'chart', 'columns', 'current-date', 'resource-link', 'object-property', 'object-media'];
-      
+
       const blocks = doc.querySelectorAll('[data-block-id]');
       blocks.forEach(block => {
         const type = block.getAttribute('data-block-type');
@@ -203,7 +211,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
           block.setAttribute('data-block-selected', 'false');
         }
       });
-      
+
       return doc.body.innerHTML;
     } catch {
       return htmlString;
@@ -278,7 +286,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     try {
       navigator.sendBeacon(SAVE_URL, new Blob([payload], { type: 'application/json' }));
     } catch {
-      try { fetch(SAVE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true }); } catch {}
+      try { fetch(SAVE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true }); } catch { }
     }
   }, [userId, doc.id]);
 
@@ -291,7 +299,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       }
     };
     document.addEventListener('visibilitychange', h);
-    return () => document.removeEventListener('visibilitychange', h);
+  return () => document.removeEventListener('visibilitychange', h);
   }, [doBeaconSave, snapshotContent]);
 
   // ── beforeunload ──
@@ -323,7 +331,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         try {
           navigator.sendBeacon(SAVE_URL, new Blob([payload], { type: 'application/json' }));
         } catch {
-          try { fetch(SAVE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true }); } catch {}
+          try { fetch(SAVE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true }); } catch { }
         }
       }
     };
@@ -343,14 +351,16 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
   // HANDLERS
   // ════════════════════════════════════════════════════════════
 
+  
+
   const handleInput = useCallback(() => {
     triggerAutoSave();
-    
+
     // Slash command support
     const sel = window.getSelection();
     if (!sel || !sel.focusNode) return;
     const node = sel.focusNode;
-    
+
     if (node.nodeType === 3 && node.textContent === '/') {
       const parent = node.parentElement;
       if (parent && parent.tagName === 'P' && parent.textContent === '/') {
@@ -360,10 +370,6 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         setShowBlockPicker(true);
       }
     }
-  }, [triggerAutoSave]);
-
-  const handlePaste = useCallback(() => {
-    triggerAutoSave();
   }, [triggerAutoSave]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
@@ -435,40 +441,9 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
   }, [flushSave, snapshotContent]);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault(); 
+    e.preventDefault();
   }, []);
 
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    const dragData = e.dataTransfer.getData('application/folio-block');
-    if (!dragData) return;
-    
-    try {
-      const { blockId } = JSON.parse(dragData);
-      const editor = editorRef.current;
-      if (!editor) return;
-      
-      const draggedEl = editor.querySelector(`[data-block-id="${blockId}"]`);
-      if (!draggedEl) return;
-      
-      const children = Array.from(editor.children) as HTMLElement[];
-      let targetEl = null;
-      for (const child of children) {
-        const rect = child.getBoundingClientRect();
-        if (e.clientY < rect.top + rect.height / 2) {
-          targetEl = child;
-          break;
-        }
-      }
-      
-      if (targetEl && targetEl !== draggedEl) {
-        editor.insertBefore(draggedEl, targetEl);
-      } else if (!targetEl) {
-        editor.appendChild(draggedEl);
-      }
-      triggerAutoSave();
-    } catch {}
-  }, [triggerAutoSave]);
 
   // ════════════════════════════════════════════════════════════
   // FORMAT TRACKING
@@ -552,6 +527,14 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     return `<span style="font-family:Georgia,serif;font-style:italic;color:var(--ws-text)">${expr.replace(/</g, '&lt;')}</span>`;
   }, []);
 
+  const editorAPI: BlockEditorAPI = useMemo(() => ({
+    setActiveBlock,
+    setActiveBlockEl,
+    setShowBlockSidebar,
+    triggerAutoSave,
+    renderLatex
+  }), [setActiveBlock, setActiveBlockEl, setShowBlockSidebar, triggerAutoSave, renderLatex]);
+
   // Load KaTeX CSS + JS from CDN on mount
   useEffect(() => {
     if ((window as any).katex) return;
@@ -576,57 +559,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
   // ════════════════════════════════════════════════════════════
 
   /** Build or rebuild the checklist DOM inside a wrapper element */
-  const buildChecklistDOM = useCallback((wrapper: HTMLElement, settings: any) => {
-    wrapper.innerHTML = '';
-
-    // Progress bar
-    if (settings.showProgress) {
-      const checked = settings.items.filter((it: any) => it.checked).length;
-      const total = settings.items.length;
-      const pct = total > 0 ? Math.round((checked / total) * 100) : 0;
-
-      const progress = document.createElement('div');
-      progress.setAttribute('data-checklist-progress', 'true');
-      progress.style.cssText = 'display:flex;align-items:center;gap:10px;padding:4px 0 10px;font-size:12px;color:var(--ws-text-tertiary);';
-      progress.innerHTML = `
-        <div style="flex:1;height:4px;background:var(--ws-border);border-radius:2px;overflow:hidden">
-          <div style="height:100%;width:${pct}%;background:#2d72d2;border-radius:2px;transition:width 0.2s"></div>
-        </div>
-        <span>${checked}/${total}</span>
-      `;
-      wrapper.appendChild(progress);
-    }
-
-    // Items
-    const list = document.createElement('div');
-    list.setAttribute('data-checklist-list', 'true');
-    list.style.cssText = 'display:flex;flex-direction:column;gap:2px;';
-
-    for (const item of settings.items) {
-      if (settings.hideChecked && item.checked) continue;
-      const row = buildChecklistItem(item, wrapper, settings);
-      list.appendChild(row);
-    }
-
-    wrapper.appendChild(list);
-
-    // "Add item" button
-    const addBtn = document.createElement('button');
-    addBtn.style.cssText = 'display:flex;align-items:center;gap:6px;border:none;background:none;color:var(--ws-text-tertiary);font-size:13px;cursor:pointer;padding:6px 4px;font-family:inherit;margin-top:2px;';
-    addBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M7 2v10M2 7h10"/></svg> Add item`;
-    addBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const newItem = { id: `item-${Date.now()}`, text: '', checked: false };
-      settings.items.push(newItem);
-      rebuildChecklist(wrapper, settings);
-      requestAnimationFrame(() => {
-        const inputs = wrapper.querySelectorAll<HTMLInputElement>('input[data-checklist-text]');
-        const last = inputs[inputs.length - 1];
-        last?.focus();
-      });
-    });
-    wrapper.appendChild(addBtn);
-  }, []);
+  
 
   /** Build a single checklist item row */
   const buildChecklistItem = useCallback((item: any, wrapper: HTMLElement, settings: any): HTMLElement => {
@@ -735,7 +668,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
   /** Full rebuild — persist + reconstruct DOM. Use for structural changes (add/remove/check). */
   const rebuildChecklist = useCallback((wrapper: HTMLElement, settings: any) => {
     wrapper.setAttribute('data-block-settings', JSON.stringify(settings));
-    buildChecklistDOM(wrapper, settings);
+    buildChecklistDOM(wrapper, settings, editorAPI);
     const blockId = wrapper.getAttribute('data-block-id') || '';
     setActiveBlock(prev => prev?.id === blockId ? { ...prev, settings: { ...settings } } : prev);
     triggerAutoSave();
@@ -746,494 +679,17 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
   // ════════════════════════════════════════════════════════════
 
   /** Build or rebuild the callout DOM inside a wrapper element */
-  const buildCalloutDOM = useCallback((wrapper: HTMLElement, settings: any) => {
-    const preset = getPreset(settings.style || 'info');
-    const borderStyle = settings.showBorder !== false
-      ? `border:1px solid ${preset.border};`
-      : 'border:none;';
+  
 
-    wrapper.innerHTML = '';
-    wrapper.style.cssText = `
-      ${borderStyle}
-      background:${preset.bg};
-      border-radius:8px;
-      overflow:hidden;
-    `;
+  
 
-    // Header row (icon + title + optional collapse toggle)
-    const header = document.createElement('div');
-    header.setAttribute('data-callout-header', 'true');
-    header.style.cssText = `display:flex;align-items:center;gap:10px;padding:12px 16px;${settings.collapsible ? 'cursor:pointer;' : ''}`;
+  
 
-    // Collapse arrow (if collapsible)
-    if (settings.collapsible) {
-      const arrow = document.createElement('span');
-      arrow.style.cssText = `flex-shrink:0;transition:transform 0.15s;transform:rotate(${settings.collapsed ? '0deg' : '90deg'});color:${preset.accent};`;
-      arrow.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 2l4 4-4 4"/></svg>';
-      header.appendChild(arrow);
+  
 
-      header.addEventListener('click', (e) => {
-        e.stopPropagation();
-        settings.collapsed = !settings.collapsed;
-        wrapper.setAttribute('data-block-settings', JSON.stringify(settings));
-        buildCalloutDOM(wrapper, settings);
-        // Activate in sidebar
-        const blockId = wrapper.getAttribute('data-block-id') || '';
-        setActiveBlock({ id: blockId, type: 'callout', settings: { ...settings } });
-        setActiveBlockEl(wrapper);
-        setShowBlockSidebar(true);
-        triggerAutoSave();
-      });
-    }
+  
 
-    // Icon
-    const iconEl = document.createElement('span');
-    iconEl.style.cssText = 'font-size:18px;flex-shrink:0;line-height:1;';
-    iconEl.textContent = settings.icon || preset.icon;
-    header.appendChild(iconEl);
-
-    // Title (editable)
-    const titleEl = document.createElement('input');
-    titleEl.type = 'text';
-    titleEl.value = settings.title || '';
-    titleEl.placeholder = preset.label;
-    titleEl.style.cssText = `flex:1;border:none;outline:none;background:transparent;font-size:14px;font-weight:600;font-family:inherit;padding:0;color:${preset.text};`;
-    titleEl.addEventListener('input', (e) => {
-      e.stopPropagation();
-      settings.title = titleEl.value;
-      wrapper.setAttribute('data-block-settings', JSON.stringify(settings));
-      triggerAutoSave();
-    });
-    titleEl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const bodyEl = wrapper.querySelector('[data-callout-body] [contenteditable]') as HTMLElement;
-        bodyEl?.focus();
-      }
-    });
-    header.appendChild(titleEl);
-
-    wrapper.appendChild(header);
-
-    // Body (editable rich text) — hidden if collapsed
-    if (!settings.collapsed) {
-      const bodyWrap = document.createElement('div');
-      bodyWrap.setAttribute('data-callout-body', 'true');
-      bodyWrap.style.cssText = 'padding:0 16px 14px 44px;';
-
-      const bodyContent = document.createElement('div');
-      bodyContent.setAttribute('contenteditable', 'true');
-      bodyContent.style.cssText = `font-size:14px;line-height:1.6;color:${preset.text};outline:none;min-height:20px;`;
-
-      // Preserve existing body content on rebuild
-      const existingBody = wrapper.getAttribute('data-callout-content') || '';
-      bodyContent.innerHTML = existingBody || '<p style="margin:0">Type your content here…</p>';
-
-      bodyContent.addEventListener('input', (e) => {
-        e.stopPropagation();
-        wrapper.setAttribute('data-callout-content', bodyContent.innerHTML);
-        triggerAutoSave();
-      });
-
-      // Prevent the editor from handling events inside the callout body
-      bodyContent.addEventListener('keydown', (e) => { e.stopPropagation(); });
-
-      bodyWrap.appendChild(bodyContent);
-      wrapper.appendChild(bodyWrap);
-    }
-  }, [triggerAutoSave]);
-
-  // ════════════════════════════════════════════════════════════
-  // QUOTE — DOM builder
-  // ════════════════════════════════════════════════════════════
-
-  const buildQuoteDOM = useCallback((wrapper: HTMLElement, settings: QuoteSettings) => {
-    const styleMap: Record<string, { border: string; width: string }> = {
-      default: { border: 'var(--ws-border-strong)', width: '3px' },
-      accent: { border: '#2d72d2', width: '3px' },
-      minimal: { border: 'var(--ws-text-quaternary)', width: '2px' },
-      bold: { border: 'var(--ws-text)', width: '4px' },
-    };
-    const s = styleMap[settings.style] || styleMap.accent;
-
-    // Preserve existing body
-    const existingBody = wrapper.getAttribute('data-quote-content') || '';
-    wrapper.innerHTML = '';
-    wrapper.style.cssText = `border-left:${s.width} solid ${s.border};padding:8px 20px;margin:4px 0;`;
-
-    // Editable body
-    const body = document.createElement('div');
-    body.setAttribute('contenteditable', 'true');
-    body.setAttribute('data-quote-body', 'true');
-    body.style.cssText = 'font-size:15px;line-height:1.7;color:var(--ws-text-secondary);font-style:italic;outline:none;min-height:22px;';
-    body.innerHTML = existingBody || '<p style="margin:0">Type a quote…</p>';
-    body.addEventListener('input', (e) => {
-      e.stopPropagation();
-      wrapper.setAttribute('data-quote-content', body.innerHTML);
-      triggerAutoSave();
-    });
-    body.addEventListener('keydown', (e) => { e.stopPropagation(); });
-    wrapper.appendChild(body);
-
-    // Attribution
-    if (settings.showAttribution && settings.attribution) {
-      const attr = document.createElement('div');
-      attr.style.cssText = 'margin-top:8px;font-size:13px;color:var(--ws-text-tertiary);font-style:normal;';
-      attr.textContent = `— ${settings.attribution}`;
-      wrapper.appendChild(attr);
-    }
-  }, [triggerAutoSave]);
-
-  // ════════════════════════════════════════════════════════════
-  // TOGGLE — DOM builder
-  // ════════════════════════════════════════════════════════════
-
-  const buildToggleDOM = useCallback((wrapper: HTMLElement, settings: ToggleSettings) => {
-    const isExpanded = wrapper.getAttribute('data-toggle-expanded') !== 'false';
-    // On first build, use defaultExpanded
-    const expanded = wrapper.hasAttribute('data-toggle-expanded') ? isExpanded : settings.defaultExpanded;
-
-    const existingContent = wrapper.getAttribute('data-toggle-content') || '';
-    wrapper.innerHTML = '';
-    wrapper.style.cssText = 'border:1px solid var(--ws-border-strong);border-radius:6px;overflow:hidden;';
-    wrapper.setAttribute('data-toggle-expanded', String(expanded));
-
-    // Header
-    const header = document.createElement('div');
-    header.style.cssText = 'display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--ws-bg-subtle);cursor:pointer;user-select:none;';
-
-    // Arrow
-    const arrow = document.createElement('span');
-    arrow.style.cssText = `flex-shrink:0;transition:transform 0.15s;transform:rotate(${expanded ? '90deg' : '0deg'});color:var(--ws-text-tertiary);`;
-    arrow.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 2l4 4-4 4"/></svg>';
-    header.appendChild(arrow);
-
-    // Heading input
-    const headingEl = document.createElement('input');
-    headingEl.type = 'text';
-    headingEl.value = settings.heading || '';
-    headingEl.placeholder = 'Toggle heading…';
-    headingEl.style.cssText = 'flex:1;border:none;outline:none;background:transparent;font-size:14px;font-weight:600;font-family:inherit;padding:0;color:var(--ws-text);';
-    headingEl.addEventListener('input', (e) => {
-      e.stopPropagation();
-      settings.heading = headingEl.value;
-      wrapper.setAttribute('data-block-settings', JSON.stringify(settings));
-      triggerAutoSave();
-    });
-    headingEl.addEventListener('keydown', (e) => { e.stopPropagation(); });
-    headingEl.addEventListener('click', (e) => { e.stopPropagation(); });
-    header.appendChild(headingEl);
-
-    // Toggle click on header (but not on input)
-    header.addEventListener('click', (e) => {
-      if (e.target === headingEl) return;
-      e.stopPropagation();
-      const next = !( wrapper.getAttribute('data-toggle-expanded') === 'true' );
-      wrapper.setAttribute('data-toggle-expanded', String(next));
-      buildToggleDOM(wrapper, settings);
-      // Sync sidebar
-      const blockId = wrapper.getAttribute('data-block-id') || '';
-      setActiveBlock({ id: blockId, type: 'toggle', settings: { ...settings } });
-      setActiveBlockEl(wrapper);
-      setShowBlockSidebar(true);
-      triggerAutoSave();
-    });
-
-    wrapper.appendChild(header);
-
-    // Body (editable, only when expanded)
-    if (expanded) {
-      const body = document.createElement('div');
-      body.setAttribute('data-toggle-body', 'true');
-      body.style.cssText = 'padding:12px 16px;border-top:1px solid var(--ws-border);';
-
-      const bodyContent = document.createElement('div');
-      bodyContent.setAttribute('contenteditable', 'true');
-      bodyContent.style.cssText = 'font-size:14px;line-height:1.7;color:var(--ws-text);outline:none;min-height:24px;';
-      bodyContent.innerHTML = existingContent || '<p style="margin:0">Toggle content…</p>';
-      bodyContent.addEventListener('input', (e) => {
-        e.stopPropagation();
-        wrapper.setAttribute('data-toggle-content', bodyContent.innerHTML);
-        triggerAutoSave();
-      });
-      bodyContent.addEventListener('keydown', (e) => { e.stopPropagation(); });
-
-      body.appendChild(bodyContent);
-      wrapper.appendChild(body);
-    }
-  }, [triggerAutoSave]);
-
-  // ════════════════════════════════════════════════════════════
-  // CODE BLOCK — DOM builder
-  // ════════════════════════════════════════════════════════════
-
-  /** Save code settings without rebuild (preserves textarea focus) */
-  const saveCodeBlockSettings = useCallback((wrapper: HTMLElement, settings: CodeBlockSettings) => {
-    wrapper.setAttribute('data-block-settings', JSON.stringify(settings));
-    const blockId = wrapper.getAttribute('data-block-id') || '';
-    setActiveBlock(prev => prev?.id === blockId ? { ...prev, settings: { ...settings } } : prev);
-    triggerAutoSave();
-  }, [triggerAutoSave]);
-
-  const buildCodeBlockDOM = useCallback((wrapper: HTMLElement, settings: CodeBlockSettings) => {
-    wrapper.innerHTML = '';
-    wrapper.style.cssText = 'border-radius:6px;overflow:hidden;border:1px solid var(--ws-border-strong);';
-
-    // Header bar (language label)
-    const header = document.createElement('div');
-    header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:6px 14px;background:var(--ws-bg-subtle);border-bottom:1px solid var(--ws-border);font-size:12px;color:var(--ws-text-secondary);';
-    const langLabel = LANGUAGES.find(l => l.id === settings.language)?.label || settings.language;
-    header.innerHTML = `<span style="font-weight:500">${langLabel}</span><span style="font-size:11px;color:var(--ws-text-quaternary)">Code Block</span>`;
-    wrapper.appendChild(header);
-
-    // Code area
-    const codeArea = document.createElement('div');
-    codeArea.style.cssText = 'display:flex;background:#1e1e2e;';
-
-    // Line numbers
-    if (settings.showLineNumbers) {
-      const gutter = document.createElement('div');
-      gutter.setAttribute('data-code-gutter', 'true');
-      gutter.style.cssText = 'padding:14px 0;min-width:40px;text-align:right;font-family:"SF Mono","Consolas","Menlo",monospace;font-size:13px;line-height:1.6;color:#585b70;user-select:none;border-right:1px solid #313244;';
-      // Compute line numbers from code
-      const lines = (settings.code || '\n').split('\n');
-      gutter.innerHTML = lines.map((_, i) => `<div style="padding:0 10px 0 0">${i + 1}</div>`).join('');
-      codeArea.appendChild(gutter);
-    }
-
-    // Textarea for code input
-    const textarea = document.createElement('textarea');
-    textarea.value = settings.code || '';
-    textarea.placeholder = '// Write your code here…';
-    textarea.spellcheck = false;
-    textarea.style.cssText = `
-      flex:1;
-      padding:14px 16px;
-      background:transparent;
-      color:#cdd6f4;
-      border:none;
-      outline:none;
-      font-family:"SF Mono","Consolas","Menlo",monospace;
-      font-size:13px;
-      line-height:1.6;
-      resize:vertical;
-      min-height:80px;
-      tab-size:2;
-      ${settings.wordWrap ? 'white-space:pre-wrap;word-break:break-all;' : 'white-space:pre;overflow-x:auto;'}
-    `;
-
-    textarea.addEventListener('input', (e) => {
-      e.stopPropagation();
-      settings.code = textarea.value;
-      // Update line numbers without full rebuild
-      if (settings.showLineNumbers) {
-        const gutter = wrapper.querySelector('[data-code-gutter]');
-        if (gutter) {
-          const lines = (textarea.value || '\n').split('\n');
-          gutter.innerHTML = lines.map((_, i) => `<div style="padding:0 10px 0 0">${i + 1}</div>`).join('');
-        }
-      }
-      saveCodeBlockSettings(wrapper, settings);
-    });
-
-    textarea.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      // Tab inserts spaces instead of moving focus
-      if (e.key === 'Tab') {
-        e.preventDefault();
-        const start = textarea.selectionStart;
-        const end = textarea.selectionEnd;
-        textarea.value = textarea.value.substring(0, start) + '  ' + textarea.value.substring(end);
-        textarea.selectionStart = textarea.selectionEnd = start + 2;
-        settings.code = textarea.value;
-        saveCodeBlockSettings(wrapper, settings);
-      }
-    });
-
-    codeArea.appendChild(textarea);
-    wrapper.appendChild(codeArea);
-  }, [saveCodeBlockSettings]);
-
-  // ════════════════════════════════════════════════════════════
-  // MATH EQUATION — DOM builder (block-level KaTeX display)
-  // ════════════════════════════════════════════════════════════
-
-  /** Render a LaTeX expression in display mode */
-  const renderMathDisplay = useCallback((expr: string): string => {
-    if (!expr.trim()) return '<span style="color:var(--ws-text-quaternary);font-style:italic;font-size:16px">Math Equation</span>';
-    try {
-      return katex.renderToString(expr, {
-        throwOnError: true,
-        displayMode: true,
-      });
-    } catch (err: any) {
-      const msg = err?.message || 'Invalid expression';
-      return `<div style="display:flex;align-items:center;justify-content:center;gap:6px;padding:8px 16px;background:rgba(219,55,55,0.06);border:1px solid rgba(219,55,55,0.2);border-radius:6px;font-size:13px;color:#db3737;font-style:italic" title="${msg.replace(/"/g, '&quot;')}">` +
-        `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#db3737" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M8 5v4M8 10.5v.5"/></svg>` +
-        `LaTeX error</div>`;
-    }
-  }, []);
-
-  const buildMathEquationDOM = useCallback((wrapper: HTMLElement, settings: MathEquationSettings) => {
-    wrapper.innerHTML = '';
-    wrapper.style.cssText = 'text-align:center;padding:16px 12px;';
-
-    const rendered = document.createElement('div');
-    rendered.innerHTML = renderMathDisplay(settings.expression);
-    // Force dark-mode text color on KaTeX elements
-    rendered.querySelectorAll('[style]').forEach(el => {
-      (el as HTMLElement).style.removeProperty('color');
-    });
-    wrapper.appendChild(rendered);
-  }, [renderMathDisplay]);
-
-  // ════════════════════════════════════════════════════════════
-  // STUB DOM BUILDERS (Image, Video, etc.)
-  // ════════════════════════════════════════════════════════════
-
-  const buildImageDOM = useCallback((wrapper: HTMLElement, settings: any) => {
-    wrapper.innerHTML = '';
-    wrapper.style.margin = '16px 0';
-    if (!settings?.url) {
-      const ph = document.createElement('div');
-      ph.style.cssText = 'border: 1px dashed var(--ws-border); border-radius: 6px; padding: 32px; text-align: center; color: var(--ws-text-tertiary); background: var(--ws-bg-subtle); cursor: pointer;';
-      ph.innerHTML = `<div style="font-size: 24px; margin-bottom: 8px;">🖼️</div><div style="font-size: 13px; font-weight: 500;">Click to configure Image</div>`;
-      wrapper.appendChild(ph);
-    } else {
-      const img = document.createElement('img');
-      img.src = settings.url;
-      img.alt = settings.altText || 'Image';
-      img.style.cssText = 'max-width: 100%; height: auto; display: block; border-radius: 6px;';
-      wrapper.appendChild(img);
-    }
-  }, []);
-
-  const buildVideoDOM = useCallback((wrapper: HTMLElement, settings: any) => {
-    wrapper.innerHTML = '';
-    wrapper.style.margin = '16px 0';
-    if (!settings?.url) {
-      const ph = document.createElement('div');
-      ph.style.cssText = 'border: 1px dashed var(--ws-border); border-radius: 6px; padding: 32px; text-align: center; color: var(--ws-text-tertiary); background: var(--ws-bg-subtle); cursor: pointer;';
-      ph.innerHTML = `<div style="font-size: 24px; margin-bottom: 8px;">🎥</div><div style="font-size: 13px; font-weight: 500;">Click to configure Video Embed</div>`;
-      wrapper.appendChild(ph);
-    } else {
-      let embedUrl = settings.url;
-      // Convert YouTube watch URL to embed
-      if (embedUrl.includes('youtube.com/watch?v=')) {
-        embedUrl = embedUrl.replace('watch?v=', 'embed/');
-        const ampersand = embedUrl.indexOf('&');
-        if (ampersand > -1) embedUrl = embedUrl.substring(0, ampersand);
-      } else if (embedUrl.includes('youtu.be/')) {
-        embedUrl = embedUrl.replace('youtu.be/', 'youtube.com/embed/');
-        const query = embedUrl.indexOf('?');
-        if (query > -1) embedUrl = embedUrl.substring(0, query);
-      }
-      
-      const iframe = document.createElement('iframe');
-      iframe.src = embedUrl;
-      iframe.style.cssText = 'width: 100%; aspect-ratio: 16/9; border: none; border-radius: 6px;';
-      iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
-      iframe.allowFullscreen = true;
-      wrapper.appendChild(iframe);
-    }
-  }, []);
-
-  const buildFileDOM = useCallback((wrapper: HTMLElement, settings: any) => {
-    wrapper.innerHTML = '';
-    wrapper.style.margin = '8px 0';
-    if (!settings?.url) {
-      const ph = document.createElement('div');
-      ph.style.cssText = 'border: 1px dashed var(--ws-border); border-radius: 6px; padding: 16px; text-align: center; color: var(--ws-text-tertiary); background: var(--ws-bg-subtle); cursor: pointer;';
-      ph.innerHTML = `<div style="font-size: 20px; margin-bottom: 4px;">📎</div><div style="font-size: 13px;">Add File URL</div>`;
-      wrapper.appendChild(ph);
-    } else {
-      const card = document.createElement('a');
-      card.href = settings.url;
-      card.target = '_blank';
-      card.rel = 'noopener noreferrer';
-      card.style.cssText = 'display: flex; align-items: center; padding: 12px 16px; border: 1px solid var(--ws-border); border-radius: 6px; text-decoration: none; color: var(--ws-text); background: var(--ws-bg); transition: background 0.15s; cursor: pointer;';
-      card.innerHTML = `<div style="font-size: 20px; margin-right: 12px; color: var(--ws-text-secondary);">📎</div><div style="flex: 1; min-width: 0;"><div style="font-size: 14px; font-weight: 500; margin-bottom: 2px;">${settings.fileName || 'Download File'}</div><div style="font-size: 12px; color: var(--ws-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 400px;">${settings.url}</div></div>`;
-      wrapper.appendChild(card);
-    }
-  }, []);
-
-  const buildBookmarkDOM = useCallback((wrapper: HTMLElement, settings: any) => {
-    wrapper.innerHTML = '';
-    wrapper.style.margin = '8px 0';
-    if (!settings?.url) {
-      const ph = document.createElement('div');
-      ph.style.cssText = 'border: 1px dashed var(--ws-border); border-radius: 6px; padding: 16px; text-align: center; color: var(--ws-text-tertiary); background: var(--ws-bg-subtle); cursor: pointer;';
-      ph.innerHTML = `<div style="font-size: 20px; margin-bottom: 4px;">🔖</div><div style="font-size: 13px;">Add Bookmark URL</div>`;
-      wrapper.appendChild(ph);
-    } else {
-      const card = document.createElement('a');
-      card.href = settings.url;
-      card.target = '_blank';
-      card.rel = 'noopener noreferrer';
-      card.style.cssText = 'display: flex; border: 1px solid var(--ws-border); border-radius: 6px; text-decoration: none; color: var(--ws-text); overflow: hidden; background: var(--ws-bg); transition: border-color 0.15s;';
-      card.innerHTML = `<div style="padding: 16px; flex: 1; display: flex; flex-direction: column; justify-content: center;"><div style="font-size: 14px; font-weight: 500; margin-bottom: 4px;">${settings.title || settings.url}</div><div style="font-size: 12px; color: var(--ws-text-secondary); margin-bottom: 8px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">${settings.description || ''}</div><div style="font-size: 11px; color: var(--ws-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 300px;">${settings.url}</div></div>`;
-      wrapper.appendChild(card);
-    }
-  }, []);
-
-  const buildMermaidDOM = useCallback((wrapper: HTMLElement, settings: any) => {
-    wrapper.innerHTML = '';
-    wrapper.style.margin = '16px 0';
-    if (!settings?.code) {
-      const ph = document.createElement('div');
-      ph.style.cssText = 'border: 1px dashed var(--ws-border); border-radius: 6px; padding: 32px; text-align: center; color: var(--ws-text-tertiary); background: var(--ws-bg-subtle); cursor: pointer;';
-      ph.innerHTML = `<div style="font-size: 24px; margin-bottom: 8px;">📊</div><div style="font-size: 13px; font-weight: 500;">Click to write Mermaid syntax</div>`;
-      wrapper.appendChild(ph);
-    } else {
-      const container = document.createElement('div');
-      container.style.cssText = 'display: flex; justify-content: center; padding: 16px; border: 1px solid var(--ws-border-subtle); border-radius: 6px; background: var(--ws-bg); overflow: auto;';
-      
-      import('mermaid').then((mermaidObj) => {
-        const mermaid = mermaidObj.default;
-        mermaid.initialize({ startOnLoad: false, theme: 'default' });
-        const id = 'mermaid-' + Math.random().toString(36).substring(2, 9);
-        mermaid.render(id, settings.code).then(({ svg }) => {
-          container.innerHTML = svg;
-        }).catch((err) => {
-          container.innerHTML = `<div style="color: var(--ws-danger); font-size: 12px; font-family: monospace; white-space: pre-wrap;">${err.message || 'Syntax Error'}</div>`;
-        });
-      });
-      wrapper.appendChild(container);
-    }
-  }, []);
-
-  const buildChartDOM = useCallback((wrapper: HTMLElement, settings: any) => {
-    wrapper.innerHTML = '';
-    wrapper.style.margin = '16px 0';
-    if (!settings?.dataJson) {
-      const ph = document.createElement('div');
-      ph.style.cssText = 'border: 1px dashed var(--ws-border); border-radius: 6px; padding: 32px; text-align: center; color: var(--ws-text-tertiary); background: var(--ws-bg-subtle); cursor: pointer;';
-      ph.innerHTML = `<div style="font-size: 24px; margin-bottom: 8px;">📈</div><div style="font-size: 13px; font-weight: 500;">Click to configure Chart JSON</div>`;
-      wrapper.appendChild(ph);
-    } else {
-      const ph = document.createElement('div');
-      ph.style.cssText = 'border: 1px solid var(--ws-border-subtle); border-radius: 6px; padding: 32px; text-align: center; color: var(--ws-text-secondary); background: var(--ws-bg); cursor: pointer;';
-      ph.innerHTML = `<div style="font-size: 32px; margin-bottom: 8px;">📊</div><div style="font-size: 14px; font-weight: 500; text-transform: uppercase;">${settings.type} CHART PREVIEW</div><div style="font-size: 12px; margin-top: 8px; color: var(--ws-text-tertiary);">Interactive Charts are not natively rendered in editor view yet.</div>`;
-      wrapper.appendChild(ph);
-    }
-  }, []);
-
-  const buildColumnsDOM = useCallback((wrapper: HTMLElement) => {
-    wrapper.innerHTML = '';
-    const container = document.createElement('div');
-    container.style.cssText = 'display: flex; gap: 16px; margin: 8px 0; width: 100%;';
-    
-    for (let i=0; i<2; i++) {
-      const col = document.createElement('div');
-      col.style.cssText = 'flex: 1; min-height: 50px; padding: 8px; border: 1px dashed var(--ws-border); border-radius: 6px;';
-      col.setAttribute('contenteditable', 'true');
-      const p = document.createElement('p');
-      p.innerHTML = '<br>';
-      col.appendChild(p);
-      container.appendChild(col);
-    }
-    wrapper.appendChild(container);
-  }, []);
+  
 
   /** Insert a block element into the editor at the current caret */
   const insertBlock = useCallback((blockType: string, meta?: Record<string, any>) => {
@@ -1259,7 +715,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       span.setAttribute('data-block-settings', JSON.stringify(defaultSettings));
       span.setAttribute('data-block-timestamp', new Date().toISOString());
       span.setAttribute('contenteditable', 'false');
-      
+
       span.textContent = dateText;
 
       // Restore saved range
@@ -1290,7 +746,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       setActiveBlockEl(span);
 
       triggerAutoSave();
-      
+
     }
 
     // Future block types: add cases here
@@ -1305,7 +761,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       span.setAttribute('data-block-inline', 'true');
       span.setAttribute('data-block-settings', JSON.stringify(defaultSettings));
       span.setAttribute('contenteditable', 'false');
-      
+
       span.innerHTML = renderLatex(defaultSettings.expression);
       // Strip KaTeX inline color so CSS var(--ws-text) takes over
       span.querySelectorAll('[style]').forEach(el => {
@@ -1340,7 +796,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       setShowBlockSidebar(true);
 
       triggerAutoSave();
-      
+
       return;
     }
 
@@ -1363,7 +819,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
 
       // Build HTML table with editable cells
       const table = document.createElement('table');
-      
+
       table.style.cssText = 'width:100%;border-collapse:collapse;table-layout:fixed;';
       for (let r = 0; r < rows; r++) {
         const tr = document.createElement('tr');
@@ -1415,7 +871,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       setShowBlockSidebar(true);
 
       triggerAutoSave();
-      
+
       return;
     }
 
@@ -1455,7 +911,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       wrapper.setAttribute('contenteditable', 'false');
 
       // Build the checklist DOM
-      buildChecklistDOM(wrapper, defaultSettings);
+      buildChecklistDOM(wrapper, defaultSettings, editorAPI);
 
       // Insert at saved caret position
       const saved = savedSelRange.current;
@@ -1528,13 +984,13 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       wrapper.setAttribute('data-block-type', blockType);
       wrapper.setAttribute('data-block-selected', 'false');
       wrapper.setAttribute('contenteditable', 'false');
-      
-      if (blockType === 'image') buildImageDOM(wrapper, {});
-      else if (blockType === 'video') buildVideoDOM(wrapper, {});
-      else if (blockType === 'file') buildFileDOM(wrapper, {});
-      else if (blockType === 'bookmark') buildBookmarkDOM(wrapper, {});
-      else if (blockType === 'mermaid') buildMermaidDOM(wrapper, {});
-      else if (blockType === 'chart') buildChartDOM(wrapper, {});
+
+      if (blockType === 'image') buildImageDOM(wrapper, meta || {}, editorAPI);
+      else if (blockType === 'video') buildVideoDOM(wrapper, meta || {}, editorAPI);
+      else if (blockType === 'file') buildFileDOM(wrapper, meta || {}, editorAPI);
+      else if (blockType === 'bookmark') buildBookmarkDOM(wrapper, {}, editorAPI);
+      else if (blockType === 'mermaid') buildMermaidDOM(wrapper, {}, editorAPI);
+      else if (blockType === 'chart') buildChartDOM(wrapper, {}, editorAPI);
 
       const saved = savedSelRange.current;
       if (saved && editor.contains(saved.startContainer)) {
@@ -1543,15 +999,15 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         if (insertRef && insertRef.parentNode === editor) editor.insertBefore(wrapper, insertRef.nextSibling);
         else editor.appendChild(wrapper);
       } else editor.appendChild(wrapper);
-      
+
       savedSelRange.current = null;
       const p = document.createElement('p'); p.innerHTML = '<br>';
       editor.insertBefore(p, wrapper.nextSibling);
-      
-      
-      setActiveBlock({ id: blockId, type: blockType, settings: {} });
+
+
+      setActiveBlock({ id: blockId, type: blockType, settings: meta || {} });
       setActiveBlockEl(wrapper);
-      setShowBlockSidebar(true);
+      if (blockType !== 'image') setShowBlockSidebar(true);
       triggerAutoSave();
       return;
     }
@@ -1562,9 +1018,9 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       wrapper.setAttribute('data-block-type', 'columns');
       wrapper.setAttribute('data-block-selected', 'false');
       wrapper.setAttribute('contenteditable', 'false');
-      
-      buildColumnsDOM(wrapper);
-      
+
+      buildColumnsDOM(wrapper, editorAPI);
+
       const saved = savedSelRange.current;
       if (saved && editor.contains(saved.startContainer)) {
         let insertRef: Node | null = saved.startContainer;
@@ -1572,11 +1028,11 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         if (insertRef && insertRef.parentNode === editor) editor.insertBefore(wrapper, insertRef.nextSibling);
         else editor.appendChild(wrapper);
       } else editor.appendChild(wrapper);
-      
+
       savedSelRange.current = null;
       const p = document.createElement('p'); p.innerHTML = '<br>';
       editor.insertBefore(p, wrapper.nextSibling);
-      
+
       setActiveBlock(null);
       setActiveBlockEl(null);
       triggerAutoSave();
@@ -1601,7 +1057,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       wrapper.setAttribute('data-block-selected', 'false');
       wrapper.setAttribute('contenteditable', 'false');
 
-      buildCalloutDOM(wrapper, defaultSettings);
+      buildCalloutDOM(wrapper, defaultSettings, editorAPI);
 
       // Insert at saved caret position
       const saved = savedSelRange.current;
@@ -1684,7 +1140,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       wrapper.setAttribute('data-block-selected', 'false');
       wrapper.setAttribute('contenteditable', 'false');
 
-      buildQuoteDOM(wrapper, defaultSettings);
+      buildQuoteDOM(wrapper, defaultSettings, editorAPI);
 
       const saved = savedSelRange.current;
       if (saved && editor.contains(saved.startContainer)) {
@@ -1729,7 +1185,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       wrapper.setAttribute('data-block-selected', 'false');
       wrapper.setAttribute('contenteditable', 'false');
 
-      buildToggleDOM(wrapper, defaultSettings);
+      buildToggleDOM(wrapper, defaultSettings, editorAPI);
 
       const saved = savedSelRange.current;
       if (saved && editor.contains(saved.startContainer)) {
@@ -1776,7 +1232,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       wrapper.setAttribute('data-block-selected', 'false');
       wrapper.setAttribute('contenteditable', 'false');
 
-      buildCodeBlockDOM(wrapper, defaultSettings);
+      buildCodeBlockDOM(wrapper, defaultSettings, editorAPI);
 
       const saved = savedSelRange.current;
       if (saved && editor.contains(saved.startContainer)) {
@@ -1820,7 +1276,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       wrapper.setAttribute('data-block-selected', 'false');
       wrapper.setAttribute('contenteditable', 'false');
 
-      buildMathEquationDOM(wrapper, defaultSettings);
+      buildMathEquationDOM(wrapper, defaultSettings, editorAPI);
 
       const saved = savedSelRange.current;
       if (saved && editor.contains(saved.startContainer)) {
@@ -1888,7 +1344,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       span.setAttribute('data-block-inline', 'true');
       span.setAttribute('data-block-settings', JSON.stringify(settings));
       span.setAttribute('contenteditable', 'false');
-      
+
       span.innerHTML = `${iconHtml} ${obj.name}`;
       span.style.cssText = `display:inline;padding:1px 8px;background:${color}14;border:1px solid ${color}40;border-radius:4px;font-size:13px;font-weight:500;color:${color};cursor:pointer;user-select:none;vertical-align:baseline;white-space:nowrap;`;
 
@@ -2132,32 +1588,32 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     if (block.type === 'image') {
       const s = block.settings;
       el.setAttribute('data-block-settings', JSON.stringify(s));
-      buildImageDOM(el, s);
+      buildImageDOM(el, s, editorAPI);
     }
     if (block.type === 'video') {
       const s = block.settings;
       el.setAttribute('data-block-settings', JSON.stringify(s));
-      buildVideoDOM(el, s);
+      buildVideoDOM(el, s, editorAPI);
     }
     if (block.type === 'file') {
       const s = block.settings;
       el.setAttribute('data-block-settings', JSON.stringify(s));
-      buildFileDOM(el, s);
+      buildFileDOM(el, s, editorAPI);
     }
     if (block.type === 'bookmark') {
       const s = block.settings;
       el.setAttribute('data-block-settings', JSON.stringify(s));
-      buildBookmarkDOM(el, s);
+      buildBookmarkDOM(el, s, editorAPI);
     }
     if (block.type === 'mermaid') {
       const s = block.settings;
       el.setAttribute('data-block-settings', JSON.stringify(s));
-      buildMermaidDOM(el, s);
+      buildMermaidDOM(el, s, editorAPI);
     }
     if (block.type === 'chart') {
       const s = block.settings;
       el.setAttribute('data-block-settings', JSON.stringify(s));
-      buildChartDOM(el, s);
+      buildChartDOM(el, s, editorAPI);
     }
 
     if (block.type === 'object-media') {
@@ -2226,7 +1682,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     if (block.type === 'checklist') {
       const s = block.settings;
       el.setAttribute('data-block-settings', JSON.stringify(s));
-      buildChecklistDOM(el, s);
+      buildChecklistDOM(el, s, editorAPI);
     }
 
     if (block.type === 'callout') {
@@ -2237,7 +1693,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         el.setAttribute('data-callout-content', bodyEl.innerHTML);
       }
       el.setAttribute('data-block-settings', JSON.stringify(s));
-      buildCalloutDOM(el, s);
+      buildCalloutDOM(el, s, editorAPI);
     }
 
     if (block.type === 'quote') {
@@ -2248,7 +1704,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         el.setAttribute('data-quote-content', bodyEl.innerHTML);
       }
       el.setAttribute('data-block-settings', JSON.stringify(s));
-      buildQuoteDOM(el, s);
+      buildQuoteDOM(el, s, editorAPI);
     }
 
     if (block.type === 'toggle') {
@@ -2259,7 +1715,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         el.setAttribute('data-toggle-content', bodyEl.innerHTML);
       }
       el.setAttribute('data-block-settings', JSON.stringify(s));
-      buildToggleDOM(el, s);
+      buildToggleDOM(el, s, editorAPI);
     }
 
     if (block.type === 'code-block') {
@@ -2270,13 +1726,13 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         s.code = textarea.value;
       }
       el.setAttribute('data-block-settings', JSON.stringify(s));
-      buildCodeBlockDOM(el, s);
+      buildCodeBlockDOM(el, s, editorAPI);
     }
 
     if (block.type === 'math-equation') {
       const s = block.settings as MathEquationSettings;
       el.setAttribute('data-block-settings', JSON.stringify(s));
-      buildMathEquationDOM(el, s);
+      buildMathEquationDOM(el, s, editorAPI);
     }
 
     setActiveBlock(block);
@@ -2291,7 +1747,28 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     // Deselect all blocks first
     editor?.querySelectorAll('[data-block-selected="true"]').forEach(el => {
       el.setAttribute('data-block-selected', 'false');
+      const bType = el.getAttribute('data-block-type');
+      const bSettings = JSON.parse(el.getAttribute('data-block-settings') || '{}');
+      if (bType === 'image') buildImageDOM(el, bSettings, editorAPI);
+      else if (bType === 'video') buildVideoDOM(el, bSettings, editorAPI);
     });
+
+
+    // Check if clicked on a raw image (pasted from web/HTML)
+    const rawImg = target.closest('img');
+    const isInsideBlock = target.closest('[data-block-id]');
+    if (rawImg && !isInsideBlock) {
+      const wrapper = upgradeRawImageToBlock(rawImg, editorAPI);
+      if (wrapper) {
+        const blockId = wrapper.getAttribute('data-block-id') || '';
+        const settings = JSON.parse(wrapper.getAttribute('data-block-settings') || '{}');
+        setActiveBlock({ id: blockId, type: 'image', settings });
+        setActiveBlockEl(wrapper);
+        e.stopPropagation();
+        triggerAutoSave();
+        return;
+      }
+    }
 
     // Check if clicked on a resource link — navigate directly
     const resourceLink = target.closest('[data-block-type="resource-link"]') as HTMLElement | null;
@@ -2301,7 +1778,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         try {
           const navTarget = JSON.parse(navStr);
           onNavigate(navTarget);
-        } catch {}
+        } catch { }
       }
       return;
     }
@@ -2317,16 +1794,18 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
 
       const settingsStr = blockEl.getAttribute('data-block-settings') || '{}';
       let settings: any = {};
-      try { settings = JSON.parse(settingsStr); } catch {}
+      try { settings = JSON.parse(settingsStr); } catch { }
 
       setActiveBlock({ id: blockId, type: blockType, settings });
       setActiveBlockEl(blockEl);
-      setShowBlockSidebar(true);
+      if (blockType !== 'image') setShowBlockSidebar(true);
 
       // Block-level blocks (table, checklist, media) — also visually select
       if (blockEl.getAttribute('data-block-inline') !== 'true') {
         e.stopPropagation();
         blockEl.setAttribute('data-block-selected', 'true');
+        if (blockType === 'image') buildImageDOM(blockEl, settings, editorAPI);
+        else if (blockType === 'video') buildVideoDOM(blockEl, settings, editorAPI);
       }
       return;
     }
@@ -2388,16 +1867,88 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     setFontSize(prev => {
       const next = Math.max(8, Math.min(72, prev + delta));
       if (editorRef.current) editorRef.current.style.fontSize = `${next}px`;
-      
+
       return next;
     });
   }, []);
 
   const blockLabel = BLOCKS.find(b => b.id === blockType)?.label || 'Paragraph';
 
+  const handleDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+
+    // 1. Check for File Drop
+    const files = e.dataTransfer.files;
+    if (files && files.length > 0) {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        if (file.type.indexOf('image') !== -1) {
+          const reader = new FileReader();
+          reader.onload = (re) => {
+            const base64 = re.target?.result as string;
+            insertBlock('image', { url: base64, layout: 'inline' });
+          };
+          reader.readAsDataURL(file);
+        }
+      }
+      return;
+    }
+
+    // 2. Check for internal block drag
+    const dragData = e.dataTransfer.getData('application/folio-block');
+    if (!dragData) return;
+
+    try {
+      const { blockId } = JSON.parse(dragData);
+      const editor = editorRef.current;
+      if (!editor) return;
+
+      const draggedEl = editor.querySelector(`[data-block-id="${blockId}"]`);
+      if (!draggedEl) return;
+
+      const children = Array.from(editor.children);
+      let targetEl = null;
+      for (const child of children) {
+        const rect = child.getBoundingClientRect();
+        if (e.clientY < rect.top + rect.height / 2) {
+          targetEl = child;
+          break;
+        }
+      }
+
+      if (targetEl && targetEl !== draggedEl) {
+        editor.insertBefore(draggedEl, targetEl);
+      } else if (!targetEl) {
+        editor.appendChild(draggedEl);
+      }
+      triggerAutoSave();
+    } catch { }
+  }, [triggerAutoSave, insertBlock]);
+
   // ══════════════════════════════════════════════════════════
   // RENDER
   // ══════════════════════════════════════════════════════════
+  const handlePaste = useCallback((e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (items) {
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.indexOf('image') !== -1) {
+          const file = items[i].getAsFile();
+          if (file) {
+            e.preventDefault();
+            const reader = new FileReader();
+            reader.onload = (re) => {
+              const base64 = re.target?.result as string;
+              insertBlock('image', { url: base64, layout: 'inline' });
+            };
+            reader.readAsDataURL(file);
+            return;
+          }
+        }
+      }
+    }
+    triggerAutoSave();
+  }, [triggerAutoSave, insertBlock]);
 
   return (
     <div className={styles.container}>
@@ -2405,7 +1956,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       {/* BREADCRUMB */}
       <div className={styles.breadcrumb}>
         <svg className={styles.breadcrumbLogo} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" onClick={onBack}>
-          <rect x="3" y="3" width="14" height="14" rx="2"/><path d="M3 7h14"/>
+          <rect x="3" y="3" width="14" height="14" rx="2" /><path d="M3 7h14" />
         </svg>
         <span className={styles.breadcrumbSep}>›</span>
         {doc.project_name && (
@@ -2435,7 +1986,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         <span className={styles.breadcrumbCurrent}>
           {doc.name}
           <svg className={`${styles.breadcrumbStar} ${starred ? styles.breadcrumbStarActive : ''}`} viewBox="0 0 16 16" fill={starred ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.2" onClick={() => setStarred(p => !p)}>
-            <path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z"/>
+            <path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" />
           </svg>
         </span>
       </div>
@@ -2445,15 +1996,15 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         <button className={styles.menuItem}>File {I.chev}</button>
         <button className={styles.menuItem}>View {I.chev}</button>
         <button className={styles.menuItem}>Help {I.chev}</button>
-        <div className={styles.menuSpacer}/>
-        <div style={{display:'flex',alignItems:'center',gap:8,marginLeft:12}}>
-          <div className={styles.statusDot} style={{background: saveStatus==='saved'?'#238551':saveStatus==='saving'?'#d4a82a':'#8E8E93'}}/>
-          <span style={{fontSize:11,color:'var(--ws-text-tertiary)',marginRight:4}}>
-            {saveStatus==='saving'?'Saving…':saveStatus==='unsaved'?'Unsaved':'Saved'}
+        <div className={styles.menuSpacer} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 12 }}>
+          <div className={styles.statusDot} style={{ background: saveStatus === 'saved' ? '#238551' : saveStatus === 'saving' ? '#d4a82a' : '#8E8E93' }} />
+          <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', marginRight: 4 }}>
+            {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'unsaved' ? 'Unsaved' : 'Saved'}
           </span>
           <button className={styles.statusBtn}>
-            <svg width={12} height={12} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M2 12l3-1L13 3a1.4 1.4 0 00-2-2L3 9l-1 3z"/></svg>
-            {editMode==='editing'?'Editing':'Viewing'} {I.chev}
+            <svg width={12} height={12} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M2 12l3-1L13 3a1.4 1.4 0 00-2-2L3 9l-1 3z" /></svg>
+            {editMode === 'editing' ? 'Editing' : 'Viewing'} {I.chev}
           </button>
           <button className={styles.statusBtn}>Actions {I.chev}</button>
           <button className={styles.statusBtn}>Share</button>
@@ -2462,9 +2013,9 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
 
       {/* TOOLBAR */}
       <div className={styles.toolbar}>
-        <button className={styles.toolBtn} onClick={()=>exec('undo')} title="Undo">{I.undo}</button>
-        <button className={styles.toolBtn} onClick={()=>exec('redo')} title="Redo">{I.redo}</button>
-        <div className={styles.toolDivider}/>
+        <button className={styles.toolBtn} onClick={() => exec('undo')} title="Undo">{I.undo}</button>
+        <button className={styles.toolBtn} onClick={() => exec('redo')} title="Redo">{I.redo}</button>
+        <div className={styles.toolDivider} />
         <button className={styles.toolWidgetBtn} title="Insert block" onClick={() => {
           // Save cursor position before picker steals focus
           const sel = window.getSelection();
@@ -2473,47 +2024,62 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
           }
           setShowBlockPicker(true);
         }}>{I.widget} Block</button>
-        <div className={styles.toolDivider}/>
+        <div className={styles.toolDivider} />
 
-        <div style={{position:'relative'}}>
-          <button className={styles.toolSelect} onClick={()=>setShowBlockMenu(p=>!p)}>
-            <svg width={14} height={14} viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M2 3h10M2 7h6M2 11h8"/></svg>
+        <div style={{ position: 'relative' }}>
+          <button className={styles.toolSelect} onClick={() => setShowBlockMenu(p => !p)}>
+            <svg width={14} height={14} viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M2 3h10M2 7h6M2 11h8" /></svg>
             {blockLabel} {I.chev}
           </button>
           {showBlockMenu && (
-            <div style={{position:'absolute',top:'100%',left:0,marginTop:4,width:180,background:'var(--ws-bg-elevated)',border:'1px solid var(--ws-border-strong)',borderRadius:6,boxShadow:'0 6px 24px var(--ws-shadow-heavy)',zIndex:20,padding:'4px 0'}}>
-              {BLOCKS.map(bt=>(
-                <button key={bt.id} onClick={()=>handleBlockType(bt.id)} style={{display:'flex',alignItems:'center',width:'100%',padding:'7px 14px',border:'none',background:blockType===bt.id?'rgba(45,114,210,0.08)':'none',color:blockType===bt.id?'#2d72d2':'var(--ws-text)',fontSize:13,fontWeight:500,cursor:'pointer',fontFamily:'inherit',textAlign:'left'}}>
+            <div style={{ position: 'absolute', top: '100%', left: 0, marginTop: 4, width: 180, background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border-strong)', borderRadius: 6, boxShadow: '0 6px 24px var(--ws-shadow-heavy)', zIndex: 20, padding: '4px 0' }}>
+              {BLOCKS.map(bt => (
+                <button key={bt.id} onClick={() => handleBlockType(bt.id)} style={{ display: 'flex', alignItems: 'center', width: '100%', padding: '7px 14px', border: 'none', background: blockType === bt.id ? 'rgba(45,114,210,0.08)' : 'none', color: blockType === bt.id ? '#2d72d2' : 'var(--ws-text)', fontSize: 13, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left' }}>
                   {bt.label}
                 </button>
               ))}
             </div>
           )}
         </div>
-        <div className={styles.toolDivider}/>
+        <div className={styles.toolDivider} />
 
         <div className={styles.toolFontSize}>
-          <input className={styles.toolFontSizeInput} value={fontSize} onChange={e=>{const v=parseInt(e.target.value)||15;setFontSize(v);if(editorRef.current)editorRef.current.style.fontSize=`${v}px`;}}/>
+          <input className={styles.toolFontSizeInput} value={fontSize} onChange={e => { const v = parseInt(e.target.value) || 15; setFontSize(v); if (editorRef.current) editorRef.current.style.fontSize = `${v}px`; }} />
           <div className={styles.toolFontSizeSpinners}>
-            <button className={styles.toolFontSizeSpin} onClick={()=>changeFontSize(1)}><svg width={8} height={8} viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 5l2-2 2 2"/></svg></button>
-            <button className={styles.toolFontSizeSpin} onClick={()=>changeFontSize(-1)}><svg width={8} height={8} viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3l2 2 2-2"/></svg></button>
+            <button className={styles.toolFontSizeSpin} onClick={() => changeFontSize(1)}><svg width={8} height={8} viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 5l2-2 2 2" /></svg></button>
+            <button className={styles.toolFontSizeSpin} onClick={() => changeFontSize(-1)}><svg width={8} height={8} viewBox="0 0 8 8" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3l2 2 2-2" /></svg></button>
           </div>
         </div>
-        <div className={styles.toolDivider}/>
+        <div className={styles.toolDivider} />
 
-        <button className={`${styles.toolBtn} ${isBold?styles.toolBtnActive:''}`} onClick={()=>exec('bold')} title="Bold">{I.bold}</button>
-        <button className={`${styles.toolBtn} ${isItalic?styles.toolBtnActive:''}`} onClick={()=>exec('italic')} title="Italic">{I.italic}</button>
-        <button className={`${styles.toolBtn} ${isUnderline?styles.toolBtnActive:''}`} onClick={()=>exec('underline')} title="Underline">{I.underline}</button>
-        <button className={styles.toolBtn} onClick={()=>exec('insertHTML','<code>code</code>')} title="Code">{I.code}</button>
-        <button className={`${styles.toolBtn} ${isStrike?styles.toolBtnActive:''}`} onClick={()=>exec('strikeThrough')} title="Strikethrough">{I.strike}</button>
+        <button className={`${styles.toolBtn} ${isBold ? styles.toolBtnActive : ''}`} onClick={() => exec('bold')} title="Bold">{I.bold}</button>
+        <button className={`${styles.toolBtn} ${isItalic ? styles.toolBtnActive : ''}`} onClick={() => exec('italic')} title="Italic">{I.italic}</button>
+        <button className={`${styles.toolBtn} ${isUnderline ? styles.toolBtnActive : ''}`} onClick={() => exec('underline')} title="Underline">{I.underline}</button>
+        <button className={styles.toolBtn} onClick={() => exec('insertHTML', '<code>code</code>')} title="Code">{I.code}</button>
+        <button className={`${styles.toolBtn} ${isStrike ? styles.toolBtnActive : ''}`} onClick={() => exec('strikeThrough')} title="Strikethrough">{I.strike}</button>
         <button className={styles.toolBtn} title="Text color">{I.textColor}</button>
         <button className={styles.toolBtn} title="Highlight">{I.highlight}</button>
-        <button className={styles.toolBtn} onClick={()=>{const url=prompt('URL:');if(url)exec('createLink',url);}} title="Link">{I.link}</button>
+        <button className={styles.toolBtn} onClick={() => { const url = prompt('URL:'); if (url) exec('createLink', url); }} title="Link">{I.link}</button>
         <button className={styles.toolBtn} title="More">{I.more}</button>
-        <div className={styles.toolDivider}/>
+        <div className={styles.toolDivider} />
         <button className={styles.toolBtn} title="Align">{I.align}</button>
-        <div className={styles.toolDivider}/>
-        <button className={styles.toolBtn} title="Image" onClick={() => insertBlock('image')}>{I.image}</button>
+        <div className={styles.toolDivider} />
+        <button className={styles.toolBtn} title="Image" onClick={() => {
+          const input = document.createElement('input');
+          input.type = 'file';
+          input.accept = 'image/png, image/jpeg, image/gif, image/webp';
+          input.onchange = (ev) => {
+            const file = (ev.target as HTMLInputElement).files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (re) => {
+              const base64 = re.target?.result as string;
+              insertBlock('image', { url: base64, layout: 'inline' });
+            };
+            reader.readAsDataURL(file);
+          };
+          input.click();
+        }}>{I.image}</button>
         <button className={styles.toolBtn} title="Comment">{I.comment}</button>
         <div className={styles.toolbarEnd}>
           <button className={styles.toolBtn} title="Settings">{I.settings}</button>
@@ -2523,10 +2089,10 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       {/* BODY */}
       <div className={styles.body}>
         <div className={styles.sidebar}>
-          <button className={`${styles.sidebarBtn} ${activeSidebar==='outline'?styles.sidebarBtnActive:''}`} onClick={()=>setActiveSidebar(p=>p==='outline'?null:'outline')} title="Outline">{I.outline}</button>
-          <button className={`${styles.sidebarBtn} ${activeSidebar==='links'?styles.sidebarBtnActive:''}`} onClick={()=>setActiveSidebar(p=>p==='links'?null:'links')} title="Links">{I.docLinks}</button>
-          <button className={`${styles.sidebarBtn} ${activeSidebar==='history'?styles.sidebarBtnActive:''}`} onClick={()=>setActiveSidebar(p=>p==='history'?null:'history')} title="History">{I.history}</button>
-          <button className={`${styles.sidebarBtn} ${activeSidebar==='info'?styles.sidebarBtnActive:''}`} onClick={()=>setActiveSidebar(p=>p==='info'?null:'info')} title="Info">{I.docInfo}</button>
+          <button className={`${styles.sidebarBtn} ${activeSidebar === 'outline' ? styles.sidebarBtnActive : ''}`} onClick={() => setActiveSidebar(p => p === 'outline' ? null : 'outline')} title="Outline">{I.outline}</button>
+          <button className={`${styles.sidebarBtn} ${activeSidebar === 'links' ? styles.sidebarBtnActive : ''}`} onClick={() => setActiveSidebar(p => p === 'links' ? null : 'links')} title="Links">{I.docLinks}</button>
+          <button className={`${styles.sidebarBtn} ${activeSidebar === 'history' ? styles.sidebarBtnActive : ''}`} onClick={() => setActiveSidebar(p => p === 'history' ? null : 'history')} title="History">{I.history}</button>
+          <button className={`${styles.sidebarBtn} ${activeSidebar === 'info' ? styles.sidebarBtnActive : ''}`} onClick={() => setActiveSidebar(p => p === 'info' ? null : 'info')} title="Info">{I.docInfo}</button>
         </div>
 
         <div className={styles.canvasArea} ref={canvasAreaRef}>
@@ -2559,7 +2125,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
                   editor.appendChild(activeBlockEl);
                 }
                 triggerAutoSave();
-                
+
               }}
             />
           )}
@@ -2572,7 +2138,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
             <div
               ref={editorRef}
               className={styles.editorContent}
-              contentEditable={editMode==='editing'}
+              contentEditable={editMode === 'editing'}
               suppressContentEditableWarning
               onInput={handleInput}
               onPaste={handlePaste}
