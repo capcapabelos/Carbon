@@ -22,6 +22,12 @@ import ToggleConfig, { type ToggleSettings } from './ToggleConfig';
 import CodeBlockConfig, { type CodeBlockSettings } from './CodeBlockConfig';
 import MathEquationConfig, { type MathEquationSettings } from './MathEquationConfig';
 import QuoteConfig, { type QuoteSettings } from './QuoteConfig';
+import ImageConfig, { type ImageSettings } from './ImageConfig';
+import VideoConfig, { type VideoSettings } from './VideoConfig';
+import FileConfig, { type FileSettings } from './FileConfig';
+import BookmarkConfig, { type BookmarkSettings } from './BookmarkConfig';
+import MermaidConfig, { type MermaidSettings } from './MermaidConfig';
+import ChartConfig, { type ChartSettings } from './ChartConfig';
 
 // ============================================================================
 // BLOCK DATA TYPES
@@ -96,6 +102,36 @@ const BLOCK_ICONS: Record<string, React.ReactNode> = {
       <path d="M2 4h5l-3 4 3 4H2M10 5v6M8 8h4" />
     </svg>
   ),
+  'image': (
+    <svg width={18} height={18} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+      <rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.5" cy="6.5" r="1.2"/><path d="M2 11l3-3 2 2 3-3 4 4"/>
+    </svg>
+  ),
+  'video': (
+    <svg width={18} height={18} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6.5 6l3.5 2-3.5 2v-4z"/>
+    </svg>
+  ),
+  'file': (
+    <svg width={18} height={18} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <path d="M4 2v12h8V6L8 2H4zM8 2v4h4"/>
+    </svg>
+  ),
+  'bookmark': (
+    <svg width={18} height={18} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <path d="M4 2v13l4-2 4 2V2z"/>
+    </svg>
+  ),
+  'mermaid': (
+    <svg width={18} height={18} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <rect x="2" y="3" width="5" height="4" rx="1"/><rect x="9" y="9" width="5" height="4" rx="1"/><path d="M4.5 7v2h7v-2"/>
+    </svg>
+  ),
+  'chart': (
+    <svg width={18} height={18} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <path d="M2 14h12M4 10v4M8 5v9M12 8v6"/>
+    </svg>
+  ),
 };
 
 const BLOCK_TITLES: Record<string, string> = {
@@ -111,6 +147,12 @@ const BLOCK_TITLES: Record<string, string> = {
   'toggle': 'Toggle',
   'code-block': 'Code Block',
   'math-equation': 'Math Equation',
+  'image': 'Image',
+  'video': 'Video',
+  'file': 'File',
+  'bookmark': 'Bookmark',
+  'mermaid': 'Mermaid Diagram',
+  'chart': 'Chart',
 };
 
 // ============================================================================
@@ -235,6 +277,48 @@ export default function BlockSidebar({ block, onUpdate, onClose }: BlockSidebarP
         {block?.type === 'math-equation' && (
           <MathEquationConfig
             settings={block.settings as MathEquationSettings}
+            onChange={handleSettingsChange}
+          />
+        )}
+
+        {block?.type === 'image' && (
+          <ImageConfig
+            settings={block.settings as ImageSettings}
+            onChange={handleSettingsChange}
+          />
+        )}
+
+        {block?.type === 'video' && (
+          <VideoConfig
+            settings={block.settings as VideoSettings}
+            onChange={handleSettingsChange}
+          />
+        )}
+
+        {block?.type === 'file' && (
+          <FileConfig
+            settings={block.settings as FileSettings}
+            onChange={handleSettingsChange}
+          />
+        )}
+
+        {block?.type === 'bookmark' && (
+          <BookmarkConfig
+            settings={block.settings as BookmarkSettings}
+            onChange={handleSettingsChange}
+          />
+        )}
+
+        {block?.type === 'mermaid' && (
+          <MermaidConfig
+            settings={block.settings as MermaidSettings}
+            onChange={handleSettingsChange}
+          />
+        )}
+
+        {block?.type === 'chart' && (
+          <ChartConfig
+            settings={block.settings as ChartSettings}
             onChange={handleSettingsChange}
           />
         )}

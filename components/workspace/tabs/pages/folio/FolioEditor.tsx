@@ -10,6 +10,8 @@
 
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
 import styles from './folio.module.css';
 import { BlockPicker, BlockHandle, ResourcePicker, OntologyPicker, type ResourceItem, type OntologySelection } from './blocks';
 import { BlockSidebar, type BlockData, type CurrentDateSettings, type LaTeXSettings, type TableSettings } from './sidebar';
@@ -181,10 +183,37 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
   /** Always holds the latest clean content — updated on every input */
   const latestContent = useRef<string>(doc.metadata?.content || '');
 
+  /** Validate and clean content before saving */
+  const validateFolioContent = useCallback((htmlString: string): string => {
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(htmlString, 'text/html');
+      
+      const scripts = doc.querySelectorAll('script');
+      scripts.forEach(s => s.remove());
+      
+      const allowedBlocks = ['quote', 'toggle', 'code-block', 'math-equation', 'table', 'checklist', 'page-break', 'callout', 'image', 'video', 'file', 'bookmark', 'mermaid', 'chart', 'columns', 'current-date', 'resource-link', 'object-property', 'object-media'];
+      
+      const blocks = doc.querySelectorAll('[data-block-id]');
+      blocks.forEach(block => {
+        const type = block.getAttribute('data-block-type');
+        if (type && !allowedBlocks.includes(type)) {
+          block.remove();
+        } else {
+          block.setAttribute('data-block-selected', 'false');
+        }
+      });
+      
+      return doc.body.innerHTML;
+    } catch {
+      return htmlString;
+    }
+  }, []);
+
   /** Update the content snapshot (called on every input) */
   const snapshotContent = useCallback(() => {
-    latestContent.current = getCleanContent();
-  }, [getCleanContent]);
+    latestContent.current = validateFolioContent(getCleanContent());
+  }, [getCleanContent, validateFolioContent]);
 
   /** Send content to server */
   const sendSave = useCallback(async (content: string): Promise<boolean> => {
@@ -316,6 +345,21 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
 
   const handleInput = useCallback(() => {
     triggerAutoSave();
+    
+    // Slash command support
+    const sel = window.getSelection();
+    if (!sel || !sel.focusNode) return;
+    const node = sel.focusNode;
+    
+    if (node.nodeType === 3 && node.textContent === '/') {
+      const parent = node.parentElement;
+      if (parent && parent.tagName === 'P' && parent.textContent === '/') {
+        node.textContent = '';
+        const range = sel.getRangeAt(0);
+        savedSelRange.current = range.cloneRange();
+        setShowBlockPicker(true);
+      }
+    }
   }, [triggerAutoSave]);
 
   const handlePaste = useCallback(() => {
@@ -389,6 +433,42 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     snapshotContent();
     if (isDirty.current) { pendingSave.current = true; flushSave(); }
   }, [flushSave, snapshotContent]);
+
+  const handleDragOver = useCallback((e: React.DragEvent) => {
+    e.preventDefault(); 
+  }, []);
+
+  const handleDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    const dragData = e.dataTransfer.getData('application/folio-block');
+    if (!dragData) return;
+    
+    try {
+      const { blockId } = JSON.parse(dragData);
+      const editor = editorRef.current;
+      if (!editor) return;
+      
+      const draggedEl = editor.querySelector(`[data-block-id="${blockId}"]`);
+      if (!draggedEl) return;
+      
+      const children = Array.from(editor.children) as HTMLElement[];
+      let targetEl = null;
+      for (const child of children) {
+        const rect = child.getBoundingClientRect();
+        if (e.clientY < rect.top + rect.height / 2) {
+          targetEl = child;
+          break;
+        }
+      }
+      
+      if (targetEl && targetEl !== draggedEl) {
+        editor.insertBefore(draggedEl, targetEl);
+      } else if (!targetEl) {
+        editor.appendChild(draggedEl);
+      }
+      triggerAutoSave();
+    } catch {}
+  }, [triggerAutoSave]);
 
   // ════════════════════════════════════════════════════════════
   // FORMAT TRACKING
@@ -982,19 +1062,16 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
   const renderMathDisplay = useCallback((expr: string): string => {
     if (!expr.trim()) return '<span style="color:var(--ws-text-quaternary);font-style:italic;font-size:16px">Math Equation</span>';
     try {
-      if ((window as any).katex) {
-        return (window as any).katex.renderToString(expr, {
-          throwOnError: true,
-          displayMode: true,
-        });
-      }
+      return katex.renderToString(expr, {
+        throwOnError: true,
+        displayMode: true,
+      });
     } catch (err: any) {
       const msg = err?.message || 'Invalid expression';
       return `<div style="display:flex;align-items:center;justify-content:center;gap:6px;padding:8px 16px;background:rgba(219,55,55,0.06);border:1px solid rgba(219,55,55,0.2);border-radius:6px;font-size:13px;color:#db3737;font-style:italic" title="${msg.replace(/"/g, '&quot;')}">` +
         `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#db3737" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M8 5v4M8 10.5v.5"/></svg>` +
         `LaTeX error</div>`;
     }
-    return `<div style="font-family:Georgia,serif;font-style:italic;font-size:18px;color:var(--ws-text);text-align:center;padding:12px 0">${expr.replace(/</g, '&lt;')}</div>`;
   }, []);
 
   const buildMathEquationDOM = useCallback((wrapper: HTMLElement, settings: MathEquationSettings) => {
@@ -1009,6 +1086,154 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     });
     wrapper.appendChild(rendered);
   }, [renderMathDisplay]);
+
+  // ════════════════════════════════════════════════════════════
+  // STUB DOM BUILDERS (Image, Video, etc.)
+  // ════════════════════════════════════════════════════════════
+
+  const buildImageDOM = useCallback((wrapper: HTMLElement, settings: any) => {
+    wrapper.innerHTML = '';
+    wrapper.style.margin = '16px 0';
+    if (!settings?.url) {
+      const ph = document.createElement('div');
+      ph.style.cssText = 'border: 1px dashed var(--ws-border); border-radius: 6px; padding: 32px; text-align: center; color: var(--ws-text-tertiary); background: var(--ws-bg-subtle); cursor: pointer;';
+      ph.innerHTML = `<div style="font-size: 24px; margin-bottom: 8px;">🖼️</div><div style="font-size: 13px; font-weight: 500;">Click to configure Image</div>`;
+      wrapper.appendChild(ph);
+    } else {
+      const img = document.createElement('img');
+      img.src = settings.url;
+      img.alt = settings.altText || 'Image';
+      img.style.cssText = 'max-width: 100%; height: auto; display: block; border-radius: 6px;';
+      wrapper.appendChild(img);
+    }
+  }, []);
+
+  const buildVideoDOM = useCallback((wrapper: HTMLElement, settings: any) => {
+    wrapper.innerHTML = '';
+    wrapper.style.margin = '16px 0';
+    if (!settings?.url) {
+      const ph = document.createElement('div');
+      ph.style.cssText = 'border: 1px dashed var(--ws-border); border-radius: 6px; padding: 32px; text-align: center; color: var(--ws-text-tertiary); background: var(--ws-bg-subtle); cursor: pointer;';
+      ph.innerHTML = `<div style="font-size: 24px; margin-bottom: 8px;">🎥</div><div style="font-size: 13px; font-weight: 500;">Click to configure Video Embed</div>`;
+      wrapper.appendChild(ph);
+    } else {
+      let embedUrl = settings.url;
+      // Convert YouTube watch URL to embed
+      if (embedUrl.includes('youtube.com/watch?v=')) {
+        embedUrl = embedUrl.replace('watch?v=', 'embed/');
+        const ampersand = embedUrl.indexOf('&');
+        if (ampersand > -1) embedUrl = embedUrl.substring(0, ampersand);
+      } else if (embedUrl.includes('youtu.be/')) {
+        embedUrl = embedUrl.replace('youtu.be/', 'youtube.com/embed/');
+        const query = embedUrl.indexOf('?');
+        if (query > -1) embedUrl = embedUrl.substring(0, query);
+      }
+      
+      const iframe = document.createElement('iframe');
+      iframe.src = embedUrl;
+      iframe.style.cssText = 'width: 100%; aspect-ratio: 16/9; border: none; border-radius: 6px;';
+      iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
+      iframe.allowFullscreen = true;
+      wrapper.appendChild(iframe);
+    }
+  }, []);
+
+  const buildFileDOM = useCallback((wrapper: HTMLElement, settings: any) => {
+    wrapper.innerHTML = '';
+    wrapper.style.margin = '8px 0';
+    if (!settings?.url) {
+      const ph = document.createElement('div');
+      ph.style.cssText = 'border: 1px dashed var(--ws-border); border-radius: 6px; padding: 16px; text-align: center; color: var(--ws-text-tertiary); background: var(--ws-bg-subtle); cursor: pointer;';
+      ph.innerHTML = `<div style="font-size: 20px; margin-bottom: 4px;">📎</div><div style="font-size: 13px;">Add File URL</div>`;
+      wrapper.appendChild(ph);
+    } else {
+      const card = document.createElement('a');
+      card.href = settings.url;
+      card.target = '_blank';
+      card.rel = 'noopener noreferrer';
+      card.style.cssText = 'display: flex; align-items: center; padding: 12px 16px; border: 1px solid var(--ws-border); border-radius: 6px; text-decoration: none; color: var(--ws-text); background: var(--ws-bg); transition: background 0.15s; cursor: pointer;';
+      card.innerHTML = `<div style="font-size: 20px; margin-right: 12px; color: var(--ws-text-secondary);">📎</div><div style="flex: 1; min-width: 0;"><div style="font-size: 14px; font-weight: 500; margin-bottom: 2px;">${settings.fileName || 'Download File'}</div><div style="font-size: 12px; color: var(--ws-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 400px;">${settings.url}</div></div>`;
+      wrapper.appendChild(card);
+    }
+  }, []);
+
+  const buildBookmarkDOM = useCallback((wrapper: HTMLElement, settings: any) => {
+    wrapper.innerHTML = '';
+    wrapper.style.margin = '8px 0';
+    if (!settings?.url) {
+      const ph = document.createElement('div');
+      ph.style.cssText = 'border: 1px dashed var(--ws-border); border-radius: 6px; padding: 16px; text-align: center; color: var(--ws-text-tertiary); background: var(--ws-bg-subtle); cursor: pointer;';
+      ph.innerHTML = `<div style="font-size: 20px; margin-bottom: 4px;">🔖</div><div style="font-size: 13px;">Add Bookmark URL</div>`;
+      wrapper.appendChild(ph);
+    } else {
+      const card = document.createElement('a');
+      card.href = settings.url;
+      card.target = '_blank';
+      card.rel = 'noopener noreferrer';
+      card.style.cssText = 'display: flex; border: 1px solid var(--ws-border); border-radius: 6px; text-decoration: none; color: var(--ws-text); overflow: hidden; background: var(--ws-bg); transition: border-color 0.15s;';
+      card.innerHTML = `<div style="padding: 16px; flex: 1; display: flex; flex-direction: column; justify-content: center;"><div style="font-size: 14px; font-weight: 500; margin-bottom: 4px;">${settings.title || settings.url}</div><div style="font-size: 12px; color: var(--ws-text-secondary); margin-bottom: 8px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">${settings.description || ''}</div><div style="font-size: 11px; color: var(--ws-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 300px;">${settings.url}</div></div>`;
+      wrapper.appendChild(card);
+    }
+  }, []);
+
+  const buildMermaidDOM = useCallback((wrapper: HTMLElement, settings: any) => {
+    wrapper.innerHTML = '';
+    wrapper.style.margin = '16px 0';
+    if (!settings?.code) {
+      const ph = document.createElement('div');
+      ph.style.cssText = 'border: 1px dashed var(--ws-border); border-radius: 6px; padding: 32px; text-align: center; color: var(--ws-text-tertiary); background: var(--ws-bg-subtle); cursor: pointer;';
+      ph.innerHTML = `<div style="font-size: 24px; margin-bottom: 8px;">📊</div><div style="font-size: 13px; font-weight: 500;">Click to write Mermaid syntax</div>`;
+      wrapper.appendChild(ph);
+    } else {
+      const container = document.createElement('div');
+      container.style.cssText = 'display: flex; justify-content: center; padding: 16px; border: 1px solid var(--ws-border-subtle); border-radius: 6px; background: var(--ws-bg); overflow: auto;';
+      
+      import('mermaid').then((mermaidObj) => {
+        const mermaid = mermaidObj.default;
+        mermaid.initialize({ startOnLoad: false, theme: 'default' });
+        const id = 'mermaid-' + Math.random().toString(36).substring(2, 9);
+        mermaid.render(id, settings.code).then(({ svg }) => {
+          container.innerHTML = svg;
+        }).catch((err) => {
+          container.innerHTML = `<div style="color: var(--ws-danger); font-size: 12px; font-family: monospace; white-space: pre-wrap;">${err.message || 'Syntax Error'}</div>`;
+        });
+      });
+      wrapper.appendChild(container);
+    }
+  }, []);
+
+  const buildChartDOM = useCallback((wrapper: HTMLElement, settings: any) => {
+    wrapper.innerHTML = '';
+    wrapper.style.margin = '16px 0';
+    if (!settings?.dataJson) {
+      const ph = document.createElement('div');
+      ph.style.cssText = 'border: 1px dashed var(--ws-border); border-radius: 6px; padding: 32px; text-align: center; color: var(--ws-text-tertiary); background: var(--ws-bg-subtle); cursor: pointer;';
+      ph.innerHTML = `<div style="font-size: 24px; margin-bottom: 8px;">📈</div><div style="font-size: 13px; font-weight: 500;">Click to configure Chart JSON</div>`;
+      wrapper.appendChild(ph);
+    } else {
+      const ph = document.createElement('div');
+      ph.style.cssText = 'border: 1px solid var(--ws-border-subtle); border-radius: 6px; padding: 32px; text-align: center; color: var(--ws-text-secondary); background: var(--ws-bg); cursor: pointer;';
+      ph.innerHTML = `<div style="font-size: 32px; margin-bottom: 8px;">📊</div><div style="font-size: 14px; font-weight: 500; text-transform: uppercase;">${settings.type} CHART PREVIEW</div><div style="font-size: 12px; margin-top: 8px; color: var(--ws-text-tertiary);">Interactive Charts are not natively rendered in editor view yet.</div>`;
+      wrapper.appendChild(ph);
+    }
+  }, []);
+
+  const buildColumnsDOM = useCallback((wrapper: HTMLElement) => {
+    wrapper.innerHTML = '';
+    const container = document.createElement('div');
+    container.style.cssText = 'display: flex; gap: 16px; margin: 8px 0; width: 100%;';
+    
+    for (let i=0; i<2; i++) {
+      const col = document.createElement('div');
+      col.style.cssText = 'flex: 1; min-height: 50px; padding: 8px; border: 1px dashed var(--ws-border); border-radius: 6px;';
+      col.setAttribute('contenteditable', 'true');
+      const p = document.createElement('p');
+      p.innerHTML = '<br>';
+      col.appendChild(p);
+      container.appendChild(col);
+    }
+    wrapper.appendChild(container);
+  }, []);
 
   /** Insert a block element into the editor at the current caret */
   const insertBlock = useCallback((blockType: string, meta?: Record<string, any>) => {
@@ -1293,6 +1518,67 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       setActiveBlock(null);
       setActiveBlockEl(null);
 
+      triggerAutoSave();
+      return;
+    }
+
+    if (['image', 'video', 'file', 'bookmark', 'mermaid', 'chart'].includes(blockType)) {
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-block-id', blockId);
+      wrapper.setAttribute('data-block-type', blockType);
+      wrapper.setAttribute('data-block-selected', 'false');
+      wrapper.setAttribute('contenteditable', 'false');
+      
+      if (blockType === 'image') buildImageDOM(wrapper, {});
+      else if (blockType === 'video') buildVideoDOM(wrapper, {});
+      else if (blockType === 'file') buildFileDOM(wrapper, {});
+      else if (blockType === 'bookmark') buildBookmarkDOM(wrapper, {});
+      else if (blockType === 'mermaid') buildMermaidDOM(wrapper, {});
+      else if (blockType === 'chart') buildChartDOM(wrapper, {});
+
+      const saved = savedSelRange.current;
+      if (saved && editor.contains(saved.startContainer)) {
+        let insertRef: Node | null = saved.startContainer;
+        while (insertRef && insertRef.parentNode !== editor) insertRef = insertRef.parentNode;
+        if (insertRef && insertRef.parentNode === editor) editor.insertBefore(wrapper, insertRef.nextSibling);
+        else editor.appendChild(wrapper);
+      } else editor.appendChild(wrapper);
+      
+      savedSelRange.current = null;
+      const p = document.createElement('p'); p.innerHTML = '<br>';
+      editor.insertBefore(p, wrapper.nextSibling);
+      
+      
+      setActiveBlock({ id: blockId, type: blockType, settings: {} });
+      setActiveBlockEl(wrapper);
+      setShowBlockSidebar(true);
+      triggerAutoSave();
+      return;
+    }
+
+    if (blockType === 'columns') {
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('data-block-id', blockId);
+      wrapper.setAttribute('data-block-type', 'columns');
+      wrapper.setAttribute('data-block-selected', 'false');
+      wrapper.setAttribute('contenteditable', 'false');
+      
+      buildColumnsDOM(wrapper);
+      
+      const saved = savedSelRange.current;
+      if (saved && editor.contains(saved.startContainer)) {
+        let insertRef: Node | null = saved.startContainer;
+        while (insertRef && insertRef.parentNode !== editor) insertRef = insertRef.parentNode;
+        if (insertRef && insertRef.parentNode === editor) editor.insertBefore(wrapper, insertRef.nextSibling);
+        else editor.appendChild(wrapper);
+      } else editor.appendChild(wrapper);
+      
+      savedSelRange.current = null;
+      const p = document.createElement('p'); p.innerHTML = '<br>';
+      editor.insertBefore(p, wrapper.nextSibling);
+      
+      setActiveBlock(null);
+      setActiveBlockEl(null);
       triggerAutoSave();
       return;
     }
@@ -1843,6 +2129,37 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       el.setAttribute('data-block-settings', JSON.stringify(s));
     }
 
+    if (block.type === 'image') {
+      const s = block.settings;
+      el.setAttribute('data-block-settings', JSON.stringify(s));
+      buildImageDOM(el, s);
+    }
+    if (block.type === 'video') {
+      const s = block.settings;
+      el.setAttribute('data-block-settings', JSON.stringify(s));
+      buildVideoDOM(el, s);
+    }
+    if (block.type === 'file') {
+      const s = block.settings;
+      el.setAttribute('data-block-settings', JSON.stringify(s));
+      buildFileDOM(el, s);
+    }
+    if (block.type === 'bookmark') {
+      const s = block.settings;
+      el.setAttribute('data-block-settings', JSON.stringify(s));
+      buildBookmarkDOM(el, s);
+    }
+    if (block.type === 'mermaid') {
+      const s = block.settings;
+      el.setAttribute('data-block-settings', JSON.stringify(s));
+      buildMermaidDOM(el, s);
+    }
+    if (block.type === 'chart') {
+      const s = block.settings;
+      el.setAttribute('data-block-settings', JSON.stringify(s));
+      buildChartDOM(el, s);
+    }
+
     if (block.type === 'object-media') {
       const s = block.settings;
       el.setAttribute('data-block-settings', JSON.stringify(s));
@@ -2196,7 +2513,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         <div className={styles.toolDivider}/>
         <button className={styles.toolBtn} title="Align">{I.align}</button>
         <div className={styles.toolDivider}/>
-        <button className={styles.toolBtn} title="Image">{I.image}</button>
+        <button className={styles.toolBtn} title="Image" onClick={() => insertBlock('image')}>{I.image}</button>
         <button className={styles.toolBtn} title="Comment">{I.comment}</button>
         <div className={styles.toolbarEnd}>
           <button className={styles.toolBtn} title="Settings">{I.settings}</button>
@@ -2262,6 +2579,8 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
               onKeyDown={handleKeyDown}
               onBlur={handleBlur}
               onClick={handleEditorClick}
+              onDragOver={handleDragOver}
+              onDrop={handleDrop}
               data-placeholder="Start typing, or press / to insert a widget…"
               spellCheck
             />
