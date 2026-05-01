@@ -2,9 +2,11 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserCredentials, validateCredentials } from '@/lib/canvas/helper/credentials';
+import { DEPRECATION_HEADERS, markDeprecated } from '../_deprecation';
 
 import { requirePermission } from '@/lib/graphs/auth';
 export async function POST(req: NextRequest) {
+  markDeprecated('upsertRow');
   try {
     const ctx = await requirePermission('write');
     if (!ctx.ok) return ctx.response;
@@ -66,12 +68,15 @@ const body = await req.json();
       );
     }
 
-    return NextResponse.json({
-      success: true,
-      data: Array.isArray(result) ? result[0] : result,
-    });
+    return NextResponse.json(
+      { success: true, data: Array.isArray(result) ? result[0] : result },
+      { headers: DEPRECATION_HEADERS },
+    );
   } catch (error: any) {
     console.error('[Supabase upsertRow] Error:', error);
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: error.message },
+      { status: 500, headers: DEPRECATION_HEADERS },
+    );
   }
 }

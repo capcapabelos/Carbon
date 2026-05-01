@@ -16,17 +16,16 @@
 
 'use client';
 
-import React, { useState, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import ReactFlow, {
   ReactFlowProvider,
   Background,
   BackgroundVariant,
   Controls,
-  applyNodeChanges,
-  applyEdgeChanges,
+  MarkerType,
+  useNodesState,
+  useEdgesState,
   addEdge,
-  type NodeChange,
-  type EdgeChange,
   type Connection,
 } from 'reactflow';
 import 'reactflow/dist/style.css';
@@ -39,9 +38,13 @@ import type {
   ArtifactData,
 } from './types';
 import PalettePanel from './panels/PalettePanel';
-import InspectorPanel from './panels/InspectorPanel';
 import CanvasToolbar from './panels/CanvasToolbar';
+import ArtifactConfigPopover from './config/ArtifactConfigPopover';
 import PlaceholderArtifactNode from './artifacts/PlaceholderArtifactNode';
+// Click sobre action-slot → forge del contrato (calco del NodePropertiesPanel
+// del workflow builder, con OT properties en la columna izquierda).
+import { ContractDefinitionPanel } from '../contract/ContractDefinitionPanel';
+import type { OtSlotArtifactData } from './types';
 // Fase 9 — mapping canvas artifacts render through the same node
 // renderer used by the workflow canvas body (N8nNodeRenderer).  This
 // keeps a single visual language across the product: what you see in
@@ -60,11 +63,11 @@ import N8nNodeRenderer from '@/components/dashboard/canvas/N8nNodeRenderer';
 
 const nodeTypes = {
   'ot-slot':       N8nNodeRenderer,
+  'action-slot':   N8nNodeRenderer,
   'ot-field':      PlaceholderArtifactNode,
   'service-field': PlaceholderArtifactNode,
   'transform':     PlaceholderArtifactNode,
   'policy':        PlaceholderArtifactNode,
-  'composite':     PlaceholderArtifactNode,
 };
 
 // ────────────────────────────────────────────────────────────────────
@@ -98,7 +101,93 @@ function buildSeedOtSlotNode(): MappingNode {
   return {
     id:       'ot-slot:root',
     type:     'ot-slot',
-    position: { x: 200, y: 160 },
+    position: { x: 120, y: 200 },
+    data,
+  };
+}
+
+// Pole edges are derived from the current contract (not persisted).
+// This keeps them in sync when the user navigates between actions whose
+// contracts differ, without requiring a persisted-state migration.
+// Fresh IDs prefixed `edge:pole:` make them easy to filter out of any
+// state that may have carried them historically.
+const POLE_EDGE_ID_PREFIX = 'edge:pole:';
+
+const POLE_ARROW = {
+  type:   MarkerType.ArrowClosed,
+  width:  18,
+  height: 18,
+  color:  'rgba(0, 0, 0, 0.42)',
+};
+
+function derivePoleEdges(contract: string | undefined): MappingEdge[] {
+  // One canonical geometric edge between OT (left) and action-slot (right),
+  // connecting the inner-facing handles.  The arrow marker is flipped by
+  // direction: `markerEnd` at the service side (data leaves the OT), or
+  // `markerStart` at the OT side (data leaves the service).  `reciprocal`
+  // carries both markers on a single line.
+  const base = {
+    id:           `${POLE_EDGE_ID_PREFIX}ot-action`,
+    source:       'ot-slot:root',
+    sourceHandle: 'outputs/main/0',
+    target:       'action-slot:root',
+    targetHandle: 'inputs/main/0',
+    deletable:    false,
+  };
+
+  if (contract === 'outbound' || contract === 'stepped') {
+    return [{ ...base, markerEnd: POLE_ARROW, data: { direction: 'outbound' } }];
+  }
+  if (contract === 'inbound') {
+    return [{ ...base, markerStart: POLE_ARROW, data: { direction: 'inbound' } }];
+  }
+  if (contract === 'reciprocal') {
+    return [{
+      ...base,
+      markerStart: POLE_ARROW,
+      markerEnd:   POLE_ARROW,
+      data: { direction: 'bidirectional' },
+    }];
+  }
+  return [];
+}
+
+// Right-pole seed — represents the service+action on the canvas, mirroring
+// how the workflow builder shows the service.  `nodeName` is the lowercase
+// service key so N8nNodeRenderer resolves the real service icon through
+// getServiceIconUrl (no `actiontype.` prefix, which would force the
+// generic icon path).
+function buildSeedActionSlotNode(params: {
+  service:            string;
+  serviceDisplayName: string;
+  resource:           string;
+  operation:          string;
+  actionDisplayName:  string;
+  description?:       string;
+}): MappingNode {
+  const data = {
+    kind:               'action-slot' as const,
+    service:            params.service,
+    serviceDisplayName: params.serviceDisplayName,
+    resource:           params.resource,
+    operation:          params.operation,
+    actionDisplayName:  params.actionDisplayName,
+
+    label:       params.actionDisplayName,
+    nodeName:    params.service,
+    description: params.description ?? `${params.serviceDisplayName} · ${params.resource}:${params.operation}`,
+    parameters:  {},
+    inputs:      [{ type: 'main', index: 0 }],
+    outputs:     [{ type: 'main', index: 0 }],
+    render:      { type: 'default', options: {} },
+    validationState: 'idle' as const,
+    isReadOnly:  false,
+  } as any;
+
+  return {
+    id:       'action-slot:root',
+    type:     'action-slot',
+    position: { x: 560, y: 200 },
     data,
   };
 }
@@ -119,6 +208,9 @@ export interface MappingCanvasProps {
   actionDescription?:  string;
   /** Current contract ("reciprocal" / "inbound" / "outbound" / "stepped" / "governed") */
   contract?:           string;
+  /** If false, the contract chip is rendered as a read-only badge —
+   *  the action has a single canonical contract with no override. */
+  canChangeContract?:  boolean;
   /** Click on the contract chip → open the override drawer upstream */
   onRequestContractChange?: () => void;
   /** Canvas graph state */
@@ -138,55 +230,97 @@ function MappingCanvasInner({
   actionDisplayName,
   actionDescription,
   contract,
+  canChangeContract,
   onRequestContractChange,
   value,
   onChange,
 }: MappingCanvasProps) {
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
-  // Fase 9 — both side panels collapsed by default so the canvas gets
-  // maximum real estate.  Chevrons inside the shell expand either side;
-  // selecting an artifact auto-opens the inspector so config is
-  // immediately visible.
+  // Node config opens a centered popover — replaces the old right-docked
+  // inspector. `openNodeId` drives the popover; null = closed.
+  const [openNodeId, setOpenNodeId] = useState<string | null>(null);
+  // Palette sidebar stays collapsible on the left (DnD source for new
+  // artifacts).  The right sidebar is gone — its job is the popover now.
   const [leftOpen, setLeftOpen]   = useState(false);
-  const [rightOpen, setRightOpen] = useState(false);
 
-  const selectedNode: MappingNode | null = selectedNodeId
-    ? value.nodes.find(n => n.id === selectedNodeId) ?? null
-    : null;
-  const selectedEdge: MappingEdge | null = selectedEdgeId
-    ? value.edges.find(e => e.id === selectedEdgeId) ?? null
-    : null;
+  // Fase 9 — own ReactFlow's node/edge state locally.  Going through
+  // the parent on every dimension measurement stripped the width/height
+  // that ReactFlow adds internally, which caused nodes to be rendered
+  // with `visibility: hidden` forever (ReactFlow hides un-measured
+  // nodes).  We seed from `value` once (and reseed when the action
+  // identity changes), then sync the serialisable shape back up via
+  // an effect that debounces to actual content changes.
+  const buildInitialNodes = (): MappingNode[] => ([
+    buildSeedOtSlotNode(),
+    buildSeedActionSlotNode({
+      service,
+      serviceDisplayName: serviceDisplayName ?? service,
+      resource, operation,
+      actionDisplayName: actionDisplayName ?? `${resource}:${operation}`,
+      description: actionDescription,
+    }),
+  ]);
+  // Strip any pole edges from seed (they're re-derived from contract).
+  const stripPoleEdges = (eds: MappingEdge[]): MappingEdge[] =>
+    eds.filter(e => !e.id.startsWith(POLE_EDGE_ID_PREFIX));
 
-  // ── Auto-seed the OT slot once on mount if the canvas is empty ────
-  //
-  // We only seed ONCE per mount — guarded by a ref — so we don't loop
-  // against the onChange callback.  After the seed, if the user deletes
-  // the ot-slot they can re-add one manually (a future palette item).
+  const seedNodes = value.nodes.length > 0 ? value.nodes : buildInitialNodes();
+  const [nodes, setNodes, onNodesChange] = useNodesState<ArtifactData>(seedNodes);
+  const [edges, setEdges, onEdgesChange] = useEdgesState(stripPoleEdges(value.edges));
 
-  const didSeedRef = useRef(false);
+  // Derived pole edges — always in sync with the current contract.
+  const poleEdges = useMemo(() => derivePoleEdges(contract), [contract]);
+  const displayEdges = useMemo(() => [...poleEdges, ...edges], [poleEdges, edges]);
+
+  // Re-seed when the action identity changes (different service/resource/op).
+  const identityRef = useRef({ service, resource, operation });
   useEffect(() => {
-    if (didSeedRef.current) return;
-    if (value.nodes.length > 0) { didSeedRef.current = true; return; }
-    didSeedRef.current = true;
-    onChange({ ...value, nodes: [buildSeedOtSlotNode()] });
-  }, [value, onChange]);
+    const changed =
+      identityRef.current.service   !== service  ||
+      identityRef.current.resource  !== resource ||
+      identityRef.current.operation !== operation;
+    if (!changed) return;
+    identityRef.current = { service, resource, operation };
+    setNodes(value.nodes.length > 0 ? value.nodes : buildInitialNodes());
+    setEdges(stripPoleEdges(value.edges));
+    setOpenNodeId(null); // previous open node may not exist in new action
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [service, resource, operation]);
 
-  // ── ReactFlow change handlers ─────────────────────────────────────
-
-  const handleNodesChange = useCallback((changes: NodeChange[]) => {
+  // Sync serialisable canvas state back up to the parent.  We snapshot
+  // only the fields the parent persists (id/type/position/data) so we
+  // don't trigger parent re-renders on internal things like width or
+  // selected state.  JSON compare guards against no-op updates.
+  const lastSyncedRef = useRef<string>('');
+  useEffect(() => {
+    const snapshot = {
+      nodes: nodes.map(n => ({
+        id:       n.id,
+        type:     n.type,
+        position: n.position,
+        data:     n.data,
+      })),
+      edges: edges.map(e => ({
+        id:           e.id,
+        source:       e.source,
+        target:       e.target,
+        sourceHandle: e.sourceHandle ?? null,
+        targetHandle: e.targetHandle ?? null,
+        data:         e.data,
+      })),
+    };
+    const key = JSON.stringify(snapshot);
+    if (key === lastSyncedRef.current) return;
+    lastSyncedRef.current = key;
     onChange({
-      ...value,
-      nodes: applyNodeChanges(changes, value.nodes) as MappingNode[],
+      service, resource, operation,
+      nodes: snapshot.nodes as unknown as MappingNode[],
+      edges: snapshot.edges as unknown as MappingEdge[],
     });
-  }, [value, onChange]);
+  }, [nodes, edges, service, resource, operation, onChange]);
 
-  const handleEdgesChange = useCallback((changes: EdgeChange[]) => {
-    onChange({
-      ...value,
-      edges: applyEdgeChanges(changes, value.edges) as MappingEdge[],
-    });
-  }, [value, onChange]);
+  const openNode: MappingNode | null = openNodeId
+    ? nodes.find(n => n.id === openNodeId) ?? null
+    : null;
 
   const handleConnect = useCallback((connection: Connection) => {
     const id = `edge_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -198,60 +332,44 @@ function MappingCanvasInner({
       targetHandle: connection.targetHandle ?? undefined,
       data:         { direction: 'outbound' },
     };
-    onChange({
-      ...value,
-      edges: addEdge(edge, value.edges) as MappingEdge[],
-    });
-  }, [value, onChange]);
+    setEdges(eds => addEdge(edge, eds) as MappingEdge[]);
+  }, [setEdges]);
 
   // ── Palette drop ──────────────────────────────────────────────────
 
   const handlePaletteDrop = useCallback((artifact: ArtifactData) => {
     const id = `node_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const newNode: MappingNode = {
-      id,
-      type:     artifact.kind,
-      position: {
-        x: 320 + (value.nodes.length % 4) * 40,
-        y:  80 + value.nodes.length * 72,
-      },
-      data: artifact,
-    };
-    onChange({ ...value, nodes: [...value.nodes, newNode] });
-  }, [value, onChange]);
+    setNodes(ns => {
+      const newNode: MappingNode = {
+        id,
+        type:     artifact.kind,
+        position: {
+          x: 320 + (ns.length % 4) * 40,
+          y:  80 + ns.length * 72,
+        },
+        data: artifact,
+      };
+      return [...ns, newNode];
+    });
+  }, [setNodes]);
 
   // ── Inspector-driven node data update ─────────────────────────────
 
   const handleUpdateNodeData = useCallback((nodeId: string, nextData: Record<string, unknown>) => {
-    onChange({
-      ...value,
-      nodes: value.nodes.map(n =>
-        n.id === nodeId
-          ? { ...n, data: nextData as unknown as ArtifactData }
-          : n,
-      ),
-    });
-  }, [value, onChange]);
+    setNodes(ns => ns.map(n =>
+      n.id === nodeId
+        ? { ...n, data: nextData as unknown as ArtifactData }
+        : n,
+    ));
+  }, [setNodes]);
 
   // ── Selection handlers ────────────────────────────────────────────
 
   const handleNodeClick = useCallback((_: any, node: MappingNode) => {
-    setSelectedNodeId(node.id);
-    setSelectedEdgeId(null);
-    setRightOpen(true); // auto-open inspector on selection
+    setOpenNodeId(node.id);
   }, []);
 
-  const handleEdgeClick = useCallback((_: any, edge: MappingEdge) => {
-    setSelectedEdgeId(edge.id);
-    setSelectedNodeId(null);
-    setRightOpen(true); // auto-open inspector on selection
-  }, []);
-
-  const handlePaneClick = useCallback(() => {
-    setSelectedNodeId(null);
-    setSelectedEdgeId(null);
-    // Don't auto-close — user may want to keep the inspector docked open
-  }, []);
+  const closePopover = useCallback(() => setOpenNodeId(null), []);
 
   // ── Render ────────────────────────────────────────────────────────
 
@@ -289,24 +407,25 @@ function MappingCanvasInner({
           resource={resource}
           operation={operation}
           contract={contract}
+          canChangeContract={canChangeContract}
           onRequestContractChange={onRequestContractChange}
         />
 
         <div className={s.canvasSurface}>
           <ReactFlow
-            nodes={value.nodes}
-            edges={value.edges}
+            nodes={nodes}
+            edges={displayEdges}
             nodeTypes={nodeTypes}
-            onNodesChange={handleNodesChange}
-            onEdgesChange={handleEdgesChange}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
             onConnect={handleConnect}
             onNodeClick={handleNodeClick}
-            onEdgeClick={handleEdgeClick}
-            onPaneClick={handlePaneClick}
             fitView
             fitViewOptions={{ padding: 0.2 }}
             proOptions={{ hideAttribution: true }}
-            defaultEdgeOptions={{ style: { strokeWidth: 1.6 } }}
+            defaultEdgeOptions={{
+              style: { strokeWidth: 1.6, stroke: 'rgba(0, 0, 0, 0.32)' },
+            }}
           >
             <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
             <Controls showInteractive={false} />
@@ -315,38 +434,51 @@ function MappingCanvasInner({
 
         <div className={s.statusBar}>
           <span className={s.statusText}>
-            {value.nodes.length} {value.nodes.length === 1 ? 'artifact' : 'artifacts'}
+            {nodes.length} {nodes.length === 1 ? 'artifact' : 'artifacts'}
             {' · '}
-            {value.edges.length} {value.edges.length === 1 ? 'connection' : 'connections'}
+            {edges.length} {edges.length === 1 ? 'connection' : 'connections'}
           </span>
           <span className={s.statusHint}>
-            Click an artifact or edge to inspect · Drag from palette to add
+            Click an artifact to configure · Drag from palette to add
           </span>
         </div>
       </div>
 
-      {/* Right panel — Inspector (collapsible) */}
-      <aside className={`${s.rightPanel} ${rightOpen ? s.panelOpen : s.panelCollapsed}`}>
-        <button
-          type="button"
-          className={s.panelToggle}
-          onClick={() => setRightOpen(v => !v)}
-          aria-expanded={rightOpen}
-          aria-label={rightOpen ? 'Collapse inspector' : 'Expand inspector'}
-          title={rightOpen ? 'Collapse inspector' : 'Expand inspector'}
-        >
-          <ChevronIcon dir={rightOpen ? 'right' : 'left'} />
-        </button>
-        {rightOpen && (
-          <div className={s.panelContent}>
-            <InspectorPanel
-              selectedNode={selectedNode}
-              selectedEdge={selectedEdge}
-              onUpdateNodeData={handleUpdateNodeData}
-            />
-          </div>
-        )}
-      </aside>
+      {/* Click sobre action-slot → forge del contrato (calco visual del
+          NodePropertiesPanel del workflow builder).
+          Resto de artifacts → popover de config genérico (legacy).
+          La transición vive aquí: cuando todos los kinds migren al panel
+          forge, eliminamos ArtifactConfigPopover. */}
+      {openNode && openNode.type === 'action-slot' && (() => {
+        const otSlotNode  = nodes.find(n => (n.data as any)?.kind === 'ot-slot');
+        const otSlotData  = otSlotNode?.data as OtSlotArtifactData | undefined;
+        const otIdOverride = otSlotData?.selectedOt?.id ?? null;
+
+        return (
+          <ContractDefinitionPanel
+            node={openNode as any}
+            objectTypeIdOverride={otIdOverride}
+            contractOverride={contract ?? null}
+            serviceOverride={service}
+            resourceOverride={resource}
+            operationOverride={operation}
+            onClose={closePopover}
+            onUpdateNode={(nodeId, partial) => {
+              const current = nodes.find(n => n.id === nodeId);
+              const merged = { ...(current?.data as any), ...partial };
+              handleUpdateNodeData(nodeId, merged);
+            }}
+          />
+        );
+      })()}
+
+      {openNode && openNode.type !== 'action-slot' && (
+        <ArtifactConfigPopover
+          node={openNode}
+          onUpdateNodeData={handleUpdateNodeData}
+          onClose={closePopover}
+        />
+      )}
     </div>
   );
 }

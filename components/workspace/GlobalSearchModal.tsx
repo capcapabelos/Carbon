@@ -44,7 +44,7 @@ const APPS: Array<{ id: string; name: string; desc: string; color: string; bpIco
   { id: 'dashboards',   name: 'Dashboards',      desc: 'Visualize, analyze, and build interactive dashboards from object and time series data.', color: '#2d72d2', bpIcon: 'page-layout', navType: 'dashboards' },
   { id: 'integrations', name: 'Data Connection', desc: 'Connect to external data sources and configure live sync integrations.',          color: '#2D8659', bpIcon: 'database',      navType: 'integrations' },
   { id: 'studio',       name: 'Training Studio', desc: 'Train, fine-tune, and evaluate machine learning models.',                        color: '#8B5CF6', bpIcon: 'layers',        navType: 'studio' },
-  { id: 'pages',        name: 'Pages',           desc: 'Create rich-text documents, embed charts and data widgets, and generate reports.', color: '#FBBF24', bpIcon: 'document',     navType: 'pages' },
+  { id: 'pages',        name: 'Notepads',        desc: 'Create rich-text documents, embed charts and data widgets, and generate reports.', color: '#FBBF24', bpIcon: 'document',     navType: 'pages' },
   { id: 'datasets',     name: 'Datasets',        desc: 'Browse, inspect, filter, and iterate on all your datasets.',                     color: '#2D8659', bpIcon: 'th',            navType: 'datasets' },
 ];
 

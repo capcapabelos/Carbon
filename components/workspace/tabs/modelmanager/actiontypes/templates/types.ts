@@ -30,6 +30,7 @@ export type OntologyDataType =
 export interface TemplateField {
   key: string;
   displayName: string;
+  /** Coarse ontological type (bridges to OT types). */
   type: ExternalFieldType;
   required: boolean;
   direction: FieldDirection;
@@ -41,6 +42,16 @@ export interface TemplateField {
   placeholder?: string;
   defaultValue?: string | number | boolean;
   transformHint?: string;
+  /**
+   * Fase 9 — service-native type (e.g. `airtable:singleSelect`,
+   * `stripe:money`).  References a descriptor in the service adapter's
+   * `nativeTypes` registry.  Drives per-type rendering and compat rules.
+   * Optional — fields without it fall back to the generic ontological
+   * `type` rendering.
+   */
+  nativeType?: string;
+  /** Per-field config for the native type (choices, scale, etc.). */
+  nativeConfig?: Record<string, unknown>;
 }
 
 // ============================================================================

@@ -36,6 +36,8 @@ export const QUEUE_NAMES = {
   ACTION_TYPE_EXECUTION: 'action-type-execution',
   // Fase 6 — execution chains: dispatch worker consume this queue and invokes wrapper.
   CHAIN_DISPATCH: 'chain-dispatch',
+  // ML training (PR3 of ML infra rebuild) — submission API enqueues, worker delegates to runner.
+  ML_TRAINING: 'ml-training',
 } as const;
 
 export enum JobPriority { CRITICAL = 1, HIGH = 2, NORMAL = 3, LOW = 4 }
@@ -63,10 +65,13 @@ const actionTypeExecutionQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUE
 // Fase 6 — chain dispatch queue: el dispatcher-worker (consumer Redis Streams) enqueue aquí un job por cada match; el chain-dispatch-worker lo consume y invoca el wrapper. attempts:3 — errors transitorios (Redis, Supabase) se reintentan, PERMISSION_DENIED u otros canonicos NO. Idempotency de Fase 2 cubre dobles ejecuciones en retries.
 const chainDispatchQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.CHAIN_DISPATCH), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.CHAIN_DISPATCH).defaultJobOptions, attempts: 3, backoff: { type: 'exponential', delay: 1500 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 12 * 3600, count: 1000 }, removeOnFail: { age: 7 * 24 * 3600, count: 2000 } } };
 
+// ML training queue — runs can be long (minutes to hours). attempts:1 because the worker handles its own state machine via ml_training_runs.status; BullMQ retries would just confuse it. Failed runs surface as status='failed' with error filled in. Manual replay via /scripts/dlq-inspector.ts if needed.
+const mlTrainingQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.ML_TRAINING), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.ML_TRAINING).defaultJobOptions, attempts: 1, backoff: { type: 'fixed', delay: 5000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 24 * 3600, count: 500 }, removeOnFail: { age: 30 * 24 * 3600, count: 500 } } };
+
 // QUEUE SINGLETONS
 let outlookWebhooksQueue: Queue | null = null; let persistenceQueue: Queue | null = null; let dataIngestionQueue: Queue | null = null; let workflowExecutionQueue: Queue | null = null; let profileSyncQueue: Queue | null = null; let hubspotPollingQueue: Queue | null = null;
 // let positionIngestionQueue: Queue | null = null; // no borrar
-let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null; let canvasWorkflowExecutionQueue: Queue | null = null; let graphImportQueue: Queue | null = null; let actionTypeExecutionQueue: Queue | null = null; let chainDispatchQueue: Queue | null = null;
+let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null; let canvasWorkflowExecutionQueue: Queue | null = null; let graphImportQueue: Queue | null = null; let actionTypeExecutionQueue: Queue | null = null; let chainDispatchQueue: Queue | null = null; let mlTrainingQueue: Queue | null = null;
 
 // QUEUE GETTERS
 export const getProfileSyncQueue = (): Queue => { if (!profileSyncQueue) { profileSyncQueue = new Queue(QUEUE_NAMES.PROFILE_SYNC, profileSyncQueueConfig); profileSyncQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue initialized'); } return profileSyncQueue; };
@@ -88,6 +93,7 @@ export const getGraphImportQueue = (): Queue => { if (!graphImportQueue) { graph
 export const getActionTypeExecutionQueue = (): Queue => { if (!actionTypeExecutionQueue) { actionTypeExecutionQueue = new Queue(QUEUE_NAMES.ACTION_TYPE_EXECUTION, actionTypeExecutionQueueConfig); actionTypeExecutionQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.ACTION_TYPE_EXECUTION }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.ACTION_TYPE_EXECUTION }, 'Queue initialized (Action Type Execution)'); } return actionTypeExecutionQueue; };
 // Fase 6 — chain dispatch queue (event-driven action_type triggers).
 export const getChainDispatchQueue = (): Queue => { if (!chainDispatchQueue) { chainDispatchQueue = new Queue(QUEUE_NAMES.CHAIN_DISPATCH, chainDispatchQueueConfig); chainDispatchQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.CHAIN_DISPATCH }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.CHAIN_DISPATCH }, 'Queue initialized (Chain Dispatch)'); } return chainDispatchQueue; };
+export const getMLTrainingQueue = (): Queue => { if (!mlTrainingQueue) { mlTrainingQueue = new Queue(QUEUE_NAMES.ML_TRAINING, mlTrainingQueueConfig); mlTrainingQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.ML_TRAINING }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.ML_TRAINING }, 'Queue initialized (ML Training)'); } return mlTrainingQueue; };
 
 // AGGREGATE
 export const getAllQueues = (): Queue[] => [
@@ -99,6 +105,7 @@ export const getAllQueues = (): Queue[] => [
   getStudioDigestQueue(), getStudioTrainingPairsQueue(), getStudioTrainingStatusQueue(),
   getCanvasWorkflowExecutionQueue(), getGraphImportQueue(),
   getActionTypeExecutionQueue(),
+  getMLTrainingQueue(),
 ];
 
 export const closeAllQueues = async (): Promise<void> => {
@@ -111,6 +118,7 @@ export const closeAllQueues = async (): Promise<void> => {
     neo4jSyncQueue, digitalTwinQueue,
     studioDigestQueue, studioTrainingPairsQueue, studioTrainingStatusQueue,
     canvasWorkflowExecutionQueue, graphImportQueue, actionTypeExecutionQueue,
+    mlTrainingQueue,
   ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
@@ -127,7 +135,7 @@ export const closeAllQueues = async (): Promise<void> => {
   neo4jSyncQueue = null; digitalTwinQueue = null;
   studioDigestQueue = null; studioTrainingPairsQueue = null; studioTrainingStatusQueue = null;
   canvasWorkflowExecutionQueue = null; graphImportQueue = null;
-  actionTypeExecutionQueue = null;
+  actionTypeExecutionQueue = null; mlTrainingQueue = null;
 };
 
 const getQueueMap = (): Record<string, () => Queue> => ({
@@ -147,6 +155,7 @@ const getQueueMap = (): Record<string, () => Queue> => ({
   [QUEUE_NAMES.CANVAS_WORKFLOW_EXECUTION]: getCanvasWorkflowExecutionQueue,
   [QUEUE_NAMES.GRAPH_IMPORT]: getGraphImportQueue,
   [QUEUE_NAMES.ACTION_TYPE_EXECUTION]: getActionTypeExecutionQueue,
+  [QUEUE_NAMES.ML_TRAINING]: getMLTrainingQueue,
 });
 
 export const getQueueMetrics = async (queueName: string): Promise<Record<string, number>> => {

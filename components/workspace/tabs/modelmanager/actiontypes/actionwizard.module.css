@@ -658,7 +658,11 @@
   top: calc(100% + 4px);
   left: 0;
   min-width: 260px;
-  z-index: 200;
+  /* Rendered via createPortal to document.body — needs to clear the
+     wizard overlay (z-index: 1000) AND the wizard modal that sits
+     above it. Aligned with .mapToMenu (1001) which is the working
+     reference for portal'd popovers inside the wizard. */
+  z-index: 1001;
   background: var(--ws-bg-elevated, #fff);
   border: 1px solid var(--ws-border, rgba(0,0,0,0.12));
   border-radius: 8px;

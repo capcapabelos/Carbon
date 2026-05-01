@@ -40,6 +40,7 @@ import {
   ClassifiedError,
 } from '@/lib/executors/resilience';
 import { logEvent, type ExecutionContext } from '@/lib/observability';
+import { ensureFreshOAuthCreds } from '@/lib/oauth/executorAuthBridge';
 import type { LoadedActionType } from './types';
 
 // ── Config ────────────────────────────────────────────────────────
@@ -82,6 +83,19 @@ export interface DelegateOptions {
 //  delegateToService — public entry
 // ══════════════════════════════════════════════════════════════════
 
+/**
+ * Estructura mínima que `delegateToService` necesita del caller —
+ * extraída en Fase 4 para que el handshakeExecutor reuse la pipeline
+ * de resilience sin construir un `LoadedActionType`.
+ */
+export interface DelegateTarget {
+  service:                    string;
+  resource:                   string;
+  operation:                  string;
+  rateLimitCapacity?:         number;
+  rateLimitTokensPerSecond?:  number;
+}
+
 export async function delegateToService(
   loaded: LoadedActionType,
   params: Record<string, any>,
@@ -89,12 +103,40 @@ export async function delegateToService(
   userId: string,
   opts: DelegateOptions,
 ): Promise<DelegateResult> {
-  const serviceKey = loaded.config.service;
+  return delegateToServiceFromTarget(
+    {
+      service:                  loaded.config.service,
+      resource:                 loaded.config.resource,
+      operation:                loaded.config.operation,
+      rateLimitCapacity:        numOrUndef(loaded.config, 'rateLimitCapacity'),
+      rateLimitTokensPerSecond: numOrUndef(loaded.config, 'rateLimitTokensPerSecond'),
+    },
+    params,
+    credentials,
+    userId,
+    opts,
+  );
+}
+
+/**
+ * Entry point genérico para llamar al ServiceExecutor con la pipeline
+ * completa de resilience (rate-limit + CB + retry + timeout).
+ * Compartido por legacy `actionTypeWrapperExecutor` y nuevo
+ * `handshakeExecutor` (Fase 4).
+ */
+export async function delegateToServiceFromTarget(
+  target: DelegateTarget,
+  params: Record<string, any>,
+  credentials: ResolvedCredentials,
+  userId: string,
+  opts: DelegateOptions,
+): Promise<DelegateResult> {
+  const serviceKey = target.service;
   const executor   = getExecutor(serviceKey);
 
   const request = {
-    resource:  loaded.config.resource,
-    operation: loaded.config.operation,
+    resource:  target.resource,
+    operation: target.operation,
     params,
   };
 
@@ -112,8 +154,50 @@ export async function delegateToService(
   const { cb, rl } = resilience();
   const { workspaceId, obsContext } = opts;
 
-  const rateCapacity       = numOrUndef(loaded.config, 'rateLimitCapacity');
-  const rateRefillPerSec   = numOrUndef(loaded.config, 'rateLimitTokensPerSecond');
+  const rateCapacity       = target.rateLimitCapacity;
+  const rateRefillPerSec   = target.rateLimitTokensPerSecond;
+
+  // ── 0) OAuth JIT refresh (Fase 27.3 — Track C) ────────────────────
+  // Para servicios OAuth-managed (los 6 handshake services + forward-
+  // compat aliases), `ensureFreshOAuthCreds` resuelve un access token
+  // fresco vía `getAccessTokenForCredential` y overlay-mergea los
+  // captured/rotated fields. Para non-OAuth services es noop.
+  // Si refresh fatalmente falló (`needsReauth=true`), short-circuit
+  // antes del rate limiter — no point burning tokens cuando el cred
+  // está dead.
+  let bridgedCredentials: ResolvedCredentials = credentials;
+  try {
+    const bridge = await ensureFreshOAuthCreds(serviceKey, userId, credentials);
+    if (bridge.needsReauth) {
+      if (obsContext) {
+        await logEvent(obsContext, 'oauth.needs_reauth', 'warn', {
+          service:     serviceKey,
+          workspaceId,
+          error:       bridge.error,
+        }).catch(() => {});
+      }
+      return {
+        request,
+        response: {
+          success: false,
+          error: bridge.error ?? `Re-authentication required for ${serviceKey}.`,
+          meta:  { needsReauth: true, service: serviceKey },
+        },
+      };
+    }
+    bridgedCredentials = bridge.credentials;
+  } catch (err) {
+    // Defensive: bridge errors should NOT block non-OAuth services.
+    // Log + continue with original credentials.
+    const msg = err instanceof Error ? err.message : String(err);
+    if (obsContext) {
+      await logEvent(obsContext, 'oauth.bridge_error', 'warn', {
+        service:     serviceKey,
+        workspaceId,
+        error:       msg,
+      }).catch(() => {});
+    }
+  }
 
   // ── 1) Rate limiter pre-check ───────────────────────────────────
   try {
@@ -152,10 +236,10 @@ export async function delegateToService(
 
   // ── 3) Execute con retry + timeout ──────────────────────────────
   const executeReq: ExecuteRequest = {
-    resource:    loaded.config.resource,
-    operation:   loaded.config.operation,
+    resource:    target.resource,
+    operation:   target.operation,
     parameters:  params,
-    credentials,
+    credentials: bridgedCredentials,
     userId,
   };
 

@@ -97,18 +97,6 @@ const LINK_OPS: LinkOptionDef[] = [
     desc: 'Remove an existing link between objects',
     icon: <Icon><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.5"/><circle cx="12.5" cy="5.5" r="1.5"/><path d="M4.7 7.3l6.6-1.5v1L4.9 8.3z"/><path d="m10.7 12.2 1.4-1.4 1.4 1.4.7-.7-1.4-1.4 1.4-1.4-.7-.7-1.4 1.4-1.4-1.4-.7.7 1.4 1.4-1.4 1.4z"/></svg></Icon>,
   },
-  {
-    id: 'add_interface_link',
-    title: 'Add interface link',
-    desc: 'Create a link between interface objects',
-    icon: <Icon><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><circle cx="3.5" cy="8" r="2"/><circle cx="12.5" cy="5.5" r="2"/><path d="M5.5 7.3 10.5 6"/><path d="M12 10.5V14M10.5 12.25H13.5" strokeLinecap="round"/></svg></Icon>,
-  },
-  {
-    id: 'delete_interface_link',
-    title: 'Delete interface link',
-    desc: 'Remove a link between interface objects',
-    icon: <Icon><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><circle cx="3.5" cy="8" r="2"/><circle cx="12.5" cy="5.5" r="2"/><path d="M5.5 7.3 10.5 6"/><path d="m10.7 12.2 2.6-2.6M10.7 9.6l2.6 2.6" strokeLinecap="round"/></svg></Icon>,
-  },
 ];
 
 const TABS: { id: ActionKind; label: string }[] = [

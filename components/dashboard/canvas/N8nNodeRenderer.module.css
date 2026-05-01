@@ -305,6 +305,22 @@
   gap: 2px;
 }
 
+/* ============================================================================
+   VERSION BADGE (Fase 9.1.3.2)
+   ============================================================================
+   Top-left corner, mirror visual del .settingsButton (top-right). Identifica
+   permanentemente la versión pineada del action_type sin interactividad
+   (pointer-events:none → no roba clicks del nodo). El badge interno usa
+   estilos inline propios; este wrapper sólo posiciona y aísla del flow. */
+
+.versionBadgeWrapper {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  pointer-events: none;
+  z-index: 2;
+}
+
 .pinnedIcon { color: var(--lavender, #8b5cf6); }
 .issueIcon { color: var(--color-danger); }
 .successIcon { color: var(--color-success); }

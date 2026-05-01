@@ -2,16 +2,17 @@
 // VersionHistoryPanel.tsx
 //
 // Fase 1.6 — Crown piece. Historial completo de versiones de un
-// action_type con timeline expandible, KPIs, y diff side-by-side.
+// action_type con timeline expandible, KPIs, y diff contract-aware.
 //
 // Responsabilidades
 // ─────────────────
 // · KPI strip: total versions, current, creado, última edición
 // · Timeline inversa (más nueva primero)
-//     - Cada fila: VersionBadge · timestamp · actor · hash · execution count
-//     - Click expande el snapshot completo
-//     - Botón "View diff ↔ v_(n-1)" (si existe antecesor)
-// · Modal-less diff: inline, side-by-side JSON, con highlight de cambios
+//     - Cada fila: VersionBadge · timestamp · actor · hash · counts
+//     - Click expande el snapshot raw (config/submission JSONB)
+//     - Botón "Compare with v_(n-1)" abre ContractDiffModal — diff
+//       semántico contract-aware (Fase 9.1.4.3) en vez del JSONB
+//       key-by-key plano que vivía aquí pre-9.1.4.3.
 //
 // Diseño alineado con ExecutionHistoryPanel.tsx (sección + KPI + timeline).
 // ═══════════════════════════════════════════════════════════════════
@@ -22,6 +23,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { renderIconByName } from '../../objecttype/IconColorPicker';
 import VersionBadge from './VersionBadge';
 import IdempotencyBadge from './IdempotencyBadge';
+import ContractDiffModal from './ContractDiffModal';
 
 // ── Types ─────────────────────────────────────────────────────────
 
@@ -40,6 +42,8 @@ interface VersionRecord {
   current: boolean;
   executionCount: number;
   hitCount: number;
+  /** Fase 9.1.4.2 — distinct workflows con al menos un nodo pineado a esta versión. */
+  workflowCount: number;
 }
 
 interface VersionsResponse {
@@ -68,7 +72,13 @@ export default function VersionHistoryPanel({ actionTypeId }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expandedVersion, setExpandedVersion] = useState<string | null>(null);
-  const [diffMode, setDiffMode] = useState<Record<string, boolean>>({});
+  // Fase 9.1.4.3 — el inline diff JSONB plano fue purgado en favor de
+  // ContractDiffModal (semántico contract-aware). State guarda qué par
+  // de versions está abierto comparándose. null → modal cerrado.
+  const [diffPair, setDiffPair] = useState<{
+    versionA: { id: string; number: number };
+    versionB: { id: string; number: number };
+  } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -150,22 +160,38 @@ export default function VersionHistoryPanel({ actionTypeId }: Props) {
           {versions.map((v, idx) => {
             const predecessor = versions[idx + 1] ?? null;
             const expanded    = expandedVersion === v.id;
-            const showDiff    = !!diffMode[v.id] && !!predecessor;
             return (
               <VersionRow
                 key={v.id}
                 version={v}
                 predecessor={predecessor}
                 expanded={expanded}
-                showDiff={showDiff}
                 isLast={idx === versions.length - 1}
                 onToggle={() => setExpandedVersion(expanded ? null : v.id)}
-                onToggleDiff={() => setDiffMode(prev => ({ ...prev, [v.id]: !prev[v.id] }))}
+                onCompare={() => predecessor && setDiffPair({
+                  versionA: { id: predecessor.id, number: predecessor.versionNumber },
+                  versionB: { id: v.id,           number: v.versionNumber },
+                })}
               />
             );
           })}
         </div>
       </div>
+
+      {/* Fase 9.1.4.3 — Contract diff modal (mode='view'). Abierto desde
+          el botón "Compare with v_(n-1)" en cualquier row del timeline.
+          Reemplaza el inline JSONB diff plano que vivía en este panel
+          pre-9.1.4.3 — el semántico contract-aware cubre el caso de uso
+          real (entender qué cambió en el contrato, no qué keys mutaron). */}
+      {diffPair && (
+        <ContractDiffModal
+          actionTypeId={actionTypeId}
+          versionA={diffPair.versionA}
+          versionB={diffPair.versionB}
+          mode="view"
+          onClose={() => setDiffPair(null)}
+        />
+      )}
     </div>
   );
 }
@@ -174,18 +200,25 @@ export default function VersionHistoryPanel({ actionTypeId }: Props) {
 // SUBCOMPONENTS
 // ═════════════════════════════════════════════════════════════════
 
-function VersionRow({ version, predecessor, expanded, showDiff, isLast, onToggle, onToggleDiff }: {
+function VersionRow({ version, predecessor, expanded, isLast, onToggle, onCompare }: {
   version: VersionRecord;
   predecessor: VersionRecord | null;
   expanded: boolean;
-  showDiff: boolean;
   isLast: boolean;
   onToggle: () => void;
-  onToggleDiff: () => void;
+  /** Fase 9.1.4.3 — abre ContractDiffModal contra el predecessor inmediato. */
+  onCompare: () => void;
 }) {
   const executionsLabel = version.executionCount === 1
     ? '1 execution'
     : `${version.executionCount.toLocaleString()} executions`;
+
+  // Fase 9.1.4.2 — blast-radius label. Solo se renderiza cuando >0 — un
+  // 0 visible sería ruido (la mayoría de versions históricas no tienen
+  // workflows pineados).
+  const workflowsLabel = version.workflowCount === 1
+    ? 'used by 1 workflow'
+    : `used by ${version.workflowCount.toLocaleString()} workflows`;
 
   return (
     <div style={{ ...styles.rowWrap, ...(isLast ? { borderBottom: 'none' } : null) }}>
@@ -231,6 +264,17 @@ function VersionRow({ version, predecessor, expanded, showDiff, isLast, onToggle
             )}
           </div>
         </div>
+
+        {/* Fase 9.1.4.2 — Workflow blast-radius chip. Solo se muestra
+            cuando >0 (un 0 sería ruido en versions históricas sin uso).
+            Va PRIMERO en el cluster: es el dato más actionable —
+            cuántos workflows actuales dependen de esta versión. */}
+        {version.workflowCount > 0 && (
+          <span style={styles.chip}>
+            {renderIconByName('flow-branch', 10, '#5c7080')}
+            <span>{workflowsLabel}</span>
+          </span>
+        )}
 
         {/* Execution count chip */}
         <span style={styles.chip}>
@@ -280,67 +324,30 @@ function VersionRow({ version, predecessor, expanded, showDiff, isLast, onToggle
             <span style={{ fontVariantNumeric: 'tabular-nums' }}>{version.executionCount.toLocaleString()}</span>
           </DetailMetaRow>
 
-          {/* Diff toggle (only if there's a predecessor) */}
+          {/* Fase 9.1.4.3 — "Compare with v_(n-1)" abre ContractDiffModal
+              (mode='view'). Solo si existe predecessor. El modal vive a
+              nivel del panel padre, este botón solo dispara la apertura. */}
           {predecessor && (
             <div style={styles.diffBar}>
               <button
-                style={{
-                  ...styles.diffButton,
-                  ...(showDiff ? { background: 'rgba(45,114,210,0.1)', color: '#215db0' } : null),
-                }}
-                onClick={(e) => { e.stopPropagation(); onToggleDiff(); }}
+                style={styles.diffButton}
+                onClick={(e) => { e.stopPropagation(); onCompare(); }}
               >
-                {renderIconByName('comparison', 11, showDiff ? '#215db0' : '#5c7080')}
-                <span>{showDiff ? `Hiding diff ↔ v${predecessor.versionNumber}` : `Compare with v${predecessor.versionNumber}`}</span>
+                {renderIconByName('comparison', 11, '#5c7080')}
+                <span>Compare with v{predecessor.versionNumber}</span>
               </button>
             </div>
           )}
 
-          {/* Diff view */}
-          {showDiff && predecessor && (
-            <DiffView previous={predecessor} current={version} />
-          )}
-
-          {/* Snapshot */}
-          {!showDiff && (
-            <div style={styles.snapshotGrid}>
-              <SnapshotBlock title="config" data={version.config} />
-              <SnapshotBlock title="submission" data={version.submission} />
-            </div>
-          )}
+          {/* Snapshot raw — siempre visible cuando expandido. Es feature
+              distinta a la comparación (estado de UNA versión, no diff
+              entre dos). El advanced-debugging path para revisar JSONB. */}
+          <div style={styles.snapshotGrid}>
+            <SnapshotBlock title="config" data={version.config} />
+            <SnapshotBlock title="submission" data={version.submission} />
+          </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function DiffView({ previous, current }: { previous: VersionRecord; current: VersionRecord }) {
-  return (
-    <div style={styles.snapshotGrid}>
-      <DiffBlock
-        title={`config · v${previous.versionNumber}`}
-        data={previous.config}
-        compareTo={current.config}
-        direction="before"
-      />
-      <DiffBlock
-        title={`config · v${current.versionNumber}`}
-        data={current.config}
-        compareTo={previous.config}
-        direction="after"
-      />
-      <DiffBlock
-        title={`submission · v${previous.versionNumber}`}
-        data={previous.submission}
-        compareTo={current.submission}
-        direction="before"
-      />
-      <DiffBlock
-        title={`submission · v${current.versionNumber}`}
-        data={current.submission}
-        compareTo={previous.submission}
-        direction="after"
-      />
     </div>
   );
 }
@@ -352,75 +359,6 @@ function SnapshotBlock({ title, data }: { title: string; data: Record<string, an
         <strong>{title}</strong>
       </div>
       <pre style={styles.snapshotPre}>{JSON.stringify(data, null, 2)}</pre>
-    </div>
-  );
-}
-
-function DiffBlock({ title, data, compareTo, direction }: {
-  title: string;
-  data: Record<string, any>;
-  compareTo: Record<string, any>;
-  direction: 'before' | 'after';
-}) {
-  // Shallow diff key-by-key para highlight elegante.
-  const allKeys = new Set([...Object.keys(data || {}), ...Object.keys(compareTo || {})]);
-  const accentAdd = direction === 'after' ? '#1A7F37' : undefined;
-  const accentRemove = direction === 'before' ? '#CD4246' : undefined;
-
-  return (
-    <div style={styles.snapshotBlock}>
-      <div style={{
-        ...styles.snapshotHeader,
-        color: direction === 'after' ? '#1A7F37' : '#CD4246',
-      }}>
-        <strong>{title}</strong>
-        <span style={{ fontSize: 9, fontWeight: 600, letterSpacing: '0.05em', marginLeft: 6 }}>
-          {direction === 'after' ? '▶ AFTER' : '◀ BEFORE'}
-        </span>
-      </div>
-      <div style={styles.snapshotPre}>
-        <span style={{ color: '#8b949e' }}>{'{'}</span>
-        {Array.from(allKeys).sort().map((key, idx) => {
-          const a = data?.[key];
-          const b = compareTo?.[key];
-          const sameKey = JSON.stringify(a) === JSON.stringify(b);
-          const onlyInMine = a !== undefined && b === undefined;
-          const onlyInOther = b !== undefined && a === undefined;
-          const modified = !sameKey && a !== undefined && b !== undefined;
-
-          let bg = 'transparent';
-          let color = 'inherit';
-          let marker = ' ';
-          if (onlyInMine && direction === 'after')  { bg = 'rgba(26,127,55,0.08)';  color = accentAdd    || 'inherit'; marker = '+'; }
-          if (onlyInMine && direction === 'before') { bg = 'rgba(205,66,70,0.08)'; color = accentRemove || 'inherit'; marker = '-'; }
-          if (onlyInOther && direction === 'after')  { return null; }
-          if (onlyInOther && direction === 'before') { return null; }
-          if (modified)                              { bg = 'rgba(154,103,0,0.08)'; color = '#9A6700'; marker = '~'; }
-
-          const value = a === undefined ? undefined : JSON.stringify(a, null, 2);
-          if (value === undefined) return null;
-
-          return (
-            <div key={key} style={{
-              padding: '1px 6px',
-              background: bg,
-              color,
-              borderRadius: 3,
-              margin: '1px 0',
-              display: 'flex',
-              gap: 6,
-            }}>
-              <span style={{ width: 10, opacity: 0.6 }}>{marker}</span>
-              <span>
-                <span style={{ opacity: 0.7 }}>{'  "' + key + '": '}</span>
-                <span>{value}</span>
-                <span style={{ opacity: 0.4 }}>,</span>
-              </span>
-            </div>
-          );
-        })}
-        <span style={{ color: '#8b949e' }}>{'}'}</span>
-      </div>
     </div>
   );
 }

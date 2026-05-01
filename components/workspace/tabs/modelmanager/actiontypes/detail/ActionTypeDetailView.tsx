@@ -67,7 +67,47 @@ export default function ActionTypeDetailView({ actionType: a, onBack }: Props) {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [executing, setExecuting] = useState(false);
+  const [execResult, setExecResult] = useState<
+    | { ok: true; message: string }
+    | { ok: false; message: string }
+    | null
+  >(null);
   const actionsRef = useRef<HTMLDivElement | null>(null);
+
+  const handleExecute = useCallback(async () => {
+    if (executing) return;
+    setExecuting(true);
+    setExecResult(null);
+    try {
+      const res = await fetch(`/api/actiontypes/${a.id}/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        const itemsProduced = data?.meta?.itemsProduced ?? data?.data?.length ?? 0;
+        setExecResult({
+          ok: true,
+          message: itemsProduced > 0
+            ? `Executed — ${itemsProduced} item${itemsProduced === 1 ? '' : 's'} produced`
+            : 'Executed successfully',
+        });
+        // Auto-jump to history so the user sees the new run row land.
+        setTab('history');
+      } else {
+        setExecResult({
+          ok: false,
+          message: data?.error || `Execution failed (HTTP ${res.status})`,
+        });
+      }
+    } catch (err: any) {
+      setExecResult({ ok: false, message: err?.message || 'Network error' });
+    } finally {
+      setExecuting(false);
+    }
+  }, [a.id, executing]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -103,11 +143,19 @@ export default function ActionTypeDetailView({ actionType: a, onBack }: Props) {
   const targetLt = a.target_link_type;
   const status = statusTone(a.status);
 
+  // Versioning is a connector-paradigm concept (pinned versions,
+  // upgrade banners, contract diff). Ontological action types
+  // (kind='link' | 'object') don't carry that complexity — their
+  // shape is determined by the OT/link_type they reference, and
+  // re-saving simply replaces the latest definition. So we hide
+  // the Versions tab for those kinds to avoid surfacing irrelevant UI.
+  const isOntologicalKind = a.kind === 'link' || a.kind === 'object';
+
   const navItems: { id: DetailTab; label: string; bpIcon: string }[] = [
     { id: 'overview',   label: 'Overview',   bpIcon: 'application' },
     { id: 'mapping',    label: 'Mapping',    bpIcon: 'properties' },
     { id: 'submission', label: 'Submission', bpIcon: 'people' },
-    { id: 'versions',   label: 'Versions',   bpIcon: 'git-branch' },
+    ...(isOntologicalKind ? [] : [{ id: 'versions' as DetailTab, label: 'Versions', bpIcon: 'git-branch' }]),
     { id: 'history',    label: 'History',    bpIcon: 'time' },
     // Fase 6.9 — causality graph de execution chains.
     { id: 'chains',     label: 'Chains',     bpIcon: 'diagram-tree' },
@@ -171,6 +219,43 @@ export default function ActionTypeDetailView({ actionType: a, onBack }: Props) {
           onJumpToTab={(t) => setTab(t)}
         />
 
+        {/* Inline execution result banner (auto-clears on next click). */}
+        {execResult && (
+          <div
+            style={{
+              margin: '12px 24px 0',
+              padding: '10px 14px',
+              borderRadius: 6,
+              border: `1px solid ${execResult.ok ? 'rgba(26,127,55,0.25)' : 'rgba(194,48,48,0.25)'}`,
+              background: execResult.ok ? 'rgba(26,127,55,0.06)' : 'rgba(194,48,48,0.06)',
+              color: execResult.ok ? '#1A7F37' : '#c23030',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              fontSize: 13,
+              lineHeight: 1.4,
+            }}
+          >
+            {execResult.ok
+              ? renderIconByName('tick-circle', 16, '#1A7F37')
+              : renderIconByName('error', 16, '#c23030')}
+            <span style={{ flex: 1, minWidth: 0 }}>{execResult.message}</span>
+            <button
+              type="button"
+              onClick={() => setExecResult(null)}
+              title="Dismiss"
+              style={{
+                background: 'transparent', border: 'none', cursor: 'pointer',
+                color: 'inherit', padding: 2, display: 'inline-flex',
+              }}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </button>
+          </div>
+        )}
+
         {tab === 'overview' && (
           <div className={s.detailOverview}>
             {/* Header */}
@@ -189,6 +274,52 @@ export default function ActionTypeDetailView({ actionType: a, onBack }: Props) {
                 </div>
                 <div className={s.detailHeaderSub}>{operationLabel(a.kind, a.operation)}</div>
               </div>
+
+              {/* ── Execute button (sync run via /run endpoint) ── */}
+              <button
+                onClick={handleExecute}
+                disabled={executing || a.status === 'archived'}
+                title={
+                  a.status === 'archived'
+                    ? 'Cannot execute archived action types'
+                    : 'Run this action type now'
+                }
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '6px 14px',
+                  borderRadius: 4,
+                  border: '1px solid #1A7F37',
+                  background: executing ? 'rgba(26,127,55,0.08)' : '#1A7F37',
+                  color: executing ? '#1A7F37' : '#fff',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: executing || a.status === 'archived' ? 'wait' : 'pointer',
+                  fontFamily: 'inherit',
+                  opacity: a.status === 'archived' ? 0.5 : 1,
+                  flexShrink: 0,
+                  marginRight: 8,
+                }}
+              >
+                {executing ? (
+                  <>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+                      <circle cx="12" cy="12" r="9" strokeDasharray="14 36" strokeDashoffset="0">
+                        <animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.8s" repeatCount="indefinite"/>
+                      </circle>
+                    </svg>
+                    Running…
+                  </>
+                ) : (
+                  <>
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
+                      <polygon points="6 4 20 12 6 20 6 4"/>
+                    </svg>
+                    Execute
+                  </>
+                )}
+              </button>
 
               {/* ── Actions dropdown (same style as ObjectTypeOverview) ── */}
               <div ref={actionsRef} style={{ position: 'relative', flexShrink: 0 }}>
@@ -422,7 +553,7 @@ export default function ActionTypeDetailView({ actionType: a, onBack }: Props) {
           <MappingPanel actionType={a} />
         )}
 
-        {tab === 'versions' && (
+        {tab === 'versions' && !isOntologicalKind && (
           <VersionHistoryPanel actionTypeId={a.id} />
         )}
 

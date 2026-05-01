@@ -20,31 +20,41 @@ import type { Node, Edge } from 'reactflow';
 export type ArtifactKind =
   | 'ot-slot'         // The Object Type anchor (cube icon) — picks which OT backs this mapping
   | 'ot-field'        // Column on the selected OT (typed, may be PK/Title)
+  | 'action-slot'     // The service+action anchor — parallel to ot-slot, right pole
   | 'service-field'   // Field exposed by the external service (native type)
   | 'transform'       // Data transformation (JSONata, static, AI, ...)
-  | 'policy'          // Policy indicator (conflict, trigger, validation)
-  | 'composite';      // Rollup/Split/Join — future work
+  | 'policy';         // Execution-time policy (validation, conflict, error-handling)
 
 /**
  * Transform sub-kinds (common vocabulary).
  * Services may contribute service-specific transforms later, but
  * these are the baseline every canvas speaks.
+ *
+ * Excluded on purpose:
+ *   · `conditional` — if/else routing is workflow-level (IF node in the
+ *     workflow builder); within a single action, branches live inside
+ *     JSONata expressions (`cond ? a : b`), not as a separate transform.
  */
 export type TransformKind =
   | 'direct'
   | 'jsonata'
   | 'static'
   | 'contextual'
-  | 'conditional'
   | 'lookup'
   | 'ai-transform';
 
 /**
- * Policy sub-kinds.  Policies attach to edges, not flow positions.
+ * Policy sub-kinds.  Scope = execution of THIS action.
+ *
+ * Excluded on purpose:
+ *   · `sync-trigger` — when-to-fire is orchestration, owned by the
+ *     workflow builder (webhook / cron / manual trigger nodes).  The
+ *     action-type unit only describes what happens on invocation, not
+ *     when.  A trigger here would collide with the enclosing workflow's
+ *     own trigger.
  */
 export type PolicyKind =
   | 'conflict'
-  | 'sync-trigger'
   | 'validation'
   | 'error-handling';
 
@@ -76,6 +86,27 @@ export interface OtSlotArtifactData extends BaseArtifactData {
     color: string;
     primaryKeyColumn: string | null;
   } | null;
+  /**
+   * Column names toggled as "participating in this mapping".
+   * Drives which columns appear as ot-field satellites in the canvas
+   * and which are offered as direct-source options on the action side.
+   * `undefined` = all columns participate (initial default).
+   */
+  includedColumns?: string[];
+  /**
+   * Full column metadata (name, display, data type, PK/TITLE flags).
+   * Cached here so downstream consumers on the canvas (e.g. the action-
+   * slot modal's "From OT column" dropdown) can render rich options
+   * without re-fetching `/api/model`.  Refreshed each time the OT
+   * modal loads; persisted so it survives across popover open/close.
+   */
+  availableColumns?: Array<{
+    columnName:   string;
+    displayName:  string;
+    dataType:     string;
+    isPrimaryKey: boolean;
+    isTitle:      boolean;
+  }>;
 }
 
 export interface OtFieldArtifactData extends BaseArtifactData {
@@ -85,6 +116,67 @@ export interface OtFieldArtifactData extends BaseArtifactData {
   dataType: string;
   isPrimaryKey?: boolean;
   isTitle?: boolean;
+}
+
+export interface ActionSlotArtifactData extends BaseArtifactData {
+  kind: 'action-slot';
+  /** Lowercase service key — resolves the service icon. */
+  service: string;
+  /** Human-readable service name (e.g. "Microsoft SharePoint"). */
+  serviceDisplayName: string;
+  resource: string;
+  operation: string;
+  /** Display name of the action (e.g. "Create a Record"). */
+  actionDisplayName: string;
+  /**
+   * Per-request-param mapping (keyed by the param's `key` in the
+   * template). Missing key → `unmapped`. The 80% of the mapping work
+   * lives here.
+   */
+  requestMappings?: Record<string, CanvasFieldMapping>;
+  /**
+   * Per-response-field mapping (keyed by the field's `key`). For the
+   * response side the `direct` strategy points at an OT column to write
+   * into. Other strategies allow transforms before write-back.
+   */
+  responseMappings?: Record<string, CanvasFieldMapping>;
+}
+
+/**
+ * Universal mapping strategies — scale across every service.
+ * Each strategy carries its own `config` shape (see CanvasFieldMapping).
+ */
+export type CanvasMappingStrategy =
+  | 'unmapped'
+  | 'direct'        // take value straight from an OT column
+  | 'static'        // hard-coded literal
+  | 'contextual'    // current_user / current_date / current_workspace
+  | 'jsonata'       // JSONata expression over inputs
+  | 'function'      // JS function body over inputs (sandboxed at runtime)
+  | 'ai-transform'; // natural-language described transform
+
+/**
+ * One field's mapping config.  Discriminated by `strategy`; `config`
+ * carries the strategy-specific payload (OT column name, literal value,
+ * expression text, NL description, context source).
+ */
+export interface CanvasFieldMapping {
+  strategy: CanvasMappingStrategy;
+  config?: {
+    /** strategy='direct' → OT column name */
+    otColumn?: string;
+    /** strategy='static' → literal value (string for now; native-type
+     *  aware rendering comes later) */
+    staticValue?: string;
+    /** strategy='contextual' → which runtime context value */
+    contextSource?: 'current_user' | 'current_date' | 'current_workspace';
+    /** strategy='jsonata' → expression text */
+    expression?: string;
+    /** strategy='function' → JS function body (arg name is `input`) */
+    functionBody?: string;
+    /** strategy='ai-transform' → natural-language description */
+    description?: string;
+  };
 }
 
 export interface ServiceFieldArtifactData extends BaseArtifactData {
@@ -111,18 +203,13 @@ export interface PolicyArtifactData extends BaseArtifactData {
   config?: Record<string, unknown>;
 }
 
-export interface CompositeArtifactData extends BaseArtifactData {
-  kind: 'composite';
-  composite: 'rollup' | 'split' | 'join';
-}
-
 export type ArtifactData =
   | OtSlotArtifactData
   | OtFieldArtifactData
+  | ActionSlotArtifactData
   | ServiceFieldArtifactData
   | TransformArtifactData
-  | PolicyArtifactData
-  | CompositeArtifactData;
+  | PolicyArtifactData;
 
 // ────────────────────────────────────────────────────────────────────
 // ReactFlow node / edge aliases

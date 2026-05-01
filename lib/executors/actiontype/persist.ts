@@ -86,6 +86,24 @@ export interface StreamingExecutionHandle {
  * genera un id sintético para que los eventos en memoria tengan al
  * menos correlación coherente hasta la próxima persistencia.
  */
+/**
+ * Estructura mínima que `beginExecution` necesita del action_type cargado.
+ * Generalizada en Fase 4 para que el handshakeExecutor pueda compartir
+ * persist.ts sin construir un `LoadedActionType` completo.
+ */
+export interface BeginExecutionTarget {
+  /** action_types.id */
+  actionTypeId:     string;
+  /** target_object_type_id (handshake siempre tiene; legacy puede null) */
+  objectTypeId:     string | null;
+  service:          string;
+  resource:         string;
+  operation:        string;
+  /** action_type_versions.id — la versión efectiva a registrar */
+  versionId?:       string | null;
+  versionNumber?:   number | null;
+}
+
 export async function beginExecution(
   loaded: LoadedActionType,
   ctx: {
@@ -108,20 +126,68 @@ export async function beginExecution(
     depth?:               number;
   },
 ): Promise<StreamingExecutionHandle> {
+  // For link action types the "service" concept doesn't apply — the
+  // wrapper short-circuits to an internal handler. The audit table
+  // schema requires service/resource NOT NULL, so we synthesize
+  // sensible kind-derived sentinels to keep the row insertable and
+  // make audit queries grouped by service still semantically clean.
+  const isLink = loaded.record.kind === 'link';
+  const service  = isLink ? 'ontology'           : loaded.config.service;
+  const resource = isLink ? 'link'               : loaded.config.resource;
+  const operation = loaded.config.operation || loaded.record.operation;
+
+  return beginExecutionFromTarget(
+    {
+      actionTypeId: loaded.record.id,
+      objectTypeId: loaded.ot?.id ?? null,
+      service,
+      resource,
+      operation,
+      versionId:    loaded.version?.id     ?? null,
+      versionNumber: loaded.version?.number ?? null,
+    },
+    ctx,
+  );
+}
+
+/**
+ * Entry point genérico que ambos paradigmas (legacy actiontype +
+ * handshake) usan para abrir una fila en `action_type_executions`.
+ * Comparten el audit log unificado (decisión de Fase 4 — tabla única).
+ */
+export async function beginExecutionFromTarget(
+  target: BeginExecutionTarget,
+  ctx: {
+    workspaceId: string;
+    userId: string;
+    executionId?: string;
+    traceId?: string | null;
+    rootTraceId?: string | null;
+    actionTypeVersionId?: string | null;
+    actionTypeVersionNumber?: number | null;
+    idempotencyKey?: string | null;
+    canonicalPayloadHash?: string | null;
+    idempotencyUserKey?: string | null;
+    ttlExpiresAt?: string | null;
+    upstreamExecutionId?: string | null;
+    rootExecutionId?:     string | null;
+    depth?:               number;
+  },
+): Promise<StreamingExecutionHandle> {
   const payload = {
     workspace_id:               ctx.workspaceId,
-    action_type_id:             loaded.record.id,
-    target_object_type_id:      loaded.ot?.id ?? null,
+    action_type_id:             target.actionTypeId,
+    target_object_type_id:      target.objectTypeId,
     executed_by:                ctx.userId,
     execution_id:               ctx.executionId ?? null,
-    service:                    loaded.config.service,
-    resource:                   loaded.config.resource,
-    operation:                  loaded.config.operation,
+    service:                    target.service,
+    resource:                   target.resource,
+    operation:                  target.operation,
     succeeded:                  false,
     trace_id:                   ctx.traceId                 ?? null,
     root_trace_id:              ctx.rootTraceId             ?? null,
-    action_type_version_id:     ctx.actionTypeVersionId     ?? loaded.version?.id     ?? null,
-    action_type_version_number: ctx.actionTypeVersionNumber ?? loaded.version?.number ?? null,
+    action_type_version_id:     ctx.actionTypeVersionId     ?? target.versionId     ?? null,
+    action_type_version_number: ctx.actionTypeVersionNumber ?? target.versionNumber ?? null,
     // Fase 2
     idempotency_key:            ctx.idempotencyKey          ?? null,
     canonical_payload_hash:     ctx.canonicalPayloadHash    ?? null,
@@ -157,17 +223,17 @@ export async function beginExecution(
       // Race bizarro: UNIQUE failed pero el SELECT no lo encuentra.
       // Caemos al error path estándar.
       auditFallback.warn(
-        { phase: 'begin', idempotencyKey: ctx.idempotencyKey, actionTypeId: loaded.record.id },
+        { phase: 'begin', idempotencyKey: ctx.idempotencyKey, actionTypeId: target.actionTypeId },
         'unique violation on idempotency_key but no existing row found',
       );
     }
 
     if (error) {
-      auditFallback.error({ phase: 'begin', dbError: error.message, code: error.code, actionTypeId: loaded.record.id }, 'audit DB insert failed');
+      auditFallback.error({ phase: 'begin', dbError: error.message, code: error.code, actionTypeId: target.actionTypeId }, 'audit DB insert failed');
     }
     return { rowId: null, idempotencyHit: null };
   } catch (err: any) {
-    auditFallback.error({ phase: 'begin', err: err?.message || String(err), actionTypeId: loaded.record.id }, 'audit DB insert threw');
+    auditFallback.error({ phase: 'begin', err: err?.message || String(err), actionTypeId: target.actionTypeId }, 'audit DB insert threw');
     return { rowId: null, idempotencyHit: null };
   }
 }

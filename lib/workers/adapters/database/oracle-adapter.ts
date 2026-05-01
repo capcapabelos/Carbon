@@ -104,6 +104,10 @@ import {
   StreamRowsConfig,
 } from '@/lib/workers/polling/base-polling-worker';
 import { workerLogger } from '@/lib/logger';
+import {
+  parseTNSDescriptor,
+  tnsToEasyConnect,
+} from '@/lib/services/oracle/connection-utils';
 
 // ============================================================================
 // TYPES
@@ -177,65 +181,16 @@ const POOL_CONFIG = {
 };
 
 // ============================================================================
-// TNS DESCRIPTOR AUTO-PARSING
+// TNS DESCRIPTOR AUTO-PARSING — imported from shared `connection-utils`
 // ============================================================================
-
-/**
- * Oracle Cloud entrega TNS descriptors como:
- *   (description= (retry_count=20)(retry_delay=3)(address=(protocol=tcps)(port=1522)
- *   (host=adb.us-phoenix-1.oraclecloud.com))(connect_data=(service_name=xxx)))
- *
- * El thin driver de oracledb los soporta en la mayoría de los casos pero
- * ciertos entornos (Vercel edge, algunos Node) hit NJS-515. Esta función
- * extrae los componentes y construye un Easy Connect Plus que SIEMPRE
- * funciona: tcps://host:port/service_name
- *
- * Sólo se usa como fallback — primero probamos el string original.
- */
-function parseTNSDescriptor(tns: string): {
-  host: string;
-  port: number;
-  serviceName: string;
-  protocol: string;
-} | null {
-  try {
-    const normalized = tns.replace(/\s+/g, '').toLowerCase();
-    const hostMatch = normalized.match(/\(host=([^)]+)\)/);
-    if (!hostMatch) return null;
-
-    const portMatch = normalized.match(/\(port=(\d+)\)/);
-    if (!portMatch) return null;
-
-    const serviceMatch = normalized.match(/\(service_name=([^)]+)\)/);
-    if (!serviceMatch) return null;
-
-    const protocolMatch = normalized.match(/\(protocol=([^)]+)\)/);
-    const protocol = protocolMatch ? protocolMatch[1] : 'tcps';
-
-    return {
-      host: hostMatch[1],
-      port: parseInt(portMatch[1], 10),
-      serviceName: serviceMatch[1],
-      protocol,
-    };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Convierte un TNS descriptor a Easy Connect Plus.
- * Devuelve null si el input no es un TNS descriptor.
- */
-function tnsToEasyConnect(connectionString: string): string | null {
-  const trimmed = connectionString.trim();
-  if (!trimmed.toLowerCase().startsWith('(description')) return null;
-
-  const parsed = parseTNSDescriptor(trimmed);
-  if (!parsed) return null;
-
-  return `${parsed.protocol}://${parsed.host}:${parsed.port}/${parsed.serviceName}`;
-}
+// Pre-Fase 26 estaba duplicado inline (40 LOC) con el handshake schema layer
+// (`lib/services/oracle/schema.ts`). Refactor extracted a shared module
+// `lib/services/oracle/connection-utils.ts`. Mismo regex, mismo lógica,
+// drift prevention.
+//
+// Usage NJS-515 fallback (preserved): primero probamos el connection string
+// original; si el thin driver lo rechaza, llamamos `tnsToEasyConnect(orig)`
+// para obtener `tcps://host:port/service_name` y reintentamos.
 
 // ============================================================================
 // ORACLE ADAPTER

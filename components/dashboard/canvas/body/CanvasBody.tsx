@@ -55,6 +55,7 @@ import FidgetSpinner from '@/components/dashboard/canvas/FidgetSpinner';
 
 // Context para callbacks de validación
 import { WorkflowValidationProvider, type ValidationError } from '@/components/dashboard/canvas/context/WorkflowValidationContext';
+import { WorkflowVersionProvider } from '@/components/dashboard/canvas/context/WorkflowVersionContext';
 
 // Sistema de Edges personalizados
 import {
@@ -117,6 +118,7 @@ import {
 
 // NodeRegistry
 import { NodeRegistry, adaptNodeToCanvas } from '@/lib/canvas';
+import { resolvePinnedVersionId, resolvePinnedVersionNumber } from '@/lib/executors/actiontype/version-pin';
 
 // Types
 import type { 
@@ -1074,7 +1076,26 @@ function CanvasBodyInner({
       nodeParams.authentication = nodeParams.authentication || 'none';
       nodeParams.responseMode = nodeParams.responseMode || 'onReceived';
     }
-    
+
+    // Fase 9.1.1.3 — version pinning para action-type nodes. Dos paths:
+    //   · drop desde palette → nodeData.actionTypeVersionId (top-level)
+    //   · import / template / re-add desde workflow → nodeData.data.actionTypeVersionId
+    // Vive a nivel `data` (no en `parameters`) — es metadata de identidad
+    // del nodo, paralelo a nodeName/icon, no input runtime del executor.
+    // Nodos no-actiontype simplemente lo dejan undefined → no se persiste.
+    const pinnedVersionId =
+      resolvePinnedVersionId(nodeData.actionTypeVersionId)
+      ?? resolvePinnedVersionId(nodeData.data?.actionTypeVersionId);
+
+    // Fase 9.1.3.1 — version number para el VersionBadge UI. Sigue el
+    // mismo patrón dual-path que el id (palette / import). Cosmetic
+    // only — el badge no aparece sin él, pero el pinning runtime es
+    // del id; el number puede faltar en nodos huérfanos sin afectar
+    // ejecución. Nodos no-actiontype lo dejan undefined.
+    const pinnedVersionNumber =
+      resolvePinnedVersionNumber(nodeData.actionTypeVersionNumber)
+      ?? resolvePinnedVersionNumber(nodeData.data?.actionTypeVersionNumber);
+
     return {
       id: newNodeId,
       type: 'n8nNode',
@@ -1098,7 +1119,7 @@ function CanvasBodyInner({
         outputs,
         render: {
           type: 'default',
-          options: { 
+          options: {
             trigger: isTrigger,
             configurable: (registryNode?.properties?.length || 0) > 0,
           },
@@ -1107,6 +1128,8 @@ function CanvasBodyInner({
         credentials: canvasData?.credentials,
         isAI,
         validationState: 'idle',
+        ...(pinnedVersionId ? { actionTypeVersionId: pinnedVersionId } : {}),
+        ...(pinnedVersionNumber !== undefined ? { actionTypeVersionNumber: pinnedVersionNumber } : {}),
       },
     };
   }, [isConnecting, readOnly, handleAddNodeFromHandle]);
@@ -2055,6 +2078,7 @@ function CanvasBodyInner({
       onHighlightErrors={highlightNodeErrors}
       onClearErrors={clearValidationStates}
     >
+     <WorkflowVersionProvider nodes={nodes}>
       <div className={`${styles.canvasBody} ${darkMode ? styles.darkMode : ''}`}>
         <Toolbar
           onBack={handleBack}
@@ -2269,6 +2293,7 @@ function CanvasBodyInner({
           onClose={contextMenu.close} 
         />
       </div>
+     </WorkflowVersionProvider>
     </WorkflowValidationProvider>
   );
 }

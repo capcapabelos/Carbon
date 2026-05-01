@@ -37,6 +37,25 @@ export function validateActionType(loaded: LoadedActionType): ValidationResult {
   const warnings: ValidationIssue[] = [];
 
   const { record, config, ot, contract } = loaded;
+
+  // ── kind='link' — connector-paradigm checks don't apply ──────────
+  //
+  // Link action types are purely ontological mutations (write to
+  // `objects` / `object_links` via the internal link handler). The
+  // contract matrix (reciprocal/inbound/outbound/stepped/governed)
+  // is connector-only — it gates OT, input/output mapping rows, PK
+  // mapping, all of which are meaningless for link.
+  //
+  // The wrapper already short-circuits link kinds before calling this
+  // function, but we keep this guard as a belt-and-braces measure: if
+  // any future path (worker, chain dispatch, direct import) reaches
+  // here with kind='link', returning ok keeps the link execution
+  // stable. Per-variant validation lives inside the link handler.
+  //
+  if (record.kind === 'link') {
+    return { ok: true, errors, warnings };
+  }
+
   const behavior = contractBehavior(contract);
 
   // ── 1. OT required (solo para contratos ontológicos) ─────────────

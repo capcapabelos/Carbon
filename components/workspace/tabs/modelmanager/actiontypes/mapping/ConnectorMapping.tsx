@@ -1,56 +1,39 @@
 // ═══════════════════════════════════════════════════════════════════
-// ConnectorMapping.tsx — Step 2 variant for connector action types
+// ConnectorMapping.tsx — Step 2 (connector variant)
 //
-// Renders the template fields for the selected connector action,
-// lets the user pick a backing Object Type, and map external fields
-// ↔ OT properties with full traceability.
+// Después del Stage A de deprecación: el componente es un wrapper fino
+// del MappingCanvas. La superficie real de step 2 vive en el canvas
+// (ot-slot + action-slot + ContractDefinitionPanel al clicar action-slot).
+//
+// Responsabilidades que se mantienen aquí:
+//   1. Resolver el contrato canónico (auto-derive desde la operation,
+//      o respetar el override persistido en value.contract).
+//   2. Construir/normalizar el shape del canvas (seed inicial, refresh
+//      cuando cambia la action_id, persistencia bidireccional).
+//   3. Sincronizar value.objectType ↔ ot-slot.selectedOt.
 // ═══════════════════════════════════════════════════════════════════
 
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { createPortal } from 'react-dom';
-import dynamic from 'next/dynamic';
+import React, { useCallback, useMemo } from 'react';
 
-// Fase 5.7 — lazy-load del editor Monaco. jsonata + monaco quedan
-// fuera del bundle principal hasta que un user abra la submenu de
-// `computed` por primera vez.
-const ExpressionEditor = dynamic(() => import('./ExpressionEditor'), {
-  ssr:     false,
-  loading: () => <div style={{ padding: 12, fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>Loading editor…</div>,
-});
-import s from '../actionwizard.module.css';
-import ObjectTypeSelector from '../ObjectTypeSelector';
 import type { ConnectorSelection } from '../ConnectorPicker';
-import type { ConnectorMappingValue, ConnectorMappingRow, ConnectorFieldMapping, TemplateField } from '../templates/types';
-import { getTemplate, getFieldsForAction, seedMappingRows, getMappingLabel, isTypeCompatible, getAllowedCustomDirections, getAllowedFieldTypes, getRemainingCustomSlots, findIdentityAnchor } from '../templates';
-import type { ExternalFieldType } from '../templates';
-import { getServiceIconUrl } from '@/lib/nodes/service-utils';
-import { renderIconByName, renderDataTypeIcon } from '../../objecttype/IconColorPicker';
-import type { SelectedObjectType } from './types';
-// Fase 8.5.c — contract mode header + override drawer
-import ContractModeHeader from './ContractModeHeader';
-import ContractModeDrawer from './ContractModeDrawer';
+import type { ConnectorMappingValue } from '../templates/types';
 import {
-  contractBehavior,
   deriveContractFromOperation,
 } from '@/lib/executors/actiontype/contract';
 import type { Contract } from '@/lib/executors/actiontype/types';
-// Fase 9 — Mapping Canvas (graph-based mapping surface)
+
 import MappingCanvas from '../mapping-canvas/MappingCanvas';
-import type { MappingCanvasValue, MappingNode, MappingEdge } from '../mapping-canvas/types';
+import type {
+  MappingCanvasValue,
+  MappingNode,
+  MappingEdge,
+} from '../mapping-canvas/types';
 
 // ============================================================================
-// TYPES
+// PROPS
 // ============================================================================
-
-interface ObjectTypeProperty {
-  columnName: string;
-  displayName: string;
-  dataType: string;
-  isPrimaryKey: boolean;
-  isTitle: boolean;
-}
 
 interface Props {
   connectorSelection: ConnectorSelection;
@@ -59,348 +42,40 @@ interface Props {
 }
 
 // ============================================================================
-// HELPERS
-// ============================================================================
-
-let idCounter = 0;
-function genId(): string { return `cm_${Date.now()}_${++idCounter}`; }
-
-// Fase 5.7 — ExternalFieldType (wizard) → InferredType (engine).
-// Usado para dar el `targetType` al ExpressionEditor → soft warning si
-// el user escribe algo que no encaja con el tipo del campo destino.
-function mapFieldTypeToInferred(
-  ft?: string,
-): 'number' | 'string' | 'boolean' | 'array' | 'object' | 'date' | 'unknown' {
-  switch (ft) {
-    case 'number':
-    case 'decimal':   return 'number';
-    case 'boolean':   return 'boolean';
-    case 'date':
-    case 'datetime':  return 'date';
-    case 'json':      return 'object';
-    case 'string':
-    case 'text':
-    case 'email':
-    case 'url':
-    case 'uuid':
-    case 'richtext':
-    case 'file':
-    case 'enum':      return 'string';
-    default:          return 'unknown';
-  }
-}
-
-function fieldDirectionLabel(dir: string): string {
-  if (dir === 'input') return 'INPUT';
-  if (dir === 'output') return 'OUTPUT';
-  return 'IN/OUT';
-}
-
-function fieldDirectionColor(dir: string): string {
-  if (dir === 'input') return '#2d72d2';
-  if (dir === 'output') return '#238551';
-  return '#b86e00';
-}
-
-// ============================================================================
-// PROPERTY ICONS (PK / Title / data-type)
-// ============================================================================
-
-function PkIcon({ size = 14 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#b86e00" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
-    </svg>
-  );
-}
-
-function TitleIcon({ size = 14 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#2d72d2" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M4 7V4h16v3M9 20h6M12 4v16" />
-    </svg>
-  );
-}
-
-function propIcon(isPk: boolean, isTitle: boolean, dataType: string, size = 14): React.ReactNode {
-  if (isPk) return <PkIcon size={size} />;
-  if (isTitle) return <TitleIcon size={size} />;
-  return renderDataTypeIcon(dataType, size) || renderIconByName('citation', size, 'var(--ws-text-tertiary, #8b949e)');
-}
-
-function propRoleBadge(isPk: boolean, isTitle: boolean): React.ReactNode {
-  if (isPk) return <span style={{ fontSize: 9, fontWeight: 700, padding: '1px 4px', borderRadius: 3, background: 'rgba(184,110,0,0.12)', color: '#b86e00', lineHeight: '14px' }}>PK</span>;
-  if (isTitle) return <span style={{ fontSize: 9, fontWeight: 700, padding: '1px 4px', borderRadius: 3, background: 'rgba(45,114,210,0.1)', color: '#2d72d2', lineHeight: '14px' }}>TITLE</span>;
-  return null;
-}
-
-// ============================================================================
-// SERVICE ICON
-// ============================================================================
-
-function ServiceIcon({ serviceName, size = 18 }: { serviceName: string; size?: number }) {
-  const [err, setErr] = useState(false);
-  const url = useMemo(() => getServiceIconUrl(serviceName), [serviceName]);
-  if (url && !err)
-    return <img src={url} alt={serviceName} width={size} height={size}
-      onError={() => setErr(true)} style={{ objectFit: 'contain' }} />;
-  return <span style={{ width: size, height: size, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-    borderRadius: 4, background: 'var(--ws-bg-subtle, #f6f8fa)', fontSize: size * 0.45, fontWeight: 600,
-    color: 'var(--ws-text-secondary, #57606a)' }}>{serviceName.charAt(0).toUpperCase()}</span>;
-}
-
-// ============================================================================
-// MAPPING STRATEGY LABELS
-// ============================================================================
-
-const STRATEGY_OPTIONS: { value: ConnectorFieldMapping['strategy']; label: string; hasSubmenu: boolean }[] = [
-  { value: 'direct',   label: 'OT Property',     hasSubmenu: true },
-  { value: 'static',   label: 'Static value',    hasSubmenu: true },
-  // Fase 5.7 — computed expressions (JSONata) expuestas en el picker.
-  { value: 'computed', label: 'Computed (ƒ)',    hasSubmenu: true },
-];
-
-// ============================================================================
 // COMPONENT
 // ============================================================================
 
-export default function ConnectorMapping({ connectorSelection, value, onChange }: Props) {
+export default function ConnectorMapping({
+  connectorSelection, value, onChange,
+}: Props) {
   const { app, action } = connectorSelection;
   const service = app.name;
   const resource = action.resource ?? '';
   const operation = action.operation ?? '';
 
-  // ── Template lookup ──
-  const template = useMemo(() => getTemplate(service), [service]);
-  const actionTemplate = useMemo(
-    () => template?.actions.find(a => a.resource === resource && a.operation === operation) ?? null,
-    [template, resource, operation],
-  );
-  const templateFields = useMemo(
-    () => getFieldsForAction(service, resource, operation),
-    [service, resource, operation],
-  );
-
-  // ── Constraints derived from the action template ──
-  const allowedDirs = useMemo(
-    () => actionTemplate ? getAllowedCustomDirections(actionTemplate) : { input: true, output: true },
-    [actionTemplate],
-  );
-  const allowedTypes = useMemo(
-    () => actionTemplate ? getAllowedFieldTypes(actionTemplate) : [],
-    [actionTemplate],
-  );
-  const remainingSlots = useMemo(
-    () => actionTemplate ? getRemainingCustomSlots(actionTemplate, value.rows, templateFields) : Infinity,
-    [actionTemplate, value.rows, templateFields],
-  );
-
-  // ── OT properties ──
-  const [properties, setProperties] = useState<ObjectTypeProperty[]>([]);
-  const [propsLoading, setPropsLoading] = useState(false);
-
-  // ── Fase 8.5.c — contract mode (resolution + drawer state) ──
-  //
-  // El contract vive en `value.contract` (seteado por el wizard desde
-  // ConnectorPicker via useEffect). Si no está, lo derivamos del
-  // operation como fallback. La resolución es estable: `useMemo`.
+  // ── Contract resolution ────────────────────────────────────────────
+  // Precedencia: value.contract (persistido) > action.contract (default
+  // derivado en ConnectorPicker via resolveInitialContract) > heurística
+  // pura por nombre de operation.
   const contract: Contract = useMemo(
-    () => value.contract ?? deriveContractFromOperation(operation),
-    [value.contract, operation],
+    () => value.contract
+       ?? action.contract
+       ?? deriveContractFromOperation(operation),
+    [value.contract, action.contract, operation],
   );
-  const behavior = useMemo(() => contractBehavior(contract), [contract]);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const applyContract = useCallback((next: Contract) => {
-    onChange({ ...value, contract: next });
-    setDrawerOpen(false);
-  }, [value, onChange]);
 
-  // ── Mapping row menu state ──
-  const [activeRowId, setActiveRowId] = useState<string | null>(null);
-  const [menuStrategy, setMenuStrategy] = useState<ConnectorFieldMapping['strategy'] | null>(null);
-  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  // ── Tooltip for disabled properties ──
-  const [disabledTip, setDisabledTip] = useState<{ top: number; left: number; message: string } | null>(null);
-
-  // ── Seed rows when template or action changes ──
-  useEffect(() => {
-    if (!templateFields.length) return;
-    if (value.service === service && value.resource === resource && value.operation === operation && value.rows.length > 0) return;
-    onChange({
-      ...value,
-      service,
-      resource,
-      operation,
-      rows: seedMappingRows(templateFields, genId),
-    });
-  }, [service, resource, operation, templateFields]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ── Fetch properties when OT changes ──
-  useEffect(() => {
-    if (!value.objectType) { setProperties([]); return; }
-    let cancelled = false;
-    setPropsLoading(true);
-    fetch(`/api/model?objectTypeId=${value.objectType.id}`)
-      .then(r => r.ok ? r.json() : null)
-      .then(data => {
-        if (cancelled) return;
-        // Source of truth: object_types.primary_key_column / title_column.
-        // The role field on each property is a cached mirror that used to
-        // drift when the PK changed via the mapping UI.
-        const pkCol: string | null    = data?.objectType?.primary_key_column || null;
-        const titleCol: string | null = data?.objectType?.title_column || null;
-        const props: ObjectTypeProperty[] = (data?.properties ?? []).map((p: any) => ({
-          columnName: p.column_name,
-          displayName: p.display_name,
-          dataType: p.data_type ?? 'text',
-          isPrimaryKey: pkCol ? p.column_name === pkCol : false,
-          isTitle:      titleCol ? p.column_name === titleCol : false,
-        }));
-        setProperties(props);
-      })
-      .finally(() => { if (!cancelled) setPropsLoading(false); });
-    return () => { cancelled = true; };
-  }, [value.objectType?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ── Handlers ──
-  const handleOtChange = useCallback((ot: SelectedObjectType | null) => {
-    const mapped: ConnectorMappingValue['objectType'] = ot ? {
-      id: ot.id, name: ot.name, icon: ot.icon, color: ot.color,
-      primaryKeyColumn: ot.primaryKeyColumn,
-    } : null;
-    // Reset mappings when OT changes
-    onChange({
-      ...value,
-      objectType: mapped,
-      rows: value.rows.map(r => ({ ...r, mapping: { strategy: 'unmapped' as const } })),
-    });
-  }, [value, onChange]);
-
-  const selectedOt: SelectedObjectType | null = value.objectType ? {
-    id: value.objectType.id, name: value.objectType.name,
-    icon: value.objectType.icon, color: value.objectType.color,
-    status: 'active', primaryKeyColumn: value.objectType.primaryKeyColumn,
-  } : null;
-
-  const applyMapping = useCallback((rowId: string, mapping: ConnectorFieldMapping) => {
-    onChange({
-      ...value,
-      rows: value.rows.map(r => r.id === rowId ? { ...r, mapping } : r),
-    });
-  }, [value, onChange]);
-
-  const openMenu = useCallback((rowId: string, btnRect: DOMRect) => {
-    const row = value.rows.find(r => r.id === rowId);
-    const isOutputRow = !!row && (row.field.direction === 'output' || row.field.direction === 'bidirectional');
-    const existing = row?.mapping.strategy ?? 'unmapped';
-
-    // Outputs never use `static` — if a legacy row has one saved,
-    // the menu still opens on `direct` and any new selection overwrites
-    // it.  This is the single choke point that enforces the rule.
-    const initial: ConnectorFieldMapping['strategy'] =
-      existing === 'unmapped' || (isOutputRow && existing === 'static')
-        ? 'direct'
-        : existing;
-
-    setActiveRowId(rowId);
-    setMenuStrategy(initial);
-    const top = btnRect.bottom + 4;
-    const left = Math.max(8, btnRect.right - 440);
-    setMenuPos({ top, left });
-  }, [value.rows]);
-
-  const closeMenu = useCallback(() => {
-    setActiveRowId(null);
-    setMenuStrategy(null);
-    setMenuPos(null);
-  }, []);
-
-  // ── Advanced: add / remove fields ──
-  const [addingField, setAddingField] = useState<'input' | 'output' | null>(null);
-  const [newFieldName, setNewFieldName] = useState('');
-  const [newFieldType, setNewFieldType] = useState<TemplateField['type']>('string');
-
-  const removeRow = useCallback((rowId: string) => {
-    onChange({ ...value, rows: value.rows.filter(r => r.id !== rowId) });
-  }, [value, onChange]);
-
-  const addCustomField = useCallback((direction: 'input' | 'output') => {
-    if (!newFieldName.trim()) return;
-    const key = newFieldName.trim().toLowerCase().replace(/\s+/g, '_');
-    const existingKeys = new Set(value.rows.map(r => r.field.key));
-    if (existingKeys.has(key)) return;
-    const newField: TemplateField = {
-      key,
-      displayName: newFieldName.trim(),
-      type: newFieldType,
-      required: false,
-      direction,
-      description: 'Custom field',
-    };
-    onChange({
-      ...value,
-      rows: [...value.rows, { id: genId(), field: newField, mapping: { strategy: 'unmapped' as const } }],
-    });
-    setNewFieldName('');
-    setNewFieldType('string');
-    setAddingField(null);
-  }, [value, onChange, newFieldName, newFieldType]);
-
-  const restoreRemovedFields = useMemo(() => {
-    const currentKeys = new Set(value.rows.map(r => r.field.key));
-    return templateFields.filter(f => !currentKeys.has(f.key));
-  }, [value.rows, templateFields]);
-
-  const restoreField = useCallback((field: TemplateField) => {
-    onChange({
-      ...value,
-      rows: [...value.rows, { id: genId(), field, mapping: { strategy: 'unmapped' as const } }],
-    });
-  }, [value, onChange]);
-
-  // ── No template available ──
-  if (!template || !actionTemplate) {
-    return (
-      <div style={{ padding: '32px 0', textAlign: 'center', color: 'var(--ws-text-tertiary, #8b949e)', fontSize: 13 }}>
-        <ServiceIcon serviceName={service} size={32} />
-        <p style={{ marginTop: 12 }}>
-          No mapping template available for <strong>{app.displayName}</strong> — {action.displayName}.
-        </p>
-        <p style={{ fontSize: 12, marginTop: 4 }}>
-          Template support for this service will be added soon.
-        </p>
-      </div>
-    );
-  }
-
-  // ── Classify rows ──
-  const dataInputRows = value.rows.filter(r => r.field.direction === 'input' || r.field.direction === 'bidirectional');
-  const dataOutputRows = value.rows.filter(r => r.field.direction === 'output' || r.field.direction === 'bidirectional');
-
-  // ── Identity anchor detection (reads must map at least one output to the OT PK) ──
-  const pkProperty = properties.find(p => p.isPrimaryKey) ?? null;
-  const pkColumn   = pkProperty?.columnName ?? null;
-  const needsIdentity = actionTemplate.direction === 'read' || actionTemplate.direction === 'readwrite';
-  const identityAnchor = findIdentityAnchor(value.rows as any, pkColumn);
-
-  // ── Fase 9 — Canvas value built from persisted state, or seeded with
-  // an ot-slot artifact carrying the current objectType (if any).  This
-  // keeps the OT anchor always present on the canvas; the user picks
-  // the OT by clicking the cube and using the inspector picker.
-  //
-  // The seed and any legacy-shaped persisted nodes are normalised so
-  // the shared N8nNodeRenderer can render them without crashing on
-  // missing fields (nodeName, parameters, render, inputs/outputs).
-  const canvasValue: MappingCanvasValue = (() => {
+  // ── Canvas seed ─────────────────────────────────────────────────────
+  // Construye el shape inicial cuando no hay canvas persistido, o
+  // normaliza/refresca el persistido cuando la identidad de la action
+  // cambia (service/resource/operation distintos).
+  const canvasValue: MappingCanvasValue = useMemo(() => {
     const buildOtSlot = (ot: ConnectorMappingValue['objectType']): MappingNode => ({
       id:       'ot-slot:root',
       type:     'ot-slot',
-      position: { x: 200, y: 160 },
+      position: { x: 120, y: 200 },
       data: {
-        kind:       'ot-slot',
-        selectedOt: ot ?? null,
+        kind:        'ot-slot',
+        selectedOt:  ot ?? null,
         label:       ot?.name ?? 'Object Type',
         description: 'Pick an Object Type from your workspace',
         nodeName:    'actiontype.objecttype-slot',
@@ -412,9 +87,30 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
       } as any,
     });
 
+    const buildActionSlot = (): MappingNode => ({
+      id:       'action-slot:root',
+      type:     'action-slot',
+      position: { x: 560, y: 200 },
+      data: {
+        kind:               'action-slot',
+        service,
+        serviceDisplayName: app.displayName,
+        resource,
+        operation,
+        actionDisplayName:  action.displayName,
+        label:              action.displayName,
+        description:        `${app.displayName} · ${resource}:${operation}`,
+        nodeName:           service,
+        parameters:         {},
+        inputs:             [{ type: 'main', index: 0 }],
+        outputs:            [{ type: 'main', index: 0 }],
+        render:             { type: 'default', options: {} },
+        validationState:    'idle',
+      } as any,
+    });
+
+    // Backfill: legacy ot-slot persistido sin los fields del renderer.
     const normalise = (node: any): MappingNode => {
-      // Legacy persisted ot-slot nodes (pre-Fase 9 N8n migration) lack
-      // the renderer fields.  Backfill from the domain selectedOt.
       if (node?.data?.kind === 'ot-slot' && !node.data.nodeName) {
         const ot = node.data.selectedOt ?? null;
         return {
@@ -436,25 +132,42 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
     };
 
     if (value.canvas && value.canvas.nodes.length > 0) {
+      const persisted = value.canvas.nodes.map(normalise);
+      // Action-slot identity check: si el persistido apunta a otra
+      // action (service/resource/operation), lo reconstruimos con la
+      // identidad actual. El ot-slot se preserva porque la elección
+      // del OT trasciende navegaciones entre acciones.
+      const refreshed = persisted.flatMap((n) => {
+        const kind = (n.data as any)?.kind;
+        if (kind !== 'action-slot') return [n];
+        const d = n.data as any;
+        const matches = d?.service === service
+          && d?.resource === resource
+          && d?.operation === operation;
+        return matches ? [n] : [buildActionSlot()];
+      });
+      const hasActionSlot = refreshed.some(
+        (n) => (n.data as any)?.kind === 'action-slot',
+      );
+      const nodes = hasActionSlot ? refreshed : [...refreshed, buildActionSlot()];
       return {
         service, resource, operation,
-        nodes: value.canvas.nodes.map(normalise),
+        nodes,
         edges: value.canvas.edges as unknown as MappingEdge[],
       };
     }
     return {
       service, resource, operation,
-      nodes: [buildOtSlot(value.objectType)],
+      nodes: [buildOtSlot(value.objectType), buildActionSlot()],
       edges: [],
     };
-  })();
+  }, [value.canvas, value.objectType, service, resource, operation, app.displayName, action.displayName]);
 
-  // ── Canvas → ConnectorMappingValue bridge
-  //   · Persist the canvas graph under `value.canvas`
-  //   · Keep `value.objectType` in sync by extracting the ot-slot's
-  //     selectedOt (so downstream wizard steps keep working without
-  //     migration).
-  const handleCanvasChange = (next: MappingCanvasValue) => {
+  // ── Canvas → ConnectorMappingValue bridge ──────────────────────────
+  // - Persiste el grafo bajo value.canvas (snapshot serializable).
+  // - Mantiene value.objectType en sync extrayendo selectedOt del ot-slot
+  //   (consumidores downstream del wizard siguen leyéndolo de ahí).
+  const handleCanvasChange = useCallback((next: MappingCanvasValue) => {
     const otSlotNode = next.nodes.find(
       (n) => (n.data as any)?.kind === 'ot-slot',
     );
@@ -482,7 +195,7 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
         })),
       },
     });
-  };
+  }, [value, onChange]);
 
   return (
     <div style={{
@@ -491,9 +204,6 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
       height: '100%',
       minHeight: 0,
     }}>
-      {/* Fase 9 — the canvas IS the step 2 surface: toolbar (action +
-          contract chip) + palette + canvas + inspector, no external
-          framing. */}
       <div style={{
         flex: 1,
         minHeight: 0,
@@ -507,553 +217,20 @@ export default function ConnectorMapping({ connectorSelection, value, onChange }
           resource={resource}
           operation={operation}
           serviceDisplayName={app.displayName}
-          actionDisplayName={actionTemplate.displayName}
-          actionDescription={actionTemplate.description}
+          actionDisplayName={action.displayName}
+          actionDescription={action.description}
           contract={contract}
-          onRequestContractChange={() => setDrawerOpen(true)}
+          // Stage A: deprecación del override de contract. El principio
+          // "una action = un contract canónico" hace que la mayoría de
+          // actions tengan supportedContracts = [defaultContract], i.e.
+          // canChangeContract = false. La UI del override (drawer) ya
+          // no existe — si en el futuro hace falta, vivirá en el
+          // ContractDefinitionPanel del action-slot.
+          canChangeContract={false}
           value={canvasValue}
           onChange={handleCanvasChange}
         />
       </div>
-
-      {/* ── Portal: mapping dropdown ── */}
-      {activeRowId && menuStrategy && menuPos && typeof document !== 'undefined' && (() => {
-        const activeRow = value.rows.find(r => r.id === activeRowId);
-        if (!activeRow) return null;
-        const { field: activeField, mapping: activeMapping } = activeRow;
-
-        return createPortal(
-          <>
-            <div style={{ position: 'fixed', inset: 0, zIndex: 9999 }} onClick={closeMenu} />
-            <div
-              ref={menuRef}
-              style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, zIndex: 10000,
-                display: 'flex', background: 'var(--ws-bg-elevated, #fff)',
-                border: '1px solid var(--ws-border, rgba(0,0,0,0.12))', borderRadius: 8,
-                boxShadow: '0 10px 32px rgba(0,0,0,0.15)', overflow: 'hidden', width: 440 }}
-            >
-              {/* Left: strategy options */}
-              <div style={{ width: 180, flexShrink: 0, padding: '4px 0',
-                borderRight: '1px solid var(--ws-border, rgba(0,0,0,0.06))' }}>
-                <div style={{ padding: '8px 12px 6px', fontSize: 10, fontWeight: 700,
-                  color: 'var(--ws-text-tertiary, #8b949e)', letterSpacing: '0.06em' }}>
-                  MAPPING TYPE
-                </div>
-                {STRATEGY_OPTIONS.filter(opt => {
-                  // Static value only makes sense for inputs — outputs would
-                  // mean "ignore the service response and overwrite with a
-                  // fixed string", which is semantically wrong.
-                  const isOutputRow = activeField.direction === 'output' || activeField.direction === 'bidirectional';
-                  if (opt.value === 'static' && isOutputRow) return false;
-                  return true;
-                }).map(opt => {
-                  const active = menuStrategy === opt.value;
-                  return (
-                    <div key={opt.value}
-                      onClick={() => setMenuStrategy(opt.value)}
-                      style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px',
-                        cursor: 'pointer', fontSize: 13, fontWeight: active ? 600 : 400,
-                        color: active ? '#2d72d2' : 'var(--ws-text, #24292f)',
-                        borderLeft: `2px solid ${active ? '#2d72d2' : 'transparent'}`,
-                        background: active ? 'rgba(45,114,210,0.06)' : 'transparent',
-                        transition: 'background 0.08s' }}
-                    >
-                      <span style={{ flex: 1 }}>{opt.label}</span>
-                      {opt.hasSubmenu && (
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <polyline points="9 18 15 12 9 6" />
-                        </svg>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Right: submenu */}
-              <div style={{ flex: 1, maxHeight: 280, overflowY: 'auto', padding: '4px 0' }}>
-                {menuStrategy === 'direct' && (
-                  <>
-                    <div style={{ padding: '8px 12px 6px', fontSize: 10, fontWeight: 700,
-                      color: 'var(--ws-text-tertiary, #8b949e)', letterSpacing: '0.06em' }}>
-                      OT PROPERTIES
-                    </div>
-                    {propsLoading ? (
-                      <div style={{ padding: '16px 12px', fontSize: 12, color: 'var(--ws-text-tertiary)' }}>Loading…</div>
-                    ) : properties.length === 0 ? (
-                      <div style={{ padding: '16px 12px', fontSize: 12, color: 'var(--ws-text-tertiary)' }}>No properties found</div>
-                    ) : properties.map(prop => {
-                      // Type compatibility is the only hard gate per-row.
-                      // Identity (exactly one output → PK) is enforced
-                      // globally via the Next-button block + the IDENTITY
-                      // badge on the PK property.
-                      const compat = isTypeCompatible(activeField, prop.dataType);
-                      const selected = activeMapping.strategy === 'direct' && activeMapping.propertyColumn === prop.columnName;
-
-                      const disabledReason = !compat
-                        ? `Type mismatch — this field is "${activeField.type}" but the property is "${prop.dataType}"`
-                        : null;
-                      return (
-                        <div key={prop.columnName}
-                          onClick={() => {
-                            if (!compat) return;
-                            applyMapping(activeRowId, { strategy: 'direct', propertyColumn: prop.columnName, propertyDisplayName: prop.displayName });
-                            closeMenu();
-                          }}
-                          onMouseEnter={disabledReason ? (e) => {
-                            const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                            setDisabledTip({ top: r.top + r.height / 2, left: r.left - 10, message: disabledReason });
-                          } : undefined}
-                          onMouseLeave={disabledReason ? () => setDisabledTip(null) : undefined}
-                          style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 12px',
-                            cursor: compat ? 'pointer' : 'not-allowed', fontSize: 13,
-                            color: selected ? '#2d72d2' : compat ? 'var(--ws-text, #24292f)' : 'var(--ws-text-quaternary, #b0b8c4)',
-                            fontWeight: selected ? 600 : 400,
-                            background: selected ? 'rgba(45,114,210,0.06)' : 'transparent',
-                            opacity: compat ? 1 : 0.5,
-                            transition: 'background 0.08s' }}
-                        >
-                          <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
-                            {propIcon(prop.isPrimaryKey, prop.isTitle, prop.dataType, 14)}
-                          </span>
-                          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {prop.displayName}
-                          </span>
-                          {/* IDENTITY badge: highlight the PK when this dropdown opens for an output row */}
-                          {prop.isPrimaryKey && (activeField.direction === 'output' || activeField.direction === 'bidirectional') && (
-                            <span title="Required somewhere for identity upsert"
-                              style={{ fontSize: 9, fontWeight: 700, padding: '1px 5px', borderRadius: 3,
-                                background: 'rgba(212,160,23,0.15)', color: '#8B6914', letterSpacing: '0.04em',
-                                lineHeight: '14px', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-                                <path d="M21 10H3M21 14H3M12 3v18" transform="rotate(45 12 12)" />
-                              </svg>
-                              IDENTITY
-                            </span>
-                          )}
-                          {propRoleBadge(prop.isPrimaryKey, prop.isTitle)}
-                          <span style={{ fontSize: 10, color: 'var(--ws-text-quaternary, #b0b8c4)', flexShrink: 0 }}>
-                            {prop.dataType}
-                          </span>
-                          {selected && (
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2d72d2" strokeWidth="2.5" strokeLinecap="round">
-                              <polyline points="20 6 9 17 4 12" />
-                            </svg>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </>
-                )}
-
-                {menuStrategy === 'static' && activeField.direction !== 'output' && activeField.direction !== 'bidirectional' && (
-                  <>
-                    <div style={{ padding: '8px 12px 6px', fontSize: 10, fontWeight: 700,
-                      color: 'var(--ws-text-tertiary, #8b949e)', letterSpacing: '0.06em' }}>
-                      STATIC VALUE
-                    </div>
-                    <div style={{ padding: '4px 12px' }}>
-                      <input
-                        type="text"
-                        autoFocus
-                        className={s.formInput}
-                        style={{ width: '100%' }}
-                        placeholder={activeField.placeholder || `Enter a ${activeField.type} value…`}
-                        defaultValue={activeMapping.strategy === 'static' ? activeMapping.value : ''}
-                        onChange={e => applyMapping(activeRowId, { strategy: 'static', value: e.target.value })}
-                      />
-                    </div>
-                  </>
-                )}
-
-                {menuStrategy === 'computed' && (
-                  <>
-                    <div style={{ padding: '8px 12px 6px', fontSize: 10, fontWeight: 700,
-                      color: 'var(--ws-text-tertiary, #8b949e)', letterSpacing: '0.06em' }}>
-                      COMPUTED EXPRESSION (JSONata)
-                    </div>
-                    <div style={{ padding: '4px 12px 10px', width: 460 }}>
-                      <ExpressionEditor
-                        value={activeMapping.strategy === 'computed' ? (activeMapping as any).expression ?? '' : ''}
-                        onChange={(expr) => applyMapping(activeRowId, { strategy: 'computed', expression: expr } as any)}
-                        scope={activeField.direction === 'output' ? 'output' : 'input'}
-                        targetType={mapFieldTypeToInferred(activeField.type)}
-                        mappingSource={behavior.mappingSource}
-                        height={110}
-                        placeholder={
-                          activeField.direction === 'output'
-                            ? 'e.g. $uppercase(item.name)'
-                            : behavior.mappingSource === 'stepped'
-                              ? 'e.g. $step.node1.output.packageName'
-                              : 'e.g. $sum(upstream.items.price)'
-                        }
-                      />
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-          </>,
-          document.body,
-        );
-      })()}
-
-      {/* ── Portal: disabled-property tooltip ── */}
-      {disabledTip && typeof document !== 'undefined' && createPortal(
-        <div style={{
-          position: 'fixed',
-          top: disabledTip.top,
-          left: disabledTip.left,
-          transform: 'translate(-100%, -50%)',
-          maxWidth: 280,
-          padding: '7px 12px',
-          borderRadius: 6,
-          background: '#1b1f23',
-          color: '#e6edf3',
-          fontSize: 11.5,
-          fontWeight: 500,
-          lineHeight: 1.5,
-          pointerEvents: 'none',
-          zIndex: 10002,
-          boxShadow: '0 4px 16px rgba(0,0,0,0.3)',
-          whiteSpace: 'normal',
-        }}>
-          {disabledTip.message}
-          <span style={{
-            position: 'absolute',
-            top: '50%',
-            right: -5,
-            transform: 'translateY(-50%)',
-            width: 0, height: 0,
-            borderTop: '5px solid transparent',
-            borderBottom: '5px solid transparent',
-            borderLeft: '5px solid #1b1f23',
-          }} />
-        </div>,
-        document.body,
-      )}
-
-      {/* ── Fase 8.5.c — Contract mode override drawer ── */}
-      {drawerOpen && (
-        <ContractModeDrawer
-          current={contract}
-          onApply={applyContract}
-          onClose={() => setDrawerOpen(false)}
-        />
-      )}
-    </div>
-  );
-}
-
-// ============================================================================
-// DATA MAPPING BUTTON — opens the two-panel dropdown
-// ============================================================================
-
-function DataMappingButton({ row, isActive, hasOt, properties, onOpenMenu }: {
-  row: ConnectorMappingRow;
-  isActive: boolean;
-  hasOt: boolean;
-  properties: ObjectTypeProperty[];
-  onOpenMenu: (rect: DOMRect) => void;
-}) {
-  const { mapping } = row;
-  const isMapped = mapping.strategy !== 'unmapped';
-  const label = getMappingLabel(mapping);
-  const btnRef = useRef<HTMLButtonElement>(null);
-
-  const handleClick = () => {
-    if (!hasOt || !btnRef.current) return;
-    onOpenMenu(btnRef.current.getBoundingClientRect());
-  };
-
-  const icon = useMemo(() => {
-    if (mapping.strategy === 'direct') {
-      const prop = properties.find(p => p.columnName === mapping.propertyColumn);
-      if (prop) return propIcon(prop.isPrimaryKey, prop.isTitle, prop.dataType, 14);
-      return renderIconByName('link', 12, 'var(--ws-text-secondary)');
-    }
-    if (mapping.strategy === 'static') return renderIconByName('citation', 12, 'var(--ws-text-secondary)');
-    return null;
-  }, [mapping, properties]);
-
-  return (
-    <button
-      ref={btnRef}
-      type="button"
-      onClick={handleClick}
-      style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 6,
-        padding: '7px 10px', border: `1px solid ${isActive ? '#2d72d2' : 'var(--ws-border, rgba(0,0,0,0.12))'}`,
-        borderRadius: 6, background: isActive ? 'var(--ws-bg-elevated, #fff)' : 'var(--ws-bg-subtle, #fafbfc)',
-        cursor: hasOt ? 'pointer' : 'default', fontFamily: 'inherit', fontSize: 13, textAlign: 'left',
-        color: isMapped ? 'var(--ws-text, #24292f)' : 'var(--ws-text-tertiary, #8b949e)',
-        transition: 'border-color 0.12s', opacity: hasOt ? 1 : 0.5 }}
-    >
-      {isMapped && icon && <span style={{ display: 'flex', flexShrink: 0 }}>{icon}</span>}
-      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-        fontWeight: isMapped ? 500 : 400 }}>
-        {hasOt ? label : 'Select an Object Type first'}
-      </span>
-      {hasOt && (
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-          <polyline points="6 9 12 15 18 9" />
-        </svg>
-      )}
-    </button>
-  );
-}
-
-// ============================================================================
-// MAPPING ROW — data field with direction badge, arrow, mapping button
-// ============================================================================
-
-function MappingRowView({ row, isActive, hasOt, properties, onOpenMenu, onRemove }: {
-  row: ConnectorMappingRow;
-  isActive: boolean;
-  hasOt: boolean;
-  properties: ObjectTypeProperty[];
-  onOpenMenu: (rect: DOMRect) => void;
-  onRemove: () => void;
-  onStaticChange?: (value: string) => void;
-}) {
-  const { field } = row;
-  const [hovered, setHovered] = useState(false);
-
-  return (
-    <div
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{ display: 'grid', gridTemplateColumns: '1fr 36px 1fr 28px', alignItems: 'center',
-        padding: '10px 6px 10px 14px', borderBottom: '1px solid var(--ws-border, rgba(0,0,0,0.04))' }}
-    >
-      {/* Left: field identity */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span style={{ fontSize: 10, fontWeight: 700, padding: '1px 5px', borderRadius: 3,
-          color: fieldDirectionColor(field.direction),
-          background: `${fieldDirectionColor(field.direction)}15`,
-          lineHeight: '16px' }}>
-          {fieldDirectionLabel(field.direction)}
-        </span>
-        <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--ws-text, #24292f)',
-            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {field.displayName}
-            {field.required && <span style={{ color: '#cd4246', marginLeft: 2 }}>*</span>}
-          </div>
-          <div style={{ fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)', marginTop: 1 }}>
-            {field.type}
-          </div>
-        </div>
-      </div>
-
-      {/* Center: directional arrow */}
-      <div style={{ display: 'flex', justifyContent: 'center', color: 'var(--ws-text-quaternary, #b0b8c4)' }}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-          {field.direction === 'output'
-            ? <><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></>
-            : <><line x1="19" y1="12" x2="5" y2="12" /><polyline points="12 5 5 12 12 19" /></>}
-        </svg>
-      </div>
-
-      {/* Right: mapping button */}
-      <DataMappingButton row={row} isActive={isActive} hasOt={hasOt} properties={properties} onOpenMenu={onOpenMenu} />
-
-      {/* Remove */}
-      <button
-        type="button"
-        onClick={onRemove}
-        style={{ display: 'flex', alignItems: 'center', justifyContent: 'center',
-          width: 24, height: 24, border: 'none', background: 'transparent',
-          color: 'var(--ws-text-tertiary, #8b949e)', cursor: 'pointer', borderRadius: 4,
-          opacity: hovered ? 1 : 0, transition: 'opacity 0.12s, color 0.12s, background 0.12s' }}
-        onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))'; (e.currentTarget as HTMLElement).style.color = '#cd4246'; }}
-        onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'transparent'; (e.currentTarget as HTMLElement).style.color = 'var(--ws-text-tertiary, #8b949e)'; }}
-      >
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-          <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-        </svg>
-      </button>
-    </div>
-  );
-}
-
-// ============================================================================
-// FIELD TOOLBAR — add custom field / restore removed template fields
-// ============================================================================
-
-const FIELD_TYPE_OPTIONS: { value: TemplateField['type']; label: string }[] = [
-  { value: 'string', label: 'String' },
-  { value: 'number', label: 'Number' },
-  { value: 'boolean', label: 'Boolean' },
-  { value: 'date', label: 'Date' },
-  { value: 'datetime', label: 'Date & Time' },
-  { value: 'email', label: 'Email' },
-  { value: 'url', label: 'URL' },
-  { value: 'json', label: 'JSON' },
-];
-
-function FieldToolbar({ direction, canAdd, allowedTypes, addingField, setAddingField, newFieldName, setNewFieldName,
-  newFieldType, setNewFieldType, onAdd, restoreFields, onRestore,
-}: {
-  direction: 'input' | 'output';
-  canAdd: boolean;
-  allowedTypes: ExternalFieldType[];
-  addingField: 'input' | 'output' | null;
-  setAddingField: (v: 'input' | 'output' | null) => void;
-  newFieldName: string;
-  setNewFieldName: (v: string) => void;
-  newFieldType: TemplateField['type'];
-  setNewFieldType: (v: TemplateField['type']) => void;
-  onAdd: (direction: 'input' | 'output') => void;
-  restoreFields: TemplateField[];
-  onRestore: (f: TemplateField) => void;
-}) {
-  const isAdding = addingField === direction;
-  const [showRestore, setShowRestore] = useState(false);
-
-  const filteredTypeOptions = FIELD_TYPE_OPTIONS.filter(
-    o => allowedTypes.length === 0 || allowedTypes.includes(o.value as ExternalFieldType),
-  );
-
-  return (
-    <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        {canAdd ? (
-          <button
-            type="button"
-            onClick={() => { setAddingField(isAdding ? null : direction); setShowRestore(false); }}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 10px',
-              border: '1px dashed var(--ws-border-strong, rgba(0,0,0,0.2))', borderRadius: 6,
-              background: 'transparent', color: '#2d72d2', fontSize: 12, fontWeight: 500,
-              fontFamily: 'inherit', cursor: 'pointer', transition: 'background 0.1s, border-color 0.1s' }}
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-              <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-            Add custom column
-          </button>
-        ) : (
-          <span style={{ fontSize: 11, color: 'var(--ws-text-quaternary, #b0b8c4)', fontStyle: 'italic', padding: '5px 0' }}>
-            This action has a fixed {direction} schema
-          </span>
-        )}
-
-        {restoreFields.length > 0 && (
-          <button
-            type="button"
-            onClick={() => { setShowRestore(!showRestore); setAddingField(null); }}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 10px',
-              border: '1px solid var(--ws-border, rgba(0,0,0,0.08))', borderRadius: 6,
-              background: 'var(--ws-bg-subtle, #fafbfc)', color: 'var(--ws-text-secondary, #57606a)',
-              fontSize: 12, fontWeight: 500, fontFamily: 'inherit', cursor: 'pointer',
-              transition: 'background 0.1s' }}
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <polyline points="1 4 1 10 7 10" /><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
-            </svg>
-            Restore ({restoreFields.length})
-          </button>
-        )}
-      </div>
-
-      {isAdding && (
-        <div style={{
-          display: 'flex', flexDirection: 'column', gap: 12,
-          padding: 14,
-          border: '1px solid var(--ws-border, rgba(0,0,0,0.08))', borderRadius: 10,
-          background: 'var(--ws-bg-elevated, #fff)',
-          boxShadow: '0 1px 2px rgba(16,24,40,0.04), 0 4px 14px rgba(16,24,40,0.05)',
-        }}>
-          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10 }}>
-            <label style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: 0.5,
-                textTransform: 'uppercase', color: 'var(--ws-text-tertiary, #8b949e)' }}>
-                Name
-              </span>
-              <input
-                type="text"
-                autoFocus
-                value={newFieldName}
-                onChange={e => setNewFieldName(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter') onAdd(direction); if (e.key === 'Escape') setAddingField(null); }}
-                placeholder={direction === 'output' ? 'Target column name…' : 'Parameter name…'}
-                onFocus={e => (e.currentTarget.style.borderColor = '#2d72d2')}
-                onBlur={e => (e.currentTarget.style.borderColor = 'var(--ws-border, rgba(0,0,0,0.12))')}
-                style={{ padding: '8px 10px',
-                  border: '1px solid var(--ws-border, rgba(0,0,0,0.12))', borderRadius: 6,
-                  fontSize: 13, fontFamily: 'inherit',
-                  background: 'var(--ws-bg-elevated, #fff)', color: 'var(--ws-text, #24292f)',
-                  outline: 'none', transition: 'border-color 0.12s' }}
-              />
-            </label>
-
-            <label style={{ width: 160, display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: 0.5,
-                textTransform: 'uppercase', color: 'var(--ws-text-tertiary, #8b949e)' }}>
-                Type
-              </span>
-              <select
-                value={newFieldType}
-                onChange={e => setNewFieldType(e.target.value as TemplateField['type'])}
-                style={{ padding: '8px 10px',
-                  border: '1px solid var(--ws-border, rgba(0,0,0,0.12))', borderRadius: 6,
-                  fontSize: 13, fontFamily: 'inherit',
-                  background: 'var(--ws-bg-elevated, #fff)', color: 'var(--ws-text, #24292f)',
-                  cursor: 'pointer', outline: 'none' }}
-              >
-                {filteredTypeOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </select>
-            </label>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            <button type="button" onClick={() => setAddingField(null)}
-              style={{ padding: '7px 14px',
-                border: '1px solid var(--ws-border, rgba(0,0,0,0.12))', borderRadius: 6,
-                background: 'transparent', color: 'var(--ws-text-secondary, #57606a)',
-                fontSize: 12, fontWeight: 500, fontFamily: 'inherit', cursor: 'pointer',
-                transition: 'background 0.1s' }}
-              onMouseEnter={e => (e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))')}
-              onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
-              Cancel
-            </button>
-            <button type="button" onClick={() => onAdd(direction)}
-              disabled={!newFieldName.trim()}
-              style={{ padding: '7px 16px', border: 'none', borderRadius: 6,
-                background: newFieldName.trim() ? '#2d72d2' : 'var(--ws-bg-subtle, #f1f3f5)',
-                color: newFieldName.trim() ? '#fff' : 'var(--ws-text-quaternary, #b0b8c4)',
-                fontSize: 12, fontWeight: 600, fontFamily: 'inherit',
-                cursor: newFieldName.trim() ? 'pointer' : 'not-allowed',
-                transition: 'background 0.1s, box-shadow 0.1s',
-                boxShadow: newFieldName.trim() ? '0 1px 2px rgba(45,114,210,0.25)' : 'none' }}>
-              Add column
-            </button>
-          </div>
-        </div>
-      )}
-
-      {showRestore && restoreFields.length > 0 && (
-        <div style={{ border: '1px solid var(--ws-border, rgba(0,0,0,0.08))', borderRadius: 8,
-          overflow: 'hidden', background: 'var(--ws-bg-elevated, #fff)' }}>
-          {restoreFields.map(f => (
-            <div key={f.key}
-              onClick={() => { onRestore(f); setShowRestore(restoreFields.length > 1); }}
-              style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px',
-                cursor: 'pointer', fontSize: 13, color: 'var(--ws-text, #24292f)',
-                borderBottom: '1px solid var(--ws-border, rgba(0,0,0,0.04))',
-                transition: 'background 0.08s' }}
-              onMouseEnter={e => (e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.03))')}
-              onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2d72d2" strokeWidth="2" strokeLinecap="round">
-                <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
-              </svg>
-              <span style={{ flex: 1 }}>{f.displayName}</span>
-              <span style={{ fontSize: 10, color: 'var(--ws-text-quaternary, #b0b8c4)' }}>
-                {f.type}{f.required ? ' · required' : ''}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

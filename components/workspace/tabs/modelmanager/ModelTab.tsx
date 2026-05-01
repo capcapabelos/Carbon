@@ -19,6 +19,7 @@ import { CreateObjectWizard, type ObjectTypeConfig } from './newobjecttype';
 
 import ObjectExplorer from './ObjectExplorer';
 import { ObjectTypeView, renderIconByName, resolveColor } from './objecttype';
+import { RoleTooltip } from './objecttype/PropertyRoleBadges';
 import TrackingSection from './TrackingSection';
 import LinkTypesManager from './linktypes/LinkTypesManager';
 import LinkTypeDetailView from './linktypes/LinkTypeDetailView';
@@ -56,6 +57,12 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'link_types', label: 'Link types', showCount: true, icon: renderIconByName('link', 16, '#2d72d2') },
   { id: 'action_types', label: 'Action types', showCount: true, icon: renderIconByName('take-action', 16, 'var(--ws-text-secondary, #5c7080)') },
 ];
+
+function formatCount(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return (n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, '') + 'k';
+  return (n / 1_000_000).toFixed(n < 10_000_000 ? 1 : 0).replace(/\.0$/, '') + 'M';
+}
 
 function mapObjectType(ot: any): ObjectTypeRecord {
   return {
@@ -291,6 +298,27 @@ export default function ModelTab() {
     });
   }, [objectTypes, trackRecent]);
 
+  const handleSelectLinkType = useCallback((lt: LinkTypeRecord) => {
+    setSelectedLinkType(lt);
+    setInitialLinkTypeId(null);
+    const label = lt.display_name || lt.name;
+    trackRecent({
+      key: `link_type:${lt.id}`, iconType: 'link',
+      label, path: `Model > Links > ${label}`, color: '#6366f1',
+      nav: { viewType: 'model', viewLabel: label, deepState: { linkTypeId: lt.id } },
+    });
+  }, [trackRecent]);
+
+  const handleSelectActionType = useCallback((at: ActionTypeRecord) => {
+    setSelectedActionType(at);
+    setInitialActionTypeId(null);
+    trackRecent({
+      key: `action_type:${at.id}`, iconType: 'action_type', iconName: at.icon,
+      label: at.name, path: `Model > Actions > ${at.name}`, color: at.color || '#E07B39',
+      nav: { viewType: 'model', viewLabel: at.name, deepState: { actionTypeId: at.id } },
+    });
+  }, [trackRecent]);
+
   // ═══ SIDEBAR (shared) ═══
   const renderSidebar = (fromDrillDown: boolean) => (
     <div className={styles.sidebar}>
@@ -519,7 +547,7 @@ export default function ModelTab() {
             onBack={handleBack}
 
             onNavigateToObjectType={(id) => setSelectedObjectTypeId(id)}
-            onNavigateToLinkType={(lt) => { setSelectedObjectTypeId(null); setActiveSection('link_types'); setSelectedLinkType(lt); }}
+            onNavigateToLinkType={(lt) => { setSelectedObjectTypeId(null); setActiveSection('link_types'); handleSelectLinkType(lt); }}
           />
         </div>
         {reviewModal}
@@ -540,19 +568,11 @@ export default function ModelTab() {
             key={actionTypeBumpKey}
             userId={userId}
             onCountChange={setActionTypeCount}
-            onSelectActionType={(at) => {
-              // Consume: open the detail view AND clear the deep-link seed.
-              // The seed is what ActionTypesManager watches to auto-select —
-              // leaving it set after the first consumption makes the manager
-              // re-consume on every remount (e.g. after Back), which looped
-              // the user back into the detail they just exited.
-              setSelectedActionType(at);
-              setInitialActionTypeId(null);
-            }}
+            onSelectActionType={handleSelectActionType}
             initialActionTypeId={initialActionTypeId}
           />
         ) : activeSection === 'link_types' ? (
-          <LinkTypesManager userId={userId} onCountChange={setLinkTypeCount} onSelectLinkType={(lt) => { setSelectedLinkType(lt); setInitialLinkTypeId(null); }} initialLinkTypeId={initialLinkTypeId} />
+          <LinkTypesManager userId={userId} onCountChange={setLinkTypeCount} onSelectLinkType={handleSelectLinkType} initialLinkTypeId={initialLinkTypeId} />
         ) : (
           <>
             <div style={{ padding: '20px 24px 0' }}>
@@ -588,9 +608,19 @@ export default function ModelTab() {
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                               {(!obj.primaryKeyColumn || !obj.titleColumn) && (
-                                <span className={styles.objectCardWarnIcon} title={!obj.primaryKeyColumn && !obj.titleColumn ? 'No primary key or title configured' : !obj.primaryKeyColumn ? 'No primary key configured' : 'No title configured'}>
-                                  {renderIconByName('high-priority', 13, '#cf222e')}
-                                </span>
+                                <RoleTooltip
+                                  label={
+                                    !obj.primaryKeyColumn && !obj.titleColumn
+                                      ? 'No primary key or title configured'
+                                      : !obj.primaryKeyColumn
+                                        ? 'No primary key configured'
+                                        : 'No title configured'
+                                  }
+                                >
+                                  <span className={styles.objectCardWarnIcon}>
+                                    {renderIconByName('high-priority', 13, '#cf222e')}
+                                  </span>
+                                </RoleTooltip>
                               )}
                               <span className={styles.objectCardStatus} data-status={obj.status} />
                             </div>
@@ -598,10 +628,9 @@ export default function ModelTab() {
                           <div className={styles.objectCardName}>{obj.name}</div>
                           {obj.description && <div className={styles.objectCardDesc}>{obj.description}</div>}
                           <div className={styles.objectCardMeta}>
-                            <span className={styles.objectCardMetaItem}><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="8" y1="6" x2="21" y2="6" /><line x1="8" y1="12" x2="21" y2="12" /><line x1="8" y1="18" x2="21" y2="18" /><line x1="3" y1="6" x2="3.01" y2="6" /><line x1="3" y1="12" x2="3.01" y2="12" /><line x1="3" y1="18" x2="3.01" y2="18" /></svg>{obj.propertyCount} props</span>
+                            <span className={styles.objectCardMetaItem}>{renderIconByName('properties', 12, 'var(--ws-text-quaternary)')}{obj.propertyCount} props</span>
                             <span className={styles.objectCardMetaItem}><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></svg>{obj.linkCount} links</span>
-                            {obj.objectCount > 0 && <span className={styles.objectCardMetaItem}><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /></svg>{obj.objectCount} objects</span>}
-                            {obj.sourceService && <span className={styles.objectCardSource}>{obj.sourceService}</span>}
+                            {obj.objectCount > 0 && <span className={styles.objectCardMetaItem}>{renderIconByName('cube', 12, 'var(--ws-text-quaternary)')}{formatCount(obj.objectCount)} objects</span>}
                           </div>
                         </div>
                       );

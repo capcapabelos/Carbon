@@ -29,6 +29,7 @@ import { validateActionType } from './validate';
 import { applyInputMapping, applyOutputMapping } from './mapping';
 import { delegateToService } from './delegate';
 import { syncOutputToOntology } from './ot-sync';
+import { executeLinkActionType } from './link-handler';
 import { beginExecution, finalizeExecution } from './persist';
 import { runStreamingBatches, decideTier } from './streaming';
 import { enqueueBackgroundExecution } from './background';
@@ -41,7 +42,15 @@ import { createExpressionCollector } from './expression-collector';
 import { extractChainContext } from '@/lib/chains';
 import { isEnabled } from '@/lib/config/feature-flags';
 import { contractBehavior } from './contract';
+import { resolvePinnedVersionId } from './version-pin';
 import { getExecutor } from '../registry';
+// Fase 6.5 — handshake routing
+import { handshakeExecutor } from '@/lib/executors/handshake';
+import { hasHandshakeForVersion } from '@/lib/executors/handshake/load';
+// Side-effect import del barrel — registra TODOS los handshake adapters
+// para que `handshakeExecutor.load` resuelva el adapter correcto al
+// ejecutar. Cada adapter nuevo se añade al barrel; cero cambios aquí.
+import '@/lib/handshake/adapters';
 import {
   createRootContext,
   adoptParentContext,
@@ -99,10 +108,18 @@ export const actionTypeWrapperExecutor: ServiceExecutor = {
       };
     }
 
-    // ── 1. Load ──────────────────────────────────────────────────
+    // ── 1. Load (Fase 9.1.1.1 — honor pinned version) ────────────
+    // Si el canvas worker propagó __actionTypeVersionId desde el nodo
+    // (backfill 9.1.1.0 + builder pin on drop 9.1.1.3), cargamos esa
+    // versión exacta. Si no, loader cae a record.current_version_id —
+    // comportamiento idéntico a pre-Fase 9.1.1.
+    const pinnedVersionId = resolvePinnedVersionId(
+      request.parameters?.__actionTypeVersionId,
+    );
+
     let loaded: LoadedActionType;
     try {
-      loaded = await loadActionType(actionTypeId);
+      loaded = await loadActionType(actionTypeId, { versionId: pinnedVersionId });
     } catch (err: any) {
       const code = err instanceof ActionTypeLoadError ? err.code : 'LOAD_ERROR';
       // Cannot build a full report without `loaded` — skip persistence.
@@ -115,13 +132,75 @@ export const actionTypeWrapperExecutor: ServiceExecutor = {
 
     const effectiveWorkspace = workspaceId || loaded.record.workspace_id;
 
+    // ── 1.5 Fase 6.5 — Handshake routing ─────────────────────────
+    //
+    // Si esta version del action_type tiene un `handshake` firmado,
+    // delegamos al `handshakeExecutor` (paradigma declarativo).
+    // El legacy wrapper sigue corriendo para versions sin handshake
+    // (templates pre-Fase 5, governed contracts, etc.).
+    //
+    // El handshakeExecutor maneja su propio audit row, observability,
+    // idempotency e integration. Aquí solo traducimos el shape de
+    // request/response al contrato `ServiceExecutor`.
+    if (loaded.version?.id && await hasHandshakeForVersion(loaded.version.id)) {
+      const chainCtx = extractChainContext(request.parameters);
+      const idempotencyUserKey = typeof request.parameters?.__idempotencyUserKey === 'string'
+        ? request.parameters.__idempotencyUserKey
+        : null;
+      const otRowCandidate = stripInternalKeys(request.parameters);
+      const otRow = Object.keys(otRowCandidate).length > 0 ? otRowCandidate : null;
+
+      const handshakeResult = await handshakeExecutor({
+        actionTypeVersionId: loaded.version.id,
+        workspaceId:         effectiveWorkspace,
+        userId:              request.userId,
+        otRow,
+        credentials:         request.credentials,
+        idempotencyUserKey,
+        upstreamExecutionId: chainCtx?.upstreamExecutionId ?? null,
+        rootExecutionId:     chainCtx?.rootExecutionId     ?? null,
+        depth:               chainCtx?.depth               ?? 0,
+        rootTraceId:         chainCtx?.rootTraceId         ?? null,
+      });
+
+      // Traducir HandshakeExecuteResponse → ExecuteResponse.
+      // `data` espeja el shape legacy: array de items con properties
+      // expandidas + `__identity` para el caller downstream.
+      const data = handshakeResult.otItems.map((item) => ({
+        ...item.properties,
+        __identity: item.externalIdentity,
+      }));
+      return {
+        success: handshakeResult.success,
+        ...(handshakeResult.error ? { error: handshakeResult.error } : {}),
+        data,
+        meta: {
+          handshake:           true,
+          executionId:         handshakeResult.executionId,
+          handshakeId:         handshakeResult.report.handshakeId,
+          handshakeHash:       handshakeResult.report.handshakeHash,
+          actionTypeVersionId: handshakeResult.report.actionTypeVersionId,
+          contract:            handshakeResult.report.contract,
+          otSync:              handshakeResult.report.otSync,
+          timing:              handshakeResult.report.timing,
+        },
+      };
+    }
+
     // Single report instance mutated through the pipeline.
+    // Link kind has no service/resource — synthesize sentinels matching
+    // the audit row written by `beginExecution` so report→audit are
+    // consistent if the row needs to be updated downstream.
+    const isLinkKind = loaded.record.kind === 'link';
+    const reportService  = isLinkKind ? 'ontology' : loaded.config.service;
+    const reportResource = isLinkKind ? 'link'     : loaded.config.resource;
+
     const report: ActionTypeExecutionReport = {
       actionTypeId,
       templateVersion: (loaded.config.templateVersion as number | null) ?? null,
-      service: loaded.config.service,
-      resource: loaded.config.resource,
-      operation: loaded.config.operation,
+      service:  reportService,
+      resource: reportResource,
+      operation: loaded.config.operation || loaded.record.operation,
       direction: loaded.direction,
       validation: { ok: false, errors: [], warnings: [] },
       inputParams: {},
@@ -471,6 +550,70 @@ export const actionTypeWrapperExecutor: ServiceExecutor = {
       });
     }
 
+    // ═════════════════════════════════════════════════════════════
+    //  KIND DISPATCH — link goes its own way
+    // ═════════════════════════════════════════════════════════════
+    //
+    // The remaining pipeline (validate → input mapping → delegate →
+    // output mapping → OT sync) is connector-paradigm: it consults
+    // `contractBehavior(loaded.contract)` to decide what's required,
+    // talks to an external service via `delegateToService`, and
+    // synchronises the response back to the OT.
+    //
+    // Action types of `kind='link'` are purely ontological — no
+    // service, no OT sync, no mapping rows on the connector schema.
+    // They have their own internal handler dispatched by `joinMethod`
+    // (fk / backing_object / join_table). Routing them through the
+    // connector validator triggers spurious "requires OT" errors
+    // because the contract matrix is meaningless for them.
+    //
+    // The universal phases above (audit / idempotency / denial /
+    // observability) DO apply, so we short-circuit AFTER them and
+    // BEFORE the connector machinery.
+    //
+    if (loaded.record.kind === 'link') {
+      const linkResult = await measureSpan(ctxObs, 'link_handler', async () => {
+        return executeLinkActionType(loaded, request, {
+          workspaceId: effectiveWorkspace,
+          userId:      request.userId,
+        });
+      });
+
+      // Mark validation phase as N/A in the report — kind='link' never
+      // runs the connector validator, so reading `validationMs=0` and
+      // `validation.ok=true` reflects reality (no checks were skipped
+      // because of failure; they were never applicable).
+      report.validation = { ok: true, errors: [], warnings: [] };
+
+      // Surface the request shape into the report so the detail view
+      // can replay what was attempted, even on failure. `loaded.config`
+      // is typed against the connector schema; for kind='link' we cast
+      // — the variantConfig persisted by configToBody is well-known.
+      const linkCfg = loaded.config as Record<string, any>;
+      report.serviceRequest = {
+        resource:  loaded.record.kind,                       // 'link'
+        operation: loaded.record.operation,                  // add_link / delete_link
+        params:    {
+          sourceObjectId:  linkCfg.sourceObjectId,
+          targetObjectId:  linkCfg.targetObjectId,
+          joinMethod:      linkCfg.joinMethod,
+          ...(linkCfg.foreignKeyColumn ? { foreignKeyColumn: linkCfg.foreignKeyColumn } : {}),
+          ...(linkCfg.backing ? { backing: linkCfg.backing } : {}),
+        },
+      };
+      report.serviceResponse = {
+        success: linkResult.success,
+        ...(linkResult.error ? { error: linkResult.error } : {}),
+        ...(linkResult.data  ? { data:  linkResult.data  } : {}),
+      };
+
+      return finish(linkResult);
+    }
+
+    // ═════════════════════════════════════════════════════════════
+    //  CONNECTOR PARADIGM — validate → mapping → delegate → ot-sync
+    // ═════════════════════════════════════════════════════════════
+
     // ── 2. Validate ──────────────────────────────────────────────
     const tVal = Date.now();
     const validation = await measureSpan(ctxObs, 'validate', async () => {
@@ -783,7 +926,7 @@ export const actionTypeWrapperExecutor: ServiceExecutor = {
 // HELPERS
 // ============================================================================
 
-const INTERNAL_KEYS = new Set([
+export const INTERNAL_KEYS = new Set([
   'actionTypeId', '__actionTypeId',
   '__workspaceId',
   '__upstreamItem',
@@ -800,6 +943,10 @@ const INTERNAL_KEYS = new Set([
   // estos stepOutputs para resolver `$step.<nodeId>.output.<field>`
   // cuando el contract es 'stepped'. Jamás llega al service executor.
   '__stepOutputs',
+  // Fase 9.1.1.1 — pinned action_type version. Extraído antes del load
+  // y pasado a loadActionType({ versionId }). Stripping garantiza que
+  // el service executor nunca lo vea como parámetro de su API.
+  '__actionTypeVersionId',
   // UI-only fields that the palette adds but the service executor ignores
   'kind',
   'targetObjectTypeId',

@@ -1,12 +1,47 @@
 // lib/executors/services/microsoftExcel.executor.ts
-// ============================================================================
-// Microsoft Excel 365 Executor — workbooks, worksheets & tables via Graph API
-// ============================================================================
+// ═══════════════════════════════════════════════════════════════════
+// Microsoft Excel 365 Executor — Fase 14.4 hardening
+// ═══════════════════════════════════════════════════════════════════
+//
+// Workbooks, worksheets & tables via Microsoft Graph API v1.0.
+//
+// Cambios Fase 14.4 vs legacy
+// ────────────────────────────
+//  · Handshake-aware paths para `table:addRow/getRows/lookup` —
+//    detect `params.workbookId` + `params.tableName` (flat strings) →
+//    dispatch al handler nuevo. Legacy callers (locator objects en
+//    `params.workbook/worksheet/table`) siguen al path original.
+//  · `singlePage:true` flag honored — response trae `meta.nextLink` +
+//    `meta.columns` para que el adapter `extractContinuationToken` y
+//    `parseResponse` los consuman.
+//  · Workbook-wide table addressing (`/workbook/tables/{tbl}`) en el
+//    path nuevo — Tables son entidades workbook-wide, no requieren
+//    worksheet scope. Legacy path (worksheet-scoped) preservado.
+//  · `driveId` override para SharePoint/Teams (`/drives/{id}/items/...`).
+//    Sin override, default `/me/drive`.
+//  · `apiCall` con text fallback en error parsing — paridad con
+//    Salesforce 12.6 / Dynamics 13.6 (cubre 401 sin body, 503 HTML).
+//  · `getToken` con `oauthTokenData.access_token` fallback — paridad
+//    con Dynamics auth dual.
+//  · `MAX_LOOKUP_ROWS = 5000` cap defensive para `table:lookup` scan
+//    + `meta.truncated: true` cuando hit el cap (paridad SF 12.6).
+//  · Auto-paginate via `@odata.nextLink` para legacy returnAll path.
+//
+// Backward compat
+// ─────────────────
+//  · Legacy callers (n8n node UI) siguen funcionando — el dispatch
+//    detecta presencia de handshake params y degrada limpio al legacy
+//    path cuando no están.
+//  · `flattenAdditionalFields` no aplica aquí (Excel Tables body shape
+//    es `{values: [[...]]}` — no nested address composite).
+// ═══════════════════════════════════════════════════════════════════
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials } from '../types';
 import { retryFetch } from '../utils/rate-limit';
 
 const GRAPH_API = 'https://graph.microsoft.com/v1.0';
+const MAX_AUTO_PAGES = 100;
+const MAX_LOOKUP_ROWS = 5000;
 
 export const microsoftExcelExecutor: ServiceExecutor = {
   name: 'Microsoft Excel 365',
@@ -36,20 +71,20 @@ export const microsoftExcelExecutor: ServiceExecutor = {
   supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
 
   defaultContractPerOperation: {
-    // Worksheet — ranges crudas
-    'worksheet:append':   'outbound',
-    'worksheet:update':   'outbound',
-    'worksheet:upsert':   'reciprocal',
-    'worksheet:clear':    'outbound',
-    'worksheet:delete':   'outbound',
-    'worksheet:readRows': 'inbound',
-    'worksheet:getAll':   'governed',
+    // Worksheet — bridge real en ops con data (append/update/upsert/read)
+    'worksheet:append':   'outbound',   // OT row → append (bridge data)
+    'worksheet:update':   'outbound',   // OT values → cells (bridge data)
+    'worksheet:upsert':   'reciprocal', // upsert por key column
+    'worksheet:readRows': 'inbound',    // rows → OT
+    'worksheet:clear':    'governed',   // clear range, no bridge data
+    'worksheet:delete':   'governed',   // drop sheet, no bridge
+    'worksheet:getAll':   'governed',   // admin
 
     // Table — Excel Tables son OT-shaped por naturaleza
-    'table:addRow':         'outbound',
-    'table:deleteRow':      'outbound',
-    'table:getRows':        'inbound',
-    'table:lookup':         'inbound',
+    'table:addRow':         'outbound',  // OT → row (bridge)
+    'table:getRows':        'inbound',   // rows → OT
+    'table:lookup':         'inbound',   // lookup returns matching row
+    'table:deleteRow':      'governed',  // solo índice opaco, no bridge
     'table:getColumns':     'governed',
     'table:getAll':         'governed',
     'table:convertToRange': 'governed',
@@ -109,7 +144,14 @@ export const microsoftExcelExecutor: ServiceExecutor = {
 // ============================================================================
 
 function getToken(creds: ResolvedCredentials): string {
-  return creds.accessToken || creds.token || '';
+  // Auth dual (Fase 14.4): Excel credential soporta `oauthApp`
+  // (client_credentials) + `accessToken` paste manual. El credential
+  // resolver upstream pone el token en `accessToken` o `oauthTokenData.
+  // access_token`. Paridad con Dynamics getToken().
+  return creds.accessToken
+      || creds.oauthTokenData?.access_token
+      || creds.token
+      || '';
 }
 
 function authHeaders(creds: ResolvedCredentials): Record<string, string> {
@@ -147,12 +189,14 @@ function tablePath(workbookId: string, worksheetId: string, tableIdOrName: strin
 
 async function apiCall(
   method: string,
-  path: string,
-  creds: ResolvedCredentials,
-  body?: any,
+  path:   string,
+  creds:  ResolvedCredentials,
+  body?:  any,
 ): Promise<ExecuteResponse> {
   try {
-    const res = await retryFetch(`${GRAPH_API}${path}`, {
+    // Path puede ser absoluto (`@odata.nextLink` continuation) o relativo.
+    const url = path.startsWith('http') ? path : `${GRAPH_API}${path}`;
+    const res = await retryFetch(url, {
       method,
       headers: authHeaders(creds),
       ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -160,9 +204,23 @@ async function apiCall(
 
     if (res.status === 204) return { success: true, data: { deleted: true } };
 
-    const data = await res.json();
+    // Read body as text first — covers JSON, empty body, HTML maintenance
+    // pages (503), redirect HTML (login wall). Parse JSON best-effort.
+    // Fase 14.4 hardening — antes el `.json()` directo crasheaba con
+    // body no-JSON, perdía info en 401 sin body.
+    const text = await res.text().catch(() => '');
+    let data: any = {};
+    if (text) {
+      try { data = JSON.parse(text); }
+      catch { data = {}; }
+    }
+
     if (!res.ok) {
-      const msg = data?.error?.message || JSON.stringify(data);
+      const parsed = data?.error?.message || data?.message;
+      const fallback = !parsed && text
+        ? text.slice(0, 200).replace(/\s+/g, ' ').trim()
+        : '';
+      const msg = parsed || fallback || `HTTP ${res.status}`;
       return { success: false, error: `Graph API ${res.status}: ${msg}` };
     }
 
@@ -177,6 +235,111 @@ function extractIds(params: Record<string, any>): { workbookId: string; workshee
     workbookId: resolveLocator(params.workbook),
     worksheetId: resolveLocator(params.worksheet),
     tableId: resolveLocator(params.table),
+  };
+}
+
+// ============================================================================
+// HANDSHAKE-AWARE HELPERS (Fase 14.4)
+// ============================================================================
+
+/**
+ * Detecta si los params vienen del handshake adapter — flag `useExactFieldNames`
+ * O presence de `workbookId` + `tableName` flat strings señaliza handshake path.
+ */
+function isHandshakeDriven(params: Record<string, any>): boolean {
+  if (params.useExactFieldNames === true) return true;
+  return typeof params.workbookId === 'string' && params.workbookId !== ''
+      && typeof params.tableName === 'string' && params.tableName !== '';
+}
+
+/**
+ * Resuelve el drive base path. Default `/me/drive`; opt-in `/drives/{id}`
+ * para SharePoint Document Libraries / Teams files.
+ */
+function resolveDriveBase(params: Record<string, any>): string {
+  if (typeof params.driveId === 'string' && params.driveId) {
+    return `/drives/${encodeURIComponent(params.driveId)}`;
+  }
+  return '/me/drive';
+}
+
+/**
+ * Workbook-wide table path — `/items/{wb}/workbook/tables/{tbl}`.
+ * Tables son entidades workbook-wide, no requieren worksheet scope.
+ */
+function tablePathHandshake(
+  driveBase:     string,
+  workbookId:    string,
+  tableNameOrId: string,
+): string {
+  return `${driveBase}/items/${encodeURIComponent(workbookId)}` +
+         `/workbook/tables/${encodeURIComponent(tableNameOrId)}`;
+}
+
+/**
+ * Wrap `singlePage:true` response — surface `meta.nextLink` para que el
+ * adapter `extractContinuationToken` lo capture, y `meta.columns` para
+ * que `parseResponse` aplane row values con column names.
+ */
+function wrapSinglePageWithMeta(
+  result:   ExecuteResponse,
+  columns?: unknown,
+): ExecuteResponse {
+  if (!result.success) return result;
+  const data: any = result.data ?? {};
+  const nextLink = typeof data['@odata.nextLink'] === 'string' ? data['@odata.nextLink'] : undefined;
+  return {
+    success: true,
+    data,
+    meta: {
+      ...(result.meta ?? {}),
+      type: 'singlePage',
+      done: !nextLink,
+      ...(nextLink ? { nextLink } : {}),
+      ...(columns ? { columns } : {}),
+    },
+  };
+}
+
+/**
+ * Auto-paginate via `@odata.nextLink` para legacy returnAll. Cap defensivo
+ * a `MAX_AUTO_PAGES` — surface `meta.truncated: true` cuando hit el cap
+ * con páginas pendientes (lección Salesforce 12.6 / Dynamics 13.6).
+ */
+async function autoPaginateRows(
+  initial: ExecuteResponse,
+  creds:   ResolvedCredentials,
+): Promise<ExecuteResponse> {
+  const all: any[] = Array.isArray((initial.data as any)?.value)
+    ? [...(initial.data as any).value]
+    : [];
+  let nextUrl: string | undefined =
+    typeof (initial.data as any)?.['@odata.nextLink'] === 'string'
+      ? (initial.data as any)['@odata.nextLink']
+      : undefined;
+  let pages = 1;
+
+  while (nextUrl && pages < MAX_AUTO_PAGES) {
+    const next = await apiCall('GET', nextUrl, creds);
+    if (!next.success) return next;
+    const recs = (next.data as any)?.value;
+    if (Array.isArray(recs)) all.push(...recs);
+    nextUrl = typeof (next.data as any)?.['@odata.nextLink'] === 'string'
+      ? (next.data as any)['@odata.nextLink']
+      : undefined;
+    pages++;
+  }
+
+  const truncated = !!nextUrl && pages >= MAX_AUTO_PAGES;
+
+  return {
+    success: true,
+    data: { value: all, totalRows: all.length },
+    meta: {
+      type: 'autoPaginated',
+      pages,
+      ...(truncated ? { truncated: true, lastNextLink: nextUrl } : {}),
+    },
   };
 }
 
@@ -369,6 +532,12 @@ async function upsertWorksheet(params: Record<string, any>, creds: ResolvedCrede
 // ============================================================================
 
 async function addTableRow(params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
+  // Handshake-driven path (Fase 14.4) — workbookId + tableName flat strings
+  if (isHandshakeDriven(params)) {
+    return await addTableRowHandshake(params, creds);
+  }
+
+  // Legacy path — locator objects + Object.values fallback
   const { workbookId, worksheetId, tableId } = extractIds(params);
   if (!workbookId || !worksheetId || !tableId) {
     return { success: false, error: 'workbook, worksheet, and table are required' };
@@ -390,6 +559,20 @@ async function addTableRow(params: Record<string, any>, creds: ResolvedCredentia
     creds,
     { values },
   );
+}
+
+/**
+ * Handshake-driven addRow — body viene pre-formado del adapter:
+ * `{ values: [[v1, v2, ...]] }` con cells en column-order ya resueltos.
+ */
+async function addTableRowHandshake(
+  params: Record<string, any>,
+  creds:  ResolvedCredentials,
+): Promise<ExecuteResponse> {
+  const driveBase = resolveDriveBase(params);
+  const path = `${tablePathHandshake(driveBase, params.workbookId, params.tableName)}/rows/add`;
+  const body = params.body && typeof params.body === 'object' ? params.body : { values: [] };
+  return apiCall('POST', path, creds, body);
 }
 
 async function convertTableToRange(params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
@@ -439,6 +622,12 @@ async function getAllTables(params: Record<string, any>, creds: ResolvedCredenti
 }
 
 async function getTableRows(params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
+  // Handshake-driven path (Fase 14.4)
+  if (isHandshakeDriven(params)) {
+    return await getTableRowsHandshake(params, creds);
+  }
+
+  // Legacy path — single page, slice, no @odata.nextLink handling
   const { workbookId, worksheetId, tableId } = extractIds(params);
   if (!workbookId || !worksheetId || !tableId) {
     return { success: false, error: 'workbook, worksheet, and table are required' };
@@ -453,7 +642,50 @@ async function getTableRows(params: Record<string, any>, creds: ResolvedCredenti
   return { success: true, data: rows.slice(0, limit), meta: { totalRows: rows.length } };
 }
 
+/**
+ * Handshake-driven getRows — 3 paths convergentes:
+ *   · `nextLink` presente → continuation page (skip query build).
+ *   · `singlePage:true` → primera página + meta.nextLink + meta.columns.
+ *   · default (legacy via handshake) → auto-paginate full set.
+ *
+ * Workbook-wide table addressing — no requiere worksheetId scope.
+ */
+async function getTableRowsHandshake(
+  params: Record<string, any>,
+  creds:  ResolvedCredentials,
+): Promise<ExecuteResponse> {
+  const singlePage = params.singlePage === true;
+  const columns = params.columns;  // propagado del adapter para parseResponse
+
+  // Path 1: continuation via nextLink (URL absoluto del response anterior)
+  if (typeof params.nextLink === 'string' && params.nextLink) {
+    const result = await apiCall('GET', params.nextLink, creds);
+    if (!result.success) return result;
+    if (singlePage) return wrapSinglePageWithMeta(result, columns);
+    return await autoPaginateRows(result, creds);
+  }
+
+  // Path 2 + 3: build query string
+  const driveBase = resolveDriveBase(params);
+  const limit = typeof params.limit === 'number' ? params.limit : 100;
+  const path = `${tablePathHandshake(driveBase, params.workbookId, params.tableName)}/rows?$top=${limit}`;
+
+  const result = await apiCall('GET', path, creds);
+  if (!result.success) return result;
+
+  if (singlePage) return wrapSinglePageWithMeta(result, columns);
+
+  // Auto-paginate (legacy returnAll equivalent)
+  return await autoPaginateRows(result, creds);
+}
+
 async function lookupTableRow(params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
+  // Handshake-driven path (Fase 14.4)
+  if (isHandshakeDriven(params)) {
+    return await lookupTableRowHandshake(params, creds);
+  }
+
+  // Legacy path — fetch columns + rows, JS-filter, return mapped object
   const { workbookId, worksheetId, tableId } = extractIds(params);
   if (!workbookId || !worksheetId || !tableId) {
     return { success: false, error: 'workbook, worksheet, and table are required' };
@@ -497,4 +729,103 @@ async function lookupTableRow(params: Record<string, any>, creds: ResolvedCreden
   });
 
   return { success: true, data: mapped };
+}
+
+/**
+ * Handshake-driven lookup — scan + JS-filter strategy con cap defensivo.
+ *
+ * Microsoft Graph Tables/rows endpoint NO soporta `$filter` nativamente
+ * (a diferencia de SObjects.SOQL en Salesforce o OData en Dynamics).
+ * Workarounds futuros (Fase 15+):
+ *   · `/workbook/functions/match` server-side function call
+ *   · Bulk Read API + paging
+ *
+ * Por ahora usamos scan-and-filter con `MAX_LOOKUP_ROWS=5000` cap.
+ * Si la table excede el cap, surface `meta.truncated:true` y devolver
+ * el primer match dentro del cap (best-effort, no fail-loud — same
+ * pattern que Salesforce 12.6 / Dynamics 13.6 truncated flag).
+ *
+ * Surface `meta.columns` para que parseResponse aplane row con names.
+ */
+async function lookupTableRowHandshake(
+  params: Record<string, any>,
+  creds:  ResolvedCredentials,
+): Promise<ExecuteResponse> {
+  const { workbookId, tableName, lookupColumn, lookupValue } = params;
+  if (!lookupColumn) {
+    return { success: false, error: 'lookupColumn is required' };
+  }
+  if (lookupValue === undefined || lookupValue === null || lookupValue === '') {
+    return { success: false, error: 'lookupValue is required' };
+  }
+
+  const driveBase = resolveDriveBase(params);
+  const tableBase = tablePathHandshake(driveBase, workbookId, tableName);
+
+  // Resolve column index — Fase 14.6 dedupe: prefer snapshot.columns
+  // (propagado del adapter Fase 14.3 via assembleLookup) sobre fetch
+  // a /columns API. Cuando handshake-driven, ahorramos un round-trip
+  // (~50-200ms latency). Fallback al fetch solo cuando snapshot ausente
+  // (legacy callers o test stubs sin columns en params).
+  let colIdx: number;
+  const snapshotColumns = Array.isArray(params.columns) ? params.columns : null;
+  if (snapshotColumns) {
+    const matchCol = snapshotColumns.find((c: any) => c?.name === lookupColumn);
+    if (!matchCol) {
+      return {
+        success: false,
+        error: `Column "${lookupColumn}" not found in table "${tableName}"`,
+      };
+    }
+    colIdx = typeof matchCol.index === 'number' ? matchCol.index : 0;
+  } else {
+    // Fallback: fetch columns from API (legacy or non-handshake callers)
+    const colsResult = await apiCall('GET', `${tableBase}/columns?$select=id,name,index`, creds);
+    if (!colsResult.success) return colsResult;
+    const columns: any[] = (colsResult.data as any)?.value || [];
+    const matchCol = columns.find((c: any) => c.name === lookupColumn);
+    if (!matchCol) {
+      return {
+        success: false,
+        error: `Column "${lookupColumn}" not found in table "${tableName}"`,
+      };
+    }
+    colIdx = typeof matchCol.index === 'number' ? matchCol.index : 0;
+  }
+
+  // Scan rows con cap defensive
+  const rowsResult = await apiCall(
+    'GET',
+    `${tableBase}/rows?$top=${MAX_LOOKUP_ROWS}`,
+    creds,
+  );
+  if (!rowsResult.success) return rowsResult;
+
+  const rows: any[] = (rowsResult.data as any)?.value || [];
+  const truncated = rows.length >= MAX_LOOKUP_ROWS;
+
+  const match = rows.find((row: any) => {
+    const val = row?.values?.[0]?.[colIdx];
+    return String(val) === String(lookupValue);
+  });
+
+  if (!match) {
+    const errSuffix = truncated
+      ? ` (scanned first ${MAX_LOOKUP_ROWS} rows — table may have more)`
+      : '';
+    return {
+      success: false,
+      error: `No row found with "${lookupColumn}" = "${lookupValue}"${errSuffix}`,
+    };
+  }
+
+  // Surface columns for parseResponse + truncation flag
+  return {
+    success: true,
+    data: match,
+    meta: {
+      ...(params.columns ? { columns: params.columns } : {}),
+      ...(truncated ? { truncated: true, scannedRows: MAX_LOOKUP_ROWS } : {}),
+    },
+  };
 }

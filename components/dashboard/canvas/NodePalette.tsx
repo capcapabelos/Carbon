@@ -36,6 +36,13 @@ interface NodeData {
   inputs?: any[];
   outputs?: any[];
   presetParams?: Record<string, any>;
+  // Fase 9.1.1.3 — pinning de versión para action-type drops. Top-level
+  // (no en presetParams) porque vive en data.actionTypeVersionId del nodo,
+  // no en data.parameters.* (input runtime del executor).
+  actionTypeVersionId?: string;
+  // Fase 9.1.3.1 — version number para el VersionBadge en el nodo del
+  // workflow builder. Cosmetic metadata; el id es el safety pinning.
+  actionTypeVersionNumber?: number;
 }
 
 interface NodePaletteProps {
@@ -62,6 +69,13 @@ interface ActionTypeItem {
   config: Record<string, any>;
   metadata: Record<string, any>;
   target_object_type?: { id: string; name: string; icon: string; color: string } | null;
+  // Fase 9.1.1.3 — version pinning. El API ya los devuelve via select('*').
+  // Se usan al hacer drop para pinear el nodo a la versión vigente al
+  // momento del drop, evitando mutación silenciosa cuando se edite el
+  // action_type aguas arriba. `current_version_number` queda disponible
+  // para badges UI ("v3 · pinned") en 9.1.3.
+  current_version_id?: string | null;
+  current_version_number?: number;
 }
 
 type PaletteView =
@@ -793,6 +807,12 @@ export default function NodePalette({ onAddNode, onAddTriggerWithApp, darkMode, 
                     isAI: false,
                     inputs: ['main'],
                     outputs: ['main'],
+                    // Fase 9.1.1.3 — pin version at drop-time. Top-level
+                    // (no en presetParams) porque vive en data.actionTypeVersionId
+                    // a nivel nodo, no en data.parameters.* del executor.
+                    actionTypeVersionId: at.current_version_id ?? undefined,
+                    // Fase 9.1.3.1 — version number para el badge UI.
+                    actionTypeVersionNumber: at.current_version_number,
                     presetParams: {
                       actionTypeId: at.id,
                       kind: at.kind,

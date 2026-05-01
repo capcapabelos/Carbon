@@ -307,8 +307,8 @@ export default function PageTab() {
         setShowSaveModal(false);
         trackRecent({
           key: `page:${data.file?.id || Date.now()}`, iconType: 'page', label: newDocName.trim(),
-          path: `Pages > ${selectedLocation.folderPath}`,
-          nav: { viewType: 'pages', viewLabel: 'Pages' },
+          path: `Notepads > ${selectedLocation.folderPath}`,
+          nav: { viewType: 'pages', viewLabel: 'Notepads' },
         });
         // Auto-open the newly created document with correct location info
         const newFile = data.file;
@@ -380,7 +380,7 @@ export default function PageTab() {
     // ALWAYS fetch the latest content from the server — never trust cached metadata
     const freshMetadata = await fetchPageContent(doc.id);
     setOpenDoc({ ...doc, metadata: freshMetadata });
-    trackRecent({ key: `page:${doc.id}`, iconType: 'page', label: doc.name, path: `Pages > ${doc.project_name || ''} > ${doc.name}`, nav: { viewType: 'pages', viewLabel: doc.name } });
+    trackRecent({ key: `page:${doc.id}`, iconType: 'page', label: doc.name, path: `Notepads > ${doc.project_name || ''} > ${doc.name}`, nav: { viewType: 'pages', viewLabel: doc.name } });
   }, [trackRecent, fetchPageContent]);
 
   // ── Location picker → convert to RecentLocation ──
@@ -524,7 +524,7 @@ export default function PageTab() {
       case 'page':
         navigateTo({
           type: 'pages',
-          label: 'Pages',
+          label: 'Notepads',
           deepState: {
             pageFileId: itemId,
             pageName: name,
@@ -602,7 +602,7 @@ export default function PageTab() {
       {/* ── Top bar ── */}
       <div className={styles.topBar}>
         <PageDocIcon size={22} style={{ color: '#FBBF24' }} />
-        <span className={styles.topBarTitle}>Page</span>
+        <span className={styles.topBarTitle}>Notepads</span>
         <div className={styles.topBarSearch}>
           <svg className={styles.topBarSearchIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3" /></svg>
           <input className={styles.topBarSearchInput} placeholder="Search documents" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />

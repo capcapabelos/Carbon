@@ -38,10 +38,6 @@
   border-left: 3px solid #8250df;
 }
 
-.node[data-kind='composite'] {
-  border-left: 3px solid #57606a;
-}
-
 /* Body layout */
 
 .body {
@@ -79,11 +75,6 @@
 .kindBadge[data-kind='policy'] {
   background: rgba(130, 80, 223, 0.12);
   color: #8250df;
-}
-
-.kindBadge[data-kind='composite'] {
-  background: rgba(100, 100, 100, 0.08);
-  color: var(--ws-text-secondary, #57606a);
 }
 
 .label {

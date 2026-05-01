@@ -1,0 +1,208 @@
+/* ═══════════════════════════════════════════════════════════════════
+   DiscoveryStep.module.css — Fase 6.3
+   ═══════════════════════════════════════════════════════════════════ */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 6px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.08));
+  background: var(--ws-bg, #fff);
+  font-size: 12px;
+}
+
+.rootSuccess {
+  background: rgba(25, 135, 84, 0.04);
+  border-color: rgba(25, 135, 84, 0.25);
+}
+
+.rootError {
+  background: rgba(179, 38, 30, 0.04);
+  border-color: rgba(179, 38, 30, 0.30);
+}
+
+/* ── Header ─────────────────────────────────────────────────── */
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.headerLeft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--ws-text-secondary, #57606a);
+}
+
+.statusDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.statusDotIdle    { background: rgba(0, 0, 0, 0.18); }
+.statusDotPending { background: #ffb020; }
+.statusDotSuccess { background: #198754; }
+.statusDotError   { background: #b3261e; }
+
+.message {
+  font-size: 11px;
+  opacity: 0.75;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Body sections ─────────────────────────────────────────── */
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* ── Buttons ─────────────────────────────────────────────────── */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 6px 12px;
+  border-radius: 4px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.12));
+  background: var(--ws-bg, #fff);
+  color: var(--ws-text, #24292f);
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+  white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.03);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btnPrimary {
+  background: #0969da;
+  color: white;
+  border-color: #0860c4;
+}
+
+.btnPrimary:hover:not(:disabled) {
+  background: #0860c4;
+}
+
+.btnGhost {
+  background: transparent;
+}
+
+/* ── Snapshot summary (success mode) ─────────────────────────── */
+
+.summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.resourceLabel {
+  font-weight: 600;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.06);
+  color: var(--ws-text-secondary, #57606a);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.discoveredAt {
+  font-size: 10px;
+  opacity: 0.6;
+  margin-left: auto;
+}
+
+/* ── Error block ─────────────────────────────────────────────── */
+
+.errorBlock {
+  font-size: 11.5px;
+  color: #b3261e;
+  padding: 8px 10px;
+  border-radius: 4px;
+  background: rgba(179, 38, 30, 0.06);
+  line-height: 1.4;
+}
+
+/* ── Missing locator hints ───────────────────────────────────── */
+
+.missingHints {
+  font-size: 10.5px;
+  opacity: 0.65;
+}
+
+.missingHints strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 500;
+}
+
+/* ── Skeleton (loading state) ────────────────────────────────── */
+
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.skeletonRow {
+  height: 22px;
+  border-radius: 4px;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.04) 0%,
+    rgba(0, 0, 0, 0.08) 50%,
+    rgba(0, 0, 0, 0.04) 100%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+.skeletonRow:nth-child(2) { width: 70%; }
+.skeletonRow:nth-child(3) { width: 55%; }
+
+@keyframes skeleton-shimmer {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}

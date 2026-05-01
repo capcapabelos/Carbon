@@ -39,11 +39,26 @@ export default function MembersSection({ organization, isAdmin, currentUserId }:
 
   useEffect(() => { refresh(); }, [refresh]);
 
+  // Role edits and removals go through our backend (see
+  // /api/organization/members/[userId]). The Clerk browser SDK's
+  // `membership.update()` / `membership.destroy()` can resolve "success"
+  // without emitting the underlying request on this Dev instance, which
+  // leaves Clerk and Supabase silently unsynced. The backend path uses
+  // CLERK_SECRET_KEY and also write-throughs to workspace_members.
   const handleRoleChange = async (membership: any, newRole: string) => {
     if (!isAdmin) return;
+    const targetUserId = membership.publicUserData?.userId;
+    if (!targetUserId) return;
     setBusyId(membership.id);
+    setError(null);
     try {
-      await membership.update({ role: newRole });
+      const res = await fetch(`/api/organization/members/${encodeURIComponent(targetUserId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: newRole }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.message || body?.error || `Failed (${res.status})`);
       await refresh();
     } catch (e: any) {
       setError(e?.message || 'Failed to update role');
@@ -54,11 +69,18 @@ export default function MembersSection({ organization, isAdmin, currentUserId }:
 
   const handleRemove = async (membership: any) => {
     if (!isAdmin) return;
+    const targetUserId = membership.publicUserData?.userId;
+    if (!targetUserId) return;
     const name = membership.publicUserData?.firstName || membership.publicUserData?.identifier || 'this member';
     if (!confirm(`Remove ${name} from the organization?`)) return;
     setBusyId(membership.id);
+    setError(null);
     try {
-      await membership.destroy();
+      const res = await fetch(`/api/organization/members/${encodeURIComponent(targetUserId)}`, {
+        method: 'DELETE',
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.message || body?.error || `Failed (${res.status})`);
       await refresh();
     } catch (e: any) {
       setError(e?.message || 'Failed to remove member');

@@ -1,0 +1,560 @@
+/* ═════════════════════════════════════════════════════════════════
+   ArtifactConfigPopover.module.css
+   Centered modal-style popover that opens on node click.
+   Replaces the right-docked inspector panel.
+   ═════════════════════════════════════════════════════════════════ */
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.28);
+  animation: popoverFadeIn 140ms ease-out;
+}
+
+@keyframes popoverFadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* Portrait-shaped card — taller than wide.  `overflow: visible` so that
+   nested popups (dropdown menus, combo boxes) can escape the card; the
+   header is its own flex child with its own background so rounded
+   corners still read clean. */
+.popover {
+  width: 560px;
+  max-width: 90vw;
+  height: 760px;
+  max-height: 90vh;
+  background: var(--ws-bg-elevated, #ffffff);
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.08));
+  border-radius: 12px;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.18);
+  display: flex;
+  flex-direction: column;
+  animation: popoverPopIn 160ms cubic-bezier(0.2, 0.9, 0.3, 1);
+  overflow: visible;
+}
+
+@keyframes popoverPopIn {
+  from { transform: translateY(6px) scale(0.985); opacity: 0; }
+  to   { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+/* ── Header ─────────────────────────────────────────────── */
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--ws-border, rgba(0, 0, 0, 0.06));
+  background: var(--ws-bg-subtle, #fafbfc);
+  border-radius: 12px 12px 0 0;
+  flex-shrink: 0;
+}
+
+.headerTitle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.artifactLabel {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ws-text, #24292f);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kindBadge {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 3px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  line-height: 13px;
+  flex-shrink: 0;
+  background: rgba(0, 0, 0, 0.06);
+  color: var(--ws-text-secondary, #57606a);
+}
+
+.kindBadge[data-kind='ot-slot']       { background: rgba(100,100,100,0.10); color: var(--ws-text-secondary, #57606a); }
+.kindBadge[data-kind='action-slot']   { background: rgba(45,114,210,0.10);  color: #2d72d2; }
+.kindBadge[data-kind='ot-field']      { background: rgba(45,114,210,0.10);  color: #2d72d2; }
+.kindBadge[data-kind='service-field'] { background: rgba(35,133,81,0.10);   color: #238551; }
+.kindBadge[data-kind='transform']     { background: rgba(184,110,0,0.12);   color: #b86e00; }
+.kindBadge[data-kind='policy']        { background: rgba(130,80,223,0.12);  color: #8250df; }
+/* sync-trigger and composite purged — no layer-confusing kinds here */
+
+.closeBtn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: transparent;
+  border: none;
+  color: var(--ws-text-tertiary, #8b949e);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.1s, color 0.1s;
+}
+
+.closeBtn:hover {
+  background: var(--ws-bg-hover, rgba(0, 0, 0, 0.05));
+  color: var(--ws-text, #24292f);
+}
+
+/* ── Body (scrolls) ────────────────────────────────────── */
+
+/* Body — single scroll container for the whole modal.  Sections flow
+   naturally; when content exceeds the popover height, only the body
+   scrolls (header stays pinned at top via its own flex child).
+   `overflow-y: auto` introduces a clipping context — safe here because
+   every interactive popup in the body is either a native <select>
+   (OS-level, escapes clipping) or positioned such that it opens
+   within the current visible body area. */
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: visible;
+  padding: 0 0 8px;
+}
+
+.section {
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--ws-border, rgba(0, 0, 0, 0.05));
+}
+
+.section:last-child {
+  border-bottom: none;
+}
+
+.sectionLabel {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ws-text-tertiary, #8b949e);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 6px;
+}
+
+.sectionHelp {
+  font-size: 12px;
+  color: var(--ws-text-tertiary, #8b949e);
+  line-height: 1.5;
+}
+
+/* ── Key/Value rows (read-only info) ───────────────────── */
+
+.kv {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  font-size: 12.5px;
+}
+
+.kvKey {
+  color: var(--ws-text-tertiary, #8b949e);
+  flex-shrink: 0;
+  min-width: 90px;
+}
+
+.kvValue {
+  color: var(--ws-text, #24292f);
+  font-weight: 450;
+  text-align: right;
+  word-break: break-word;
+}
+
+code.kvValue {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  background: var(--ws-bg-subtle, #fafbfc);
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.06));
+}
+
+/* ── Placeholder for not-yet-implemented kinds ─────────── */
+
+.placeholder {
+  padding: 16px 18px;
+  font-size: 12px;
+  color: var(--ws-text-tertiary, #8b949e);
+  font-style: italic;
+  line-height: 1.5;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   Section head (title + right-aligned actions)
+   ══════════════════════════════════════════════════════════════════ */
+
+.sectionHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.headActions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.miniBtn {
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 500;
+  font-family: inherit;
+  color: var(--ws-text-secondary, #57606a);
+  background: transparent;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.1));
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.1s, color 0.1s, border-color 0.1s;
+}
+
+.miniBtn:hover {
+  background: var(--ws-bg-hover, rgba(0, 0, 0, 0.04));
+  color: var(--ws-text, #24292f);
+  border-color: var(--ws-border-strong, rgba(0, 0, 0, 0.18));
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   Column list (OT modal · columns participating)
+   ══════════════════════════════════════════════════════════════════ */
+
+.columnList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+  /* No inner max-height / scroll — the outer .body handles scroll so
+     the column list grows naturally inside the unified modal scroll. */
+}
+
+.columnRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.06));
+  border-radius: 6px;
+  background: var(--ws-bg, #ffffff);
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background 0.1s, border-color 0.1s;
+}
+
+.columnRow:hover {
+  border-color: var(--ws-border-strong, rgba(0, 0, 0, 0.14));
+  background: var(--ws-bg-hover, rgba(0, 0, 0, 0.02));
+}
+
+.columnRowOn {
+  border-color: rgba(45, 114, 210, 0.35);
+  background: rgba(45, 114, 210, 0.04);
+}
+
+.columnRowOn:hover {
+  border-color: rgba(45, 114, 210, 0.55);
+  background: rgba(45, 114, 210, 0.06);
+}
+
+.columnToggle {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1.5px solid var(--ws-border-strong, rgba(0, 0, 0, 0.2));
+  background: var(--ws-bg, #ffffff);
+  flex-shrink: 0;
+  position: relative;
+  transition: all 0.1s;
+}
+
+.columnToggle[data-on='true'] {
+  border-color: #2d72d2;
+  background: #2d72d2;
+}
+
+.columnToggle[data-on='true']::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid white;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.columnInfo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.columnName {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text, #24292f);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Chip del base-type: caja 22x22 con borde sutil — mismo lenguaje
+   visual que ObjectTypeProperties y ContractDefinitionPanel. */
+.columnTypeChip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.08));
+  background: var(--ws-bg-subtle, #fafbfc);
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   Tabs (action-slot modal)
+   ══════════════════════════════════════════════════════════════════ */
+
+.tabBar {
+  display: flex;
+  gap: 2px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--ws-border, rgba(0, 0, 0, 0.06));
+  background: var(--ws-bg-subtle, #fafbfc);
+  /* Sticky — stays at top of the scrolling body so tabs remain
+     visible when the user scrolls a long list of fields. */
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  color: var(--ws-text-tertiary, #8b949e);
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  transition: color 0.1s, border-color 0.1s;
+  position: relative;
+  top: 1px;
+}
+
+.tab:hover:not(:disabled) {
+  color: var(--ws-text, #24292f);
+}
+
+.tab:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.tabActive {
+  color: var(--ws-text, #24292f);
+  border-bottom-color: #2d72d2;
+  font-weight: 600;
+}
+
+.tabCount {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--ws-bg-subtle, #e6edf3);
+  color: var(--ws-text-tertiary, #8b949e);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.tabActive .tabCount {
+  background: rgba(45, 114, 210, 0.12);
+  color: #2d72d2;
+}
+
+.tabBody {
+  /* Flow naturally — the outer .body handles scroll. */
+  padding: 12px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   Field row (request / response)
+   ══════════════════════════════════════════════════════════════════ */
+
+.fieldRow {
+  padding: 12px 14px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.08));
+  border-radius: 8px;
+  background: var(--ws-bg, #ffffff);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fieldHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fieldIdentity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.fieldName {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ws-text, #24292f);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.requiredDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #cd4246;
+  flex-shrink: 0;
+}
+
+.fieldNativeType {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--ws-text-tertiary, #8b949e);
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--ws-bg-subtle, #fafbfc);
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.06));
+  flex-shrink: 0;
+}
+
+.fieldHint {
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary, #8b949e);
+  line-height: 1.4;
+}
+
+.fieldStrategy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.controlLabel {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ws-text-tertiary, #8b949e);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.miniHelp {
+  font-size: 11px;
+  color: var(--ws-text-tertiary, #8b949e);
+  font-style: italic;
+  margin-top: 2px;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   Form controls
+   ══════════════════════════════════════════════════════════════════ */
+
+.select,
+.input,
+.textarea {
+  width: 100%;
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--ws-text, #24292f);
+  background: var(--ws-bg, #ffffff);
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.12));
+  border-radius: 6px;
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+
+.select:focus,
+.input:focus,
+.textarea:focus {
+  border-color: #2d72d2;
+  box-shadow: 0 0 0 3px rgba(45, 114, 210, 0.12);
+}
+
+.select {
+  cursor: pointer;
+  padding-right: 30px;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b949e' stroke-width='2' stroke-linecap='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+
+.textarea {
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   Loading / empty states
+   ══════════════════════════════════════════════════════════════════ */
+
+.loadingRow,
+.emptyRow {
+  padding: 20px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ws-text-tertiary, #8b949e);
+  font-style: italic;
+}

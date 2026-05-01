@@ -69,7 +69,102 @@ export function configToBody(config: ActionTypeConfig): Record<string, any> | { 
     }
     if (!targetObjectTypeId) return { error: 'Missing target object type' };
   } else if (step1.kind === 'link') {
-    return { error: 'Link-kind actions are not yet supported' };
+    targetLinkTypeId = mapping.link.linkType?.id || null;
+    if (!targetLinkTypeId) return { error: 'Missing backing link type' };
+    if (!mapping.link.sourceObject) return { error: 'Missing source parameter' };
+    if (!mapping.link.targetObject) return { error: 'Missing target parameter' };
+
+    const lt = mapping.link.linkType!;
+    const isBacking = lt.joinMethod === 'backing_object';
+    const isAddOp =
+      step1.linkOperation === 'add_link' ||
+      step1.linkOperation === 'add_interface_link';
+
+    // No `contract` override for link action types. The contract matrix
+    // (reciprocal/inbound/outbound/stepped/governed) is connector-only
+    // — it gates `validateActionType` + input/output mapping + ot-sync,
+    // none of which apply to ontological link mutations. The wrapper
+    // short-circuits for kind='link' BEFORE those phases, so whatever
+    // contract the DB defaults to is functionally irrelevant here.
+
+    variantConfig = {
+      sourceObjectId: mapping.link.sourceObject.id,
+      targetObjectId: mapping.link.targetObject.id,
+      // Denormalized linkTypeId so the executor can dispatch even if
+      // the record's `target_link_type_id` column is somehow stripped
+      // (loader projection mismatch, version snapshot drift, etc.).
+      // The DB CHECK constraint already guarantees the column is set
+      // for kind='link' — this is a self-healing belt.
+      linkTypeId: targetLinkTypeId,
+      // Capture join method + the backing context so the executor can
+      // dispatch the right runtime path without re-loading link_types.
+      joinMethod: lt.joinMethod,
+      ...(lt.joinMethod === 'fk' && lt.foreignKeyColumn
+        ? { foreignKeyColumn: lt.foreignKeyColumn }
+        : {}),
+      ...(isBacking && lt.backing
+        ? {
+            backing: {
+              objectTypeId: lt.backing.id,
+              fkToSourceColumn: lt.backing.fkToSourceColumn,
+              fkToTargetColumn: lt.backing.fkToTargetColumn,
+              // Property rows persisted only for add_link — for
+              // delete_link the runtime finds the backing instance by
+              // (source, target) pair and removes it.
+              rows: isAddOp ? (mapping.link.backing?.rows ?? []) : [],
+            },
+          }
+        : {}),
+    };
+
+    // Enrich `metadata.link` with everything the detail view, list,
+    // and downstream consumers need to render this action type
+    // standalone — without extra round-trips to link_types / objects.
+    // The version snapshot copies `config` and `submission` only, but
+    // the top-level `metadata` is on `action_types` itself and is
+    // sufficient for any renderer holding just the action_types row.
+    extra = {
+      metadata: {
+        link: {
+          linkTypeId:        lt.id,
+          linkTypeName:      lt.displayName,
+          linkTypeRawName:   lt.name,
+          joinMethod:        lt.joinMethod,
+          cardinality:       lt.cardinality,
+          source: {
+            typeId:        lt.sourceTypeId,
+            typeName:      lt.sourceTypeName,
+            typeIcon:      lt.sourceTypeIcon,
+            typeColor:     lt.sourceTypeColor,
+            objectId:      mapping.link.sourceObject.id,
+            objectName:    mapping.link.sourceObject.name,
+            primaryKey:    mapping.link.sourceObject.primaryKey || null,
+          },
+          target: {
+            typeId:        lt.targetTypeId,
+            typeName:      lt.targetTypeName,
+            typeIcon:      lt.targetTypeIcon,
+            typeColor:     lt.targetTypeColor,
+            objectId:      mapping.link.targetObject.id,
+            objectName:    mapping.link.targetObject.name,
+            primaryKey:    mapping.link.targetObject.primaryKey || null,
+          },
+          ...(isBacking && lt.backing
+            ? {
+                backing: {
+                  objectTypeId:     lt.backing.id,
+                  objectTypeName:   lt.backing.name,
+                  objectTypeIcon:   lt.backing.icon,
+                  objectTypeColor:  lt.backing.color,
+                  fkToSourceColumn: lt.backing.fkToSourceColumn,
+                  fkToTargetColumn: lt.backing.fkToTargetColumn,
+                  mappedRowCount:   isAddOp ? (mapping.link.backing?.rows.length ?? 0) : 0,
+                },
+              }
+            : {}),
+        },
+      },
+    };
   } else if (step1.kind === 'connector') {
     const sel = step1.connectorSelection;
     const conn = mapping.connector;
@@ -89,12 +184,26 @@ export function configToBody(config: ActionTypeConfig): Record<string, any> | { 
     }
 
     targetObjectTypeId = isGoverned ? null : (conn.objectType?.id ?? null);
+
+    // Fase 1 (handshake) — el contrato declarativo vive en
+    // canvas.nodes[action-slot].data.handshake. Lo extraemos al config
+    // top-level para que action_type_versions persista el snapshot
+    // junto al resto del config y el executor pueda hidratarlo.
+    const actionSlot = conn.canvas?.nodes.find(
+      (n: any) => (n?.data as any)?.kind === 'action-slot',
+    );
+    const handshake = actionSlot ? (actionSlot.data as any)?.handshake ?? null : null;
+
     variantConfig = {
       service:         conn.service,
       resource:        conn.resource,
       operation:       conn.operation,
       sourceNodeName:  sel.sourceNodeName,
-      mapping:         { rows: isGoverned ? [] : conn.rows },
+      // mapping.rows queda vacío en el nuevo paradigma — el handshake
+      // es la única fuente de bindings. Mantenemos el field por
+      // compatibilidad con detail/MappingPanel hasta que migre (Stage B).
+      mapping:         { rows: [] },
+      ...(handshake && !isGoverned ? { handshake } : {}),
       templateVersion: CONNECTOR_TEMPLATE_VERSION,
     };
     extra = {

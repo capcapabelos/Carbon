@@ -12,7 +12,10 @@ import {
   extractServiceFromNodeName,
   getServiceIconUrl,
 } from '@/lib/nodes/service-utils';
-import { deriveContractFromOperation } from '@/lib/executors/actiontype/contract';
+import {
+  deriveContractFromOperation,
+  resolveActionSupportedContracts,
+} from '@/lib/executors/actiontype/contract';
 import type { Contract } from '@/lib/executors/actiontype/types';
 import s from './connectorpicker.module.css';
 
@@ -68,6 +71,12 @@ interface ExtractedAction {
   /** Fase 8.5 — derived from operation at extraction time. UI may
    *  show as a hint; the user can override in the mapping step. */
   contract: Contract;
+  /** Fase 9 — the set of contracts this action is allowed to take.
+   *  Computed from the executor's declared default + the service's
+   *  supportedContracts. Usually a singleton (the canonical contract
+   *  of the action); longer lists are only justified for polymorphic
+   *  actions, which should typically be `governed` instead. */
+  supportedContracts?: readonly Contract[];
   presetParams: Record<string, any>;
 }
 
@@ -384,10 +393,11 @@ export default function ConnectorPicker({ onSelect }: ConnectorPickerProps) {
       overrides,
       supported,
     );
+    const actionSupported = resolveActionSupportedContracts(freshContract, supported);
 
     onSelect?.({
       app: { name: app.name, displayName: app.displayName, icon: app.icon },
-      action: { ...action, contract: freshContract },
+      action: { ...action, contract: freshContract, supportedContracts: actionSupported },
       sourceNodeName: app.actionNodes[0]?.name ?? app.name,
     });
   }, [onSelect, serviceContracts, serviceDefaults]);

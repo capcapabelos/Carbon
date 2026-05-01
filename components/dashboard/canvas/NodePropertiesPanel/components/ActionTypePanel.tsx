@@ -17,6 +17,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { ChevronUp } from 'lucide-react';
 import { renderIconByName, renderDataTypeIcon } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { PkBadge, TitleBadge, RoleTooltip, formatTypeLabel } from '@/components/workspace/tabs/modelmanager/objecttype/PropertyRoleBadges';
+import LinkActionTypeSummary, { type LinkMetadata } from './LinkActionTypeSummary';
 import styles from './ActionTypePanel.module.css';
 
 // ============================================================================
@@ -60,7 +61,14 @@ interface OtProperty {
 export default function ActionTypePanel({ record, darkMode }: Props) {
   const cfg = record.config ?? {};
   const isConnector = record.kind === 'connector';
+  const isLink      = record.kind === 'link';
   const connectorMeta = record.metadata?.connector;
+  // Hydrated by configToBody at save time; carries the full link
+  // visual context (link type, source/target sides, backing).
+  const linkMeta: LinkMetadata | null = isLink ? (record.metadata?.link ?? null) : null;
+  // Backing rows live inside `config.backing.rows` — only for add_link
+  // (delete_link persists an empty array).
+  const linkBackingRows: any[] = isLink && Array.isArray(cfg.backing?.rows) ? cfg.backing.rows : [];
   // Fase 8.7 — governed connectors no tienen mapping ontológico ni
   // OT target. El banner colapsa Target OT + mapping rows y muestra
   // un chip de gobernabilidad en su lugar.
@@ -127,7 +135,7 @@ export default function ActionTypePanel({ record, darkMode }: Props) {
                 <KvRow k="Resource" v={cfg.resource} />
               </>
             )}
-            {!isGoverned && record.target_object_type && (
+            {!isGoverned && !isLink && record.target_object_type && (
               <KvRow
                 k="Target Object Type"
                 v={
@@ -139,7 +147,31 @@ export default function ActionTypePanel({ record, darkMode }: Props) {
               />
             )}
 
-            {isGoverned ? (
+            {isLink && linkMeta ? (
+              <LinkActionTypeSummary
+                link={linkMeta}
+                operation={record.operation}
+                backingRows={linkBackingRows}
+              />
+            ) : isLink ? (
+              // Defensive fallback for action types saved BEFORE metadata.link
+              // enrichment landed — surfaces a quiet hint instead of going blank.
+              <div
+                style={{
+                  marginTop: 8,
+                  padding: '8px 10px',
+                  borderRadius: 6,
+                  background: 'rgba(184,110,0,0.06)',
+                  border: '1px solid rgba(184,110,0,0.18)',
+                  fontSize: 11,
+                  color: '#8a5800',
+                  lineHeight: 1.4,
+                }}
+              >
+                Link metadata missing on this action type — re-save it from the
+                wizard to populate the canvas summary.
+              </div>
+            ) : isGoverned ? (
               <div
                 style={{
                   marginTop:    8,

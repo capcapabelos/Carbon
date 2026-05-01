@@ -2,6 +2,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserCredentials, validateCredentials } from '@/lib/canvas/helper/credentials';
+import { DEPRECATION_HEADERS, markDeprecated } from '../_deprecation';
 
 import { requirePermission } from '@/lib/graphs/auth';
 function buildFilterQuery(filters: Array<{ column: string; operator: string; value: any }>): string {
@@ -11,6 +12,7 @@ function buildFilterQuery(filters: Array<{ column: string; operator: string; val
 }
 
 export async function POST(req: NextRequest) {
+  markDeprecated('getRow');
   try {
     const ctx = await requirePermission('write');
     if (!ctx.ok) return ctx.response;
@@ -53,11 +55,10 @@ const body = await req.json();
     
     if (response.status === 406) {
       // No rows found
-      return NextResponse.json({
-        success: true,
-        data: null,
-        message: 'No matching row found',
-      });
+      return NextResponse.json(
+        { success: true, data: null, message: 'No matching row found' },
+        { headers: DEPRECATION_HEADERS },
+      );
     }
 
     const result = await response.json();
@@ -65,16 +66,19 @@ const body = await req.json();
     if (!response.ok) {
       return NextResponse.json(
         { success: false, error: result.message || 'Supabase API error' },
-        { status: response.status }
+        { status: response.status, headers: DEPRECATION_HEADERS },
       );
     }
 
-    return NextResponse.json({
-      success: true,
-      data: result,
-    });
+    return NextResponse.json(
+      { success: true, data: result },
+      { headers: DEPRECATION_HEADERS },
+    );
   } catch (error: any) {
     console.error('[Supabase getRow] Error:', error);
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: error.message },
+      { status: 500, headers: DEPRECATION_HEADERS },
+    );
   }
 }

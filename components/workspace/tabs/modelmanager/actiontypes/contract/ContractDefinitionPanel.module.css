@@ -1,0 +1,380 @@
+/* components/workspace/tabs/modelmanager/actiontypes/contract/ContractDefinitionPanel.module.css */
+/* Calco visual del NodePropertiesPanel para el step 2 (forge del contrato). */
+
+.portalContainer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.backdrop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(4px);
+}
+
+.dialog {
+  position: relative;
+  width: calc(100% - 24px);
+  max-width: 1920px;
+  height: calc(100% - 48px);
+  max-height: 960px;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.dialog.dark {
+  --panel-bg: #1c1c1e;
+  --panel-border: rgba(255, 255, 255, 0.1);
+  --panel-text: #f5f5f7;
+  --panel-text-secondary: #98989d;
+}
+
+.container {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--card-bg-light, #ffffff);
+  border: 1px solid var(--border-color-light, #e5e7eb);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow:
+    0 25px 50px -12px rgba(0, 0, 0, 0.25),
+    0 0 0 1px rgba(0, 0, 0, 0.05);
+}
+
+.dark .container {
+  background: var(--panel-bg);
+  border-color: var(--panel-border);
+}
+
+.main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  position: relative;
+  border-left: 1px solid var(--border-color-light, #e5e7eb);
+}
+
+.column:first-child {
+  border-left: none;
+}
+
+.dark .column {
+  border-color: var(--panel-border);
+}
+
+.dataColumn {
+  overflow: hidden;
+  background: var(--input-bg-color, #f9fafb);
+}
+
+.dark .dataColumn {
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.settingsWrapper {
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ===== COLUMN OVERLINE =====
+   Etiqueta de identidad de columna. Compromete la nomenclatura
+   "Object Type / Service / Handshake" — el OT siempre vive a la
+   izquierda, el servicio en el centro, el handshake a la derecha,
+   independientemente de la dirección del contrato (in/out/reciprocal).
+   La dirección del flujo se expresará dentro del handshake mediante
+   flechas y agrupación, no intercambiando columnas. */
+.columnOverline {
+  display: flex;
+  align-items: center;
+  height: 38px;
+  padding: 0 16px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-color-secondary, #6b7280);
+  background: var(--card-bg-light, #ffffff);
+  border-bottom: 1px solid var(--border-color-light, #e5e7eb);
+  flex-shrink: 0;
+}
+
+.dark .columnOverline {
+  color: var(--panel-text-secondary, #98989d);
+  background: var(--panel-bg);
+  border-color: var(--panel-border);
+}
+
+/* Wrapper que envuelve el contenido scrolleable bajo el overline,
+   asegurando que el overline queda fijo arriba y el contenido fluye. */
+.columnBody {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ===== OT PROPERTIES PANEL (left column) ===== */
+.otPanel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 16px;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.otHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-color-light, #e5e7eb);
+}
+
+.dark .otHeader {
+  border-color: var(--panel-border);
+}
+
+.otHeaderIcon {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.otHeaderText {
+  flex: 1;
+  min-width: 0;
+}
+
+.otHeaderTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-color, #1f2937);
+  letter-spacing: 0.01em;
+}
+
+.dark .otHeaderTitle {
+  color: var(--panel-text, #f5f5f7);
+}
+
+.otHeaderSubtitle {
+  font-size: 11px;
+  color: var(--text-color-secondary, #6b7280);
+  margin-top: 2px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.dark .otHeaderSubtitle {
+  color: var(--panel-text-secondary, #98989d);
+}
+
+.otGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.otGroupLabel {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-color-secondary, #6b7280);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 0 4px 6px 4px;
+}
+
+.dark .otGroupLabel {
+  color: var(--panel-text-secondary, #98989d);
+}
+
+.otGroupList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.otProperty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--card-bg-light, #ffffff);
+  border: 1px solid var(--border-color-light, #e5e7eb);
+  transition: background 120ms ease, border-color 120ms ease;
+  cursor: default;
+}
+
+.otProperty:hover {
+  background: var(--hover-bg, #f3f4f6);
+}
+
+.dark .otProperty {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: var(--panel-border);
+}
+
+.dark .otProperty:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.otPropertyName {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-color, #1f2937);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dark .otPropertyName {
+  color: var(--panel-text, #f5f5f7);
+}
+
+/* Chip del base-type: idéntico al de ObjectTypeProperties (caja 22x22
+   con borde sutil) — mismo lenguaje visual en toda la app. */
+.otPropertyTypeChip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.08));
+  background: var(--ws-bg-subtle, #fafbfc);
+}
+
+.dark .otPropertyTypeChip {
+  border-color: var(--ws-border, rgba(255, 255, 255, 0.08));
+  background: var(--ws-bg-subtle, rgba(255, 255, 255, 0.035));
+}
+
+.otScroll {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-right: 4px;
+}
+
+.otEmpty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-color-secondary, #6b7280);
+  font-size: 12px;
+  text-align: center;
+  padding: 24px 12px;
+}
+
+.dark .otEmpty {
+  color: var(--panel-text-secondary, #98989d);
+}
+
+/* ===== HANDSHAKE PLACEHOLDER (right column) ===== */
+.handshakePanel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  gap: 8px;
+  text-align: center;
+}
+
+.handshakeTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-color, #1f2937);
+  letter-spacing: 0.01em;
+}
+
+.dark .handshakeTitle {
+  color: var(--panel-text, #f5f5f7);
+}
+
+.handshakeSubtitle {
+  font-size: 11px;
+  color: var(--text-color-secondary, #6b7280);
+  max-width: 280px;
+  line-height: 1.5;
+}
+
+.dark .handshakeSubtitle {
+  color: var(--panel-text-secondary, #98989d);
+}
+
+@media (max-width: 1024px) {
+  .dialog {
+    width: calc(100% - 24px);
+    height: calc(100% - 24px);
+  }
+
+  .main {
+    flex-direction: column;
+  }
+
+  .column {
+    border-left: none;
+    border-top: 1px solid var(--border-color-light, #e5e7eb);
+    width: 100% !important;
+    min-height: 200px;
+  }
+
+  .column:first-child {
+    border-top: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .dialog {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    top: 0;
+    left: 0;
+    transform: none;
+    border-radius: 0;
+  }
+
+  .container {
+    border-radius: 0;
+  }
+}

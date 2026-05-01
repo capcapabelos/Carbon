@@ -43,7 +43,7 @@ export const hubspotExecutor: ServiceExecutor = {
     'contact:get':    'inbound',    // hidrata OT por ID
     'contact:getAll': 'inbound',    // sync batch del pool
     'contact:search': 'inbound',    // query selectivo (filterGroups)
-    'contact:delete': 'outbound',   // archivar, sin retorno útil
+    'contact:delete': 'governed',   // solo ID opaco, no bridge
 
     // ── CRM: company (6) — paralelo ────────────────────────────
     'company:create': 'reciprocal',
@@ -51,7 +51,7 @@ export const hubspotExecutor: ServiceExecutor = {
     'company:get':    'inbound',
     'company:getAll': 'inbound',
     'company:search': 'inbound',
-    'company:delete': 'outbound',
+    'company:delete': 'governed',
 
     // ── CRM: deal (6) — paralelo ───────────────────────────────
     'deal:create': 'reciprocal',
@@ -59,14 +59,14 @@ export const hubspotExecutor: ServiceExecutor = {
     'deal:get':    'inbound',
     'deal:getAll': 'inbound',
     'deal:search': 'inbound',
-    'deal:delete': 'outbound',
+    'deal:delete': 'governed',
 
     // ── CRM: ticket (5, no search) ─────────────────────────────
     'ticket:create': 'reciprocal',
     'ticket:update': 'reciprocal',
     'ticket:get':    'inbound',
     'ticket:getAll': 'inbound',
-    'ticket:delete': 'outbound',
+    'ticket:delete': 'governed',
 
     // ── Forms (3) — captura de leads canónica ──────────────────
     'form:get':             'governed', // setup admin
@@ -75,7 +75,7 @@ export const hubspotExecutor: ServiceExecutor = {
 
     // ── Engagements (4) — customer-360 timeline ────────────────
     'engagement:create':  'outbound',  // log activity en HubSpot
-    'engagement:delete':  'outbound',
+    'engagement:delete':  'governed',  // solo ID opaco, no bridge
     'engagement:get':     'inbound',   // hidratar OT Activity
     'engagement:getAll':  'inbound',   // sync timeline al OT
 
@@ -238,20 +238,56 @@ async function crmGet(objectType: string, params: Record<string, any>, creds: Re
 }
 
 async function crmGetAll(objectType: string, params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
-  const limit = params.returnAll ? 100 : (params.limit || 50);
+  // Fase 11.4 — handshake-driven path: singlePage:true + meta.pageToken
+  // composite cursor surface. El pipeline drives pagination externa.
+  if (params.singlePage) {
+    return await crmGetAllSinglePage(objectType, params, creds);
+  }
 
+  // Legacy path preservado.
+  const limit = params.returnAll ? 100 : (params.limit || 50);
   if (params.returnAll) {
     return await paginateHubSpot(`/crm/v3/objects/${objectType}?limit=100`, creds);
   }
-
   return apiCall('GET', `/crm/v3/objects/${objectType}?limit=${limit}`, creds);
 }
 
+async function crmGetAllSinglePage(
+  objectType: string,
+  params:     Record<string, any>,
+  creds:      ResolvedCredentials,
+): Promise<ExecuteResponse> {
+  const limit = Math.min(100, Math.max(1, params.limit ?? 100));
+  let url = `/crm/v3/objects/${objectType}?limit=${limit}`;
+  if (params.archived === true) url += `&archived=true`;
+  if (params.after) url += `&after=${encodeURIComponent(params.after)}`;
+
+  const result = await apiCall('GET', url, creds);
+  if (!result.success) return result;
+
+  const after = result.data?.paging?.next?.after;
+  return {
+    success: true,
+    data: result.data?.results ?? [],
+    meta: {
+      pageToken: after ? encodeHubspotCursor({ a: after, v: 'v3' }) : null,
+      total:     result.data?.results?.length ?? 0,
+    },
+  };
+}
+
 async function crmSearch(objectType: string, params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
-  if (!params.searchTerm) return { success: false, error: 'searchTerm is required' };
+  if (!params.searchTerm && !params.filterGroups) {
+    return { success: false, error: 'searchTerm (or filterGroups) is required' };
+  }
 
+  // Fase 11.4 — handshake-driven path with singlePage flag.
+  if (params.singlePage) {
+    return await crmSearchSinglePage(objectType, params, creds);
+  }
+
+  // Legacy path preservado.
   const limit = params.returnAll ? 100 : (params.limit || 50);
-
   const body = {
     query: params.searchTerm,
     limit: Math.min(limit, 100),
@@ -282,6 +318,31 @@ async function crmSearch(objectType: string, params: Record<string, any>, creds:
   return { success: true, data: result.data?.results || [] };
 }
 
+async function crmSearchSinglePage(
+  objectType: string,
+  params:     Record<string, any>,
+  creds:      ResolvedCredentials,
+): Promise<ExecuteResponse> {
+  const limit = Math.min(100, Math.max(1, params.limit ?? 100));
+  const body: Record<string, any> = { limit };
+  if (params.searchTerm)   body.query        = params.searchTerm;
+  if (params.filterGroups) body.filterGroups = params.filterGroups;
+  if (params.after)        body.after        = params.after;
+
+  const result = await apiCall('POST', `/crm/v3/objects/${objectType}/search`, creds, body);
+  if (!result.success) return result;
+
+  const after = result.data?.paging?.next?.after;
+  return {
+    success: true,
+    data: result.data?.results ?? [],
+    meta: {
+      pageToken: after ? encodeHubspotCursor({ a: after, v: 'v3' }) : null,
+      total:     result.data?.results?.length ?? 0,
+    },
+  };
+}
+
 async function crmUpdate(objectType: string, params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
   const id = getObjectId(params, objectType);
   if (!id) return { success: false, error: `${objectType} ID is required` };
@@ -309,13 +370,39 @@ async function getAllForms(params: Record<string, any>, creds: ResolvedCredentia
 
 async function getFormSubmissions(params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
   if (!params.formId) return { success: false, error: 'formId is required' };
-  const limit = params.returnAll ? 50 : (params.limit || 50);
 
+  // Fase 11.4 — handshake-driven path: singlePage + meta.pageToken.
+  if (params.singlePage) {
+    return await getFormSubmissionsSinglePage(params, creds);
+  }
+
+  const limit = params.returnAll ? 50 : (params.limit || 50);
   if (params.returnAll) {
     return await paginateHubSpot(`/form-integrations/v1/submissions/forms/${params.formId}?limit=50`, creds);
   }
-
   return apiCall('GET', `/form-integrations/v1/submissions/forms/${params.formId}?limit=${limit}`, creds);
+}
+
+async function getFormSubmissionsSinglePage(
+  params: Record<string, any>,
+  creds:  ResolvedCredentials,
+): Promise<ExecuteResponse> {
+  const limit = Math.min(50, Math.max(1, params.limit ?? 50));
+  let url = `/form-integrations/v1/submissions/forms/${params.formId}?limit=${limit}`;
+  if (params.after) url += `&after=${encodeURIComponent(params.after)}`;
+
+  const result = await apiCall('GET', url, creds);
+  if (!result.success) return result;
+
+  const after = result.data?.paging?.next?.after;
+  return {
+    success: true,
+    data: result.data?.results ?? [],
+    meta: {
+      pageToken: after ? encodeHubspotCursor({ a: after, v: 'v3' }) : null,
+      total:     result.data?.results?.length ?? 0,
+    },
+  };
 }
 
 // ============================================================================
@@ -323,6 +410,14 @@ async function getFormSubmissions(params: Record<string, any>, creds: ResolvedCr
 // ============================================================================
 
 async function createEngagement(params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
+  // Fase 11.4 — handshake adapter sets useV3:true + engagementType para
+  // routear al CRM v3 endpoint. Legacy non-handshake callers (sin useV3)
+  // siguen el v1 path original.
+  if (params.useV3 === true && typeof params.engagementType === 'string') {
+    return await createEngagementV3(params, creds);
+  }
+
+  // Legacy v1 path preservado (deprecated 2022 pero funcional).
   const additional = params.additionalFields || {};
   const engagementType = params.engagementType || 'NOTE';
 
@@ -334,33 +429,195 @@ async function createEngagement(params: Record<string, any>, creds: ResolvedCred
     },
     metadata: {},
     associations: {
-      contactIds: additional.contactIds ? additional.contactIds.split(',').map((id: string) => parseInt(id.trim())) : [],
-      companyIds: additional.companyIds ? additional.companyIds.split(',').map((id: string) => parseInt(id.trim())) : [],
-      dealIds: additional.dealIds ? additional.dealIds.split(',').map((id: string) => parseInt(id.trim())) : [],
+      contactIds: additional.contactIds ? String(additional.contactIds).split(',').map((id: string) => parseInt(id.trim())) : [],
+      companyIds: additional.companyIds ? String(additional.companyIds).split(',').map((id: string) => parseInt(id.trim())) : [],
+      dealIds:    additional.dealIds    ? String(additional.dealIds).split(',').map((id: string) => parseInt(id.trim()))    : [],
     },
   };
 
-  // Type-specific metadata
-  if (additional.body) body.metadata.body = additional.body;
+  if (additional.body)    body.metadata.body    = additional.body;
   if (additional.subject) body.metadata.subject = additional.subject;
 
   return apiCall('POST', '/engagements/v1/engagements', creds, body);
 }
 
+/**
+ * Fase 11.4 — engagement v3 migration. Routea a `/crm/v3/objects/{plural}`
+ * según engagementType. Body shape v3:
+ *   { properties: {...v3 names...}, associations: [{to, types}] }
+ *
+ * Property names usan v3 conventions (hs_note_body, hs_timestamp, etc.).
+ * Asociaciones se construyen desde additionalFields.{contactIds,companyIds,
+ * dealIds,ticketIds} usando la matriz HUBSPOT_DEFINED type IDs.
+ */
+async function createEngagementV3(
+  params: Record<string, any>,
+  creds:  ResolvedCredentials,
+): Promise<ExecuteResponse> {
+  const type = String(params.engagementType).toUpperCase();
+  const plural = ENGAGEMENT_TYPE_TO_PLURAL[type];
+  if (!plural) {
+    return {
+      success: false,
+      error: `unknown engagementType '${type}' (expected NOTE/CALL/EMAIL/MEETING/TASK)`,
+    };
+  }
+
+  const additional = params.additionalFields || {};
+  const properties: Record<string, any> = {};
+  const associations: any[] = [];
+
+  // Extract association IDs (CSV o array) — build v3 associations array.
+  const ASSOC_FIELDS: Array<[string, string]> = [
+    ['contact', 'contactIds'],
+    ['company', 'companyIds'],
+    ['deal',    'dealIds'],
+    ['ticket',  'ticketIds'],
+  ];
+  for (const [recordType, idsField] of ASSOC_FIELDS) {
+    const v = additional[idsField];
+    if (v == null || v === '') continue;
+    const ids = typeof v === 'string'
+      ? v.split(',').map((s) => s.trim()).filter(Boolean)
+      : Array.isArray(v) ? v.map(String).filter(Boolean) : [];
+    const typeId = ASSOC_TYPE_IDS[type]?.[recordType];
+    if (typeId === undefined) continue;
+    for (const id of ids) {
+      associations.push({
+        to:    { id },
+        types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: typeId }],
+      });
+    }
+  }
+
+  // Rest of additionalFields → properties (skip association keys + null/empty).
+  const ASSOC_KEYS = new Set(['contactIds', 'companyIds', 'dealIds', 'ticketIds']);
+  for (const [k, v] of Object.entries(additional)) {
+    if (ASSOC_KEYS.has(k)) continue;
+    if (v === undefined || v === null || v === '') continue;
+    properties[k] = v;
+  }
+
+  const body: any = { properties };
+  if (associations.length > 0) body.associations = associations;
+
+  return apiCall('POST', `/crm/v3/objects/${plural}`, creds, body);
+}
+
 async function deleteEngagement(params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
   if (!params.engagementId) return { success: false, error: 'engagementId is required' };
+  // Fase 11.4 — v3 routing si engagementType set; sino fallback v1.
+  if (typeof params.engagementType === 'string') {
+    const plural = ENGAGEMENT_TYPE_TO_PLURAL[String(params.engagementType).toUpperCase()];
+    if (plural) {
+      return apiCall('DELETE', `/crm/v3/objects/${plural}/${params.engagementId}`, creds);
+    }
+  }
   return apiCall('DELETE', `/engagements/v1/engagements/${params.engagementId}`, creds);
 }
 
 async function getEngagement(params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
-  if (!params.engagementId) return { success: false, error: 'engagementId is required' };
-  return apiCall('GET', `/engagements/v1/engagements/${params.engagementId}`, creds);
+  const id = params.engagementId || params.id;
+  if (!id) return { success: false, error: 'engagementId is required' };
+
+  // Fase 11.4 — v3 routing si engagementType set; sino fallback v1 legacy.
+  if (typeof params.engagementType === 'string') {
+    const plural = ENGAGEMENT_TYPE_TO_PLURAL[String(params.engagementType).toUpperCase()];
+    if (plural) {
+      return apiCall('GET', `/crm/v3/objects/${plural}/${id}`, creds);
+    }
+  }
+  return apiCall('GET', `/engagements/v1/engagements/${id}`, creds);
 }
 
 async function getAllEngagements(params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
+  // Fase 11.4 — handshake-driven (singlePage:true) routea a v3 con
+  // engagementType obligatorio. v3 expone cada subtype como CRM object.
+  if (params.singlePage && typeof params.engagementType === 'string') {
+    return await getAllEngagementsV3(params, creds);
+  }
+
+  // Legacy v1 path preservado.
   const limit = params.returnAll ? 250 : (params.limit || 50);
   if (params.returnAll) return await paginateHubSpot(`/engagements/v1/engagements/paged?limit=250`, creds);
   return apiCall('GET', `/engagements/v1/engagements/paged?limit=${limit}`, creds);
+}
+
+async function getAllEngagementsV3(
+  params: Record<string, any>,
+  creds:  ResolvedCredentials,
+): Promise<ExecuteResponse> {
+  const type = String(params.engagementType).toUpperCase();
+  const plural = ENGAGEMENT_TYPE_TO_PLURAL[type];
+  if (!plural) {
+    return {
+      success: false,
+      error: `unknown engagementType '${type}' (expected NOTE/CALL/EMAIL/MEETING/TASK)`,
+    };
+  }
+
+  const limit = Math.min(100, Math.max(1, params.limit ?? 100));
+  let url = `/crm/v3/objects/${plural}?limit=${limit}`;
+  if (params.archived === true) url += `&archived=true`;
+  if (params.after) url += `&after=${encodeURIComponent(params.after)}`;
+
+  const result = await apiCall('GET', url, creds);
+  if (!result.success) return result;
+
+  const after = result.data?.paging?.next?.after;
+  return {
+    success: true,
+    data: result.data?.results ?? [],
+    meta: {
+      pageToken: after ? encodeHubspotCursor({ a: after, v: 'v3' }) : null,
+      total:     result.data?.results?.length ?? 0,
+    },
+  };
+}
+
+// ============================================================================
+// Fase 11.4 — Engagement v3 mapping + cursor helper
+// ============================================================================
+
+/**
+ * v3 endpoint plural por engagement subtype. Used por createEngagementV3
+ * + getEngagement v3 fallback + getAllEngagementsV3.
+ */
+const ENGAGEMENT_TYPE_TO_PLURAL: Record<string, string> = {
+  NOTE:    'notes',
+  CALL:    'calls',
+  EMAIL:   'emails',
+  MEETING: 'meetings',
+  TASK:    'tasks',
+};
+
+/**
+ * HUBSPOT_DEFINED associationTypeId matrix por (engagementType, recordType).
+ * Stable IDs documented in HubSpot API docs (https://developers.hubspot.com/
+ * docs/api/crm/associations). Verified against API docs as of 2026-04.
+ *
+ * Política de versioning (Fase 11.6 audit recommendation):
+ *   · Si HubSpot añade un engagement subtype nuevo (e.g., SMS, FORM_SUBMISSION),
+ *     extender la matriz acá + actualizar ENGAGEMENT_TYPE_TO_PLURAL arriba.
+ *   · `createEngagementV3` línea 483 maneja gracefully type IDs unknown
+ *     (skipea silenciosamente con `if (typeId === undefined) continue`).
+ *   · Re-validar IDs annually contra la página de docs oficial.
+ */
+const ASSOC_TYPE_IDS: Record<string, Record<string, number>> = {
+  NOTE:    { contact: 202, company: 190, deal: 214, ticket: 228 },
+  CALL:    { contact: 194, company: 182, deal: 206, ticket: 220 },
+  EMAIL:   { contact: 198, company: 186, deal: 210, ticket: 224 },
+  MEETING: { contact: 200, company: 188, deal: 212, ticket: 226 },
+  TASK:    { contact: 204, company: 192, deal: 216, ticket: 230 },
+};
+
+/**
+ * Composite cursor encoding — debe matchear el shape `{a?, o?, v}` del
+ * adapter (lib/handshake/adapters/hubspot.ts). Mismo mismo JSON encoding
+ * para que el adapter `extractContinuationToken` lo decode transparente.
+ */
+function encodeHubspotCursor(c: { a?: string; o?: number; v: 'v3' | 'v1' }): string {
+  return JSON.stringify(c);
 }
 
 // ============================================================================

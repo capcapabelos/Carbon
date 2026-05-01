@@ -276,3 +276,27 @@ export function serviceSupportsContract(
   const supported = supportedContracts ?? DEFAULT_SUPPORTED_CONTRACTS;
   return supported.includes(contract);
 }
+
+/**
+ * Fase 9 — contracts válidos para UNA acción concreta.
+ *
+ * Principio: cada action está definida por un único contract canónico
+ * (el declarado en `defaultContractPerOperation` del executor o el
+ * derivado del nombre de la op). Si una acción fuera polimórfica y
+ * admitiera múltiples modos, debería ser `governed` — esa es la
+ * naturaleza de governed como envelope sin binding ontológico.
+ *
+ * En la UI, el drawer del contract sólo debe ofrecer este conjunto.
+ * Cuando contiene un único elemento (lo habitual), el chip se muestra
+ * como badge informativo, sin override.
+ */
+export function resolveActionSupportedContracts(
+  defaultContract: Contract,
+  serviceSupported?: readonly Contract[],
+): readonly Contract[] {
+  const serviceAll = serviceSupported ?? DEFAULT_SUPPORTED_CONTRACTS;
+  if (serviceAll.includes(defaultContract)) return [defaultContract];
+  // Fallback defensivo: si por algún motivo el default no está en el
+  // soporte del service, ofrecemos el primero que el service declare.
+  return serviceAll.length > 0 ? [serviceAll[0]] : [defaultContract];
+}

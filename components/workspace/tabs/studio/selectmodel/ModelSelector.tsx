@@ -448,7 +448,7 @@ function tagColor(tag: string): { bg: string; fg: string } {
 interface ModelSelectorProps {
   selectedModelId: string | null;
   onSelect: (model: SelectedModel) => void;
-  modelType?: 'llm-finetune' | 'classical' | 'extraction';
+  modelType?: 'llm-finetune' | 'extraction';
 }
 
 // ============================================================================

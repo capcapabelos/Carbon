@@ -41,6 +41,10 @@ export interface ActionTypeRecord {
   kind: string;
   operation: string;
   target_object_type_id: string | null;
+  /** Set for kind='link'. Null otherwise. Mirrors target_link_type_id
+   *  on action_types. Optional in the type so older test fixtures and
+   *  pre-backfill rows that never carried it stay valid. */
+  target_link_type_id?: string | null;
   name: string;
   description: string;
   icon: string;

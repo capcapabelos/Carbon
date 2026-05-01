@@ -78,11 +78,13 @@ export async function POST(request: NextRequest) {
     let credentialLookupType: string;
     let effectiveParameters: Record<string, any>;
     let isActionTypeNode = false;
+    let skipCredentials  = false;
     try {
       const pre = await preprocessExecutionRequest(nodeType, parameters || {}, workspaceId);
       credentialLookupType = pre.credentialLookupType;
       effectiveParameters  = pre.effectiveParameters;
       isActionTypeNode     = pre.isActionType;
+      skipCredentials      = pre.skipCredentials;
     } catch (err: any) {
       return NextResponse.json(
         { success: false, error: err?.message || 'Failed to preprocess request' },
@@ -92,22 +94,28 @@ export async function POST(request: NextRequest) {
 
     // Uses credential mapping to translate executor name → DB lookup params.
     // e.g. 'microsoftonedrive' → getUserCredentials(userId, 'onedrive', 'microsoftOneDriveOAuth2Api')
+    // For internal action types (skipCredentials=true) we don't even probe —
+    // the lookup type would be the action_type uuid and produce a noisy miss.
     const credMapping = resolveCredentialMapping(credentialLookupType);
 
-    let credentials = await getUserCredentials(userId, credMapping.serviceType, credMapping.credentialType);
+    let credentials = skipCredentials
+      ? null
+      : await getUserCredentials(userId, credMapping.serviceType, credMapping.credentialType);
 
     // Try alternative credential types if primary not found
-    if (!credentials && credMapping.alternativeTypes) {
+    if (!credentials && !skipCredentials && credMapping.alternativeTypes) {
       for (const altType of credMapping.alternativeTypes) {
         credentials = await getUserCredentials(userId, credMapping.serviceType, altType);
         if (credentials) break;
       }
     }
 
-    // Some nodes don't need credentials (Set, HTTP Request with auth=none)
+    // Some nodes don't need credentials (Set, HTTP Request with auth=none).
+    // Internal action types (kind='link', etc.) are also exempt — their
+    // wrapper short-circuits to a handler that writes via service-role.
     const authMode = parameters?.authentication || 'none';
-    const noCredentialsNeeded = isGenericNode &&
-      (normalizedType === 'set' || normalizedType === 'code' || isInSuiteNode || authMode === 'none');
+    const noCredentialsNeeded = skipCredentials || (isGenericNode &&
+      (normalizedType === 'set' || normalizedType === 'code' || isInSuiteNode || authMode === 'none'));
 
     if (!credentials && !noCredentialsNeeded) {
       return NextResponse.json(

@@ -21,6 +21,15 @@ export interface PreprocessedRequest {
   credentialLookupType: string;
   effectiveParameters: Record<string, any>;
   isActionType: boolean;
+  /**
+   * `true` for action types that do NOT call any external service —
+   * the wrapper short-circuits to an internal handler (e.g. link
+   * actions writing to `objects` / `object_links` with the service
+   * role). Callers that gate on credential availability must respect
+   * this flag and skip the lookup, otherwise execution fails with a
+   * spurious "No credentials" error for purely ontological flows.
+   */
+  skipCredentials: boolean;
 }
 
 export function isActionTypeNodeName(nodeName: string): boolean {
@@ -44,6 +53,7 @@ export async function preprocessExecutionRequest(
       credentialLookupType: baseNormalized,
       effectiveParameters: parameters || {},
       isActionType: false,
+      skipCredentials: false,
     };
   }
 
@@ -55,6 +65,13 @@ export async function preprocessExecutionRequest(
   }
 
   const loaded = await loadActionType(actionTypeId);
+
+  // Internal kinds — link action types are routed to an internal
+  // handler and never reach a service executor. Forcing a credential
+  // lookup against an external service is wrong by construction (and
+  // surfaces the spurious "No credentials for <actionTypeId>" 400).
+  const isInternalKind = loaded.record.kind === 'link';
+
   const serviceNodeName = loaded.config.sourceNodeName || baseNormalized;
 
   return {
@@ -65,5 +82,6 @@ export async function preprocessExecutionRequest(
       __workspaceId: workspaceId,
     },
     isActionType: true,
+    skipCredentials: isInternalKind,
   };
 }

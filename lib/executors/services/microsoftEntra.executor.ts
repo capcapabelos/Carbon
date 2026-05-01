@@ -24,23 +24,12 @@ export const microsoftEntraExecutor: ServiceExecutor = {
     'user:update',
   ],
 
-  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
-
-  defaultContractPerOperation: {
-    // User — identity core, JML provisioning + audit
-    'user:create': 'reciprocal',
-    'user:update': 'reciprocal',
-    'user:get':    'inbound',
-    'user:getAll': 'inbound',
-    'user:delete': 'outbound',
-
-    // Group — access boundaries + M365 provisioning
-    'group:create': 'reciprocal',
-    'group:update': 'outbound',
-    'group:get':    'inbound',
-    'group:getAll': 'inbound',
-    'group:delete': 'outbound',
-  },
+  // Fase 9 — Entra (Azure AD) es auth/identity infra, no entidad
+  // ontológica. Misma categoría que Cognito: users y groups son
+  // identidades técnicas con schema fijo, no modelos de negocio.
+  // Governed cubre todas las ops con audit + policy; el mapping
+  // OT → payload se resuelve en el node del workflow builder.
+  supportedContracts: ['governed'],
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;

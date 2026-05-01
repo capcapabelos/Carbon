@@ -7,16 +7,11 @@ export const awsSqsExecutor: ServiceExecutor = {
   name: 'AWS SQS',
   supportedOperations: [':sendMessage'],
 
-  // Fase 8.8 — SQS message queue:
-  //   · sendMessage → outbound. OT `Job.queued` → sendMessage a worker
-  //                   queue con payload desde OT (jobId, priority, params).
-  //                   Consumer worker lo procesa asincrónicamente.
-  //                   Mapping OT → message body reusable como plantilla.
-  supportedContracts: ['governed', 'outbound'],
-
-  defaultContractPerOperation: {
-    ':sendMessage': 'outbound', // OT enqueue trabajo al worker pool
-  },
+  // Fase 9 — SQS es transport puro: el payload es un blob que el
+  // consumer interpreta, el servicio no enforcea ninguna shape.
+  // No hay entidad ontológica con la que un OT bridgee — el mapping
+  // OT → message body se resuelve a nivel del node del workflow.
+  supportedContracts: ['governed'],
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;
