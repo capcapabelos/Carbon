@@ -23,7 +23,7 @@ import 'katex/dist/katex.min.css';
 import styles from './folio.module.css';
 import { BlockPicker, BlockHandle, ResourcePicker, OntologyPicker, type ResourceItem, type OntologySelection } from './blocks';
 import { BlockSidebar, type BlockData, type CurrentDateSettings, type LaTeXSettings, type TableSettings } from './sidebar';
-import { getPreset } from './sidebar/CalloutConfig';
+// CalloutConfig getPreset no longer needed — CalloutBlock has built-in themes
 import { QUOTE_STYLES, type QuoteSettings } from './sidebar/QuoteConfig';
 import { type ToggleSettings } from './sidebar/ToggleConfig';
 import { type CodeBlockSettings, LANGUAGES } from './sidebar/CodeBlockConfig';
@@ -140,6 +140,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
   const [isUnderline, setIsUnderline] = useState(false);
   const [isStrike, setIsStrike] = useState(false);
   const [showBlockPicker, setShowBlockPicker] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showResourcePicker, setShowResourcePicker] = useState(false);
   const [showOntologyPicker, setShowOntologyPicker] = useState(false);
   /** Saved selection range — captured before opening BlockPicker so we know where to insert */
@@ -152,6 +153,14 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
   const blockCounter = useRef(0);
   const pendingOntologyBlockType = useRef<string>('object-property');
   const canvasAreaRef = useRef<HTMLDivElement>(null);
+
+  // ── Slash command menu ──
+  const [slashMenuOpen, setSlashMenuOpen] = useState(false);
+  const [slashMenuPos, setSlashMenuPos] = useState<{x:number;y:number}>({x:0,y:0});
+  const [slashQuery, setSlashQuery] = useState('');
+  const [slashSelectedIdx, setSlashSelectedIdx] = useState(0);
+  const slashAnchorNode = useRef<Node | null>(null);
+  const slashStartOffset = useRef<number>(0);
 
   // ════════════════════════════════════════════════════════════
   // SAVE
@@ -356,23 +365,60 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
   const handleInput = useCallback(() => {
     triggerAutoSave();
 
-    // Slash command support
+    // ── Slash command support (inline popup) ──
     const sel = window.getSelection();
-    if (!sel || !sel.focusNode) return;
+    if (!sel || !sel.focusNode || sel.rangeCount === 0) {
+      if (slashMenuOpen) { setSlashMenuOpen(false); setSlashQuery(''); }
+      return;
+    }
     const node = sel.focusNode;
+    const text = node.textContent || '';
+    const offset = sel.focusOffset;
 
-    if (node.nodeType === 3 && node.textContent === '/') {
-      const parent = node.parentElement;
-      if (parent && parent.tagName === 'P' && parent.textContent === '/') {
-        node.textContent = '';
+    // If slash menu is already open, update the filter query
+    if (slashMenuOpen && slashAnchorNode.current === node) {
+      const query = text.substring(slashStartOffset.current, offset);
+      if (!query.startsWith('/')) {
+        setSlashMenuOpen(false); setSlashQuery(''); return;
+      }
+      setSlashQuery(query.substring(1));
+      setSlashSelectedIdx(0);
+      return;
+    }
+
+    // Detect new '/' typing
+    if (node.nodeType === 3 && offset > 0 && text[offset - 1] === '/') {
+      if (offset === 1 || /\s/.test(text[offset - 2] || '')) {
+        slashAnchorNode.current = node;
+        slashStartOffset.current = offset - 1;
+        setSlashQuery('');
+        setSlashSelectedIdx(0);
         const range = sel.getRangeAt(0);
-        savedSelRange.current = range.cloneRange();
-        setShowBlockPicker(true);
+        const rect = range.getBoundingClientRect();
+        const canvasEl = canvasAreaRef.current;
+        if (rect && canvasEl) {
+          const canvasRect = canvasEl.getBoundingClientRect();
+          setSlashMenuPos({
+            x: rect.left - canvasRect.left,
+            y: rect.bottom - canvasRect.top + canvasEl.scrollTop + 4,
+          });
+        }
+        setSlashMenuOpen(true);
       }
     }
-  }, [triggerAutoSave]);
+  }, [triggerAutoSave, slashMenuOpen]);
+
+
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    // ── Slash menu keyboard navigation ──
+    if (slashMenuOpen) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); setSlashSelectedIdx(p => p + 1); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); setSlashSelectedIdx(p => Math.max(0, p - 1)); return; }
+      if (e.key === 'Enter') { e.preventDefault(); (window as any).__slashMenuSelect?.(); return; }
+      if (e.key === 'Escape') { e.preventDefault(); setSlashMenuOpen(false); setSlashQuery(''); return; }
+    }
+
     const m = e.metaKey || e.ctrlKey;
     if (m && e.key === 'b') { e.preventDefault(); exec('bold'); }
     if (m && e.key === 'i') { e.preventDefault(); exec('italic'); }
@@ -433,7 +479,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
 
       triggerAutoSave();
     }
-  }, [manualSave, triggerAutoSave]);
+  }, [manualSave, triggerAutoSave, slashMenuOpen]);
 
   const handleBlur = useCallback(() => {
     snapshotContent();
@@ -815,6 +861,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       wrapper.setAttribute('data-block-type', 'table');
       wrapper.setAttribute('data-block-settings', JSON.stringify(defaultSettings));
       wrapper.setAttribute('data-block-selected', 'false');
+      wrapper.setAttribute('data-block-settings', JSON.stringify(meta || {}));
       wrapper.setAttribute('contenteditable', 'false');
 
       // Build HTML table with editable cells
@@ -1040,10 +1087,9 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     }
 
     if (blockType === 'callout') {
-      const preset = getPreset('info');
       const defaultSettings = {
         style: 'info' as const,
-        icon: preset.icon,
+        icon: 'ℹ️',
         title: '',
         collapsible: false,
         collapsed: false,
@@ -1307,6 +1353,31 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       return;
     }
   }, [formatDate, renderLatex, triggerAutoSave, buildChecklistDOM, rebuildChecklist, buildQuoteDOM, buildToggleDOM, buildCodeBlockDOM, buildMathEquationDOM]);
+
+  
+  // ── Slash menu: remove typed text and insert block ──
+  const slashInsert = useCallback((blockId: string) => {
+    const node = slashAnchorNode.current;
+    if (node && node.textContent) {
+      const sel = window.getSelection();
+      const text = node.textContent;
+      const endOffset = sel?.focusNode === node ? sel.focusOffset : text.length;
+      node.textContent = text.substring(0, slashStartOffset.current) + text.substring(endOffset);
+      if (sel) {
+        const range = document.createRange();
+        const newOffset = Math.min(slashStartOffset.current, node.textContent.length);
+        range.setStart(node, newOffset);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        savedSelRange.current = range.cloneRange();
+      }
+    }
+    setSlashMenuOpen(false);
+    setSlashQuery('');
+    slashAnchorNode.current = null;
+    insertBlock(blockId);
+  }, [insertBlock]);
 
   /** Handle ontology selection — insert object property or media block */
   const handleOntologySelect = useCallback((selection: OntologySelection) => {
@@ -1744,13 +1815,16 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     const target = e.target as HTMLElement;
     const editor = editorRef.current;
 
+    // Capture clicked block BEFORE deselect rebuilds DOM (prevents orphaning)
+    const clickedBlockEl = target.closest('[data-block-id]') as HTMLElement | null;
+
     // Deselect all blocks first
     editor?.querySelectorAll('[data-block-selected="true"]').forEach(el => {
       el.setAttribute('data-block-selected', 'false');
       const bType = el.getAttribute('data-block-type');
       const bSettings = JSON.parse(el.getAttribute('data-block-settings') || '{}');
-      if (bType === 'image') buildImageDOM(el, bSettings, editorAPI);
-      else if (bType === 'video') buildVideoDOM(el, bSettings, editorAPI);
+      if (bType === 'image') buildImageDOM(el as HTMLElement, bSettings, editorAPI);
+      else if (bType === 'video') buildVideoDOM(el as HTMLElement, bSettings, editorAPI);
     });
 
 
@@ -1783,8 +1857,8 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       return;
     }
 
-    // Check if clicked on a block element (non-link blocks)
-    const blockEl = target.closest('[data-block-id]') as HTMLElement | null;
+    // Use pre-captured clickedBlockEl (target may be orphaned after DOM rebuild)
+    const blockEl = clickedBlockEl;
     if (blockEl) {
       const blockId = blockEl.getAttribute('data-block-id') || '';
       const blockType = blockEl.getAttribute('data-block-type') || '';
@@ -2055,14 +2129,49 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         <button className={`${styles.toolBtn} ${isBold ? styles.toolBtnActive : ''}`} onClick={() => exec('bold')} title="Bold">{I.bold}</button>
         <button className={`${styles.toolBtn} ${isItalic ? styles.toolBtnActive : ''}`} onClick={() => exec('italic')} title="Italic">{I.italic}</button>
         <button className={`${styles.toolBtn} ${isUnderline ? styles.toolBtnActive : ''}`} onClick={() => exec('underline')} title="Underline">{I.underline}</button>
-        <button className={styles.toolBtn} onClick={() => exec('insertHTML', '<code>code</code>')} title="Code">{I.code}</button>
+        <button className={styles.toolBtn} onClick={() => {
+          const sel = window.getSelection();
+          if (sel && sel.toString().trim()) {
+            const html = `<code style="background:var(--ws-bg-elevated);padding:2px 4px;border-radius:4px;font-family:monospace;border:1px solid var(--ws-border);color:var(--ws-text);">${sel.toString()}</code>`;
+            exec('insertHTML', html);
+          } else {
+            exec('insertHTML', `<code style="background:var(--ws-bg-elevated);padding:2px 4px;border-radius:4px;font-family:monospace;border:1px solid var(--ws-border);color:var(--ws-text);">code</code>`);
+          }
+        }} title="Code">{I.code}</button>
         <button className={`${styles.toolBtn} ${isStrike ? styles.toolBtnActive : ''}`} onClick={() => exec('strikeThrough')} title="Strikethrough">{I.strike}</button>
-        <button className={styles.toolBtn} title="Text color">{I.textColor}</button>
-        <button className={styles.toolBtn} title="Highlight">{I.highlight}</button>
+        <div className={styles.toolMenuContainer} title="Text color">
+          <button className={styles.toolBtn}>{I.textColor}</button>
+          <input type="color" className={styles.toolColorInput} onChange={e => exec('foreColor', e.target.value)} title="Text color" />
+        </div>
+        <div className={styles.toolMenuContainer} title="Highlight color">
+          <button className={styles.toolBtn}>{I.highlight}</button>
+          <input type="color" className={styles.toolColorInput} onChange={e => { exec('hiliteColor', e.target.value); exec('backColor', e.target.value); }} title="Highlight color" />
+        </div>
         <button className={styles.toolBtn} onClick={() => { const url = prompt('URL:'); if (url) exec('createLink', url); }} title="Link">{I.link}</button>
-        <button className={styles.toolBtn} title="More">{I.more}</button>
+        <div className={styles.toolMenuContainer}>
+          <button className={styles.toolBtn} title="More formatting" onClick={() => setShowMoreMenu(p => !p)}>{I.more}</button>
+          {showMoreMenu && (
+            <div className={styles.toolMenuDropdown} style={{ right: 0 }}>
+              <button className={styles.toolMenuItem} onClick={() => { exec('superscript'); setShowMoreMenu(false); }}>Superscript (X²)</button>
+              <button className={styles.toolMenuItem} onClick={() => { exec('subscript'); setShowMoreMenu(false); }}>Subscript (X₂)</button>
+              <button className={styles.toolMenuItem} onClick={() => { exec('removeFormat'); setShowMoreMenu(false); }}>Clear Formatting</button>
+            </div>
+          )}
+        </div>
         <div className={styles.toolDivider} />
-        <button className={styles.toolBtn} title="Align">{I.align}</button>
+        {/* ALIGNMENT BUTTONS */}
+        <button className={styles.toolBtn} onClick={() => exec('justifyLeft')} title="Align Left">
+          <svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3h12M2 6.5h8M2 10h12M2 13.5h6" /></svg>
+        </button>
+        <button className={styles.toolBtn} onClick={() => exec('justifyCenter')} title="Align Center">
+          <svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3h12M4 6.5h8M2 10h12M5 13.5h6" /></svg>
+        </button>
+        <button className={styles.toolBtn} onClick={() => exec('justifyRight')} title="Align Right">
+          <svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3h12M6 6.5h8M2 10h12M8 13.5h6" /></svg>
+        </button>
+        <button className={styles.toolBtn} onClick={() => exec('justifyFull')} title="Justify">
+          <svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3h12M2 6.5h12M2 10h12M2 13.5h12" /></svg>
+        </button>
         <div className={styles.toolDivider} />
         <button className={styles.toolBtn} title="Image" onClick={() => {
           const input = document.createElement('input');
@@ -2080,7 +2189,18 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
           };
           input.click();
         }}>{I.image}</button>
-        <button className={styles.toolBtn} title="Comment">{I.comment}</button>
+        <button className={styles.toolBtn} title="Add Comment" onClick={() => {
+          const sel = window.getSelection();
+          if (sel && sel.toString().trim()) {
+            const comment = prompt('Enter your comment:');
+            if (comment) {
+              const html = `<span class="${styles.commentHl}" title="${comment.replace(/"/g, '&quot;')}">${sel.toString()}</span>`;
+              exec('insertHTML', html);
+            }
+          } else {
+            alert('Please select some text first to add a comment.');
+          }
+        }}>{I.comment}</button>
         <div className={styles.toolbarEnd}>
           <button className={styles.toolBtn} title="Settings">{I.settings}</button>
         </div>
@@ -2150,7 +2270,116 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
               data-placeholder="Start typing, or press / to insert a widget…"
               spellCheck
             />
-          </div>
+          
+
+            {/* ── Slash Command Menu ── */}
+            {slashMenuOpen && (() => {
+              const SLASH_ITEMS: Array<{id:string;label:string;icon:string;category:string}> = [
+                { id: 'paragraph', label: 'Text', icon: '📝', category: 'Basic' },
+                { id: 'h1', label: 'Heading 1', icon: 'H₁', category: 'Basic' },
+                { id: 'h2', label: 'Heading 2', icon: 'H₂', category: 'Basic' },
+                { id: 'h3', label: 'Heading 3', icon: 'H₃', category: 'Basic' },
+                { id: 'checklist', label: 'To-do / Checklist', icon: '☑', category: 'Basic' },
+                { id: 'quote', label: 'Quote', icon: '❝', category: 'Basic' },
+                { id: 'callout', label: 'Callout', icon: '💡', category: 'Basic' },
+                { id: 'divider', label: 'Divider', icon: '—', category: 'Basic' },
+                { id: 'toggle', label: 'Toggle', icon: '▸', category: 'Basic' },
+                { id: 'code-block', label: 'Code Block', icon: '⟨/⟩', category: 'Media' },
+                { id: 'image', label: 'Image', icon: '🖼', category: 'Media' },
+                { id: 'video', label: 'Video', icon: '▶', category: 'Media' },
+                { id: 'file', label: 'File Attachment', icon: '📎', category: 'Media' },
+                { id: 'bookmark', label: 'Bookmark', icon: '🔖', category: 'Media' },
+                { id: 'table', label: 'Table', icon: '▦', category: 'Advanced' },
+                { id: 'math-equation', label: 'Math Equation', icon: '∑', category: 'Advanced' },
+                { id: 'mermaid', label: 'Mermaid Diagram', icon: '📊', category: 'Advanced' },
+                { id: 'columns', label: 'Columns', icon: '❚❚', category: 'Advanced' },
+                { id: 'page-break', label: 'Page Break', icon: '⸻', category: 'Advanced' },
+              ];
+              const q = slashQuery.toLowerCase();
+              const filtered = q ? SLASH_ITEMS.filter(i => i.label.toLowerCase().includes(q) || i.category.toLowerCase().includes(q)) : SLASH_ITEMS;
+              const safeIdx = Math.min(slashSelectedIdx, Math.max(0, filtered.length - 1));
+
+              // Expose select function for Enter key
+              (window as any).__slashMenuSelect = () => {
+                if (filtered[safeIdx]) {
+                  const item = filtered[safeIdx];
+                  if (['paragraph','h1','h2','h3'].includes(item.id)) {
+                    const nd = slashAnchorNode.current;
+                    if (nd && nd.textContent) {
+                      const s2 = window.getSelection();
+                      const t2 = nd.textContent;
+                      const e2 = s2?.focusNode === nd ? s2.focusOffset : t2.length;
+                      nd.textContent = t2.substring(0, slashStartOffset.current) + t2.substring(e2);
+                    }
+                    setSlashMenuOpen(false); setSlashQuery('');
+                    if (item.id !== 'paragraph') {
+                      const tag = item.id === 'h1' ? 'H1' : item.id === 'h2' ? 'H2' : 'H3';
+                      exec('formatBlock', tag);
+                    }
+                  } else {
+                    slashInsert(item.id);
+                  }
+                }
+              };
+
+              if (filtered.length === 0) return null;
+
+              return (
+                <div style={{
+                  position: 'absolute',
+                  left: slashMenuPos.x,
+                  top: slashMenuPos.y,
+                  width: 280,
+                  maxHeight: 320,
+                  overflowY: 'auto',
+                  background: 'var(--ws-bg-elevated)',
+                  border: '1px solid var(--ws-border-strong)',
+                  borderRadius: 10,
+                  boxShadow: '0 8px 32px var(--ws-shadow-heavy)',
+                  zIndex: 100,
+                  padding: '6px 0',
+                }}>
+                  <div style={{ padding: '4px 12px 6px', fontSize: 11, fontWeight: 600, color: 'var(--ws-text-quaternary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                    {q ? `Results for "/${q}"` : 'Insert block'}
+                  </div>
+                  {filtered.map((item, i) => (
+                    <button
+                      key={item.id}
+                      onMouseDown={(ev) => { ev.preventDefault(); ev.stopPropagation();
+                        if (['paragraph','h1','h2','h3'].includes(item.id)) {
+                          const nd = slashAnchorNode.current;
+                          if (nd && nd.textContent) {
+                            const s2 = window.getSelection();
+                            const t2 = nd.textContent;
+                            const e2 = s2?.focusNode === nd ? s2.focusOffset : t2.length;
+                            nd.textContent = t2.substring(0, slashStartOffset.current) + t2.substring(e2);
+                          }
+                          setSlashMenuOpen(false); setSlashQuery('');
+                          if (item.id !== 'paragraph') {
+                            const tag = item.id === 'h1' ? 'H1' : item.id === 'h2' ? 'H2' : 'H3';
+                            exec('formatBlock', tag);
+                          }
+                        } else { slashInsert(item.id); }
+                      }}
+                      onMouseEnter={() => setSlashSelectedIdx(i)}
+                      style={{
+                        display: 'flex', alignItems: 'center', gap: 10,
+                        width: '100%', padding: '8px 14px', border: 'none',
+                        background: i === safeIdx ? 'var(--ws-bg-hover)' : 'transparent',
+                        color: 'var(--ws-text)', fontSize: 13, cursor: 'pointer',
+                        fontFamily: 'inherit', textAlign: 'left' as const,
+                        borderLeft: i === safeIdx ? '2px solid var(--ws-primary)' : '2px solid transparent',
+                        transition: 'background 0.1s',
+                      }}
+                    >
+                      <span style={{ width: 28, height: 28, borderRadius: 6, background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, flexShrink: 0 }}>{item.icon}</span>
+                      <span style={{ fontWeight: 500 }}>{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
+</div>
         </div>
 
         {/* Block Configurator Sidebar — opens when a block is selected, stays open until user closes */}

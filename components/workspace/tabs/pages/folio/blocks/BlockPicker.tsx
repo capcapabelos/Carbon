@@ -185,7 +185,7 @@ const BLOCKS: BlockDef[] = [
     ),
   },
   {
-    id: 'graph',
+    id: 'chart',
     label: 'Graph / Chart',
     category: 'Embed',
     description: 'Embed an interactive chart or graph visualization from your data sources.',
@@ -249,7 +249,7 @@ const BLOCKS: BlockDef[] = [
     ),
   },
   {
-    id: 'file-attachment',
+    id: 'file',
     label: 'File Attachment',
     category: 'Media',
     description: 'Attach a file to your document. Viewers can download it directly.',
