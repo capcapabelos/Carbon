@@ -206,19 +206,46 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       const parser = new DOMParser();
       const doc = parser.parseFromString(htmlString, 'text/html');
 
+      // 1. Strip all scripts
       const scripts = doc.querySelectorAll('script');
       scripts.forEach(s => s.remove());
 
       const allowedBlocks = ['quote', 'toggle', 'code-block', 'math-equation', 'table', 'checklist', 'page-break', 'callout', 'image', 'video', 'file', 'bookmark', 'mermaid', 'chart', 'columns', 'current-date', 'resource-link', 'object-property', 'object-media'];
 
+      // 2. Validate block schema
       const blocks = doc.querySelectorAll('[data-block-id]');
       blocks.forEach(block => {
         const type = block.getAttribute('data-block-type');
-        if (type && !allowedBlocks.includes(type)) {
+        
+        // Remove unknown blocks
+        if (!type || !allowedBlocks.includes(type)) {
           block.remove();
-        } else {
-          block.setAttribute('data-block-selected', 'false');
+          return;
         }
+
+        // Validate settings schema
+        const settingsStr = block.getAttribute('data-block-settings');
+        if (settingsStr) {
+          try {
+            const settings = JSON.parse(settingsStr);
+            // Basic schema checks based on block type
+            if (['image', 'video', 'file', 'bookmark'].includes(type) && settings.url === undefined) {
+              block.remove(); // Malformed media block
+              return;
+            }
+            if (type === 'math-equation' && typeof settings.expression !== 'string') {
+               block.setAttribute('data-block-settings', JSON.stringify({ expression: '' }));
+            }
+          } catch (e) {
+            // Malformed JSON — remove block to prevent corruption
+            block.remove();
+            return;
+          }
+        }
+
+        // Clean up UI state
+        block.setAttribute('data-block-selected', 'false');
+        block.removeAttribute('data-math-editing');
       });
 
       return doc.body.innerHTML;

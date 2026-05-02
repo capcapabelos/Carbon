@@ -206,11 +206,67 @@ export function buildChecklistDOM(wrapper: HTMLElement, settings: any, editorAPI
 // ════════════════════════════════════════════════════════════════════
 export function buildMathEquationDOM(wrapper: HTMLElement, settings: MathEquationSettings, editorAPI: BlockEditorAPI) {
   wrapper.innerHTML = '';
-  wrapper.style.cssText = 'text-align:center;padding:16px 12px;';
-  const rendered = document.createElement('div');
-  rendered.innerHTML = editorAPI.renderLatex(settings.expression);
-  rendered.querySelectorAll('[style]').forEach(el => { (el as HTMLElement).style.removeProperty('color'); });
-  wrapper.appendChild(rendered);
+  wrapper.style.cssText = 'margin:12px 0;border-radius:10px;overflow:hidden;border:1px solid var(--ws-border);';
+
+  const isEditing = wrapper.getAttribute('data-math-editing') === 'true';
+
+  // ── Header bar ──
+  const header = document.createElement('div');
+  header.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:6px 14px;background:var(--ws-bg-subtle);font-size:11px;color:var(--ws-text-tertiary);border-bottom:1px solid var(--ws-border);';
+  header.innerHTML = '<span style="font-weight:600;">∑ Math Equation</span>';
+
+  const toggleBtn = document.createElement('button');
+  toggleBtn.textContent = isEditing ? '👁 Preview' : '✏️ Edit';
+  toggleBtn.style.cssText = 'background:rgba(0,0,0,0.06);border:none;border-radius:4px;padding:3px 10px;font-size:11px;cursor:pointer;color:var(--ws-text-secondary);font-family:inherit;';
+  toggleBtn.onclick = (e) => {
+    e.stopPropagation();
+    wrapper.setAttribute('data-math-editing', isEditing ? 'false' : 'true');
+    buildMathEquationDOM(wrapper, settings, editorAPI);
+  };
+  header.appendChild(toggleBtn);
+  wrapper.appendChild(header);
+
+  if (isEditing) {
+    // ── Edit mode: textarea ──
+    const textarea = document.createElement('textarea');
+    textarea.value = settings.expression || '';
+    textarea.placeholder = '\\int_0^\\infty e^{-x^2} dx = \\frac{\\sqrt{\\pi}}{2}';
+    textarea.spellcheck = false;
+    textarea.style.cssText = 'width:100%;min-height:80px;padding:12px 16px;background:#0d0d1a;color:#e2e8f0;border:none;outline:none;font-family:"Fira Code","Cascadia Code",monospace;font-size:13px;line-height:1.7;resize:vertical;';
+    textarea.addEventListener('input', () => {
+      settings.expression = textarea.value;
+      wrapper.setAttribute('data-block-settings', JSON.stringify(settings));
+      editorAPI.triggerAutoSave();
+    });
+    textarea.addEventListener('keydown', (e) => e.stopPropagation());
+    wrapper.appendChild(textarea);
+    requestAnimationFrame(() => textarea.focus());
+  } else {
+    // ── Preview mode: rendered KaTeX (display mode) ──
+    const rendered = document.createElement('div');
+    rendered.style.cssText = 'text-align:center;padding:20px 16px;background:var(--ws-bg);min-height:40px;overflow-x:auto;';
+
+    const expr = settings.expression || '';
+    if (!expr.trim()) {
+      rendered.innerHTML = '<span style="color:var(--ws-text-quaternary);font-style:italic;">Click Edit to write a LaTeX equation</span>';
+    } else {
+      try {
+        // Try window.katex first (CDN loaded), then the npm import
+        const katexLib = (window as any).katex;
+        if (katexLib) {
+          rendered.innerHTML = katexLib.renderToString(expr, { throwOnError: true, displayMode: true });
+          rendered.querySelectorAll('[style]').forEach(el => { (el as HTMLElement).style.removeProperty('color'); });
+        } else {
+          // Fallback — render via editorAPI (inline mode) 
+          rendered.innerHTML = editorAPI.renderLatex(expr);
+          rendered.style.fontSize = '18px';
+        }
+      } catch (err: any) {
+        rendered.innerHTML = `<div style="color:#dc3232;font-size:12px;font-family:monospace;padding:8px;">❌ ${(err?.message || 'Invalid LaTeX').replace(/</g, '&lt;')}</div>`;
+      }
+    }
+    wrapper.appendChild(rendered);
+  }
 }
 
 // ════════════════════════════════════════════════════════════════════

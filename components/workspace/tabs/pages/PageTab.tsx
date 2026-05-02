@@ -103,10 +103,24 @@ function ProjectIcon16() {
 // ============================================================================
 
 const EXAMPLE_TEMPLATES = [
-  { id: 'tpl-1', title: 'Create a Page Template for dynamic table row generation', desc: 'Create dynamic documents using Page Templates and automatic table row generators.', content: '<h1 data-block-id="t1" data-block-type="h1">Dynamic Table Template</h1><p>Here is your starting point...</p>' },
-  { id: 'tpl-2', title: 'Dynamically generate sections with Page Templates', desc: 'Dynamically create content for each object in a set using section generators.', content: '<h1 data-block-id="t2" data-block-type="h1">Section Generator Template</h1><p>Use this to generate sections...</p>' },
-  { id: 'tpl-3', title: 'Embed object data in a Page Template', desc: 'Integrate Page content with the Ontology by embedding object cards and property values.', content: '<h1 data-block-id="t3" data-block-type="h1">Object Data Template</h1><p>Embedded objects go here...</p>' },
-  { id: 'tpl-4', title: 'Format and design documents in Page', desc: 'Learn basic formatting and layout options for the collaborative rich-text editor.', content: '<h1 data-block-id="t4" data-block-type="h1">Formatting Guide</h1><p>Learn how to format...</p>' },
+  { 
+    id: 'tpl-prd', 
+    title: 'Product Requirements (PRD)', 
+    desc: 'Standard template for scoping new features and product requirements.', 
+    content: '<h1 data-block-id="prd-1" data-block-type="h1">Product Requirements Document</h1><div data-block-id="prd-2" data-block-type="callout" data-block-settings=\'{"type":"info"}\'><strong>Status:</strong> Draft &nbsp;|&nbsp; <strong>Target Release:</strong> Q3</div><h2 data-block-id="prd-3" data-block-type="h2">1. Overview</h2><p data-block-id="prd-4" data-block-type="p">Briefly describe the objective of this product or feature and why it matters to the users.</p><h2 data-block-id="prd-5" data-block-type="h2">2. Goals & Non-Goals</h2><div data-block-id="prd-6" data-block-type="columns"></div><h2 data-block-id="prd-7" data-block-type="h2">3. User Stories</h2><div data-block-id="prd-8" data-block-type="table"></div><h2 data-block-id="prd-9" data-block-type="h2">4. Design & Architecture</h2><div data-block-id="prd-10" data-block-type="file"></div>' 
+  },
+  { 
+    id: 'tpl-meeting', 
+    title: 'Meeting Notes', 
+    desc: 'Structured meeting minutes with action items and agenda.', 
+    content: '<h1 data-block-id="mtg-1" data-block-type="h1">Weekly Sync</h1><p data-block-id="mtg-2" data-block-type="p"><strong>Date:</strong> <span style="color:var(--ws-text-tertiary)">@Today</span></p><h2 data-block-id="mtg-3" data-block-type="h2">Agenda</h2><p data-block-id="mtg-4" data-block-type="p">1. Project updates<br>2. Blockers<br>3. Next steps</p><h2 data-block-id="mtg-5" data-block-type="h2">Action Items</h2><div data-block-id="mtg-6" data-block-type="checklist"></div>' 
+  },
+  { 
+    id: 'tpl-techspec', 
+    title: 'Technical Specification', 
+    desc: 'Architecture design document for engineering teams.', 
+    content: '<h1 data-block-id="tech-1" data-block-type="h1">Technical Specification</h1><div data-block-id="tech-2" data-block-type="callout" data-block-settings=\'{"type":"warning"}\'>Ensure all API endpoints are reviewed by the security team before merging.</div><h2 data-block-id="tech-3" data-block-type="h2">Architecture Diagram</h2><div data-block-id="tech-4" data-block-type="mermaid" data-block-settings=\'{"code":"graph TD;\\n  Client--\>API_Gateway;\\n  API_Gateway--\>Auth_Service;\\n  API_Gateway--\>Data_Service;"}\'></div><h2 data-block-id="tech-5" data-block-type="h2">Data Models</h2><div data-block-id="tech-6" data-block-type="code-block" data-block-settings=\'{"language":"typescript","code":"interface User {\\n  id: string;\\n  name: string;\\n}"}\'></div>' 
+  },
 ];
 
 // ============================================================================
