@@ -49,7 +49,8 @@
       "PowerShell(if \\(Test-Path \"c:\\\\storelyAI\\\\public\\\\logos\\\\jupyter.svg\"\\) { \"found\"; \\(Get-Item \"c:\\\\storelyAI\\\\public\\\\logos\\\\jupyter.svg\"\\).Length } else { \"missing\" })",
       "PowerShell(if \\(Test-Path \"c:\\\\storelyAI\\\\public\\\\logos\\\\notebook.svg\"\\) { \"found\"; \\(Get-Item \"c:\\\\storelyAI\\\\public\\\\logos\\\\notebook.svg\"\\).Length } else { \"missing\" })",
       "PowerShell(if \\(Test-Path \"c:\\\\storelyAI\\\\public\\\\logos\\\\notebook1.png\"\\) { \"found\"; \\(Get-Item \"c:\\\\storelyAI\\\\public\\\\logos\\\\notebook1.png\"\\).Length } else { \"missing\" })",
-      "PowerShell(Add-Type -AssemblyName System.Drawing; $img = [System.Drawing.Image]::FromFile\\(\"c:\\\\storelyAI\\\\public\\\\logos\\\\notebook1.png\"\\); \"$\\($img.Width\\)x$\\($img.Height\\)\"; $img.Dispose\\(\\))"
+      "PowerShell(Add-Type -AssemblyName System.Drawing; $img = [System.Drawing.Image]::FromFile\\(\"c:\\\\storelyAI\\\\public\\\\logos\\\\notebook1.png\"\\); \"$\\($img.Width\\)x$\\($img.Height\\)\"; $img.Dispose\\(\\))",
+      "Bash(node -e \"const fs=require\\('fs'\\); const c=fs.readFileSync\\('.next/server/chunks/1215.js','utf8'\\); const lines=c.split\\('\\\\n'\\); console.log\\('lines:', lines.length\\); for \\(let i=0;i<lines.length;i++\\){console.log\\(i+1, 'len='+lines[i].length\\);}\")"
     ],
     "additionalDirectories": [
       "c:\\storelyAI\\lib",

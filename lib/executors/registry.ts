@@ -280,13 +280,26 @@ const executorMap = new Map<string, ServiceExecutor>([
   ['projectfiles', insuiteExecutor],
   ['alertreport', insuiteExecutor],
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // ACTION TYPE WRAPPER
-  // Governed action types from the ontology — delegates to the underlying
-  // service executor after applying input/output mapping and OT sync.
-  // ═══════════════════════════════════════════════════════════════════════════
-  ['actiontype', actionTypeWrapperExecutor],
 ]);
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ACTION TYPE WRAPPER — lazy registration
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// `actionTypeWrapperExecutor` participa en un ciclo de imports vía
+// `actiontype/index.ts` → `handshake/index.ts` → `delegate.ts` → registry.
+// Si lo leemos al construir el Map literal (módulo init), Webpack ejecuta
+// el getter del binding cuando `actionTypeWrapperExecutor` aún está en
+// TDZ y todo el route module-init explota con `Cannot access 'bp' before
+// initialization`. Lo registramos lazy en la primera consulta — para
+// entonces, todos los módulos del ciclo ya finalizaron su evaluación.
+//
+let _actionTypeRegistered = false;
+function ensureActionTypeRegistered(): void {
+  if (_actionTypeRegistered) return;
+  _actionTypeRegistered = true;
+  executorMap.set('actiontype', actionTypeWrapperExecutor);
+}
 
 // ============================================================================
 // NAME NORMALIZATION
@@ -307,6 +320,7 @@ export { normalizeNodeType, resolveServiceType } from './normalize';
  * Returns undefined if no executor is registered.
  */
 export function getExecutor(nodeType: string): ServiceExecutor | undefined {
+  ensureActionTypeRegistered();
   const key = resolveExecutorKey(nodeType);
   return executorMap.get(key);
 }
@@ -315,6 +329,7 @@ export function getExecutor(nodeType: string): ServiceExecutor | undefined {
  * Check if an executor exists for a node type.
  */
 export function hasExecutor(nodeType: string): boolean {
+  ensureActionTypeRegistered();
   return executorMap.has(resolveExecutorKey(nodeType));
 }
 
@@ -351,6 +366,7 @@ function resolveExecutorKey(rawName: string): string {
  * List all registered executor names (for debugging/discovery).
  */
 export function listExecutors(): string[] {
+  ensureActionTypeRegistered();
   return Array.from(executorMap.keys());
 }
 
@@ -371,6 +387,7 @@ export function listOperations(nodeType: string): string[] | null {
  * default set DEFAULT_SUPPORTED_CONTRACTS — handled client-side).
  */
 export function listAllSupportedContracts(): Record<string, string[]> {
+  ensureActionTypeRegistered();
   const out: Record<string, string[]> = {};
   for (const [name, executor] of executorMap.entries()) {
     if (executor.supportedContracts && executor.supportedContracts.length > 0) {
@@ -389,6 +406,7 @@ export function listAllSupportedContracts(): Record<string, string[]> {
  * back to the heuristic for those.
  */
 export function listAllDefaultContracts(): Record<string, Record<string, string>> {
+  ensureActionTypeRegistered();
   const out: Record<string, Record<string, string>> = {};
   for (const [name, executor] of executorMap.entries()) {
     const map = executor.defaultContractPerOperation;
