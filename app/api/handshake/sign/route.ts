@@ -27,7 +27,7 @@ import { supabaseAdmin } from '@/lib/db/client';
 import { HandshakeDraftSchema } from '@/lib/handshake/schemas';
 import { computeConfigHashViaDb } from '@/lib/executors/actiontype/versioning';
 import { logger as pino } from '@/lib/logger';
-import { runBusinessValidation } from '../validate/route';
+import { runBusinessValidation } from '@/lib/handshake/business-validation';
 import type {
   Handshake,
   HandshakeValidationIssue,
