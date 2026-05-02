@@ -236,14 +236,41 @@ else:
 
 
 # CSP frame-ancestors is the modern way (X-Frame-Options is deprecated).
-# We allow the storelyAI app to embed the Hub UI; everything else is
+# We allow the parent app(s) to embed the Hub UI; everything else is
 # blocked.
-_storely_app_url = os.environ.get("STORELY_APP_URL", "").rstrip("/")
-if _storely_app_url:
+#
+# The list of allowed origins is read from NEXT_PUBLIC_APP_URL (the
+# convention already used by the storelyAI service) and STORELY_APP_URL
+# is honoured as a fallback for backwards compatibility. Either one
+# accepts a single origin OR a comma-separated list so the same Hub
+# deployment works for prod + staging + local dev simultaneously:
+#
+#     NEXT_PUBLIC_APP_URL=https://nodeworkspace.com,http://localhost:3000
+#
+# Each origin is trimmed + trailing slashes stripped + only kept if it
+# carries a protocol. Empty / malformed entries are silently dropped so
+# a typo never tightens the policy by accident.
+_allowed_origins_raw = (
+    os.environ.get("NEXT_PUBLIC_APP_URL")
+    or os.environ.get("STORELY_APP_URL")
+    or ""
+)
+_allowed_ancestors = [
+    origin.strip().rstrip("/")
+    for origin in _allowed_origins_raw.split(",")
+    if origin.strip()
+]
+_allowed_ancestors = [
+    origin
+    for origin in _allowed_ancestors
+    if origin.startswith("http://") or origin.startswith("https://")
+]
+
+if _allowed_ancestors:
     c.JupyterHub.tornado_settings = {
         "headers": {
             "Content-Security-Policy":
-                f"frame-ancestors 'self' {_storely_app_url}",
+                "frame-ancestors 'self' " + " ".join(_allowed_ancestors),
         },
     }
 
