@@ -54,7 +54,10 @@ RUN mkdir -p /srv/jupyterhub/state && chmod 0755 /srv/jupyterhub/state
 
 EXPOSE 8000
 
+# Same IPv4-vs-IPv6 reason as `hub_connect_ip` in jupyterhub_config.py:
+# `localhost` resolves to ::1 inside Linux containers but the Hub binds
+# IPv4 only. Force 127.0.0.1 so the healthcheck doesn't hit ECONNREFUSED.
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-    CMD curl -fsS http://localhost:${PORT}/hub/health || exit 1
+    CMD curl -fsS http://127.0.0.1:${PORT}/hub/health || exit 1
 
 CMD ["jupyterhub", "-f", "/srv/jupyterhub/jupyterhub_config.py"]

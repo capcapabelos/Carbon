@@ -54,6 +54,13 @@ _port = int(os.environ.get("PORT", "8000"))
 c.JupyterHub.bind_url = f"http://0.0.0.0:{_port}"
 c.JupyterHub.hub_ip = "0.0.0.0"
 
+# Force the configurable-http-proxy + healthcheck to connect to the Hub
+# via IPv4 loopback. Inside Linux containers, `localhost` resolves to
+# `::1` (IPv6) by default, but the Hub binds to 0.0.0.0 which is IPv4
+# only — without this, every internal request hits ECONNREFUSED even
+# though the Hub is healthy. Common JupyterHub-in-Docker gotcha.
+c.JupyterHub.hub_connect_ip = "127.0.0.1"
+
 # Public URL the user's browser hits — Railway sets this once the
 # service has a public domain. Used for OAuth-style redirects + the
 # JUPYTERHUB_API_URL env var inside spawned kernels.
@@ -187,13 +194,27 @@ c.JupyterHub.load_roles = [
 # ──────────────────────────────────────────────────────────────────
 
 
-_crypt_key = os.environ.get("JUPYTERHUB_CRYPT_KEY")
-if not _crypt_key:
+_crypt_key_hex = os.environ.get("JUPYTERHUB_CRYPT_KEY")
+if not _crypt_key_hex:
     raise RuntimeError(
         "JUPYTERHUB_CRYPT_KEY is required (32-byte hex). "
         "Generate with: openssl rand -hex 32",
     )
-c.CryptKeeper.keys = [_crypt_key]
+# CryptKeeper.keys expects bytes, not str. `openssl rand -hex 32`
+# produces a 64-char hex string representing 32 bytes — decode it.
+try:
+    _crypt_key_bytes = bytes.fromhex(_crypt_key_hex)
+except ValueError as err:
+    raise RuntimeError(
+        f"JUPYTERHUB_CRYPT_KEY is not valid hex: {err}. "
+        "Regenerate with: openssl rand -hex 32",
+    ) from err
+if len(_crypt_key_bytes) != 32:
+    raise RuntimeError(
+        f"JUPYTERHUB_CRYPT_KEY must decode to exactly 32 bytes, got {len(_crypt_key_bytes)}. "
+        "Regenerate with: openssl rand -hex 32",
+    )
+c.CryptKeeper.keys = [_crypt_key_bytes]
 
 
 # ──────────────────────────────────────────────────────────────────
