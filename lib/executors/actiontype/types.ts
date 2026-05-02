@@ -263,6 +263,29 @@ export interface ActionTypeExecutionReport {
     error?: string;
   };
   otSync: OtSyncResult | null;
+  /**
+   * EX.3 — Compensation signal for connector reciprocal/inbound runs.
+   *
+   * Set to true when the EXTERNAL service call succeeded but the OT
+   * sync did not complete fully (errors in `otSync.errors[]` or sync
+   * was supposed to run and didn't produce a result). Surface this
+   * means: the side effect committed in the external system, but our
+   * ontology doesn't reflect it. Manual reconciliation is needed.
+   *
+   * The wrapper still returns `success: true` to the caller because
+   * the primary work (the external call) succeeded — but propagates
+   * `meta.compensationRequired` so the caller is aware of the partial
+   * state. Audit queries can filter by this flag to surface runs
+   * needing follow-up.
+   *
+   * Not auto-retried: rolling back an external side effect (an email
+   * sent, a row created in Stripe, a message posted) is generally
+   * impossible. Compensation is a human-in-the-loop signal, not a
+   * background job.
+   */
+  compensationRequired?: boolean;
+  /** Human-readable explanation when `compensationRequired=true`. */
+  compensationReason?: string;
   timing: {
     validationMs: number;
     serviceMs: number;

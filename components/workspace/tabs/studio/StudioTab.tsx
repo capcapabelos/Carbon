@@ -21,6 +21,7 @@ import TrainingDataTab from './data/TrainingDataTab';
 import TrainingPanel from './training/TrainingPanel';
 import { PlaygroundTab } from './playground';
 import { ApiExportTab } from './export';
+import MLClassicTab from './mlclassic/MLClassicTab';
 import Image from 'next/image';
 import styles from './studio.module.css';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
@@ -30,7 +31,7 @@ import { getModelIconPath } from './modelIcons';
 // TYPES
 // ============================================================================
 
-type TopTab = 'models' | 'runs' | 'endpoints' | 'playground';
+type TopTab = 'models' | 'ml-classic';
 type FilterTab = 'all' | 'ready' | 'training' | 'failed';
 type DetailTab = 'overview' | 'training-data' | 'purposes' | 'training' | 'playground' | 'api';
 type TrainingStatus = 'queued' | 'training' | 'ready' | 'failed';
@@ -865,9 +866,7 @@ export default function StudioTab({ deepState }: { deepState?: Record<string, an
         <span className={styles.topNavLogo}>{renderIconByName('layers', 22, '#8B5CF6')}</span>
         {([
           { id: 'models' as TopTab, label: 'Models' },
-          { id: 'runs' as TopTab, label: 'Training Runs' },
-          { id: 'endpoints' as TopTab, label: 'Endpoints' },
-          { id: 'playground' as TopTab, label: 'Playground' },
+          { id: 'ml-classic' as TopTab, label: 'ML Classic' },
         ]).map(tab => (
           <span
             key={tab.id}
@@ -880,32 +879,32 @@ export default function StudioTab({ deepState }: { deepState?: Record<string, an
         <span className={styles.topNavSpacer} />
       </div>
 
-      <div className={styles.heroSection}>
-        <h1 className={styles.heroTitle}>Training Studio</h1>
-        <p className={styles.heroSubtitle}>Fine-tune LLMs and train extraction models with your data.</p>
-      </div>
-
-      <div className={styles.statsBar}>
-        <div className={styles.statCard}>
-          <span className={styles.statValue}>{listStats.total}</span>
-          <span className={styles.statLabel}>Total</span>
-        </div>
-        <div className={styles.statCard}>
-          <span className={styles.statValue}>{listStats.ready}</span>
-          <span className={styles.statLabel}>Ready</span>
-        </div>
-        <div className={styles.statCard}>
-          <span className={styles.statValue}>{listStats.training}</span>
-          <span className={styles.statLabel}>Training</span>
-        </div>
-        <div className={styles.statCard}>
-          <span className={styles.statValue}>{listStats.datasets}</span>
-          <span className={styles.statLabel}>Sources</span>
-        </div>
-      </div>
-
       {topTab === 'models' && (
         <>
+          <div className={styles.heroSection}>
+            <h1 className={styles.heroTitle}>Training Studio</h1>
+            <p className={styles.heroSubtitle}>Fine-tune LLMs and train extraction models with your data.</p>
+          </div>
+
+          <div className={styles.statsBar}>
+            <div className={styles.statCard}>
+              <span className={styles.statValue}>{listStats.total}</span>
+              <span className={styles.statLabel}>Total</span>
+            </div>
+            <div className={styles.statCard}>
+              <span className={styles.statValue}>{listStats.ready}</span>
+              <span className={styles.statLabel}>Ready</span>
+            </div>
+            <div className={styles.statCard}>
+              <span className={styles.statValue}>{listStats.training}</span>
+              <span className={styles.statLabel}>Training</span>
+            </div>
+            <div className={styles.statCard}>
+              <span className={styles.statValue}>{listStats.datasets}</span>
+              <span className={styles.statLabel}>Sources</span>
+            </div>
+          </div>
+
           <div className={styles.toolbar}>
             <div className={styles.filterGroup}>
               {(['all', 'ready', 'training', 'failed'] as FilterTab[]).map(f => (
@@ -1034,23 +1033,8 @@ export default function StudioTab({ deepState }: { deepState?: Record<string, an
         </>
       )}
 
-      {topTab === 'runs' && (
-        <div className={styles.emptyState} style={{ flex: 1 }}>
-          <h3 className={styles.emptyTitle}>Training Runs</h3>
-          <p className={styles.emptyDesc}>Detailed logs of all jobs.</p>
-        </div>
-      )}
-      {topTab === 'endpoints' && (
-        <div className={styles.emptyState} style={{ flex: 1 }}>
-          <h3 className={styles.emptyTitle}>Endpoints</h3>
-          <p className={styles.emptyDesc}>Deploy models as REST APIs.</p>
-        </div>
-      )}
-      {topTab === 'playground' && (
-        <div className={styles.emptyState} style={{ flex: 1 }}>
-          <h3 className={styles.emptyTitle}>Playground</h3>
-          <p className={styles.emptyDesc}>Test models from their detail view.</p>
-        </div>
+      {topTab === 'ml-classic' && (
+        <MLClassicTab userId={userId} />
       )}
 
       {showWizard && (

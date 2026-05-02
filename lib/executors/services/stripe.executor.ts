@@ -94,8 +94,10 @@ const HANDSHAKE_KEYS: ReadonlyArray<string> = (() => {
   return keys;
 })();
 
-const HANDSHAKE_DEFAULTS: Record<string, string> = (() => {
-  const out: Record<string, string> = {};
+type ContractTone = 'reciprocal' | 'inbound' | 'outbound' | 'stepped' | 'governed';
+
+const HANDSHAKE_DEFAULTS: Record<string, ContractTone> = (() => {
+  const out: Record<string, ContractTone> = {};
   for (const key of HANDSHAKE_KEYS) {
     const [entity, op] = key.split(':') as [string, string];
     if (op === 'create') {
@@ -121,7 +123,7 @@ const LEGACY_OPS: ReadonlyArray<string> = [
   'token:create',
 ];
 
-const LEGACY_DEFAULTS: Record<string, string> = {
+const LEGACY_DEFAULTS: Record<string, ContractTone> = {
   // Balance — cash position snapshot (no params, governed)
   'balance:get': 'governed',
 
@@ -193,14 +195,14 @@ export const stripeExecutor: ServiceExecutor = {
   defaultContractPerOperation: { ...LEGACY_DEFAULTS, ...HANDSHAKE_DEFAULTS },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
-    const { resource, operation, parameters, credentials } = request;
+    const { resource, operation, parameters, credentials, idempotencyKey } = request;
     const opKey = `${resource}:${operation}`;
 
     // ── Handshake-driven path (TitleCase entity + create|update|list) ──
     if (isHandshakeOp(resource, operation)) {
       switch (operation) {
-        case 'create': return await handleHandshakeCreate(parameters, credentials);
-        case 'update': return await handleHandshakeUpdate(parameters, credentials);
+        case 'create': return await handleHandshakeCreate(parameters, credentials, idempotencyKey);
+        case 'update': return await handleHandshakeUpdate(parameters, credentials, idempotencyKey);
         case 'list':   return await handleHandshakeList(parameters, credentials);
       }
     }
@@ -342,8 +344,9 @@ async function stripeFetchHandshake(
  * body, encoding='form', requiresIdempotency=true, useExactFieldNames }.
  */
 async function handleHandshakeCreate(
-  params: Record<string, any>,
-  creds:  ResolvedCredentials,
+  params:    Record<string, any>,
+  creds:     ResolvedCredentials,
+  envelopeKey?: string | null,
 ): Promise<ExecuteResponse> {
   if (typeof params.path !== 'string' || !params.path) {
     return { success: false, error: 'Stripe create: path is required' };
@@ -353,8 +356,12 @@ async function handleHandshakeCreate(
   }
 
   const formBody = encodeFormBody(params.body as Record<string, unknown>);
+  // EX.4 — prefer the wrapper's envelope key over a fresh UUID. Same
+  // logical execution → same Stripe Idempotency-Key across any retry
+  // from delegate.ts withRetry. Falls back to randomUUID for direct
+  // callers that bypass the wrapper (legacy paths, internal tests).
   const result = await stripeFetchHandshake('POST', params.path, undefined, creds, {
-    idempotencyKey: randomUUID(),
+    idempotencyKey: envelopeKey ?? randomUUID(),
     body: formBody,
   });
 
@@ -381,8 +388,9 @@ async function handleHandshakeCreate(
  * body, encoding='form', requiresIdempotency=true }.
  */
 async function handleHandshakeUpdate(
-  params: Record<string, any>,
-  creds:  ResolvedCredentials,
+  params:    Record<string, any>,
+  creds:     ResolvedCredentials,
+  envelopeKey?: string | null,
 ): Promise<ExecuteResponse> {
   if (typeof params.path !== 'string' || !params.path) {
     return { success: false, error: 'Stripe update: path is required' };
@@ -392,8 +400,9 @@ async function handleHandshakeUpdate(
   }
 
   const formBody = encodeFormBody(params.body as Record<string, unknown>);
+  // EX.4 — see handleHandshakeCreate; same propagation logic.
   const result = await stripeFetchHandshake('POST', params.path, undefined, creds, {
-    idempotencyKey: randomUUID(),
+    idempotencyKey: envelopeKey ?? randomUUID(),
     body: formBody,
   });
 

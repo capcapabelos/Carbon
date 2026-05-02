@@ -142,7 +142,25 @@ export function FileTypeIcon({ type, metadata, size = 18 }: FileTypeIconProps) {
     return <>{renderIconByName('take-action', size, darkMode ? '#a7b6c2' : '#5c7080')}</>;
   }
 
-  // 7. Static fallback.
+  // 7. Notebooks render the canonical /logos/notebook1.png so Jupyter rows
+  //    look identical in the Files table and inside Jupyter itself.
+  //    Bumped ~33% over the default file-type icon size + quality={100}
+  //    so the raster PNG stays crisp at 2× DPR on the Files table.
+  if (type === 'notebook') {
+    const nbSize = Math.round(size * 1.33);
+    return (
+      <Image
+        src="/logos/notebook1.png"
+        alt=""
+        width={nbSize}
+        height={nbSize}
+        quality={100}
+        style={{ objectFit: 'contain' }}
+      />
+    );
+  }
+
+  // 8. Static fallback.
   const cfg = FILE_TYPE_ICONS[type] || { bp: 'document', color: '#78909C' };
   return <>{renderIconByName(cfg.bp, size, cfg.color)}</>;
 }

@@ -88,7 +88,7 @@ afterEach(() => {
 
 describe('quickbooksExecutor catalog', () => {
   it('exposes 42 legacy + 23 handshake operations', () => {
-    const ops = quickbooksExecutor.supportedOperations;
+    const ops = quickbooksExecutor.supportedOperations!;
     expect(ops.length).toBe(65);
     // Legacy (lowercase)
     expect(ops).toContain('bill:create');

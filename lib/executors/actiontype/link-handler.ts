@@ -12,20 +12,50 @@
 //
 //                        fk                 backing_object        join_table
 //   ──────────────────────────────────────────────────────────────────────────
-//   add_link         UPDATE source FK    INSERT backing OT       not_implemented
-//                    + INSERT link       (trigger creates links)
+//   add_link         UPDATE source FK    UPSERT backing OT       UPSERT object_links
+//                    + UPSERT link       (deterministic PK by    (deterministic by
+//                    (workspace + tx)    default; trigger fans   link_type+src+tgt)
+//                                        out object_links)
 //   ──────────────────────────────────────────────────────────────────────────
-//   delete_link      Clear source FK     Find & DELETE backing   not_implemented
-//                    + DELETE link       + DELETE links
+//   delete_link      Clear source FK     Find & DELETE backing   DELETE object_links
+//                    + DELETE link       + cascade links (RPC    (deterministic by
+//                    (atomic merge)      atomic delete)          link_type+src+tgt)
 //
 // All writes go through `supabaseAdmin` (service role) and explicitly
 // scope by `workspace_id` — RLS would otherwise need a JWT we don't
 // have at this layer.
+//
+// EX.7 — IDENTITY CORRECTNESS GUARANTEE
+//
+// Every add_link path is naturally idempotent against repeated
+// execution with identical (source, target) inputs:
+//
+//   · fk:             upsert on (link_type_id, source, target)
+//   · join_table:     same conflict key
+//   · backing_object: deterministic PK = `${src.pk}__${tgt.pk}`
+//                     when `allowMultipleInstancesPerPair=false`
+//                     (default). Upsert dedupes on
+//                     (object_type_id, user_id, primary_key).
+//
+// 500 fires of the same action type therefore produce 1 link row
+// (or 1 backing row), not 500 ghost rows. The wrapper-level
+// idempotency envelope (24h TTL) is a defense-in-depth for the
+// same-window case, but the handler-level identity dedup remains
+// correct EVEN AFTER the envelope expires — which is the real
+// schema-protection guarantee.
+//
+// Opt-in `allowMultipleInstancesPerPair=true` (link_type metadata,
+// denormalized to action_type metadata at wizard save time) reverts
+// the backing path to per-call fresh PK via UUID suffix — for
+// link_types whose semantics genuinely require multiple instances
+// per pair (e.g., a "purchase" backing that carries amount/date,
+// each purchase being its own row).
 // ═══════════════════════════════════════════════════════════════════
 
 import supabaseAdmin from '@/lib/db/client';
 import type { ExecuteRequest, ExecuteResponse } from '../types';
 import type { LoadedActionType } from './types';
+import { resolveMapping, cryptoRandomUuid, type RowMapping } from './mapping-resolver';
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -50,15 +80,8 @@ interface BackingRow {
   propertyColumn: string;
   propertyDisplayName?: string;
   propertyDataType?: string;
-  mapping: BackingMapping;
+  mapping: RowMapping;
 }
-
-type BackingMapping =
-  | { kind: 'parameter'; parameterName?: string; parameterSourceColumn?: string }
-  | { kind: 'static'; staticValue?: string }
-  | { kind: 'unique_id'; uniqueIdNumber?: number }
-  | { kind: 'current_user' }
-  | { kind: 'property_ref'; refPropertyColumn?: string };
 
 interface HandlerCtx {
   workspaceId: string;
@@ -202,6 +225,7 @@ export async function executeLinkActionType(
             ctx, linkTypeId, sourceObjectId: sourceObjectId!, targetObjectId: targetObjectId!,
             backing,
             request,
+            loaded,   // EX.7 — handler reads metadata.link.backing.allowMultipleInstancesPerPair
           });
         case 'join_table':
           return await addLinkJoinTable({
@@ -295,24 +319,29 @@ async function addLinkFk(args: FkAddArgs): Promise<ExecuteResponse> {
   }
 
   // ─── Materialised FK path ────────────────────────────────────────
-  // Read source + target — we need source.properties to merge the FK and
-  // target.primary_key to write into it. Workspace scoped to neutralise
-  // cross-tenant lookups.
-  const [src, tgt] = await Promise.all([
-    fetchObject(ctx.workspaceId, sourceObjectId, 'id, properties, workspace_id'),
-    fetchObject(ctx.workspaceId, targetObjectId, 'id, primary_key, workspace_id'),
-  ]);
-  if (!src) return errorResponse(`Source object not found: ${sourceObjectId}`, 'SOURCE_NOT_FOUND');
+  // We still need to fetch the target to read its primary_key (the value
+  // to write into the source's FK column), but the source's properties
+  // no longer need to be read in TS — the merge happens atomically
+  // inside fn_object_merge_properties_by_id. Saves a round-trip and
+  // closes the read-modify-write race window (EX.2).
+  const tgt = await fetchObject(ctx.workspaceId, targetObjectId, 'id, primary_key, workspace_id');
   if (!tgt) return errorResponse(`Target object not found: ${targetObjectId}`, 'TARGET_NOT_FOUND');
 
-  const newProps = { ...((src as any).properties ?? {}), [foreignKeyColumn]: (tgt as any).primary_key };
+  const fkValue = (tgt as any).primary_key;
 
-  const { error: upErr } = await supabaseAdmin
-    .from('objects')
-    .update({ properties: newProps, updated_at: new Date().toISOString() })
-    .eq('id', sourceObjectId)
-    .eq('workspace_id', ctx.workspaceId);
-  if (upErr) return errorResponse(`Source FK update failed: ${upErr.message}`, 'DB_WRITE_FAILED');
+  const { data: mergedRows, error: rpcErr } = await supabaseAdmin
+    .rpc('fn_object_merge_properties_by_id', {
+      p_id:           sourceObjectId,
+      p_workspace_id: ctx.workspaceId,
+      p_patch:        { [foreignKeyColumn]: fkValue },
+      p_name:         null,
+    });
+  if (rpcErr) {
+    return errorResponse(`Source FK atomic merge failed: ${rpcErr.message}`, 'DB_WRITE_FAILED');
+  }
+  if (!Array.isArray(mergedRows) || mergedRows.length === 0) {
+    return errorResponse(`Source object not found: ${sourceObjectId}`, 'SOURCE_NOT_FOUND');
+  }
 
   // Idempotent — if the link already exists we treat it as success.
   const { error: linkErr } = await supabaseAdmin
@@ -343,7 +372,7 @@ async function addLinkFk(args: FkAddArgs): Promise<ExecuteResponse> {
     sourceObjectId,
     targetObjectId,
     foreignKeyColumn,
-    fkValue: (tgt as any).primary_key,
+    fkValue,
   }]);
 }
 
@@ -358,10 +387,12 @@ interface BackingAddArgs {
   targetObjectId: string;
   backing: LinkConfig['backing'];
   request: ExecuteRequest;
+  /** EX.7 — used to read `metadata.link.backing.allowMultipleInstancesPerPair`. */
+  loaded: LoadedActionType;
 }
 
 async function addLinkBacking(args: BackingAddArgs): Promise<ExecuteResponse> {
-  const { ctx, linkTypeId, sourceObjectId, targetObjectId, backing, request } = args;
+  const { ctx, linkTypeId, sourceObjectId, targetObjectId, backing, request, loaded } = args;
 
   if (!backing) {
     return errorResponse('backing_object variant missing backing config', 'MISSING_BACKING');
@@ -390,42 +421,75 @@ async function addLinkBacking(args: BackingAddArgs): Promise<ExecuteResponse> {
   };
 
   for (const row of backing.rows ?? []) {
-    const value = resolveBackingValue(row.mapping, request, ctx.userId);
+    const value = resolveMapping(row.mapping, request, ctx.userId);
     if (value !== undefined) resolved[row.propertyColumn] = value;
   }
 
-  // Synthetic primary_key — a deterministic blend of source+target PKs
-  // makes deletion idempotent (we can find the same instance by FKs)
-  // and avoids name collisions across (source, target) pairs.
-  const pk = `${(src as any).primary_key}__${(tgt as any).primary_key}__${Date.now().toString(36)}`;
+  // ─── EX.7 — Ontologically-correct backing identity ────────────────
+  //
+  // The backing instance's primary_key MUST be deterministic in
+  // (source.primary_key, target.primary_key) space when the link
+  // semantically supports only one instance per pair (the default).
+  // The previous timestamp-based PK was non-deterministic per-call,
+  // so re-firing the same action type repeatedly produced ghost
+  // backings + auto-trigger spam in `object_links` — schema break.
+  //
+  // Default behavior (single-instance per pair):
+  //   pk = `${src.pk}__${tgt.pk}` — upsert dedupes via the
+  //   `(object_type_id, user_id, primary_key)` conflict key. 500
+  //   fires = 1 backing row. Properties reflect the latest
+  //   reconciliation (upsert update).
+  //
+  // Opt-in (multi-instance per pair):
+  //   `metadata.link.backing.allowMultipleInstancesPerPair = true`
+  //   on the action_type record (denormalized at wizard save time
+  //   from the link_type metadata). PK gets a UUID suffix so each
+  //   call inserts a fresh backing row — meaningful for relationships
+  //   that carry per-instance state (e.g., a "purchase" backing with
+  //   amount/date — each purchase IS its own row).
+  //
+  // The toggle defaults to false. Existing link_types pre-EX.7
+  // therefore inherit the SAFE behavior automatically.
+  const allowMulti = Boolean(
+    (loaded.record.metadata as any)?.link?.backing?.allowMultipleInstancesPerPair,
+  );
+  const pk = allowMulti
+    ? `${(src as any).primary_key}__${(tgt as any).primary_key}__${cryptoRandomUuid()}`
+    : `${(src as any).primary_key}__${(tgt as any).primary_key}`;
 
-  const { data: newBacking, error: insErr } = await supabaseAdmin
+  const { data: newBacking, error: upsertErr } = await supabaseAdmin
     .from('objects')
-    .insert({
-      workspace_id:   ctx.workspaceId,
-      user_id:        ctx.userId,
-      object_type_id: backing.objectTypeId,
-      name:           pk,
-      primary_key:    pk,
-      properties:     resolved,
-      status:         'active',
-      created_by:     'action-type',
-    })
+    .upsert(
+      {
+        workspace_id:   ctx.workspaceId,
+        user_id:        ctx.userId,
+        object_type_id: backing.objectTypeId,
+        name:           pk,
+        primary_key:    pk,
+        properties:     resolved,
+        status:         'active',
+        created_by:     'action-type',
+      },
+      { onConflict: 'object_type_id,user_id,primary_key' },
+    )
     .select('id, primary_key')
     .single();
-  if (insErr) {
-    return errorResponse(`Backing instance insert failed: ${insErr.message}`, 'DB_WRITE_FAILED');
+  if (upsertErr) {
+    return errorResponse(`Backing instance upsert failed: ${upsertErr.message}`, 'DB_WRITE_FAILED');
   }
 
   // The AFTER INSERT trigger `trg_instantiate_links_for_new_object`
-  // fires automatically and creates object_links rows for the 2 hidden
-  // FK link types (backing→source, backing→target) — no manual insert
-  // needed. The user-facing link_type_id (this action type's target)
-  // is logical, not stored as an object_link itself.
+  // fires when the backing is INSERTED, creating object_links rows
+  // for the 2 hidden FK link types (backing→source, backing→target).
+  // On UPSERT-update (re-run hitting the same deterministic PK), the
+  // trigger does NOT re-fire — the row already exists and only its
+  // jsonb properties are touched. Object_links from the first INSERT
+  // remain valid and unique. No duplication, no schema break.
 
   return successResponse([{
     operation: 'add_link',
     joinMethod: 'backing_object',
+    multiInstance: allowMulti,
     sourceObjectId,
     targetObjectId,
     backingObjectId: (newBacking as any).id,
@@ -475,20 +539,24 @@ async function deleteLinkFk(args: FkDeleteArgs): Promise<ExecuteResponse> {
     };
   }
 
-  const src = await fetchObject(ctx.workspaceId, sourceObjectId, 'id, properties');
-  if (!src) return errorResponse(`Source object not found: ${sourceObjectId}`, 'SOURCE_NOT_FOUND');
-
   // Nullify the FK property (rather than deleting the key) so JSON
   // shape stays stable for any consumer relying on the column existing.
-  const newProps = { ...((src as any).properties ?? {}) };
-  newProps[foreignKeyColumn] = null;
-
-  const { error: upErr } = await supabaseAdmin
-    .from('objects')
-    .update({ properties: newProps, updated_at: new Date().toISOString() })
-    .eq('id', sourceObjectId)
-    .eq('workspace_id', ctx.workspaceId);
-  if (upErr) return errorResponse(`Source FK clear failed: ${upErr.message}`, 'DB_WRITE_FAILED');
+  // The atomic merge with `{ [fk]: null }` overwrites that single key
+  // and leaves every other property untouched — eliminates the
+  // read-modify-write race vs concurrent FK adds (EX.2).
+  const { data: mergedRows, error: rpcErr } = await supabaseAdmin
+    .rpc('fn_object_merge_properties_by_id', {
+      p_id:           sourceObjectId,
+      p_workspace_id: ctx.workspaceId,
+      p_patch:        { [foreignKeyColumn]: null },
+      p_name:         null,
+    });
+  if (rpcErr) {
+    return errorResponse(`Source FK atomic clear failed: ${rpcErr.message}`, 'DB_WRITE_FAILED');
+  }
+  if (!Array.isArray(mergedRows) || mergedRows.length === 0) {
+    return errorResponse(`Source object not found: ${sourceObjectId}`, 'SOURCE_NOT_FOUND');
+  }
 
   const { error: linkErr } = await supabaseAdmin
     .from('object_links')
@@ -563,27 +631,31 @@ async function deleteLinkBacking(args: BackingDeleteArgs): Promise<ExecuteRespon
 
   const backingIds = matches.map(b => (b as any).id);
 
-  // Explicit object_links cleanup — even if FK cascades exist on the
-  // schema, we don't want to depend on it across migrations.
-  await supabaseAdmin
-    .from('object_links')
-    .delete()
-    .eq('workspace_id', ctx.workspaceId)
-    .or(`source_object_id.in.(${backingIds.join(',')}),target_object_id.in.(${backingIds.join(',')})`);
+  // Atomic cascade delete: object_links + objects in one Postgres
+  // transaction (EX.3). If either DELETE raises, the function rolls
+  // back — no orphan backing rows whose links were already cleared.
+  const { data: deletedRows, error: rpcErr } = await supabaseAdmin
+    .rpc('fn_delete_objects_with_links', {
+      p_ids:          backingIds,
+      p_workspace_id: ctx.workspaceId,
+    });
+  if (rpcErr) {
+    return errorResponse(
+      `Backing atomic delete cascade failed: ${rpcErr.message}`,
+      'DB_WRITE_FAILED',
+    );
+  }
 
-  const { error: delErr } = await supabaseAdmin
-    .from('objects')
-    .delete()
-    .eq('workspace_id', ctx.workspaceId)
-    .in('id', backingIds);
-  if (delErr) return errorResponse(`Backing delete failed: ${delErr.message}`, 'DB_WRITE_FAILED');
+  const deletedIds = Array.isArray(deletedRows)
+    ? deletedRows.map((r: any) => r.id)
+    : [];
 
   return successResponse([{
     operation: 'delete_link',
     joinMethod: 'backing_object',
     sourceObjectId,
     targetObjectId,
-    deletedBackingIds: backingIds,
+    deletedBackingIds: deletedIds,
     linkTypeId,
   }]);
 }
@@ -702,48 +774,6 @@ async function fetchObject(workspaceId: string, id: string, columns: string) {
     .eq('workspace_id', workspaceId)
     .maybeSingle();
   return data;
-}
-
-function resolveBackingValue(
-  mapping: BackingMapping,
-  request: ExecuteRequest,
-  userId: string,
-): any {
-  switch (mapping.kind) {
-    case 'parameter': {
-      const key = mapping.parameterSourceColumn ?? mapping.parameterName;
-      if (!key) return undefined;
-      const params = request.parameters ?? {};
-      return params[key];
-    }
-    case 'static':
-      return mapping.staticValue ?? null;
-    case 'unique_id':
-      // Fresh UUID per execution — trumps the wizard's row number,
-      // which was only an authoring-time identifier.
-      return cryptoRandomUuid();
-    case 'current_user':
-      return userId;
-    case 'property_ref':
-      // Not surfaced in the wizard yet — would reference source/target
-      // properties. Skip silently for now so rows that slipped through
-      // don't break execution.
-      return undefined;
-    default:
-      return undefined;
-  }
-}
-
-function cryptoRandomUuid(): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    return (crypto as any).randomUUID();
-  }
-  // RFC 4122 v4 fallback (only hit in non-modern runtimes).
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
-    const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
 }
 
 function stringParam(v: unknown): string | undefined {

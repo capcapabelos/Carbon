@@ -1,15 +1,20 @@
 // lib/ml/runs/snapshots.ts
 //
-// Dataset snapshot creation. A snapshot pins the dataset at a moment so a
-// training run is reproducible.
+// Dataset snapshot lifecycle for ML training runs.
 //
-// PR3 stub: storage_uri is a `placeholder://` URI, columns/row_count come
-// from the live `datasets` row. Real materialization (dump rows to
-// parquet/jsonl in object storage) lands in PR4.
+// Snapshots are immutable point-in-time freezes of a dataset, keyed by
+// (dataset_id, schema_hash). On submission we either:
+//   1. Reuse an existing snapshot with status='ready' for the current
+//      schema_hash — no rematerialization needed.
+//   2. Create a new pending snapshot. The Python /materialize service
+//      (PR4.2) flips it to 'ready' once Parquet is uploaded to Storage.
+//
+// PR4.0 only writes the lifecycle row. The actual data dump lives in
+// PR4.2 (Python streams PG cursor → pyarrow → Supabase Storage).
 
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { DatasetColumn, DatasetSnapshot } from '../types';
+import type { DatasetColumn, DatasetSnapshot, SnapshotStatus } from '../types';
 
 export interface CreateSnapshotInput {
   workspaceId: string;
@@ -21,6 +26,45 @@ interface DatasetRow {
   id: string;
   schema: unknown;
   row_count: number | null;
+}
+
+interface SnapshotRow {
+  id: string;
+  workspace_id: string;
+  dataset_id: string;
+  version: number;
+  row_count: number;
+  schema_hash: string;
+  columns: DatasetColumn[];
+  storage_uri: string | null;
+  storage_format: 'parquet' | 'jsonl' | 'csv';
+  status: SnapshotStatus;
+  error: string | null;
+  materialized_at: string | null;
+  partition_count: number;
+}
+
+const SNAPSHOT_COLS = `
+  id, workspace_id, dataset_id, version, row_count, schema_hash, columns,
+  storage_uri, storage_format, status, error, materialized_at, partition_count
+`;
+
+function rowToSnapshot(row: SnapshotRow): DatasetSnapshot {
+  return {
+    id: row.id,
+    workspaceId: row.workspace_id,
+    datasetId: row.dataset_id,
+    version: row.version,
+    rowCount: row.row_count,
+    schemaHash: row.schema_hash,
+    columns: row.columns,
+    storageUri: row.storage_uri,
+    storageFormat: row.storage_format,
+    status: row.status,
+    error: row.error,
+    materializedAt: row.materialized_at,
+    partitionCount: row.partition_count,
+  };
 }
 
 function normalizeColumns(rawSchema: unknown): DatasetColumn[] {
@@ -46,30 +90,73 @@ function hashColumns(columns: DatasetColumn[]): string {
   return createHash('sha256').update(canonical).digest('hex');
 }
 
-/**
- * Create a new snapshot for a dataset. The version is auto-incremented per
- * dataset_id by reading the current MAX(version). UNIQUE (dataset_id, version)
- * catches concurrent inserts; caller may retry.
- */
-export async function createDatasetSnapshot(
+interface ResolvedSchema {
+  columns: DatasetColumn[];
+  schemaHash: string;
+  rowCount: number;
+}
+
+async function resolveDatasetSchema(
   db: SupabaseClient,
-  input: CreateSnapshotInput,
-): Promise<DatasetSnapshot> {
-  const { data: dataset, error: dsErr } = await db
+  datasetId: string,
+): Promise<ResolvedSchema> {
+  const { data, error } = await db
     .from('datasets')
     .select('id, schema, row_count')
-    .eq('id', input.datasetId)
+    .eq('id', datasetId)
     .maybeSingle<DatasetRow>();
 
-  if (dsErr) throw new Error(`dataset_lookup_failed: ${dsErr.message}`);
-  if (!dataset) throw new Error('dataset_not_found');
+  if (error) throw new Error(`dataset_lookup_failed: ${error.message}`);
+  if (!data) throw new Error('dataset_not_found');
 
-  const columns = normalizeColumns(dataset.schema);
+  const columns = normalizeColumns(data.schema);
   if (columns.length === 0) throw new Error('dataset_schema_empty');
 
-  const schemaHash = hashColumns(columns);
-  const rowCount = dataset.row_count ?? 0;
+  return {
+    columns,
+    schemaHash: hashColumns(columns),
+    rowCount: data.row_count ?? 0,
+  };
+}
 
+/**
+ * Look up the latest ready snapshot for (dataset_id, schema_hash) within
+ * the caller's workspace. Returns null if none exists. Workspace scoping
+ * is enforced by RLS on supabaseRLS, but we add the explicit filter for
+ * defense in depth.
+ */
+async function findReusableSnapshot(
+  db: SupabaseClient,
+  workspaceId: string,
+  datasetId: string,
+  schemaHash: string,
+): Promise<DatasetSnapshot | null> {
+  const { data, error } = await db
+    .from('ml_dataset_snapshots')
+    .select(SNAPSHOT_COLS)
+    .eq('workspace_id', workspaceId)
+    .eq('dataset_id', datasetId)
+    .eq('schema_hash', schemaHash)
+    .eq('status', 'ready')
+    .order('version', { ascending: false })
+    .limit(1)
+    .maybeSingle<SnapshotRow>();
+
+  if (error) throw new Error(`snapshot_lookup_failed: ${error.message}`);
+  return data ? rowToSnapshot(data) : null;
+}
+
+/**
+ * Insert a new snapshot row in 'pending' state. storage_uri stays NULL
+ * until /materialize completes. Version is auto-incremented per
+ * dataset_id; UNIQUE (dataset_id, version) catches concurrent inserts —
+ * caller may retry, the next call will see the new version and bump.
+ */
+async function createPendingSnapshot(
+  db: SupabaseClient,
+  input: CreateSnapshotInput,
+  schema: ResolvedSchema,
+): Promise<DatasetSnapshot> {
   const { data: latest } = await db
     .from('ml_dataset_snapshots')
     .select('version')
@@ -79,35 +166,62 @@ export async function createDatasetSnapshot(
     .maybeSingle<{ version: number }>();
 
   const nextVersion = (latest?.version ?? 0) + 1;
-  const storageUri = `placeholder://datasets/${input.datasetId}/snapshot/v${nextVersion}`;
 
-  const { data: inserted, error: insErr } = await db
+  const { data: inserted, error } = await db
     .from('ml_dataset_snapshots')
     .insert({
       workspace_id: input.workspaceId,
       dataset_id: input.datasetId,
       version: nextVersion,
-      row_count: rowCount,
-      schema_hash: schemaHash,
-      columns,
-      storage_uri: storageUri,
+      row_count: schema.rowCount,
+      schema_hash: schema.schemaHash,
+      columns: schema.columns,
+      storage_uri: null,
       storage_format: 'parquet',
+      status: 'pending',
+      partition_count: 1,
       created_by: input.createdBy,
     })
-    .select('id, workspace_id, dataset_id, version, row_count, schema_hash, columns, storage_uri, storage_format')
-    .single();
+    .select(SNAPSHOT_COLS)
+    .single<SnapshotRow>();
 
-  if (insErr || !inserted) throw new Error(`snapshot_insert_failed: ${insErr?.message ?? 'unknown'}`);
+  if (error || !inserted) throw new Error(`snapshot_insert_failed: ${error?.message ?? 'unknown'}`);
+  return rowToSnapshot(inserted);
+}
 
-  return {
-    id: inserted.id,
-    workspaceId: inserted.workspace_id,
-    datasetId: inserted.dataset_id,
-    version: inserted.version,
-    rowCount: inserted.row_count,
-    schemaHash: inserted.schema_hash,
-    columns: inserted.columns as DatasetColumn[],
-    storageUri: inserted.storage_uri,
-    storageFormat: inserted.storage_format as 'parquet' | 'jsonl' | 'csv',
-  };
+/**
+ * Snapshot resolution entry point used by createTrainingRun.
+ * Either reuses the latest ready snapshot for the current schema or
+ * inserts a new pending one. The caller learns whether materialization
+ * still needs to happen via the `reused` flag and `snapshot.status`.
+ */
+export async function findOrCreateSnapshot(
+  db: SupabaseClient,
+  input: CreateSnapshotInput,
+): Promise<{ snapshot: DatasetSnapshot; reused: boolean }> {
+  const schema = await resolveDatasetSchema(db, input.datasetId);
+
+  const reusable = await findReusableSnapshot(
+    db,
+    input.workspaceId,
+    input.datasetId,
+    schema.schemaHash,
+  );
+  if (reusable) return { snapshot: reusable, reused: true };
+
+  const created = await createPendingSnapshot(db, input, schema);
+  return { snapshot: created, reused: false };
+}
+
+/**
+ * Always insert a fresh pending snapshot, never reuse. Used by smoke
+ * tests + ops scripts that want to exercise the materialization path
+ * on every run. Production code paths must use findOrCreateSnapshot.
+ */
+export async function forceCreateNewSnapshot(
+  db: SupabaseClient,
+  input: CreateSnapshotInput,
+): Promise<DatasetSnapshot> {
+  const schema = await resolveDatasetSchema(db, input.datasetId);
+  return createPendingSnapshot(db, input, schema);
 }

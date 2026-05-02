@@ -44,12 +44,26 @@ interface PersistContext {
   denialContext?: Record<string, any> | null;
   /** Fase 5 — trace de eval de expresiones JSONata en esta run. */
   expressionTrace?: Record<string, any> | null;
+  /**
+   * EX.6 — Row discriminator written to action_type_executions.execution_kind.
+   * 'fresh' = pipeline ran (success or failure during work).
+   * 'denied' = audited denial; primary work did not run.
+   * 'partial' = streaming aborted before completion.
+   * Defaults to 'fresh' if omitted (matches the DB column default).
+   */
+  executionKind?: 'fresh' | 'denied' | 'partial';
 }
 
 /**
  * Fase 2 — "replay" de una ejecución existente detectada por
  * unique_violation del idempotency_key. El wrapper corto-circuita el
  * pipeline y devuelve esta payload al caller.
+ *
+ * EX.1 — `inFlight` discrimina entre original ya finalizada (duration_ms
+ * poblado) y original todavía corriendo (duration_ms IS NULL, succeeded
+ * sigue en su valor inicial false). Sin esta distinción el wrapper
+ * malinterpreta un running row como un failed run y devuelve un error
+ * espurio al segundo caller.
  */
 export interface IdempotencyReplay {
   rowId: string;
@@ -62,6 +76,11 @@ export interface IdempotencyReplay {
   createdAt: string;
   actionTypeVersionId: string | null;
   actionTypeVersionNumber: number | null;
+  /** True if the original execution has not yet finalized
+   *  (duration_ms IS NULL). Caller must NOT replay `succeeded`/`error`
+   *  in this state — the original is still mid-flight, those fields
+   *  carry their initial-insert defaults, not real outcomes. */
+  inFlight: boolean;
 }
 
 export interface StreamingExecutionHandle {
@@ -126,14 +145,17 @@ export async function beginExecution(
     depth?:               number;
   },
 ): Promise<StreamingExecutionHandle> {
-  // For link action types the "service" concept doesn't apply — the
-  // wrapper short-circuits to an internal handler. The audit table
-  // schema requires service/resource NOT NULL, so we synthesize
-  // sensible kind-derived sentinels to keep the row insertable and
-  // make audit queries grouped by service still semantically clean.
-  const isLink = loaded.record.kind === 'link';
-  const service  = isLink ? 'ontology'           : loaded.config.service;
-  const resource = isLink ? 'link'               : loaded.config.resource;
+  // For link/object action types the "service" concept doesn't
+  // apply — the wrapper short-circuits to an internal handler. The
+  // audit table schema requires service/resource NOT NULL, so we
+  // synthesize kind-derived sentinels to keep the row insertable and
+  // keep audit queries grouped by service semantically clean.
+  const isLink   = loaded.record.kind === 'link';
+  const isObject = loaded.record.kind === 'object';
+  const service  = (isLink || isObject) ? 'ontology'  : loaded.config.service;
+  const resource = isLink   ? 'link'
+                 : isObject ? 'object'
+                 :            loaded.config.resource;
   const operation = loaded.config.operation || loaded.record.operation;
 
   return beginExecutionFromTarget(
@@ -259,6 +281,15 @@ async function fetchExistingByIdempotencyKey(
       return null;
     }
 
+    // EX.1 — `duration_ms` is the discriminator for finalization. It's
+    // populated by finalizeExecution (and only there) once the handler
+    // returns; while the run is in-flight the column stays NULL and
+    // `succeeded` keeps its insert-default (false). Treating that state
+    // as a failed replay would surface a spurious error to a caller
+    // whose only sin was hitting the same key while the original was
+    // mid-execution.
+    const inFlight = data.duration_ms === null || data.duration_ms === undefined;
+
     return {
       rowId:                   data.id,
       traceId:                 data.trace_id,
@@ -270,6 +301,7 @@ async function fetchExistingByIdempotencyKey(
       createdAt:               data.created_at,
       actionTypeVersionId:     data.action_type_version_id ?? null,
       actionTypeVersionNumber: data.action_type_version_number ?? null,
+      inFlight,
     };
   } catch (err: any) {
     auditFallback.warn({ err: err?.message }, 'fetchExistingByIdempotencyKey threw');
@@ -370,6 +402,7 @@ export async function finalizeExecution(
         error_code:                 ctx.errorCode               ?? undefined,
         denial_context:             ctx.denialContext           ?? undefined,
         expression_trace:           ctx.expressionTrace         ?? undefined,
+        execution_kind:             ctx.executionKind           ?? undefined,
         report:                     ctx.report,
       })
       .eq('id', rowId);
@@ -426,6 +459,7 @@ export async function persistExecutionReport(ctx: PersistContext): Promise<boole
       error_code:                 ctx.errorCode               ?? null,
       denial_context:             ctx.denialContext           ?? null,
       expression_trace:           ctx.expressionTrace         ?? null,
+      execution_kind:             ctx.executionKind           ?? 'fresh',
       ...counters,
       report,
     };

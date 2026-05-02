@@ -162,15 +162,18 @@ async function loadOtSchema(otId: string): Promise<OtSchema> {
  * Se alimenta del SNAPSHOT cuando hay versión; del record mutable
  * sólo en fallback.
  *
- * Para `kind='link'` (acciones puramente ontológicas), devolvemos la
- * config raw — el connector schema (service/resource/sourceNodeName/
- * mapping.rows/...) no aplica a estas acciones; el `link-handler`
- * lee sus propios campos (`sourceObjectId`, `targetObjectId`,
- * `joinMethod`, `linkTypeId`, `foreignKeyColumn`, `backing`).
+ * Para `kind='link'` y `kind='object'` (acciones puramente
+ * ontológicas), devolvemos la config raw — el connector schema
+ * (service/resource/sourceNodeName/mapping.rows/...) no aplica a
+ * estas acciones. Cada handler lee sus propios campos:
+ *   · link-handler   → sourceObjectId, targetObjectId, joinMethod,
+ *                       linkTypeId, foreignKeyColumn, backing
+ *   · object-handler → rows[], pkMode
  *
- * Si dejamos que el parse connector-only se ejecute para link, todos
- * esos campos se pierden silenciosamente y el handler ve una config
- * vacía → "Missing sourceObjectId".
+ * Si dejamos que el parse connector-only se ejecute, esos campos se
+ * pierden silenciosamente (rows se reinterpretan como
+ * MappingRowRuntime y se vacían) y el handler recibe una config
+ * vacía → "Missing rows / Missing PK row".
  */
 function parseConnectorConfig(
   record: ActionTypeRecord,
@@ -180,11 +183,12 @@ function parseConnectorConfig(
 ): ConnectorConfig {
   const cfg = sourceConfig ?? {};
 
-  // kind='link' — return as-is, just stamp `contract` (read by some
-  // downstream consumers) and `operation` (canonical from record).
-  // Cast to ConnectorConfig because this code path is typed against
-  // it; in practice the handler downcasts back to its own LinkConfig.
-  if (record.kind === 'link') {
+  // kind='link' / kind='object' — return as-is, just stamp `contract`
+  // (read by some downstream consumers) and `operation` (canonical
+  // from record). Cast to ConnectorConfig because this code path is
+  // typed against it; in practice each handler downcasts back to its
+  // own LinkConfig / ObjectConfig.
+  if (record.kind === 'link' || record.kind === 'object') {
     return {
       ...cfg,
       operation: String(cfg.operation ?? record.operation),

@@ -25,6 +25,25 @@ export interface ExecuteRequest {
   credentials: ResolvedCredentials;
   /** User ID for audit/logging */
   userId: string;
+  /**
+   * EX.4 — Wrapper-level idempotency key (SHA-256 hex 64) computed
+   * from the canonical envelope (version_id + payload + upstream item
+   * + user_key). Adapters that talk to APIs supporting an idempotency
+   * header (Stripe Idempotency-Key, Square Idempotency-Key, QuickBooks
+   * RequestId, PayPal PayPal-Request-Id) SHOULD forward it as that
+   * header so the external service dedupes any retry from our
+   * resilience layer.
+   *
+   * If the adapter generates its own per-call key today (Stripe POST
+   * uses randomUUID per call), it should switch to:
+   *   `request.idempotencyKey ?? randomUUID()`
+   *
+   * That way one logical execution → one external key → external
+   * dedupe holds even across our internal retries. Adapters whose
+   * external API doesn't support an idempotency header simply ignore
+   * this field.
+   */
+  idempotencyKey?: string | null;
 }
 
 /**

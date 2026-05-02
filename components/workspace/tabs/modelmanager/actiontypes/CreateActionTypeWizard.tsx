@@ -133,6 +133,11 @@ export default function CreateActionTypeWizard({
     name: '',
     description: '',
   });
+  // Owned at the wizard level so MetadataStep's auto-name doesn't get
+  // stuck with a stale prefix when the user navigates back, switches
+  // operation, and returns. Once user types in the Name field, the
+  // flag flips and auto-name stops overwriting their edit forever.
+  const [metadataNameDirty, setMetadataNameDirty] = useState(false);
   const [submission, setSubmission] = useState<SubmissionCriteria>({
     mode: 'organization',
     roles: [],
@@ -405,6 +410,8 @@ export default function CreateActionTypeWizard({
                     sourceName: linkMapping.sourceObject?.name ?? null,
                     targetName: linkMapping.targetObject?.name ?? null,
                   }}
+                  nameDirty={metadataNameDirty}
+                  onNameDirty={() => setMetadataNameDirty(true)}
                 />
               )}
               {currentStep === 'submission' && (

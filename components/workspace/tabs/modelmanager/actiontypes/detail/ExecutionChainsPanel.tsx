@@ -332,7 +332,7 @@ export default function ExecutionChainsPanel({ actionTypeId }: Props) {
           <div style={styles.sectionHeader}>
             <span style={styles.sectionTitle}>
               {renderIconByName('diagram-tree', 14, '#2d72d2')}
-              Causality graph
+              
               {hasInflight && (
                 <span style={styles.livePill} title="Auto-refreshing every 5s while nodes are inflight">
                   <span style={styles.liveDot} />

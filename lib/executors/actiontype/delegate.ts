@@ -77,6 +77,14 @@ export interface DelegateResult {
 export interface DelegateOptions {
   workspaceId: string;
   obsContext?: ExecutionContext;
+  /**
+   * EX.4 — Wrapper-level idempotency key. Forwarded to the executor
+   * via `ExecuteRequest.idempotencyKey` so adapters that support an
+   * external idempotency header (Stripe Idempotency-Key, Square,
+   * QuickBooks RequestId, PayPal PayPal-Request-Id) can dedupe any
+   * retry from this resilience layer.
+   */
+  idempotencyKey?: string | null;
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -235,12 +243,18 @@ export async function delegateToServiceFromTarget(
   }
 
   // ── 3) Execute con retry + timeout ──────────────────────────────
+  // EX.4 — propagate the wrapper's idempotency key into the request so
+  // adapters with external idempotency headers (Stripe, Square, QB,
+  // PayPal) can dedupe retries that originate inside withRetry below.
+  // Same key for every attempt = external service sees one logical op
+  // even if our resilience layer retries on a transient failure.
   const executeReq: ExecuteRequest = {
     resource:    target.resource,
     operation:   target.operation,
     parameters:  params,
     credentials: bridgedCredentials,
     userId,
+    idempotencyKey: opts.idempotencyKey ?? null,
   };
 
   try {

@@ -1,0 +1,149 @@
+.launcher {
+  padding: 22px 36px 60px;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.crumb {
+  font-size: 13px;
+  color: var(--ws-text);
+  margin-bottom: 4px;
+}
+
+/* Section */
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sectionIcon {
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--jpy-accent-soft);
+}
+
+.sectionGlyphDark {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  background: #1F2A33;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sectionTitle {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ws-text);
+}
+
+.sectionRule {
+  flex: 1;
+  height: 1px;
+  background: var(--ws-border);
+}
+
+/* Card grid */
+.cardGrid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-left: 0;
+}
+
+/* Kernel card (large with logo) */
+.kernelCard {
+  width: 110px;
+  height: 124px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 8px;
+  border: 1px solid var(--ws-border);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated, #fff);
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.12s, box-shadow 0.12s, transform 0.12s;
+}
+
+.kernelCard:hover {
+  border-color: var(--jpy-accent-tint);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+}
+
+.kernelCardIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.kernelCardLabel {
+  font-size: 11.5px;
+  text-align: center;
+  color: var(--ws-text);
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+/* Utility card (smaller) */
+.utilityCard {
+  width: 110px;
+  height: 100px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 6px;
+  border: 1px solid var(--ws-border);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated, #fff);
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+
+.utilityCard:hover {
+  border-color: var(--jpy-accent-tint);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+}
+
+.utilityCardIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.utilityCardLabel {
+  font-size: 11.5px;
+  text-align: center;
+  color: var(--ws-text);
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.utilityCardDark .utilityCardIcon {
+  width: 56px;
+  height: 56px;
+  background: #1F2A33;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}

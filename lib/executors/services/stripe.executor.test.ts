@@ -91,7 +91,7 @@ afterEach(() => {
 
 describe('stripeExecutor catalog', () => {
   it('exposes 20 legacy + 11 handshake operations', () => {
-    const ops = stripeExecutor.supportedOperations;
+    const ops = stripeExecutor.supportedOperations!;
     expect(ops.length).toBe(31);
     // Legacy (lowercase)
     expect(ops).toContain('balance:get');

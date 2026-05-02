@@ -630,7 +630,7 @@ describe('getCompanyInfo', () => {
   });
 
   it('uses sandbox URL cuando creds.environment=sandbox', async () => {
-    const fetchSpy = vi.fn(async () => makeRes({
+    const fetchSpy = vi.fn<typeof fetch>(async () => makeRes({
       status: 200,
       body: { CompanyInfo: { LegalName: 'X' } },
     }));
@@ -641,7 +641,7 @@ describe('getCompanyInfo', () => {
   });
 
   it('uses production URL cuando creds.environment=production', async () => {
-    const fetchSpy = vi.fn(async () => makeRes({
+    const fetchSpy = vi.fn<typeof fetch>(async () => makeRes({
       status: 200,
       body: { CompanyInfo: { LegalName: 'X' } },
     }));
@@ -653,7 +653,7 @@ describe('getCompanyInfo', () => {
   });
 
   it('includes Authorization Bearer header', async () => {
-    const fetchSpy = vi.fn(async () => makeRes({
+    const fetchSpy = vi.fn<typeof fetch>(async () => makeRes({
       status: 200,
       body: { CompanyInfo: { LegalName: 'X' } },
     }));
@@ -664,7 +664,7 @@ describe('getCompanyInfo', () => {
   });
 
   it('includes realmId in URL path', async () => {
-    const fetchSpy = vi.fn(async () => makeRes({
+    const fetchSpy = vi.fn<typeof fetch>(async () => makeRes({
       status: 200,
       body: { CompanyInfo: { LegalName: 'X' } },
     }));

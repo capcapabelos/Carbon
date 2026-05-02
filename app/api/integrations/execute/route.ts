@@ -18,6 +18,7 @@ import { resolveCredentialMapping } from '@/lib/executors/utils/credential-map';
 import { preprocessExecutionRequest } from '@/lib/executors/actiontype/request-preprocessor';
 import type { ExecutePayload } from '@/lib/executors/types';
 import { requirePermission } from '@/lib/graphs/auth';
+import { checkHttpRateLimit } from '@/lib/executors/http-rate-limit';
 
 // ============================================================================
 // POST /api/integrations/execute
@@ -29,6 +30,39 @@ export async function POST(request: NextRequest) {
     const ctx = await requirePermission('write');
     if (!ctx.ok) return ctx.response;
     const { userId, workspaceId } = ctx;
+
+    // 1.5 ── EX.5 — HTTP-layer rate limit (per workspace+user) ──
+    //
+    // Defense for the endpoint itself: a compromised token cannot flood
+    // the route with hundreds of distinct action types per second
+    // (each of which would dodge the wrapper-level per-action-type
+    // bucket). 429 Retry-After surfaced verbatim from the bucket.
+    //
+    // Position: AFTER auth so we know workspaceId+userId, BEFORE parse
+    // so spam doesn't burn JSON parsing + downstream routing on
+    // requests that won't be served.
+    const httpRl = await checkHttpRateLimit({
+      workspaceId,
+      userId,
+      route: 'execute',
+    });
+    if (!httpRl.allowed) {
+      const retryAfterSec = Math.max(1, Math.ceil(httpRl.retryAfterMs / 1000));
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Rate limit exceeded. Retry in ${retryAfterSec}s.`,
+          errorCode: 'HTTP_RATE_LIMITED',
+          retryAfterMs: httpRl.retryAfterMs,
+        },
+        {
+          status: 429,
+          headers: {
+            'Retry-After': String(retryAfterSec),
+          },
+        },
+      );
+    }
 
     // 2. ── Parse body ──
     const body: ExecutePayload = await request.json();

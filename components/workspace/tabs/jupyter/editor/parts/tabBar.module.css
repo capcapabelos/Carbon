@@ -1,0 +1,105 @@
+.bar {
+  flex-shrink: 0;
+  height: 32px;
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--ws-border);
+  background: var(--ws-bg-subtle, var(--ws-bg));
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.bar::-webkit-scrollbar {
+  height: 0;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 10px;
+  height: 100%;
+  min-width: 0;
+  max-width: 240px;
+  border: none;
+  border-right: 1px solid var(--ws-border-subtle);
+  background: transparent;
+  color: var(--ws-text-secondary);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  position: relative;
+  transition: background 0.1s, color 0.1s;
+}
+
+.tab:hover {
+  background: var(--ws-bg-hover, rgba(0, 0, 0, 0.03));
+  color: var(--ws-text);
+}
+
+.tabActive {
+  background: var(--ws-bg-elevated, #fff);
+  color: var(--ws-text);
+}
+
+.tabActive::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: var(--jpy-accent);
+}
+
+.tabIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.tabName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tabClose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.1s, color 0.1s;
+}
+
+.tabClose:hover {
+  background: var(--ws-bg-hover, rgba(0, 0, 0, 0.08));
+  color: var(--ws-text);
+}
+
+.add {
+  width: 32px;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-right: 1px solid var(--ws-border-subtle);
+  background: transparent;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background 0.1s, color 0.1s;
+}
+
+.add:hover {
+  background: var(--ws-bg-hover, rgba(0, 0, 0, 0.05));
+  color: var(--ws-text);
+}

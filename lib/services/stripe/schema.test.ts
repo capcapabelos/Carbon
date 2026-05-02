@@ -609,7 +609,7 @@ describe('getBalance', () => {
   });
 
   it('uses Stripe API base URL', async () => {
-    const fetchSpy = vi.fn(async () => makeRes({
+    const fetchSpy = vi.fn<typeof fetch>(async () => makeRes({
       status: 200,
       body: { livemode: true, available: [], pending: [] },
     }));
@@ -620,7 +620,7 @@ describe('getBalance', () => {
   });
 
   it('includes Authorization Bearer header + Stripe-Version', async () => {
-    const fetchSpy = vi.fn(async () => makeRes({
+    const fetchSpy = vi.fn<typeof fetch>(async () => makeRes({
       status: 200,
       body: { livemode: true, available: [], pending: [] },
     }));
@@ -633,7 +633,7 @@ describe('getBalance', () => {
   });
 
   it('includes Stripe-Account header when Connect', async () => {
-    const fetchSpy = vi.fn(async () => makeRes({
+    const fetchSpy = vi.fn<typeof fetch>(async () => makeRes({
       status: 200,
       body: { livemode: false, available: [], pending: [] },
     }));

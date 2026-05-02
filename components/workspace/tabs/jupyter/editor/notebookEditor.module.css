@@ -1,0 +1,72 @@
+/* ═══════════════════════════════════════════════════════════════════
+   notebookEditor.module.css — Jupyter editor shell, MS Fluent feel.
+
+   Region map (matches NotebookEditor.tsx):
+   ┌──────────────────────── menuBar ───────────────────────────┐
+   │ leftRail │ fileBrowser │  center (tabBar + content) │ right│
+   └────────────────────── bottomBar ───────────────────────────┘
+   ═══════════════════════════════════════════════════════════════════ */
+
+.shell {
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--ws-bg);
+  color: var(--ws-text);
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+}
+
+/* Body row (rail + browser + center + right) */
+.body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+}
+
+.center {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ws-bg-elevated, #fff);
+  overflow: hidden;
+}
+
+.tabContent {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--ws-bg-elevated, #fff);
+}
+
+/* Notebook content placeholder (until cell renderer ships) */
+.notebookPlaceholder {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+}
+
+.notebookPlaceholderInner {
+  max-width: 480px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.notebookPlaceholderTitle {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.notebookPlaceholderHint {
+  font-size: 13px;
+  color: var(--ws-text-tertiary);
+  line-height: 1.55;
+}

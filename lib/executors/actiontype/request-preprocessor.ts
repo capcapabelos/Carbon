@@ -66,11 +66,12 @@ export async function preprocessExecutionRequest(
 
   const loaded = await loadActionType(actionTypeId);
 
-  // Internal kinds — link action types are routed to an internal
-  // handler and never reach a service executor. Forcing a credential
-  // lookup against an external service is wrong by construction (and
-  // surfaces the spurious "No credentials for <actionTypeId>" 400).
-  const isInternalKind = loaded.record.kind === 'link';
+  // Internal kinds — link / object action types are routed to an
+  // internal handler and never reach a service executor. Forcing a
+  // credential lookup against an external service is wrong by
+  // construction (and surfaces the spurious "No credentials for
+  // <actionTypeId>" 400).
+  const isInternalKind = loaded.record.kind === 'link' || loaded.record.kind === 'object';
 
   const serviceNodeName = loaded.config.sourceNodeName || baseNormalized;
 

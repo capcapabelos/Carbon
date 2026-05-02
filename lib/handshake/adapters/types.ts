@@ -101,7 +101,7 @@ export type ResolvedIdentity =
  */
 export interface AssembleRequestInput {
   /** Schema snapshot congelado at sign-time (ej. base+table+fields para Airtable). */
-  serviceSchemaSnapshot: Record<string, unknown>;
+  serviceSchemaSnapshot: object;
   /** Map serviceField → resolved value (de outbound bindings). */
   resolvedOutbound: Record<string, unknown>;
   /**

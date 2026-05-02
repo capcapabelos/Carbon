@@ -88,8 +88,10 @@ const HANDSHAKE_CONTRACT_BY_OP: Record<string, 'reciprocal' | 'outbound' | 'inbo
   list:   'inbound',
 };
 
-const HANDSHAKE_DEFAULTS: Record<string, string> = (() => {
-  const out: Record<string, string> = {};
+type ContractTone = 'reciprocal' | 'inbound' | 'outbound' | 'stepped' | 'governed';
+
+const HANDSHAKE_DEFAULTS: Record<string, ContractTone> = (() => {
+  const out: Record<string, ContractTone> = {};
   for (const key of HANDSHAKE_KEYS) {
     const op = key.split(':')[1]!;
     out[key] = HANDSHAKE_CONTRACT_BY_OP[op]!;
@@ -110,7 +112,7 @@ const LEGACY_OPS: ReadonlyArray<string> = [
   'vendor:create', 'vendor:get', 'vendor:getAll', 'vendor:update',
 ];
 
-const LEGACY_DEFAULTS: Record<string, string> = {
+const LEGACY_DEFAULTS: Record<string, ContractTone> = {
   // Bill — accounts payable
   'bill:create': 'reciprocal',
   'bill:update': 'reciprocal',

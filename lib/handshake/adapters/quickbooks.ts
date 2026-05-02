@@ -292,10 +292,9 @@ function fieldInfoToDescriptor(f: QuickBooksFieldInfo): QuickBooksFieldDescripto
   if (f.computed)        out.computed        = true;
   if (typeof f.maxLength === 'number') out.maxLength = f.maxLength;
   if (f.enumValues && f.enumValues.length > 0) out.enumValues = [...f.enumValues];
-  if (f.referenceTarget) {
-    out.referenceTarget = Array.isArray(f.referenceTarget)
-      ? [...f.referenceTarget]
-      : f.referenceTarget;
+  if (f.referenceTarget !== undefined) {
+    const rt = f.referenceTarget;
+    out.referenceTarget = typeof rt === 'string' ? rt : [...rt];
   }
   if (f.array)           out.array           = true;
   if (f.description)     out.description     = f.description;

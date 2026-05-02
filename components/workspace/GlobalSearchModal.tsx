@@ -38,7 +38,7 @@ interface SearchResult {
 const APPS: Array<{ id: string; name: string; desc: string; color: string; bpIcon: string; navType: TabType }> = [
   { id: 'files',        name: 'Files',           desc: 'File & folder manager',                                                          color: '#4FC3F7', bpIcon: 'folder-open',  navType: 'files' },
   { id: 'model',        name: 'Model Manager',   desc: 'Define and manage ontology paradigms',           color: '#E07B39', bpIcon: 'cube',          navType: 'model' },
-  { id: 'nerve-center', name: 'Graphs',    desc: 'Visualize and create relationships between objects and see your data lineage.',        color: '#CF3F38', bpIcon: 'layout',        navType: 'graph' },
+  { id: 'nerve-center', name: 'Graphs',    desc: 'Visualize and create relationships between objects and explore your data lineage.',        color: '#CF3F38', bpIcon: 'layout',        navType: 'graph' },
   { id: 'twin',         name: 'Graphs',    desc: 'Build navigable graphs over your data — explore, model and investigate connections.', color: '#2d72d2', bpIcon: 'graph',         navType: 'twin' },
   { id: 'canvas',       name: 'Workflow Builder',          desc: 'Design and orchestrate automated workflows with a visual editor.',               color: '#F59E0B', bpIcon: 'flow-branch',   navType: 'workflows' },
   { id: 'dashboards',   name: 'Dashboards',      desc: 'Visualize, analyze, and build interactive dashboards from object and time series data.', color: '#2d72d2', bpIcon: 'page-layout', navType: 'dashboards' },

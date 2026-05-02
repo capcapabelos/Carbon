@@ -36,5 +36,17 @@ export interface RunnerOutput {
 
 export interface Runner {
   readonly name: string;
+  /**
+   * When true, this runner is responsible for the full run lifecycle:
+   * claim, status transitions, metric inserts, artifact rows, and
+   * mark-succeeded/failed all happen inside `run()` (or the service it
+   * delegates to). The worker treats `run()` as a black box and does
+   * NOT double-write to PG.
+   *
+   * The Python runner sets this to true (the /train FastAPI endpoint
+   * owns the lifecycle). The MockRunner leaves it falsy so the worker
+   * keeps performing the legacy claim+mark+log dance for it.
+   */
+  readonly managesLifecycle?: boolean;
   run(input: RunnerInput): Promise<RunnerOutput>;
 }

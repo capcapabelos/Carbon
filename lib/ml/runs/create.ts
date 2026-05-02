@@ -15,7 +15,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { getMLTrainingQueue } from '@/lib/queues/definitions';
 import { queueLogger } from '@/lib/logger';
 import type { TrainingRunConfig, TrainingRun, RunStatus } from '../types';
-import { createDatasetSnapshot } from './snapshots';
+import { findOrCreateSnapshot } from './snapshots';
 
 export interface CreateRunInput {
   workspaceId: string;
@@ -29,7 +29,8 @@ export interface CreateRunInput {
 
 export interface CreateRunResult {
   run: TrainingRun;
-  reused: boolean;
+  reused: boolean;          // true if an idempotency-key match returned an existing run
+  snapshotReused: boolean;  // true if we attached an existing ready snapshot instead of materializing
 }
 
 interface RunRow {
@@ -96,9 +97,9 @@ export async function createTrainingRun(
     .maybeSingle<RunRow>();
 
   if (lookupErr) throw new Error(`run_lookup_failed: ${lookupErr.message}`);
-  if (existing) return { run: rowToRun(existing), reused: true };
+  if (existing) return { run: rowToRun(existing), reused: true, snapshotReused: false };
 
-  const snapshot = await createDatasetSnapshot(db, {
+  const { snapshot, reused: snapshotReused } = await findOrCreateSnapshot(db, {
     workspaceId: input.workspaceId,
     datasetId: input.datasetId,
     createdBy: input.userId,
@@ -140,10 +141,18 @@ export async function createTrainingRun(
   // Stamp the run with its BullMQ job_id for traceability.
   await db.from('ml_training_runs').update({ bullmq_job_id: jobId }).eq('id', inserted.id);
 
-  queueLogger.info({ runId: inserted.id, jobId, workspaceId: input.workspaceId }, '[ML] Training run submitted');
+  queueLogger.info({
+    runId: inserted.id,
+    jobId,
+    workspaceId: input.workspaceId,
+    snapshotId: snapshot.id,
+    snapshotStatus: snapshot.status,
+    snapshotReused,
+  }, '[ML] Training run submitted');
 
   return {
     run: rowToRun({ ...inserted, bullmq_job_id: jobId }),
     reused: false,
+    snapshotReused,
   };
 }

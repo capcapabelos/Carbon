@@ -6,6 +6,8 @@
 
 export type RunStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
+export type SnapshotStatus = 'pending' | 'materializing' | 'ready' | 'failed';
+
 export interface DatasetColumn {
   name: string;
   type: string;
@@ -20,8 +22,18 @@ export interface DatasetSnapshot {
   rowCount: number;
   schemaHash: string;
   columns: DatasetColumn[];
-  storageUri: string;
+  storageUri: string | null;
   storageFormat: 'parquet' | 'jsonl' | 'csv';
+  status: SnapshotStatus;
+  error: string | null;
+  materializedAt: string | null;
+  partitionCount: number;
+}
+
+export interface TrainingRunHpoConfig {
+  enabled: boolean;
+  n_trials?: number;
+  timeout_seconds?: number | null;
 }
 
 export interface TrainingRunConfig {
@@ -30,6 +42,7 @@ export interface TrainingRunConfig {
   target_column?: string;
   feature_columns?: string[];
   hyperparams?: Record<string, unknown>;
+  hpo?: TrainingRunHpoConfig;
   // Forecasting-specific
   time_column?: string;
   forecast_horizon?: number;

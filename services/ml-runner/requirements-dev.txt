@@ -1,0 +1,8 @@
+-r requirements.txt
+
+# Dev / test only — never installed in the runtime image.
+# (httpx is now in the runtime list as of PR4.2.3.)
+pytest==8.3.4
+pytest-asyncio==0.25.2
+ruff==0.9.4
+mypy==1.14.1

@@ -1,0 +1,32 @@
+# services/jupyterhub/requirements.txt
+#
+# Pinned to permissive minor-version ranges so security patches flow but
+# major bumps are explicit. Bump these intentionally; do not auto-upgrade.
+
+# ── Single-user notebook UI ──────────────────────────────────────
+# JupyterLab 4 is the modern UI shipped to every user kernel.
+jupyterlab>=4.3,<5.0
+notebook>=7.2,<8.0
+
+# ── Data-science stack (what DS expect out of the box) ──────────
+numpy>=1.26,<3.0
+pandas>=2.2,<3.0
+scipy>=1.13,<2.0
+scikit-learn>=1.5,<2.0
+matplotlib>=3.9,<4.0
+seaborn>=0.13,<0.14
+xgboost>=2.1,<3.0
+lightgbm>=4.5,<5.0
+
+# ── Headless notebook execution (Phase 2 roadmap) ───────────────
+papermill>=2.6,<3.0
+
+# ── Auth bridge: JWKS validation + Supabase REST + idle culling ─
+PyJWT[crypto]>=2.9,<3.0
+httpx>=0.27,<1.0
+jupyterhub-idle-culler>=1.4,<2.0
+
+# ── Optional: Postgres driver for Hub state ─────────────────────
+# Used when HUB_DB_URL points to Postgres (e.g. Supabase). If unset,
+# Hub falls back to SQLite on the persistent volume.
+psycopg2-binary>=2.9,<3.0

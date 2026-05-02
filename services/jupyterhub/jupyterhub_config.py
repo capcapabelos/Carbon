@@ -1,0 +1,241 @@
+"""JupyterHub config for storelyAI — PR-J3.1.
+
+Architecture:
+  - LocalProcessSpawner: each user gets a subprocess inside this container.
+    Multi-user, but no real container isolation (LocalSpawner trade-off).
+    Migrate to KubeSpawner when concurrency or compliance demands it; the
+    rest of this config doesn't change at that point.
+  - ClerkAuthenticator (clerk_authenticator.py): validates parent-app JWTs,
+    looks up workspace_members.role in Supabase, rejects viewer/guest tier.
+  - Per-workspace shared notebook directories at /workspace/<workspace_id>/.
+    All users in the same workspace see the same files (asynchronous
+    collaboration model — co-edit on the SAME notebook is a Phase 2 add).
+  - Resource caps per spawned kernel so one user can't starve the rest.
+  - Idle culler shuts down kernels after 30 min of inactivity (saves $$$).
+
+Required env vars (deployment):
+  CLERK_FRONTEND_API           Clerk Frontend API host
+  SUPABASE_URL                 Supabase REST base URL
+  SUPABASE_SERVICE_ROLE_KEY    Supabase service-role key
+  JUPYTERHUB_CRYPT_KEY         32-byte hex (openssl rand -hex 32) — encrypts auth_state
+
+Optional:
+  PORT                         Public port (default 8000; Railway sets this)
+  JUPYTERHUB_PUBLIC_URL        Public URL for redirects (e.g. https://jupyter-xxx.up.railway.app)
+  STORELY_APP_URL              Parent app URL (allowed iframe ancestor)
+  HUB_DB_URL                   Postgres URL for Hub state (defaults to SQLite on volume)
+  JUPYTER_MEM_LIMIT            Per-user RAM cap (default '2G')
+  JUPYTER_CPU_LIMIT            Per-user CPU cap (default '1.0')
+  JUPYTER_IDLE_TIMEOUT_SECONDS Default 1800 (30 min)
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+from pathlib import Path
+
+# Make our custom Authenticator importable
+sys.path.insert(0, "/srv/jupyterhub")
+
+from clerk_authenticator import ClerkAuthenticator  # noqa: E402
+from jupyterhub.spawner import LocalProcessSpawner  # noqa: E402
+
+# JupyterHub injects ``c`` and ``get_config`` at runtime.
+c = get_config()  # type: ignore[name-defined]  # noqa: F821
+
+
+# ──────────────────────────────────────────────────────────────────
+# Network / bind
+# ──────────────────────────────────────────────────────────────────
+
+
+_port = int(os.environ.get("PORT", "8000"))
+c.JupyterHub.bind_url = f"http://0.0.0.0:{_port}"
+c.JupyterHub.hub_ip = "0.0.0.0"
+
+# Public URL the user's browser hits — Railway sets this once the
+# service has a public domain. Used for OAuth-style redirects + the
+# JUPYTERHUB_API_URL env var inside spawned kernels.
+_public_url = os.environ.get("JUPYTERHUB_PUBLIC_URL")
+if _public_url:
+    c.JupyterHub.public_url = _public_url
+
+
+# ──────────────────────────────────────────────────────────────────
+# Authenticator
+# ──────────────────────────────────────────────────────────────────
+
+
+c.JupyterHub.authenticator_class = ClerkAuthenticator
+
+# ClerkAuthenticator.authenticate() does the role gating itself. The
+# Hub-level allow_all simply means "if the Authenticator approves,
+# don't add another whitelist on top".
+c.Authenticator.allow_all = True
+
+
+# ──────────────────────────────────────────────────────────────────
+# Spawner — LocalProcessSpawner with caps
+# ──────────────────────────────────────────────────────────────────
+
+
+c.JupyterHub.spawner_class = LocalProcessSpawner
+
+# Per-kernel resource caps. With Hobby plan's 8 GB shared, 2 GB per
+# user lets ~3 concurrent heavy users co-exist; tune via env when
+# Railway tier changes.
+c.Spawner.mem_limit = os.environ.get("JUPYTER_MEM_LIMIT", "2G")
+c.Spawner.cpu_limit = float(os.environ.get("JUPYTER_CPU_LIMIT", "1.0"))
+
+# Default landing in JupyterLab (vs the legacy classic notebook).
+c.Spawner.default_url = "/lab"
+
+# Env passed through to every spawned kernel. STORELY_* vars are read
+# by the storely-sdk so platform calls are scoped to the user/workspace.
+c.Spawner.env_keep = [
+    "PATH",
+    "PYTHONPATH",
+    "STORELY_APP_URL",
+    "NEXT_PUBLIC_SUPABASE_URL",
+]
+
+
+async def pre_spawn_hook(spawner) -> None:
+    """Mount the workspace-scoped notebook directory + propagate identity.
+
+    Runs every time a user spawns a kernel. We resolve workspace_id and
+    role from the auth_state the Authenticator stashed during login.
+    """
+    auth_state = await spawner.user.get_auth_state()
+    if not auth_state:
+        raise RuntimeError(
+            "auth_state missing — ClerkAuthenticator misconfigured?"
+        )
+
+    workspace_id = auth_state.get("workspace_id")
+    role = auth_state.get("role")
+    token = auth_state.get("token")
+    if not workspace_id:
+        raise RuntimeError("auth_state.workspace_id is missing")
+
+    # Per-workspace shared dir. Async collaboration: all users in the
+    # same workspace see the same .ipynb files. Co-edit on the SAME
+    # notebook (RTC) is a Phase 2 enhancement.
+    notebook_dir = Path("/workspace") / workspace_id
+    notebook_dir.mkdir(parents=True, exist_ok=True, mode=0o755)
+    try:
+        shutil.chown(notebook_dir, user=spawner.user.name)
+    except (LookupError, PermissionError) as err:
+        # Non-fatal — the user might not exist on the system yet, or
+        # we're running without privileges to chown. Log and continue;
+        # LocalAuthenticator's create_system_users will sort it on
+        # subsequent spawns.
+        spawner.log.warning(
+            "could not chown %s to %s: %s",
+            notebook_dir, spawner.user.name, err,
+        )
+
+    spawner.notebook_dir = str(notebook_dir)
+
+    # Identity flowing into the kernel — read by storely-sdk to scope
+    # all platform calls. The token has the same scope as the parent
+    # app session so RLS policies apply naturally.
+    spawner.environment["STORELY_WORKSPACE_ID"] = workspace_id
+    spawner.environment["STORELY_USER_ROLE"] = role or ""
+    spawner.environment["STORELY_USER_TOKEN"] = token or ""
+
+
+c.Spawner.pre_spawn_hook = pre_spawn_hook
+
+
+# ──────────────────────────────────────────────────────────────────
+# Idle culler — kill kernels after N seconds of inactivity
+# ──────────────────────────────────────────────────────────────────
+
+
+_idle_timeout = int(os.environ.get("JUPYTER_IDLE_TIMEOUT_SECONDS", "1800"))
+
+c.JupyterHub.services = [
+    {
+        "name": "idle-culler",
+        "command": [
+            sys.executable,
+            "-m", "jupyterhub_idle_culler",
+            f"--timeout={_idle_timeout}",
+            "--cull-every=300",
+        ],
+    },
+]
+
+c.JupyterHub.load_roles = [
+    {
+        "name": "idle-culler-role",
+        "services": ["idle-culler"],
+        "scopes": [
+            "list:users",
+            "read:users:activity",
+            "read:servers",
+            "delete:servers",
+        ],
+    },
+]
+
+
+# ──────────────────────────────────────────────────────────────────
+# Auth state encryption — required when enable_auth_state=True
+# ──────────────────────────────────────────────────────────────────
+
+
+_crypt_key = os.environ.get("JUPYTERHUB_CRYPT_KEY")
+if not _crypt_key:
+    raise RuntimeError(
+        "JUPYTERHUB_CRYPT_KEY is required (32-byte hex). "
+        "Generate with: openssl rand -hex 32",
+    )
+c.CryptKeeper.keys = [_crypt_key]
+
+
+# ──────────────────────────────────────────────────────────────────
+# Hub state DB
+# ──────────────────────────────────────────────────────────────────
+
+
+# SQLite on the persistent volume by default; Postgres via env for HA.
+_db_url = os.environ.get("HUB_DB_URL")
+if _db_url:
+    c.JupyterHub.db_url = _db_url
+else:
+    c.JupyterHub.db_url = "sqlite:////srv/jupyterhub/state/jupyterhub.sqlite"
+
+
+# ──────────────────────────────────────────────────────────────────
+# Iframe — allow embedding from the parent app
+# ──────────────────────────────────────────────────────────────────
+
+
+# CSP frame-ancestors is the modern way (X-Frame-Options is deprecated).
+# We allow the storelyAI app to embed the Hub UI; everything else is
+# blocked.
+_storely_app_url = os.environ.get("STORELY_APP_URL", "").rstrip("/")
+if _storely_app_url:
+    c.JupyterHub.tornado_settings = {
+        "headers": {
+            "Content-Security-Policy":
+                f"frame-ancestors 'self' {_storely_app_url}",
+        },
+    }
+
+
+# ──────────────────────────────────────────────────────────────────
+# Logging
+# ──────────────────────────────────────────────────────────────────
+
+
+c.JupyterHub.log_level = os.environ.get("JUPYTERHUB_LOG_LEVEL", "INFO")
+
+# Structured-ish format so Railway logs are scannable.
+c.Application.log_format = (
+    "[%(levelname)1.1s %(asctime)s.%(msecs).03d %(name)s] %(message)s"
+)
+c.Application.log_datefmt = "%Y-%m-%d %H:%M:%S"

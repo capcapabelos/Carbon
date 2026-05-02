@@ -660,6 +660,14 @@ export default function ProjectDetailView({
       return;
     }
 
+    // ── Notebook → Jupyter app, expanded notebook view ──
+    if (file.type === 'notebook') {
+      const ds = { notebookId: file.id, notebookName: file.name, projectId: file.project_id };
+      ws.navigateTo({ type: 'jupyter', label: file.name, deepState: ds });
+      track('notebook', 'jupyter', ds, undefined, '#F37726');
+      return;
+    }
+
     // ── Training run / trained model → open Studio tab with this run selected ──
     if (file.type === 'training_run' || file.type === 'trained_model') {
       const ds = { runId: file.id };
