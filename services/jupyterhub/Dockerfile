@@ -1,27 +1,18 @@
-# ─── builder ─────────────────────────────────────────────
-# Resolve all Python deps once. The runtime image only carries the venv
-# + the JupyterHub config files, not the pip toolchain.
-FROM quay.io/jupyterhub/jupyterhub:5 AS builder
+# services/jupyterhub/Dockerfile
+#
+# Single-stage build over the official JupyterHub image. The base image
+# ships a virtualenv at /srv/venv (with PATH pre-pointed at it), so
+# `pip install` lands deps in the right place automatically. We tried a
+# multi-stage layout first but the COPY paths broke against the venv
+# layout — single-stage is simpler, image size diff is negligible
+# (~200 MB), and Railway's disk doesn't care.
 
-ENV PYTHONUNBUFFERED=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PIP_NO_CACHE_DIR=1
-
-WORKDIR /build
-
-COPY requirements.txt .
-
-# JupyterHub is pre-installed in the base image; we layer the
-# single-user notebook UI + DS stack + auth helpers on top.
-RUN pip install --upgrade pip \
- && pip install -r requirements.txt
-
-
-# ─── runtime ─────────────────────────────────────────────
-FROM quay.io/jupyterhub/jupyterhub:5 AS runtime
+FROM quay.io/jupyterhub/jupyterhub:5
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1 \
     PORT=8000
 
 # System tools:
@@ -34,16 +25,19 @@ RUN apt-get update \
     sudo \
  && rm -rf /var/lib/apt/lists/*
 
-# Allow the Hub to run useradd/userdel/chown without a password prompt.
-# Hub itself runs as root in this container; spawned single-user kernels
-# drop privileges to the unprivileged Linux user `useradd` creates.
+# Allow the Hub (running as root in this container) to provision Linux
+# users without a password prompt. Spawned single-user kernels drop
+# privileges to the unprivileged user `useradd` provisions for them.
 RUN echo 'root ALL=(ALL) NOPASSWD: /usr/sbin/useradd, /usr/sbin/userdel, /usr/sbin/usermod, /bin/chown' \
     > /etc/sudoers.d/jupyterhub \
  && chmod 0440 /etc/sudoers.d/jupyterhub
 
-# Bring in the Python environment (deps installed in the builder stage).
-COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
-COPY --from=builder /usr/local/bin /usr/local/bin
+# Install our Python deps into the base image's existing /srv/venv
+# (PATH already prepends /srv/venv/bin, so `pip` is the venv pip).
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --upgrade pip \
+ && pip install -r /tmp/requirements.txt \
+ && rm /tmp/requirements.txt
 
 # Hub config + custom Authenticator
 WORKDIR /srv/jupyterhub
@@ -51,8 +45,8 @@ WORKDIR /srv/jupyterhub
 COPY jupyterhub_config.py /srv/jupyterhub/jupyterhub_config.py
 COPY clerk_authenticator.py /srv/jupyterhub/clerk_authenticator.py
 
-# Workspace volume mount point. Per-workspace notebook directories are
-# created on first spawn (see pre_spawn_hook in jupyterhub_config.py).
+# Workspace volume mount point. Per-workspace notebook dirs are created
+# on first spawn (see pre_spawn_hook in jupyterhub_config.py).
 RUN mkdir -p /workspace && chmod 0755 /workspace
 
 # State directory (Hub's SQLite, cookies, etc.) — persists on volume.
