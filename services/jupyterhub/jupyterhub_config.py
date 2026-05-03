@@ -22,7 +22,7 @@ Required env vars (deployment):
 Optional:
   PORT                         Public port (default 8000; Railway sets this)
   JUPYTERHUB_PUBLIC_URL        Public URL for redirects (e.g. https://jupyter-xxx.up.railway.app)
-  STORELY_APP_URL              Parent app URL (allowed iframe ancestor)
+  NEXT_PUBLIC_APP_URL          Parent app URL(s) — comma-separated; allowed iframe ancestors
   HUB_DB_URL                   Postgres URL for Hub state (defaults to SQLite on volume)
   JUPYTER_MEM_LIMIT            Per-user RAM cap (default '2G')
   JUPYTER_CPU_LIMIT            Per-user CPU cap (default '1.0')
@@ -103,7 +103,7 @@ c.Spawner.default_url = "/lab"
 c.Spawner.env_keep = [
     "PATH",
     "PYTHONPATH",
-    "STORELY_APP_URL",
+    "NEXT_PUBLIC_APP_URL",
     "NEXT_PUBLIC_SUPABASE_URL",
 ]
 
@@ -239,22 +239,17 @@ else:
 # We allow the parent app(s) to embed the Hub UI; everything else is
 # blocked.
 #
-# The list of allowed origins is read from NEXT_PUBLIC_APP_URL (the
-# convention already used by the storelyAI service) and STORELY_APP_URL
-# is honoured as a fallback for backwards compatibility. Either one
-# accepts a single origin OR a comma-separated list so the same Hub
-# deployment works for prod + staging + local dev simultaneously:
+# The list of allowed origins is read from NEXT_PUBLIC_APP_URL — the
+# canonical env var used everywhere in the storelyAI service. It accepts
+# a single origin OR a comma-separated list so the same Hub deployment
+# works for prod + staging + local dev simultaneously:
 #
-#     NEXT_PUBLIC_APP_URL=https://nodeworkspace.com,http://localhost:3000
+#     NEXT_PUBLIC_APP_URL=https://www.nodeworkspace.com,http://localhost:3000
 #
 # Each origin is trimmed + trailing slashes stripped + only kept if it
 # carries a protocol. Empty / malformed entries are silently dropped so
 # a typo never tightens the policy by accident.
-_allowed_origins_raw = (
-    os.environ.get("NEXT_PUBLIC_APP_URL")
-    or os.environ.get("STORELY_APP_URL")
-    or ""
-)
+_allowed_origins_raw = os.environ.get("NEXT_PUBLIC_APP_URL", "")
 _allowed_ancestors = [
     origin.strip().rstrip("/")
     for origin in _allowed_origins_raw.split(",")
