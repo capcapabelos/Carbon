@@ -1,10 +1,18 @@
 // lib/notebooks/jupyterContents.errors.ts
 //
-// Tagged error hierarchy for the Jupyter Hub / Contents API bridge.
-// Kept separate from `errors.ts` (the DB-side notebook errors) so the
-// API layer can map Hub failures to a different status surface — most
-// notably HUB_TOKEN_MISSING / HUB_NOT_CONFIGURED → 503 (deployment
-// misconfiguration, not a 5xx the caller can retry around).
+// Tagged error hierarchy for the Jupyter Hub bridge. Kept separate
+// from `errors.ts` (the DB-side notebook errors) so the API layer
+// can map Hub failures to a different status surface.
+//
+// HUB_TOKEN_MISSING / HUB_NOT_CONFIGURED → 503 (deployment misconfig)
+// HUB_AUTH_FAILED                       → 502 (token mismatch / scope)
+// HUB_UNREACHABLE                       → 502 (network)
+// HUB_USER_TOKEN_MISSING                → 401 (caller forgot to pass JWT)
+// HUB_LOGIN_FAILED                      → 502 (authenticator-level reject)
+// HUB_SERVER_SPAWN_FAILED               → 502 (Hub spawned but never ready)
+// HUB_USER_LOOKUP_FAILED                → 502
+// HUB_USER_NOT_FOUND                    → 404 (cleanup path: caller logs)
+// HUB_NAMED_SERVER_DELETE_FAILED        → 502
 
 export type HubErrorCode =
   | 'HUB_NOT_CONFIGURED'
@@ -13,14 +21,11 @@ export type HubErrorCode =
   | 'HUB_AUTH_FAILED'
   | 'HUB_USER_LOOKUP_FAILED'
   | 'HUB_USER_NOT_FOUND'
-  | 'HUB_USER_CREATE_FAILED'
   | 'HUB_USER_TOKEN_MISSING'
   | 'HUB_LOGIN_FAILED'
   | 'HUB_SERVER_SPAWN_FAILED'
-  | 'CONTENTS_DIR_FAILED'
-  | 'CONTENTS_PUT_FAILED'
-  | 'CONTENTS_DELETE_FAILED'
-  | 'CONTENTS_BAD_REQUEST';
+  | 'HUB_NAMED_SERVER_DELETE_FAILED'
+  | 'HUB_FS_DELETE_FAILED';
 
 export class HubError extends Error {
   readonly code: HubErrorCode;
@@ -44,10 +49,6 @@ export class HubAuthError extends HubError {
 
 export class HubServerSpawnError extends HubError {
   constructor(message: string) { super('HUB_SERVER_SPAWN_FAILED', message); }
-}
-
-export class HubBadRequestError extends HubError {
-  constructor(message: string) { super('CONTENTS_BAD_REQUEST', message); }
 }
 
 export class HubNotFoundError extends HubError {

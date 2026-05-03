@@ -147,7 +147,7 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
       >
         <JupyterEmbed
           hubUrl={hubUrl}
-          notebookPath={selected.path}
+          serverName={selected.id}
           embedKey={selected.id}
         />
       </Shell>

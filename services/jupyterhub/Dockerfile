@@ -62,6 +62,10 @@ WORKDIR /srv/jupyterhub
 
 COPY jupyterhub_config.py /srv/jupyterhub/jupyterhub_config.py
 COPY clerk_authenticator.py /srv/jupyterhub/clerk_authenticator.py
+# Managed service that handles per-artifact workspace-dir cleanup on
+# hard-delete. The Hub launches it as a subprocess and proxies
+# /services/storely-platform/* to it (see jupyterhub_config.py).
+COPY storely_fs_service.py /srv/jupyterhub/storely_fs_service.py
 
 # Workspace volume mount point. Per-workspace notebook dirs are created
 # on first spawn (see pre_spawn_hook in jupyterhub_config.py).

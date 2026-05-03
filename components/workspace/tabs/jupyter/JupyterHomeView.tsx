@@ -166,7 +166,7 @@ export default function JupyterHomeView({ userId, onOpen }: JupyterHomeViewProps
           <div>
             <h1 className={styles.homeTitle}>Welcome to Jupyter</h1>
             <p className={styles.homeSubtitle}>
-              Notebooks for analytics, ML and reports — backed by a real JupyterLab kernel.
+              Notebooks for analytics, ML and reports.
             </p>
           </div>
         </div>
@@ -225,8 +225,7 @@ export default function JupyterHomeView({ userId, onOpen }: JupyterHomeViewProps
         <div className={styles.homeTable}>
           <div className={styles.homeTableHead}>
             <span>Notebook</span>
-            <span>Cells</span>
-            <span>Size</span>
+            <span>Creator</span>
             <span>Last modified</span>
           </div>
 
@@ -241,6 +240,7 @@ export default function JupyterHomeView({ userId, onOpen }: JupyterHomeViewProps
               <NotebookRow
                 key={nb.id}
                 notebook={nb}
+                viewerUserId={userId}
                 menuOpen={menuFor === nb.id}
                 renaming={renamingId === nb.id}
                 onOpen={() => onOpen(nb)}
@@ -278,6 +278,9 @@ export default function JupyterHomeView({ userId, onOpen }: JupyterHomeViewProps
 
 interface NotebookRowProps {
   notebook: Notebook;
+  /** Clerk user_id of the current viewer — used to render "You" vs
+   *  another teammate as the artifact creator. */
+  viewerUserId: string;
   menuOpen: boolean;
   renaming: boolean;
   onOpen: () => void;
@@ -291,15 +294,20 @@ interface NotebookRowProps {
 }
 
 function NotebookRow({
-  notebook, menuOpen, renaming,
+  notebook, viewerUserId, menuOpen, renaming,
   onOpen, onMenuToggle,
   onRenameStart, onRenameSubmit, onRenameCancel,
   onArchive, onUnarchive, onHardDelete,
 }: NotebookRowProps) {
   const isArchived = notebook.state === 'archived';
-  const cellsLabel = notebook.cellCount === 1 ? '1 cell' : `${notebook.cellCount} cells`;
-  const sizeLabel = formatBytes(notebook.sizeBytes);
-  const modifiedIso = notebook.lastExecutedAt ?? notebook.lastOpenedAt ?? notebook.updatedAt;
+  // The creator label gracefully degrades: "You" when the viewer is the
+  // creator (most common case), "Teammate" for everyone else (we don't
+  // resolve the Clerk user_id → display name client-side; that's
+  // workspace-members territory and adds a fetch we don't need yet).
+  const creatorLabel = !notebook.createdBy
+    ? '—'
+    : notebook.createdBy === viewerUserId ? 'You' : 'Teammate';
+  const modifiedIso = notebook.lastOpenedAt ?? notebook.updatedAt;
 
   return (
     <div
@@ -326,11 +334,14 @@ function NotebookRow({
           ) : (
             <div className={styles.notebookName} title={notebook.name}>{notebook.name}</div>
           )}
-          <div className={styles.notebookMeta}>{notebook.kernelSpec}</div>
+          {notebook.description && (
+            <div className={styles.notebookMeta} title={notebook.description}>
+              {notebook.description}
+            </div>
+          )}
         </div>
       </div>
-      <span className={styles.notebookCellMuted}>{cellsLabel}</span>
-      <span className={styles.notebookCellMuted}>{sizeLabel}</span>
+      <span className={styles.notebookCellMuted}>{creatorLabel}</span>
       <div className={styles.notebookActionsCell}>
         <span className={styles.notebookCellMuted}>{formatRelative(modifiedIso)}</span>
         <button
@@ -473,14 +484,6 @@ function EmptyTableIcon() {
 
 function tabLabel(t: HomeTab): string {
   return ({ recents: 'Recents', all: 'All', archived: 'Archived' } as const)[t];
-}
-
-function formatBytes(b: number): string {
-  if (!b || b < 1) return '—';
-  if (b >= 1_073_741_824) return (b / 1_073_741_824).toFixed(1) + ' GB';
-  if (b >= 1_048_576) return (b / 1_048_576).toFixed(1) + ' MB';
-  if (b >= 1_024) return (b / 1_024).toFixed(1) + ' KB';
-  return `${b} B`;
 }
 
 function formatRelative(iso: string | null): string {
