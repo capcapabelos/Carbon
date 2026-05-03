@@ -191,6 +191,59 @@ c.JupyterHub.load_roles = [
 
 
 # ──────────────────────────────────────────────────────────────────
+# Platform service — Next backend integration
+# ──────────────────────────────────────────────────────────────────
+#
+# When the JupyterTab creates a new notebook, the Next backend needs
+# to materialize the .ipynb file inside the user's workspace dir so
+# the iframe doesn't land on "Could not find path". The cleanest path
+# is a JupyterHub service token with scoped permissions:
+#
+#   admin:users     → POST /hub/api/users/<name>/server (cold-spawn)
+#   read:users      → GET  /hub/api/users/<name>        (server status)
+#   access:servers  → call /user/<name>/api/contents/*  (PUT/DELETE files)
+#   read:servers    → GET  /hub/api/users/<name>/server (poll spawn)
+#
+# JUPYTERHUB_PLATFORM_TOKEN is generated on the Next side
+# (`openssl rand -hex 32`) and synced into both Railway services'
+# env so the Hub recognises tokens minted by Next.
+#
+# If the env var is missing the service is simply not registered —
+# the Hub keeps running and the Next /api/notebooks materialization
+# step will fail loudly the first time it's invoked, instead of
+# failing silently with a confusing 401.
+_platform_token = os.environ.get("JUPYTERHUB_PLATFORM_TOKEN")
+if _platform_token:
+    c.JupyterHub.services.append({
+        "name": "storely-platform",
+        "api_token": _platform_token,
+    })
+    # Scope rationale (JupyterHub 5 RBAC):
+    #   admin:users     → ensure the Hub user record exists and create
+    #                     it if the platform calls before the user has
+    #                     ever opened /hub/login (cold-create).
+    #   read:users      → GET /hub/api/users/<name> (server status poll).
+    #   servers         → POST /hub/api/users/<name>/server  (spawn).
+    #                     Distinct from admin:users — JupyterHub treats
+    #                     server lifecycle as a separate scope. This was
+    #                     the missing piece behind the original 403.
+    #   read:servers    → GET server state during spawn polling.
+    #   access:servers  → forward through the proxy to
+    #                     /user/<name>/api/contents/* (file IO).
+    c.JupyterHub.load_roles.append({
+        "name": "storely-platform-role",
+        "services": ["storely-platform"],
+        "scopes": [
+            "admin:users",
+            "read:users",
+            "servers",
+            "read:servers",
+            "access:servers",
+        ],
+    })
+
+
+# ──────────────────────────────────────────────────────────────────
 # Auth state encryption — required when enable_auth_state=True
 # ──────────────────────────────────────────────────────────────────
 

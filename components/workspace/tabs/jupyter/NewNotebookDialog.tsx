@@ -1,0 +1,177 @@
+// components/workspace/tabs/jupyter/NewNotebookDialog.tsx
+//
+// Cloned from CreateDatasetModal — same shell, same UX, accent
+// swapped to Jupyter orange. Captures name + description +
+// project/folder location, then POSTs /api/notebooks which
+// double-writes the satellite (project_files + notebooks) so the
+// notebook becomes a first-class file in the workspace.
+
+'use client';
+
+import React, { useCallback, useRef, useState } from 'react';
+import Image from 'next/image';
+import { createPortal } from 'react-dom';
+import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import type { Notebook } from '@/lib/notebooks/types';
+import m from './newNotebookDialog.module.css';
+
+interface LocationSelection {
+  projectId: string;
+  projectName: string;
+  folderId: string | null;
+  folderPath: string;
+}
+
+interface Props {
+  userId: string;
+  onCreated: (notebook: Notebook) => void;
+  onClose: () => void;
+}
+
+export default function NewNotebookDialog({ userId, onCreated, onClose }: Props) {
+  const [name, setName] = useState('');
+  const [desc, setDesc] = useState('');
+  const [location, setLocation] = useState<LocationSelection | null>(null);
+  const [showLocationPicker, setShowLocationPicker] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const canSave = name.trim().length > 0 && location !== null && !saving;
+  const savingRef = useRef(false);
+
+  const handleSave = useCallback(async () => {
+    if (savingRef.current || !location || !name.trim()) return;
+    savingRef.current = true;
+    setSaving(true);
+    setError(null);
+    try {
+      const resp = await fetch('/api/notebooks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: location.projectId,
+          folderId: location.folderId || null,
+          name: name.trim(),
+          description: desc.trim() || undefined,
+        }),
+      });
+      const body = await resp.json().catch(() => ({} as any));
+      if (!resp.ok) {
+        throw new Error(body?.message || body?.error || `HTTP ${resp.status}`);
+      }
+      if (!body?.notebook) throw new Error('Malformed response');
+      onCreated(body.notebook as Notebook);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Create failed');
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }, [name, desc, location, onCreated]);
+
+  return (
+    <>
+      <div className={m.overlay} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+        <div className={m.modal}>
+          {/* Header */}
+          <div className={m.header}>
+            <h3 className={m.title}>New Notebook</h3>
+            <button className={m.closeBtn} onClick={onClose} aria-label="Close">✕</button>
+          </div>
+
+          {/* Body */}
+          <div className={m.body}>
+            {/* Name */}
+            <div className={m.field}>
+              <label className={m.label}>File name</label>
+              <div className={m.nameRow}>
+                <Image
+                  src="/logos/notebook1.png"
+                  alt=""
+                  width={20}
+                  height={20}
+                  quality={100}
+                  style={{ flexShrink: 0, objectFit: 'contain' }}
+                />
+                <input
+                  className={m.nameInput}
+                  placeholder="My Notebook"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  autoFocus
+                  maxLength={120}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && canSave) handleSave(); }}
+                />
+                {name.trim() && (
+                  <svg width={18} height={18} viewBox="0 0 18 18" fill="none" style={{ flexShrink: 0 }}>
+                    <circle cx="9" cy="9" r="8" fill="#238551" />
+                    <path d="M5.5 9.5l2 2 5-5" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                )}
+              </div>
+            </div>
+
+            {/* Description */}
+            <div className={m.field}>
+              <label className={m.label}>Description (optional)</label>
+              <textarea
+                className={m.textarea}
+                placeholder="What will this notebook explore?"
+                value={desc}
+                onChange={(e) => setDesc(e.target.value)}
+              />
+            </div>
+
+            {/* Location */}
+            <div className={m.field}>
+              <label className={m.label}>Location</label>
+              <div className={m.locationRow}>
+                <div className={m.locationSelector} onClick={() => setShowLocationPicker(true)}>
+                  {location ? (
+                    <>
+                      <svg width={16} height={16} viewBox="0 0 18 18" fill="#d4a82a" style={{ flexShrink: 0 }}>
+                        <path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" />
+                      </svg>
+                      <span className={m.locationText}>{location.folderPath}</span>
+                    </>
+                  ) : (
+                    <span className={m.locationPlaceholder}>Select a location…</span>
+                  )}
+                  <svg width={12} height={12} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ marginLeft: 'auto', flexShrink: 0 }}>
+                    <path d="M3 4.5l3 3 3-3" />
+                  </svg>
+                </div>
+                <button className={m.browseBtn} onClick={() => setShowLocationPicker(true)}>
+                  Browse
+                  <svg width={10} height={10} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M3 4.5l3 3 3-3" /></svg>
+                </button>
+              </div>
+            </div>
+
+            {error && <p className={m.error}>{error}</p>}
+          </div>
+
+          {/* Footer */}
+          <div className={m.footer}>
+            <button className={m.cancelBtn} onClick={onClose}>Cancel</button>
+            <button className={m.saveBtn} onClick={handleSave} disabled={!canSave}>
+              {saving ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Location picker portal */}
+      {showLocationPicker && typeof document !== 'undefined' && createPortal(
+        <div style={{ position: 'fixed', inset: 0, zIndex: 400 }}>
+          <ProjectLocationPicker
+            userId={userId}
+            title="Choose notebook location"
+            onSelect={(loc: LocationSelection) => { setLocation(loc); setShowLocationPicker(false); }}
+            onClose={() => setShowLocationPicker(false)}
+          />
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
