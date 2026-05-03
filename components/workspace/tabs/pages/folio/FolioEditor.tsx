@@ -143,6 +143,11 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showResourcePicker, setShowResourcePicker] = useState(false);
   const [showOntologyPicker, setShowOntologyPicker] = useState(false);
+
+  // ── Backlinks State ──
+  const [inboundLinks, setInboundLinks] = useState<any[]>([]);
+  const [outboundLinks, setOutboundLinks] = useState<any[]>([]);
+  const [isFetchingLinks, setIsFetchingLinks] = useState(false);
   /** Saved selection range — captured before opening BlockPicker so we know where to insert */
   const savedSelRange = useRef<Range | null>(null);
 
@@ -337,6 +342,25 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     document.addEventListener('visibilitychange', h);
   return () => document.removeEventListener('visibilitychange', h);
   }, [doBeaconSave, snapshotContent]);
+
+  // ── Fetch Backlinks ──
+  useEffect(() => {
+    if (activeSidebar !== 'links' || !doc.id) return;
+    let isMounted = true;
+    setIsFetchingLinks(true);
+
+    Promise.all([
+      fetch(`/api/pages/backlinks?resourceId=${doc.id}&resourceType=page`).then(r => r.json()),
+      fetch(`/api/pages/backlinks?pageId=${doc.id}`).then(r => r.json())
+    ]).then(([inboundData, outboundData]) => {
+      if (!isMounted) return;
+      if (inboundData.backlinks) setInboundLinks(inboundData.backlinks);
+      if (outboundData.references) setOutboundLinks(outboundData.references);
+    }).catch(err => console.error('Error fetching backlinks:', err))
+      .finally(() => { if (isMounted) setIsFetchingLinks(false); });
+
+    return () => { isMounted = false; };
+  }, [activeSidebar, doc.id]);
 
   // ── beforeunload ──
   useEffect(() => {
@@ -2383,6 +2407,90 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
           <button className={`${styles.sidebarBtn} ${activeSidebar === 'history' ? styles.sidebarBtnActive : ''}`} onClick={() => setActiveSidebar(p => p === 'history' ? null : 'history')} title="History">{I.history}</button>
           <button className={`${styles.sidebarBtn} ${activeSidebar === 'info' ? styles.sidebarBtnActive : ''}`} onClick={() => setActiveSidebar(p => p === 'info' ? null : 'info')} title="Info">{I.docInfo}</button>
         </div>
+
+        {activeSidebar === 'links' && (
+          <div style={{
+            width: 280,
+            borderRight: '1px solid var(--ws-border)',
+            background: 'var(--ws-bg-elevated)',
+            display: 'flex',
+            flexDirection: 'column',
+            overflowY: 'auto'
+          }}>
+            <div style={{ padding: '16px 16px 12px', borderBottom: '1px solid var(--ws-border-subtle)', fontWeight: 600, fontSize: 14, color: 'var(--ws-text)' }}>
+              References
+            </div>
+            {isFetchingLinks ? (
+              <div style={{ padding: 20, textAlign: 'center', color: 'var(--ws-text-muted)' }}>Loading...</div>
+            ) : (
+              <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 24 }}>
+                
+                {/* Outbound Links */}
+                <div>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ws-text-quaternary)', textTransform: 'uppercase', marginBottom: 8, letterSpacing: '0.5px' }}>
+                    Links from this page ({outboundLinks.length})
+                  </div>
+                  {outboundLinks.length === 0 ? (
+                    <div style={{ fontSize: 13, color: 'var(--ws-text-muted)', fontStyle: 'italic' }}>No references found.</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {outboundLinks.map((link, i) => (
+                        <div key={i} style={{ padding: '8px 10px', background: 'var(--ws-bg)', borderRadius: 6, border: '1px solid var(--ws-border-subtle)', cursor: 'pointer' }}
+                          onClick={() => {
+                            if (onNavigate) {
+                              onNavigate({
+                                type: link.resource_type,
+                                projectId: doc.project_id || '',
+                                itemId: link.resource_id,
+                                name: link.resource_name
+                              });
+                            }
+                          }}>
+                          <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--ws-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {link.resource_name}
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--ws-text-muted)', marginTop: 2 }}>{link.resource_type}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Inbound Links */}
+                <div>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ws-text-quaternary)', textTransform: 'uppercase', marginBottom: 8, letterSpacing: '0.5px' }}>
+                    Linked to this page ({inboundLinks.length})
+                  </div>
+                  {inboundLinks.length === 0 ? (
+                    <div style={{ fontSize: 13, color: 'var(--ws-text-muted)', fontStyle: 'italic' }}>No pages link here.</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {inboundLinks.map((link, i) => (
+                        <div key={i} style={{ padding: '8px 10px', background: 'var(--ws-bg)', borderRadius: 6, border: '1px solid var(--ws-border-subtle)', cursor: 'pointer' }}
+                          onClick={() => {
+                            if (onNavigate) {
+                              onNavigate({
+                                type: 'page',
+                                projectId: link.projectId,
+                                itemId: link.pageId,
+                                name: link.pageName
+                              });
+                            }
+                          }}>
+                          <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--ws-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {link.pageName}
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--ws-text-muted)', marginTop: 2 }}>Updated {new Date(link.updatedAt).toLocaleDateString()}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+              </div>
+            )}
+          </div>
+        )}
 
         <div className={styles.canvasArea} ref={canvasAreaRef}>
           {/* Block Handle — floating grip + menu for selected blocks */}

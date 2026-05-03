@@ -42,6 +42,7 @@ import type { DashboardDataset, WidgetFilter } from './types';
 import { uid as genId, inferRole, migrateWidgetsToDatasets } from './types';
 import { decodeBuilderState, writeBuilderStateToUrl } from '@/lib/dashboards/url-state';
 import { clearWidgetDataCache } from './hooks/useWidgetData';
+import { BacklinksButton } from '@/components/workspace/shared/BacklinksButton';
 import RGL from 'react-grid-layout';
 const ReactGridLayout = RGL as any;
 import 'react-grid-layout/css/styles.css';
@@ -2298,6 +2299,12 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
           }}
         />
         <div className={styles.builderToolbarSpacer} />
+        
+        {dash.fileId && (
+          <div style={{ marginRight: 8, display: 'flex' }}>
+            <BacklinksButton resourceId={dash.fileId} resourceType="dashboard" />
+          </div>
+        )}
 
         {/* Global time range — affects every widget whose dataset has a temporal column */}
         <TimeRangePicker value={timeRange} onChange={setTimeRange} />

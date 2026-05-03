@@ -33,6 +33,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useUser } from '@clerk/nextjs';
 import { toast } from 'sonner';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { BacklinksButton } from '@/components/workspace/shared/BacklinksButton';
 import GraphCanvas from '../canvas/GraphCanvas';
 import GraphSourcePicker, { type PickerSource } from '../canvas/GraphSourcePicker';
 import SchemaGenerationProgress, {
@@ -800,6 +801,14 @@ export default function GraphEmptyState({ graphId, graphName, onBack, onImportDo
           </svg>
         </button>
         <span className={styles.topNavTitle}>{graphName || 'Untitled graph'}</span>
+        
+        <div style={{ flex: 1 }} />
+        {graphId && (
+          <div style={{ display: 'flex', alignItems: 'center', marginRight: phase === 'started' ? 12 : 0 }}>
+            <BacklinksButton resourceId={graphId} resourceType="graph" />
+          </div>
+        )}
+        
         {phase === 'started' && (
           <button
             type="button"
@@ -807,6 +816,7 @@ export default function GraphEmptyState({ graphId, graphName, onBack, onImportDo
             onClick={handleExport}
             disabled={exporting}
             title="Compile and export graph schema"
+            style={{ marginLeft: 0 }}
           >
             {exporting ? 'Importing…' : 'Import'}
           </button>

@@ -24,6 +24,7 @@ import {
   Box, Link2, Tag, SortAsc, SortDesc, AlertTriangle,
 } from 'lucide-react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { BacklinksButton } from '@/components/workspace/shared/BacklinksButton';
 
 // ============================================================================
 // TYPES
@@ -503,6 +504,9 @@ function ResultRow({ obj, darkMode, index, typeIcon, onClick }: {
               {propEntries.map(([k, v]) => `${k}: ${String(v).slice(0, 20)}`).join(' · ')}
             </span>
           )}
+        </div>
+        <div onClick={(e) => e.stopPropagation()} style={{ marginTop: 2 }}>
+          <BacklinksButton resourceId={obj.id} resourceType="object" />
         </div>
       </div>
 

@@ -33,6 +33,7 @@ import {
   Check, Edit3, Pencil,
 } from 'lucide-react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { BacklinksButton } from '@/components/workspace/shared/BacklinksButton';
 
 // ============================================================================
 // TOKENS
@@ -261,6 +262,7 @@ function ObjectTabHeader({ obj, typeName, typeColor, tags, darkMode, loading, on
           <span style={{ fontSize: 11.5, fontWeight: 600, color: typeColor, letterSpacing: '0.02em' }}>{typeName}</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+          <BacklinksButton resourceId={obj.id} resourceType="object" />
           <IconBtn icon={Network} label="View in graph" darkMode={darkMode} onClick={onOpenInGraph} />
           <IconBtn icon={RefreshCw} label="Refresh" darkMode={darkMode} onClick={onRefresh} spin={loading} />
           <IconBtn icon={Copy} label="Copy ID" darkMode={darkMode} onClick={() => navigator.clipboard.writeText(obj.id)} />

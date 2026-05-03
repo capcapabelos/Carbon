@@ -22,6 +22,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 
+import * as cheerio from 'cheerio';
+
 // ── GET — fetch single page ───────────────────────────────────────
 
 export async function GET(request: NextRequest) {
@@ -51,6 +53,57 @@ export async function GET(request: NextRequest) {
 }
 
 // ── POST — save page content ──────────────────────────────────────
+
+function extractBacklinks(html: string) {
+  const links: any[] = [];
+  try {
+    const $ = cheerio.load(html);
+
+    // resource-links
+    $('[data-block-type="resource-link"]').each((_, el) => {
+      const blockId = $(el).attr('data-block-id');
+      const navTargetRaw = $(el).attr('data-nav-target');
+      if (navTargetRaw) {
+        try {
+          const nav = JSON.parse(navTargetRaw);
+          if (nav.itemId && nav.type) {
+            links.push({
+              resource_id: nav.itemId,
+              resource_type: nav.type,
+              resource_name: nav.name || 'Unknown',
+              block_id: blockId || null,
+              block_type: 'resource-link'
+            });
+          }
+        } catch (e) {}
+      }
+    });
+
+    // ontology objects
+    $('[data-block-type^="object-"]').each((_, el) => {
+      const blockId = $(el).attr('data-block-id');
+      const type = $(el).attr('data-block-type');
+      const settingsRaw = $(el).attr('data-block-settings');
+      if (settingsRaw && type) {
+        try {
+          const settings = JSON.parse(settingsRaw);
+          if (settings.objectId) {
+            links.push({
+              resource_id: settings.objectId,
+              resource_type: 'object',
+              resource_name: settings.objectName || 'Unknown Object',
+              block_id: blockId || null,
+              block_type: type
+            });
+          }
+        } catch (e) {}
+      }
+    });
+  } catch (e) {
+    console.error('Error parsing html for backlinks:', e);
+  }
+  return links;
+}
 
 export async function POST(request: NextRequest) {
   const ctx = await requirePermission('write');
@@ -82,7 +135,7 @@ export async function POST(request: NextRequest) {
   // equally means "no such page" or "not yours" — we don't distinguish.
   const { data: file, error: fetchErr } = await supabaseRLS
     .from('project_files')
-    .select('id, type, metadata')
+    .select('id, type, metadata, workspace_id')
     .eq('id', fileId)
     .maybeSingle();
 
@@ -119,8 +172,49 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: updateErr.message }, { status: 500 });
   }
 
+  // ── Sync Backlinks ──
+  const extractedLinks = extractBacklinks(content);
+  
+  // 1. Delete old backlinks for this page
+  const { error: delErr } = await supabaseRLS
+    .from('page_backlinks')
+    .delete()
+    .eq('page_file_id', fileId);
+    
+  if (delErr) {
+    console.error('[Pages/Save] Error deleting old backlinks:', delErr);
+  }
+
+  // 2. Insert new ones
+  if (extractedLinks.length > 0 && !delErr) {
+    // Deduplicate by resource_id + block_type to satisfy the UNIQUE constraint
+    const uniqueLinksMap = new Map<string, any>();
+    for (const link of extractedLinks) {
+      const key = `${link.resource_id}::${link.block_type}`;
+      if (!uniqueLinksMap.has(key)) {
+        uniqueLinksMap.set(key, link);
+      }
+    }
+    const uniqueLinks = Array.from(uniqueLinksMap.values());
+
+    const rowsToInsert = uniqueLinks.map(link => ({
+      page_file_id: fileId,
+      workspace_id: file.workspace_id,
+      ...link
+    }));
+
+    const { error: insErr } = await supabaseRLS
+      .from('page_backlinks')
+      .insert(rowsToInsert);
+      
+    if (insErr) {
+      console.error('[Pages/Save] Error inserting backlinks:', insErr);
+    }
+  }
+
   return NextResponse.json({
     ok: true,
     updatedAt: new Date().toISOString(),
+    linksExtracted: extractedLinks.length,
   });
 }
