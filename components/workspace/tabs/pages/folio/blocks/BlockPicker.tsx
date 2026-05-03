@@ -201,6 +201,42 @@ const BLOCKS: BlockDef[] = [
     ),
   },
   {
+    id: 'query-result',
+    label: 'Query Result',
+    category: 'Embed',
+    description: 'Embed a live data table from any dataset. Auto-refreshes to show the latest rows.',
+    icon: ico.table,
+    preview: (
+      <PreviewSkeleton>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 0, border: '1px solid var(--ws-border-strong)', borderRadius: 4, overflow: 'hidden' }}>
+          {Array.from({ length: 9 }).map((_, i) => (
+            <div key={i} style={{ height: 18, background: i < 3 ? 'var(--ws-bg-subtle)' : 'var(--ws-bg-elevated)', borderBottom: i < 6 ? '1px solid var(--ws-border)' : 'none', borderRight: (i % 3) < 2 ? '1px solid var(--ws-border)' : 'none' }} />
+          ))}
+        </div>
+      </PreviewSkeleton>
+    ),
+  },
+  {
+    id: 'workflow-status',
+    label: 'Workflow Status',
+    category: 'Embed',
+    description: 'Embed a live status card for any workflow — shows run status and last execution.',
+    icon: ico.graph,
+    preview: (
+      <PreviewSkeleton>
+        <div style={{ border: '1px solid var(--ws-border-strong)', borderRadius: 6, padding: 12, background: 'var(--ws-bg-elevated)' }}>
+          <div className={styles.skelRow}>
+            <div className={styles.skelCircle} />
+            <div style={{ flex: 1 }}>
+              <div className={styles.skelLine} style={{ width: '50%', marginBottom: 6 }} />
+              <div className={styles.skelLine} style={{ width: '30%' }} />
+            </div>
+          </div>
+        </div>
+      </PreviewSkeleton>
+    ),
+  },
+  {
     id: 'table',
     label: 'Table',
     category: 'Embed',

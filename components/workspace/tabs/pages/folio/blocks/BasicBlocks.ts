@@ -54,23 +54,208 @@ export function buildBookmarkDOM(wrapper: HTMLElement, settings: any, editorAPI:
 }
 
 // ════════════════════════════════════════════════════════════════════
-// CHART BLOCK (placeholder — interactive canvas rendering pending)
+// CHART BLOCK — Live SVG rendering (bar / line / pie)
 // ════════════════════════════════════════════════════════════════════
+// Pure inline-SVG renderer. No external charting library — keeps the
+// bundle lean and avoids a React dependency inside the contenteditable
+// DOM tree. Data shape: Array<{ name: string, value: number }>.
+
+const CHART_PALETTES: Record<string, string[]> = {
+  blue:   ['#3B82F6', '#60A5FA', '#93C5FD', '#2563EB', '#1D4ED8', '#BFDBFE', '#1E40AF', '#DBEAFE'],
+  green:  ['#22C55E', '#4ADE80', '#86EFAC', '#16A34A', '#15803D', '#BBF7D0', '#166534', '#DCFCE7'],
+  orange: ['#F97316', '#FB923C', '#FDBA74', '#EA580C', '#C2410C', '#FED7AA', '#9A3412', '#FFEDD5'],
+  purple: ['#8B5CF6', '#A78BFA', '#C4B5FD', '#7C3AED', '#6D28D9', '#DDD6FE', '#5B21B6', '#EDE9FE'],
+};
+
+interface ChartDataPoint {
+  name: string;
+  value: number;
+}
+
+function parseChartData(json: string): ChartDataPoint[] | null {
+  try {
+    const parsed = JSON.parse(json);
+    if (!Array.isArray(parsed)) return null;
+    return parsed.filter((d: any) => typeof d.name === 'string' && typeof d.value === 'number');
+  } catch {
+    return null;
+  }
+}
+
+function renderBarChart(data: ChartDataPoint[], colors: string[], showValues: boolean, title: string): string {
+  const maxVal = Math.max(...data.map(d => d.value), 1);
+  const barH = 28;
+  const gap = 6;
+  const labelW = 80;
+  const valueW = showValues ? 50 : 0;
+  const chartW = 500;
+  const barAreaW = chartW - labelW - valueW - 20;
+  const svgH = data.length * (barH + gap) + (title ? 36 : 10);
+  const titleOffset = title ? 32 : 4;
+
+  let bars = '';
+  data.forEach((d, i) => {
+    const w = Math.max(4, (d.value / maxVal) * barAreaW);
+    const y = titleOffset + i * (barH + gap);
+    const color = colors[i % colors.length];
+    const truncName = d.name.length > 10 ? d.name.slice(0, 9) + '…' : d.name;
+    bars += `
+      <text x="${labelW - 8}" y="${y + barH / 2 + 4}" text-anchor="end" fill="var(--ws-text-secondary, #999)" font-size="11" font-family="inherit">${truncName}</text>
+      <rect x="${labelW}" y="${y}" width="${w}" height="${barH}" rx="4" fill="${color}" opacity="0.85">
+        <animate attributeName="width" from="0" to="${w}" dur="0.4s" fill="freeze" />
+      </rect>
+      ${showValues ? `<text x="${labelW + w + 8}" y="${y + barH / 2 + 4}" fill="var(--ws-text-tertiary, #777)" font-size="11" font-family="inherit" font-weight="600">${d.value.toLocaleString()}</text>` : ''}
+    `;
+  });
+
+  const titleSvg = title ? `<text x="${chartW / 2}" y="18" text-anchor="middle" fill="var(--ws-text, #eee)" font-size="13" font-weight="600" font-family="inherit">${title}</text>` : '';
+
+  return `<svg width="100%" viewBox="0 0 ${chartW} ${svgH}" xmlns="http://www.w3.org/2000/svg" style="overflow:visible">${titleSvg}${bars}</svg>`;
+}
+
+function renderLineChart(data: ChartDataPoint[], colors: string[], showValues: boolean, title: string): string {
+  const maxVal = Math.max(...data.map(d => d.value), 1);
+  const chartW = 500;
+  const chartH = 200;
+  const pad = { top: title ? 40 : 20, right: 20, bottom: 40, left: 50 };
+  const plotW = chartW - pad.left - pad.right;
+  const plotH = chartH - pad.top - pad.bottom;
+  const color = colors[0];
+
+  const points = data.map((d, i) => ({
+    x: pad.left + (data.length > 1 ? (i / (data.length - 1)) * plotW : plotW / 2),
+    y: pad.top + plotH - (d.value / maxVal) * plotH,
+  }));
+
+  const polyline = points.map(p => `${p.x},${p.y}`).join(' ');
+
+  // Gradient fill under line
+  const areaPoints = `${points[0].x},${pad.top + plotH} ${polyline} ${points[points.length - 1].x},${pad.top + plotH}`;
+
+  // Axis lines
+  const axisX = `<line x1="${pad.left}" y1="${pad.top + plotH}" x2="${pad.left + plotW}" y2="${pad.top + plotH}" stroke="var(--ws-border, #333)" stroke-width="1"/>`;
+  const axisY = `<line x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${pad.top + plotH}" stroke="var(--ws-border, #333)" stroke-width="1"/>`;
+
+  // X labels
+  const xLabels = data.map((d, i) => {
+    const x = points[i].x;
+    const truncName = d.name.length > 8 ? d.name.slice(0, 7) + '…' : d.name;
+    return `<text x="${x}" y="${pad.top + plotH + 18}" text-anchor="middle" fill="var(--ws-text-tertiary, #777)" font-size="10" font-family="inherit">${truncName}</text>`;
+  }).join('');
+
+  // Y grid (3 lines)
+  let yGrid = '';
+  for (let i = 0; i <= 3; i++) {
+    const y = pad.top + (plotH / 3) * i;
+    const val = Math.round(maxVal - (maxVal / 3) * i);
+    yGrid += `<line x1="${pad.left}" y1="${y}" x2="${pad.left + plotW}" y2="${y}" stroke="var(--ws-border-subtle, #222)" stroke-width="0.5" stroke-dasharray="4 4"/>`;
+    yGrid += `<text x="${pad.left - 8}" y="${y + 3}" text-anchor="end" fill="var(--ws-text-quaternary, #555)" font-size="9" font-family="inherit">${val}</text>`;
+  }
+
+  // Data points
+  const dots = points.map((p, i) => {
+    const valueLabel = showValues ? `<text x="${p.x}" y="${p.y - 10}" text-anchor="middle" fill="var(--ws-text-secondary, #aaa)" font-size="10" font-weight="600" font-family="inherit">${data[i].value}</text>` : '';
+    return `<circle cx="${p.x}" cy="${p.y}" r="4" fill="${color}" stroke="var(--ws-bg, #111)" stroke-width="2"/>${valueLabel}`;
+  }).join('');
+
+  const titleSvg = title ? `<text x="${chartW / 2}" y="20" text-anchor="middle" fill="var(--ws-text, #eee)" font-size="13" font-weight="600" font-family="inherit">${title}</text>` : '';
+
+  return `<svg width="100%" viewBox="0 0 ${chartW} ${chartH}" xmlns="http://www.w3.org/2000/svg">
+    <defs><linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${color}" stop-opacity="0.2"/><stop offset="100%" stop-color="${color}" stop-opacity="0.02"/></linearGradient></defs>
+    ${titleSvg}${yGrid}${axisX}${axisY}
+    <polygon points="${areaPoints}" fill="url(#areaGrad)"/>
+    <polyline points="${polyline}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    ${dots}${xLabels}
+  </svg>`;
+}
+
+function renderPieChart(data: ChartDataPoint[], colors: string[], showValues: boolean, title: string): string {
+  const total = data.reduce((sum, d) => sum + d.value, 0) || 1;
+  const cx = 120, cy = 120, r = 90;
+  const chartW = 400;
+  const chartH = title ? 280 : 260;
+
+  let segments = '';
+  let angle = -Math.PI / 2; // start from top
+
+  data.forEach((d, i) => {
+    const sliceAngle = (d.value / total) * 2 * Math.PI;
+    const x1 = cx + r * Math.cos(angle);
+    const y1 = cy + r * Math.sin(angle);
+    const x2 = cx + r * Math.cos(angle + sliceAngle);
+    const y2 = cy + r * Math.sin(angle + sliceAngle);
+    const largeArc = sliceAngle > Math.PI ? 1 : 0;
+    const color = colors[i % colors.length];
+
+    segments += `<path d="M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2} Z" fill="${color}" opacity="0.85" stroke="var(--ws-bg, #111)" stroke-width="2"/>`;
+    angle += sliceAngle;
+  });
+
+  // Legend (right side)
+  const legendX = 260;
+  const legend = data.map((d, i) => {
+    const y = (title ? 40 : 20) + i * 24;
+    const color = colors[i % colors.length];
+    const pct = ((d.value / total) * 100).toFixed(1);
+    const label = d.name.length > 14 ? d.name.slice(0, 13) + '…' : d.name;
+    return `
+      <rect x="${legendX}" y="${y}" width="10" height="10" rx="2" fill="${color}"/>
+      <text x="${legendX + 16}" y="${y + 9}" fill="var(--ws-text-secondary, #aaa)" font-size="11" font-family="inherit">${label}${showValues ? ` (${pct}%)` : ''}</text>
+    `;
+  }).join('');
+
+  const titleSvg = title ? `<text x="${cx}" y="22" text-anchor="middle" fill="var(--ws-text, #eee)" font-size="13" font-weight="600" font-family="inherit">${title}</text>` : '';
+  const titleYOffset = title ? 30 : 0;
+
+  return `<svg width="100%" viewBox="0 0 ${chartW} ${chartH}" xmlns="http://www.w3.org/2000/svg">
+    ${titleSvg}
+    <g transform="translate(0, ${titleYOffset})">${segments}</g>
+    ${legend}
+  </svg>`;
+}
+
 export function buildChartDOM(wrapper: HTMLElement, settings: any, editorAPI: BlockEditorAPI) {
   wrapper.innerHTML = '';
   wrapper.style.margin = '16px 0';
 
   if (!settings?.dataJson) {
+    // ── Empty state ──
     const ph = document.createElement('div');
     ph.style.cssText = 'border:1px dashed var(--ws-border);border-radius:8px;padding:40px;text-align:center;color:var(--ws-text-tertiary);background:var(--ws-bg-subtle);cursor:pointer;';
     ph.innerHTML = `<div style="font-size:32px;margin-bottom:8px">📈</div><div style="font-size:14px;font-weight:500">Add Chart Data (JSON)</div><div style="font-size:12px;margin-top:4px;">Click the block properties panel to configure</div>`;
     wrapper.appendChild(ph);
-  } else {
-    const ph = document.createElement('div');
-    ph.style.cssText = 'border:1px solid var(--ws-border-subtle);border-radius:8px;padding:32px;text-align:center;color:var(--ws-text-secondary);background:var(--ws-bg);';
-    ph.innerHTML = `<div style="font-size:36px;margin-bottom:8px">📊</div><div style="font-size:14px;font-weight:600;text-transform:uppercase;">${settings.type || 'Bar'} Chart</div><div style="font-size:12px;margin-top:6px;color:var(--ws-text-tertiary);">Chart rendering coming soon.</div>`;
-    wrapper.appendChild(ph);
+    return;
   }
+
+  const data = parseChartData(settings.dataJson);
+  if (!data || data.length === 0) {
+    // ── Parse error / empty data ──
+    const err = document.createElement('div');
+    err.style.cssText = 'border:1px solid rgba(220,50,50,0.3);border-radius:8px;padding:20px;background:rgba(220,50,50,0.06);color:#dc3232;';
+    err.innerHTML = `
+      <div style="font-size:13px;font-weight:600;margin-bottom:4px;">⚠ Invalid Chart Data</div>
+      <div style="font-size:12px;color:var(--ws-text-tertiary);">Expected a JSON array of <code style="background:rgba(255,255,255,0.06);padding:1px 5px;border-radius:3px;font-size:11px;">[{"name":"...", "value": 123}]</code></div>
+    `;
+    wrapper.appendChild(err);
+    return;
+  }
+
+  // ── Render chart ──
+  const type = settings.type || 'bar';
+  const palette = CHART_PALETTES[settings.colorTheme || 'blue'] || CHART_PALETTES.blue;
+  const showValues = settings.showValues !== false;
+  const title = settings.title || '';
+
+  const container = document.createElement('div');
+  container.style.cssText = 'border:1px solid var(--ws-border-subtle, rgba(255,255,255,0.06));border-radius:10px;padding:20px;background:var(--ws-bg, #111);overflow:hidden;';
+
+  let svgHtml: string;
+  if (type === 'line') svgHtml = renderLineChart(data, palette, showValues, title);
+  else if (type === 'pie') svgHtml = renderPieChart(data, palette, showValues, title);
+  else svgHtml = renderBarChart(data, palette, showValues, title);
+
+  container.innerHTML = svgHtml;
+  wrapper.appendChild(container);
 }
 
 // ════════════════════════════════════════════════════════════════════

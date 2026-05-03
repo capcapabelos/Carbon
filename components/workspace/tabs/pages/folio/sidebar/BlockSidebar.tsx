@@ -28,6 +28,8 @@ import FileConfig, { type FileSettings } from './FileConfig';
 import BookmarkConfig, { type BookmarkSettings } from './BookmarkConfig';
 import MermaidConfig, { type MermaidSettings } from './MermaidConfig';
 import ChartConfig, { type ChartSettings } from './ChartConfig';
+import QueryResultConfig, { type QueryResultSettings } from './QueryResultConfig';
+import WorkflowStatusConfig, { type WorkflowStatusSettings } from './WorkflowStatusConfig';
 
 // ============================================================================
 // BLOCK DATA TYPES
@@ -132,6 +134,16 @@ const BLOCK_ICONS: Record<string, React.ReactNode> = {
       <path d="M2 14h12M4 10v4M8 5v9M12 8v6"/>
     </svg>
   ),
+  'query-result': (
+    <svg width={18} height={18} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 6.5h12M2 9.5h12M6 6.5v6M10 6.5v6"/>
+    </svg>
+  ),
+  'workflow-status': (
+    <svg width={18} height={18} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <circle cx="4" cy="8" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="12" cy="12" r="2"/><path d="M6 7.5L10 4.5M6 8.5L10 11.5"/>
+    </svg>
+  ),
 };
 
 const BLOCK_TITLES: Record<string, string> = {
@@ -153,6 +165,8 @@ const BLOCK_TITLES: Record<string, string> = {
   'bookmark': 'Bookmark',
   'mermaid': 'Mermaid Diagram',
   'chart': 'Chart',
+  'query-result': 'Query Result',
+  'workflow-status': 'Workflow Status',
 };
 
 // ============================================================================
@@ -319,6 +333,20 @@ export default function BlockSidebar({ block, onUpdate, onClose }: BlockSidebarP
         {block?.type === 'chart' && (
           <ChartConfig
             settings={block.settings as ChartSettings}
+            onChange={handleSettingsChange}
+          />
+        )}
+
+        {block?.type === 'query-result' && (
+          <QueryResultConfig
+            settings={block.settings as QueryResultSettings}
+            onChange={handleSettingsChange}
+          />
+        )}
+
+        {block?.type === 'workflow-status' && (
+          <WorkflowStatusConfig
+            settings={block.settings as WorkflowStatusSettings}
             onChange={handleSettingsChange}
           />
         )}

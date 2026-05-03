@@ -16,6 +16,8 @@ import { buildToggleDOM } from './blocks/ToggleBlock';
 import { buildCalloutDOM } from './blocks/CalloutBlock';
 import { buildMermaidDOM } from './blocks/MermaidBlock';
 import { buildFileDOM, buildBookmarkDOM, buildChartDOM, buildChecklistDOM, buildQuoteDOM, buildCodeBlockDOM, buildMathEquationDOM, buildColumnsDOM } from './blocks/BasicBlocks';
+import { buildQueryResultDOM } from './blocks/QueryResultBlock';
+import { buildWorkflowStatusDOM } from './blocks/WorkflowStatusBlock';
 
 import { renderToStaticMarkup } from 'react-dom/server';
 import katex from 'katex';
@@ -1070,7 +1072,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       return;
     }
 
-    if (['image', 'video', 'file', 'bookmark', 'mermaid', 'chart'].includes(blockType)) {
+    if (['image', 'video', 'file', 'bookmark', 'mermaid', 'chart', 'query-result', 'workflow-status'].includes(blockType)) {
       const wrapper = document.createElement('div');
       wrapper.setAttribute('data-block-id', blockId);
       wrapper.setAttribute('data-block-type', blockType);
@@ -1083,6 +1085,8 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       else if (blockType === 'bookmark') buildBookmarkDOM(wrapper, {}, editorAPI);
       else if (blockType === 'mermaid') buildMermaidDOM(wrapper, {}, editorAPI);
       else if (blockType === 'chart') buildChartDOM(wrapper, {}, editorAPI);
+      else if (blockType === 'query-result') buildQueryResultDOM(wrapper, meta || {} as any, editorAPI);
+      else if (blockType === 'workflow-status') buildWorkflowStatusDOM(wrapper, meta || {} as any, editorAPI);
 
       const saved = savedSelRange.current;
       if (saved && editor.contains(saved.startContainer)) {
@@ -1878,6 +1882,16 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       const s = block.settings;
       el.setAttribute('data-block-settings', JSON.stringify(s));
       buildChartDOM(el, s, editorAPI);
+    }
+    if (block.type === 'query-result') {
+      const s = block.settings;
+      el.setAttribute('data-block-settings', JSON.stringify(s));
+      buildQueryResultDOM(el, s, editorAPI);
+    }
+    if (block.type === 'workflow-status') {
+      const s = block.settings;
+      el.setAttribute('data-block-settings', JSON.stringify(s));
+      buildWorkflowStatusDOM(el, s, editorAPI);
     }
 
     if (block.type === 'object-media') {
