@@ -22,6 +22,7 @@ import ProjectLocationPicker, { type LocationSelection } from '../projects/Proje
 import { FolioEditor } from './folio';
 import styles from './pages.module.css';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { useWorkspaceRole } from '@/lib/hooks/useWorkspaceRole';
 
 // ============================================================================
 // TYPES
@@ -131,6 +132,7 @@ export default function PageTab() {
   const { user, isLoaded } = useUser();
   const userId = user?.id || '';
   const { trackRecent, currentView, navigateTo } = useWorkspace();
+  const { role, canWrite, isLoaded: roleLoaded } = useWorkspaceRole();
 
   const [filterTab, setFilterTab] = useState<FilterTab>(restorePageNav());
   const [documents, setDocuments] = useState<PageDocument[]>([]);
@@ -603,8 +605,9 @@ export default function PageTab() {
           pinned: openDoc.pinned,
         }}
         userId={userId}
+        readOnly={!canWrite}
         onBack={() => setOpenDoc(null)}
-        onSave={handleSaveContent}
+        onSave={canWrite ? handleSaveContent : undefined}
         onNavigate={handleNavigateToResource}
       />
     );
@@ -624,12 +627,18 @@ export default function PageTab() {
           <input className={styles.topBarSearchInput} placeholder="Search documents" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
         </div>
         <div className={styles.topBarActions}>
-          <button className={styles.newDocBtn} onClick={() => openSaveModal()}>+ New document</button>
+          {canWrite && <button className={styles.newDocBtn} onClick={() => openSaveModal()}>+ New document</button>}
+          {roleLoaded && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 28, padding: '0 8px', borderRadius: 6, background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border-subtle)', fontSize: 11, fontWeight: 500, color: 'var(--ws-text-tertiary)' }}>
+              {role === 'owner' ? 'Owner' : role === 'admin' ? 'Admin' : role === 'editor' ? 'Editor' : 'Viewer'}
+            </div>
+          )}
           <button className={styles.helpBtn} title="Help">?</button>
         </div>
       </div>
 
       {/* ── Hero cards ── */}
+      {canWrite && (
       <div className={styles.heroSection}>
         <div className={styles.heroCards}>
           <div className={styles.heroCard} onClick={() => openSaveModal()}>
@@ -649,6 +658,7 @@ export default function PageTab() {
           </div>
         </div>
       </div>
+      )}
 
       {/* ── Filter tabs ── */}
       <div className={styles.filterBar}>
@@ -675,7 +685,7 @@ export default function PageTab() {
             <div className={styles.docsEmpty}>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, padding: '20px 0' }}>
                 <div style={{ width: 56, height: 56, borderRadius: 14, background: 'rgba(251,191,36,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><PageDocIcon size={28} style={{ color: 'var(--ws-text-quaternary)' }} /></div>
-                {filterTab === 'favorites' ? (<><span style={{ fontSize: 15, fontWeight: 600 }}>No favorited documents</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>Star a document to add it to your favorites.</span></>) : searchQuery ? (<><span style={{ fontSize: 15, fontWeight: 600 }}>No results found</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>Try a different search term.</span></>) : (<><span style={{ fontSize: 15, fontWeight: 600 }}>No documents yet</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', maxWidth: 360, textAlign: 'center', lineHeight: 1.5 }}>Create your first document to start writing reports and collaborating.</span><button className={styles.newDocBtn} style={{ marginTop: 4 }} onClick={() => openSaveModal()}>+ New document</button></>)}
+                {filterTab === 'favorites' ? (<><span style={{ fontSize: 15, fontWeight: 600 }}>No favorited documents</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>Star a document to add it to your favorites.</span></>) : searchQuery ? (<><span style={{ fontSize: 15, fontWeight: 600 }}>No results found</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>Try a different search term.</span></>) : (<><span style={{ fontSize: 15, fontWeight: 600 }}>No documents yet</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', maxWidth: 360, textAlign: 'center', lineHeight: 1.5 }}>Create your first document to start writing reports and collaborating.</span>{canWrite && <button className={styles.newDocBtn} style={{ marginTop: 4 }} onClick={() => openSaveModal()}>+ New document</button>}</>)}
               </div>
             </div>
           ) : filtered.map(doc => (
@@ -696,6 +706,7 @@ export default function PageTab() {
       </div>
 
       {/* ── Reference examples ── */}
+      {canWrite && (
       <div className={styles.examplesSection}>
         <h2 className={styles.examplesTitle}>Explore reference examples</h2>
         <p className={styles.examplesSubtitle}>Get started using example Page documents and templates from Marketplace</p>
@@ -708,14 +719,19 @@ export default function PageTab() {
           ))}
         </div>
       </div>
+      )}
 
       {/* ── Context menu ── */}
       {ctxMenu && (
         <div className={styles.ctxMenu} style={{ left: ctxMenu.x, top: ctxMenu.y }}>
           <button className={styles.ctxMenuItem} onClick={() => { handleOpenDoc(ctxMenu.doc); setCtxMenu(null); }}><svg className={styles.ctxMenuIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 14l3-1L13.5 4.5a1.4 1.4 0 00-2-2L3 11l-1 3z" /></svg>Open</button>
-          <button className={styles.ctxMenuItem} onClick={() => handleDuplicate(ctxMenu.doc)}><svg className={styles.ctxMenuIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="5" y="5" width="9" height="9" rx="1.5" /><path d="M5 11H3.5A1.5 1.5 0 012 9.5v-7A1.5 1.5 0 013.5 1h7A1.5 1.5 0 0112 2.5V5" /></svg>Duplicate</button>
-          <div className={styles.ctxMenuDivider} />
-          <button className={`${styles.ctxMenuItem} ${styles.ctxMenuItemDanger}`} onClick={() => handleDelete(ctxMenu.doc)}><svg className={styles.ctxMenuIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 4h12M5 4V2.5A.5.5 0 015.5 2h5a.5.5 0 01.5.5V4M6.5 7v4M9.5 7v4" /><path d="M3.5 4l.5 9.5a1 1 0 001 .5h6a1 1 0 001-.5L12.5 4" /></svg>Move to trash</button>
+          {canWrite && (
+            <>
+              <button className={styles.ctxMenuItem} onClick={() => handleDuplicate(ctxMenu.doc)}><svg className={styles.ctxMenuIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="5" y="5" width="9" height="9" rx="1.5" /><path d="M5 11H3.5A1.5 1.5 0 012 9.5v-7A1.5 1.5 0 013.5 1h7A1.5 1.5 0 0112 2.5V5" /></svg>Duplicate</button>
+              <div className={styles.ctxMenuDivider} />
+              <button className={`${styles.ctxMenuItem} ${styles.ctxMenuItemDanger}`} onClick={() => handleDelete(ctxMenu.doc)}><svg className={styles.ctxMenuIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 4h12M5 4V2.5A.5.5 0 015.5 2h5a.5.5 0 01.5.5V4M6.5 7v4M9.5 7v4" /><path d="M3.5 4l.5 9.5a1 1 0 001 .5h6a1 1 0 001-.5L12.5 4" /></svg>Move to trash</button>
+            </>
+          )}
         </div>
       )}
 

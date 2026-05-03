@@ -24,6 +24,7 @@ import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import styles from './folio.module.css';
 import { BlockPicker, BlockHandle, ResourcePicker, OntologyPicker, type ResourceItem, type OntologySelection } from './blocks';
+import { ShareModal } from './sidebar/ShareModal';
 import { BlockSidebar, type BlockData, type CurrentDateSettings, type LaTeXSettings, type TableSettings } from './sidebar';
 // CalloutConfig getPreset no longer needed — CalloutBlock has built-in themes
 import { QUOTE_STYLES, type QuoteSettings } from './sidebar/QuoteConfig';
@@ -56,6 +57,7 @@ interface FolioDoc {
 interface FolioEditorProps {
   doc: FolioDoc;
   userId: string;
+  readOnly?: boolean;
   onBack: () => void;
   onSave?: (content: string) => void;
   /** Called when user clicks a resource link — parent handles navigation */
@@ -126,7 +128,7 @@ const BLOCKS = [
 // COMPONENT
 // ============================================================================
 
-export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEditorProps) {
+export default function FolioEditor({ doc, userId, readOnly, onBack, onNavigate, onSave }: FolioEditorProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const [starred, setStarred] = useState(doc.pinned || false);
   const [blockType, setBlockType] = useState('p');
@@ -145,6 +147,9 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showResourcePicker, setShowResourcePicker] = useState(false);
   const [showOntologyPicker, setShowOntologyPicker] = useState(false);
+
+  // ── Share State ──
+  const [showShareModal, setShowShareModal] = useState(false);
 
   // ── Backlinks State ──
   const [inboundLinks, setInboundLinks] = useState<any[]>([]);
@@ -308,22 +313,25 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
 
   /** Called on every input */
   const triggerAutoSave = useCallback(() => {
+    if (readOnly) return;
     isDirty.current = true;
     pendingSave.current = true;
     snapshotContent(); // ← update latestContent immediately
     setSaveStatus('unsaved');
     flushSave();
-  }, [flushSave, snapshotContent]);
+  }, [flushSave, snapshotContent, readOnly]);
 
   /** Manual save (Cmd+S) */
   const manualSave = useCallback(() => {
+    if (readOnly) return;
     snapshotContent();
     pendingSave.current = true;
     flushSave();
-  }, [flushSave, snapshotContent]);
+  }, [flushSave, snapshotContent, readOnly]);
 
   /** Beacon save using latestContent ref (works even after DOM unmount) */
   const doBeaconSave = useCallback(() => {
+    if (readOnly) return; // viewers should never fire beacon saves
     if (!userId || !doc.id) return;
     const payload = JSON.stringify({ fileId: doc.id, userId, content: latestContent.current });
     try {
@@ -331,7 +339,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
     } catch {
       try { fetch(SAVE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true }); } catch { }
     }
-  }, [userId, doc.id]);
+  }, [userId, doc.id, readOnly]);
 
   // ── visibilitychange ──
   useEffect(() => {
@@ -386,6 +394,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
   useEffect(() => {
     return () => {
       if (saveTimer.current) clearTimeout(saveTimer.current);
+      if (readOnly) return; // viewers should never fire beacon saves
       // latestContent.current is always fresh — updated on every input
       // No need to read from editorRef (which may be null by now)
       if (userId && doc.id && latestContent.current) {
@@ -2279,24 +2288,34 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
         <button className={styles.menuItem}>Help {I.chev}</button>
         <div className={styles.menuSpacer} />
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 12 }}>
-          <div className={styles.statusDot} style={{ background: saveStatus === 'saved' ? '#238551' : saveStatus === 'saving' ? '#d4a82a' : '#8E8E93' }} />
-          <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', marginRight: 4 }}>
-            {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'unsaved' ? 'Unsaved' : 'Saved'}
-          </span>
-          <button className={styles.statusBtn}>
-            <svg width={12} height={12} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M2 12l3-1L13 3a1.4 1.4 0 00-2-2L3 9l-1 3z" /></svg>
-            {editMode === 'editing' ? 'Editing' : 'Viewing'} {I.chev}
-          </button>
-          <button className={styles.statusBtn}>Actions {I.chev}</button>
-          <button className={styles.statusBtn}>Share</button>
+          {readOnly ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 8px', background: 'rgba(251,191,36,0.1)', color: '#D97706', borderRadius: 4, fontSize: 11, fontWeight: 600 }}>
+              <svg width={10} height={10} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+              View only
+            </div>
+          ) : (
+            <>
+              <div className={styles.statusDot} style={{ background: saveStatus === 'saved' ? '#238551' : saveStatus === 'saving' ? '#d4a82a' : '#8E8E93' }} />
+              <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', marginRight: 4 }}>
+                {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'unsaved' ? 'Unsaved' : 'Saved'}
+              </span>
+              <button className={styles.statusBtn}>
+                <svg width={12} height={12} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M2 12l3-1L13 3a1.4 1.4 0 00-2-2L3 9l-1 3z" /></svg>
+                {editMode === 'editing' ? 'Editing' : 'Viewing'} {I.chev}
+              </button>
+              <button className={styles.statusBtn}>Actions {I.chev}</button>
+            </>
+          )}
+          <button className={styles.statusBtn} onClick={() => setShowShareModal(true)}>Share</button>
         </div>
       </div>
 
       {/* TOOLBAR */}
-      <div className={styles.toolbar}>
-        <button className={styles.toolBtn} onClick={() => exec('undo')} title="Undo">{I.undo}</button>
-        <button className={styles.toolBtn} onClick={() => exec('redo')} title="Redo">{I.redo}</button>
-        <div className={styles.toolDivider} />
+      {!readOnly && (
+        <div className={styles.toolbar}>
+          <button className={styles.toolBtn} onClick={() => exec('undo')} title="Undo">{I.undo}</button>
+          <button className={styles.toolBtn} onClick={() => exec('redo')} title="Redo">{I.redo}</button>
+          <div className={styles.toolDivider} />
         <button className={styles.toolWidgetBtn} title="Insert block" onClick={() => {
           // Save cursor position before picker steals focus
           const sel = window.getSelection();
@@ -2412,6 +2431,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
           <button className={styles.toolBtn} title="Settings">{I.settings}</button>
         </div>
       </div>
+      )}
 
       {/* BODY */}
       <div className={styles.body}>
@@ -2549,7 +2569,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
             <div
               ref={editorRef}
               className={styles.editorContent}
-              contentEditable={editMode === 'editing'}
+              contentEditable={readOnly ? false : editMode === 'editing'}
               suppressContentEditableWarning
               onInput={handleInput}
               onPaste={handlePaste}
@@ -2558,13 +2578,13 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
               onClick={handleEditorClick}
               onDragOver={handleDragOver}
               onDrop={handleDrop}
-              data-placeholder="Start typing, or press / to insert a widget…"
+              data-placeholder={readOnly ? "" : "Start typing, or press / to insert a widget…"}
               spellCheck
             />
           
 
             {/* ── Slash Command Menu ── */}
-            {slashMenuOpen && (() => {
+            {slashMenuOpen && !readOnly && (() => {
               const SLASH_ITEMS: Array<{id:string;label:string;icon:string;category:string}> = [
                 { id: 'paragraph', label: 'Text', icon: '📝', category: 'Basic' },
                 { id: 'h1', label: 'Heading 1', icon: 'H₁', category: 'Basic' },
@@ -2714,6 +2734,15 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
           userId={userId}
           onSelect={handleOntologySelect}
           onClose={() => setShowOntologyPicker(false)}
+        />
+      )}
+
+      {/* Share Modal */}
+      {showShareModal && (
+        <ShareModal 
+          pageId={doc.id} 
+          canManage={!readOnly} 
+          onClose={() => setShowShareModal(false)} 
         />
       )}
     </div>
