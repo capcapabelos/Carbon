@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { useOrganization } from '@clerk/nextjs';
 import { createPortal } from 'react-dom';
+import { toast } from 'sonner';
 
 interface ShareModalProps {
   pageId: string;
@@ -67,7 +68,14 @@ export function ShareModal({ pageId, onClose, canManage }: ShareModalProps) {
           return [...filtered, newShare];
         });
         setSelectedUser('');
+        const targetName = selectedUser ? getMemberName(selectedUser) : 'Everyone in Workspace';
+        toast.success(`Shared with ${targetName}`, { description: `Permission: Can ${selectedPermission}` });
+      } else {
+        const errText = await res.text().catch(() => 'Unknown error');
+        toast.error('Failed to share', { description: errText });
       }
+    } catch (err) {
+      toast.error('Network error', { description: 'Could not reach the server. Please try again.' });
     } finally {
       setIsSaving(false);
     }
@@ -85,9 +93,13 @@ export function ShareModal({ pageId, onClose, canManage }: ShareModalProps) {
       
       if (res.ok) {
         setShares(prev => prev.filter(s => s.id !== shareId));
+        toast.success('Access removed');
+      } else {
+        toast.error('Failed to remove access');
       }
     } catch (e) {
       console.error(e);
+      toast.error('Network error', { description: 'Could not reach the server.' });
     }
   };
 
@@ -191,7 +203,7 @@ export function ShareModal({ pageId, onClose, canManage }: ShareModalProps) {
         </div>
         
         <div style={{ padding: '16px 24px', background: 'var(--ws-bg-elevated)', borderTop: '1px solid var(--ws-border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <button style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: '1px solid var(--ws-border)', padding: '6px 12px', borderRadius: 6, color: 'var(--ws-text)', fontSize: 13, fontWeight: 500, cursor: 'pointer' }} onClick={() => { navigator.clipboard.writeText(window.location.href); alert('Link copied!'); }}>
+          <button style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: '1px solid var(--ws-border)', padding: '6px 12px', borderRadius: 6, color: 'var(--ws-text)', fontSize: 13, fontWeight: 500, cursor: 'pointer' }} onClick={() => { navigator.clipboard.writeText(window.location.href).then(() => toast.success('Link copied to clipboard')).catch(() => toast.error('Failed to copy link')); }}>
             <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
             Copy link
           </button>

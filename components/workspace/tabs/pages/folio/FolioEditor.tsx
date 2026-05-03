@@ -2585,26 +2585,27 @@ export default function FolioEditor({ doc, userId, readOnly, onBack, onNavigate,
 
             {/* ── Slash Command Menu ── */}
             {slashMenuOpen && !readOnly && (() => {
-              const SLASH_ITEMS: Array<{id:string;label:string;icon:string;category:string}> = [
-                { id: 'paragraph', label: 'Text', icon: '📝', category: 'Basic' },
-                { id: 'h1', label: 'Heading 1', icon: 'H₁', category: 'Basic' },
-                { id: 'h2', label: 'Heading 2', icon: 'H₂', category: 'Basic' },
-                { id: 'h3', label: 'Heading 3', icon: 'H₃', category: 'Basic' },
-                { id: 'checklist', label: 'To-do / Checklist', icon: '☑', category: 'Basic' },
-                { id: 'quote', label: 'Quote', icon: '❝', category: 'Basic' },
-                { id: 'callout', label: 'Callout', icon: '💡', category: 'Basic' },
-                { id: 'divider', label: 'Divider', icon: '—', category: 'Basic' },
-                { id: 'toggle', label: 'Toggle', icon: '▸', category: 'Basic' },
-                { id: 'code-block', label: 'Code Block', icon: '⟨/⟩', category: 'Media' },
-                { id: 'image', label: 'Image', icon: '🖼', category: 'Media' },
-                { id: 'video', label: 'Video', icon: '▶', category: 'Media' },
-                { id: 'file', label: 'File Attachment', icon: '📎', category: 'Media' },
-                { id: 'bookmark', label: 'Bookmark', icon: '🔖', category: 'Media' },
-                { id: 'table', label: 'Table', icon: '▦', category: 'Advanced' },
-                { id: 'math-equation', label: 'Math Equation', icon: '∑', category: 'Advanced' },
-                { id: 'mermaid', label: 'Mermaid Diagram', icon: '📊', category: 'Advanced' },
-                { id: 'columns', label: 'Columns', icon: '❚❚', category: 'Advanced' },
-                { id: 'page-break', label: 'Page Break', icon: '⸻', category: 'Advanced' },
+              const si = (d: string) => <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={d}/></svg>;
+              const SLASH_ITEMS: Array<{id:string;label:string;icon:React.ReactNode;category:string}> = [
+                { id: 'paragraph', label: 'Text', icon: si('M4 7V4h16v3M9 20h6M12 4v16'), category: 'Basic' },
+                { id: 'h1', label: 'Heading 1', icon: <span style={{ fontSize: 13, fontWeight: 700, fontFamily: 'var(--font-mono, monospace)' }}>H1</span>, category: 'Basic' },
+                { id: 'h2', label: 'Heading 2', icon: <span style={{ fontSize: 13, fontWeight: 700, fontFamily: 'var(--font-mono, monospace)' }}>H2</span>, category: 'Basic' },
+                { id: 'h3', label: 'Heading 3', icon: <span style={{ fontSize: 13, fontWeight: 700, fontFamily: 'var(--font-mono, monospace)' }}>H3</span>, category: 'Basic' },
+                { id: 'checklist', label: 'To-do list', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>, category: 'Basic' },
+                { id: 'quote', label: 'Quote', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.76-2.02-2-2H5C3.74 3 3 3.77 3 5v3c0 1.25.75 2 2 2h2c0 4-2 6-4 6zM15 21c3 0 7-1 7-8V5c0-1.25-.76-2.02-2-2h-3c-1.27 0-2 .77-2 2v3c0 1.25.75 2 2 2h2c0 4-2 6-4 6z"/></svg>, category: 'Basic' },
+                { id: 'callout', label: 'Callout', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>, category: 'Basic' },
+                { id: 'divider', label: 'Divider', icon: si('M3 12h18'), category: 'Basic' },
+                { id: 'toggle', label: 'Toggle', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18l6-6-6-6"/></svg>, category: 'Basic' },
+                { id: 'code-block', label: 'Code block', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>, category: 'Media' },
+                { id: 'image', label: 'Image', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>, category: 'Media' },
+                { id: 'video', label: 'Video', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>, category: 'Media' },
+                { id: 'file', label: 'File attachment', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>, category: 'Media' },
+                { id: 'bookmark', label: 'Bookmark', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/></svg>, category: 'Media' },
+                { id: 'table', label: 'Table', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>, category: 'Advanced' },
+                { id: 'math-equation', label: 'Math equation', icon: <span style={{ fontSize: 14, fontWeight: 600, fontFamily: 'var(--font-mono, monospace)', fontStyle: 'italic' }}>fx</span>, category: 'Advanced' },
+                { id: 'mermaid', label: 'Diagram', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><path d="M10 7h4M14 7v3a4 4 0 004 4h3"/></svg>, category: 'Advanced' },
+                { id: 'columns', label: 'Columns', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/></svg>, category: 'Advanced' },
+                { id: 'page-break', label: 'Page break', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h4M17 12h4M8 12h2M14 12h.01"/><path d="M5 4h14a2 2 0 012 2v3M3 15v3a2 2 0 002 2h14a2 2 0 002-2v-3"/></svg>, category: 'Advanced' },
               ];
               const q = slashQuery.toLowerCase();
               const filtered = q ? SLASH_ITEMS.filter(i => i.label.toLowerCase().includes(q) || i.category.toLowerCase().includes(q)) : SLASH_ITEMS;
