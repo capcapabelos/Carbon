@@ -316,6 +316,39 @@ c.JupyterHub.tornado_settings = _tornado_settings
 
 
 # ──────────────────────────────────────────────────────────────────
+# Single-user server (jupyterhub-singleuser / JupyterLab)
+# ──────────────────────────────────────────────────────────────────
+#
+# The CSP + cookie config above ONLY covers /hub/* — once the user lands
+# on /user/<name>/lab, that's served by an independent jupyterhub-singleuser
+# process with its own tornado settings. Two defaults break the iframe:
+#
+#   - jupyterhub-singleuser hard-codes `Content-Security-Policy:
+#     frame-ancestors 'none'` (assumes top-level access only). Chrome
+#     refuses to render the iframe → user sees a blank/error frame.
+#   - The single-user server's `_xsrf` cookie is set without SameSite, so
+#     Chrome defaults it to Lax and drops it on cross-site fetches → all
+#     subsequent JupyterLab API/WS calls go without auth.
+#
+# Both are fixed by passing equivalent settings via `--ServerApp.tornado_settings`.
+# The arg is parsed by traitlets as JSON (json.dumps below produces the
+# right shape with bare-true/false). Only emitted when we actually have
+# allowed ancestors; otherwise we leave the secure defaults in place.
+import json  # noqa: E402
+
+if _allowed_ancestors:
+    _singleuser_csp = "frame-ancestors 'self' " + " ".join(_allowed_ancestors)
+    _singleuser_tornado_settings = {
+        "headers": {"Content-Security-Policy": _singleuser_csp},
+        "cookie_options": {"samesite": "None", "secure": True},
+        "xsrf_cookie_kwargs": {"samesite": "None", "secure": True},
+    }
+    c.Spawner.args = [
+        f"--ServerApp.tornado_settings={json.dumps(_singleuser_tornado_settings)}",
+    ]
+
+
+# ──────────────────────────────────────────────────────────────────
 # Logging
 # ──────────────────────────────────────────────────────────────────
 
