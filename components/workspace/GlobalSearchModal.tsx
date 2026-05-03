@@ -155,6 +155,22 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
           for (const tp of (data.objectTypes || [])) {
             items.push({ id: `type-${tp.id}`, category: 'objectType', name: tp.name, subtitle: 'Object type', color: tp.color, icon: tp.icon || 'cube', badge: 'Object Types', nav: { type: 'model', deepState: { objectTypeId: tp.id } } });
           }
+          // Notepad content matches — pages whose body text contains the
+          // search term. Shown in a dedicated "Pages" group with a snippet.
+          for (const pg of (data.pages || [])) {
+            items.push({
+              id: `page-${pg.id}`,
+              category: 'file',
+              name: pg.name,
+              subtitle: pg.snippet || undefined,
+              path: 'page',
+              badge: 'Pages',
+              icon: 'document',
+              color: '#FBBF24',
+              metadata: pg.metadata,
+              nav: { type: 'pages', deepState: { fileId: pg.id, projectId: pg.projectId } },
+            });
+          }
         }
       } catch (err) { console.error('[GlobalSearch]', err); }
       finally { setSearching(false); }
@@ -280,7 +296,7 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
             ref={inputRef}
             value={query}
             onChange={e => setQuery(e.target.value)}
-            placeholder="Search apps, objects, files…"
+            placeholder="Search apps, objects, files, page content…"
             spellCheck={false}
             style={{
               flex: 1, background: 'transparent', border: 'none', outline: 'none',
@@ -452,9 +468,16 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
                           }
                           size={11}
                         />
-                        {item.subtitle && <span style={{ fontWeight: 400, marginLeft: 6, fontSize: 11, color: t.textTertiary }}>{item.subtitle}</span>}
+                        {item.subtitle && item.badge !== 'Pages' && <span style={{ fontWeight: 400, marginLeft: 6, fontSize: 11, color: t.textTertiary }}>{item.subtitle}</span>}
                       </div>
-                      {item.path && item.category === 'file' && (
+                      {/* Page content snippet — rendered as a second line with
+                          italic styling to distinguish body-match from title-match. */}
+                      {item.badge === 'Pages' && item.subtitle && (
+                        <div style={{ fontSize: 11.5, color: t.textTertiary, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontStyle: 'italic', lineHeight: 1.4 }}>
+                          {item.subtitle}
+                        </div>
+                      )}
+                      {item.path && item.category === 'file' && item.badge !== 'Pages' && (
                         <div style={{ fontSize: 11, color: t.textQuaternary, marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.path}</div>
                       )}
                     </div>
