@@ -120,6 +120,72 @@
 .sidebarBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text-secondary); }
 .sidebarBtnActive { color: #2d72d2; background: rgba(45,114,210,0.08); }
 
+/* ── Sidebar Panels (Outline, Links, History, Info) ── */
+.sidebarPanel {
+  width: 280px;
+  border-right: 1px solid var(--ws-border);
+  background: var(--ws-bg-elevated);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.sidebarPanelHeader {
+  padding: 16px 16px 12px;
+  border-bottom: 1px solid var(--ws-border-subtle);
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--ws-text);
+}
+.sidebarPanelContent {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.sidebarPanelSectionTitle {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ws-text-quaternary);
+  text-transform: uppercase;
+  margin-bottom: 8px;
+  letter-spacing: 0.5px;
+}
+.sidebarPanelEmpty {
+  font-size: 13px;
+  color: var(--ws-text-muted);
+  font-style: italic;
+}
+.sidebarPanelList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sidebarPanelListItem {
+  padding: 8px 10px;
+  background: var(--ws-bg);
+  border-radius: 6px;
+  border: 1px solid var(--ws-border-subtle);
+  cursor: pointer;
+  transition: all 0.1s;
+}
+.sidebarPanelListItem:hover {
+  background: var(--ws-bg-hover);
+  border-color: var(--ws-border);
+}
+.sidebarPanelListItemTitle {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sidebarPanelListItemSubtitle {
+  font-size: 11px;
+  color: var(--ws-text-muted);
+  margin-top: 2px;
+}
+
 /* ══════════════════════════════════════════════════════════════
    CANVAS — the background area behind the paper
    ══════════════════════════════════════════════════════════════ */

@@ -25,6 +25,9 @@ import 'katex/dist/katex.min.css';
 import styles from './folio.module.css';
 import { BlockPicker, BlockHandle, ResourcePicker, OntologyPicker, type ResourceItem, type OntologySelection } from './blocks';
 import { ShareModal } from './sidebar/ShareModal';
+import { SlashMenu } from './components/SlashMenu';
+import { FolioHeader } from './components/FolioHeader';
+import { FolioErrorBoundary } from './components/FolioErrorBoundary';
 import { BlockSidebar, type BlockData, type CurrentDateSettings, type LaTeXSettings, type TableSettings } from './sidebar';
 // CalloutConfig getPreset no longer needed — CalloutBlock has built-in themes
 import { QUOTE_STYLES, type QuoteSettings } from './sidebar/QuoteConfig';
@@ -128,7 +131,7 @@ const BLOCKS = [
 // COMPONENT
 // ============================================================================
 
-export default function FolioEditor({ doc, userId, readOnly, onBack, onNavigate, onSave }: FolioEditorProps) {
+export function FolioEditorInner({ doc, userId, readOnly, onBack, onNavigate, onSave }: FolioEditorProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const [starred, setStarred] = useState(doc.pinned || false);
   const [blockType, setBlockType] = useState('p');
@@ -469,6 +472,8 @@ export default function FolioEditor({ doc, userId, readOnly, onBack, onNavigate,
       }
     }
   }, [triggerAutoSave, slashMenuOpen]);
+
+
 
 
 
@@ -1437,6 +1442,25 @@ export default function FolioEditor({ doc, userId, readOnly, onBack, onNavigate,
     insertBlock(blockId);
   }, [insertBlock]);
 
+  const handleSlashSelect = useCallback((id: string) => {
+    if (['paragraph','h1','h2','h3'].includes(id)) {
+      const nd = slashAnchorNode.current;
+      if (nd && nd.textContent) {
+        const s2 = window.getSelection();
+        const t2 = nd.textContent;
+        const e2 = s2?.focusNode === nd ? s2.focusOffset : t2.length;
+        nd.textContent = t2.substring(0, slashStartOffset.current) + t2.substring(e2);
+      }
+      setSlashMenuOpen(false); setSlashQuery('');
+      if (id !== 'paragraph') {
+        const tag = id === 'h1' ? 'H1' : id === 'h2' ? 'H2' : 'H3';
+        exec('formatBlock', tag);
+      }
+    } else {
+      slashInsert(id);
+    }
+  }, [exec, slashInsert]);
+
   /** Handle ontology selection — insert object property or media block */
   const handleOntologySelect = useCallback((selection: OntologySelection) => {
     setShowOntologyPicker(false);
@@ -2243,72 +2267,17 @@ export default function FolioEditor({ doc, userId, readOnly, onBack, onNavigate,
   return (
     <div className={styles.container}>
 
-      {/* BREADCRUMB */}
-      <div className={styles.breadcrumb}>
-        <svg className={styles.breadcrumbLogo} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" onClick={onBack}>
-          <rect x="3" y="3" width="14" height="14" rx="2" /><path d="M3 7h14" />
-        </svg>
-        <span className={styles.breadcrumbSep}>›</span>
-        {doc.project_name && (
-          <>
-            <span className={styles.breadcrumbLink} onClick={() => {
-              if (onNavigate && doc.project_id) {
-                onNavigate({ type: 'project', projectId: doc.project_id, itemId: doc.project_id, name: doc.project_name || '' });
-              } else {
-                onBack();
-              }
-            }}>{doc.project_name}</span>
-            <span className={styles.breadcrumbSep}>›</span>
-          </>
-        )}
-        {doc.folder_name && (
-          <>
-            <span className={styles.breadcrumbLink} onClick={() => {
-              if (onNavigate && doc.project_id && doc.parent_id) {
-                onNavigate({ type: 'folder', projectId: doc.project_id, itemId: doc.parent_id, name: doc.folder_name || '', projectName: doc.project_name });
-              } else {
-                onBack();
-              }
-            }}>{doc.folder_name}</span>
-            <span className={styles.breadcrumbSep}>›</span>
-          </>
-        )}
-        <span className={styles.breadcrumbCurrent}>
-          {doc.name}
-          <svg className={`${styles.breadcrumbStar} ${starred ? styles.breadcrumbStarActive : ''}`} viewBox="0 0 16 16" fill={starred ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.2" onClick={() => setStarred(p => !p)}>
-            <path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" />
-          </svg>
-        </span>
-      </div>
-
-      {/* MENU BAR */}
-      <div className={styles.menuBar}>
-        <button className={styles.menuItem}>File {I.chev}</button>
-        <button className={styles.menuItem}>View {I.chev}</button>
-        <button className={styles.menuItem}>Help {I.chev}</button>
-        <div className={styles.menuSpacer} />
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 12 }}>
-          {readOnly ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 8px', background: 'rgba(251,191,36,0.1)', color: '#D97706', borderRadius: 4, fontSize: 11, fontWeight: 600 }}>
-              <svg width={10} height={10} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-              View only
-            </div>
-          ) : (
-            <>
-              <div className={styles.statusDot} style={{ background: saveStatus === 'saved' ? '#238551' : saveStatus === 'saving' ? '#d4a82a' : '#8E8E93' }} />
-              <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', marginRight: 4 }}>
-                {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'unsaved' ? 'Unsaved' : 'Saved'}
-              </span>
-              <button className={styles.statusBtn}>
-                <svg width={12} height={12} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M2 12l3-1L13 3a1.4 1.4 0 00-2-2L3 9l-1 3z" /></svg>
-                {editMode === 'editing' ? 'Editing' : 'Viewing'} {I.chev}
-              </button>
-              <button className={styles.statusBtn}>Actions {I.chev}</button>
-            </>
-          )}
-          <button className={styles.statusBtn} onClick={() => setShowShareModal(true)}>Share</button>
-        </div>
-      </div>
+      <FolioHeader
+        doc={doc}
+        onBack={onBack}
+        onNavigate={onNavigate}
+        starred={starred}
+        setStarred={setStarred}
+        readOnly={readOnly}
+        saveStatus={saveStatus}
+        editMode={editMode}
+        setShowShareModal={setShowShareModal}
+      />
 
       {/* TOOLBAR */}
       {!readOnly && (
@@ -2443,33 +2412,26 @@ export default function FolioEditor({ doc, userId, readOnly, onBack, onNavigate,
         </div>
 
         {activeSidebar === 'links' && (
-          <div style={{
-            width: 280,
-            borderRight: '1px solid var(--ws-border)',
-            background: 'var(--ws-bg-elevated)',
-            display: 'flex',
-            flexDirection: 'column',
-            overflowY: 'auto'
-          }}>
-            <div style={{ padding: '16px 16px 12px', borderBottom: '1px solid var(--ws-border-subtle)', fontWeight: 600, fontSize: 14, color: 'var(--ws-text)' }}>
+          <div className={styles.sidebarPanel}>
+            <div className={styles.sidebarPanelHeader}>
               References
             </div>
             {isFetchingLinks ? (
               <div style={{ padding: 20, textAlign: 'center', color: 'var(--ws-text-muted)' }}>Loading...</div>
             ) : (
-              <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 24 }}>
+              <div className={styles.sidebarPanelContent}>
                 
                 {/* Outbound Links */}
                 <div>
-                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ws-text-quaternary)', textTransform: 'uppercase', marginBottom: 8, letterSpacing: '0.5px' }}>
+                  <div className={styles.sidebarPanelSectionTitle}>
                     Links from this page ({outboundLinks.length})
                   </div>
                   {outboundLinks.length === 0 ? (
-                    <div style={{ fontSize: 13, color: 'var(--ws-text-muted)', fontStyle: 'italic' }}>No references found.</div>
+                    <div className={styles.sidebarPanelEmpty}>No references found.</div>
                   ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div className={styles.sidebarPanelList}>
                       {outboundLinks.map((link, i) => (
-                        <div key={i} style={{ padding: '8px 10px', background: 'var(--ws-bg)', borderRadius: 6, border: '1px solid var(--ws-border-subtle)', cursor: 'pointer' }}
+                        <div key={i} className={styles.sidebarPanelListItem}
                           onClick={() => {
                             if (onNavigate) {
                               onNavigate({
@@ -2480,10 +2442,10 @@ export default function FolioEditor({ doc, userId, readOnly, onBack, onNavigate,
                               });
                             }
                           }}>
-                          <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--ws-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          <div className={styles.sidebarPanelListItemTitle}>
                             {link.resource_name}
                           </div>
-                          <div style={{ fontSize: 11, color: 'var(--ws-text-muted)', marginTop: 2 }}>{link.resource_type}</div>
+                          <div className={styles.sidebarPanelListItemSubtitle}>{link.resource_type}</div>
                         </div>
                       ))}
                     </div>
@@ -2492,15 +2454,15 @@ export default function FolioEditor({ doc, userId, readOnly, onBack, onNavigate,
 
                 {/* Inbound Links */}
                 <div>
-                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ws-text-quaternary)', textTransform: 'uppercase', marginBottom: 8, letterSpacing: '0.5px' }}>
+                  <div className={styles.sidebarPanelSectionTitle}>
                     Linked to this page ({inboundLinks.length})
                   </div>
                   {inboundLinks.length === 0 ? (
-                    <div style={{ fontSize: 13, color: 'var(--ws-text-muted)', fontStyle: 'italic' }}>No pages link here.</div>
+                    <div className={styles.sidebarPanelEmpty}>No pages link here.</div>
                   ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div className={styles.sidebarPanelList}>
                       {inboundLinks.map((link, i) => (
-                        <div key={i} style={{ padding: '8px 10px', background: 'var(--ws-bg)', borderRadius: 6, border: '1px solid var(--ws-border-subtle)', cursor: 'pointer' }}
+                        <div key={i} className={styles.sidebarPanelListItem}
                           onClick={() => {
                             if (onNavigate) {
                               onNavigate({
@@ -2511,10 +2473,10 @@ export default function FolioEditor({ doc, userId, readOnly, onBack, onNavigate,
                               });
                             }
                           }}>
-                          <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--ws-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          <div className={styles.sidebarPanelListItemTitle}>
                             {link.pageName}
                           </div>
-                          <div style={{ fontSize: 11, color: 'var(--ws-text-muted)', marginTop: 2 }}>Updated {new Date(link.updatedAt).toLocaleDateString()}</div>
+                          <div className={styles.sidebarPanelListItemSubtitle}>Updated {new Date(link.updatedAt).toLocaleDateString()}</div>
                         </div>
                       ))}
                     </div>
@@ -2584,114 +2546,16 @@ export default function FolioEditor({ doc, userId, readOnly, onBack, onNavigate,
           
 
             {/* ── Slash Command Menu ── */}
-            {slashMenuOpen && !readOnly && (() => {
-              const si = (d: string) => <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={d}/></svg>;
-              const SLASH_ITEMS: Array<{id:string;label:string;icon:React.ReactNode;category:string}> = [
-                { id: 'paragraph', label: 'Text', icon: si('M4 7V4h16v3M9 20h6M12 4v16'), category: 'Basic' },
-                { id: 'h1', label: 'Heading 1', icon: <span style={{ fontSize: 13, fontWeight: 700, fontFamily: 'var(--font-mono, monospace)' }}>H1</span>, category: 'Basic' },
-                { id: 'h2', label: 'Heading 2', icon: <span style={{ fontSize: 13, fontWeight: 700, fontFamily: 'var(--font-mono, monospace)' }}>H2</span>, category: 'Basic' },
-                { id: 'h3', label: 'Heading 3', icon: <span style={{ fontSize: 13, fontWeight: 700, fontFamily: 'var(--font-mono, monospace)' }}>H3</span>, category: 'Basic' },
-                { id: 'checklist', label: 'To-do list', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>, category: 'Basic' },
-                { id: 'quote', label: 'Quote', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.76-2.02-2-2H5C3.74 3 3 3.77 3 5v3c0 1.25.75 2 2 2h2c0 4-2 6-4 6zM15 21c3 0 7-1 7-8V5c0-1.25-.76-2.02-2-2h-3c-1.27 0-2 .77-2 2v3c0 1.25.75 2 2 2h2c0 4-2 6-4 6z"/></svg>, category: 'Basic' },
-                { id: 'callout', label: 'Callout', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>, category: 'Basic' },
-                { id: 'divider', label: 'Divider', icon: si('M3 12h18'), category: 'Basic' },
-                { id: 'toggle', label: 'Toggle', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18l6-6-6-6"/></svg>, category: 'Basic' },
-                { id: 'code-block', label: 'Code block', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>, category: 'Media' },
-                { id: 'image', label: 'Image', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>, category: 'Media' },
-                { id: 'video', label: 'Video', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>, category: 'Media' },
-                { id: 'file', label: 'File attachment', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>, category: 'Media' },
-                { id: 'bookmark', label: 'Bookmark', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/></svg>, category: 'Media' },
-                { id: 'table', label: 'Table', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>, category: 'Advanced' },
-                { id: 'math-equation', label: 'Math equation', icon: <span style={{ fontSize: 14, fontWeight: 600, fontFamily: 'var(--font-mono, monospace)', fontStyle: 'italic' }}>fx</span>, category: 'Advanced' },
-                { id: 'mermaid', label: 'Diagram', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><path d="M10 7h4M14 7v3a4 4 0 004 4h3"/></svg>, category: 'Advanced' },
-                { id: 'columns', label: 'Columns', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/></svg>, category: 'Advanced' },
-                { id: 'page-break', label: 'Page break', icon: <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h4M17 12h4M8 12h2M14 12h.01"/><path d="M5 4h14a2 2 0 012 2v3M3 15v3a2 2 0 002 2h14a2 2 0 002-2v-3"/></svg>, category: 'Advanced' },
-              ];
-              const q = slashQuery.toLowerCase();
-              const filtered = q ? SLASH_ITEMS.filter(i => i.label.toLowerCase().includes(q) || i.category.toLowerCase().includes(q)) : SLASH_ITEMS;
-              const safeIdx = Math.min(slashSelectedIdx, Math.max(0, filtered.length - 1));
-
-              // Expose select function for Enter key
-              (window as any).__slashMenuSelect = () => {
-                if (filtered[safeIdx]) {
-                  const item = filtered[safeIdx];
-                  if (['paragraph','h1','h2','h3'].includes(item.id)) {
-                    const nd = slashAnchorNode.current;
-                    if (nd && nd.textContent) {
-                      const s2 = window.getSelection();
-                      const t2 = nd.textContent;
-                      const e2 = s2?.focusNode === nd ? s2.focusOffset : t2.length;
-                      nd.textContent = t2.substring(0, slashStartOffset.current) + t2.substring(e2);
-                    }
-                    setSlashMenuOpen(false); setSlashQuery('');
-                    if (item.id !== 'paragraph') {
-                      const tag = item.id === 'h1' ? 'H1' : item.id === 'h2' ? 'H2' : 'H3';
-                      exec('formatBlock', tag);
-                    }
-                  } else {
-                    slashInsert(item.id);
-                  }
-                }
-              };
-
-              if (filtered.length === 0) return null;
-
-              return (
-                <div style={{
-                  position: 'absolute',
-                  left: slashMenuPos.x,
-                  top: slashMenuPos.y,
-                  width: 280,
-                  maxHeight: 320,
-                  overflowY: 'auto',
-                  background: 'var(--ws-bg-elevated)',
-                  border: '1px solid var(--ws-border-strong)',
-                  borderRadius: 10,
-                  boxShadow: '0 8px 32px var(--ws-shadow-heavy)',
-                  zIndex: 100,
-                  padding: '6px 0',
-                }}>
-                  <div style={{ padding: '4px 12px 6px', fontSize: 11, fontWeight: 600, color: 'var(--ws-text-quaternary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                    {q ? `Results for "/${q}"` : 'Insert block'}
-                  </div>
-                  {filtered.map((item, i) => (
-                    <button
-                      key={item.id}
-                      onMouseDown={(ev) => { ev.preventDefault(); ev.stopPropagation();
-                        if (['paragraph','h1','h2','h3'].includes(item.id)) {
-                          const nd = slashAnchorNode.current;
-                          if (nd && nd.textContent) {
-                            const s2 = window.getSelection();
-                            const t2 = nd.textContent;
-                            const e2 = s2?.focusNode === nd ? s2.focusOffset : t2.length;
-                            nd.textContent = t2.substring(0, slashStartOffset.current) + t2.substring(e2);
-                          }
-                          setSlashMenuOpen(false); setSlashQuery('');
-                          if (item.id !== 'paragraph') {
-                            const tag = item.id === 'h1' ? 'H1' : item.id === 'h2' ? 'H2' : 'H3';
-                            exec('formatBlock', tag);
-                          }
-                        } else { slashInsert(item.id); }
-                      }}
-                      onMouseEnter={() => setSlashSelectedIdx(i)}
-                      style={{
-                        display: 'flex', alignItems: 'center', gap: 10,
-                        width: '100%', padding: '8px 14px', border: 'none',
-                        background: i === safeIdx ? 'var(--ws-bg-hover)' : 'transparent',
-                        color: 'var(--ws-text)', fontSize: 13, cursor: 'pointer',
-                        fontFamily: 'inherit', textAlign: 'left' as const,
-                        borderLeft: i === safeIdx ? '2px solid var(--ws-primary)' : '2px solid transparent',
-                        transition: 'background 0.1s',
-                      }}
-                    >
-                      <span style={{ width: 28, height: 28, borderRadius: 6, background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, flexShrink: 0 }}>{item.icon}</span>
-                      <span style={{ fontWeight: 500 }}>{item.label}</span>
-                    </button>
-                  ))}
-                </div>
-              );
-            })()}
-</div>
+            {slashMenuOpen && !readOnly && (
+              <SlashMenu
+                query={slashQuery}
+                selectedIdx={slashSelectedIdx}
+                position={slashMenuPos}
+                onSelect={handleSlashSelect}
+                onHover={setSlashSelectedIdx}
+              />
+            )}
+          </div>
         </div>
 
         {/* Block Configurator Sidebar — opens when a block is selected, stays open until user closes */}
@@ -2747,5 +2611,13 @@ export default function FolioEditor({ doc, userId, readOnly, onBack, onNavigate,
         />
       )}
     </div>
+  );
+}
+
+export default function FolioEditor(props: FolioEditorProps) {
+  return (
+    <FolioErrorBoundary>
+      <FolioEditorInner {...props} />
+    </FolioErrorBoundary>
   );
 }
