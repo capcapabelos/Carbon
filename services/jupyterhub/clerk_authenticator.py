@@ -26,7 +26,12 @@ Caching:
                       hammering Supabase on every page nav
 
 Required env vars:
-  CLERK_FRONTEND_API           e.g. clerk.nodeworkspace.com
+  CLERK_FRONTEND_API           Clerk Frontend API host(s). Single host
+                               (e.g. ``clerk.nodeworkspace.com``) or a
+                               comma-separated list to accept JWTs from
+                               multiple instances simultaneously, e.g.
+                               ``still-pika-81.clerk.accounts.dev,clerk.nodeworkspace.com``
+                               so dev + prod share one Hub deployment.
   SUPABASE_URL                 e.g. https://x.supabase.co
   SUPABASE_SERVICE_ROLE_KEY    server-side Supabase key
 
@@ -57,7 +62,18 @@ logger = logging.getLogger(__name__)
 # ──────────────────────────────────────────────────────────────────
 
 
-CLERK_FRONTEND_API = os.environ.get("CLERK_FRONTEND_API", "").rstrip("/")
+# Comma-separated list of Clerk Frontend API hosts. Each one publishes
+# its own JWKS at /.well-known/jwks.json and signs JWTs with kids from
+# its own keypair. Listing several lets the same Hub deployment validate
+# tokens from multiple instances simultaneously — typical setup is dev
+# (still-pika-NN.clerk.accounts.dev) + prod (clerk.<your-domain>) so a
+# single Railway service serves both your local frontend and Vercel prod.
+# Single-host strings stay backwards compatible (a list of one).
+CLERK_FRONTEND_APIS: list[str] = [
+    host.strip().rstrip("/")
+    for host in os.environ.get("CLERK_FRONTEND_API", "").split(",")
+    if host.strip()
+]
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
 SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
 
@@ -95,27 +111,56 @@ _jwks_cache: dict[str, Any] = {"keys": None, "fetched_at": 0.0}
 
 
 async def get_clerk_jwks() -> dict[str, Any]:
-    """Fetch + cache Clerk's JWKS for offline JWT validation.
+    """Fetch + cache the merged JWKS from every configured Clerk instance.
+
+    Keys from every host in CLERK_FRONTEND_APIS are concatenated into a
+    single ``{"keys": [...]}`` payload. Clerk kids are globally unique
+    so collisions across instances are not a concern; ``verify_clerk_jwt``
+    just looks up by ``kid`` and the matching key wins regardless of
+    which instance issued it.
 
     Network call only on first request and every JWKS_CACHE_TTL seconds
-    afterwards. JWKS rotates rarely; offline validation gives sub-ms
-    auth latency on warm cache.
+    afterwards (single shared cache — refreshing reloads all instances).
+
+    Per-host fetch errors are logged and skipped: as long as at least one
+    instance responds, validation against that instance keeps working.
+    Only when *every* host fails do we raise — otherwise a transient
+    outage of one provider would lock out users from another.
     """
     now = time.time()
     cached = _jwks_cache["keys"]
     if cached is not None and now - _jwks_cache["fetched_at"] < JWKS_CACHE_TTL:
         return cached
-    if not CLERK_FRONTEND_API:
+    if not CLERK_FRONTEND_APIS:
         raise RuntimeError("CLERK_FRONTEND_API is not set")
-    url = f"https://{CLERK_FRONTEND_API}/.well-known/jwks.json"
+
+    merged_keys: list[dict[str, Any]] = []
     async with httpx.AsyncClient(timeout=10) as client:
-        resp = await client.get(url)
-        resp.raise_for_status()
-        keys = resp.json()
-    _jwks_cache["keys"] = keys
+        for host in CLERK_FRONTEND_APIS:
+            url = f"https://{host}/.well-known/jwks.json"
+            try:
+                resp = await client.get(url)
+                resp.raise_for_status()
+                merged_keys.extend(resp.json().get("keys", []))
+            except (httpx.HTTPError, ValueError) as err:
+                logger.warning("JWKS fetch from %s failed: %s", host, err)
+
+    if not merged_keys:
+        raise RuntimeError(
+            "No JWKS keys could be fetched from any CLERK_FRONTEND_API host: "
+            f"{CLERK_FRONTEND_APIS}",
+        )
+
+    merged = {"keys": merged_keys}
+    _jwks_cache["keys"] = merged
     _jwks_cache["fetched_at"] = now
-    logger.info("clerk JWKS refreshed (%d keys)", len(keys.get("keys", [])))
-    return keys
+    logger.info(
+        "clerk JWKS refreshed (%d keys across %d instances: %s)",
+        len(merged_keys),
+        len(CLERK_FRONTEND_APIS),
+        CLERK_FRONTEND_APIS,
+    )
+    return merged
 
 
 # ──────────────────────────────────────────────────────────────────
