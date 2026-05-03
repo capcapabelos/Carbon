@@ -16,12 +16,13 @@
 
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth, useOrganization, useUser } from '@clerk/nextjs';
 import {
   buildJupyterIframeUrl,
   canSpawnJupyterKernel,
 } from '@/lib/ml/jupyter/buildIframeUrl';
+import { useDarkMode } from '@/context/DarkModeContext';
 import styles from './jupyter.module.css';
 
 
@@ -63,6 +64,7 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
   const { user, isLoaded: userLoaded } = useUser();
   const { organization, membership, isLoaded: orgLoaded } = useOrganization();
   const { getToken } = useAuth();
+  const { darkMode } = useDarkMode();
 
   const role = useMemo(
     () => normaliseRole(membership?.role),
@@ -77,6 +79,58 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
   const [iframeUrl, setIframeUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tokenLoading, setTokenLoading] = useState<boolean>(false);
+
+  // ── Theme bridge: parent useDarkMode() → JupyterLab IThemeManager ──
+  // The iframe's storely-jupyter-theme-bridge extension listens for
+  // `{type:'storely:theme', dark}` and validates `event.origin` against
+  // an allowlist. We post (a) once the bridge announces it's ready and
+  // (b) every time `darkMode` flips. `targetOrigin` is the exact iframe
+  // origin (NEVER `*`) so a hijacked subframe can't snoop the message.
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const bridgeReadyRef = useRef<boolean>(false);
+
+  // Latest-darkMode ref, kept in sync below. The bridge-ready listener
+  // is attached once and would otherwise close over a stale `darkMode`
+  // if the user toggles between mount and ready arrival.
+  const darkModeRef = useRef<boolean>(darkMode);
+  useEffect(() => { darkModeRef.current = darkMode; }, [darkMode]);
+
+  const sendThemeToIframe = (dark: boolean) => {
+    const iframe = iframeRef.current;
+    if (!iframe || !iframe.contentWindow || !hubUrl) return;
+    iframe.contentWindow.postMessage(
+      { type: 'storely:theme', dark },
+      hubUrl,
+    );
+  };
+
+  // Listen for the bridge's "ready" announcement so the FIRST theme
+  // message lands after the iframe has the listener wired. The handler
+  // reads `darkModeRef.current` (not the closure-captured value) so a
+  // toggle between mount and ready still gets the current colour.
+  useEffect(() => {
+    if (!hubUrl) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== hubUrl) return;
+      const data = event.data as { type?: string } | null;
+      if (data?.type !== 'storely:theme-bridge-ready') return;
+      bridgeReadyRef.current = true;
+      sendThemeToIframe(darkModeRef.current);
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hubUrl]);
+
+  // Reactive: every flip of the parent's darkMode posts again. No-op
+  // until the bridge announced ready — guarded so we don't spam the
+  // lab during its own bootstrap window (the post-ready listener above
+  // is responsible for the very first send).
+  useEffect(() => {
+    if (!bridgeReadyRef.current) return;
+    sendThemeToIframe(darkMode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [darkMode]);
 
   // ── Fetch Clerk token + build iframe URL on mount ──
   useEffect(() => {
@@ -187,10 +241,14 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
   return (
     <Shell>
       <iframe
+        ref={iframeRef}
         key={iframeUrl}
         src={iframeUrl}
         title="JupyterLab"
         className={styles.iframe}
+        // Reset bridge-ready when the iframe URL changes (e.g. after
+        // an Auth retry) — the new lab instance will re-announce.
+        onLoad={() => { bridgeReadyRef.current = false; }}
         // sandbox is intentionally NOT applied — JupyterLab needs full
         // capabilities (cookies, scripts, popups for completion docs,
         // form submission for save dialogs). The trust boundary is the

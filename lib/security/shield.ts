@@ -1,6 +1,6 @@
 // lib/security/shield.ts
 // Security Shield v1.0 — Enterprise-grade protection layer
-// Pharma, automotive, defense grade security
+// Pharma, automotive, defense grade security.
 // v1.0 — Step 7.5
 
 /**

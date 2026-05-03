@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "storely-jupyter-theme-bridge"
+version = "0.1.0"
+description = "Pipe parent-app dark-mode toggles into JupyterLab via postMessage."
+requires-python = ">=3.10"
+license = { text = "Proprietary" }
+authors = [{ name = "storelyAI" }]
+dependencies = [
+    "jupyter_server>=2.0,<3.0",
+    "jupyterlab>=4.3,<5.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["storely_jupyter_theme_bridge"]
+
+# Auto-enable the server extension on install. The JSON file lands at
+# `<sys_prefix>/etc/jupyter/jupyter_server_config.d/storely_jupyter_theme_bridge.json`,
+# which jupyter_server picks up at startup as part of its config.d
+# discovery. This is the canonical channel for "extension activation"
+# without forcing every user/operator to edit jupyter_server_config.py.
+[tool.hatch.build.targets.wheel.shared-data]
+"jupyter-config/jupyter_server_config.d" = "etc/jupyter/jupyter_server_config.d"

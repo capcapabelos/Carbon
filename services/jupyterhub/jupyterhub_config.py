@@ -22,7 +22,7 @@ Required env vars (deployment):
 Optional:
   PORT                         Public port (default 8000; Railway sets this)
   JUPYTERHUB_PUBLIC_URL        Public URL for redirects (e.g. https://jupyter-xxx.up.railway.app)
-  STORELY_APP_URL              Parent app URL (allowed iframe ancestor)
+  NEXT_PUBLIC_APP_URL          Parent app URL(s) — comma-separated; allowed iframe ancestors
   HUB_DB_URL                   Postgres URL for Hub state (defaults to SQLite on volume)
   JUPYTER_MEM_LIMIT            Per-user RAM cap (default '2G')
   JUPYTER_CPU_LIMIT            Per-user CPU cap (default '1.0')
@@ -98,12 +98,13 @@ c.Spawner.cpu_limit = float(os.environ.get("JUPYTER_CPU_LIMIT", "1.0"))
 # Default landing in JupyterLab (vs the legacy classic notebook).
 c.Spawner.default_url = "/lab"
 
-# Env passed through to every spawned kernel. STORELY_* vars are read
-# by the storely-sdk so platform calls are scoped to the user/workspace.
+# Env propagated into every spawned kernel. STORELY_WORKSPACE_ID /
+# STORELY_USER_ROLE / STORELY_USER_TOKEN are injected separately in
+# pre_spawn_hook (per-request, from auth_state) — not via env_keep.
 c.Spawner.env_keep = [
     "PATH",
     "PYTHONPATH",
-    "STORELY_APP_URL",
+    "NEXT_PUBLIC_APP_URL",
     "NEXT_PUBLIC_SUPABASE_URL",
 ]
 
@@ -229,6 +230,13 @@ if _db_url:
 else:
     c.JupyterHub.db_url = "sqlite:////srv/jupyterhub/state/jupyterhub.sqlite"
 
+# Persist the cookie_secret across redeploys. Default is
+# `/srv/jupyterhub/jupyterhub_cookie_secret` which is NOT on the volume,
+# so every new container regenerates it → all existing sessions become
+# "Invalid or expired cookie token" → users have to re-login on every
+# deploy. Pinning it to the volume keeps sessions alive.
+c.JupyterHub.cookie_secret_file = "/srv/jupyterhub/state/jupyterhub_cookie_secret"
+
 
 # ──────────────────────────────────────────────────────────────────
 # Iframe — allow embedding from the parent app
@@ -239,22 +247,17 @@ else:
 # We allow the parent app(s) to embed the Hub UI; everything else is
 # blocked.
 #
-# The list of allowed origins is read from NEXT_PUBLIC_APP_URL (the
-# convention already used by the storelyAI service) and STORELY_APP_URL
-# is honoured as a fallback for backwards compatibility. Either one
-# accepts a single origin OR a comma-separated list so the same Hub
-# deployment works for prod + staging + local dev simultaneously:
+# The list of allowed origins is read from NEXT_PUBLIC_APP_URL — the
+# canonical env var used everywhere in the storelyAI service. It accepts
+# a single origin OR a comma-separated list so the same Hub deployment
+# works for prod + staging + local dev simultaneously:
 #
-#     NEXT_PUBLIC_APP_URL=https://nodeworkspace.com,http://localhost:3000
+#     NEXT_PUBLIC_APP_URL=https://www.nodeworkspace.com,http://localhost:3000
 #
 # Each origin is trimmed + trailing slashes stripped + only kept if it
 # carries a protocol. Empty / malformed entries are silently dropped so
 # a typo never tightens the policy by accident.
-_allowed_origins_raw = (
-    os.environ.get("NEXT_PUBLIC_APP_URL")
-    or os.environ.get("STORELY_APP_URL")
-    or ""
-)
+_allowed_origins_raw = os.environ.get("NEXT_PUBLIC_APP_URL", "")
 _allowed_ancestors = [
     origin.strip().rstrip("/")
     for origin in _allowed_origins_raw.split(",")
@@ -266,13 +269,109 @@ _allowed_ancestors = [
     if origin.startswith("http://") or origin.startswith("https://")
 ]
 
+# Initialise tornado_settings as a single dict that holds BOTH the
+# CSP header (above) and the XSRF cookie kwargs (below). Reassigning
+# later would clobber whichever was set first.
+_tornado_settings: dict = {}
+
 if _allowed_ancestors:
-    c.JupyterHub.tornado_settings = {
-        "headers": {
-            "Content-Security-Policy":
-                "frame-ancestors 'self' " + " ".join(_allowed_ancestors),
-        },
+    _tornado_settings["headers"] = {
+        "Content-Security-Policy":
+            "frame-ancestors 'self' " + " ".join(_allowed_ancestors),
     }
+
+
+# ──────────────────────────────────────────────────────────────────
+# Cookies — cross-site iframe support
+# ──────────────────────────────────────────────────────────────────
+#
+# When the Hub is embedded as an iframe inside another origin (the
+# storelyAI app), modern browsers (Chrome, Safari) treat its cookies
+# as third-party. The defaults (`SameSite=Lax`) are NOT sent in
+# cross-site iframe requests → the user logs in successfully but the
+# very next request (e.g. to /hub/spawn) goes without the session
+# cookie → Hub sees an unauthenticated user → redirect loop → 403.
+#
+# Setting `SameSite=None; Secure` tells the browser the cookie is
+# intentionally cross-site and safe to forward in iframe contexts.
+# `Secure` is mandatory with `SameSite=None` (browsers reject the
+# combination over plain HTTP) — Railway terminates HTTPS in front of
+# us so the public-facing iframe URL is always HTTPS.
+#
+# JupyterHub 5.x exposes NO top-level `cookie_options` traitlet — using
+# `c.JupyterHub.cookie_options` makes the Hub log "Config option
+# cookie_options not recognized" at startup and silently fall back to
+# the defaults (no SameSite). The supported channel is `tornado_settings`:
+# `init_tornado_settings` does `settings.update(self.tornado_settings)`
+# AFTER seeding defaults (no cookie_options among them), and BaseHandler's
+# `_set_cookie` reads `self.settings.get('cookie_options', {})`.
+
+_tornado_settings["cookie_options"] = {
+    "samesite": "None",
+    "secure": True,
+}
+
+# Same treatment for the XSRF protection cookie, otherwise CSRF
+# checks fail on the second request inside the iframe.
+_tornado_settings["xsrf_cookie_kwargs"] = {
+    "samesite": "None",
+    "secure": True,
+}
+
+# Single assignment at the end — guarantees `headers`, `cookie_options`
+# and `xsrf_cookie_kwargs` all end up applied together.
+c.JupyterHub.tornado_settings = _tornado_settings
+
+
+# ──────────────────────────────────────────────────────────────────
+# Single-user server (jupyterhub-singleuser / JupyterLab)
+# ──────────────────────────────────────────────────────────────────
+#
+# The CSP + cookie config above ONLY covers /hub/* — once the user lands
+# on /user/<name>/lab, that's served by an independent jupyterhub-singleuser
+# process with its own tornado settings. Two defaults break the iframe:
+#
+#   - jupyterhub-singleuser hard-codes `Content-Security-Policy:
+#     frame-ancestors 'none'` (assumes top-level access only). Chrome
+#     refuses to render the iframe.
+#   - The single-user `_xsrf` cookie is set without SameSite, so Chrome
+#     defaults it to Lax and drops it on cross-site fetches → all
+#     subsequent JupyterLab API/WS calls go without auth.
+#
+# We override both by writing a `jupyter_server_config.py` to the volume
+# and passing `--config=<path>` to the single-user CLI. Done as a file
+# (not as `--ServerApp.tornado_settings={...}` argv) because traitlets'
+# CLI Dict loader uses `ast.literal_eval` which rejects JSON's bare
+# `true`/`false`; getting the escaping right by hand is fragile and any
+# slip silently crashes the spawn ("Server didn't respond in 30 seconds").
+# The file is regenerated on every Hub start so a config edit is
+# picked up without manual intervention.
+if _allowed_ancestors:
+    _singleuser_csp = "frame-ancestors 'self' " + " ".join(_allowed_ancestors)
+    _singleuser_config_path = Path("/srv/jupyterhub/state/jupyter_server_config.py")
+    _singleuser_config_path.parent.mkdir(parents=True, exist_ok=True)
+    # The single-user config below also activates the storely theme
+    # bridge: `expose_app_in_browser=True` is required so the inline
+    # script can reach `window.jupyterapp`, and the env var carries
+    # the same origin allowlist that the bridge JS uses to validate
+    # incoming postMessage events. The extension itself is auto-loaded
+    # via the `jupyter_server_config.d/*.json` shipped in its wheel.
+    _singleuser_config_path.write_text(
+        "# Auto-generated by jupyterhub_config.py — do not edit by hand.\n"
+        "import os\n"
+        "c = get_config()  # noqa: F821\n"
+        "c.ServerApp.tornado_settings = {\n"
+        f"    'headers': {{'Content-Security-Policy': {_singleuser_csp!r}}},\n"
+        "    'cookie_options': {'samesite': 'None', 'secure': True},\n"
+        "    'xsrf_cookie_kwargs': {'samesite': 'None', 'secure': True},\n"
+        "}\n"
+        "c.LabApp.expose_app_in_browser = True\n"
+        f"os.environ['STORELY_THEME_BRIDGE_ORIGINS'] = {','.join(_allowed_ancestors)!r}\n",
+        encoding="utf-8",
+    )
+    # World-readable so the unprivileged spawned user can load it.
+    _singleuser_config_path.chmod(0o644)
+    c.Spawner.args = [f"--config={_singleuser_config_path}"]
 
 
 # ──────────────────────────────────────────────────────────────────

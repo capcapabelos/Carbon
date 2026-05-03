@@ -33,8 +33,13 @@ export interface BuildJupyterIframeUrlInput {
   /** Clerk session JWT obtained via `await session.getToken()`. */
   clerkToken: string;
   /** Optional Hub path the user should land on after auth.
-   *  Defaults to `/lab` (the JupyterLab UI). Other useful targets:
-   *  `/lab/tree/<workspace_id>` to jump straight to the workspace's notebook tree. */
+   *  Defaults to `/hub/spawn` which triggers single-user server spawn
+   *  and then auto-redirects to `/user/<username>/lab`. Idempotent if
+   *  the server is already running.
+   *
+   *  DO NOT pass bare `/lab` — that's a path on the user's spawned
+   *  server (`/user/<username>/lab`), not on the Hub. Passing `/lab`
+   *  to /hub/login resolves to `/hub/lab` which 404s. */
   next?: string;
 }
 
@@ -65,7 +70,7 @@ export function buildJupyterIframeUrl(input: BuildJupyterIframeUrlInput): string
   }
 
   const base = hubUrl.replace(/\/+$/, '');
-  const next = input.next ?? '/lab';
+  const next = input.next ?? jupyterDefaultLandingPath();
 
   const params = new URLSearchParams();
   params.set('token', token);
@@ -76,10 +81,10 @@ export function buildJupyterIframeUrl(input: BuildJupyterIframeUrlInput): string
 
 
 /**
- * The path users see in the iframe after auth. We keep it as a
- * separate helper so future deep-links (specific notebook, terminal,
- * etc.) don't have to recompute the URL each time.
+ * Hub path that triggers spawn + lands on JupyterLab. Idempotent —
+ * works whether the single-user server is already running or needs
+ * to be spawned fresh.
  */
 export function jupyterDefaultLandingPath(): string {
-  return '/lab';
+  return '/hub/spawn';
 }

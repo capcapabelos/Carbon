@@ -8,6 +8,12 @@
 jupyterlab>=4.3,<5.0
 notebook>=7.2,<8.0
 
+# ── Python kernel ────────────────────────────────────────────────
+# Pinned explicitly because earlier versions ship a kernelspec
+# without `logo-svg.svg`, leaving JupyterLab launcher cards with a
+# broken-image placeholder. 6.29+ ships SVG + PNG logos.
+ipykernel>=6.29,<7.0
+
 # ── Data-science stack (what DS expect out of the box) ──────────
 numpy>=1.26,<3.0
 pandas>=2.2,<3.0
