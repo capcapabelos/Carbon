@@ -31,11 +31,11 @@ describe('buildJupyterIframeUrl', () => {
   const hubUrl = 'https://node-production-c2a0.up.railway.app';
   const clerkToken = 'fake.jwt.token';
 
-  it('composes /hub/login with token + default next=/lab', () => {
+  it('composes /hub/login with token + default next=/hub/spawn', () => {
     const url = buildJupyterIframeUrl({ hubUrl, clerkToken });
     expect(url).toBe(
       'https://node-production-c2a0.up.railway.app/hub/login' +
-      '?token=fake.jwt.token&next=%2Flab',
+      '?token=fake.jwt.token&next=%2Fhub%2Fspawn',
     );
   });
 
@@ -94,7 +94,7 @@ describe('buildJupyterIframeUrl', () => {
 
 
 describe('jupyterDefaultLandingPath', () => {
-  it('returns /lab', () => {
-    expect(jupyterDefaultLandingPath()).toBe('/lab');
+  it('returns /hub/spawn (triggers spawn → user lab)', () => {
+    expect(jupyterDefaultLandingPath()).toBe('/hub/spawn');
   });
 });
