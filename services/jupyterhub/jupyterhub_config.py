@@ -294,6 +294,13 @@ if _allowed_ancestors:
 # `Secure` is mandatory with `SameSite=None` (browsers reject the
 # combination over plain HTTP) — Railway terminates HTTPS in front of
 # us so the public-facing iframe URL is always HTTPS.
+#
+# Use `c.JupyterHub.cookie_options` (the canonical traitlet) and not
+# `tornado_settings["cookie_options"]`: `init_tornado_settings()` does
+# `settings['cookie_options'] = self.cookie_options` AFTER merging the
+# user's tornado_settings, so a value piped through tornado_settings
+# is overwritten by the (empty) default — sessions then ship without
+# SameSite=None and Chrome blocks them as 3rd-party inside the iframe.
 
 c.JupyterHub.cookie_options = {
     "samesite": "None",
@@ -307,7 +314,7 @@ _tornado_settings["xsrf_cookie_kwargs"] = {
     "secure": True,
 }
 
-# Single assignment at the end — guarantees both `headers` and
+# Single assignment at the end — guarantees `headers` and
 # `xsrf_cookie_kwargs` end up applied even if either group is empty.
 c.JupyterHub.tornado_settings = _tornado_settings
 
