@@ -295,14 +295,15 @@ if _allowed_ancestors:
 # combination over plain HTTP) — Railway terminates HTTPS in front of
 # us so the public-facing iframe URL is always HTTPS.
 #
-# Use `c.JupyterHub.cookie_options` (the canonical traitlet) and not
-# `tornado_settings["cookie_options"]`: `init_tornado_settings()` does
-# `settings['cookie_options'] = self.cookie_options` AFTER merging the
-# user's tornado_settings, so a value piped through tornado_settings
-# is overwritten by the (empty) default — sessions then ship without
-# SameSite=None and Chrome blocks them as 3rd-party inside the iframe.
+# JupyterHub 5.x exposes NO top-level `cookie_options` traitlet — using
+# `c.JupyterHub.cookie_options` makes the Hub log "Config option
+# cookie_options not recognized" at startup and silently fall back to
+# the defaults (no SameSite). The supported channel is `tornado_settings`:
+# `init_tornado_settings` does `settings.update(self.tornado_settings)`
+# AFTER seeding defaults (no cookie_options among them), and BaseHandler's
+# `_set_cookie` reads `self.settings.get('cookie_options', {})`.
 
-c.JupyterHub.cookie_options = {
+_tornado_settings["cookie_options"] = {
     "samesite": "None",
     "secure": True,
 }
@@ -314,8 +315,8 @@ _tornado_settings["xsrf_cookie_kwargs"] = {
     "secure": True,
 }
 
-# Single assignment at the end — guarantees `headers` and
-# `xsrf_cookie_kwargs` end up applied even if either group is empty.
+# Single assignment at the end — guarantees `headers`, `cookie_options`
+# and `xsrf_cookie_kwargs` all end up applied together.
 c.JupyterHub.tornado_settings = _tornado_settings
 
 
