@@ -98,7 +98,7 @@ export async function loadActionType(
 async function loadActionTypeRecord(id: string): Promise<ActionTypeRecord> {
   const { data, error } = await supabaseRLS
     .from('action_types')
-    .select('id, workspace_id, kind, operation, target_object_type_id, name, description, icon, color, status, config, submission, metadata, contract, current_version_id, current_version_number')
+    .select('id, workspace_id, kind, operation, target_object_type_id, target_link_type_id, name, description, icon, color, status, config, submission, metadata, contract, current_version_id, current_version_number')
     .eq('id', id)
     .maybeSingle();
 
@@ -161,6 +161,19 @@ async function loadOtSchema(otId: string): Promise<OtSchema> {
  * Parse la ConnectorConfig desde un objeto de config + submission.
  * Se alimenta del SNAPSHOT cuando hay versión; del record mutable
  * sólo en fallback.
+ *
+ * Para `kind='link'` y `kind='object'` (acciones puramente
+ * ontológicas), devolvemos la config raw — el connector schema
+ * (service/resource/sourceNodeName/mapping.rows/...) no aplica a
+ * estas acciones. Cada handler lee sus propios campos:
+ *   · link-handler   → sourceObjectId, targetObjectId, joinMethod,
+ *                       linkTypeId, foreignKeyColumn, backing
+ *   · object-handler → rows[], pkMode
+ *
+ * Si dejamos que el parse connector-only se ejecute, esos campos se
+ * pierden silenciosamente (rows se reinterpretan como
+ * MappingRowRuntime y se vacían) y el handler recibe una config
+ * vacía → "Missing rows / Missing PK row".
  */
 function parseConnectorConfig(
   record: ActionTypeRecord,
@@ -169,6 +182,20 @@ function parseConnectorConfig(
   contract: Contract,
 ): ConnectorConfig {
   const cfg = sourceConfig ?? {};
+
+  // kind='link' / kind='object' — return as-is, just stamp `contract`
+  // (read by some downstream consumers) and `operation` (canonical
+  // from record). Cast to ConnectorConfig because this code path is
+  // typed against it; in practice each handler downcasts back to its
+  // own LinkConfig / ObjectConfig.
+  if (record.kind === 'link' || record.kind === 'object') {
+    return {
+      ...cfg,
+      operation: String(cfg.operation ?? record.operation),
+      contract,
+    } as unknown as ConnectorConfig;
+  }
+
   return {
     service:         String(cfg.service  ?? ''),
     resource:        String(cfg.resource ?? ''),

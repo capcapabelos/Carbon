@@ -1,0 +1,83 @@
+/* components/workspace/tabs/studio/mlclassic/mlclassic.module.css
+ *
+ * Wrapper styles for the ML Classic ecosystem. The component is a
+ * shell — sub-views (Runs / Registry / Predict / Notebooks / SDK)
+ * will plug into .body in subsequent sub-phases. CSS variables are
+ * inherited from the workspace theme (`--ws-*`).
+ */
+
+.container {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: var(--ws-bg);
+}
+
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 28px 28px 20px;
+  border-bottom: 1px solid var(--ws-border);
+}
+
+.title {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ws-text);
+  margin: 0;
+}
+
+.subtitle {
+  font-size: 13px;
+  color: var(--ws-text-secondary);
+  margin: 0;
+  max-width: 720px;
+  line-height: 1.5;
+}
+
+.body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 24px 28px;
+}
+
+.placeholder {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 60px 24px;
+  border: 1px dashed var(--ws-border);
+  border-radius: 10px;
+  text-align: center;
+}
+
+.placeholderIcon {
+  width: 48px;
+  height: 48px;
+  color: var(--ws-text-tertiary);
+  opacity: 0.6;
+}
+
+.placeholderTitle {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ws-text);
+  margin: 0;
+}
+
+.placeholderDesc {
+  font-size: 13px;
+  color: var(--ws-text-secondary);
+  max-width: 540px;
+  line-height: 1.55;
+  margin: 0;
+}

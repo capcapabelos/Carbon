@@ -20,23 +20,13 @@ export const awsDynamoDbExecutor: ServiceExecutor = {
     'item:upsert',
   ],
 
-  // Fase 8.8 — DynamoDB recalibrado bajo el mantra "elevar requiere
-  // valor incremental dominante". Reverso del análisis previo:
-  //   · Single-table app pattern (Storely as DB owner) — niche real
-  //     (decenas de empresas, no miles). Composable con governed.
-  //   · IoT ingestion read-side — único caso pivote dominante:
-  //     scan/query masiva del bucket de events para enriquecer OT
-  //     `SensorReading` con readings del día. Empresas IoT en GCP/AWS
-  //     stack lo usan como pattern canónico.
-  // Veredicto: solo inbound del getAll pasa el filtro estricto.
-  supportedContracts: ['governed', 'inbound'],
-
-  defaultContractPerOperation: {
-    'item:getAll':  'inbound',  // IoT ingestion sync batch — único caso pivote dominante
-    'item:get':     'governed', // hidratar OT individual es niche, composable
-    'item:upsert':  'governed', // single-table app pattern es niche
-    'item:delete':  'governed', // archive de items es niche, governed cubre
-  },
+  // Fase 7.4 — DynamoDB elevado al paradigma handshake. Los items SÍ
+  // son entidades ontológicas cuando la tabla representa un modelo de
+  // negocio (Customer, Order, etc.) — el sample-scan + describeTable
+  // del adapter (Fase 7.1) produce el schema canónico que falta a
+  // nivel de servicio. Governed se mantiene como opt-out para tablas
+  // KV opacas (cache, sessions, etc.) que no merecen bridge ontológico.
+  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { resource, operation, parameters, credentials } = request;
@@ -235,10 +225,40 @@ function simplifyItem(item: Record<string, any>): Record<string, any> {
 /**
  * Convert a plain JS object to DynamoDB attribute format.
  * { "id": "123", "count": 5 } → { "id": { "S": "123" }, "count": { "N": "5" } }
+ *
+ * Fase 8.3 — `nativeTypeHints` (optional). Cuando un field tiene hint
+ * `awsdynamodb:stringSet/numberSet/binarySet`, se emite el discriminator
+ * SS/NS/BS en vez del default L para arrays. Sin hint el comportamiento
+ * legacy se preserva. Las hints provienen del adapter handshake (que las
+ * deriva de `outboundBindings.serviceNativeType`); el flow legacy
+ * mapping.rows no las pasa, así que rige la heurística por tipo JS.
+ *
+ * Exportado para que los tests verifiquen el contract de marshaling
+ * sin instanciar la AWS SDK.
  */
-function marshalItem(item: Record<string, any>): Record<string, any> {
+export function marshalItem(
+  item: Record<string, any>,
+  nativeTypeHints?: Record<string, string>,
+): Record<string, any> {
   const result: Record<string, any> = {};
   for (const [key, val] of Object.entries(item)) {
+    const hint = nativeTypeHints?.[key];
+    // Fase 8.3 — Set discriminators driven by hint.
+    if (hint && Array.isArray(val)) {
+      if (hint === 'awsdynamodb:stringSet') {
+        result[key] = { SS: val.map((v) => String(v)) };
+        continue;
+      }
+      if (hint === 'awsdynamodb:numberSet') {
+        result[key] = { NS: val.map((v) => String(v)) };
+        continue;
+      }
+      if (hint === 'awsdynamodb:binarySet') {
+        result[key] = { BS: val };
+        continue;
+      }
+      // Otros hints array-like (list) → fall through al heurístico.
+    }
     if (val === null || val === undefined) {
       result[key] = { NULL: true };
     } else if (typeof val === 'string') {
@@ -250,8 +270,12 @@ function marshalItem(item: Record<string, any>): Record<string, any> {
     } else if (Array.isArray(val)) {
       result[key] = { L: val.map(v => marshalItem({ _: v })._ ) };
     } else if (typeof val === 'object') {
-      // Check if already in DynamoDB format (has S, N, BOOL, etc.)
-      if ('S' in val || 'N' in val || 'BOOL' in val || 'NULL' in val || 'L' in val || 'M' in val) {
+      // Check if already in DynamoDB format. Fase 8.3 — añadidos
+      // SS/NS/BS/B al check para que un value pre-marshalado por el
+      // adapter (o legacy) pase sin doble-wrap.
+      if ('S'  in val || 'N'  in val || 'BOOL' in val || 'NULL' in val
+       || 'L'  in val || 'M'  in val
+       || 'SS' in val || 'NS' in val || 'BS' in val || 'B' in val) {
         result[key] = val;
       } else {
         result[key] = { M: marshalItem(val) };
@@ -324,6 +348,20 @@ async function getAllItems(params: Record<string, any>, creds: ResolvedCredentia
   if (options.indexName) input.IndexName = options.indexName;
   if (options.projectionExpression) input.ProjectionExpression = options.projectionExpression;
 
+  // Fase 8.4 — handshake pipeline pagination support.
+  //
+  //   · `options.exclusiveStartKey` (deserializado del continuationToken
+  //     por el adapter) inicializa el cursor → continúa desde donde el
+  //     pipeline dejó la página anterior.
+  //   · `singlePage=true` rompe el do-while tras la primera vuelta,
+  //     surfaceando `lastEvaluatedKey` en meta para que el pipeline
+  //     pueda seguir loopeando externamente.
+  //
+  // Sin estos flags, comportamiento legacy (internal pagination cap 100)
+  // queda intacto — backward-compat con mapping.rows callers.
+  const seedKey:    any     = options.exclusiveStartKey ?? undefined;
+  const singlePage: boolean = params.singlePage === true;
+
   if (useScan) {
     if (params.filterExpression) input.FilterExpression = params.filterExpression;
     if (limit && !params.returnAll) input.Limit = limit;
@@ -335,7 +373,7 @@ async function getAllItems(params: Record<string, any>, creds: ResolvedCredentia
 
   try {
     const allItems: any[] = [];
-    let lastKey: any = undefined;
+    let lastKey: any = seedKey;
     let pages = 0;
     const CommandClass = useScan ? sdk.ScanCommand : sdk.QueryCommand;
 
@@ -349,6 +387,10 @@ async function getAllItems(params: Record<string, any>, creds: ResolvedCredentia
       lastKey = data.LastEvaluatedKey;
       pages++;
 
+      // Fase 8.4 — handshake-driven mode: una página por llamada.
+      // El pipeline external loopea via continuationToken hasta agotar.
+      if (singlePage) break;
+
       // Stop if we have enough and not returnAll
       if (!params.returnAll && allItems.length >= (limit || 50)) {
         lastKey = undefined;
@@ -359,12 +401,22 @@ async function getAllItems(params: Record<string, any>, creds: ResolvedCredentia
       ? allItems.map(simplifyItem)
       : allItems;
 
-    const trimmed = params.returnAll ? simplified : simplified.slice(0, limit);
+    // Fase 8.4 — singlePage no recorta: el pipeline agrega multi-page.
+    const trimmed = (singlePage || params.returnAll)
+      ? simplified
+      : simplified.slice(0, limit);
 
     return {
       success: true,
       data: trimmed,
-      meta: { totalItems: trimmed.length, pages, scanned: allItems.length },
+      meta: {
+        totalItems: trimmed.length,
+        pages,
+        scanned: allItems.length,
+        // Fase 8.4 — surface el cursor para el pipeline external.
+        // null cuando se agotó la tabla; objeto cuando hay más páginas.
+        lastEvaluatedKey: lastKey ?? null,
+      },
     };
   } catch (error: any) {
     return { success: false, error: `DynamoDB ${useScan ? 'Scan' : 'Query'}: ${error.name || ''} ${error.message}` };
@@ -401,7 +453,15 @@ async function upsertItem(params: Record<string, any>, creds: ResolvedCredential
     }
   }
 
-  const marshaledItem = marshalItem(item);
+  // Fase 8.3 — el adapter handshake puede pasar `fieldsNativeTypes`
+  // para overridear la heurística por-tipo (e.g. arrays → SS/NS/BS).
+  // Sin él, comportamiento legacy heuristico se preserva.
+  const fieldsNativeTypes: Record<string, string> | undefined =
+    params.fieldsNativeTypes && typeof params.fieldsNativeTypes === 'object'
+      ? params.fieldsNativeTypes
+      : undefined;
+
+  const marshaledItem = marshalItem(item, fieldsNativeTypes);
 
   const input: any = {
     TableName: params.tableName,

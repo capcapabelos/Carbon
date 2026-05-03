@@ -17,6 +17,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { useCredentials, type CredentialTestResult } from '@/hooks/useCredentials';
 import { CredentialRegistry, type CredentialField } from '@/lib/nodes/credentials';
+import { useDarkMode } from '@/context/DarkModeContext';
 
 import styles from './CredentialSelector.module.css';
 
@@ -386,9 +387,16 @@ export function CredentialSelector({
   selectedCredentialType,
   onCredentialTypeChange,
   onCredentialsSaved,
-  darkMode = false,
+  darkMode: darkModeProp,
   readOnly = false,
 }: CredentialSelectorProps) {
+  // Si el caller no pasa darkMode (e.g. desde el ContractDefinitionPanel
+  // del MappingCanvas), caemos al context. El modal pop-up se monta en
+  // un portal y necesita el theme correcto para no aparecer en blanco
+  // sobre un canvas oscuro.
+  const { darkMode: darkModeCtx } = useDarkMode();
+  const darkMode = darkModeProp ?? darkModeCtx;
+
   const serviceType = normalizeServiceType(rawServiceType);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);

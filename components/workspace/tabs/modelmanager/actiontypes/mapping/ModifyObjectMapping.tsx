@@ -9,6 +9,8 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom';
 import s from '../actionwizard.module.css';
 import { renderIconByName, renderDataTypeIcon } from '../../objecttype/IconColorPicker';
+import { PkBadge, TitleBadge, IdBadge, RoleTooltip, formatTypeLabel } from '../../objecttype/PropertyRoleBadges';
+import { propertyRoleIconFromFlags } from './_propertyIcon';
 import {
   type SelectedObjectType,
   type ObjectTypeProperty,
@@ -46,22 +48,8 @@ interface Props {
 // Role icons (same pattern as CreateObjectMapping)
 // ============================================================================
 
-function PkIcon({ size = 14, color = 'var(--ws-text-secondary, #57606a)' }: { size?: number; color?: string }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
-    </svg>
-  );
-}
-
-function TitleIcon({ size = 14, color = 'var(--ws-text-secondary, #57606a)' }: { size?: number; color?: string }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M4 7V4h16v3M9 20h6M12 4v16" />
-    </svg>
-  );
-}
-
+// User / Param icons stay local — they represent mapping kinds in the
+// Map-to popover (not property roles), so they don't get role tooltips.
 function UserIcon({ size = 14, color = 'var(--ws-text-secondary, #57606a)' }: { size?: number; color?: string }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -79,11 +67,9 @@ function ParamIcon({ size = 14, color = 'var(--ws-text-secondary, #57606a)' }: {
   );
 }
 
-function propertyIcon(isPk: boolean, isTitle: boolean, dataType: string, size = 14): React.ReactNode {
-  if (isPk) return <PkIcon size={size} />;
-  if (isTitle) return <TitleIcon size={size} />;
-  return renderDataTypeIcon(dataType, size) || renderIconByName('citation', size, 'var(--ws-text-tertiary, #8b949e)');
-}
+// Property-role icon — delegates to the canonical PropertyRoleBadges so
+// PK gold / Title blue + tooltip stay aligned with the model manager.
+const propertyIcon = propertyRoleIconFromFlags;
 
 // ============================================================================
 // Defaults & numbering helpers
@@ -313,22 +299,26 @@ export default function ModifyObjectMapping({ value, onChange, upsertHeader }: P
   // ── Mapping icon + label (closures — need properties + objectType) ──
   const iconForMapping = useCallback((m: ModifyMapping, row: ModifyMappingRow): React.ReactNode => {
     switch (m.kind) {
+      // For both `parameter` and `property_ref`, the icon mirrors the
+      // SOURCE's runtime data type. PK keeps its gold badge (the value
+      // is genuinely a PK-shaped identifier), but Title is suppressed —
+      // it's a display role of the OT, not the runtime value's shape.
       case 'parameter': {
         if (m.parameterSourceColumn) {
           const p = properties.find(pp => pp.columnName === m.parameterSourceColumn);
-          if (p) return propertyIcon(p.isPrimaryKey, p.isTitle, p.dataType, 14);
+          if (p) return propertyIcon(p.isPrimaryKey, false, p.dataType, 14);
         }
         if (value.objectType) return renderIconByName(value.objectType.icon, 14, value.objectType.color);
-        return propertyIcon(row.isPrimaryKey, row.isTitle, row.propertyDataType, 14);
+        return propertyIcon(row.isPrimaryKey, false, row.propertyDataType, 14);
       }
       case 'property_ref': {
         const p = properties.find(pp => pp.columnName === m.refPropertyColumn);
-        if (p) return propertyIcon(p.isPrimaryKey, p.isTitle, p.dataType, 14);
+        if (p) return propertyIcon(p.isPrimaryKey, false, p.dataType, 14);
         if (value.objectType) return renderIconByName(value.objectType.icon, 14, value.objectType.color);
         return <ParamIcon size={14} />;
       }
       case 'static':       return renderIconByName('citation', 14, 'var(--ws-text-secondary)');
-      case 'unique_id':    return <PkIcon size={14} />;
+      case 'unique_id':    return <IdBadge size={14} />;
       case 'current_user': return <UserIcon size={14} />;
     }
   }, [properties, value.objectType]);
@@ -539,11 +529,13 @@ export default function ModifyObjectMapping({ value, onChange, upsertHeader }: P
                             onClick={() => !disabled && addProperty(p)}
                           >
                             <span className={s.otBtnIcon}>
-                              {renderDataTypeIcon(p.dataType, 14) || renderIconByName('citation', 14, 'var(--ws-text-tertiary)')}
+                              <RoleTooltip label={formatTypeLabel(p.dataType)}>
+                                {renderDataTypeIcon(p.dataType, 14) || renderIconByName('citation', 14, 'var(--ws-text-tertiary)')}
+                              </RoleTooltip>
                             </span>
                             <span className={s.otItemName}>{p.displayName}</span>
-                            {p.isPrimaryKey && <PkIcon size={13} />}
-                            {p.isTitle && !p.isPrimaryKey && <TitleIcon size={13} />}
+                            {p.isPrimaryKey && <PkBadge size={13} />}
+                            {p.isTitle && !p.isPrimaryKey && <TitleBadge size={13} />}
                           </div>
                         );
                       })}
@@ -601,7 +593,7 @@ export default function ModifyObjectMapping({ value, onChange, upsertHeader }: P
                     }}
                   />
                   <MapToOption
-                    icon={<PkIcon size={14} />}
+                    icon={<IdBadge size={14} />}
                     label="Unique Identifier"
                     onClick={() => {
                       if (row.mapping.kind !== 'unique_id') {

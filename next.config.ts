@@ -1,7 +1,14 @@
 import type { NextConfig } from "next";
 
 const DALL_E_IMAGE_HOST = "oaidalleapiprodscus.blob.core.windows.net";
-const SUPABASE_HOST = "tubgbhblwmarkyqrbqqx.supabase.co"; 
+const SUPABASE_HOST = "tubgbhblwmarkyqrbqqx.supabase.co";
+
+// JupyterHub host the JupyterTab iframes from. Set this in Railway after
+// the JupyterHub service has its public domain assigned (e.g.
+// `jupyterhub-production.up.railway.app`). Empty in local dev = no
+// frame-src entry → iframe disabled until the Hub is reachable.
+const JUPYTER_HOST = process.env.NEXT_PUBLIC_JUPYTER_HOST?.trim() || "";
+const JUPYTER_FRAME_SRC = JUPYTER_HOST ? `https://${JUPYTER_HOST}` : "";
 
 const nextConfig: NextConfig = {
     images: {
@@ -56,7 +63,7 @@ const nextConfig: NextConfig = {
             "default-src 'self';",
             `script-src 'self' 'unsafe-inline' https://apis.google.com https://www.googleapis.com https://cdn.shopify.com ${CLERK_HOSTS} https://cdn.jsdelivr.net ` + (process.env.NODE_ENV === "development" ? "'unsafe-eval'" : "") + ";",
             `connect-src 'self' https://${SUPABASE_HOST} https://www.googleapis.com ${CLERK_HOSTS} https://drive.google.com https://accounts.google.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com https://demotiles.maplibre.org https://cdn.jsdelivr.net;`,
-            `frame-src 'self' ${CLERK_HOSTS} https://docs.google.com https://*.googleusercontent.com https://www.youtube.com https://youtube.com;`,
+            `frame-src 'self' ${CLERK_HOSTS} ${JUPYTER_FRAME_SRC} https://docs.google.com https://*.googleusercontent.com https://www.youtube.com https://youtube.com;`,
             "frame-ancestors https://admin.shopify.com https://*.myshopify.com;",
             `img-src 'self' data: blob: https://cdn.shopify.com ${CLERK_HOSTS} https://${DALL_E_IMAGE_HOST} https://${SUPABASE_HOST} https://i.ytimg.com https://yt3.ggpht.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com;`,
             "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net;",

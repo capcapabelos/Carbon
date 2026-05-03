@@ -59,11 +59,15 @@ interface UpdateBody extends Partial<CreateBody> {
 //
 // Query params (all optional, combinable):
 //   ?id=uuid           → fetch one
+//   ?ids=uuid,uuid,…   → bulk fetch by id list (Fase 9.1.4.1 — staleness
+//                        detection en workflow canvas; orthogonal a `id`)
 //   ?projectId=uuid    → only rows belonging to the project
 //   ?objectTypeId=uuid → only rows whose target_object_type_id matches
 //   ?linkTypeId=uuid   → only rows whose target_link_type_id matches
 //   ?kind=object|link  → filter by kind
 //   ?status=active|…   → filter by status (default excludes archived)
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function GET(req: NextRequest) {
   const ctx = await requirePermission('view');
@@ -71,6 +75,7 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const id            = searchParams.get('id');
+  const idsParam      = searchParams.get('ids');
   const projectId     = searchParams.get('projectId');
   const objectTypeId  = searchParams.get('objectTypeId');
   const linkTypeId    = searchParams.get('linkTypeId');
@@ -92,6 +97,32 @@ export async function GET(req: NextRequest) {
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
       if (!data) return NextResponse.json({ error: 'Not found' }, { status: 404 });
       return NextResponse.json({ actionType: data });
+    }
+
+    // Fase 9.1.4.1 — bulk-fetch por lista de ids. Filtra UUIDs malformados
+    // silenciosamente en vez de 400 (clientes pueden pasar un set mixto
+    // y queremos best-effort). RLS sigue protegiendo tenancy. Si después
+    // del filter no queda ningún id válido, devolvemos lista vacía sin
+    // tocar la DB.
+    if (idsParam) {
+      const validIds = idsParam.split(',')
+        .map(s => s.trim())
+        .filter(s => UUID_RE.test(s));
+
+      if (validIds.length === 0) {
+        return NextResponse.json({ actionTypes: [] });
+      }
+
+      const { data, error } = await supabaseRLS
+        .from('action_types')
+        .select(`
+          *,
+          target_object_type:object_types!action_types_target_object_type_id_fkey (id, name, color, icon, status),
+          target_link_type:link_types!action_types_target_link_type_id_fkey (id, name)
+        `)
+        .in('id', validIds);
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ actionTypes: data || [] });
     }
 
     let q = supabaseRLS
@@ -173,6 +204,18 @@ export async function POST(req: NextRequest) {
       .maybeSingle();
     if (otErr) return NextResponse.json({ error: otErr.message }, { status: 500 });
     if (!ot)   return NextResponse.json({ error: 'Target object type not found in this workspace' }, { status: 404 });
+  }
+
+  // Same guard for link_types: avoids a 500 from the FK constraint when
+  // a stale or cross-workspace link_type id slips through.
+  if (body.targetLinkTypeId) {
+    const { data: lt, error: ltErr } = await supabaseRLS
+      .from('link_types')
+      .select('id')
+      .eq('id', body.targetLinkTypeId)
+      .maybeSingle();
+    if (ltErr) return NextResponse.json({ error: ltErr.message }, { status: 500 });
+    if (!lt)   return NextResponse.json({ error: 'Target link type not found in this workspace' }, { status: 404 });
   }
 
   try {

@@ -2,6 +2,27 @@
 // ============================================================================
 // Supabase Executor — row CRUD via PostgREST API
 // No external deps needed — uses fetch with Supabase REST
+//
+// Handshake wiring (Fase 22.4)
+// ────────────────────────────
+// El executor acepta payloads tanto del legacy node descriptor como del
+// handshake adapter (Fase 22.2). Cuando el adapter envía
+// `useExactFieldNames: true`, las columnas vienen flat (no nested en
+// fieldsUi.fieldValues), pero el dispatch es el MISMO — single resource
+// `row` con 6 ops (create/update/upsert/get/getAll/delete).
+//
+// Diferenciadores handshake:
+//   1. `buildRowData` ahora striping META_KEYS extendido (incluye
+//      identityColumn, primaryKey, useExactFieldNames, onConflict,
+//      cursor, limit, offset, returnAll) para evitar leaks como
+//      columnas en el body PostgREST.
+//   2. `surfaceHandshakeHints` adjunta `identityColumn` + `primaryKey`
+//      en el response envelope cuando params los provee — adapter parser
+//      los lee post-write para Path A identity capture.
+//   3. `getAllRows` añade un tercer path (offset+limit single-page con
+//      Range header + Content-Range parse) cuando el caller provee
+//      `offset` numeric — handshake cursor mode. Returns `meta.nextOffset`
+//      para el adapter `extractContinuationToken`.
 // ============================================================================
 
 import type { ServiceExecutor, ExecuteRequest, ExecuteResponse, ResolvedCredentials, StreamBatch } from '../types';
@@ -11,18 +32,18 @@ export const supabaseExecutor: ServiceExecutor = {
   name: 'Supabase',
 
   supportedOperations: [
-    'row:create', 'row:delete', 'row:get', 'row:getAll', 'row:update',
+    'row:create', 'row:delete', 'row:get', 'row:getAll', 'row:update', 'row:upsert',
   ],
 
   supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
 
   defaultContractPerOperation: {
-    // PostgREST con return=representation devuelve rows completas en writes
-    'row:create': 'reciprocal',
-    'row:update': 'reciprocal',
-    'row:get':    'inbound',
-    'row:getAll': 'inbound',
-    'row:delete': 'outbound',
+    'row:create': 'reciprocal', // identity capture via Prefer: return=representation
+    'row:update': 'outbound',   // write-only; response usado para confirmation, no enrichment
+    'row:upsert': 'outbound',   // write con resolution=merge-duplicates
+    'row:get':    'inbound',    // fields dinámicos del schema → enriquecen OT declarativamente
+    'row:getAll': 'inbound',    // streaming + cursor + total count via Content-Range
+    'row:delete': 'governed',   // DELETE WHERE solo predicate, no data bridge
   },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
@@ -35,6 +56,7 @@ export const supabaseExecutor: ServiceExecutor = {
       case 'row:get':    return await getRow(parameters, credentials);
       case 'row:getAll': return await getAllRows(parameters, credentials);
       case 'row:update': return await updateRows(parameters, credentials);
+      case 'row:upsert': return await upsertRow(parameters, credentials);
       default:
         return { success: false, error: `Supabase: unsupported operation "${opKey}"` };
     }
@@ -268,25 +290,74 @@ function buildFilterString(params: Record<string, any>): string {
   return '&' + parts.join('&');
 }
 
+/**
+ * Meta keys que NUNCA pertenecen al body PostgREST. Combina:
+ *   · Locator system fields (schema/table/tableId)
+ *   · Adapter-output (filterType, filterString, primaryKey, identityColumn,
+ *     onConflict, useExactFieldNames, useCustomSchema, dataToSend)
+ *   · Pagination (cursor, limit, offset, returnAll)
+ *   · Legacy node descriptor (matchType, filters, fieldsUi, inputsToIgnore)
+ *
+ * Compartido entre legacy `dataToSend: 'autoMapInputData'` y handshake
+ * `useExactFieldNames: true` (que también flatten columnas en params).
+ */
+const META_KEYS: ReadonlySet<string> = new Set([
+  'resource', 'operation',
+  'schema', 'table', 'tableId',
+  'useCustomSchema', 'useExactFieldNames',
+  'dataToSend', 'inputsToIgnore', 'fieldsUi',
+  'filterType', 'matchType', 'filters', 'filterString',
+  'cursor', 'limit', 'offset', 'returnAll',
+  'primaryKey', 'identityColumn',
+  'onConflict', 'on_conflict',
+]);
+
 function buildRowData(params: Record<string, any>): Record<string, any> {
-  if (params.dataToSend === 'autoMapInputData') {
+  // Handshake adapter output — `useExactFieldNames: true` flatten columns
+  // directly in params alongside meta keys. Legacy `autoMapInputData`
+  // shares the same shape (post-strip). Path mergeado.
+  const useFlat = params.useExactFieldNames === true || params.dataToSend === 'autoMapInputData';
+
+  if (useFlat) {
     const ignore = (params.inputsToIgnore || '').split(',').map((s: string) => s.trim()).filter(Boolean);
-    const data = { ...params };
-    // Remove meta fields
-    for (const key of ['dataToSend', 'inputsToIgnore', 'tableId', 'table', 'resource', 'operation', 'useCustomSchema', 'schema', 'filterType', 'matchType', 'filters', 'filterString']) {
-      delete data[key];
+    const data: Record<string, any> = {};
+    for (const [key, value] of Object.entries(params)) {
+      if (META_KEYS.has(key)) continue;
+      if (ignore.includes(key)) continue;
+      data[key] = value;
     }
-    for (const key of ignore) delete data[key];
     return data;
   }
 
-  // defineBelow
+  // defineBelow (legacy n8n shape)
   const result: Record<string, any> = {};
   const fieldValues = params.fieldsUi?.fieldValues || [];
   for (const field of fieldValues) {
     if (field.fieldId) result[field.fieldId] = field.fieldValue;
   }
   return result;
+}
+
+/**
+ * Adjunta `identityColumn` + `primaryKey` al response envelope cuando
+ * params los provee — handshake adapter parser los lee post-write para
+ * Path A identity capture (lección 22.2 — paridad Postgres RETURNING).
+ *
+ * No-op cuando los params no los proveen (legacy mode).
+ */
+function surfaceHandshakeHints(
+  result: ExecuteResponse,
+  params: Record<string, any>,
+): ExecuteResponse {
+  if (!result.success) return result;
+  const hints: Record<string, unknown> = {};
+  if (typeof params.identityColumn === 'string' && params.identityColumn) {
+    hints.identityColumn = params.identityColumn;
+  }
+  if (typeof params.primaryKey === 'string' && params.primaryKey) {
+    hints.primaryKey = params.primaryKey;
+  }
+  return Object.keys(hints).length > 0 ? { ...result, ...hints } as ExecuteResponse : result;
 }
 
 // ============================================================================
@@ -305,7 +376,8 @@ async function createRow(params: Record<string, any>, creds: ResolvedCredentials
     ? { 'Accept-Profile': schema, 'Content-Profile': schema }
     : {};
 
-  return supaFetch('POST', `/${table}`, creds, data, schemaHeader);
+  const result = await supaFetch('POST', `/${table}`, creds, data, schemaHeader);
+  return surfaceHandshakeHints(result, params);
 }
 
 async function getRow(params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
@@ -330,13 +402,12 @@ async function getAllRows(params: Record<string, any>, creds: ResolvedCredential
   if (!table) return { success: false, error: 'tableId is required' };
 
   const filter = buildFilterString(params);
-  const limit = params.returnAll ? '' : `&limit=${params.limit || 50}`;
   const schema = getSchema(params);
   const schemaHeader: Record<string, string> = schema !== 'public'
     ? { 'Accept-Profile': schema }
     : {};
 
-  // For returnAll, paginate with Range header
+  // Path 1 — `returnAll: true` legacy mode: auto-paginate, return entire dataset
   if (params.returnAll) {
     const allRows: any[] = [];
     let offset = 0;
@@ -356,7 +427,62 @@ async function getAllRows(params: Record<string, any>, creds: ResolvedCredential
     return { success: true, data: allRows, meta: { total: allRows.length } };
   }
 
-  return supaFetch('GET', `/${table}?select=*${filter}${limit}`, creds, undefined, schemaHeader);
+  // Path 2 — handshake cursor mode: `offset` numeric provided → single-page
+  // fetch via Range header + `count=exact` para Content-Range total.
+  // Returns meta.{offset, total, nextOffset} for adapter extractContinuationToken.
+  if (typeof params.offset === 'number' && Number.isFinite(params.offset) && params.offset >= 0) {
+    const offset = params.offset;
+    const limit = typeof params.limit === 'number' && params.limit > 0 ? params.limit : 100;
+    const to = offset + limit - 1;
+
+    const rangeHeader: Record<string, string> = {
+      ...schemaHeader,
+      'Range': `${offset}-${to}`,
+      'Range-Unit': 'items',
+      'Prefer': 'count=exact',
+    };
+
+    try {
+      const res = await retryFetch(
+        `${getBaseUrl(creds)}/${table}?select=*${filter}`,
+        { method: 'GET', headers: headers(creds, rangeHeader) },
+      );
+
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        return { success: false, error: `Supabase ${res.status}: ${body || res.statusText}` };
+      }
+
+      const rows = await res.json().catch(() => []);
+      const cr = res.headers.get('content-range');
+      let total: number | null = null;
+      if (cr) {
+        const slash = cr.lastIndexOf('/');
+        if (slash >= 0) {
+          const rhs = cr.slice(slash + 1);
+          const parsed = Number.parseInt(rhs, 10);
+          if (!Number.isNaN(parsed)) total = parsed;
+        }
+      }
+
+      const items: any[] = Array.isArray(rows) ? rows : [];
+      const nextOffset = items.length > 0 && (total === null || offset + items.length < total)
+        ? offset + items.length
+        : null;
+
+      const meta: Record<string, unknown> = { offset, count: items.length };
+      if (total !== null) meta.total = total;
+      if (nextOffset !== null) meta.nextOffset = nextOffset;
+
+      return { success: true, data: items, meta };
+    } catch (error: any) {
+      return { success: false, error: `Supabase request failed: ${error.message}` };
+    }
+  }
+
+  // Path 3 — legacy `limit`-only mode (default 50)
+  const legacyLimit = `&limit=${params.limit || 50}`;
+  return supaFetch('GET', `/${table}?select=*${filter}${legacyLimit}`, creds, undefined, schemaHeader);
 }
 
 async function updateRows(params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
@@ -374,7 +500,37 @@ async function updateRows(params: Record<string, any>, creds: ResolvedCredential
     ? { 'Accept-Profile': schema, 'Content-Profile': schema }
     : {};
 
-  return supaFetch('PATCH', `/${table}?${filter.replace(/^&/, '')}`, creds, data, schemaHeader);
+  const result = await supaFetch('PATCH', `/${table}?${filter.replace(/^&/, '')}`, creds, data, schemaHeader);
+  return surfaceHandshakeHints(result, params);
+}
+
+async function upsertRow(params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
+  const table = getTable(params);
+  if (!table) return { success: false, error: 'tableId is required' };
+
+  const data = buildRowData(params);
+  if (Object.keys(data).length === 0) return { success: false, error: 'No data provided' };
+
+  const schema = getSchema(params);
+  const schemaHeader: Record<string, string> = schema !== 'public'
+    ? { 'Accept-Profile': schema, 'Content-Profile': schema }
+    : {};
+
+  const onConflict = typeof params.onConflict === 'string' && params.onConflict.trim()
+    ? params.onConflict.trim()
+    : (typeof params.on_conflict === 'string' && params.on_conflict.trim()
+        ? params.on_conflict.trim()
+        : '');
+
+  const path = onConflict
+    ? `/${table}?on_conflict=${encodeURIComponent(onConflict)}`
+    : `/${table}`;
+
+  const result = await supaFetch('POST', path, creds, data, {
+    ...schemaHeader,
+    'Prefer': 'return=representation,resolution=merge-duplicates',
+  });
+  return surfaceHandshakeHints(result, params);
 }
 
 async function deleteRows(params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {

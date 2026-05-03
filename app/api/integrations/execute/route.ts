@@ -18,6 +18,7 @@ import { resolveCredentialMapping } from '@/lib/executors/utils/credential-map';
 import { preprocessExecutionRequest } from '@/lib/executors/actiontype/request-preprocessor';
 import type { ExecutePayload } from '@/lib/executors/types';
 import { requirePermission } from '@/lib/graphs/auth';
+import { checkHttpRateLimit } from '@/lib/executors/http-rate-limit';
 
 // ============================================================================
 // POST /api/integrations/execute
@@ -29,6 +30,39 @@ export async function POST(request: NextRequest) {
     const ctx = await requirePermission('write');
     if (!ctx.ok) return ctx.response;
     const { userId, workspaceId } = ctx;
+
+    // 1.5 ── EX.5 — HTTP-layer rate limit (per workspace+user) ──
+    //
+    // Defense for the endpoint itself: a compromised token cannot flood
+    // the route with hundreds of distinct action types per second
+    // (each of which would dodge the wrapper-level per-action-type
+    // bucket). 429 Retry-After surfaced verbatim from the bucket.
+    //
+    // Position: AFTER auth so we know workspaceId+userId, BEFORE parse
+    // so spam doesn't burn JSON parsing + downstream routing on
+    // requests that won't be served.
+    const httpRl = await checkHttpRateLimit({
+      workspaceId,
+      userId,
+      route: 'execute',
+    });
+    if (!httpRl.allowed) {
+      const retryAfterSec = Math.max(1, Math.ceil(httpRl.retryAfterMs / 1000));
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Rate limit exceeded. Retry in ${retryAfterSec}s.`,
+          errorCode: 'HTTP_RATE_LIMITED',
+          retryAfterMs: httpRl.retryAfterMs,
+        },
+        {
+          status: 429,
+          headers: {
+            'Retry-After': String(retryAfterSec),
+          },
+        },
+      );
+    }
 
     // 2. ── Parse body ──
     const body: ExecutePayload = await request.json();
@@ -78,11 +112,13 @@ export async function POST(request: NextRequest) {
     let credentialLookupType: string;
     let effectiveParameters: Record<string, any>;
     let isActionTypeNode = false;
+    let skipCredentials  = false;
     try {
       const pre = await preprocessExecutionRequest(nodeType, parameters || {}, workspaceId);
       credentialLookupType = pre.credentialLookupType;
       effectiveParameters  = pre.effectiveParameters;
       isActionTypeNode     = pre.isActionType;
+      skipCredentials      = pre.skipCredentials;
     } catch (err: any) {
       return NextResponse.json(
         { success: false, error: err?.message || 'Failed to preprocess request' },
@@ -92,22 +128,28 @@ export async function POST(request: NextRequest) {
 
     // Uses credential mapping to translate executor name → DB lookup params.
     // e.g. 'microsoftonedrive' → getUserCredentials(userId, 'onedrive', 'microsoftOneDriveOAuth2Api')
+    // For internal action types (skipCredentials=true) we don't even probe —
+    // the lookup type would be the action_type uuid and produce a noisy miss.
     const credMapping = resolveCredentialMapping(credentialLookupType);
 
-    let credentials = await getUserCredentials(userId, credMapping.serviceType, credMapping.credentialType);
+    let credentials = skipCredentials
+      ? null
+      : await getUserCredentials(userId, credMapping.serviceType, credMapping.credentialType);
 
     // Try alternative credential types if primary not found
-    if (!credentials && credMapping.alternativeTypes) {
+    if (!credentials && !skipCredentials && credMapping.alternativeTypes) {
       for (const altType of credMapping.alternativeTypes) {
         credentials = await getUserCredentials(userId, credMapping.serviceType, altType);
         if (credentials) break;
       }
     }
 
-    // Some nodes don't need credentials (Set, HTTP Request with auth=none)
+    // Some nodes don't need credentials (Set, HTTP Request with auth=none).
+    // Internal action types (kind='link', etc.) are also exempt — their
+    // wrapper short-circuits to a handler that writes via service-role.
     const authMode = parameters?.authentication || 'none';
-    const noCredentialsNeeded = isGenericNode &&
-      (normalizedType === 'set' || normalizedType === 'code' || isInSuiteNode || authMode === 'none');
+    const noCredentialsNeeded = skipCredentials || (isGenericNode &&
+      (normalizedType === 'set' || normalizedType === 'code' || isInSuiteNode || authMode === 'none'));
 
     if (!credentials && !noCredentialsNeeded) {
       return NextResponse.json(

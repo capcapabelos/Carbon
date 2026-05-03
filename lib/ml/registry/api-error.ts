@@ -1,0 +1,71 @@
+// lib/ml/registry/api-error.ts
+//
+// Map RegistryError.code → HTTP status + canonical body shape, so every
+// /api/ml/models route handles errors the same way:
+//
+//   try { ... } catch (err) { return registryErrorResponse(err) }
+//
+// Anything that isn't a RegistryError is bubbled up as 500 with a
+// generic message; callers should still log the underlying exception.
+
+import { NextResponse } from 'next/server';
+import { RegistryError, type RegistryErrorCode } from './errors';
+
+const STATUS_BY_CODE: Record<RegistryErrorCode, number> = {
+  // 404 — resource not visible / does not exist
+  MODEL_NOT_FOUND:        404,
+  VERSION_NOT_FOUND:      404,
+  ALIAS_NOT_FOUND:        404,
+  RUN_NOT_FOUND:          404,
+  SNAPSHOT_NOT_FOUND:     404,
+  MODEL_ARTIFACT_MISSING: 404,
+
+  // 409 — uniqueness conflict
+  MODEL_NAME_TAKEN: 409,
+
+  // 403 — RBAC failure
+  INSUFFICIENT_ROLE: 403,
+
+  // 400 — caller-side validation / inputs that the system can't accept
+  STAGE_INVALID:               400,
+  ALIAS_INVALID:               400,
+  SIGNATURE_INFERENCE_FAILED:  400,
+  RUN_NOT_ELIGIBLE:            400,
+
+  // 500 — server-side failures (DB, storage, race exhaustion)
+  MODEL_INSERT_FAILED:           500,
+  MODEL_LOOKUP_FAILED:           500,
+  MODEL_LIST_FAILED:             500,
+  VERSION_INSERT_FAILED:         500,
+  VERSION_LOOKUP_FAILED:         500,
+  VERSION_LIST_FAILED:           500,
+  VERSION_RACE_EXHAUSTED:        500,
+  STAGE_TRANSITION_FAILED:       500,
+  STAGE_AUDIT_FAILED:            500,
+  ALIAS_UPSERT_FAILED:           500,
+  ALIAS_DELETE_FAILED:           500,
+  ALIAS_LIST_FAILED:             500,
+  ALIAS_RESOLVE_FAILED:          500,
+  RUN_LOOKUP_FAILED:             500,
+  SNAPSHOT_LOOKUP_FAILED:        500,
+  MODEL_ARTIFACT_LOOKUP_FAILED:  500,
+  ARTIFACT_COPY_FAILED:          500,
+};
+
+export function statusForRegistryCode(code: RegistryErrorCode): number {
+  return STATUS_BY_CODE[code] ?? 500;
+}
+
+export function registryErrorResponse(err: unknown): NextResponse {
+  if (err instanceof RegistryError) {
+    return NextResponse.json(
+      { error: err.code, message: err.message },
+      { status: statusForRegistryCode(err.code) },
+    );
+  }
+  const message = err instanceof Error ? err.message : 'unknown';
+  return NextResponse.json(
+    { error: 'internal_error', message },
+    { status: 500 },
+  );
+}

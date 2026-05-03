@@ -15,28 +15,13 @@ export const mongodbExecutor: ServiceExecutor = {
     ':insert', ':listSearchIndexes', ':update', ':updateSearchIndex',
   ],
 
-  supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
-
-  defaultContractPerOperation: {
-    // Reads
-    ':find':      'inbound',
-    ':aggregate': 'inbound',
-
-    // Write-and-return (reciprocal nativo de MongoDB; returnDocument: 'after')
-    ':findOneAndUpdate':  'reciprocal',
-    ':findOneAndReplace': 'reciprocal',
-
-    // Writes (OT-driven, response thin)
-    ':insert': 'outbound',
-    ':update': 'outbound',
-    ':delete': 'outbound',
-
-    // Search index admin
-    ':createSearchIndex': 'governed',
-    ':dropSearchIndex':   'governed',
-    ':listSearchIndexes': 'governed',
-    ':updateSearchIndex': 'governed',
-  },
+  // Fase 9 — MongoDB es NoSQL sin schema enforced por el servicio.
+  // Los documents son bags arbitrarios definidos por el usuario, no
+  // por MongoDB → no hay entidad ontológica canónica con la que un
+  // OT bridgee de forma reusable. Mismo patrón que DynamoDB/Redis:
+  // governed cubre todas las ops; el shape del document vive en el
+  // node del workflow.
+  supportedContracts: ['governed'],
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
     const { operation, parameters, credentials } = request;

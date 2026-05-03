@@ -12,7 +12,8 @@ import s from '../actionwizard.module.css';
 import CreateObjectMapping from './CreateObjectMapping';
 import ModifyObjectMapping from './ModifyObjectMapping';
 import ConnectorMapping from './ConnectorMapping';
-import type { CreateObjectMappingValue, ModifyObjectMappingValue } from './types';
+import LinkMapping from './LinkMapping';
+import type { CreateObjectMappingValue, ModifyObjectMappingValue, LinkMappingValue } from './types';
 import type { ConnectorMappingValue } from '../templates/types';
 import type { ActionTypeStep1Value } from '../ActionTypeStep';
 
@@ -24,6 +25,8 @@ interface Props {
   onChangeModifyObject: (v: ModifyObjectMappingValue) => void;
   connectorValue: ConnectorMappingValue;
   onChangeConnector: (v: ConnectorMappingValue) => void;
+  linkValue: LinkMappingValue;
+  onChangeLink: (v: LinkMappingValue) => void;
 }
 
 export default function MappingStep({
@@ -31,10 +34,12 @@ export default function MappingStep({
   createObjectValue, onChangeCreateObject,
   modifyObjectValue, onChangeModifyObject,
   connectorValue, onChangeConnector,
+  linkValue, onChangeLink,
 }: Props) {
   const isCreateObject = step1.kind === 'object' && step1.objectOperation === 'create';
   const isModifyObject = step1.kind === 'object' && step1.objectOperation === 'modify';
   const isModifyOrCreate = step1.kind === 'object' && step1.objectOperation === 'modify_or_create';
+  const isLink = step1.kind === 'link' && !!step1.linkOperation;
   const isConnector = step1.kind === 'connector' && !!step1.connectorSelection;
 
   const connectorSel = step1.connectorSelection;
@@ -80,6 +85,12 @@ export default function MappingStep({
         <ModifyObjectMapping value={modifyObjectValue} onChange={onChangeModifyObject} />
       ) : isModifyOrCreate ? (
         <ModifyObjectMapping value={modifyObjectValue} onChange={onChangeModifyObject} upsertHeader />
+      ) : isLink ? (
+        <LinkMapping
+          linkOperation={step1.linkOperation!}
+          value={linkValue}
+          onChange={onChangeLink}
+        />
       ) : (
         <div className={s.otEmpty} style={{ padding: '40px 0' }}>
           Mapping for this action variant isn&apos;t available yet.

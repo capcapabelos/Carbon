@@ -404,6 +404,10 @@ export default function FilesTab() {
                             navigateTo({ type: 'dashboards', label: item.name, deepState: { fileId: item.id, projectId: item.projectId } });
                             return;
                           }
+                          if (item.type === 'notebook') {
+                            navigateTo({ type: 'jupyter', label: item.name, deepState: { notebookId: item.id, notebookName: item.name, projectId: item.projectId } });
+                            return;
+                          }
                           // Default: project or folder navigation
                           let targetFolderId: string | null = null;
                           if (item.type === 'folder') targetFolderId = item.id;

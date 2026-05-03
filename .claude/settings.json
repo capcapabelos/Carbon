@@ -22,11 +22,40 @@
       "Bash(grep -n \"case ''folder'':\" \"c:\\\\storelyAI\\\\components\\\\workspace\\\\tabs\\\\dashboards\\\\data\\\\DataSourcePanel.tsx\")",
       "Bash(grep -n \"case ''workflow'':\" \"c:\\\\storelyAI\\\\components\\\\workspace\\\\tabs\\\\pages\\\\PageTab.tsx\")",
       "Bash(find /c/storelyAI/app/api -name *.ts -o -name *.js)",
-      "Bash(npx next:*)"
+      "Bash(npx next:*)",
+      "PowerShell($env:ML_RUNNER_TOKEN = \"test-token-1234567890-abcdef\"; $env:PYTHONPATH = \"c:\\\\storelyAI\\\\services\\\\ml-runner\"; cd c:\\\\storelyAI\\\\services\\\\ml-runner; python -m pytest tests/test_boosting_adapters.py -x -q 2>&1 | Select-Object -Last 30)",
+      "PowerShell($env:ML_RUNNER_TOKEN = \"test-token-1234567890-abcdef\"; $env:PYTHONPATH = \"c:\\\\storelyAI\\\\services\\\\ml-runner\"; cd c:\\\\storelyAI\\\\services\\\\ml-runner; python -m pytest tests -q 2>&1 | Select-Object -Last 5)",
+      "Bash(python -m py_compile app/schemas.py app/training/auto_sample.py app/training/algorithms/sklearn_logistic.py app/training/algorithms/sklearn_linear_regression.py app/training/algorithms/sklearn_random_forest_classifier.py app/training/algorithms/sklearn_random_forest_regressor.py app/training/algorithms/kmeans.py app/training/algorithms/isolation_forest.py app/training/algorithms/__init__.py tests/test_sklearn_adapters.py)",
+      "PowerShell($env:ML_RUNNER_TOKEN = \"test-token-1234567890-abcdef\"; $env:PYTHONPATH = \"c:\\\\storelyAI\\\\services\\\\ml-runner\"; cd c:\\\\storelyAI\\\\services\\\\ml-runner; python -m pytest tests/test_sklearn_adapters.py -x -q 2>&1 | Select-Object -Last 30)",
+      "PowerShell($env:ML_RUNNER_TOKEN = \"test-token-1234567890-abcdef\"; $env:PYTHONPATH = \"c:\\\\storelyAI\\\\services\\\\ml-runner\"; cd c:\\\\storelyAI\\\\services\\\\ml-runner; python -m pytest tests/test_sklearn_adapters.py -x -q 2>&1 | Select-Object -Last 8)",
+      "PowerShell($env:ML_RUNNER_TOKEN = \"test-token-1234567890-abcdef\"; $env:PYTHONPATH = \"c:\\\\storelyAI\\\\services\\\\ml-runner\"; cd c:\\\\storelyAI\\\\services\\\\ml-runner; python -m pytest tests -q 2>&1 | Select-Object -Last 4)",
+      "Bash(python -m py_compile app/training/hpo.py app/training/search_spaces.py app/training/pipeline.py app/training/algorithms/*.py tests/test_train_hpo.py)",
+      "PowerShell($env:ML_RUNNER_TOKEN = \"test-token-1234567890-abcdef\"; $env:PYTHONPATH = \"c:\\\\storelyAI\\\\services\\\\ml-runner\"; cd c:\\\\storelyAI\\\\services\\\\ml-runner; python -m pytest tests/test_train_hpo.py -x -q 2>&1 | Select-Object -Last 20)",
+      "Bash(python -m py_compile app/training/feasibility.py app/training/errors.py app/training/__init__.py app/training/pipeline.py app/config.py tests/test_feasibility.py)",
+      "PowerShell($env:ML_RUNNER_TOKEN = \"test-token-1234567890-abcdef\"; $env:PYTHONPATH = \"c:\\\\storelyAI\\\\services\\\\ml-runner\"; cd c:\\\\storelyAI\\\\services\\\\ml-runner; python -m pytest tests/test_feasibility.py -x -q 2>&1 | Select-Object -Last 15)",
+      "Bash(python -m py_compile app/training/subprocess_runner.py app/training/pipeline.py app/config.py tests/test_subprocess_runner.py)",
+      "PowerShell($env:ML_RUNNER_TOKEN = \"test-token-1234567890-abcdef\"; $env:PYTHONPATH = \"c:\\\\storelyAI\\\\services\\\\ml-runner\"; cd c:\\\\storelyAI\\\\services\\\\ml-runner; python -m pytest tests/test_subprocess_runner.py -x -q 2>&1 | Select-Object -Last 30)",
+      "Bash(python -m py_compile app/training/sentry_helpers.py app/training/pipeline.py tests/test_sentry_helpers.py)",
+      "PowerShell($env:ML_RUNNER_TOKEN = \"test-token-1234567890-abcdef\"; $env:PYTHONPATH = \"c:\\\\storelyAI\\\\services\\\\ml-runner\"; cd c:\\\\storelyAI\\\\services\\\\ml-runner; python -m pytest tests/test_sentry_helpers.py -x -q 2>&1 | Select-Object -Last 8)",
+      "Bash(node -e ' *)",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\(list\\(k for k in d.get\\('scripts',{}\\) if 'ml:' in k\\)\\)\")",
+      "Bash(python -m pytest tests/test_predict.py -x --tb=short)",
+      "Bash(python -m pytest tests/ -x --tb=short -q)",
+      "Bash(python -m pytest tests/test_storage_download.py tests/test_persist_generic.py tests/test_train_persist.py -x --tb=short)",
+      "Bash(python -m pytest tests/ --tb=short -q)",
+      "Bash(python -m pytest tests/test_serving_model_cache.py -x --tb=short)",
+      "Bash(python -m pytest tests/test_predict_endpoint.py -x --tb=short)",
+      "Bash(python -m pytest tests/test_predict_endpoint.py --tb=short)",
+      "PowerShell(if \\(Test-Path \"c:\\\\storelyAI\\\\public\\\\logos\\\\jupyter.svg\"\\) { \"found\"; \\(Get-Item \"c:\\\\storelyAI\\\\public\\\\logos\\\\jupyter.svg\"\\).Length } else { \"missing\" })",
+      "PowerShell(if \\(Test-Path \"c:\\\\storelyAI\\\\public\\\\logos\\\\notebook.svg\"\\) { \"found\"; \\(Get-Item \"c:\\\\storelyAI\\\\public\\\\logos\\\\notebook.svg\"\\).Length } else { \"missing\" })",
+      "PowerShell(if \\(Test-Path \"c:\\\\storelyAI\\\\public\\\\logos\\\\notebook1.png\"\\) { \"found\"; \\(Get-Item \"c:\\\\storelyAI\\\\public\\\\logos\\\\notebook1.png\"\\).Length } else { \"missing\" })",
+      "PowerShell(Add-Type -AssemblyName System.Drawing; $img = [System.Drawing.Image]::FromFile\\(\"c:\\\\storelyAI\\\\public\\\\logos\\\\notebook1.png\"\\); \"$\\($img.Width\\)x$\\($img.Height\\)\"; $img.Dispose\\(\\))",
+      "Bash(node -e \"const fs=require\\('fs'\\); const c=fs.readFileSync\\('.next/server/chunks/1215.js','utf8'\\); const lines=c.split\\('\\\\n'\\); console.log\\('lines:', lines.length\\); for \\(let i=0;i<lines.length;i++\\){console.log\\(i+1, 'len='+lines[i].length\\);}\")"
     ],
     "additionalDirectories": [
       "c:\\storelyAI\\lib",
-      "c:\\storelyAI\\app\\api"
+      "c:\\storelyAI\\app\\api",
+      "C:\\storelyAI\\app\\api\\ml\\predict"
     ]
   }
 }

@@ -22,6 +22,35 @@ services:
     networks:
       - node-network
 
+  # --- ML RUNNER (Python data plane: materialization + training + prediction) ---
+  # PR4.2.1 boots the skeleton (FastAPI + /health + bearer auth). Subsequent
+  # sub-phases (4.2.2 → 4.2.5) wire Postgres, Storage and the /materialize
+  # SSE endpoint. The service is reached by the Node workers over the
+  # `node-network`; the bearer token is shared via ML_RUNNER_TOKEN.
+  ml-runner:
+    build:
+      context: ./services/ml-runner
+      dockerfile: Dockerfile
+    container_name: node-ml-runner
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - ML_RUNNER_TOKEN=${ML_RUNNER_TOKEN:-dev-token-change-me-min-16-chars}
+      - DATABASE_URL_READER=${DATABASE_URL_READER:-}
+      - MAX_CONCURRENT_JOBS=${ML_RUNNER_MAX_CONCURRENT:-4}
+      - MATERIALIZE_BATCH_SIZE=${ML_RUNNER_BATCH_SIZE:-10000}
+      - LOG_LEVEL=${ML_RUNNER_LOG_LEVEL:-INFO}
+      - SENTRY_DSN=${ML_RUNNER_SENTRY_DSN:-}
+    networks:
+      - node-network
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
   # --- MONITOREO (Observabilidad 24/7) ---
   prometheus:
     image: prom/prometheus:latest

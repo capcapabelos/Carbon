@@ -105,7 +105,49 @@
   flex: 1;
   min-height: 0;
   position: relative;
-  background: var(--ws-bg, #ffffff);
+  /* Slightly off-white so pure-white nodes (N8nNodeRenderer default
+     card bg) read against the canvas. */
+  background: var(--ws-bg-subtle, #f6f8fa);
+
+  /* Fase 9 — Light-theme tokens for N8nNodeRenderer.
+     The workflow canvas runs in dark-mode (.darkMode class overrides
+     these).  Our mapping canvas is light, so we redefine the tokens
+     at the surface scope to give the shared renderer proper contrast
+     (white card on off-white canvas with a soft border + shadow). */
+  --card-bg-light:      #ffffff;
+  --card-bg-rgb:        255, 255, 255;
+  --input-bg-color:     #fafbfc;
+  --border-color-light: rgba(0, 0, 0, 0.14);
+  --border-color-dark:  rgba(0, 0, 0, 0.32);
+  --border-color-rgb:   0, 0, 0;
+  --text-color-primary:   #24292f;
+  --text-color-secondary: #57606a;
+  --radius:    10px;
+  --radius-sm: 6px;
+  --transition-ease: 0.15s ease;
+  --primary:     #2d72d2;
+  --primary-rgb: 45, 114, 210;
+  --color-success: #238551;
+  --color-danger:  #c83e3e;
+  --orange:   #b86e00;
+  --lavender: #8250df;
+  --purple:   #6366f1;
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.12);
+  --font-weight-medium: 500;
+  --font-weight-bold:   600;
+}
+
+/* Give the node a subtle shadow so a white card visually lifts off
+   the off-white canvas surface. */
+.canvasSurface :global(.react-flow__node-ot-slot),
+.canvasSurface :global(.react-flow__node-action-slot),
+.canvasSurface :global(.react-flow__node-ot-field),
+.canvasSurface :global(.react-flow__node-service-field),
+.canvasSurface :global(.react-flow__node-transform),
+.canvasSurface :global(.react-flow__node-policy) {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.04))
+          drop-shadow(0 2px 6px rgba(0, 0, 0, 0.04));
 }
 
 /* ReactFlow chrome overrides to match the workspace palette */

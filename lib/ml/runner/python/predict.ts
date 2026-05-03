@@ -1,0 +1,272 @@
+// lib/ml/runner/python/predict.ts
+//
+// `predictViaPython` — drives the Python POST /predict endpoint:
+//   1. Mint a signed download URL for the registry's model.joblib.
+//   2. Build the wire-shape PredictRequest body.
+//   3. POST + parse JSON (1-shot, no SSE).
+//   4. Map non-2xx structured bodies → RunnerPredictError, anything
+//      else → RunnerHttpError / RunnerStreamError / RunnerAbortError /
+//      RunnerTimeoutError.
+//
+// The bridge never holds Supabase credentials past the signed URL —
+// the runner consumes them and downloads through the cache (PR6.3).
+// Same trust boundary as /train.
+
+import {
+  ML_BUCKETS,
+  modelArtifactPath,
+  signedDownloadUrl,
+} from '@/lib/ml/storage';
+import {
+  RunnerAbortError,
+  RunnerHttpError,
+  RunnerPredictError,
+  RunnerStreamError,
+  RunnerTimeoutError,
+} from './errors';
+import type {
+  PredictErrorBody,
+  PredictRequest,
+  PredictResponse,
+  PredictSignatureField,
+  SupportedAlgorithm,
+  SupportedTask,
+} from './types';
+
+
+// ──────────────────────────────────────────────────────────────────
+// Config
+// ──────────────────────────────────────────────────────────────────
+
+
+/** TTL for the signed model download URL. The cache only uses the URL
+ *  on a miss; once cached the URL doesn't matter. 30 min is generous
+ *  for a multi-MB joblib over slow links. */
+const MODEL_DOWNLOAD_TTL_SECONDS = 30 * 60;
+
+/** Default wall-clock budget for the round-trip. Predict on a hot
+ *  cached model is sub-second; first-touch cold-load can take 5–30s
+ *  on a multi-MB boosting model. 60s leaves headroom for both. */
+const DEFAULT_TIMEOUT_MS = 60_000;
+
+
+// ──────────────────────────────────────────────────────────────────
+// Public API
+// ──────────────────────────────────────────────────────────────────
+
+
+export interface PredictViaPythonInput {
+  /** Identifies the registered model version. The signed download URL
+   *  is computed from these — the bridge does NOT need the artifact_uri
+   *  stored on `ml_model_versions`, just the addressable triplet. */
+  workspaceId: string;
+  modelId: string;
+  version: number;
+
+  algorithm: SupportedAlgorithm;
+  task: SupportedTask;
+
+  /** Optional integrity hash from `ml_model_versions.artifact_hash`.
+   *  Forwarded to the runner; the cache fails-fast on mismatch. */
+  artifactHash?: string | null;
+
+  /** From `ml_model_versions.signature.inputs`. Used by the runner to
+   *  validate `instances` before dispatching to the adapter. */
+  signatureInputs: PredictSignatureField[];
+
+  /** Row-of-objects payload. */
+  instances: Array<Record<string, unknown>>;
+}
+
+
+export interface PredictViaPythonOptions {
+  /** Base URL of the Python ml-runner. */
+  runnerUrl: string;
+  /** Bearer token. */
+  token: string;
+  /** Aborts the request. Combined with the timeout signal internally. */
+  signal?: AbortSignal;
+  /** Hard cap on the round-trip. Defaults to ${DEFAULT_TIMEOUT_MS}ms. */
+  timeoutMs?: number;
+
+  // Test injection points
+  fetchImpl?: typeof fetch;
+  mintModelDownloadUrl?: (input: {
+    workspaceId: string;
+    modelId: string;
+    version: number;
+  }) => Promise<string>;
+}
+
+
+/**
+ * Drive POST /predict end-to-end. Returns the typed JSON response.
+ *
+ * Throws:
+ *   - RunnerPredictError   on a structured `{code, message}` non-2xx body
+ *   - RunnerHttpError      on an unstructured non-2xx (e.g. 502 from a proxy)
+ *   - RunnerStreamError    on a connection failure or invalid JSON
+ *   - RunnerAbortError     if the caller aborts
+ *   - RunnerTimeoutError   if `timeoutMs` elapses
+ */
+export async function predictViaPython(
+  input: PredictViaPythonInput,
+  opts: PredictViaPythonOptions,
+): Promise<PredictResponse> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const mintDownload = opts.mintModelDownloadUrl ?? defaultMintModelDownloadUrl;
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+  const modelDownloadUrl = await mintDownload({
+    workspaceId: input.workspaceId,
+    modelId: input.modelId,
+    version: input.version,
+  });
+
+  const body: PredictRequest = {
+    workspace_id: input.workspaceId,
+    model_id: input.modelId,
+    version: input.version,
+    algorithm: input.algorithm,
+    task: input.task,
+    model_download_url: modelDownloadUrl,
+    expected_sha256: input.artifactHash ?? null,
+    signature_inputs: input.signatureInputs,
+    instances: input.instances,
+  };
+
+  const url = `${trimTrailingSlash(opts.runnerUrl)}/predict`;
+  const { signal, cleanup } = combineSignals(opts.signal, timeoutMs);
+
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${opts.token}`,
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (err) {
+    cleanup();
+    if (err instanceof Error && err.name === 'AbortError') {
+      // Distinguish caller-aborted vs timeout-elapsed.
+      if (opts.signal?.aborted) throw new RunnerAbortError();
+      throw new RunnerTimeoutError(timeoutMs);
+    }
+    throw new RunnerStreamError(
+      err instanceof Error ? err.message : String(err),
+      { cause: err },
+    );
+  }
+
+  let bodyText: string;
+  try {
+    bodyText = await response.text();
+  } catch (err) {
+    cleanup();
+    throw new RunnerStreamError(
+      `failed reading response body: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
+    );
+  } finally {
+    cleanup();
+  }
+
+  if (!response.ok) {
+    throw mapNon2xx(response.status, bodyText);
+  }
+
+  let parsed: PredictResponse;
+  try {
+    parsed = JSON.parse(bodyText) as PredictResponse;
+  } catch (err) {
+    throw new RunnerStreamError(
+      `invalid JSON body from /predict: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
+    );
+  }
+  return parsed;
+}
+
+
+// ──────────────────────────────────────────────────────────────────
+// Default minting — production wiring
+// ──────────────────────────────────────────────────────────────────
+
+
+async function defaultMintModelDownloadUrl(input: {
+  workspaceId: string;
+  modelId: string;
+  version: number;
+}): Promise<string> {
+  const path = modelArtifactPath(
+    input.workspaceId,
+    input.modelId,
+    input.version,
+    'model.joblib',
+  );
+  return signedDownloadUrl(ML_BUCKETS.MODELS, path, {
+    ttlSeconds: MODEL_DOWNLOAD_TTL_SECONDS,
+  });
+}
+
+
+// ──────────────────────────────────────────────────────────────────
+// Internals
+// ──────────────────────────────────────────────────────────────────
+
+
+function mapNon2xx(status: number, bodyText: string): RunnerError {
+  // Try to parse the structured `{code, message}` shape; fall back to
+  // a generic HTTP error if the body isn't what we expect.
+  if (bodyText.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(bodyText) as Partial<PredictErrorBody>;
+      if (typeof parsed.code === 'string' && typeof parsed.message === 'string') {
+        return new RunnerPredictError(status, parsed.code, parsed.message);
+      }
+    } catch {
+      // Not JSON — fall through.
+    }
+  }
+  const preview = bodyText.length > 200 ? `${bodyText.slice(0, 200)}…` : bodyText;
+  return new RunnerHttpError(status, preview);
+}
+
+
+function combineSignals(
+  caller: AbortSignal | undefined,
+  timeoutMs: number,
+): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  const onCallerAbort = () => controller.abort();
+  if (caller) {
+    if (caller.aborted) {
+      controller.abort();
+    } else {
+      caller.addEventListener('abort', onCallerAbort, { once: true });
+    }
+  }
+
+  const cleanup = () => {
+    clearTimeout(timer);
+    if (caller) caller.removeEventListener('abort', onCallerAbort);
+  };
+
+  return { signal: controller.signal, cleanup };
+}
+
+
+function trimTrailingSlash(url: string): string {
+  return url.endsWith('/') ? url.slice(0, -1) : url;
+}
+
+
+// Re-export the base error so consumers can `catch RunnerError` without
+// importing from ./errors directly.
+import type { RunnerError } from './errors';

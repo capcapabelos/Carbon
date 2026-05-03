@@ -28,19 +28,18 @@ export const airtableExecutor: ServiceExecutor = {
   // governed se mantiene como opción para quien solo quiera trazabilidad.
   supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
 
-  // Override por operation — la heurística global daría outbound a
-  // create/update/delete (write-ish) y inbound a get/search (read-ish).
-  // Para Airtable los write ops son reciprocal porque necesitamos el
-  // recordId y las fórmulas/rollups de vuelta; getMany debe forzarse a
-  // inbound (la heurística lo deja en reciprocal por fallback).
+  // Regla de clasificación: "¿el OT aporta valor semántico en alguna
+  // dirección?"  Sí → contrato ontológico; No → governed (wizard skippea
+  // el step 2 entero).  Valor semántico = bridge entre columnas OT y
+  // fields del servicio, no un mero identificador opaco.
   defaultContractPerOperation: {
-    'record:create':  'reciprocal', // create + recibe recordId/timestamps
-    'record:update':  'reciprocal', // update + recibe fórmulas/rollups recomputados
+    'record:create':  'reciprocal', // columnas → fields + recibe id/createdTime
+    'record:update':  'reciprocal', // columnas → fields + recibe timestamps
     'record:upsert':  'reciprocal', // bi-sync canónico vía fieldsToMergeOn
-    'record:delete':  'outbound',   // fire-and-forget, sólo success/fail
-    'record:get':     'inbound',    // hidratar OT desde Airtable por recordId
-    'record:getMany': 'inbound',    // sync batch (import inicial o periódico)
-    'record:search':  'inbound',    // enriquecimiento selectivo vía filterByFormula
+    'record:delete':  'governed',   // solo recordId opaco — no bridge semántico
+    'record:get':     'inbound',    // hidrata OT desde el record
+    'record:getMany': 'inbound',    // sync batch
+    'record:search':  'inbound',    // enriquecimiento selectivo
   },
 
   async execute(request: ExecuteRequest): Promise<ExecuteResponse> {
@@ -67,6 +66,9 @@ export const airtableExecutor: ServiceExecutor = {
         if (opts.limit) qs.set('maxRecords', String(opts.limit));
         if (opts.view) qs.set('view', opts.view);
         if (opts.filterByFormula) qs.set('filterByFormula', opts.filterByFormula);
+        // Fase 6.2 — paginación: el handshake pipeline pasa el offset
+        // de la página anterior cuando loopea getMany/search.
+        if (opts.offset) qs.set('offset', String(opts.offset));
         const query = qs.toString();
         return atRequest('GET', `${basePath}${query ? `?${query}` : ''}`, credentials);
       }
@@ -77,6 +79,7 @@ export const airtableExecutor: ServiceExecutor = {
         if (opts.filterByFormula) qs.set('filterByFormula', opts.filterByFormula);
         if (opts.limit) qs.set('maxRecords', String(opts.limit));
         if (opts.view) qs.set('view', opts.view);
+        if (opts.offset) qs.set('offset', String(opts.offset));
         const query = qs.toString();
         return atRequest('GET', `${basePath}${query ? `?${query}` : ''}`, credentials);
       }

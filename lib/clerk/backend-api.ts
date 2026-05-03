@@ -199,6 +199,32 @@ export async function revokeOrganizationMembership(
   );
 }
 
+export interface ClerkOrganizationMembership {
+  id: string;
+  role: string;
+  public_user_data: { user_id: string };
+  organization: { id: string };
+  created_at: number;
+  updated_at: number;
+}
+
+/**
+ * PATCH a member's role. Used by backend endpoints that update roles with
+ * server auth instead of the browser SDK — the browser SDK's
+ * `membership.update()` has been observed to resolve "success" without
+ * emitting the underlying PATCH in some Dev-instance configurations.
+ */
+export async function updateOrganizationMembership(
+  organizationId: string,
+  userId: string,
+  input: { role: string },
+): Promise<ClerkOrganizationMembership> {
+  return clerkFetch<ClerkOrganizationMembership>(
+    `/organizations/${encodeURIComponent(organizationId)}/memberships/${encodeURIComponent(userId)}`,
+    { method: 'PATCH', body: JSON.stringify(input) },
+  );
+}
+
 // ── Organization mutation ───────────────────────────────────────────
 
 export interface ClerkOrganization {

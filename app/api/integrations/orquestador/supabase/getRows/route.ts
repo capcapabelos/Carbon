@@ -2,6 +2,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserCredentials, validateCredentials } from '@/lib/canvas/helper/credentials';
+import { DEPRECATION_HEADERS, markDeprecated } from '../_deprecation';
 
 import { requirePermission } from '@/lib/graphs/auth';
 function buildFilterQuery(filters: Array<{ column: string; operator: string; value: any }>): string {
@@ -12,6 +13,7 @@ function buildFilterQuery(filters: Array<{ column: string; operator: string; val
 }
 
 export async function POST(req: NextRequest) {
+  markDeprecated('getRows');
   try {
     const ctx = await requirePermission('write');
     if (!ctx.ok) return ctx.response;
@@ -73,14 +75,20 @@ const body = await req.json();
 
     const totalCount = response.headers.get('content-range')?.split('/')[1];
 
-    return NextResponse.json({
-      success: true,
-      data: result,
-      count: result.length,
-      totalCount: totalCount ? parseInt(totalCount) : undefined,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        data: result,
+        count: result.length,
+        totalCount: totalCount ? parseInt(totalCount) : undefined,
+      },
+      { headers: DEPRECATION_HEADERS },
+    );
   } catch (error: any) {
     console.error('[Supabase getRows] Error:', error);
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: error.message },
+      { status: 500, headers: DEPRECATION_HEADERS },
+    );
   }
 }

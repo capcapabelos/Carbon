@@ -1,0 +1,42 @@
+# Runtime dependencies for the ml-runner service.
+# Pinned for build reproducibility. Bumped intentionally per release.
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pydantic==2.10.5
+pydantic-settings==2.7.1
+python-json-logger==3.2.1
+sentry-sdk[fastapi]==2.20.0
+
+# PR4.2.2 — Postgres data plane.
+# `binary` extra avoids the libpq-dev system dep at install time.
+# `pool` provides psycopg_pool.AsyncConnectionPool used by app/pg.py.
+psycopg[binary,pool]==3.2.3
+
+# PR4.2.3 — Storage layer.
+# httpx is also a transitive dep of FastAPI's TestClient; pinning it
+# here makes the runtime dep explicit and stable across versions.
+httpx==0.28.1
+
+# PR4.2.4 — Parquet writer for the materialize pipeline.
+# pyarrow ships its own libarrow (no system deps).
+pyarrow==18.1.0
+
+# PR4.3.2 — Training data layer.
+# pandas + scikit-learn for DataFrame loading, schema validation,
+# and train/val/test split (with stratification for classification).
+pandas==2.2.3
+scikit-learn==1.5.2
+
+# PR4.3.3 — XGBoost classifier adapter.
+# 2.1.x introduces native early_stopping_rounds via constructor.
+xgboost==2.1.3
+
+# PR4.3.7 — Optuna for hyperparameter search.
+# TPE sampler used in app/training/hpo.py.
+optuna==4.1.0
+
+# PR4.5.2 — Boosting family: LightGBM + CatBoost.
+# Both ship vendored native binaries (no system-level libgomp/libstdc++
+# install required on the slim image we use).
+lightgbm==4.5.0
+catboost==1.2.7

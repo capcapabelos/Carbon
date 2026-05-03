@@ -26,6 +26,8 @@ import {
 } from '@/lib/nodes/service-utils';
 import { renderInSuiteIcon } from '@/lib/nodes/insuite/icons';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import VersionBadge from '@/components/workspace/tabs/modelmanager/actiontypes/detail/VersionBadge';
+import { useCurrentActionTypeVersion } from './context/WorkflowVersionContext';
 
 // ============================================================================
 // TYPES
@@ -73,6 +75,15 @@ export interface N8nNodeData {
 
   // 🔥 NEW: Orchestrator flag — set by CanvasBody for the first trigger in a workflow
   isWorkflowOrchestrator?: boolean;
+
+  // Fase 9.1.3 — version pinning UI metadata. Solo se setea para
+  // nodos action-type (CanvasBody.createNode garantiza la cardinalidad).
+  // El renderer aplica un doble guard antes de mostrar el badge:
+  //   nodeName.startsWith('actiontype.') && actionTypeVersionNumber !== undefined
+  // El versionId es el safety pinning runtime (cargado por el wrapper);
+  // el number es cosmetic-only para el VersionBadge.
+  actionTypeVersionId?: string;
+  actionTypeVersionNumber?: number;
 
   render?: {
     type: string;
@@ -403,6 +414,53 @@ function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
   const hasValidationWarning = validationState === 'warning';
   const showValidationBadge = hasValidationError || hasValidationSuccess || hasValidationWarning;
 
+  // Fase 9.1.4.1 — Version metadata (staleness detection)
+  // Solo aplica a nodos action-type. El currentVersion viene del
+  // WorkflowVersionContext (bulk-fetch a nivel canvas), no del node.data
+  // — porque es estado del action_type aguas arriba que puede cambiar
+  // sin que el workflow cambie.
+  const isActionTypeNode = (data.nodeName ?? '').toLowerCase().startsWith('actiontype.');
+  const pinnedVersionNumber = data.actionTypeVersionNumber;
+  const actionTypeParams = (data.parameters ?? data.params ?? {}) as Record<string, any>;
+  const actionTypeIdForVersion = isActionTypeNode
+    ? actionTypeParams.actionTypeId as string | undefined
+    : undefined;
+  const currentVersionNumber = useCurrentActionTypeVersion(actionTypeIdForVersion);
+
+  // Versioning is connector-only. Ontological action types
+  // (kind='link' | 'object') don't surface version badges — their
+  // shape is determined by the OT/link_type they reference and
+  // re-saving simply replaces the latest definition. The kind
+  // travels in the canvas params (set at node creation time from
+  // the action_type record).
+  const actionTypeKind = (actionTypeParams.kind ?? '') as string;
+  const isOntologicalActionType =
+    isActionTypeNode && (actionTypeKind === 'link' || actionTypeKind === 'object');
+
+  const showVersionBadge =
+    isActionTypeNode &&
+    !isOntologicalActionType &&
+    typeof pinnedVersionNumber === 'number';
+
+  // Status tri-state:
+  //   · 'fresh'   → pinned === current → tone='historic' (gris, en orden)
+  //   · 'stale'   → pinned <  current  → tone='null' (amber, upgrade disponible)
+  //   · 'unknown' → currentVersion === null (fetch pendiente, fallido o anomalía
+  //                 pinned > current). Default seguro: tone='historic' sin claim.
+  const versionStatus: 'fresh' | 'stale' | 'unknown' =
+    !showVersionBadge || currentVersionNumber === null
+      ? 'unknown'
+      : pinnedVersionNumber === currentVersionNumber ? 'fresh'
+      : pinnedVersionNumber  <  currentVersionNumber ? 'stale'
+      : 'unknown';
+  const versionTone: 'historic' | 'null' = versionStatus === 'stale' ? 'null' : 'historic';
+  const versionTitle =
+    versionStatus === 'stale'
+      ? `Pinned to v${pinnedVersionNumber} — current is v${currentVersionNumber} (upgrade available)`
+      : versionStatus === 'fresh'
+        ? `Pinned to v${pinnedVersionNumber} — this is the current version`
+        : `Pinned to v${pinnedVersionNumber}`;
+
   // Inputs/outputs
   const inputs = useMemo(() => {
     if (data.inputs && data.inputs.length > 0) return data.inputs;
@@ -529,6 +587,24 @@ function N8nNodeRenderer({ data, selected, id }: NodeProps<N8nNodeData>) {
         <button className={styles.settingsButton} onClick={handleSettingsClick} title="Settings">
           <Settings size={14} />
         </button>
+      )}
+
+      {/* Fase 9.1.3.2 + 9.1.4.1 — Version Badge (top-left). Mirror visual
+          del settingsButton (top-right): "controls right, identity left".
+          Tone dinámico:
+            · 'historic' (gris) — fresh o desconocido (default seguro)
+            · 'null'     (amber) — stale (upgrade disponible)
+          La staleness se computa contra WorkflowVersionContext que
+          bulk-fetcha el current de cada action_type aguas arriba. */}
+      {showVersionBadge && (
+        <div className={styles.versionBadgeWrapper}>
+          <VersionBadge
+            versionNumber={pinnedVersionNumber}
+            tone={versionTone}
+            size="sm"
+            title={versionTitle}
+          />
+        </div>
       )}
 
       {/* Strikethrough */}

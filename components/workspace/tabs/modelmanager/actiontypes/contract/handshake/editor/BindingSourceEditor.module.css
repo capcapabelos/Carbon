@@ -1,0 +1,229 @@
+/* ═══════════════════════════════════════════════════════════════════
+   BindingSourceEditor.module.css — Fase 5.4
+   ═══════════════════════════════════════════════════════════════════ */
+
+.bindingEditor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.08));
+  border-left: 2px solid var(--ws-text-quaternary, #b0b8c4);
+  border-radius: 4px;
+  background: var(--ws-bg-subtle, rgba(0, 0, 0, 0.015));
+}
+
+.bindingHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bindingBody {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* ── Pickers / inputs ─────────────────────────────────────────── */
+
+.select {
+  font-size: 12px;
+  padding: 4px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.12));
+  background: var(--ws-bg, #fff);
+  color: var(--ws-text, #24292f);
+  min-width: 140px;
+  width: 100%;
+  font-family: inherit;
+}
+
+.kindPicker {
+  font-weight: 500;
+  background: var(--ws-bg, #fff);
+}
+
+.input {
+  font-size: 12px;
+  padding: 4px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.12));
+  background: var(--ws-bg, #fff);
+  color: var(--ws-text, #24292f);
+  width: 100%;
+  font-family: inherit;
+}
+
+.textarea {
+  font-size: 11px;
+  padding: 6px 8px;
+  border-radius: 3px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.12));
+  background: var(--ws-bg, #fff);
+  color: var(--ws-text, #24292f);
+  width: 100%;
+  font-family: var(--font-mono, ui-monospace, "SF Mono", monospace);
+  resize: vertical;
+  min-height: 60px;
+}
+
+/* ── Static (type + value) ────────────────────────────────────── */
+
+.staticRow {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 6px;
+  align-items: start;
+}
+
+/* ── Transform ─────────────────────────────────────────────────── */
+
+.transformBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nestedLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ws-text-secondary, #57606a);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-top: 4px;
+}
+
+/* ── Computed (expression + inputs) ────────────────────────────── */
+
+.computedBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.monacoFallback {
+  height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--ws-text-secondary, #57606a);
+  background: #1e1e1e;
+  color: #d4d4d4;
+  border-radius: 3px;
+}
+
+.computedInputs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.addInputBtn {
+  background: transparent;
+  border: 1px dashed var(--ws-border, rgba(0, 0, 0, 0.2));
+  border-radius: 3px;
+  padding: 2px 6px;
+  cursor: pointer;
+  color: var(--ws-text-secondary, #57606a);
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+}
+
+.addInputBtn:hover {
+  border-color: var(--ws-text-secondary, #57606a);
+  color: var(--ws-text, #24292f);
+}
+
+.computedInputRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.02);
+}
+
+.computedInputNameRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dollarPrefix {
+  font-family: var(--font-mono, ui-monospace, "SF Mono", monospace);
+  font-size: 13px;
+  color: var(--ws-text-secondary, #57606a);
+  font-weight: 500;
+}
+
+.inputName {
+  font-size: 12px;
+  padding: 3px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.12));
+  background: var(--ws-bg, #fff);
+  color: var(--ws-text, #24292f);
+  font-family: var(--font-mono, ui-monospace, "SF Mono", monospace);
+  flex: 1;
+  min-width: 60px;
+}
+
+.removeBtn {
+  background: transparent;
+  border: none;
+  color: var(--ws-text-quaternary, #b0b8c4);
+  cursor: pointer;
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 3px;
+}
+
+.removeBtn:hover {
+  color: var(--ws-error, #cf222e);
+  background: rgba(207, 34, 46, 0.06);
+}
+
+/* ── Lookup placeholder ────────────────────────────────────────── */
+
+.lookupPlaceholder {
+  font-size: 12px;
+  padding: 8px 10px;
+  background: rgba(207, 34, 46, 0.04);
+  border: 1px dashed rgba(207, 34, 46, 0.2);
+  border-radius: 3px;
+  color: var(--ws-error, #cf222e);
+  line-height: 1.5;
+}
+
+.help {
+  font-size: 11px;
+  color: var(--ws-text-quaternary, #6e7781);
+  font-style: italic;
+}
+
+/* ── Dark mode ─────────────────────────────────────────────────── */
+
+:global(.dark) .bindingEditor {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+:global(.dark) .select,
+:global(.dark) .input,
+:global(.dark) .textarea,
+:global(.dark) .inputName {
+  background: var(--ws-bg, #1d1f25);
+  color: var(--ws-text, #f0f0f0);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+:global(.dark) .computedInputRow {
+  background: rgba(255, 255, 255, 0.02);
+}

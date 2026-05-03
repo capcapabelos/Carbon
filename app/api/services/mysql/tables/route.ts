@@ -1,0 +1,78 @@
+// ═══════════════════════════════════════════════════════════════════
+// GET /api/services/mysql/tables
+//   ?credentialId=...&database=...&tableTypes=...
+//
+// Query params:
+//   · credentialId — required
+//   · database     — required (validated MySQL identifier)
+//   · tableTypes   — opt — comma-separated subset of 'BASE TABLE,VIEW'.
+//                    Default: both. Pasar 'BASE TABLE' para excluir vistas.
+//
+// Returns BASE TABLEs y VIEWs del database. Sort alfabético asc por
+// MySQL ORDER BY clause.
+//
+// Used por el wizard locator chain como step 2 (después del database
+// picker; parent: database).
+// ═══════════════════════════════════════════════════════════════════
+
+import { NextRequest, NextResponse } from 'next/server';
+import { requirePermission } from '@/lib/graphs/auth';
+import { withRLSContext } from '@/lib/db/supabase-rls';
+import { loadServiceCredentials } from '@/lib/services/credentials';
+import { listTables, type ListTablesOptions } from '@/lib/services/mysql/schema';
+
+export async function GET(req: NextRequest) {
+  return withRLSContext(() => handle(req));
+}
+
+async function handle(req: NextRequest) {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+
+  const sp = req.nextUrl.searchParams;
+  const credentialId = sp.get('credentialId');
+  const database     = sp.get('database');
+  if (!credentialId) {
+    return NextResponse.json(
+      { success: false, error: 'credentialId query param is required' },
+      { status: 400 },
+    );
+  }
+  if (!database) {
+    return NextResponse.json(
+      { success: false, error: 'database query param is required' },
+      { status: 400 },
+    );
+  }
+
+  const opts: ListTablesOptions = {};
+  const tableTypesRaw = sp.get('tableTypes');
+  if (tableTypesRaw) {
+    const allowed: ReadonlyArray<'BASE TABLE' | 'VIEW'> = ['BASE TABLE', 'VIEW'];
+    const parsed = tableTypesRaw
+      .split(',')
+      .map((t) => t.trim().toUpperCase())
+      .filter((t): t is 'BASE TABLE' | 'VIEW' => allowed.includes(t as any));
+    if (parsed.length > 0) opts.tableTypes = parsed;
+  }
+
+  const loaded = await loadServiceCredentials(credentialId, 'mysql');
+  if (!loaded.ok) {
+    return NextResponse.json(
+      { success: false, error: loaded.error },
+      { status: loaded.status },
+    );
+  }
+
+  try {
+    const tables = await listTables(loaded.credentials, database, opts);
+    return NextResponse.json({ success: true, tables });
+  } catch (e: any) {
+    const msg = e?.message ?? 'Unknown error';
+    const isValidationError = msg.includes('invalid database name');
+    return NextResponse.json(
+      { success: false, error: msg },
+      { status: isValidationError ? 400 : 502 },
+    );
+  }
+}

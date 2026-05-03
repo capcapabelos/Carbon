@@ -373,7 +373,7 @@ export default function ProjectDetailView({
       if (inlineCreate.type === 'page' && data.file?.id) {
         ws.navigateTo({
           type: 'pages',
-          label: 'Pages',
+          label: 'Notepads',
           deepState: {
             pageFileId: data.file.id,
             pageName: inlineName.trim(),
@@ -652,11 +652,19 @@ export default function ProjectDetailView({
       return;
     }
 
-    // ── Page → Pages app (Folio editor) ──
+    // ── Page → Notepads app (Folio editor) ──
     if (file.type === 'page') {
       const ds = { pageFileId: file.id, pageName: file.name, projectId: file.project_id, projectName: project.name };
-      ws.navigateTo({ type: 'pages', label: 'Pages', deepState: ds });
+      ws.navigateTo({ type: 'pages', label: 'Notepads', deepState: ds });
       track('page', 'pages', ds);
+      return;
+    }
+
+    // ── Notebook → Jupyter app, expanded notebook view ──
+    if (file.type === 'notebook') {
+      const ds = { notebookId: file.id, notebookName: file.name, projectId: file.project_id };
+      ws.navigateTo({ type: 'jupyter', label: file.name, deepState: ds });
+      track('notebook', 'jupyter', ds, undefined, '#F37726');
       return;
     }
 

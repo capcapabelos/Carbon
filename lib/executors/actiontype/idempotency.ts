@@ -24,6 +24,32 @@
 // Las funciones SQL `compute_idempotency_key` y
 // `compute_canonical_payload_hash` son las ÚNICAS implementaciones.
 // Cualquier coherencia cliente/servidor depende de llamarlas.
+//
+// EX.4 — Webhook event ID protocol
+// ─────────────────────────────────
+// Webhook handlers that fire action types (Stripe webhooks, GitHub
+// hooks, custom inbound bridges, etc.) MUST inject the provider's
+// unique event ID as `__idempotencyUserKey` in `request.parameters`:
+//
+//   {
+//     parameters: {
+//       ...domainParams,
+//       __idempotencyUserKey: providerEventId,   // e.g. "evt_1OAa..."
+//     }
+//   }
+//
+// `compute_idempotency_key` includes that user key in its canonical
+// hash, so:
+//   · A webhook re-fire of the SAME event (provider retries on 5xx)
+//     produces the same key → wrapper replays the cached response.
+//   · DIFFERENT events on the same payload produce different keys →
+//     each event gets a fresh execution (correct semantics — distinct
+//     occurrences in the external system).
+//
+// Without the user key, two unrelated webhook events that happen to
+// carry identical params (e.g. two repeats of "send daily summary")
+// would collide as the same idempotency hit. The user key is what
+// turns "this intent" into "this specific occurrence of this intent".
 // ═══════════════════════════════════════════════════════════════════
 
 import { supabaseAdmin } from '@/lib/db/client';

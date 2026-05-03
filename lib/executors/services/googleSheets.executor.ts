@@ -41,18 +41,20 @@ export const googleSheetsExecutor: ServiceExecutor = {
   supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
 
   defaultContractPerOperation: {
-    // Sheet rows — caso pivote canónico, bi-sync con OT
+    // Sheet rows — bridge ontológico real (row values ↔ OT columns)
     'sheet:appendOrUpdate': 'reciprocal', // upsert por key column → bi-sync genuino
-    'sheet:read':           'inbound',    // hidrata OT desde Sheets (sync periódico)
-    'sheet:append':         'outbound',   // fire-and-forget add row
-    'sheet:update':         'outbound',   // update por index conocido, sin retorno útil
-    'sheet:clear':          'outbound',   // archive workflow
-    'sheet:remove':         'outbound',   // maintenance ops
+    'sheet:read':           'inbound',    // hidrata OT desde Sheets
+    'sheet:append':         'outbound',   // OT row → new row
+    'sheet:update':         'outbound',   // OT values → row at index
+
+    // Ops que solo toman identificador (sin bridge de data) — governed
+    'sheet:clear':          'governed',   // clear-all, no data mapping
+    'sheet:remove':         'governed',   // delete row by index, no bridge
 
     // Sheet/document admin — gestión, no business workflow
-    'sheet:create':         'governed',   // crear tab dentro de un document
+    'sheet:create':         'governed',   // crear tab
     'sheet:delete':         'governed',   // borrar tab
-    'document:create':      'governed',   // crear spreadsheet entero
+    'document:create':      'governed',   // crear spreadsheet
     'document:delete':      'governed',   // borrar spreadsheet
 
     // Triggers — eventos del canvas, no ops del wizard ontológico
@@ -218,24 +220,39 @@ async function readRows(params: Record<string, any>, creds: ResolvedCredentials)
 
   const range = encodeURIComponent(getRange(params));
   const options = params.options || {};
+  const singlePage = !!params.singlePage;
   const renderMode = options.valueRenderMode || 'UNFORMATTED_VALUE';
 
-  const result = await sheetsApiCall(
-    'GET',
-    `/${spreadsheetId}/values/${range}?valueRenderOption=${renderMode}`,
-    creds,
-  );
+  // Fase 10.4 — handshake-driven path defaults a FORMATTED_STRING para
+  // que dates lleguen como ISO strings (detectables vía regex en el adapter).
+  // Legacy default (Sheets API) es SERIAL_NUMBER (Excel epoch float). Si el
+  // user explicitly setea options.dateTimeRenderOption, ese override gana.
+  const dateTimeRender: string | undefined =
+    options.dateTimeRenderOption
+    ?? (singlePage ? 'FORMATTED_STRING' : undefined);
+
+  let url = `/${spreadsheetId}/values/${range}?valueRenderOption=${renderMode}`;
+  if (dateTimeRender) url += `&dateTimeRenderOption=${dateTimeRender}`;
+
+  const result = await sheetsApiCall('GET', url, creds);
   if (!result.success) return result;
 
   const values: any[][] = result.data?.values || [];
-  if (values.length === 0) return { success: true, data: [] };
 
   // Parse into objects using header row
   const dataLocation = options.dataLocationOnSheet?.values || {};
   const headerIdx = (dataLocation.headerRow || 1) - 1;
   const firstDataIdx = (dataLocation.firstDataRow || 2) - 1;
 
-  if (headerIdx >= values.length) return { success: true, data: [] };
+  if (values.length === 0 || headerIdx >= values.length) {
+    const emptyResp: ExecuteResponse = { success: true, data: [], meta: { totalRows: 0 } };
+    // Fase 10.4 — surface explicit pagination contract para handshake pipeline.
+    // Sheets API es one-shot por range; no hay continuation. El adapter
+    // extractContinuationToken devuelve null incondicional, pero el meta
+    // explícito ayuda a introspección y debug.
+    if (singlePage) emptyResp.meta!.pageToken = null;
+    return emptyResp;
+  }
 
   const headers = values[headerIdx];
   const rows = values.slice(firstDataIdx);
@@ -248,7 +265,13 @@ async function readRows(params: Record<string, any>, creds: ResolvedCredentials)
     return obj;
   });
 
-  return { success: true, data: parsed, meta: { totalRows: parsed.length } };
+  const response: ExecuteResponse = {
+    success: true,
+    data: parsed,
+    meta: { totalRows: parsed.length },
+  };
+  if (singlePage) response.meta!.pageToken = null;
+  return response;
 }
 
 async function appendRows(params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
@@ -281,18 +304,58 @@ async function appendRows(params: Record<string, any>, creds: ResolvedCredential
 async function appendOrUpdateRows(params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {
   // Try to find existing row first, if match column provided
   if (params.matchColumn && params.matchValue) {
-    const readResult = await readRows({ ...params, options: {} }, creds);
-    if (readResult.success && Array.isArray(readResult.data)) {
+    // Fase 10.4 — preserve dataLocationOnSheet en el inner read para que
+    // la search use el mismo headerRow/firstDataRow del caller (legacy
+    // resetea options={} sin esto, rompiendo en sheets con custom layout).
+    const innerOptions = params.options?.dataLocationOnSheet
+      ? { dataLocationOnSheet: params.options.dataLocationOnSheet }
+      : {};
+    const readResult = await readRows(
+      { ...params, options: innerOptions, singlePage: false },
+      creds,
+    );
+    // Fase 10.6 — BUG FIX: si el inner read FALLA (4xx/5xx, network), NO
+    // hacemos fallthrough silencioso a append — eso podría crear
+    // duplicates si la row existía pero el read falló. Surface el error
+    // al caller para que decida (retry, alertar, etc.). El comportamiento
+    // legacy era data duplication risk.
+    if (!readResult.success) return readResult;
+    if (Array.isArray(readResult.data)) {
       const matchIdx = readResult.data.findIndex(
         (row: any) => String(row[params.matchColumn]) === String(params.matchValue)
       );
       if (matchIdx !== -1) {
-        return await updateRows(params, creds);
+        // Fase 10.4 — BUG FIX pre-existente: el código legacy llamaba
+        // updateRows(params) sin setear options.range al row encontrado.
+        // Resultado: getRange devolvía solo sheetName → PUT escribía desde
+        // A1 sobreescribiendo la header row. Catastrófico. Aquí computamos
+        // el row real y pasamos options.range = "A<row>".
+        const firstDataRow =
+          params.options?.dataLocationOnSheet?.values?.firstDataRow || 2;
+        const sheetRowNum = matchIdx + firstDataRow;
+        const updateParams = {
+          ...params,
+          options: { ...(params.options || {}), range: `A${sheetRowNum}` },
+        };
+        const result = await updateRows(updateParams, creds);
+        if (result.success && result.meta) {
+          result.meta.matchedRow = sheetRowNum;
+          result.meta.action = 'updated';
+        } else if (result.success) {
+          result.meta = { matchedRow: sheetRowNum, action: 'updated' };
+        }
+        return result;
       }
     }
   }
 
-  return await appendRows(params, creds);
+  const appendResult = await appendRows(params, creds);
+  if (appendResult.success && appendResult.meta) {
+    appendResult.meta.action = 'appended';
+  } else if (appendResult.success) {
+    appendResult.meta = { action: 'appended' };
+  }
+  return appendResult;
 }
 
 async function clearSheet(params: Record<string, any>, creds: ResolvedCredentials): Promise<ExecuteResponse> {

@@ -23,7 +23,6 @@ describe('resolveIdempotencyTtlSeconds', () => {
   it('returns configured value when valid', () => {
     expect(resolveIdempotencyTtlSeconds({ idempotencyTtlSeconds: 3600 })).toBe(3600);
   });
-
   it('clamps below MIN', () => {
     expect(resolveIdempotencyTtlSeconds({ idempotencyTtlSeconds: 10 })).toBe(MIN_IDEMPOTENCY_TTL_SECONDS);
   });

@@ -20,8 +20,12 @@ import { createPortal } from 'react-dom';
 import { renderIconByName } from './IconColorPicker';
 
 // ── Canonical accent colors ────────────────────────────────────────────
-export const PK_GOLD = '#c9a227';
-export const TITLE_BLUE = '#2d72d2';
+export const PK_GOLD     = '#c9a227';
+export const TITLE_BLUE  = '#2d72d2';
+/** Neutral grey for `unique_id` mapping markers — same key shape as PK
+ *  so the visual family stays cohesive, but the colour split signals
+ *  "this is a runtime-generated identifier, not the OT's primary key". */
+export const ID_GREY     = 'var(--ws-text-secondary, #57606a)';
 
 // ── Canonical icon size ────────────────────────────────────────────────
 const DEFAULT_SIZE = 14;
@@ -156,6 +160,23 @@ export function TitleBadge({ size = DEFAULT_SIZE }: { size?: number }) {
   return (
     <RoleTooltip label="Title">
       {renderIconByName('bookmark', size, TITLE_BLUE)}
+    </RoleTooltip>
+  );
+}
+
+// ═══════════════════════════════════════════════════
+// IdBadge — BP 'key' grey + tooltip "ID"
+//
+// Visual marker for `unique_id` mapping kinds (and per-row identifier
+// labels in create-object flows). Same key glyph as PrimaryKey for
+// visual continuity, but the grey palette + "ID" tooltip make it clear
+// this is a runtime-generated identifier — NOT the OT's primary key.
+// ═══════════════════════════════════════════════════
+
+export function IdBadge({ size = DEFAULT_SIZE }: { size?: number }) {
+  return (
+    <RoleTooltip label="ID">
+      {renderIconByName('key', size, ID_GREY)}
     </RoleTooltip>
   );
 }

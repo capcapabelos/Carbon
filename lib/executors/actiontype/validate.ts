@@ -37,6 +37,28 @@ export function validateActionType(loaded: LoadedActionType): ValidationResult {
   const warnings: ValidationIssue[] = [];
 
   const { record, config, ot, contract } = loaded;
+
+  // ── kind='link' / kind='object' — connector-paradigm checks N/A ──
+  //
+  // Both kinds are purely ontological mutations (write to `objects` /
+  // `object_links` via internal handlers). The contract matrix
+  // (reciprocal/inbound/outbound/stepped/governed) is connector-only
+  // — it gates OT, input/output mapping rows, PK mapping, all of
+  // which are meaningless for them. Their persisted config shape
+  // (`{ rows: MappingRow[], … }`) also doesn't match the connector
+  // schema this validator expects (`mapping.rows[*].field.direction`),
+  // so running the checks would produce spurious failures.
+  //
+  // The wrapper already short-circuits both kinds before calling this
+  // function, but we keep these guards as belt-and-braces: if any
+  // future path (worker, chain dispatch, direct import) reaches here,
+  // returning ok keeps the ontological execution stable. Per-variant
+  // validation lives inside each kind's handler.
+  //
+  if (record.kind === 'link' || record.kind === 'object') {
+    return { ok: true, errors, warnings };
+  }
+
   const behavior = contractBehavior(contract);
 
   // ── 1. OT required (solo para contratos ontológicos) ─────────────

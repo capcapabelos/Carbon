@@ -48,12 +48,6 @@ const COMMON_GROUPS: PaletteGroup[] = [
         artifact: { kind: 'transform', label: 'Contextual', transform: 'contextual' },
       },
       {
-        id: 't-conditional',
-        label: 'Conditional branch',
-        description: 'if / else routing based on input',
-        artifact: { kind: 'transform', label: 'Conditional', transform: 'conditional' },
-      },
-      {
         id: 't-lookup',
         label: 'Lookup / enum resolve',
         description: 'Map between value spaces (e.g. OT enum → service enum)',
@@ -76,12 +70,6 @@ const COMMON_GROUPS: PaletteGroup[] = [
         label: 'Conflict resolution',
         description: 'OT-wins / service-wins / latest-wins / manual-merge',
         artifact: { kind: 'policy', label: 'Conflict', policy: 'conflict' },
-      },
-      {
-        id: 'p-trigger',
-        label: 'Sync trigger',
-        description: 'Realtime webhook / polled / on-demand',
-        artifact: { kind: 'policy', label: 'Sync Trigger', policy: 'sync-trigger' },
       },
       {
         id: 'p-validation',

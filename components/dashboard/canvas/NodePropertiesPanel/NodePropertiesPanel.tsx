@@ -10,6 +10,7 @@ import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import { toast } from 'sonner';
 import type { Node } from 'reactflow';
+import { Sparkles, ArrowRight } from 'lucide-react';
 
 // 🔥 Imports del sistema n8n
 import { NodeRegistry } from '@/lib/canvas';
@@ -39,6 +40,7 @@ import { InputPanel, OutputPanel } from './components/InputPanel';
 import type { WorkflowContext } from './components/InputPanel';
 import { NodeSettings } from './components/NodeSettings';
 import ActionTypePanel from './components/ActionTypePanel';
+import ContractDiffModal from '@/components/workspace/tabs/modelmanager/actiontypes/detail/ContractDiffModal';
 
 import styles from './NodePropertiesPanel.module.css';
 
@@ -112,6 +114,44 @@ export function NodePropertiesPanel({
       .catch(() => { if (!cancelled) setActionTypeRecord(null); });
     return () => { cancelled = true; };
   }, [actionTypeId]);
+
+  // ============ Fase 9.1.4.4 — Upgrade flow (staleness detection) ============
+  // El node.data tiene el pinning (id/number); el actionTypeRecord cargado
+  // arriba tiene el current. Si pinned < current → ofrecemos upgrade.
+  // Reusamos el record ya en memoria (no hace falta el WorkflowVersionContext
+  // hook aquí — el panel ya tiene el row entero, no solo el number).
+  const pinnedVersionId     = typeof node.data?.actionTypeVersionId     === 'string' ? node.data.actionTypeVersionId     : null;
+  const pinnedVersionNumber = typeof node.data?.actionTypeVersionNumber === 'number' ? node.data.actionTypeVersionNumber : null;
+  const currentVersionId     = typeof actionTypeRecord?.current_version_id     === 'string' ? actionTypeRecord.current_version_id     : null;
+  const currentVersionNumber = typeof actionTypeRecord?.current_version_number === 'number' ? actionTypeRecord.current_version_number : null;
+
+  // Versioning UI is connector-only. Link/object action types are
+  // ontological — their shape derives from the referenced OT/link_type
+  // and re-saving simply replaces the definition. We treat them as
+  // "always fresh" so the upgrade banner never shows.
+  const isOntologicalActionType =
+    actionTypeRecord?.kind === 'link' || actionTypeRecord?.kind === 'object';
+
+  const isStale =
+    !!actionTypeId
+    && !isOntologicalActionType
+    && pinnedVersionNumber !== null
+    && currentVersionNumber !== null
+    && pinnedVersionId !== currentVersionId
+    && pinnedVersionNumber < currentVersionNumber;
+
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+
+  const handleApplyUpgrade = useCallback(() => {
+    if (!isStale || !currentVersionId || currentVersionNumber === null) return;
+    onUpdateNode(node.id, {
+      actionTypeVersionId:     currentVersionId,
+      actionTypeVersionNumber: currentVersionNumber,
+    });
+    // Refresh local view del record para que el banner desaparezca
+    // sin esperar al re-mount del panel (el record sigue siendo el
+    // mismo, pero el node.data ya cambió → isStale se vuelve false).
+  }, [isStale, currentVersionId, currentVersionNumber, node.id, onUpdateNode]);
 
   // ============ Node Definition ============
   const nodeDefinition = useMemo((): INodeTypeDescription | null => {
@@ -591,6 +631,37 @@ export function NodePropertiesPanel({
                 {actionTypeRecord && (
                   <ActionTypePanel record={actionTypeRecord} darkMode={darkMode} />
                 )}
+
+                {/* Fase 9.1.4.4 — Upgrade banner. Solo cuando isStale.
+                    Visualmente armoniza con el badge amber del nodo:
+                    misma señal cromática, framing neutral ("disponible")
+                    en vez de alarmante ("desactualizado"). El user ya vio
+                    el badge amber; aquí se le invita a la acción. */}
+                {isStale && currentVersionNumber !== null && pinnedVersionNumber !== null && !readOnly && (
+                  <div style={upgradeBannerStyle}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
+                      <Sparkles size={16} style={{ color: '#9a6700', flexShrink: 0 }} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: '#9a6700' }}>
+                          Newer version available
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--ws-text-secondary, #57606a)', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                          <span style={{ fontFamily: 'var(--font-mono, ui-monospace, "SF Mono", monospace)', fontVariantNumeric: 'tabular-nums' }}>v{pinnedVersionNumber}</span>
+                          <ArrowRight size={11} />
+                          <span style={{ fontFamily: 'var(--font-mono, ui-monospace, "SF Mono", monospace)', fontVariantNumeric: 'tabular-nums', color: '#1a7f37', fontWeight: 500 }}>v{currentVersionNumber}</span>
+                          <span style={{ marginLeft: 4 }}>· review changes before applying</span>
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => setUpgradeOpen(true)}
+                      style={upgradeBannerCtaStyle}
+                      type="button"
+                    >
+                      Review &amp; upgrade →
+                    </button>
+                  </div>
+                )}
                 <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
                   <NodeSettings
                     node={node}
@@ -637,6 +708,22 @@ export function NodePropertiesPanel({
           </main>
         </div>
       </motion.div>
+
+      {/* Fase 9.1.4.4 — Upgrade modal. Abierto desde el banner cuando
+          isStale. Reusa ContractDiffModal (9.1.4.3) en mode='upgrade':
+          versionA = pinned (older), versionB = current. Apply actualiza
+          node.data atómicamente; el modal cierra solo al success. */}
+      {upgradeOpen && actionTypeId && pinnedVersionId && pinnedVersionNumber !== null
+        && currentVersionId && currentVersionNumber !== null && (
+        <ContractDiffModal
+          actionTypeId={actionTypeId}
+          versionA={{ id: pinnedVersionId,  number: pinnedVersionNumber }}
+          versionB={{ id: currentVersionId, number: currentVersionNumber }}
+          mode="upgrade"
+          onApply={handleApplyUpgrade}
+          onClose={() => setUpgradeOpen(false)}
+        />
+      )}
     </div>
   );
 
@@ -644,5 +731,38 @@ export function NodePropertiesPanel({
 
   return createPortal(modalContent, document.body);
 }
+
+// ────────────────────────────────────────────────────────────────────
+// Fase 9.1.4.4 — banner styles. Inline porque (1) es scope local muy
+// pequeño, (2) sigue el patrón de los otros panels (VersionHistoryPanel,
+// ContractDiffModal) que también stylean inline. Tinte amber matchea
+// el `tone='null'` del badge stale del N8nNodeRenderer — narrativa
+// cromática consistente entre badge y CTA.
+// ────────────────────────────────────────────────────────────────────
+
+const upgradeBannerStyle: React.CSSProperties = {
+  display:        'flex',
+  alignItems:     'center',
+  gap:            12,
+  padding:        '10px 14px',
+  margin:         '0 0 12px 0',
+  background:     'rgba(154, 103, 0, 0.06)',
+  border:         '1px solid rgba(154, 103, 0, 0.2)',
+  borderLeft:     '3px solid #9a6700',
+  borderRadius:   6,
+};
+
+const upgradeBannerCtaStyle: React.CSSProperties = {
+  flexShrink:   0,
+  background:   '#9a6700',
+  color:        '#ffffff',
+  border:       'none',
+  padding:      '6px 12px',
+  borderRadius: 5,
+  fontSize:     12,
+  fontWeight:   600,
+  cursor:       'pointer',
+  letterSpacing: '0.01em',
+};
 
 export default NodePropertiesPanel;

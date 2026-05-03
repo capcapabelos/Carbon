@@ -99,6 +99,39 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ pendingLinks: enriched });
     }
 
+    // ── Scope: link_sources ──
+    // Source-side objects that participate in ≥1 object_links row of a
+    // given link_type. Used by the action-type wizard's delete_link
+    // mapping to constrain the source picker to objects with active links.
+    // Returns the same paginated shape as /api/model/objects.
+    if (scope === 'link_sources') {
+      const linkTypeId = searchParams.get('linkTypeId');
+      if (!linkTypeId) return NextResponse.json({ error: 'linkTypeId required' }, { status: 400 });
+      return await listLinkedObjects(searchParams, {
+        linkTypeId,
+        side: 'source',
+        sourceObjectId: null,
+      });
+    }
+
+    // ── Scope: link_targets ──
+    // Target-side objects already linked FROM a given source_object_id
+    // via a given link_type. Used by delete_link's target picker once
+    // the user picks a source — it shows only the objects that actually
+    // share an active link with that source.
+    if (scope === 'link_targets') {
+      const linkTypeId = searchParams.get('linkTypeId');
+      const sourceObjectId = searchParams.get('sourceObjectId');
+      if (!linkTypeId || !sourceObjectId) {
+        return NextResponse.json({ error: 'linkTypeId and sourceObjectId required' }, { status: 400 });
+      }
+      return await listLinkedObjects(searchParams, {
+        linkTypeId,
+        side: 'target',
+        sourceObjectId,
+      });
+    }
+
     // ── Main: links for a specific object ──
     if (!objectId) return NextResponse.json({ error: 'objectId required' }, { status: 400 });
 
@@ -382,6 +415,102 @@ export async function DELETE(request: NextRequest) {
 // ============================================================================
 // HELPERS
 // ============================================================================
+
+// ── Linked-objects pagination helper ────────────────────────────────────
+//
+// Two-step query: first collect the relevant object IDs from
+// object_links (cheap thanks to the (link_type_id, source_object_id)
+// composite indexing), then page over the matching rows in objects_resolved.
+// We keep the response shape identical to /api/model/objects so the
+// client's picker component can be reused for both add/delete flows.
+//
+// LINK_ID_FETCH_CAP bounds the worst-case memory footprint of the first
+// query — workspaces with more linked objects than this for a single
+// link_type are extremely rare and would warrant an RPC instead.
+
+const LINK_ID_FETCH_CAP = 50000;
+
+async function listLinkedObjects(
+  searchParams: URLSearchParams,
+  opts: { linkTypeId: string; side: 'source' | 'target'; sourceObjectId: string | null },
+) {
+  const { linkTypeId, side, sourceObjectId } = opts;
+
+  const search = searchParams.get('search') || '';
+  const cursorName = searchParams.get('cursorName');
+  const cursorId = searchParams.get('cursorId');
+  const limit = Math.min(parseInt(searchParams.get('limit') || '50', 10), 200);
+
+  // ── Step 1: collect distinct object IDs from object_links ──
+  let idsQuery = supabaseRLS
+    .from('object_links')
+    .select(side === 'source' ? 'source_object_id' : 'target_object_id')
+    .eq('link_type_id', linkTypeId)
+    .limit(LINK_ID_FETCH_CAP);
+
+  if (side === 'target' && sourceObjectId) {
+    idsQuery = idsQuery.eq('source_object_id', sourceObjectId);
+  }
+
+  const { data: linkRows, error: linksErr } = await idsQuery;
+  if (linksErr) throw linksErr;
+
+  const idSet = new Set<string>();
+  for (const row of linkRows || []) {
+    const id = (row as any)[side === 'source' ? 'source_object_id' : 'target_object_id'];
+    if (id) idSet.add(id);
+  }
+  const ids = Array.from(idSet);
+
+  if (ids.length === 0) {
+    return NextResponse.json({
+      objects: [], total: 0, page: 1, limit, totalPages: 0,
+      hasMore: false, nextCursor: null,
+    });
+  }
+
+  // ── Step 2: page over objects matching those IDs ──
+  let query = supabaseRLS
+    .from('objects_resolved').select('*', { count: 'estimated' })
+    .in('id', ids)
+    .neq('status', 'archived')
+    .order('name', { ascending: true })
+    .order('id', { ascending: true })
+    .limit(limit + 1);
+
+  // Multi-token name search — same semantics as /api/model/objects so
+  // the GIN trigram index on objects.name is used.
+  if (search.trim()) {
+    const tokens = search.trim().split(/\s+/).filter(Boolean).slice(0, 8);
+    for (const tok of tokens) {
+      const escaped = tok.replace(/[%_]/g, '\\$&');
+      query = query.ilike('name', `%${escaped}%`);
+    }
+  }
+
+  if (cursorName !== null) {
+    const safeName = cursorName.replace(/,/g, '\\,');
+    const safeId = (cursorId || '').replace(/,/g, '\\,');
+    query = query.or(`name.gt.${safeName},and(name.eq.${safeName},id.gt.${safeId})`);
+  }
+
+  const { data: rawData, error, count } = await query;
+  if (error) throw error;
+
+  const data = rawData || [];
+  const hasMore = data.length > limit;
+  const objects = hasMore ? data.slice(0, limit) : data;
+  const last = objects[objects.length - 1];
+
+  return NextResponse.json({
+    objects,
+    total: count || 0,
+    page: 1, limit,
+    totalPages: Math.ceil((count || 0) / limit),
+    hasMore,
+    nextCursor: hasMore && last ? { name: last.name, id: last.id } : null,
+  });
+}
 
 async function enrichPendingLinks(pendingLinks: any[], _userId: string) {
   const sourceIds = [...new Set(pendingLinks.map(pl => pl.source_object_id))];

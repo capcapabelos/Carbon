@@ -31,6 +31,8 @@ export default defineConfig({
       'lib/**/*.test.ts',
       'lib/**/__tests__/**/*.test.ts',
       'tests/**/*.test.ts',
+      'app/**/*.test.ts',
+      'components/**/*.test.ts',
     ],
     exclude: [
       'node_modules/**',

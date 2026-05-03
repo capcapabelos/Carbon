@@ -16,10 +16,15 @@ import ActionTypeStep, {
   type ActionTypeStep1Value,
 } from './ActionTypeStep';
 import MappingStep from './mapping/MappingStep';
+import {
+  getActionProfile,
+  validateHandshake,
+} from './contract/handshake/actionProfile';
+import type { ValidatableHandshake } from './contract/handshake/actionProfile';
 import MetadataStep, { type ActionTypeMetadata } from './MetadataStep';
 import SubmissionCriteriaStep, { type SubmissionCriteria } from './SubmissionCriteriaStep';
 import SaveLocationStep, { type SaveLocation } from './SaveLocationStep';
-import type { CreateObjectMappingValue, ModifyObjectMappingValue, SelectedObjectType } from './mapping/types';
+import type { CreateObjectMappingValue, ModifyObjectMappingValue, LinkMappingValue, SelectedObjectType } from './mapping/types';
 import type { ConnectorMappingValue } from './templates/types';
 
 // ============================================================================
@@ -42,6 +47,7 @@ export interface ActionTypeConfig {
     createObject: CreateObjectMappingValue;
     modifyObject: ModifyObjectMappingValue;
     connector: ConnectorMappingValue;
+    link: LinkMappingValue;
   };
   metadata: ActionTypeMetadata;
   submission: SubmissionCriteria;
@@ -72,6 +78,32 @@ const ALL_STEPS: Omit<StepDef, 'number'>[] = [
 
 const ACTION_ACCENT = 'var(--ws-text-secondary, #5c7080)';
 
+/**
+ * Extrae el body validable del handshake del action-slot en el canvas
+ * state. Tolera tanto la shape legacy `{ identity, outbound, inbound }`
+ * como el `HandshakeDraftValue` canonical (Fase 6.4) — ambos exponen
+ * los campos que `validateHandshake` necesita.
+ *
+ * Vive en `connectorMapping.canvas.nodes[<action-slot>].data.handshake`,
+ * viaja con el resto del node data via `onUpdateNode` del MappingCanvas.
+ */
+function extractHandshake(
+  conn: import('./templates/types').ConnectorMappingValue,
+): ValidatableHandshake {
+  const actionSlot = conn.canvas?.nodes.find(
+    (n: any) => (n?.data as any)?.kind === 'action-slot',
+  );
+  const stored = actionSlot ? (actionSlot.data as any)?.handshake : null;
+  if (!stored || typeof stored !== 'object') {
+    return { identity: null, outbound: [], inbound: [] };
+  }
+  return {
+    identity: stored.identity ?? null,
+    outbound: Array.isArray(stored.outbound) ? stored.outbound : [],
+    inbound:  Array.isArray(stored.inbound)  ? stored.inbound  : [],
+  };
+}
+
 // ============================================================================
 // COMPONENT
 // ============================================================================
@@ -101,6 +133,11 @@ export default function CreateActionTypeWizard({
     name: '',
     description: '',
   });
+  // Owned at the wizard level so MetadataStep's auto-name doesn't get
+  // stuck with a stale prefix when the user navigates back, switches
+  // operation, and returns. Once user types in the Name field, the
+  // flag flips and auto-name stops overwriting their edit forever.
+  const [metadataNameDirty, setMetadataNameDirty] = useState(false);
   const [submission, setSubmission] = useState<SubmissionCriteria>({
     mode: 'organization',
     roles: [],
@@ -113,6 +150,12 @@ export default function CreateActionTypeWizard({
     operation: '',
     objectType: null,
     rows: [],
+  });
+  const [linkMapping, setLinkMapping] = useState<LinkMappingValue>({
+    linkType: null,
+    sourceObject: null,
+    targetObject: null,
+    backing: { rows: [] },
   });
 
   // ── Dynamic step order (Delete + Governed skip Mapping) ──
@@ -184,20 +227,30 @@ export default function CreateActionTypeWizard({
         if (step1.kind === 'object' && (step1.objectOperation === 'modify' || step1.objectOperation === 'modify_or_create')) {
           return !!modifyObjectMapping.objectType && modifyObjectMapping.rows.length > 0;
         }
+        if (step1.kind === 'link') {
+          return !!linkMapping.linkType
+            && !!linkMapping.sourceObject
+            && !!linkMapping.targetObject;
+        }
         if (step1.kind === 'connector') {
-          // Need a backing OT and — for reads — at least one output row
-          // mapped to the OT's primary_key_column (identity anchor).
+          // Fase 1 (handshake) — la validez del step 2 depende de:
+          //   1. Hay OT backing (excepto governed, que skipea este step).
+          //   2. El handshake (bindings + identity) pasa validateHandshake
+          //      contra el action profile derivado del contract+operation.
+          // El governed contract no llega aquí (wizard skipea mapping).
           if (!connectorMapping.objectType) return false;
-          const op = (connectorMapping.operation || '').toLowerCase();
-          const needsIdentity = !['create', 'update', 'delete'].includes(op);
-          if (!needsIdentity) return true;
-          const pk = connectorMapping.objectType.primaryKeyColumn;
-          if (!pk) return false;
-          return connectorMapping.rows.some(r =>
-            (r.field.direction === 'output' || r.field.direction === 'bidirectional') &&
-            r.mapping.strategy === 'direct' &&
-            r.mapping.propertyColumn === pk,
+
+          const sel = step1.connectorSelection;
+          if (!sel) return false;
+
+          const handshake = extractHandshake(connectorMapping);
+          const profile = getActionProfile(
+            sel.app.name,
+            sel.action.resource ?? '',
+            sel.action.operation ?? '',
+            connectorMapping.contract ?? sel.action.contract ?? '',
           );
+          return validateHandshake(handshake, profile).length === 0;
         }
         return true;
       case 'metadata':
@@ -210,22 +263,35 @@ export default function CreateActionTypeWizard({
       case 'location': return !!saveLocation;
       default: return false;
     }
-  }, [currentStep, step1, createObjectMapping, modifyObjectMapping, connectorMapping, metadata, submission, saveLocation]);
+  }, [currentStep, step1, createObjectMapping, modifyObjectMapping, connectorMapping, linkMapping, metadata, submission, saveLocation]);
 
   // ── Explain why Next is disabled (powers the hover tooltip) ──
   const nextDisabledReason = useMemo((): string | null => {
     if (canNext()) return null;
+    if (currentStep === 'mapping' && step1.kind === 'link') {
+      if (!linkMapping.linkType) return 'Pick a backing link type';
+      if (!linkMapping.sourceObject) return 'Pick a source parameter';
+      if (!linkMapping.targetObject) return 'Pick a target parameter';
+    }
     if (currentStep === 'mapping' && step1.kind === 'connector') {
       const ot = connectorMapping.objectType;
       if (!ot) return 'Select a backing Object Type first';
-      const op = (connectorMapping.operation || '').toLowerCase();
-      const needsIdentity = !['create', 'update', 'delete'].includes(op);
-      if (needsIdentity) {
-        if (!ot.primaryKeyColumn) {
-          return `"${ot.name}" has no primary key configured — set one in Model Manager`;
-        }
-        const pkPropName = ot.primaryKeyColumn;
-        return `Map at least one output field to "${pkPropName}" (PK of ${ot.name}) so the ontology can be populated without duplicates`;
+
+      const sel = step1.connectorSelection;
+      if (!sel) return 'Pick an action in step 1 first';
+
+      const handshake = extractHandshake(connectorMapping);
+      const profile = getActionProfile(
+        sel.app.name,
+        sel.action.resource ?? '',
+        sel.action.operation ?? '',
+        connectorMapping.contract ?? sel.action.contract ?? '',
+      );
+      const errors = validateHandshake(handshake, profile);
+      if (errors.length > 0) {
+        // Surface the first blocker — el handshake panel ya muestra
+        // los errores inline; el tooltip da hint del por qué Next no avanza.
+        return errors[0].message;
       }
     }
     if (currentStep === 'type' && step1.kind === 'connector' && !step1.connectorSelection) {
@@ -240,7 +306,7 @@ export default function CreateActionTypeWizard({
     }
     if (currentStep === 'location' && !saveLocation) return 'Pick a save location';
     return null;
-  }, [canNext, currentStep, step1, connectorMapping, metadata, submission, saveLocation]);
+  }, [canNext, currentStep, step1, connectorMapping, linkMapping, metadata, submission, saveLocation]);
 
   const [nextTip, setNextTip] = useState<{ top: number; left: number } | null>(null);
   const nextBtnRef = useRef<HTMLButtonElement>(null);
@@ -253,13 +319,18 @@ export default function CreateActionTypeWizard({
       setSubmitting(true);
       onComplete({
         step1,
-        mapping: { createObject: createObjectMapping, modifyObject: modifyObjectMapping, connector: connectorMapping },
+        mapping: {
+          createObject: createObjectMapping,
+          modifyObject: modifyObjectMapping,
+          connector: connectorMapping,
+          link: linkMapping,
+        },
         metadata,
         submission,
         saveLocation,
       });
     }
-  }, [stepOrder, currentStep, step1, createObjectMapping, modifyObjectMapping, connectorMapping, metadata, submission, saveLocation, onComplete, submitting]);
+  }, [stepOrder, currentStep, step1, createObjectMapping, modifyObjectMapping, connectorMapping, linkMapping, metadata, submission, saveLocation, onComplete, submitting]);
 
   const handleSkip = useCallback(() => { advance(); }, [advance]);
 
@@ -325,6 +396,8 @@ export default function CreateActionTypeWizard({
                   onChangeModifyObject={setModifyObjectMapping}
                   connectorValue={connectorMapping}
                   onChangeConnector={setConnectorMapping}
+                  linkValue={linkMapping}
+                  onChangeLink={setLinkMapping}
                 />
               )}
               {currentStep === 'metadata' && (
@@ -333,6 +406,12 @@ export default function CreateActionTypeWizard({
                   metadata={metadata}
                   onChange={setMetadata}
                   effectiveOt={effectiveOt}
+                  linkObjects={{
+                    sourceName: linkMapping.sourceObject?.name ?? null,
+                    targetName: linkMapping.targetObject?.name ?? null,
+                  }}
+                  nameDirty={metadataNameDirty}
+                  onNameDirty={() => setMetadataNameDirty(true)}
                 />
               )}
               {currentStep === 'submission' && (

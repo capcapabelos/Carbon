@@ -17,32 +17,27 @@ export const mailchimpExecutor: ServiceExecutor = {
     'trigger:webhook',
   ],
 
-  supportedContracts: ['governed', 'outbound'],
+  supportedContracts: ['governed'],
 
   defaultContractPerOperation: {
-    // Member writes — OT Contact canónico dicta el sync
-    'member:create': 'outbound',
-    'member:update': 'outbound',
-    'member:delete': 'outbound',
+    'member:create': 'governed',
+    'member:update': 'governed',
+    'member:delete': 'governed',
 
-    // MemberTag — tagging desde OT
-    'memberTag:create': 'outbound',
-    'memberTag:delete': 'outbound',
+    'memberTag:create': 'governed',
+    'memberTag:delete': 'governed',
 
-    // Campaign actions — side-effects puros
-    'campaign:send':      'outbound',
-    'campaign:replicate': 'outbound',
-    'campaign:resend':    'outbound',
-    'campaign:delete':    'outbound',
+    'campaign:send':      'governed',
+    'campaign:replicate': 'governed',
+    'campaign:resend':    'governed',
+    'campaign:delete':    'governed',
 
-    // Reads — dashboards niche, composable si aparece
     'member:get':       'governed',
     'member:getAll':    'governed',
     'campaign:get':     'governed',
     'campaign:getAll':  'governed',
     'listGroup:getAll': 'governed',
 
-    // Trigger
     'trigger:webhook': 'governed',
   },
 

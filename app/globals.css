@@ -95,6 +95,13 @@ select:focus {
 
 /* Variables por defecto (Light Mode) */
 :root {
+  /* Jupyter brand accents — used by tabs/jupyter/* */
+  --jpy-accent: #F37726;
+  --jpy-accent-soft: rgba(243, 119, 38, 0.08);
+  --jpy-accent-softer: rgba(243, 119, 38, 0.05);
+  --jpy-accent-tint: rgba(243, 119, 38, 0.12);
+  --jpy-accent-glow: rgba(243, 119, 38, 0.1);
+
   /* Colores Principales */
   --primary: #3b82f6; /* El azul estándar de antes */
   --primary-rgb: 59, 130, 246;

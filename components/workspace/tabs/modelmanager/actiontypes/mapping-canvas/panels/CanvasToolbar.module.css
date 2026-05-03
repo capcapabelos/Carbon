@@ -130,6 +130,16 @@
   background: var(--ws-bg-hover, rgba(0, 0, 0, 0.03));
 }
 
+/* Read-only badge: no dropdown chevron, no hover affordance */
+.contractChip[data-readonly='true'] {
+  cursor: default;
+  background: var(--ws-bg-subtle, #fafbfc);
+}
+.contractChip[data-readonly='true']:hover {
+  border-color: var(--ws-border, rgba(0, 0, 0, 0.1));
+  background: var(--ws-bg-subtle, #fafbfc);
+}
+
 .contractDot {
   width: 8px;
   height: 8px;

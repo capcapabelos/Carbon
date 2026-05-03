@@ -94,11 +94,13 @@ const ModelTab          = dynamic(() => import('./tabs/modelmanager/ModelTab'), 
 const NodeTab           = dynamic(() => import('./tabs/node/NodeTab'),               { loading: () => <ViewLoader />, ssr: false });
 const GraphsTab         = dynamic(() => import('./tabs/graphs/GraphTab'),            { loading: () => <ViewLoader />, ssr: false });
 const StudioTab         = dynamic(() => import('./tabs/studio/StudioTab'),           { loading: () => <ViewLoader />, ssr: false });
+const JupyterTab        = dynamic(() => import('./tabs/jupyter/JupyterTab'),         { loading: () => <ViewLoader />, ssr: false });
 const DashboardTab      = dynamic(() => import('./tabs/dashboards/DashboardTab'),    { loading: () => <ViewLoader />, ssr: false });
 const SqlEditorTab      = dynamic(() => import('./tabs/editor/SqlEditorTab'),         { loading: () => <ViewLoader />, ssr: false });
 const PageTab           = dynamic(() => import('./tabs/pages/PageTab'),               { loading: () => <ViewLoader />, ssr: false });
 const DatasetTab        = dynamic(() => import('./tabs/datasets/DatasetTab'),         { loading: () => <ViewLoader />, ssr: false });
 const OrganizationTab   = dynamic(() => import('./tabs/organization/OrganizationTab'), { loading: () => <ViewLoader />, ssr: false });
+const CiroPanel         = dynamic(() => import('./tabs/ciro/CiroPanel'),              { ssr: false });
 
 import GlobalSearchModal from './GlobalSearchModal';
 import ApplicationsModal, { type AppDefinition } from './tabs/applications/ApplicationsTab';
@@ -185,7 +187,7 @@ export type TabType =
   | 'home' | 'object' | 'explorer' | 'graph'
   | 'analysis' | 'workflows' | 'integrations' | 'ai-studio'
   | 'settings' | 'files' | 'model' | 'twin' | 'studio' | 'dashboards'
-  | 'sql-editor' | 'pages' | 'datasets' | 'organization';
+  | 'sql-editor' | 'pages' | 'datasets' | 'organization' | 'jupyter';
 
 export interface WorkspaceTab {
   id: string;
@@ -207,7 +209,8 @@ export type RecentIconType =
   | 'folder' | 'file' | 'project' | 'dataset' | 'notebook'
   | 'source' | 'object' | 'link' | 'app' | 'graph' | 'lineage'
   | 'workflow' | 'search' | 'settings' | 'model'
-  | 'studio' | 'object_type' | 'dashboard' | 'page' | 'dataset_tab';
+  | 'studio' | 'object_type' | 'action_type'
+  | 'dashboard' | 'page' | 'dataset_tab';
 // NB: `'twin'` was removed in 2026-04 — the legacy Twin tab is gone.
 // `'graph'` now represents an instance of the new Graphs feature (blue
 // bp graph icon), and `'lineage'` represents the Canvas / lineage editor
@@ -234,7 +237,7 @@ export interface RecentItem {
   };
 }
 
-type PanelType = 'notifications' | null;
+type PanelType = 'notifications' | 'ciro' | null;
 
 interface WorkspaceContextType {
   currentView: WorkspaceTab;
@@ -254,6 +257,7 @@ interface WorkspaceContextType {
   openPages: () => void;
   openDatasets: () => void;
   openOrganization: () => void;
+  openJupyter: () => void;
   openGlobalSearch: () => void;
   appDefinitions: AppDefinition[];
   favorites: string[];
@@ -334,6 +338,7 @@ const C: Record<string, string> = {
   pages: '#FBBF24',
   datasets: '#2D8659',
   organization: '#8B5CF6',
+  jupyter: '#F37726',
 };
 
 const VIEW_ICONS: Record<TabType, any> = {
@@ -346,6 +351,7 @@ const VIEW_ICONS: Record<TabType, any> = {
   pages: Layers,
   datasets: Database,
   organization: Layers,
+  jupyter: Brain,
 };
 
 const VIEW_LABELS: Record<TabType, string> = {
@@ -357,9 +363,10 @@ const VIEW_LABELS: Record<TabType, string> = {
   studio: 'Training Studio',
   dashboards: 'Dashboards',
   'sql-editor': 'SQL Editor',
-  pages: 'Pages',
+  pages: 'Notepads',
   datasets: 'Datasets',
   organization: 'Organization',
+  jupyter: 'Jupyter',
 };
 
 // ============================================================================
@@ -378,7 +385,7 @@ function BpIcon({ name, size = 18, color = 'currentColor' }: { name: string; siz
 const RECENT_ICON_MAP: Record<string, string> = {
   folder: 'folder-open', project: 'projects', dataset: 'th',
   notebook: 'manual', source: 'database', object: 'symbol-circle',
-  object_type: 'cube', link: 'link', app: 'grid-view',
+  object_type: 'cube', link: 'link', action_type: 'flash', app: 'grid-view',
   file: 'document', workflow: 'flow-branch',
   // `graph` = an instance of the new Graphs feature (blue bp graph icon).
   // `lineage` = the Canvas / lineage editor (red bp data-lineage icon).
@@ -402,7 +409,7 @@ export const RECENT_COLORS: Partial<Record<RecentIconType, string>> = {
   // graph = new Graphs feature (blue), lineage = Canvas/lineage editor (red).
   graph: '#2d72d2', lineage: '#CF3F38',
   search: '#6366f1', model: '#E07B39', settings: '#8E8E93',
-  studio: '#8B5CF6', object_type: '#2d72d2',
+  studio: '#8B5CF6', object_type: '#2d72d2', action_type: '#E07B39',
   dashboard: '#2d72d2',
   page: '#FBBF24',
 };
@@ -615,7 +622,7 @@ function ToolRail({
   onOpenFiles, onOpenModel, onOpenHome,
   onOpenGraph, onOpenWorkflows, onOpenIntegrations,
   onOpenTwin, onOpenStudio, onOpenDashboards,
-  onOpenPages, onOpenDatasets, onOpenOrganization,
+  onOpenPages, onOpenDatasets, onOpenOrganization, onOpenJupyter,
   onToggleRecents, onOpenGlobalSearch, onOpenAskCiro,
   onOpenAppsModal, onOpenApp,
   onToggleFavorite,
@@ -636,6 +643,7 @@ function ToolRail({
   onOpenPages: () => void;
   onOpenDatasets: () => void;
   onOpenOrganization: () => void;
+  onOpenJupyter: () => void;
   onToggleRecents: () => void;
   onOpenGlobalSearch: () => void;
   onOpenAskCiro: () => void;
@@ -657,6 +665,7 @@ function ToolRail({
     'training-studio': onOpenStudio,
     'pages': onOpenPages,
     'datasets-studio': onOpenDatasets,
+    'jupyter': onOpenJupyter,
   };
 
   // Map app id → viewType for active detection
@@ -670,6 +679,7 @@ function ToolRail({
     'training-studio': 'studio',
     'pages': 'pages',
     'datasets-studio': 'datasets',
+    'jupyter': 'jupyter',
   };
 
   // Sidebar visibility set: grows with favorites/active, but unpinning does
@@ -703,6 +713,7 @@ function ToolRail({
     'training-studio': <BpIcon name="layers" size={18} color={C.studio} />,
     'pages': <BpIcon name="document" size={18} color={C.pages} />,
     'datasets-studio': <BpIcon name="th" size={18} color={C.datasets} />,
+    'jupyter': <img src="/logos/jupyter.svg" alt="" width={22} height={22} style={{ display: 'block' }} />,
   };
 
   const Btn = ({ icon: Icon, label, active, color, onClick, badge, customIcon }: { icon?: any; label: string; active?: boolean; color?: string; onClick: () => void; badge?: number; customIcon?: React.ReactNode }) => {
@@ -781,7 +792,7 @@ function ToolRail({
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', gap: 2 }}>
         <Div />
         <Btn label={darkMode ? 'Light mode' : 'Dark mode'} onClick={onToggleDarkMode} customIcon={darkMode ? <BpIcon name="flash" size={18} /> : <BpIcon name="moon" size={18} />} />
-        <Btn icon={MessageCircleQuestion} label="Ask Ciro" color={C.ciro} onClick={onOpenAskCiro} />
+        <Btn icon={MessageCircleQuestion} label="Ask Ciro" active={activePanel === 'ciro'} color={C.ciro} onClick={onOpenAskCiro} />
         {isLoaded && isSignedIn && (
           <div style={{ marginTop: 6, padding: expanded ? '4px 12px' : '4px 0', display: 'flex', alignItems: 'center', gap: 10 }}>
             <div style={{ borderRadius: '50%', padding: 2, background: 'rgba(255,255,255,0.06)', flexShrink: 0 }}><UserButton afterSignOutUrl="https://www.nodeworkspace.com/sign-in" /></div>
@@ -901,14 +912,15 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   // Build app definitions (with React icons) — memoized
   const appDefinitions = useMemo<AppDefinition[]>(() => [
     { id: 'model-manager', name: 'Model Manager', description: 'Define and manage ontology paradigms', category: 'Models', icon: <BpIcon name="cube" size={18} color={C.model} />, color: C.model, viewType: 'model' },
-    { id: 'node-graph', name: 'Canvas', description: 'Visualize and create relationships between objects and see your data lineage.', category: 'Analytics & Operations', icon: <BpIcon name="data-lineage" size={18} color={C.graph} />, color: C.graph, viewType: 'graph' },
+    { id: 'node-graph', name: 'Canvas', description: 'Visualize and create relationships between objects and explore your data lineage.', category: 'Analytics & Operations', icon: <BpIcon name="data-lineage" size={18} color={C.graph} />, color: C.graph, viewType: 'graph' },
     { id: 'twin', name: 'Graphs', description: 'Build navigable graphs over your data — explore, model and investigate connections.', category: 'Analytics & Operations', icon: <BpIcon name="graph" size={18} color="#2d72d2" />, color: '#2d72d2', viewType: 'twin' },
     { id: 'canvas', name: 'Workflow Builder', description: 'Design and orchestrate automated workflows with a visual editor.', category: 'Application Development', icon: <BpIcon name="flow-branch" size={18} color={C.workflows} />, color: C.workflows, viewType: 'workflows' },
     { id: 'dashboards', name: 'Dashboards', description: 'Visualize, analyze, and build interactive dashboards from object and time series data.', category: 'Analytics & Operations', icon: <BpIcon name="page-layout" size={18} color={C.dashboards} />, color: C.dashboards, viewType: 'dashboards' },
     { id: 'data-connection', name: 'Data Connection', description: 'Connect to external data sources and configure live sync integrations.', category: 'Data Integration', icon: <BpIcon name="database" size={18} color={C.integrations} />, color: C.integrations, viewType: 'integrations' },
     { id: 'training-studio', name: 'Training Studio', description: 'Train, fine-tune, and evaluate machine learning models.', category: 'AI / ML', icon: <BpIcon name="layers" size={18} color={C.studio} />, color: C.studio, viewType: 'studio' },
-    { id: 'pages', name: 'Pages', description: 'Create rich-text documents, embed charts and data widgets, and generate templated reports.', category: 'Analytics & Operations', icon: <BpIcon name="document" size={18} color={C.pages} />, color: C.pages, viewType: 'pages' },
+    { id: 'pages', name: 'Notepads', description: 'Create rich-text documents, embed charts and data widgets, and generate templated reports.', category: 'Analytics & Operations', icon: <BpIcon name="document" size={18} color={C.pages} />, color: C.pages, viewType: 'pages' },
     { id: 'datasets-studio', name: 'Datasets', description: 'Browse, inspect, filter, and iterate on all your datasets from a unified data studio.', category: 'Data Integration', icon: <BpIcon name="th" size={18} color={C.datasets} />, color: C.datasets, viewType: 'datasets' },
+    { id: 'jupyter', name: 'Jupyter', description: 'Notebooks, code and data work — analytics, ML, ETL and reports under one governed roof.', category: 'Analytics & Operations', icon: <img src="/logos/jupyter.svg" alt="" width={22} height={22} style={{ display: 'block' }} />, color: C.jupyter, viewType: 'jupyter' },
   ], []);
 
   // handleOpenApp defined after navigateTo
@@ -1040,9 +1052,10 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openModel        = useCallback(() => navigateTo({ id: 'model', type: 'model', label: 'Model Manager' }), [navigateTo]);
   const openTwin         = useCallback(() => navigateTo({ id: 'twin', type: 'twin', label: 'Graphs' }), [navigateTo]);
   const openStudio       = useCallback(() => navigateTo({ id: 'studio', type: 'studio', label: 'Training Studio' }), [navigateTo]);
+  const openJupyter      = useCallback(() => navigateTo({ id: 'jupyter', type: 'jupyter', label: 'Jupyter' }), [navigateTo]);
   const openDashboards   = useCallback(() => navigateTo({ id: 'dashboards', type: 'dashboards', label: 'Dashboards' }), [navigateTo]);
   const openSqlEditor    = useCallback(() => navigateTo({ id: 'sql-editor', type: 'sql-editor', label: 'SQL Editor' }), [navigateTo]);
-  const openPages        = useCallback(() => navigateTo({ id: 'pages', type: 'pages', label: 'Pages' }), [navigateTo]);
+  const openPages        = useCallback(() => navigateTo({ id: 'pages', type: 'pages', label: 'Notepads' }), [navigateTo]);
   const openDatasets     = useCallback(() => navigateTo({ id: 'datasets', type: 'datasets', label: 'Datasets' }), [navigateTo]);
   const openOrganization = useCallback(() => navigateTo({ id: 'organization', type: 'organization', label: 'Organization' }), [navigateTo]);
   const openHome = useCallback(() => {
@@ -1065,11 +1078,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openGlobalSearch = useCallback(() => setShowGlobalSearch(true), []);
   const openApplicationsModal = useCallback(() => setShowAppsModal(true), []);
 
-  // Ask Ciro — placeholder: for now just logs / can be wired to a modal or panel
-  const openAskCiro = useCallback(() => {
-    // TODO: Wire to Ciro chat modal / panel
-    console.log('[WorkspaceShell] Ask Ciro triggered');
-  }, []);
+  const openAskCiro = useCallback(() => { setActivePanel(prev => prev === 'ciro' ? null : 'ciro'); setShowRecents(false); }, []);
 
   const togglePanel = useCallback((p: NonNullable<PanelType>) => { setActivePanel(prev => prev === p ? null : p); setShowRecents(false); }, []);
   const toggleRecents = useCallback(() => { setShowRecents(prev => !prev); setActivePanel(null); }, []);
@@ -1091,7 +1100,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
   const value = useMemo<WorkspaceContextType>(() => ({
     currentView, navigateTo, trackRecent, recents,
-    openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization,
+    openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization, openJupyter,
     openGlobalSearch, activePanel, setActivePanel, togglePanel, railExpanded, setRailExpanded,
     appDefinitions, favorites, toggleFavorite, openApp: handleOpenApp, openApplicationsModal,
     openTab: navigateTo, tabs: [currentView], activeTabId: currentView.id,
@@ -1099,7 +1108,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     closeOtherTabs: () => {}, closeAllTabs: () => openHome(),
     pinTab: () => {}, unpinTab: () => {},
     updateTab: (id: string, u: Partial<WorkspaceTab>) => { setCurrentView(prev => prev.id === id ? { ...prev, ...u } : prev); },
-  }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization, openGlobalSearch, activePanel, togglePanel, railExpanded, openHome, appDefinitions, favorites, toggleFavorite, handleOpenApp, openApplicationsModal]);
+  }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization, openJupyter, openGlobalSearch, activePanel, togglePanel, railExpanded, openHome, appDefinitions, favorites, toggleFavorite, handleOpenApp, openApplicationsModal]);
 
   const hasPanel = activePanel !== null;
 
@@ -1107,7 +1116,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     <WorkspaceContext.Provider value={value}>
       <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}`}</style>
       <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
-        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
+        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onOpenJupyter={openJupyter} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
         <div style={{ marginLeft: railW, flex: 1, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? PANEL_W : 0 }}>
           <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets') ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
@@ -1126,6 +1135,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'pages'        && <PageTab />}
             {currentView.type === 'datasets'     && <DatasetTab deepState={currentView.deepState} />}
             {currentView.type === 'organization' && <OrganizationTab deepState={currentView.deepState} />}
+            {currentView.type === 'jupyter'      && <JupyterTab deepState={currentView.deepState} />}
             {currentView.type === 'ai-studio' && (
               <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, opacity: 0.45 }}>
                 <div style={{ width: 56, height: 56, borderRadius: 18, background: `${C['ai-studio']}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Brain size={28} style={{ color: C['ai-studio'] }} /></div>
@@ -1137,8 +1147,10 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
         </div>
         {hasPanel && (
           <div style={{ position: 'fixed', top: 0, right: 0, width: PANEL_W, height: '100vh', background: darkMode ? 'linear-gradient(180deg, var(--ws-panel-bg), var(--ws-panel-bg-end))' : 'linear-gradient(180deg, var(--ws-panel-bg), var(--ws-panel-bg-end))', backdropFilter: 'blur(40px) saturate(180%)', borderLeft: `1px solid ${darkMode ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.04)'}`, boxShadow: darkMode ? '-4px 0 20px rgba(0,0,0,0.25)' : '-4px 0 20px rgba(0,0,0,0.05)', zIndex: 150, display: 'flex', flexDirection: 'column', animation: `wsSlideIn 0.2s ${EASE}` }}>
-            <PanelHeader title="Notifications" darkMode={darkMode} onClose={() => setActivePanel(null)} />
-            <div style={{ flex: 1, overflow: 'auto' }}><NotificationsPanel darkMode={darkMode} /></div>
+            <PanelHeader title={activePanel === 'ciro' ? 'Ask Ciro' : 'Notifications'} darkMode={darkMode} onClose={() => setActivePanel(null)} />
+            <div style={{ flex: 1, overflow: 'auto' }}>
+              {activePanel === 'ciro' ? <CiroPanel darkMode={darkMode} /> : <NotificationsPanel darkMode={darkMode} />}
+            </div>
           </div>
         )}
         <GlobalSearchModal open={showGlobalSearch} onClose={() => setShowGlobalSearch(false)} />

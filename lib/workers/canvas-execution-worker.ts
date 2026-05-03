@@ -21,6 +21,7 @@ import { getExecutor, normalizeNodeType, hasExecutor } from '@/lib/executors/reg
 import { getUserCredentials } from '@/lib/canvas/helper/credentials';
 import { resolveCredentialMapping } from '@/lib/executors/utils/credential-map';
 import { preprocessExecutionRequest } from '@/lib/executors/actiontype/request-preprocessor';
+import { resolvePinnedVersionId } from '@/lib/executors/actiontype/version-pin';
 import {
   CHAIN_PARAM_UPSTREAM,
   CHAIN_PARAM_ROOT,
@@ -264,6 +265,18 @@ async function executeNode(
   // previos (primer nodo del DAG), stepOutputs = null → no inyecta.
   if (stepOutputs && Object.keys(stepOutputs).length > 0) {
     cleanParams[STEP_OUTPUTS_KEY] = stepOutputs;
+  }
+
+  // Fase 9.1.1.2 — version pinning. `node.data.actionTypeVersionId`
+  // lo backfilled la migration 9.1.1.0 en workflows existentes y lo
+  // seteará el builder en drop (9.1.1.3). Inyectado, el wrapper
+  // (9.1.1.1) lo honra y carga esa versión exacta — eliminando la
+  // mutación silenciosa cuando alguien edita el action_type. Si el
+  // nodo es huérfano (sin pinning), el wrapper cae a current_version
+  // — comportamiento idéntico a pre-Fase 9.1.1.
+  const pinnedVersionId = resolvePinnedVersionId(node.data?.actionTypeVersionId);
+  if (pinnedVersionId) {
+    cleanParams.__actionTypeVersionId = pinnedVersionId;
   }
 
   try {

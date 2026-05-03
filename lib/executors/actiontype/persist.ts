@@ -44,12 +44,26 @@ interface PersistContext {
   denialContext?: Record<string, any> | null;
   /** Fase 5 — trace de eval de expresiones JSONata en esta run. */
   expressionTrace?: Record<string, any> | null;
+  /**
+   * EX.6 — Row discriminator written to action_type_executions.execution_kind.
+   * 'fresh' = pipeline ran (success or failure during work).
+   * 'denied' = audited denial; primary work did not run.
+   * 'partial' = streaming aborted before completion.
+   * Defaults to 'fresh' if omitted (matches the DB column default).
+   */
+  executionKind?: 'fresh' | 'denied' | 'partial';
 }
 
 /**
  * Fase 2 — "replay" de una ejecución existente detectada por
  * unique_violation del idempotency_key. El wrapper corto-circuita el
  * pipeline y devuelve esta payload al caller.
+ *
+ * EX.1 — `inFlight` discrimina entre original ya finalizada (duration_ms
+ * poblado) y original todavía corriendo (duration_ms IS NULL, succeeded
+ * sigue en su valor inicial false). Sin esta distinción el wrapper
+ * malinterpreta un running row como un failed run y devuelve un error
+ * espurio al segundo caller.
  */
 export interface IdempotencyReplay {
   rowId: string;
@@ -62,6 +76,11 @@ export interface IdempotencyReplay {
   createdAt: string;
   actionTypeVersionId: string | null;
   actionTypeVersionNumber: number | null;
+  /** True if the original execution has not yet finalized
+   *  (duration_ms IS NULL). Caller must NOT replay `succeeded`/`error`
+   *  in this state — the original is still mid-flight, those fields
+   *  carry their initial-insert defaults, not real outcomes. */
+  inFlight: boolean;
 }
 
 export interface StreamingExecutionHandle {
@@ -86,6 +105,24 @@ export interface StreamingExecutionHandle {
  * genera un id sintético para que los eventos en memoria tengan al
  * menos correlación coherente hasta la próxima persistencia.
  */
+/**
+ * Estructura mínima que `beginExecution` necesita del action_type cargado.
+ * Generalizada en Fase 4 para que el handshakeExecutor pueda compartir
+ * persist.ts sin construir un `LoadedActionType` completo.
+ */
+export interface BeginExecutionTarget {
+  /** action_types.id */
+  actionTypeId:     string;
+  /** target_object_type_id (handshake siempre tiene; legacy puede null) */
+  objectTypeId:     string | null;
+  service:          string;
+  resource:         string;
+  operation:        string;
+  /** action_type_versions.id — la versión efectiva a registrar */
+  versionId?:       string | null;
+  versionNumber?:   number | null;
+}
+
 export async function beginExecution(
   loaded: LoadedActionType,
   ctx: {
@@ -108,20 +145,71 @@ export async function beginExecution(
     depth?:               number;
   },
 ): Promise<StreamingExecutionHandle> {
+  // For link/object action types the "service" concept doesn't
+  // apply — the wrapper short-circuits to an internal handler. The
+  // audit table schema requires service/resource NOT NULL, so we
+  // synthesize kind-derived sentinels to keep the row insertable and
+  // keep audit queries grouped by service semantically clean.
+  const isLink   = loaded.record.kind === 'link';
+  const isObject = loaded.record.kind === 'object';
+  const service  = (isLink || isObject) ? 'ontology'  : loaded.config.service;
+  const resource = isLink   ? 'link'
+                 : isObject ? 'object'
+                 :            loaded.config.resource;
+  const operation = loaded.config.operation || loaded.record.operation;
+
+  return beginExecutionFromTarget(
+    {
+      actionTypeId: loaded.record.id,
+      objectTypeId: loaded.ot?.id ?? null,
+      service,
+      resource,
+      operation,
+      versionId:    loaded.version?.id     ?? null,
+      versionNumber: loaded.version?.number ?? null,
+    },
+    ctx,
+  );
+}
+
+/**
+ * Entry point genérico que ambos paradigmas (legacy actiontype +
+ * handshake) usan para abrir una fila en `action_type_executions`.
+ * Comparten el audit log unificado (decisión de Fase 4 — tabla única).
+ */
+export async function beginExecutionFromTarget(
+  target: BeginExecutionTarget,
+  ctx: {
+    workspaceId: string;
+    userId: string;
+    executionId?: string;
+    traceId?: string | null;
+    rootTraceId?: string | null;
+    actionTypeVersionId?: string | null;
+    actionTypeVersionNumber?: number | null;
+    idempotencyKey?: string | null;
+    canonicalPayloadHash?: string | null;
+    idempotencyUserKey?: string | null;
+    ttlExpiresAt?: string | null;
+    upstreamExecutionId?: string | null;
+    rootExecutionId?:     string | null;
+    depth?:               number;
+  },
+): Promise<StreamingExecutionHandle> {
   const payload = {
     workspace_id:               ctx.workspaceId,
-    action_type_id:             loaded.record.id,
-    target_object_type_id:      loaded.ot?.id ?? null,
+    action_type_id:             target.actionTypeId,
+    target_object_type_id:      target.objectTypeId,
     executed_by:                ctx.userId,
     execution_id:               ctx.executionId ?? null,
-    service:                    loaded.config.service,
-    resource:                   loaded.config.resource,
-    operation:                  loaded.config.operation,
+    service:                    target.service,
+    resource:                   target.resource,
+    operation:                  target.operation,
     succeeded:                  false,
     trace_id:                   ctx.traceId                 ?? null,
     root_trace_id:              ctx.rootTraceId             ?? null,
-    action_type_version_id:     ctx.actionTypeVersionId     ?? loaded.version?.id     ?? null,
-    action_type_version_number: ctx.actionTypeVersionNumber ?? loaded.version?.number ?? null,
+    action_type_version_id:     ctx.actionTypeVersionId     ?? target.versionId     ?? null,
+    action_type_version_number: ctx.actionTypeVersionNumber ?? target.versionNumber ?? null,
     // Fase 2
     idempotency_key:            ctx.idempotencyKey          ?? null,
     canonical_payload_hash:     ctx.canonicalPayloadHash    ?? null,
@@ -157,17 +245,17 @@ export async function beginExecution(
       // Race bizarro: UNIQUE failed pero el SELECT no lo encuentra.
       // Caemos al error path estándar.
       auditFallback.warn(
-        { phase: 'begin', idempotencyKey: ctx.idempotencyKey, actionTypeId: loaded.record.id },
+        { phase: 'begin', idempotencyKey: ctx.idempotencyKey, actionTypeId: target.actionTypeId },
         'unique violation on idempotency_key but no existing row found',
       );
     }
 
     if (error) {
-      auditFallback.error({ phase: 'begin', dbError: error.message, code: error.code, actionTypeId: loaded.record.id }, 'audit DB insert failed');
+      auditFallback.error({ phase: 'begin', dbError: error.message, code: error.code, actionTypeId: target.actionTypeId }, 'audit DB insert failed');
     }
     return { rowId: null, idempotencyHit: null };
   } catch (err: any) {
-    auditFallback.error({ phase: 'begin', err: err?.message || String(err), actionTypeId: loaded.record.id }, 'audit DB insert threw');
+    auditFallback.error({ phase: 'begin', err: err?.message || String(err), actionTypeId: target.actionTypeId }, 'audit DB insert threw');
     return { rowId: null, idempotencyHit: null };
   }
 }
@@ -193,6 +281,15 @@ async function fetchExistingByIdempotencyKey(
       return null;
     }
 
+    // EX.1 — `duration_ms` is the discriminator for finalization. It's
+    // populated by finalizeExecution (and only there) once the handler
+    // returns; while the run is in-flight the column stays NULL and
+    // `succeeded` keeps its insert-default (false). Treating that state
+    // as a failed replay would surface a spurious error to a caller
+    // whose only sin was hitting the same key while the original was
+    // mid-execution.
+    const inFlight = data.duration_ms === null || data.duration_ms === undefined;
+
     return {
       rowId:                   data.id,
       traceId:                 data.trace_id,
@@ -204,6 +301,7 @@ async function fetchExistingByIdempotencyKey(
       createdAt:               data.created_at,
       actionTypeVersionId:     data.action_type_version_id ?? null,
       actionTypeVersionNumber: data.action_type_version_number ?? null,
+      inFlight,
     };
   } catch (err: any) {
     auditFallback.warn({ err: err?.message }, 'fetchExistingByIdempotencyKey threw');
@@ -304,6 +402,7 @@ export async function finalizeExecution(
         error_code:                 ctx.errorCode               ?? undefined,
         denial_context:             ctx.denialContext           ?? undefined,
         expression_trace:           ctx.expressionTrace         ?? undefined,
+        execution_kind:             ctx.executionKind           ?? undefined,
         report:                     ctx.report,
       })
       .eq('id', rowId);
@@ -360,6 +459,7 @@ export async function persistExecutionReport(ctx: PersistContext): Promise<boole
       error_code:                 ctx.errorCode               ?? null,
       denial_context:             ctx.denialContext           ?? null,
       expression_trace:           ctx.expressionTrace         ?? null,
+      execution_kind:             ctx.executionKind           ?? 'fresh',
       ...counters,
       report,
     };
