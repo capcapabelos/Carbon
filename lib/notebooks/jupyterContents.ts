@@ -179,6 +179,28 @@ async function getHubUser(username: string): Promise<HubUserInfo | null> {
   return (await res.json()) as HubUserInfo;
 }
 
+/** Ensure the Hub has a user record for `username`. JupyterHub does NOT
+ *  auto-create users when you POST /server — it returns 404 instead. So
+ *  any platform-driven flow that runs BEFORE the user has opened
+ *  /hub/login (which is what auto-creates them via the authenticator)
+ *  must explicitly POST /hub/api/users/<name> first. Idempotent: 409
+ *  Conflict ("already exists") counts as success. Requires `admin:users`
+ *  scope on the platform role. */
+async function ensureHubUserExists(username: string): Promise<void> {
+  const existing = await getHubUser(username);
+  if (existing) return;
+  const res = await hubFetch(
+    `/hub/api/users/${encodeURIComponent(username)}`,
+    { method: 'POST' },
+  );
+  if (res.ok || res.status === 409) return;
+  throw new HubError(
+    'HUB_USER_CREATE_FAILED',
+    `Hub /users/${username} POST returned ${res.status}: ${await res.text().catch(() => '')}`,
+  );
+}
+
+
 async function spawnUserServer(username: string): Promise<void> {
   const res = await hubFetch(
     `/hub/api/users/${encodeURIComponent(username)}/server`,
@@ -212,13 +234,17 @@ async function spawnUserServer(username: string): Promise<void> {
   );
 }
 
-/** Make sure the user's single-user server is up. Idempotent. */
+/** Make sure the user's single-user server is up. Idempotent.
+ *
+ *  Two-step because `POST /hub/api/users/<name>/server` returns 404 if
+ *  the user record does not exist yet (and the Hub does NOT auto-create
+ *  on /server). When the platform spawns on behalf of a user who has
+ *  never opened /hub/login (very common on first-notebook flows),
+ *  step 1 creates the user; step 2 spawns the server. */
 export async function ensureUserServerRunning(username: string): Promise<void> {
+  await ensureHubUserExists(username);
+
   const info = await getHubUser(username);
-  // The Hub auto-creates users on first JWT login, but a user-server
-  // started by the platform without a prior browser login means the
-  // user record might not exist. POST /server auto-creates the user
-  // record + spawns in one shot.
   const ready = info?.servers?.[''] ?? null;
   if (ready?.ready) return;
   await spawnUserServer(username);
