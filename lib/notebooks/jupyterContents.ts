@@ -179,24 +179,66 @@ async function getHubUser(username: string): Promise<HubUserInfo | null> {
   return (await res.json()) as HubUserInfo;
 }
 
-/** Ensure the Hub has a user record for `username`. JupyterHub does NOT
- *  auto-create users when you POST /server — it returns 404 instead. So
- *  any platform-driven flow that runs BEFORE the user has opened
- *  /hub/login (which is what auto-creates them via the authenticator)
- *  must explicitly POST /hub/api/users/<name> first. Idempotent: 409
- *  Conflict ("already exists") counts as success. Requires `admin:users`
- *  scope on the platform role. */
-async function ensureHubUserExists(username: string): Promise<void> {
-  const existing = await getHubUser(username);
-  if (existing) return;
-  const res = await hubFetch(
-    `/hub/api/users/${encodeURIComponent(username)}`,
-    { method: 'POST' },
-  );
-  if (res.ok || res.status === 409) return;
+/** Trigger the Hub authenticator login flow server-to-server with the
+ *  user's Clerk JWT. Side effects:
+ *
+ *    1. Creates the Hub user record if it didn't exist.
+ *    2. Calls ClerkAuthenticator.authenticate() — validates the JWT
+ *       against the Clerk JWKS, looks up workspace_id+role in Supabase.
+ *    3. Persists `auth_state = { workspace_id, role, token, ... }` on
+ *       the user. This is what `pre_spawn_hook` reads to mount the
+ *       per-workspace notebook dir; without it the spawn raises
+ *       "auth_state missing — ClerkAuthenticator misconfigured?".
+ *
+ *  We don't follow the redirect or store any cookies — we only care
+ *  about the side effects above. The Hub redirects 302 → /hub/spawn
+ *  on success which is enough signal. */
+async function populateUserAuthState(clerkToken: string): Promise<void> {
+  const base = getHubBaseUrl();
+  const url = `${base}/hub/login?token=${encodeURIComponent(clerkToken)}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'GET',
+      redirect: 'manual',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') {
+      throw new HubUnreachableError(`Timed out hitting /hub/login at ${url}`);
+    }
+    throw new HubUnreachableError(
+      `Network error hitting /hub/login: ${(err as Error).message}`,
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+
+  // 302 redirect = login succeeded, auth_state saved.
+  // 200 also OK (already logged in / redirect short-circuited).
+  if (res.status === 302 || res.status === 200) return;
+
+  // 401/403 — authenticator rejected the JWT. Causes:
+  //   • Clerk session expired / wrong CLERK_FRONTEND_API on the Hub
+  //   • User lacks owner/admin/editor role on this workspace
+  //   • JWT was issued by a different Clerk instance than the Hub trusts
+  if (res.status === 401 || res.status === 403) {
+    throw new HubAuthError(
+      `Hub /hub/login rejected the user JWT (${res.status}). The user's ` +
+      'Clerk session may be stale, the authenticator may be misconfigured ' +
+      '(CLERK_FRONTEND_API on the Hub), or the user lacks the role ' +
+      'required to spawn (owner / admin / editor).',
+    );
+  }
+
   throw new HubError(
-    'HUB_USER_CREATE_FAILED',
-    `Hub /users/${username} POST returned ${res.status}: ${await res.text().catch(() => '')}`,
+    'HUB_LOGIN_FAILED',
+    `Hub /hub/login returned ${res.status}: ${await res.text().catch(() => '')}`,
   );
 }
 
@@ -236,14 +278,10 @@ async function spawnUserServer(username: string): Promise<void> {
 
 /** Make sure the user's single-user server is up. Idempotent.
  *
- *  Two-step because `POST /hub/api/users/<name>/server` returns 404 if
- *  the user record does not exist yet (and the Hub does NOT auto-create
- *  on /server). When the platform spawns on behalf of a user who has
- *  never opened /hub/login (very common on first-notebook flows),
- *  step 1 creates the user; step 2 spawns the server. */
+ *  Caller must have already populated auth_state via populateUserAuthState
+ *  — pre_spawn_hook depends on it. Otherwise the spawn returns 500 with
+ *  "auth_state missing — ClerkAuthenticator misconfigured?". */
 export async function ensureUserServerRunning(username: string): Promise<void> {
-  await ensureHubUserExists(username);
-
   const info = await getHubUser(username);
   const ready = info?.servers?.[''] ?? null;
   if (ready?.ready) return;
@@ -297,6 +335,10 @@ async function ensureDirectory(opts: { hubUsername: string; dirPath: string }): 
 export interface MaterializeNotebookInput {
   /** Clerk user_id of the creator (server-resolved from the JWT). */
   clerkUserId: string;
+  /** The creator's Clerk session JWT — fed to /hub/login server-side
+   *  to populate auth_state before spawn. Required because pre_spawn_hook
+   *  reads workspace_id/role/token from auth_state. */
+  clerkUserToken: string;
   /** Path relative to the user-server's notebook_dir, e.g.
    *  'notebooks/<id>.ipynb'. The parent directory is created on the
    *  fly if it doesn't exist yet. */
@@ -307,9 +349,15 @@ export interface MaterializeNotebookInput {
 
 /**
  * Materialize an empty .ipynb file at the given path inside the
- * creator's workspace directory. Spawns the creator's user-server
- * if it isn't already running, then PUTs the file via the Contents
- * API.
+ * creator's workspace directory.
+ *
+ * Sequence:
+ *   1. Hit /hub/login server-side with the user's JWT — creates the
+ *      Hub user record AND saves auth_state.
+ *   2. Spawn the user's server (auth_state is now in DB so
+ *      pre_spawn_hook succeeds).
+ *   3. Ensure the parent directory exists.
+ *   4. PUT the empty .ipynb via the Contents API.
  *
  * Throws HubError on any failure — the caller (POST /api/notebooks)
  * uses this to drive a DB rollback so the workspace never sees a
@@ -318,21 +366,30 @@ export interface MaterializeNotebookInput {
 export async function materializeNotebook(
   input: MaterializeNotebookInput,
 ): Promise<void> {
+  if (!input.clerkUserToken) {
+    throw new HubError(
+      'HUB_USER_TOKEN_MISSING',
+      'materializeNotebook requires the user Clerk JWT to populate the ' +
+      "Hub's auth_state before spawn. Pass auth().getToken() from the API route.",
+    );
+  }
+
   const hubUsername = clerkIdToHubUsername(input.clerkUserId);
 
-  // 1. Make sure the user-server is up (cold spawn if needed).
+  // 1. Login flow side-effects: user record + auth_state.
+  await populateUserAuthState(input.clerkUserToken);
+
+  // 2. Cold-spawn if needed (auth_state is in DB now).
   await ensureUserServerRunning(hubUsername);
 
-  // 2. Make sure the parent dir exists. Path looks like
-  //    'notebooks/<uuid>.ipynb'; parent is everything before the last /.
+  // 3. Ensure parent dir.
   const lastSlash = input.path.lastIndexOf('/');
   if (lastSlash > 0) {
     const dir = input.path.slice(0, lastSlash);
     await ensureDirectory({ hubUsername, dirPath: dir });
   }
 
-  // 3. Write the empty .ipynb. The body shape is the standard
-  //    Jupyter Contents API "save" payload.
+  // 4. Write the empty .ipynb.
   const res = await contentsFetch(
     { hubUsername, path: input.path },
     {

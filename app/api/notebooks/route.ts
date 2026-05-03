@@ -23,6 +23,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
+import { auth } from '@clerk/nextjs/server';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import {
@@ -159,9 +160,27 @@ export async function POST(request: NextRequest) {
       // notebook through the Contents API. Failure → roll BOTH DB
       // rows back so the home grid never lists a notebook whose
       // file doesn't exist.
+      //
+      // The user's Clerk JWT is fed to /hub/login server-side first
+      // so the Hub authenticator populates auth_state — without that
+      // step pre_spawn_hook raises "auth_state missing". The token
+      // belongs to the same Clerk session that's making this request,
+      // so requirePermission has already validated it for us.
+      const { getToken } = await auth();
+      const userToken = await getToken();
+      if (!userToken) {
+        await supabaseRLS.from('notebooks').delete().eq('id', notebook.id);
+        await supabaseRLS.from('project_files').delete().eq('id', file.id);
+        return NextResponse.json(
+          { error: 'no_clerk_token', message: 'Could not obtain a session JWT to spawn Jupyter on the user\'s behalf.' },
+          { status: 401 },
+        );
+      }
+
       try {
         await materializeNotebook({
           clerkUserId: ctx.userId,
+          clerkUserToken: userToken,
           path,
           kernelSpec,
         });
