@@ -210,7 +210,7 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       const scripts = doc.querySelectorAll('script');
       scripts.forEach(s => s.remove());
 
-      const allowedBlocks = ['quote', 'toggle', 'code-block', 'math-equation', 'table', 'checklist', 'page-break', 'callout', 'image', 'video', 'file', 'bookmark', 'mermaid', 'chart', 'columns', 'current-date', 'resource-link', 'object-property', 'object-media'];
+      const allowedBlocks = ['quote', 'toggle', 'code-block', 'math-equation', 'latex', 'table', 'checklist', 'page-break', 'callout', 'image', 'video', 'file', 'bookmark', 'mermaid', 'chart', 'columns', 'current-date', 'resource-link', 'object-property', 'object-property-md', 'object-card', 'object-media'];
 
       // 2. Validate block schema
       const blocks = doc.querySelectorAll('[data-block-id]');
@@ -954,15 +954,9 @@ export default function FolioEditor({ doc, userId, onBack, onNavigate }: FolioEd
       return;
     }
 
-    if (blockType === 'object-property') {
-      pendingOntologyBlockType.current = 'object-property';
+    if (blockType === 'object-property' || blockType === 'object-card' || blockType === 'object-property-md' || blockType === 'object-media') {
+      pendingOntologyBlockType.current = blockType;
       setShowOntologyPicker(true);
-      return;
-    }
-
-    if (blockType === 'object-media') {
-      setShowOntologyPicker(true);
-      pendingOntologyBlockType.current = 'object-media';
       return;
     }
 
