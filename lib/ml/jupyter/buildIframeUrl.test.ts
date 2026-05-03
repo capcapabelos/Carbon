@@ -5,6 +5,7 @@ import {
   buildJupyterIframeUrl,
   canSpawnJupyterKernel,
   jupyterDefaultLandingPath,
+  jupyterNotebookLandingPath,
 } from './buildIframeUrl';
 
 
@@ -96,5 +97,52 @@ describe('buildJupyterIframeUrl', () => {
 describe('jupyterDefaultLandingPath', () => {
   it('returns /hub/spawn (triggers spawn → user lab)', () => {
     expect(jupyterDefaultLandingPath()).toBe('/hub/spawn');
+  });
+});
+
+
+describe('jupyterNotebookLandingPath', () => {
+  it('builds /user-redirect/lab/tree/<encoded path>', () => {
+    expect(jupyterNotebookLandingPath('notebooks/abc.ipynb'))
+      .toBe('/user-redirect/lab/tree/notebooks/abc.ipynb');
+  });
+
+  it('encodes spaces and special chars per segment but preserves /', () => {
+    expect(jupyterNotebookLandingPath('my notes/q1 analysis.ipynb'))
+      .toBe('/user-redirect/lab/tree/my%20notes/q1%20analysis.ipynb');
+  });
+
+  it('strips leading and trailing slashes', () => {
+    expect(jupyterNotebookLandingPath('/notebooks/x.ipynb/'))
+      .toBe('/user-redirect/lab/tree/notebooks/x.ipynb');
+  });
+
+  it('falls back to default landing when path is empty', () => {
+    expect(jupyterNotebookLandingPath('')).toBe('/hub/spawn');
+    expect(jupyterNotebookLandingPath('///')).toBe('/hub/spawn');
+  });
+});
+
+
+describe('buildJupyterIframeUrl with notebookPath', () => {
+  const hubUrl = 'https://node-production-c2a0.up.railway.app';
+  const clerkToken = 'fake.jwt.token';
+
+  it('routes to the specific notebook via /user-redirect', () => {
+    const url = buildJupyterIframeUrl({
+      hubUrl, clerkToken,
+      notebookPath: 'notebooks/abc.ipynb',
+    });
+    expect(url).toContain('next=%2Fuser-redirect%2Flab%2Ftree%2Fnotebooks%2Fabc.ipynb');
+  });
+
+  it('explicit `next` overrides notebookPath', () => {
+    const url = buildJupyterIframeUrl({
+      hubUrl, clerkToken,
+      notebookPath: 'notebooks/abc.ipynb',
+      next: '/hub/spawn',
+    });
+    expect(url).toContain('next=%2Fhub%2Fspawn');
+    expect(url).not.toContain('user-redirect');
   });
 });

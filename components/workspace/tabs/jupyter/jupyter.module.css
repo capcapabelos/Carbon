@@ -1,11 +1,13 @@
 /* ═══════════════════════════════════════════════════════════════════
-   components/workspace/tabs/jupyter/jupyter.module.css — PR-J3.2
-   Iframe-based JupyterHub embed. Lean wrapper around the iframe +
-   loading / error / read-only state panels.
+   components/workspace/tabs/jupyter/jupyter.module.css
+   Jupyter — workspace home for notebook artifacts.
+   Mirrors the NodeTab / FilesTab "elegant Microsoft" pattern:
+     hero header → search row → tabs underlined → table with head row.
+   Accent: Jupyter orange #f37726.
    ═══════════════════════════════════════════════════════════════════ */
 
 
-/* ── Container ────────────────────────────────────────────────── */
+/* ── Container + top nav ─────────────────────────────────────── */
 
 .container {
   height: 100%;
@@ -48,7 +50,7 @@
 }
 
 
-/* ── Iframe (the JupyterLab embed) ────────────────────────────── */
+/* ── Iframe (the JupyterLab embed) ───────────────────────────── */
 
 .iframe {
   flex: 1;
@@ -60,7 +62,7 @@
 }
 
 
-/* ── State panels (loading / error / empty / read-only) ───────── */
+/* ── State panels (loading / error / empty / read-only) ──────── */
 
 .statePanel {
   flex: 1;
@@ -118,8 +120,8 @@
 }
 
 .stateAction:hover {
-  border-color: rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(243, 119, 38, 0.4);
+  background: rgba(243, 119, 38, 0.04);
 }
 
 .roleCode {
@@ -131,24 +133,606 @@
   color: var(--ws-text);
 }
 
-
-/* ── Spinner ──────────────────────────────────────────────────── */
-
-.spinner {
-  width: 28px;
-  height: 28px;
-  border: 2.5px solid rgba(243, 119, 38, 0.15);   /* Jupyter orange tint */
-  border-top-color: #f37726;                      /* full orange */
-  border-radius: 50%;
-  animation: jpySpin 0.9s linear infinite;
-}
-
 .stateMessage {
   margin: 0;
   font-size: 13px;
   color: var(--ws-text-secondary);
 }
 
+
+/* ── Spinner ─────────────────────────────────────────────────── */
+
+.spinner {
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--ws-border);
+  border-top-color: #f37726;
+  border-radius: 50%;
+  animation: jpySpin 0.6s linear infinite;
+}
+
 @keyframes jpySpin {
   to { transform: rotate(360deg); }
+}
+
+.loadingState {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 60px;
+  color: var(--ws-text-tertiary);
+  font-size: 13px;
+}
+
+
+/* ── Top-nav breadcrumb (embed mode) ─────────────────────────── */
+
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ws-text);
+  min-width: 0;
+  flex: 1;
+}
+
+.backButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  margin-left: -6px;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.backButton:hover {
+  color: var(--ws-text);
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--ws-border, rgba(255, 255, 255, 0.07));
+}
+
+.breadcrumbSep {
+  color: var(--ws-text-tertiary);
+  opacity: 0.6;
+}
+
+.breadcrumbCurrent {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+
+/* ══════════════════════════════════════════════════════════════
+   HOME VIEW — "Welcome to Jupyter"
+   Pattern mirrors NodeTab home (homeScroll → homeInner → header
+   → searchRow → tabs → table). Accent swapped from #2d72d2 to
+   the Jupyter orange #f37726.
+   ══════════════════════════════════════════════════════════════ */
+
+.homeScroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 48px 40px 60px;
+}
+
+.homeInner {
+  max-width: 920px;
+  margin: 0 auto;
+}
+
+
+/* Header row */
+
+.homeHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 28px;
+}
+
+.homeTitle {
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--ws-text);
+  margin: 0 0 4px;
+  letter-spacing: -0.02em;
+}
+
+.homeSubtitle {
+  font-size: 14px;
+  color: var(--ws-text-tertiary);
+  margin: 0;
+  font-weight: 400;
+}
+
+
+/* Search bar row */
+
+.homeSearchRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 28px;
+}
+
+.homeSearchWrap {
+  flex: 1;
+  position: relative;
+}
+
+.homeSearchIcon {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ws-text-quaternary);
+  pointer-events: none;
+}
+
+.homeSearchInput {
+  width: 100%;
+  height: 44px;
+  border: 1px solid var(--ws-border);
+  border-radius: 10px;
+  background: var(--ws-input-bg, var(--ws-bg));
+  color: var(--ws-text);
+  font-size: 14px;
+  font-family: inherit;
+  padding: 0 16px 0 42px;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+  box-sizing: border-box;
+}
+
+.homeSearchInput::placeholder {
+  color: var(--ws-text-quaternary);
+}
+
+.homeSearchInput:focus {
+  border-color: #f37726;
+  box-shadow: 0 0 0 3px rgba(243, 119, 38, 0.12);
+}
+
+.homeOr {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text-quaternary);
+  flex-shrink: 0;
+}
+
+.homeNewBtn {
+  padding: 7px 16px;
+  border-radius: 3px;
+  border: 1px solid #f37726;
+  background: #f37726;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s;
+  flex-shrink: 0;
+}
+
+.homeNewBtn:hover {
+  background: #e76920;
+  border-color: #e76920;
+}
+
+
+/* Tabs bar (Recents / Favorites / All / Archived) */
+
+.homeTabs {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin-bottom: 0;
+  border-bottom: 1px solid var(--ws-border);
+}
+
+.homeTab {
+  padding: 10px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary);
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+  transition: color 0.12s, border-color 0.12s;
+}
+
+.homeTab:hover {
+  color: var(--ws-text-secondary);
+}
+
+.homeTabActive {
+  color: #f37726;
+  border-bottom-color: #f37726;
+  font-weight: 600;
+}
+
+
+/* Notebook list table */
+
+.homeTable {
+  width: 100%;
+  margin-top: 0;
+}
+
+.homeTableHead {
+  display: grid;
+  grid-template-columns: 1fr 130px 130px 180px;
+  padding: 10px 16px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ws-text-quaternary);
+  border-bottom: 1px solid var(--ws-border);
+}
+
+.homeTableEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 80px 20px;
+  gap: 8px;
+}
+
+.homeTableEmptyIcon {
+  width: 48px;
+  height: 48px;
+  color: var(--ws-text-quaternary);
+  opacity: 0.3;
+  margin-bottom: 4px;
+}
+
+.homeTableEmptyText {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary);
+}
+
+.homeTableEmptyHint {
+  font-size: 12px;
+  color: var(--ws-text-quaternary);
+}
+
+
+/* Notebook row (table body) */
+
+.notebookRow {
+  display: grid;
+  grid-template-columns: 1fr 130px 130px 180px;
+  align-items: center;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--ws-border);
+  cursor: pointer;
+  transition: background 0.1s;
+  position: relative;
+}
+
+.notebookRow:hover {
+  background: var(--ws-bg-hover, rgba(0, 0, 0, 0.015));
+}
+
+.notebookRowArchived {
+  opacity: 0.55;
+}
+
+.notebookCell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.notebookCellMuted {
+  font-size: 13px;
+  color: var(--ws-text-tertiary);
+}
+
+.notebookIcon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: rgba(243, 119, 38, 0.10);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.notebookInfo {
+  flex: 1;
+  min-width: 0;
+}
+
+.notebookName {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ws-text);
+  margin: 0 0 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notebookMeta {
+  font-size: 12px;
+  color: var(--ws-text-tertiary);
+}
+
+
+/* Inline rename input — replaces the name when editing */
+
+.notebookRenameInput {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid #f37726;
+  background: var(--ws-input-bg, var(--ws-bg));
+  color: var(--ws-text);
+  border-radius: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  outline: none;
+}
+
+
+/* Row action menu (hover trigger) */
+
+.notebookActionsCell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.notebookActionBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.notebookActionBtn:hover {
+  color: var(--ws-text);
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+}
+
+.notebookMenu {
+  position: absolute;
+  top: 44px;
+  right: 16px;
+  min-width: 188px;
+  padding: 4px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.1));
+  background: var(--ws-bg-elevated, #1a1a1a);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px var(--ws-shadow-heavy, rgba(0, 0, 0, 0.4));
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.notebookMenuItem,
+.notebookMenuItemDanger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  font-size: 12.5px;
+  font-family: inherit;
+  color: var(--ws-text);
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.1s;
+}
+
+.notebookMenuItem:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+}
+
+.notebookMenuItemDanger {
+  color: #d6322f;
+}
+
+.notebookMenuItemDanger:hover {
+  background: rgba(214, 50, 47, 0.1);
+}
+
+
+/* ── Inline error banner ─────────────────────────────────────── */
+
+.homeError {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  border: 1px solid rgba(214, 50, 47, 0.4);
+  background: rgba(214, 50, 47, 0.06);
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--ws-text);
+}
+
+.homeErrorRetry {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #f37726;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+
+/* ══════════════════════════════════════════════════════════════
+   MODAL — New notebook (FilesTab/projects pattern)
+   ══════════════════════════════════════════════════════════════ */
+
+.modalOverlay {
+  position: fixed;
+  inset: 0;
+  background: var(--ws-overlay, rgba(0, 0, 0, 0.55));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.modal {
+  background: var(--ws-bg-elevated, #1a1a1a);
+  border-radius: 6px;
+  width: 480px;
+  max-width: 90vw;
+  box-shadow: 0 8px 32px var(--ws-shadow-heavy, rgba(0, 0, 0, 0.55));
+  overflow: hidden;
+}
+
+.modalHeader {
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--ws-border-subtle, var(--ws-border));
+}
+
+.modalTitle {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ws-text);
+  margin: 0;
+}
+
+.modalBody {
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.modalField {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.modalLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ws-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.modalInput {
+  padding: 8px 12px;
+  border: 1px solid var(--ws-border);
+  border-radius: 3px;
+  font-size: 14px;
+  color: var(--ws-text);
+  font-family: inherit;
+  background: var(--ws-input-bg, var(--ws-bg));
+  outline: none;
+}
+
+.modalInput:focus {
+  border-color: #f37726;
+  box-shadow: 0 0 0 1px #f37726;
+}
+
+.modalError {
+  font-size: 12px;
+  color: #d6322f;
+  margin: 0;
+}
+
+.modalFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--ws-border-subtle, var(--ws-border));
+  background: var(--ws-bg-subtle, transparent);
+}
+
+.modalCancelBtn {
+  padding: 7px 18px;
+  border-radius: 3px;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.modalCancelBtn:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.04));
+  color: var(--ws-text);
+}
+
+.modalCreateBtn {
+  padding: 7px 18px;
+  border-radius: 3px;
+  border: 1px solid #f37726;
+  background: #f37726;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.modalCreateBtn:hover {
+  background: #e76920;
+  border-color: #e76920;
+}
+
+.modalCreateBtn:disabled,
+.modalCancelBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }

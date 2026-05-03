@@ -32,10 +32,15 @@ export interface BuildJupyterIframeUrlInput {
   hubUrl: string;
   /** Clerk session JWT obtained via `await session.getToken()`. */
   clerkToken: string;
-  /** Optional Hub path the user should land on after auth.
-   *  Defaults to `/hub/spawn` which triggers single-user server spawn
-   *  and then auto-redirects to `/user/<username>/lab`. Idempotent if
-   *  the server is already running.
+  /** Optional notebook path inside the user-server filesystem (e.g.
+   *  `notebooks/<id>.ipynb`). When provided, the iframe lands directly
+   *  on that notebook in JupyterLab via /user-redirect/lab/tree/<path>,
+   *  which JupyterHub resolves to the spawning user without us needing
+   *  to know the Hub username. Spawning is still triggered if the
+   *  user-server is not yet running. */
+  notebookPath?: string;
+  /** Escape hatch: an explicit Hub-relative path to land on after auth
+   *  (overrides notebookPath). Defaults to `/hub/spawn`.
    *
    *  DO NOT pass bare `/lab` — that's a path on the user's spawned
    *  server (`/user/<username>/lab`), not on the Hub. Passing `/lab`
@@ -70,7 +75,11 @@ export function buildJupyterIframeUrl(input: BuildJupyterIframeUrlInput): string
   }
 
   const base = hubUrl.replace(/\/+$/, '');
-  const next = input.next ?? jupyterDefaultLandingPath();
+  const next =
+    input.next ??
+    (input.notebookPath
+      ? jupyterNotebookLandingPath(input.notebookPath)
+      : jupyterDefaultLandingPath());
 
   const params = new URLSearchParams();
   params.set('token', token);
@@ -87,4 +96,22 @@ export function buildJupyterIframeUrl(input: BuildJupyterIframeUrlInput): string
  */
 export function jupyterDefaultLandingPath(): string {
   return '/hub/spawn';
+}
+
+
+/**
+ * Hub path that opens a specific notebook in JupyterLab. Uses the
+ * `/user-redirect/` shortcut so the frontend never has to know the
+ * Hub username (which on storelyAI is the workspace_id, but that's
+ * an implementation detail of clerk_authenticator.py).
+ *
+ * Each path segment is encoded with encodeURIComponent so spaces and
+ * slashes inside file names survive intact; we then re-join with raw
+ * `/` because the path semantics belong to JupyterLab, not the URL.
+ */
+export function jupyterNotebookLandingPath(notebookPath: string): string {
+  const cleaned = notebookPath.replace(/^\/+/, '').replace(/\/+$/, '');
+  if (!cleaned) return jupyterDefaultLandingPath();
+  const encoded = cleaned.split('/').map(encodeURIComponent).join('/');
+  return `/user-redirect/lab/tree/${encoded}`;
 }
