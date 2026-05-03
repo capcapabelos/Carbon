@@ -39,6 +39,24 @@ RUN pip install --upgrade pip \
  && pip install -r /tmp/requirements.txt \
  && rm /tmp/requirements.txt
 
+# Re-register the python3 kernelspec into the venv's share dir so
+# `/srv/venv/share/jupyter/kernels/python3/` contains a fresh kernel.json
+# AND the logo files (logo-svg.svg + logo-32x32.png + logo-64x64.png).
+# Without this, JupyterLab's launcher cards render a broken-image
+# placeholder where the Python logo should be — pip-installing
+# ipykernel doesn't always backfill the data files into share/.
+RUN python -m ipykernel install --sys-prefix \
+        --name python3 --display-name "Python 3"
+
+# Theme bridge — server extension that pipes the parent app's dark-mode
+# toggle into JupyterLab's IThemeManager via postMessage. See the module
+# docstring in storely_jupyter_theme_bridge/__init__.py for the protocol.
+# Local path install (PEP 660 editable not used so the wheel/share-data
+# is materialised properly in /srv/venv).
+COPY extensions/theme-bridge /tmp/theme-bridge
+RUN pip install /tmp/theme-bridge \
+ && rm -rf /tmp/theme-bridge
+
 # Hub config + custom Authenticator
 WORKDIR /srv/jupyterhub
 
