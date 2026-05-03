@@ -5,7 +5,7 @@ import {
   buildJupyterIframeUrl,
   canSpawnJupyterKernel,
   jupyterDefaultLandingPath,
-  jupyterNotebookLandingPath,
+  jupyterNamedServerLandingPath,
 } from './buildIframeUrl';
 
 
@@ -101,45 +101,46 @@ describe('jupyterDefaultLandingPath', () => {
 });
 
 
-describe('jupyterNotebookLandingPath', () => {
-  it('builds /user-redirect/lab/tree/<encoded path>', () => {
-    expect(jupyterNotebookLandingPath('notebooks/abc.ipynb'))
-      .toBe('/user-redirect/lab/tree/notebooks/abc.ipynb');
-  });
-
-  it('encodes spaces and special chars per segment but preserves /', () => {
-    expect(jupyterNotebookLandingPath('my notes/q1 analysis.ipynb'))
-      .toBe('/user-redirect/lab/tree/my%20notes/q1%20analysis.ipynb');
+describe('jupyterNamedServerLandingPath', () => {
+  it('builds /user-redirect/<serverName>/lab/', () => {
+    expect(jupyterNamedServerLandingPath('a3b9c4d2-e5f1-4a7b-8c6d-0123456789ab'))
+      .toBe('/user-redirect/a3b9c4d2-e5f1-4a7b-8c6d-0123456789ab/lab/');
   });
 
   it('strips leading and trailing slashes', () => {
-    expect(jupyterNotebookLandingPath('/notebooks/x.ipynb/'))
-      .toBe('/user-redirect/lab/tree/notebooks/x.ipynb');
+    expect(jupyterNamedServerLandingPath('/abc-123/'))
+      .toBe('/user-redirect/abc-123/lab/');
   });
 
-  it('falls back to default landing when path is empty', () => {
-    expect(jupyterNotebookLandingPath('')).toBe('/hub/spawn');
-    expect(jupyterNotebookLandingPath('///')).toBe('/hub/spawn');
+  it('encodes unexpected characters defensively', () => {
+    // UUIDs never carry these, but caller misuse must not produce
+    // a malformed URL.
+    expect(jupyterNamedServerLandingPath('weird name?x'))
+      .toBe('/user-redirect/weird%20name%3Fx/lab/');
+  });
+
+  it('falls back to default landing when name is empty', () => {
+    expect(jupyterNamedServerLandingPath('')).toBe('/hub/spawn');
+    expect(jupyterNamedServerLandingPath('///')).toBe('/hub/spawn');
   });
 });
 
 
-describe('buildJupyterIframeUrl with notebookPath', () => {
+describe('buildJupyterIframeUrl with serverName', () => {
   const hubUrl = 'https://node-production-c2a0.up.railway.app';
   const clerkToken = 'fake.jwt.token';
+  const serverName = 'a3b9c4d2-e5f1-4a7b-8c6d-0123456789ab';
 
-  it('routes to the specific notebook via /user-redirect', () => {
-    const url = buildJupyterIframeUrl({
-      hubUrl, clerkToken,
-      notebookPath: 'notebooks/abc.ipynb',
-    });
-    expect(url).toContain('next=%2Fuser-redirect%2Flab%2Ftree%2Fnotebooks%2Fabc.ipynb');
+  it('routes to the named server via /user-redirect', () => {
+    const url = buildJupyterIframeUrl({ hubUrl, clerkToken, serverName });
+    expect(url).toContain(
+      `next=%2Fuser-redirect%2F${encodeURIComponent(serverName)}%2Flab%2F`,
+    );
   });
 
-  it('explicit `next` overrides notebookPath', () => {
+  it('explicit `next` overrides serverName', () => {
     const url = buildJupyterIframeUrl({
-      hubUrl, clerkToken,
-      notebookPath: 'notebooks/abc.ipynb',
+      hubUrl, clerkToken, serverName,
       next: '/hub/spawn',
     });
     expect(url).toContain('next=%2Fhub%2Fspawn');

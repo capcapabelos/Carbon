@@ -16,15 +16,16 @@ import styles from './jupyter.module.css';
 
 interface JupyterEmbedProps {
   hubUrl: string;
-  /** When provided, lands directly on this notebook's path inside the
-   *  user-server filesystem (relative, e.g. `notebooks/<id>.ipynb`). */
-  notebookPath?: string;
+  /** JupyterHub named-server name (= the notebook artifact's UUID).
+   *  Lands the iframe on /user-redirect/<serverName>/lab/ — the
+   *  full Lab UI scoped to that named server's per-artifact filesystem. */
+  serverName?: string;
   /** Forces remount of the iframe — pass the notebook id so going from
    *  notebook A → home → notebook B doesn't reuse A's bridge state. */
   embedKey?: string;
 }
 
-export default function JupyterEmbed({ hubUrl, notebookPath, embedKey }: JupyterEmbedProps) {
+export default function JupyterEmbed({ hubUrl, serverName, embedKey }: JupyterEmbedProps) {
   const { getToken } = useAuth();
   const { darkMode } = useDarkMode();
 
@@ -66,7 +67,7 @@ export default function JupyterEmbed({ hubUrl, notebookPath, embedKey }: Jupyter
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [darkMode]);
 
-  // Mint Clerk token + build URL. Re-runs when notebookPath changes,
+  // Mint Clerk token + build URL. Re-runs when serverName changes,
   // since the destination changes.
   useEffect(() => {
     let cancelled = false;
@@ -78,7 +79,7 @@ export default function JupyterEmbed({ hubUrl, notebookPath, embedKey }: Jupyter
       try {
         const token = await getToken();
         if (!token) throw new Error('No Clerk session token — please sign in again.');
-        const url = buildJupyterIframeUrl({ hubUrl, clerkToken: token, notebookPath });
+        const url = buildJupyterIframeUrl({ hubUrl, clerkToken: token, serverName });
         if (!cancelled) setIframeUrl(url);
       } catch (err) {
         if (!cancelled) {
@@ -90,7 +91,7 @@ export default function JupyterEmbed({ hubUrl, notebookPath, embedKey }: Jupyter
     })();
 
     return () => { cancelled = true; };
-  }, [hubUrl, notebookPath, getToken]);
+  }, [hubUrl, serverName, getToken]);
 
   if (error) {
     return (

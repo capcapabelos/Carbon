@@ -32,15 +32,16 @@ export interface BuildJupyterIframeUrlInput {
   hubUrl: string;
   /** Clerk session JWT obtained via `await session.getToken()`. */
   clerkToken: string;
-  /** Optional notebook path inside the user-server filesystem (e.g.
-   *  `notebooks/<id>.ipynb`). When provided, the iframe lands directly
-   *  on that notebook in JupyterLab via /user-redirect/lab/tree/<path>,
-   *  which JupyterHub resolves to the spawning user without us needing
-   *  to know the Hub username. Spawning is still triggered if the
-   *  user-server is not yet running. */
-  notebookPath?: string;
+  /** Optional JupyterHub named-server name (= the notebook artifact's
+   *  UUID in the storelyAI Foundry-style model). When provided, the
+   *  iframe lands on /user-redirect/<serverName>/lab/ — the full Lab
+   *  UI scoped to that named server's per-artifact filesystem.
+   *  /user-redirect resolves to the spawning user without us needing
+   *  to know the Hub username; the named server is spawned on demand
+   *  by the platform service before the iframe loads. */
+  serverName?: string;
   /** Escape hatch: an explicit Hub-relative path to land on after auth
-   *  (overrides notebookPath). Defaults to `/hub/spawn`.
+   *  (overrides serverName). Defaults to `/hub/spawn`.
    *
    *  DO NOT pass bare `/lab` — that's a path on the user's spawned
    *  server (`/user/<username>/lab`), not on the Hub. Passing `/lab`
@@ -77,8 +78,8 @@ export function buildJupyterIframeUrl(input: BuildJupyterIframeUrlInput): string
   const base = hubUrl.replace(/\/+$/, '');
   const next =
     input.next ??
-    (input.notebookPath
-      ? jupyterNotebookLandingPath(input.notebookPath)
+    (input.serverName
+      ? jupyterNamedServerLandingPath(input.serverName)
       : jupyterDefaultLandingPath());
 
   const params = new URLSearchParams();
@@ -100,18 +101,21 @@ export function jupyterDefaultLandingPath(): string {
 
 
 /**
- * Hub path that opens a specific notebook in JupyterLab. Uses the
+ * Hub path that opens a specific named server's JupyterLab. Uses the
  * `/user-redirect/` shortcut so the frontend never has to know the
- * Hub username (which on storelyAI is the workspace_id, but that's
- * an implementation detail of clerk_authenticator.py).
+ * Hub username (storelyAI sanitises the Clerk user_id into the Hub
+ * username; that mapping is owned by clerk_authenticator.py).
  *
- * Each path segment is encoded with encodeURIComponent so spaces and
- * slashes inside file names survive intact; we then re-join with raw
- * `/` because the path semantics belong to JupyterLab, not the URL.
+ * The `serverName` is the storelyAI notebook UUID — each artifact
+ * gets its own JupyterHub named server with a per-artifact dir
+ * mounted by pre_spawn_hook (see services/jupyterhub/jupyterhub_config.py).
+ *
+ * encodeURIComponent is paranoid here — UUIDs are URL-safe by shape —
+ * but it's defense in depth in case the caller ever passes something
+ * unexpected.
  */
-export function jupyterNotebookLandingPath(notebookPath: string): string {
-  const cleaned = notebookPath.replace(/^\/+/, '').replace(/\/+$/, '');
+export function jupyterNamedServerLandingPath(serverName: string): string {
+  const cleaned = serverName.replace(/^\/+/, '').replace(/\/+$/, '');
   if (!cleaned) return jupyterDefaultLandingPath();
-  const encoded = cleaned.split('/').map(encodeURIComponent).join('/');
-  return `/user-redirect/lab/tree/${encoded}`;
+  return `/user-redirect/${encodeURIComponent(cleaned)}/lab/`;
 }

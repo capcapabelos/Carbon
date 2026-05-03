@@ -22,7 +22,10 @@ import {
   updateNotebook,
   validateNotebookName,
 } from '@/lib/notebooks';
-import { deleteNotebookFile } from '@/lib/notebooks/jupyterContents';
+import {
+  deleteNotebookWorkspaceDir,
+  stopNotebookServer,
+} from '@/lib/notebooks/jupyterContents';
 import { HubError } from '@/lib/notebooks/jupyterContents.errors';
 
 export async function GET(
@@ -105,37 +108,60 @@ export async function DELETE(
 
     try {
       if (hard) {
-        // Capture path + creator BEFORE the row vanishes — we need
-        // both to drive the FS cleanup below.
-        let notebookPath: string | null = null;
+        // Capture creator + workspaceId BEFORE the row vanishes —
+        // both are needed for Hub-side cleanup (creator → which user
+        // owns the named server; workspaceId → which dir to rm).
         let createdBy: string | null = null;
+        let workspaceId: string | null = null;
         try {
           const existing = await getNotebookById(supabaseRLS, id);
-          notebookPath = existing.path;
           createdBy = existing.createdBy ?? ctx.userId;
+          workspaceId = existing.workspaceId;
         } catch {
-          // Already gone or RLS-hidden; the DB delete will be a no-op
-          // and we have nothing to clean up on disk.
+          // Already gone or RLS-hidden; nothing to clean up on the Hub.
         }
 
         await deleteNotebook(supabaseRLS, id);
 
-        // Best-effort FS cleanup. If the user-server isn't running or
-        // the file is already gone we log and move on — reconciliation
-        // (Phase 2.2) will sweep stragglers. Hub-token misconfiguration
-        // is the one case worth surfacing because it means EVERY
-        // future delete will leak a file.
-        if (notebookPath && createdBy) {
+        // Hub cleanup runs in two best-effort passes:
+        //   1. Stop+remove the named server (frees memory + Hub record).
+        //   2. rm -rf the per-artifact /workspace/<ws>/<id>/ dir via
+        //      the storely-platform managed service.
+        // Both are best-effort — we already deleted the DB row, so the
+        // user shouldn't see a failure on a successful delete. Hub
+        // misconfiguration is logged louder because it would silently
+        // leak resources on every future delete.
+        if (createdBy) {
           try {
-            await deleteNotebookFile({ clerkUserId: createdBy, path: notebookPath });
+            await stopNotebookServer({ clerkUserId: createdBy, notebookId: id });
+          } catch (stopErr) {
+            if (
+              stopErr instanceof HubError &&
+              (stopErr.code === 'HUB_TOKEN_MISSING' || stopErr.code === 'HUB_NOT_CONFIGURED')
+            ) {
+              console.warn('[notebooks/delete] Hub misconfigured:', stopErr.message);
+            } else if (
+              stopErr instanceof HubError &&
+              stopErr.code === 'HUB_USER_NOT_FOUND'
+            ) {
+              // Server was never spawned or already culled; not an error.
+            } else {
+              console.warn('[notebooks/delete] named-server stop skipped:', stopErr);
+            }
+          }
+        }
+
+        if (workspaceId) {
+          try {
+            await deleteNotebookWorkspaceDir({ workspaceId, notebookId: id });
           } catch (fsErr) {
             if (
               fsErr instanceof HubError &&
               (fsErr.code === 'HUB_TOKEN_MISSING' || fsErr.code === 'HUB_NOT_CONFIGURED')
             ) {
-              console.warn('[notebooks/delete] Hub misconfigured:', fsErr.message);
+              console.warn('[notebooks/delete] Hub misconfigured (FS dir):', fsErr.message);
             } else {
-              console.warn('[notebooks/delete] FS cleanup skipped:', fsErr);
+              console.warn('[notebooks/delete] FS dir cleanup skipped:', fsErr);
             }
           }
         }

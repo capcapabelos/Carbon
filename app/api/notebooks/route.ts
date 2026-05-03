@@ -5,21 +5,19 @@
 // GET  /api/notebooks?state=active&limit=100
 //   → { notebooks: Notebook[] }
 // POST /api/notebooks
-//   body: { projectId, folderId?, name, description?, kernelSpec?, tags?, metadata? }
+//   body: { projectId, folderId?, name, description?, tags?, metadata? }
 //   → 201 { notebook, file }
 //
-// Create flow:
-//   1. INSERT project_files (so the notebook is a Files-tab citizen)
+// Create flow (Phase 3 — named-server model):
+//   1. INSERT project_files (Files-tab citizenship)
 //   2. INSERT notebooks (1:1 satellite, FK → project_files)
-//   3. Materialize the .ipynb on disk via the Hub Contents API
-//      (Phase 2.1 — without this step the iframe lands on
-//      "Could not find path" because JupyterLab can't open a row
-//      that has no file behind it)
+//   3. Provision the JupyterHub named server backing this artifact
+//      (each artifact = one named server with /workspace/<ws>/<id>/
+//       as its private filesystem)
 //
-// On failure at any step, the previous steps are rolled back so we
-// never leave dangling rows or orphan files. Path is generated
-// server-side from the freshly minted notebook id; callers never
-// supply it.
+// On failure at any step, previous steps are rolled back so we never
+// leave dangling rows or orphan named servers. The notebook id IS the
+// named-server name on the Hub side.
 
 import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
@@ -30,12 +28,10 @@ import {
   createNotebook,
   listNotebooks,
   notebookErrorResponse,
-  pathForNotebookId,
-  validateKernelSpec,
   validateNotebookName,
 } from '@/lib/notebooks';
 import type { NotebookState } from '@/lib/notebooks';
-import { materializeNotebook } from '@/lib/notebooks/jupyterContents';
+import { provisionNotebookServer } from '@/lib/notebooks/jupyterContents';
 import { HubError } from '@/lib/notebooks/jupyterContents.errors';
 
 export async function GET(request: NextRequest) {
@@ -85,7 +81,6 @@ export async function POST(request: NextRequest) {
 
     try {
       const name = validateNotebookName(body?.name);
-      const kernelSpec = validateKernelSpec(body?.kernelSpec);
       const description = typeof body?.description === 'string' ? body.description : undefined;
       const tags = Array.isArray(body?.tags)
         ? body.tags.filter((t: unknown): t is string => typeof t === 'string')
@@ -95,17 +90,15 @@ export async function POST(request: NextRequest) {
         : {};
 
       const id = randomUUID();
-      const path = pathForNotebookId(id);
 
       // ── Step 1: insert the project_files row (Files-tab citizenship) ──
-      // Mirrors the dataset pattern: type='notebook', metadata snapshots
-      // the satellite essentials (path, kernel_spec) so list endpoints
-      // that don't join `notebooks` still have enough context to render.
+      // Mirrors the dataset pattern: type='notebook', source_id points
+      // at notebooks.id. metadata is the user-supplied free-form map
+      // plus a back-reference to the satellite for callers that don't
+      // join `notebooks`.
       const fileMetadata: Record<string, unknown> = {
         ...userMetadata,
         notebook_id: id,
-        kernel_spec: kernelSpec,
-        path,
       };
 
       const { data: file, error: fileErr } = await supabaseRLS
@@ -142,8 +135,6 @@ export async function POST(request: NextRequest) {
           fileId: file.id,
           name,
           description,
-          path,
-          kernelSpec,
           tags,
           metadata: userMetadata,
           createdBy: ctx.userId,
@@ -153,19 +144,13 @@ export async function POST(request: NextRequest) {
         return notebookErrorResponse(satelliteErr);
       }
 
-      // ── Step 3: materialize the .ipynb on disk ──
-      // Without this, JupyterLab can't open the path the iframe
-      // points at and shows "Could not find path". We spawn the
-      // creator's user-server (cold start ~5-15s) and PUT an empty
-      // notebook through the Contents API. Failure → roll BOTH DB
-      // rows back so the home grid never lists a notebook whose
-      // file doesn't exist.
-      //
-      // The user's Clerk JWT is fed to /hub/login server-side first
-      // so the Hub authenticator populates auth_state — without that
-      // step pre_spawn_hook raises "auth_state missing". The token
-      // belongs to the same Clerk session that's making this request,
-      // so requirePermission has already validated it for us.
+      // ── Step 3: provision the JupyterHub named server ──
+      // Each notebook artifact = one named server with its own
+      // /workspace/<ws>/<notebookId>/ directory (Foundry model).
+      // We /hub/login first with the user's JWT to seed auth_state,
+      // then POST the named server. Failure → roll BOTH DB rows
+      // back so the home grid never lists an artifact whose Hub
+      // server failed to spawn.
       const { getToken } = await auth();
       const userToken = await getToken();
       if (!userToken) {
@@ -178,25 +163,24 @@ export async function POST(request: NextRequest) {
       }
 
       try {
-        await materializeNotebook({
+        await provisionNotebookServer({
           clerkUserId: ctx.userId,
           clerkUserToken: userToken,
-          path,
-          kernelSpec,
+          notebookId: notebook.id,
         });
-      } catch (matErr) {
+      } catch (provErr) {
         await supabaseRLS.from('notebooks').delete().eq('id', notebook.id);
         await supabaseRLS.from('project_files').delete().eq('id', file.id);
-        if (matErr instanceof HubError) {
+        if (provErr instanceof HubError) {
           return NextResponse.json(
-            { error: matErr.code, message: matErr.message },
+            { error: provErr.code, message: provErr.message },
             { status: 502 },
           );
         }
         return NextResponse.json(
           {
-            error: 'materialize_failed',
-            message: matErr instanceof Error ? matErr.message : 'unknown',
+            error: 'provision_failed',
+            message: provErr instanceof Error ? provErr.message : 'unknown',
           },
           { status: 502 },
         );

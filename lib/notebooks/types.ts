@@ -16,15 +16,45 @@ export interface Notebook {
   name: string;
   description: string | null;
 
-  path: string;
-  kernelSpec: KernelSpec;
+  /**
+   * @deprecated Phase 3.4 (20260618). Pre-Phase-3 single-.ipynb path.
+   * Each artifact now backs a JupyterHub named server with its own
+   * filesystem; there is no single "path" for an artifact. Kept as a
+   * read-only field for backwards compat with old rows.
+   */
+  path: string | null;
+
+  /**
+   * @deprecated Phase 3.4 (20260618). Pre-Phase-3 single-.ipynb kernel
+   * hint. Kernel is per-file inside the named server now.
+   */
+  kernelSpec: KernelSpec | null;
 
   state: NotebookState;
   lastOpenedAt: string | null;
+
+  /**
+   * @deprecated Phase 3.4 (20260618). Pre-Phase-3 per-file timestamp.
+   * Each .ipynb inside the artifact has its own execution timeline.
+   */
   lastExecutedAt: string | null;
 
-  cellCount: number;
-  sizeBytes: number;
+  /**
+   * @deprecated Phase 3.4 (20260618). Pre-Phase-3 per-file count.
+   * Reconciliation may sum across files inside the artifact later.
+   */
+  cellCount: number | null;
+
+  /**
+   * @deprecated Phase 3.4 (20260618). Pre-Phase-3 per-file size.
+   * Reconciliation may aggregate dir size later.
+   */
+  sizeBytes: number | null;
+
+  /**
+   * @deprecated Phase 3.4 (20260618). Pre-Phase-3 per-file sha256.
+   * Drift detection moves to per-file in reconciliation.
+   */
   fingerprint: string | null;
 
   tags: string[];

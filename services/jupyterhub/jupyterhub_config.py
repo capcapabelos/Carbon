@@ -31,6 +31,7 @@ Optional:
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -89,9 +90,26 @@ c.Authenticator.allow_all = True
 
 c.JupyterHub.spawner_class = LocalProcessSpawner
 
+# Named servers — one running jupyter-server per notebook artifact
+# (Foundry-style "Code Workspace" model). Each artifact = one named
+# server with its own filesystem (/workspace/<ws>/<server-name>/),
+# its own kernel pool, its own JupyterLab UI state. The name carried
+# in the URL (/user/<u>/<server-name>/lab/) is the notebook's UUID.
+#
+# Cap per user is env-tunable; default 30 — enough headroom for a
+# power user while keeping the host honest. The idle culler
+# (configured below) terminates inactive named servers exactly the
+# same way it does the default server, so RAM stays bounded.
+c.JupyterHub.allow_named_servers = True
+c.JupyterHub.named_server_limit_per_user = int(
+    os.environ.get("JUPYTERHUB_NAMED_SERVER_LIMIT_PER_USER", "30"),
+)
+
 # Per-kernel resource caps. With Hobby plan's 8 GB shared, 2 GB per
 # user lets ~3 concurrent heavy users co-exist; tune via env when
-# Railway tier changes.
+# Railway tier changes. Note: the cap applies PER named server, so
+# 30 active artifacts × 2G would oversubscribe — in practice the
+# idle culler keeps the running set small.
 c.Spawner.mem_limit = os.environ.get("JUPYTER_MEM_LIMIT", "2G")
 c.Spawner.cpu_limit = float(os.environ.get("JUPYTER_CPU_LIMIT", "1.0"))
 
@@ -109,11 +127,25 @@ c.Spawner.env_keep = [
 ]
 
 
-async def pre_spawn_hook(spawner) -> None:
-    """Mount the workspace-scoped notebook directory + propagate identity.
+# Named-server names are the storelyAI notebook UUIDs (validated at
+# the Next/API layer). We re-validate here as defense in depth: any
+# name that does not match the canonical UUID-v4 shape is rejected
+# before it can be path-joined into a filesystem location, blocking
+# any '..'/'/'-style injection that might slip through the API.
+_NAMED_SERVER_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
 
-    Runs every time a user spawns a kernel. We resolve workspace_id and
-    role from the auth_state the Authenticator stashed during login.
+
+async def pre_spawn_hook(spawner) -> None:
+    """Mount the per-artifact notebook directory + propagate identity.
+
+    Runs every time a user spawns a kernel — both for the default
+    server and for named servers (one per notebook artifact). We
+    resolve workspace_id and role from the auth_state the
+    Authenticator stashed during login, and the artifact id from
+    `spawner.name` (empty string for the default server).
     """
     auth_state = await spawner.user.get_auth_state()
     if not auth_state:
@@ -127,10 +159,26 @@ async def pre_spawn_hook(spawner) -> None:
     if not workspace_id:
         raise RuntimeError("auth_state.workspace_id is missing")
 
-    # Per-workspace shared dir. Async collaboration: all users in the
-    # same workspace see the same .ipynb files. Co-edit on the SAME
-    # notebook (RTC) is a Phase 2 enhancement.
-    notebook_dir = Path("/workspace") / workspace_id
+    # `spawner.name` is '' for the default server and the named-server
+    # name otherwise. In our model the named-server name IS the
+    # notebook UUID — reject anything else so a malformed name can
+    # never escape into a filesystem path.
+    server_name = spawner.name or ""
+    if server_name and not _NAMED_SERVER_UUID_RE.match(server_name):
+        raise RuntimeError(
+            f"named server name {server_name!r} is not a valid notebook "
+            "UUID — refusing to spawn (path-injection guard)."
+        )
+
+    # Per-artifact dir for named servers, per-workspace dir for the
+    # default server. The default-server branch keeps backwards
+    # compatibility with anything that hits /user/<u>/lab/ directly
+    # (and only writes when the workspace itself is fresh).
+    if server_name:
+        notebook_dir = Path("/workspace") / workspace_id / server_name
+    else:
+        notebook_dir = Path("/workspace") / workspace_id
+
     notebook_dir.mkdir(parents=True, exist_ok=True, mode=0o755)
     try:
         shutil.chown(notebook_dir, user=spawner.user.name)
@@ -148,10 +196,14 @@ async def pre_spawn_hook(spawner) -> None:
 
     # Identity flowing into the kernel — read by storely-sdk to scope
     # all platform calls. The token has the same scope as the parent
-    # app session so RLS policies apply naturally.
+    # app session so RLS policies apply naturally. STORELY_NOTEBOOK_ID
+    # is set only for named servers — kernel-side code can use it to
+    # tie outputs back to the originating artifact.
     spawner.environment["STORELY_WORKSPACE_ID"] = workspace_id
     spawner.environment["STORELY_USER_ROLE"] = role or ""
     spawner.environment["STORELY_USER_TOKEN"] = token or ""
+    if server_name:
+        spawner.environment["STORELY_NOTEBOOK_ID"] = server_name
 
 
 c.Spawner.pre_spawn_hook = pre_spawn_hook
@@ -213,23 +265,39 @@ c.JupyterHub.load_roles = [
 # step will fail loudly the first time it's invoked, instead of
 # failing silently with a confusing 401.
 _platform_token = os.environ.get("JUPYTERHUB_PLATFORM_TOKEN")
+_storely_fs_port = int(os.environ.get("STORELY_FS_PORT", "9080"))
 if _platform_token:
+    # Phase 3.5: storely-platform is now a *managed* service, not a
+    # bare api_token. The Hub spawns the storely_fs_service.py
+    # subprocess (same container, same /workspace volume mount) and
+    # proxies /services/storely-platform/* to it. That's how the Next
+    # backend reaches a privileged FS handler that can rm -rf an
+    # artifact's per-named-server directory after stop+remove. The
+    # service still uses the same api_token for outbound /hub/api
+    # calls (none today, but the door is open).
     c.JupyterHub.services.append({
         "name": "storely-platform",
         "api_token": _platform_token,
+        "command": [
+            sys.executable,
+            "/srv/jupyterhub/storely_fs_service.py",
+        ],
+        "url": f"http://127.0.0.1:{_storely_fs_port}",
+        "environment": {
+            "STORELY_FS_PORT": str(_storely_fs_port),
+            "JUPYTERHUB_PLATFORM_TOKEN": _platform_token,
+        },
     })
     # Scope rationale (JupyterHub 5 RBAC):
-    #   admin:users     → ensure the Hub user record exists and create
-    #                     it if the platform calls before the user has
-    #                     ever opened /hub/login (cold-create).
-    #   read:users      → GET /hub/api/users/<name> (server status poll).
-    #   servers         → POST /hub/api/users/<name>/server  (spawn).
-    #                     Distinct from admin:users — JupyterHub treats
-    #                     server lifecycle as a separate scope. This was
-    #                     the missing piece behind the original 403.
-    #   read:servers    → GET server state during spawn polling.
-    #   access:servers  → forward through the proxy to
-    #                     /user/<name>/api/contents/* (file IO).
+    #   admin:users                            → ensure Hub user record exists.
+    #   read:users                             → poll user / server state.
+    #   servers                                → POST /servers/<name> (spawn).
+    #   read:servers                           → poll spawn status.
+    #   access:servers                         → proxy /user/<u>/<name>/* (Lab).
+    #   access:services!service=storely-platform → let the platform call
+    #         /services/storely-platform/* (i.e. our own FS service)
+    #         using the same api_token. Without this scope the Hub
+    #         403s the proxy on Phase-3.5 hard-deletes.
     c.JupyterHub.load_roles.append({
         "name": "storely-platform-role",
         "services": ["storely-platform"],
@@ -239,6 +307,7 @@ if _platform_token:
             "servers",
             "read:servers",
             "access:servers",
+            "access:services!service=storely-platform",
         ],
     })
 

@@ -1,9 +1,9 @@
 // lib/notebooks/queries.ts
 //
 // CRUD on notebooks. PostgREST returns code '23505' on UNIQUE
-// violations; we map (workspace_id, name) collisions to
-// NotebookNameTakenError and (workspace_id, path) collisions to
-// NotebookPathTakenError so the API layer can surface a 409.
+// violations; the only remaining UNIQUE index since Phase 3.4 is
+// (workspace_id, name), so any 23505 here maps to NotebookNameTakenError
+// (the API layer surfaces it as 409).
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { KernelSpec, Notebook, NotebookState } from './types';
@@ -11,7 +11,6 @@ import {
   NotebookError,
   NotebookNameTakenError,
   NotebookNotFoundError,
-  NotebookPathTakenError,
 } from './errors';
 
 const NOTEBOOK_COLS = `
@@ -28,14 +27,16 @@ interface NotebookRow {
   file_id: string;
   name: string;
   description: string | null;
-  path: string;
-  kernel_spec: KernelSpec;
+  // Deprecated columns (Phase 3.4) — kept nullable in DB; reads only.
+  path: string | null;
+  kernel_spec: KernelSpec | null;
+  cell_count: number | null;
+  size_bytes: number | null;
+  fingerprint: string | null;
+  last_executed_at: string | null;
+  // Active columns
   state: NotebookState;
   last_opened_at: string | null;
-  last_executed_at: string | null;
-  cell_count: number;
-  size_bytes: number;
-  fingerprint: string | null;
   tags: string[] | null;
   metadata: Record<string, unknown> | null;
   created_by: string | null;
@@ -72,14 +73,12 @@ function rowToNotebook(row: NotebookRow): Notebook {
 // ─────────────────────────────────────────────────────────────────
 
 export interface CreateNotebookInput {
-  id?: string;            // caller-supplied uuid; lets us derive path from id atomically
+  id?: string;            // caller-supplied uuid; named-server name on the Hub side
   workspaceId: string;
   projectId: string;      // FK → user_projects(id) — owning project
   fileId: string;         // FK → project_files(id) — 1:1 satellite (created by caller)
   name: string;
   description?: string;
-  path: string;
-  kernelSpec?: KernelSpec;
   tags?: string[];
   metadata?: Record<string, unknown>;
   createdBy?: string;
@@ -95,8 +94,6 @@ export async function createNotebook(
     file_id: input.fileId,
     name: input.name,
     description: input.description ?? null,
-    path: input.path,
-    kernel_spec: input.kernelSpec ?? 'python3',
     tags: input.tags ?? [],
     metadata: input.metadata ?? {},
     created_by: input.createdBy ?? null,
@@ -111,11 +108,9 @@ export async function createNotebook(
 
   if (error) {
     if ((error as { code?: string }).code === '23505') {
-      // Distinguish (workspace_id, path) vs (workspace_id, name) — path
-      // collision is operationally interesting (caller owns id→path
-      // generation), name collision is user-visible.
-      const detail = (error as { details?: string }).details ?? '';
-      if (detail.includes('path')) throw new NotebookPathTakenError(input.path);
+      // The (workspace_id, path) UNIQUE index was dropped in Phase 3.4
+      // — only (workspace_id, name) remains. Any 23505 here is a name
+      // collision, surfaced as 409 by the API layer.
       throw new NotebookNameTakenError(input.name);
     }
     throw new NotebookError('NOTEBOOK_INSERT_FAILED', error.message, error);

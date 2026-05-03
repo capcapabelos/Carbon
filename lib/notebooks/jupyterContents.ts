@@ -1,32 +1,31 @@
 // lib/notebooks/jupyterContents.ts
 //
-// Server-side bridge between Next and the JupyterHub deployment for
-// materializing notebook artifacts on disk.
+// Server-side bridge between Next and the JupyterHub deployment.
 //
-// Two HTTP surfaces are involved:
+// Phase 3 model — "Foundry-style" named servers:
+// each notebook artifact is one JupyterHub *named server*. The
+// server name in the URL is the notebook UUID, and the spawner
+// mounts a per-artifact directory at /workspace/<ws>/<uuid>/ (see
+// services/jupyterhub/jupyterhub_config.py:pre_spawn_hook). Two
+// HTTP surfaces are involved:
 //
-//   • Hub API at /hub/api/*     — global control plane (spawn / status)
-//   • Contents API at /user/<u>/api/contents/* — per-user-server file IO
+//   • Hub API at /hub/api/*           — control plane (login, spawn, stop)
+//   • Single-user proxy /user/<u>/<server-name>/* — file IO inside the
+//                                         named server (not used yet;
+//                                         will be in 2.2 reconciliation)
 //
-// Both authenticate with the same `JUPYTERHUB_PLATFORM_TOKEN` issued
-// to the `storely-platform` service registered in jupyterhub_config.py
-// (see scopes there). The token has admin:users + access:servers so
-// it can spawn user-servers and write files into the per-workspace
-// shared notebook directory (`/workspace/<workspace_id>/`).
-//
-// Why we go through a user-server rather than writing the file
-// directly: only a running jupyter-server can serve the .ipynb back
-// over WebSockets to JupyterLab. Writing through the Contents API
-// guarantees the file's nbformat is correct AND the server's content
-// manager picks it up immediately when the iframe opens it.
+// All Hub-API requests authenticate with `JUPYTERHUB_PLATFORM_TOKEN`
+// issued to the `storely-platform` service in the Hub config. /hub/login
+// uses the user's own Clerk JWT — that's the only call where we need
+// per-user auth, because it triggers the authenticator and persists
+// auth_state for the spawn that follows.
 
 import {
   HubAuthError,
-  HubBadRequestError,
   HubError,
+  HubNotFoundError,
   HubServerSpawnError,
   HubUnreachableError,
-  HubNotFoundError,
 } from './jupyterContents.errors';
 
 // ─────────────────────────────────────────────────────────────────
@@ -46,7 +45,6 @@ function getHubBaseUrl(): string {
       'No Jupyter Hub URL configured. Set JUPYTERHUB_INTERNAL_URL or NEXT_PUBLIC_JUPYTER_HOST.',
     );
   }
-  // NEXT_PUBLIC_JUPYTER_HOST is just the host (no scheme); add https.
   return /^https?:\/\//i.test(host)
     ? host.replace(/\/+$/, '')
     : `https://${host}`;
@@ -58,9 +56,8 @@ function getServiceToken(): string {
     throw new HubError(
       'HUB_TOKEN_MISSING',
       'JUPYTERHUB_PLATFORM_TOKEN is not set. The Next backend cannot ' +
-      'authenticate against the Hub for notebook materialization. ' +
-      'Generate a token (openssl rand -hex 32) and set it on both the ' +
-      'Hub deployment AND the Next deployment.',
+      'authenticate against the Hub. Generate a token (openssl rand -hex 32) ' +
+      'and set it on both the Hub deployment AND the Next deployment.',
     );
   }
   return token;
@@ -70,42 +67,13 @@ function getServiceToken(): string {
 // Username — same sanitization as clerk_authenticator.py
 // ─────────────────────────────────────────────────────────────────
 
-/** Mirror of services/jupyterhub/clerk_authenticator.py:clerk_id_to_username.
- *  The Hub creates users keyed on this exact slug, so the Next side has
- *  to build the same string when it talks to the Hub on a user's behalf. */
+/** Mirror of services/jupyterhub/clerk_authenticator.py:clerk_id_to_username. */
 export function clerkIdToHubUsername(clerkUserId: string): string {
   return clerkUserId.toLowerCase().replace(/[^a-z0-9_-]/g, '');
 }
 
 // ─────────────────────────────────────────────────────────────────
-// Empty .ipynb template — what the file looks like before any cells
-// ─────────────────────────────────────────────────────────────────
-
-interface IpynbTemplate {
-  cells: unknown[];
-  metadata: {
-    kernelspec: { display_name: string; language: string; name: string };
-  };
-  nbformat: number;
-  nbformat_minor: number;
-}
-
-function emptyNotebookTemplate(kernelSpec: string): IpynbTemplate {
-  // python3 is the only kernel deployed today (services/jupyterhub/Dockerfile)
-  // — schema is forward-compatible for ir/julia when those land.
-  const display = kernelSpec === 'python3' ? 'Python 3 (ipykernel)' : kernelSpec;
-  return {
-    cells: [],
-    metadata: {
-      kernelspec: { display_name: display, language: 'python', name: kernelSpec },
-    },
-    nbformat: 4,
-    nbformat_minor: 5,
-  };
-}
-
-// ─────────────────────────────────────────────────────────────────
-// HTTP wrappers
+// HTTP helpers
 // ─────────────────────────────────────────────────────────────────
 
 interface HubFetchOpts {
@@ -113,29 +81,38 @@ interface HubFetchOpts {
   body?: Record<string, unknown>;
   /** Aborts the underlying request after this many ms (defaults to 30s). */
   timeoutMs?: number;
+  /** Skip the platform Authorization header — used by /hub/login which
+   *  authenticates with the user's own JWT in the query string. */
+  skipServiceAuth?: boolean;
 }
 
 async function hubFetch(path: string, opts: HubFetchOpts = {}): Promise<Response> {
   const base = getHubBaseUrl();
-  const token = getServiceToken();
   const method = opts.method ?? 'GET';
   const url = `${base}${path}`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 30_000);
 
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (!opts.skipServiceAuth) {
+    headers.Authorization = `token ${getServiceToken()}`;
+  }
+  if (opts.body) {
+    headers['Content-Type'] = 'application/json';
+  }
+
   let res: Response;
   try {
     res = await fetch(url, {
       method,
-      headers: {
-        Authorization: `token ${token}`,
-        Accept: 'application/json',
-        ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
-      },
+      headers,
       body: opts.body ? JSON.stringify(opts.body) : undefined,
       signal: controller.signal,
       cache: 'no-store',
+      redirect: 'manual',
     });
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') {
@@ -148,85 +125,33 @@ async function hubFetch(path: string, opts: HubFetchOpts = {}): Promise<Response
     clearTimeout(timer);
   }
 
-  if (res.status === 401 || res.status === 403) {
+  // 401/403 on PLATFORM-authed calls = service-token problem.
+  // /hub/login (skipServiceAuth) maps these to its own error path.
+  if (!opts.skipServiceAuth && (res.status === 401 || res.status === 403)) {
     throw new HubAuthError(
       `Hub rejected the platform service token (${res.status}). ` +
       'Check JUPYTERHUB_PLATFORM_TOKEN matches on both sides and that ' +
-      "the storely-platform service has scopes admin:users + access:servers.",
+      "the storely-platform service has scopes admin:users + servers + " +
+      'access:servers.',
     );
   }
   return res;
 }
 
 // ─────────────────────────────────────────────────────────────────
-// Hub-API: spawn-on-demand
+// Login flow — populates auth_state (workspace_id/role/token) so
+// pre_spawn_hook works. Without this, spawn returns 500 with
+// "auth_state missing — ClerkAuthenticator misconfigured?".
 // ─────────────────────────────────────────────────────────────────
 
-interface HubUserInfo {
-  name: string;
-  servers?: Record<string, { ready?: boolean; pending?: string | null }>;
-}
-
-async function getHubUser(username: string): Promise<HubUserInfo | null> {
-  const res = await hubFetch(`/hub/api/users/${encodeURIComponent(username)}`);
-  if (res.status === 404) return null;
-  if (!res.ok) {
-    throw new HubError(
-      'HUB_USER_LOOKUP_FAILED',
-      `Hub /users/${username} returned ${res.status}: ${await res.text().catch(() => '')}`,
-    );
-  }
-  return (await res.json()) as HubUserInfo;
-}
-
-/** Trigger the Hub authenticator login flow server-to-server with the
- *  user's Clerk JWT. Side effects:
- *
- *    1. Creates the Hub user record if it didn't exist.
- *    2. Calls ClerkAuthenticator.authenticate() — validates the JWT
- *       against the Clerk JWKS, looks up workspace_id+role in Supabase.
- *    3. Persists `auth_state = { workspace_id, role, token, ... }` on
- *       the user. This is what `pre_spawn_hook` reads to mount the
- *       per-workspace notebook dir; without it the spawn raises
- *       "auth_state missing — ClerkAuthenticator misconfigured?".
- *
- *  We don't follow the redirect or store any cookies — we only care
- *  about the side effects above. The Hub redirects 302 → /hub/spawn
- *  on success which is enough signal. */
 async function populateUserAuthState(clerkToken: string): Promise<void> {
-  const base = getHubBaseUrl();
-  const url = `${base}/hub/login?token=${encodeURIComponent(clerkToken)}`;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30_000);
-
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: 'GET',
-      redirect: 'manual',
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-  } catch (err) {
-    if ((err as Error)?.name === 'AbortError') {
-      throw new HubUnreachableError(`Timed out hitting /hub/login at ${url}`);
-    }
-    throw new HubUnreachableError(
-      `Network error hitting /hub/login: ${(err as Error).message}`,
-    );
-  } finally {
-    clearTimeout(timer);
-  }
+  const url = `/hub/login?token=${encodeURIComponent(clerkToken)}`;
+  const res = await hubFetch(url, { skipServiceAuth: true });
 
   // 302 redirect = login succeeded, auth_state saved.
-  // 200 also OK (already logged in / redirect short-circuited).
+  // 200 also acceptable.
   if (res.status === 302 || res.status === 200) return;
 
-  // 401/403 — authenticator rejected the JWT. Causes:
-  //   • Clerk session expired / wrong CLERK_FRONTEND_API on the Hub
-  //   • User lacks owner/admin/editor role on this workspace
-  //   • JWT was issued by a different Clerk instance than the Hub trusts
   if (res.status === 401 || res.status === 403) {
     throw new HubAuthError(
       `Hub /hub/login rejected the user JWT (${res.status}). The user's ` +
@@ -242,214 +167,239 @@ async function populateUserAuthState(clerkToken: string): Promise<void> {
   );
 }
 
+// ─────────────────────────────────────────────────────────────────
+// User lookups
+// ─────────────────────────────────────────────────────────────────
 
-async function spawnUserServer(username: string): Promise<void> {
-  const res = await hubFetch(
-    `/hub/api/users/${encodeURIComponent(username)}/server`,
-    { method: 'POST', timeoutMs: 60_000 },
+interface HubServerInfo {
+  ready?: boolean;
+  pending?: string | null;
+}
+
+interface HubUserInfo {
+  name: string;
+  servers?: Record<string, HubServerInfo>;
+}
+
+async function getHubUser(username: string): Promise<HubUserInfo | null> {
+  const res = await hubFetch(`/hub/api/users/${encodeURIComponent(username)}`);
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new HubError(
+      'HUB_USER_LOOKUP_FAILED',
+      `Hub /users/${username} returned ${res.status}: ${await res.text().catch(() => '')}`,
+    );
+  }
+  return (await res.json()) as HubUserInfo;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Named-server lifecycle
+// ─────────────────────────────────────────────────────────────────
+
+function namedServerPath(username: string, serverName: string): string {
+  return (
+    `/hub/api/users/${encodeURIComponent(username)}` +
+    `/servers/${encodeURIComponent(serverName)}`
   );
-  // 201 Created = ready. 202 Accepted = spawn in progress (we'll poll).
-  // 400 = already running (treat as success — same end state).
-  if (res.status === 400) return;
-  if (res.status === 201 || res.status === 202) {
-    if (res.status === 201) return;
-    // Poll up to 60s for the server to become ready.
+}
+
+async function spawnNamedServer(
+  username: string,
+  serverName: string,
+): Promise<void> {
+  const res = await hubFetch(namedServerPath(username, serverName), {
+    method: 'POST',
+    timeoutMs: 60_000,
+  });
+
+  // 201 = ready. 202 = pending — poll. 400 = already running (idempotent OK).
+  if (res.status === 400 || res.status === 201) return;
+  if (res.status === 202) {
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 1000));
       const info = await getHubUser(username);
-      const server = info?.servers?.[''];
+      const server = info?.servers?.[serverName];
       if (server?.ready) return;
-      // pending=null + ready=false means spawn failed somewhere
       if (server && server.pending == null && !server.ready) {
         throw new HubServerSpawnError(
-          `Spawn for user ${username} ended without becoming ready`,
+          `Spawn for ${username}/${serverName} ended without becoming ready`,
         );
       }
     }
     throw new HubServerSpawnError(
-      `Spawn for user ${username} did not become ready within 60s`,
+      `Spawn for ${username}/${serverName} did not become ready within 60s`,
     );
   }
+
   throw new HubServerSpawnError(
-    `Hub spawn for ${username} returned ${res.status}: ${await res.text().catch(() => '')}`,
+    `Hub spawn for ${username}/${serverName} returned ${res.status}: ${await res
+      .text()
+      .catch(() => '')}`,
   );
 }
 
-/** Make sure the user's single-user server is up. Idempotent.
+/** Make sure the user's named server is up. Idempotent.
  *
- *  Caller must have already populated auth_state via populateUserAuthState
- *  — pre_spawn_hook depends on it. Otherwise the spawn returns 500 with
- *  "auth_state missing — ClerkAuthenticator misconfigured?". */
-export async function ensureUserServerRunning(username: string): Promise<void> {
+ *  Caller must have populated auth_state via populateUserAuthState first
+ *  (pre_spawn_hook depends on it). */
+async function ensureNamedServerRunning(
+  username: string,
+  serverName: string,
+): Promise<void> {
   const info = await getHubUser(username);
-  const ready = info?.servers?.[''] ?? null;
+  const ready = info?.servers?.[serverName] ?? null;
   if (ready?.ready) return;
-  await spawnUserServer(username);
-}
-
-// ─────────────────────────────────────────────────────────────────
-// Contents API — file IO scoped to the user's notebook_dir
-// ─────────────────────────────────────────────────────────────────
-
-interface ContentsOpts {
-  /** Hub username (clerkIdToHubUsername(clerkUserId)). */
-  hubUsername: string;
-  /** Path relative to notebook_dir (e.g. 'notebooks/<id>.ipynb'). */
-  path: string;
-}
-
-async function contentsFetch(
-  opts: ContentsOpts,
-  init: HubFetchOpts,
-): Promise<Response> {
-  const path = opts.path.replace(/^\/+/, '');
-  const url = `/user/${encodeURIComponent(opts.hubUsername)}/api/contents/${path
-    .split('/')
-    .map(encodeURIComponent)
-    .join('/')}`;
-  return hubFetch(url, init);
-}
-
-async function ensureDirectory(opts: { hubUsername: string; dirPath: string }): Promise<void> {
-  // Idempotent: if the directory already exists, the PUT is treated as a
-  // no-op by Jupyter Server (it returns 200 and leaves contents alone).
-  const res = await contentsFetch(
-    { hubUsername: opts.hubUsername, path: opts.dirPath },
-    { method: 'PUT', body: { type: 'directory' } },
-  );
-  if (res.ok) return;
-  // 409 = path exists with a different type (very unlikely for our
-  // canonical "notebooks/" subdir but worth surfacing if so).
-  throw new HubError(
-    'CONTENTS_DIR_FAILED',
-    `Failed to ensure directory ${opts.dirPath} for user ${opts.hubUsername}: ` +
-    `${res.status} ${await res.text().catch(() => '')}`,
-  );
+  await spawnNamedServer(username, serverName);
 }
 
 // ─────────────────────────────────────────────────────────────────
 // Public API — what /api/notebooks calls
 // ─────────────────────────────────────────────────────────────────
 
-export interface MaterializeNotebookInput {
+export interface ProvisionNotebookServerInput {
   /** Clerk user_id of the creator (server-resolved from the JWT). */
   clerkUserId: string;
   /** The creator's Clerk session JWT — fed to /hub/login server-side
-   *  to populate auth_state before spawn. Required because pre_spawn_hook
-   *  reads workspace_id/role/token from auth_state. */
+   *  to populate auth_state before spawn. */
   clerkUserToken: string;
-  /** Path relative to the user-server's notebook_dir, e.g.
-   *  'notebooks/<id>.ipynb'. The parent directory is created on the
-   *  fly if it doesn't exist yet. */
-  path: string;
-  /** Kernel spec — flows into the .ipynb's metadata.kernelspec. */
-  kernelSpec: string;
+  /** Notebook artifact UUID — used directly as the JupyterHub
+   *  named-server name and as the per-artifact dir under
+   *  /workspace/<ws>/<id>/ on the Hub side. */
+  notebookId: string;
 }
 
 /**
- * Materialize an empty .ipynb file at the given path inside the
- * creator's workspace directory.
+ * Create + spawn the JupyterHub named server backing a notebook artifact.
  *
  * Sequence:
- *   1. Hit /hub/login server-side with the user's JWT — creates the
- *      Hub user record AND saves auth_state.
- *   2. Spawn the user's server (auth_state is now in DB so
- *      pre_spawn_hook succeeds).
- *   3. Ensure the parent directory exists.
- *   4. PUT the empty .ipynb via the Contents API.
+ *   1. /hub/login with the user's JWT — creates the user record (if needed)
+ *      AND saves auth_state. pre_spawn_hook reads workspace_id from there.
+ *   2. POST /hub/api/users/<u>/servers/<notebookId> — the Hub spawns a
+ *      jupyter-server with notebook_dir = /workspace/<ws>/<notebookId>/.
  *
- * Throws HubError on any failure — the caller (POST /api/notebooks)
- * uses this to drive a DB rollback so the workspace never sees a
- * notebook artifact whose .ipynb doesn't exist.
+ * Files inside the named server are created by the user inside JupyterLab —
+ * we deliberately do NOT pre-populate an Untitled.ipynb. Each artifact
+ * starts as an empty workspace.
+ *
+ * Throws HubError on any failure — POST /api/notebooks uses this to
+ * roll the DB rows back so the home grid never lists an artifact whose
+ * Hub server failed to spawn.
  */
-export async function materializeNotebook(
-  input: MaterializeNotebookInput,
+export async function provisionNotebookServer(
+  input: ProvisionNotebookServerInput,
 ): Promise<void> {
   if (!input.clerkUserToken) {
     throw new HubError(
       'HUB_USER_TOKEN_MISSING',
-      'materializeNotebook requires the user Clerk JWT to populate the ' +
-      "Hub's auth_state before spawn. Pass auth().getToken() from the API route.",
+      'provisionNotebookServer requires the user Clerk JWT to populate ' +
+      "the Hub's auth_state before spawn. Pass auth().getToken() from the " +
+      'API route.',
+    );
+  }
+  if (!input.notebookId) {
+    throw new HubError(
+      'HUB_USER_LOOKUP_FAILED',
+      'provisionNotebookServer requires a notebookId (= named-server name).',
     );
   }
 
   const hubUsername = clerkIdToHubUsername(input.clerkUserId);
 
-  // 1. Login flow side-effects: user record + auth_state.
+  // 1. User record + auth_state.
   await populateUserAuthState(input.clerkUserToken);
 
-  // 2. Cold-spawn if needed (auth_state is in DB now).
-  await ensureUserServerRunning(hubUsername);
+  // 2. Spawn the per-artifact named server (pre_spawn_hook mounts the
+  //    per-artifact dir based on spawner.name = input.notebookId).
+  await ensureNamedServerRunning(hubUsername, input.notebookId);
+}
 
-  // 3. Ensure parent dir.
-  const lastSlash = input.path.lastIndexOf('/');
-  if (lastSlash > 0) {
-    const dir = input.path.slice(0, lastSlash);
-    await ensureDirectory({ hubUsername, dirPath: dir });
-  }
+export interface DeleteNotebookWorkspaceDirInput {
+  workspaceId: string;
+  notebookId: string;
+}
 
-  // 4. Write the empty .ipynb.
-  const res = await contentsFetch(
-    { hubUsername, path: input.path },
-    {
-      method: 'PUT',
-      body: {
-        type: 'notebook',
-        format: 'json',
-        content: emptyNotebookTemplate(input.kernelSpec),
-      },
-    },
-  );
-
-  if (res.status === 201 || res.status === 200) return;
-  if (res.status === 400) {
-    throw new HubBadRequestError(
-      `Hub Contents API rejected the .ipynb body: ${await res.text().catch(() => '')}`,
+/**
+ * Remove the per-artifact filesystem directory after the named
+ * server has been stopped. Calls the storely-platform managed
+ * service running inside the Hub container at
+ * `/services/storely-platform/workspace/<ws>/<notebookId>`. The
+ * service path-validates both segments, resolves the target, and
+ * `rmtree`s only if it lives under `/workspace/`.
+ *
+ * Best-effort: 404 from the service means the dir was already
+ * absent (idempotent). Network/auth failures bubble up as
+ * `HubError` so the caller (hard-delete) can decide whether to
+ * surface or log.
+ */
+export async function deleteNotebookWorkspaceDir(
+  input: DeleteNotebookWorkspaceDirInput,
+): Promise<void> {
+  if (!input.workspaceId || !input.notebookId) {
+    throw new HubError(
+      'HUB_FS_DELETE_FAILED',
+      'deleteNotebookWorkspaceDir requires workspaceId AND notebookId.',
     );
   }
+  const path = (
+    `/services/storely-platform/workspace/${encodeURIComponent(input.workspaceId)}` +
+    `/${encodeURIComponent(input.notebookId)}`
+  );
+  const res = await hubFetch(path, { method: 'DELETE', timeoutMs: 30_000 });
+
+  if (res.status === 204 || res.ok) return;
+  // 404 from the FS service shouldn't happen because it returns 204
+  // when the dir is already gone; but if the Hub itself can't route
+  // (service down / no scope) we get 404 from the Hub. Surface that
+  // explicitly so the caller can log.
   throw new HubError(
-    'CONTENTS_PUT_FAILED',
-    `PUT contents for ${input.path} returned ${res.status}: ${await res
+    'HUB_FS_DELETE_FAILED',
+    `DELETE workspace dir for ${input.notebookId} returned ${res.status}: ${await res
       .text()
       .catch(() => '')}`,
   );
 }
 
-export interface DeleteNotebookFileInput {
+export interface StopNotebookServerInput {
   clerkUserId: string;
-  path: string;
+  notebookId: string;
 }
 
 /**
- * Best-effort delete of a notebook file. Used by hard-delete to keep
- * the FS clean. Failures are reported back so the caller can decide
- * whether to log + continue or surface an error — for our /api use
- * case we log + continue (reconciliation will catch stragglers).
+ * Stop and remove the JupyterHub named server backing a notebook
+ * artifact. Used by hard-delete to release memory and clean up the
+ * Hub's user record.
+ *
+ * Best-effort: if the user-server isn't even registered (404) or the
+ * Hub is unreachable, the caller logs and continues — reconciliation
+ * sweeps stragglers. Cleaning the per-artifact directory on disk is
+ * a separate call (`deleteNotebookWorkspaceDir`) routed through the
+ * storely-platform managed service.
  */
-export async function deleteNotebookFile(
-  input: DeleteNotebookFileInput,
+export async function stopNotebookServer(
+  input: StopNotebookServerInput,
 ): Promise<void> {
   const hubUsername = clerkIdToHubUsername(input.clerkUserId);
-  // We do NOT spawn for delete — if the server isn't running the file
-  // is on disk and any subsequent server start will see the deletion
-  // we couldn't perform. That's a reconciliation concern, not a
-  // happy-path concern.
-  const info = await getHubUser(hubUsername);
-  if (!info?.servers?.['']?.ready) {
+
+  // Use `?remove=true` so the Hub also drops the named-server record
+  // after the spawner stops it. Without that the row sits around as
+  // a "stopped" entry and the user can't reuse the same notebookId.
+  const res = await hubFetch(
+    `${namedServerPath(hubUsername, input.notebookId)}?remove=true`,
+    { method: 'DELETE', timeoutMs: 30_000 },
+  );
+
+  if (res.ok || res.status === 204) return;
+  if (res.status === 404) {
+    // Already gone or never existed. That's fine for a cleanup path.
     throw new HubNotFoundError(
-      `User-server for ${hubUsername} is not running; skipping FS delete`,
+      `Named server ${hubUsername}/${input.notebookId} not found`,
     );
   }
-  const res = await contentsFetch(
-    { hubUsername, path: input.path },
-    { method: 'DELETE' },
-  );
-  if (res.status === 204 || res.status === 200) return;
-  if (res.status === 404) return; // already gone — fine
   throw new HubError(
-    'CONTENTS_DELETE_FAILED',
-    `DELETE contents for ${input.path} returned ${res.status}: ${await res
+    'HUB_NAMED_SERVER_DELETE_FAILED',
+    `Hub DELETE /servers/${input.notebookId} returned ${res.status}: ${await res
       .text()
       .catch(() => '')}`,
   );
