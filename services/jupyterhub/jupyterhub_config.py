@@ -266,13 +266,50 @@ _allowed_ancestors = [
     if origin.startswith("http://") or origin.startswith("https://")
 ]
 
+# Initialise tornado_settings as a single dict that holds BOTH the
+# CSP header (above) and the XSRF cookie kwargs (below). Reassigning
+# later would clobber whichever was set first.
+_tornado_settings: dict = {}
+
 if _allowed_ancestors:
-    c.JupyterHub.tornado_settings = {
-        "headers": {
-            "Content-Security-Policy":
-                "frame-ancestors 'self' " + " ".join(_allowed_ancestors),
-        },
+    _tornado_settings["headers"] = {
+        "Content-Security-Policy":
+            "frame-ancestors 'self' " + " ".join(_allowed_ancestors),
     }
+
+
+# ──────────────────────────────────────────────────────────────────
+# Cookies — cross-site iframe support
+# ──────────────────────────────────────────────────────────────────
+#
+# When the Hub is embedded as an iframe inside another origin (the
+# storelyAI app), modern browsers (Chrome, Safari) treat its cookies
+# as third-party. The defaults (`SameSite=Lax`) are NOT sent in
+# cross-site iframe requests → the user logs in successfully but the
+# very next request (e.g. to /hub/spawn) goes without the session
+# cookie → Hub sees an unauthenticated user → redirect loop → 403.
+#
+# Setting `SameSite=None; Secure` tells the browser the cookie is
+# intentionally cross-site and safe to forward in iframe contexts.
+# `Secure` is mandatory with `SameSite=None` (browsers reject the
+# combination over plain HTTP) — Railway terminates HTTPS in front of
+# us so the public-facing iframe URL is always HTTPS.
+
+c.JupyterHub.cookie_options = {
+    "samesite": "None",
+    "secure": True,
+}
+
+# Same treatment for the XSRF protection cookie, otherwise CSRF
+# checks fail on the second request inside the iframe.
+_tornado_settings["xsrf_cookie_kwargs"] = {
+    "samesite": "None",
+    "secure": True,
+}
+
+# Single assignment at the end — guarantees both `headers` and
+# `xsrf_cookie_kwargs` end up applied even if either group is empty.
+c.JupyterHub.tornado_settings = _tornado_settings
 
 
 # ──────────────────────────────────────────────────────────────────
