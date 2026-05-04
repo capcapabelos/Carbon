@@ -41,14 +41,105 @@ interface JupyterIframeRegistration {
 }
 
 let registered: JupyterIframeRegistration | null = null;
+let snippetBridgeReady = false;
+const pendingReplies = new Map<string, ReturnType<typeof setTimeout>>();
 
 export function registerJupyterIframe(window: Window | null, origin: string | null): void {
   registered = window && origin ? { window, origin } : null;
+  if (!registered) snippetBridgeReady = false;
 }
 
 export function getRegisteredJupyterIframe(): JupyterIframeRegistration | null {
   return registered;
 }
+
+// ─────────────────────────────────────────────────────────────────
+// Reply listener — installed once per page on module load
+// ─────────────────────────────────────────────────────────────────
+//
+// All diagnostic chatter from the iframe-side extension comes through
+// here (the `snippet-bridge-ready` announcement on load, and the
+// `:reply` events tagged with the original requestId). Logging in
+// the parent's console — instead of the iframe's — keeps the
+// debugging session in one place; cross-frame DevTools navigation
+// is a notorious DX pitfall.
+
+interface InboundBridgeMessage {
+  ns?: unknown;
+  type?: unknown;
+  requestId?: unknown;
+  ok?: unknown;
+  error?: unknown;
+}
+
+function installBridgeListeners(): void {
+  if (typeof window === 'undefined') return;
+  const flag = '__nodeLabBridgeListenersInstalled' as const;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  if ((window as any)[flag]) return;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (window as any)[flag] = true;
+
+  window.addEventListener('message', (event: MessageEvent) => {
+    const data = event.data as InboundBridgeMessage | null;
+    if (!data || data.ns !== 'node') return;
+
+    if (data.type === 'snippet-bridge-ready') {
+      snippetBridgeReady = true;
+      // eslint-disable-next-line no-console
+      console.info('%c[lab-bridge] ✓ snippet-bridge-ready', 'color:#22c55e;font-weight:bold', {
+        origin: event.origin,
+      });
+      return;
+    }
+
+    if (
+      data.type === 'snippet.insertAndRun:reply' ||
+      data.type === 'terminal.openAndRun:reply'
+    ) {
+      const requestId = typeof data.requestId === 'string' ? data.requestId : '<no-id>';
+      const ok = data.ok === true;
+      const errMsg = typeof data.error === 'string' ? data.error : null;
+      const timer = pendingReplies.get(requestId);
+      if (timer) {
+        clearTimeout(timer);
+        pendingReplies.delete(requestId);
+      }
+      const color = ok ? '#22c55e' : '#ef4444';
+      const tag = ok ? '✓ ok' : `✗ ${errMsg ?? 'failed'}`;
+      // eslint-disable-next-line no-console
+      console.info(
+        `%c[lab-bridge] ← ${data.type} ${tag}`,
+        `color:${color};font-weight:bold`,
+        { requestId, origin: event.origin },
+      );
+      return;
+    }
+  });
+
+  // Convenience: expose a manual diagnostics helper on `window` so
+  // anyone debugging in the console can peek at the bridge state.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (window as any).__nodeLabBridgeDiag = () => {
+    // eslint-disable-next-line no-console
+    console.group('[lab-bridge] diagnostics');
+    // eslint-disable-next-line no-console
+    console.log('iframe registered :', !!registered);
+    if (registered) {
+      // eslint-disable-next-line no-console
+      console.log('  origin           :', registered.origin);
+    }
+    // eslint-disable-next-line no-console
+    console.log('snippet-bridge-ready announced:', snippetBridgeReady);
+    // eslint-disable-next-line no-console
+    console.log('pending requests :', pendingReplies.size);
+    // eslint-disable-next-line no-console
+    console.groupEnd();
+  };
+}
+
+// Run once on first import in the browser.
+installBridgeListeners();
 
 export interface OpenNotebookTab {
   /** Jupyter session id. */
@@ -166,6 +257,28 @@ function newRequestId(): string {
   return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function trackReply(requestId: string, kind: string, timeoutMs = 5000): void {
+  const timer = setTimeout(() => {
+    if (pendingReplies.delete(requestId)) {
+      // eslint-disable-next-line no-console
+      console.warn(
+        `%c[lab-bridge] ✗ no reply for ${kind} after ${timeoutMs / 1000}s`,
+        'color:#f59e0b;font-weight:bold',
+        {
+          requestId,
+          likelyCauses: [
+            'origin not in iframe allowlist (STORELY_SNIPPET_BRIDGE_ORIGINS) — most common when the parent runs on localhost but the deployed Hub only allows the prod URL',
+            'extension not installed in the running Hub container',
+            'targetOrigin mismatches the iframe origin (postMessage dropped by browser)',
+          ],
+          snippetBridgeReadyEverAnnounced: snippetBridgeReady,
+        },
+      );
+    }
+  }, timeoutMs);
+  pendingReplies.set(requestId, timer);
+}
+
 export function sendSnippetToTab(opts: {
   tabPath: string;
   code: string;
@@ -176,6 +289,12 @@ export function sendSnippetToTab(opts: {
     console.warn('[lab-bridge] sendSnippetToTab: no iframe registered yet — message dropped');
     return { delivered: false };
   }
+  if (!snippetBridgeReady) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      '[lab-bridge] sendSnippetToTab: iframe registered but snippet-bridge-ready never received — extension may not be installed in the running container, or it loaded before the parent was ready to listen',
+    );
+  }
   const requestId = newRequestId();
   // eslint-disable-next-line no-console
   console.info('[lab-bridge] → snippet.insertAndRun', {
@@ -183,6 +302,7 @@ export function sendSnippetToTab(opts: {
     tabPath: opts.tabPath,
     requestId,
   });
+  trackReply(requestId, 'snippet.insertAndRun');
   reg.window.postMessage(
     {
       ns: 'node',
@@ -207,13 +327,25 @@ export function sendSnippetToTab(opts: {
  */
 export function openTerminalAndRun(opts: { command: string }): SendSnippetResult {
   const reg = getRegisteredJupyterIframe();
-  if (!reg) return { delivered: false };
+  if (!reg) {
+    // eslint-disable-next-line no-console
+    console.warn('[lab-bridge] openTerminalAndRun: no iframe registered yet — message dropped');
+    return { delivered: false };
+  }
+  const requestId = newRequestId();
+  // eslint-disable-next-line no-console
+  console.info('[lab-bridge] → terminal.openAndRun', {
+    targetOrigin: reg.origin,
+    command: opts.command,
+    requestId,
+  });
+  trackReply(requestId, 'terminal.openAndRun');
   reg.window.postMessage(
     {
       ns: 'node',
       type: 'terminal.openAndRun',
       command: opts.command,
-      requestId: newRequestId(),
+      requestId,
     },
     reg.origin,
   );
