@@ -83,7 +83,9 @@
       "PowerShell(winget --version)",
       "PowerShell(winget install --id GitHub.cli --silent --accept-source-agreements --accept-package-agreements)",
       "PowerShell($env:Path = [System.Environment]::GetEnvironmentVariable\\(\"Path\",\"Machine\"\\) + \";\" + [System.Environment]::GetEnvironmentVariable\\(\"Path\",\"User\"\\); gh --version)",
-      "PowerShell($env:Path = [System.Environment]::GetEnvironmentVariable\\(\"Path\",\"Machine\"\\) + \";\" + [System.Environment]::GetEnvironmentVariable\\(\"Path\",\"User\"\\); gh auth status; gh pr list --repo describeloai/Node --state all --limit 20)"
+      "PowerShell($env:Path = [System.Environment]::GetEnvironmentVariable\\(\"Path\",\"Machine\"\\) + \";\" + [System.Environment]::GetEnvironmentVariable\\(\"Path\",\"User\"\\); gh auth status; gh pr list --repo describeloai/Node --state all --limit 20)",
+      "Bash(Select-String -Pattern \"side-panel|jupyter\")",
+      "Bash(Select-Object -First 40)"
     ],
     "additionalDirectories": [
       "c:\\storelyAI\\lib",

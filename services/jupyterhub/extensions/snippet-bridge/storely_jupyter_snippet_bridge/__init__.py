@@ -129,7 +129,7 @@ from typing import Any
 #     handler waits-and-retries on first message until it's defined.
 #   - All notebook mutations go through public Lab commands (no private
 #     APIs) so future Lab updates don't silently break the bridge.
-_BRIDGE_JS = """
+_BRIDGE_JS = r"""
 (function () {
   if (window.__storelySnippetBridge) return;
   window.__storelySnippetBridge = true;
@@ -328,7 +328,7 @@ _BRIDGE_JS = """
               // drops the input on the floor.
               setTimeout(function () {
                 try {
-                  session.send({ type: 'stdin', content: [command + '\\n'] });
+                  session.send({ type: 'stdin', content: [command + '\n'] });
                   reply(parentWindow, requestId, true);
                 } catch (err) {
                   log('error', 'terminal stdin send failed:', err);

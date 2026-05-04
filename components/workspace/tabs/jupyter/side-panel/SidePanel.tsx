@@ -7,7 +7,7 @@
 //   • mounting the right body component for the active panel id
 //
 // The body itself is a sub-component (DatasetsPanel /
-// ObjectTypesPanel / DashboardsPanel) — see panels.tsx. The container
+// LibrariesPanel / DashboardsPanel) — see panels.tsx. The container
 // stays mounted at all times so the close animation can run; the
 // body is mounted only while a panel is active so each tab gets a
 // fresh state on (re)open.

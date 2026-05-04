@@ -59,7 +59,7 @@ from typing import Any
 #   - `apputils:change-theme` is a public Lab command — same one the
 #     "Theme" sub-menu uses, so we inherit any future Lab improvements
 #     for free.
-_BRIDGE_JS = """
+_BRIDGE_JS = r"""
 (function () {
   if (window.__storelyThemeBridge) return;
   window.__storelyThemeBridge = true;

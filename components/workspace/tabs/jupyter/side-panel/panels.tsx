@@ -6,13 +6,13 @@
 // is the contract — UI labels and icons can change without rippling.
 
 import type React from 'react';
-import { Box, Database, LayoutGrid } from 'lucide-react';
+import { Database, LayoutGrid, Package } from 'lucide-react';
 
 import DashboardsPanel from './DashboardsPanel';
 import DatasetsPanel from './DatasetsPanel';
-import ObjectTypesPanel from './ObjectTypesPanel';
+import LibrariesPanel from './LibrariesPanel';
 
-export type RailPanelId = 'datasets' | 'object-types' | 'dashboards';
+export type RailPanelId = 'datasets' | 'libraries' | 'dashboards';
 
 export interface RailPanelBodyProps {
   notebookId: string;
@@ -26,9 +26,9 @@ export interface RailPanel {
 }
 
 export const RAIL_PANELS: readonly RailPanel[] = [
-  { id: 'datasets',     label: 'Datasets',     icon: Database,   Body: DatasetsPanel },
-  { id: 'object-types', label: 'Object types', icon: Box,        Body: ObjectTypesPanel },
-  { id: 'dashboards',   label: 'Dashboards',   icon: LayoutGrid, Body: DashboardsPanel },
+  { id: 'datasets',   label: 'Datasets',   icon: Database,   Body: DatasetsPanel },
+  { id: 'libraries',  label: 'Libraries',  icon: Package,    Body: LibrariesPanel },
+  { id: 'dashboards', label: 'Dashboards', icon: LayoutGrid, Body: DashboardsPanel },
 ] as const;
 
 export function getRailPanel(id: RailPanelId | null): RailPanel | null {
