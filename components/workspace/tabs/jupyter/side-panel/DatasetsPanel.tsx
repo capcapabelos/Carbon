@@ -24,7 +24,6 @@ import { renderDatasetIcon } from '@/lib/icons/dataset';
 import Tooltip from '@/components/ui/Tooltip';
 import {
   useOpenNotebookTabs,
-  sendSnippetToTab,
   openTerminalAndRun,
   type OpenNotebookTab,
 } from '@/lib/jupyter/lab-bridge';
@@ -530,11 +529,28 @@ function ExpandedItemView({
             notebookId={item.notebookId}
             anchorRef={runBtnRef}
             onClose={() => setCellMenuOpen(false)}
-            onSelect={(tab) => {
+            onSelect={async (tab) => {
               const code = isRead
                 ? buildReadSnippet({ sourceName, varName, format: readFormat })
                 : buildWriteSnippet({ sourceName, varName, type: writeType, pythonVar });
-              sendSnippetToTab({ tabPath: tab.path, code });
+              try {
+                const res = await fetch(
+                  `/api/notebooks/${item.notebookId}/lab/insert-cell`,
+                  {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ tabPath: tab.path, code }),
+                  },
+                );
+                if (!res.ok) {
+                  const errBody = await res.json().catch(() => ({}));
+                  // eslint-disable-next-line no-console
+                  console.warn('[panel] insert-cell failed:', errBody);
+                }
+              } catch (err) {
+                // eslint-disable-next-line no-console
+                console.warn('[panel] insert-cell error:', err);
+              }
             }}
           />
         )}

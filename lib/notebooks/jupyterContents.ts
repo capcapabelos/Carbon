@@ -600,3 +600,126 @@ export async function listNotebookTabs(input: {
       };
     });
 }
+
+// ─────────────────────────────────────────────────────────────────
+// User-server REST API — notebook contents (append cell)
+// ─────────────────────────────────────────────────────────────────
+//
+// Direct write to the .ipynb on the named server's filesystem via
+// JupyterServer's /api/contents endpoint. Used by the side-panel
+// picker as the load-bearing path for "drop this snippet into the
+// chosen notebook" — independent of the iframe-side extension, so
+// the snippet lands even when the extension is missing or misbehaves.
+//
+// Caveats: when the user has the notebook open with unsaved edits,
+// JupyterLab will surface a "Notebook changed on disk" prompt on
+// reload. With saved state, it auto-loads the new content silently.
+
+interface JupyterContentsFile {
+  type: string;
+  format?: string | null;
+  content?: {
+    cells?: Array<Record<string, unknown>>;
+    metadata?: Record<string, unknown>;
+    nbformat?: number;
+    nbformat_minor?: number;
+  };
+}
+
+export interface AppendedCell {
+  /** Index of the new cell within `cells` (0-based). */
+  cellIndex: number;
+  /** Total cell count after the append. */
+  totalCells: number;
+}
+
+export async function appendCellToNotebook(input: {
+  clerkUserId: string;
+  notebookId: string;
+  /** Path of the .ipynb relative to the named server's notebook_dir
+   *  (matches the `path` field in /api/sessions). */
+  ipynbPath: string;
+  /** Source code of the new cell. */
+  code: string;
+  /** Cell type — defaults to 'code'. Markdown is also valid. */
+  cellType?: 'code' | 'markdown';
+}): Promise<AppendedCell> {
+  const username = clerkIdToHubUsername(input.clerkUserId);
+
+  // Encode each path segment but keep the slashes — Jupyter's
+  // contents API takes the path as part of the URL with each
+  // component URL-encoded (a single encodeURIComponent on the whole
+  // path would over-encode the separators).
+  const encodedPath = input.ipynbPath
+    .split('/')
+    .filter((s) => s.length > 0)
+    .map(encodeURIComponent)
+    .join('/');
+
+  const userBase =
+    `/user/${encodeURIComponent(username)}` +
+    `/${encodeURIComponent(input.notebookId)}` +
+    `/api/contents/${encodedPath}`;
+
+  // 1. Read the current notebook content.
+  const getRes = await hubFetch(`${userBase}?content=1`, { timeoutMs: 20_000 });
+  if (!getRes.ok) {
+    throw new HubError(
+      'HUB_USER_CONTENTS_FAILED',
+      `GET ${userBase} returned ${getRes.status}: ${await getRes.text().catch(() => '')}`,
+    );
+  }
+  const file = (await getRes.json()) as JupyterContentsFile;
+  if (file.type !== 'notebook' || !file.content) {
+    throw new HubError(
+      'HUB_USER_CONTENTS_FAILED',
+      `Path ${input.ipynbPath} is not a notebook (type=${file.type})`,
+    );
+  }
+
+  // 2. Append a fresh cell. Source as a plain string is valid in
+  // nbformat 4 — the notebook server normalises it on read.
+  const cellType = input.cellType ?? 'code';
+  const newCell: Record<string, unknown> = cellType === 'markdown'
+    ? {
+        cell_type: 'markdown',
+        source: input.code,
+        metadata: {},
+      }
+    : {
+        cell_type: 'code',
+        source: input.code,
+        metadata: {},
+        execution_count: null,
+        outputs: [],
+      };
+
+  const cells = [...(file.content.cells ?? []), newCell];
+
+  // 3. Write back. Preserve metadata + nbformat fields untouched —
+  // overwriting them with defaults would drop kernel hints, custom
+  // tags, etc.
+  const putRes = await hubFetch(userBase, {
+    method: 'PUT',
+    timeoutMs: 20_000,
+    body: {
+      type: 'notebook',
+      format: 'json',
+      content: {
+        ...file.content,
+        cells,
+      },
+    },
+  });
+  if (!putRes.ok) {
+    throw new HubError(
+      'HUB_USER_CONTENTS_FAILED',
+      `PUT ${userBase} returned ${putRes.status}: ${await putRes.text().catch(() => '')}`,
+    );
+  }
+
+  return {
+    cellIndex: cells.length - 1,
+    totalCells: cells.length,
+  };
+}

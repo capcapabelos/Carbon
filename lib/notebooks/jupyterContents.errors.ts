@@ -27,7 +27,8 @@ export type HubErrorCode =
   | 'HUB_NAMED_SERVER_PAUSE_FAILED'
   | 'HUB_NAMED_SERVER_DELETE_FAILED'
   | 'HUB_FS_DELETE_FAILED'
-  | 'HUB_USER_SESSIONS_FAILED';
+  | 'HUB_USER_SESSIONS_FAILED'
+  | 'HUB_USER_CONTENTS_FAILED';
 
 export class HubError extends Error {
   readonly code: HubErrorCode;
