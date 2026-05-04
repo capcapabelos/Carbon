@@ -25,7 +25,7 @@ import Tooltip from '@/components/ui/Tooltip';
 import {
   useOpenNotebookTabs,
   openTerminalAndRun,
-  reloadDocFromDisk,
+  sendSnippetToTab,
   type OpenNotebookTab,
 } from '@/lib/jupyter/lab-bridge';
 import sp from './sidePanel.module.css';
@@ -536,7 +536,7 @@ function ExpandedItemView({
                 : buildWriteSnippet({ sourceName, varName, type: writeType, pythonVar });
 
               // eslint-disable-next-line no-console
-              console.info('%c[insert-cell] → START', 'color:#3b82f6;font-weight:bold', {
+              console.info('%c[drop-snippet] → START', 'color:#3b82f6;font-weight:bold', {
                 notebookId: item.notebookId,
                 tabPath: tab.path,
                 tabName: tab.name,
@@ -544,6 +544,20 @@ function ExpandedItemView({
                 codePreview: code.slice(0, 60),
               });
 
+              // Path A — extension-driven live insert + run. Goes
+              // straight into JupyterLab's YDoc model so the cell
+              // appears in the UI and runs without any reload. This
+              // is the happy path when the iframe-side extension is
+              // alive; replies with `:reply ✓ ok` if so.
+              sendSnippetToTab({ tabPath: tab.path, code });
+
+              // Path B — server-side append to the .ipynb file. Safety
+              // net: if the extension is missing or buggy, the cell
+              // still lands on disk and the user can refresh the
+              // iframe to see it. When the extension does work, this
+              // file write is harmlessly overwritten by the next save
+              // (YDoc is the source of truth on save), so the user
+              // never sees duplicate cells.
               try {
                 const res = await fetch(
                   `/api/notebooks/${item.notebookId}/lab/insert-cell`,
@@ -560,12 +574,6 @@ function ExpandedItemView({
                     status: res.status,
                     ...body,
                   });
-                  // Nudge JupyterLab to reload the notebook from disk
-                  // so the new cell shows up in the UI without a
-                  // manual refresh. Best-effort: the file change is
-                  // already persisted; if the extension isn't there
-                  // the user just has to refresh the iframe.
-                  reloadDocFromDisk({ tabPath: tab.path });
                 } else {
                   // eslint-disable-next-line no-console
                   console.error('%c[insert-cell] ✗ HTTP ERROR', 'color:#ef4444;font-weight:bold', {
