@@ -26,6 +26,8 @@ import {
   useOpenNotebookTabs,
   openTerminalAndRun,
   sendSnippetToTab,
+  isSnippetBridgeReady,
+  requestJupyterIframeReload,
   type OpenNotebookTab,
 } from '@/lib/jupyter/lab-bridge';
 import sp from './sidePanel.module.css';
@@ -574,6 +576,22 @@ function ExpandedItemView({
                     status: res.status,
                     ...body,
                   });
+                  // YDoc-aware reload: if the iframe-side extension
+                  // is alive, the postMessage above already inserted
+                  // the cell into YDoc and the user sees it without
+                  // a reload. If not, JupyterLab's in-memory model
+                  // won't pick up the disk write — the only honest
+                  // way to surface the new cell is to remount the
+                  // iframe (kernels persist, the user just loses
+                  // unsaved local edits and scroll position).
+                  if (!isSnippetBridgeReady()) {
+                    // eslint-disable-next-line no-console
+                    console.info(
+                      '%c[drop-snippet] extension not ready — remounting iframe to surface new cell',
+                      'color:#f59e0b',
+                    );
+                    requestJupyterIframeReload();
+                  }
                 } else {
                   // eslint-disable-next-line no-console
                   console.error('%c[insert-cell] ✗ HTTP ERROR', 'color:#ef4444;font-weight:bold', {

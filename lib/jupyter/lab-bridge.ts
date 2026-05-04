@@ -111,6 +111,40 @@ export function getRegisteredJupyterIframe(): JupyterIframeRegistration | null {
 }
 
 /**
+ * `true` iff the iframe-side `snippet-bridge` extension has announced
+ * `snippet-bridge-ready`. Used by call sites to decide whether the
+ * postMessage path is viable, and to choose between extension-based
+ * UX (instant YDoc insert) and HTTP fallback (file write + iframe
+ * remount).
+ */
+export function isSnippetBridgeReady(): boolean {
+  return snippetBridgeReady;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Iframe remount request — out-of-band fallback for the picker
+// ─────────────────────────────────────────────────────────────────
+//
+// JupyterLab 4 with YDoc treats memory as the source of truth — an
+// external write to the .ipynb on disk doesn't propagate to the live
+// view. When the extension is missing we can't insert into YDoc, so
+// the only honest way to surface a server-side cell append is to
+// force JupyterEmbed to re-mount its iframe (kernels persist on the
+// server, so this is cheaper than it sounds).
+//
+// We dispatch a window-level custom event rather than holding a ref
+// to JupyterEmbed; the embed listens for it and bumps its remount
+// key. Decouples panel callers from the embed component and avoids
+// dragging refs through the component tree.
+
+export const NODE_IFRAME_RELOAD_EVENT = 'node:iframe-reload';
+
+export function requestJupyterIframeReload(): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(NODE_IFRAME_RELOAD_EVENT));
+}
+
+/**
  * Subscribe to live updates of the open-notebook list. The handler
  * fires synchronously with the current cache if one exists, then on
  * every subsequent event from the iframe. Returns an unsubscribe.

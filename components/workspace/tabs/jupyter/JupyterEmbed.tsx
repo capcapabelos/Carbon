@@ -20,7 +20,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@clerk/nextjs';
 import { buildJupyterIframeUrl } from '@/lib/ml/jupyter/buildIframeUrl';
 import { useDarkMode } from '@/context/DarkModeContext';
-import { registerJupyterIframe } from '@/lib/jupyter/lab-bridge';
+import { registerJupyterIframe, NODE_IFRAME_RELOAD_EVENT } from '@/lib/jupyter/lab-bridge';
 import ServerStatusOverlay from './ServerStatusOverlay';
 import type { LifecycleStatus } from './useNotebookServerLifecycle';
 import styles from './jupyter.module.css';
@@ -97,6 +97,18 @@ export default function JupyterEmbed({
   // postMessage to a torn-down iframe (notebook switch / tab close).
   useEffect(() => {
     return () => registerJupyterIframe(null, null);
+  }, []);
+
+  // External remount request — used by the side-panel picker as the
+  // fallback when the iframe-side extension is missing: after a
+  // server-side .ipynb write, the YDoc view doesn't pick up the
+  // change unless the iframe reloads. Bumping reloadKey triggers a
+  // React-driven remount which loads fresh state from disk.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handler = () => setReloadKey((k) => k + 1);
+    window.addEventListener(NODE_IFRAME_RELOAD_EVENT, handler);
+    return () => window.removeEventListener(NODE_IFRAME_RELOAD_EVENT, handler);
   }, []);
 
   // Mint Clerk token + build URL. Re-runs when serverName changes,
