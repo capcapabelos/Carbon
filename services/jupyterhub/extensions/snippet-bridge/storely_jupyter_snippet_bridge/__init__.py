@@ -328,7 +328,7 @@ _BRIDGE_JS = """
               // drops the input on the floor.
               setTimeout(function () {
                 try {
-                  session.send({ type: 'stdin', content: [command + '\n'] });
+                  session.send({ type: 'stdin', content: [command + '\\n'] });
                   reply(parentWindow, requestId, true);
                 } catch (err) {
                   log('error', 'terminal stdin send failed:', err);

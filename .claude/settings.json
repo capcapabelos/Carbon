@@ -73,7 +73,17 @@
       "Bash(rmdir \"c:/storelyAI/app/api/notebooks/[id]/lab/_diagnose\")",
       "Bash(echo \"SNIPPET=$?\")",
       "Bash(python -c \"import ast; ast.parse\\(open\\('c:/storelyAI/services/jupyterhub/extensions/theme-bridge/storely_jupyter_theme_bridge/__init__.py'\\).read\\(\\)\\)\")",
-      "Bash(echo \"THEME=$?\")"
+      "Bash(echo \"THEME=$?\")",
+      "Bash(git fetch *)",
+      "Bash(grep -E \"next\\\\.config|package\\\\.json$\")",
+      "Bash(git ls-tree *)",
+      "Bash(grep -E \"^package\\\\.json$|^package-lock\\\\.json$|^vercel\\\\.json$\")",
+      "Bash(gh pr *)",
+      "PowerShell(gh pr list --state all --limit 10)",
+      "PowerShell(winget --version)",
+      "PowerShell(winget install --id GitHub.cli --silent --accept-source-agreements --accept-package-agreements)",
+      "PowerShell($env:Path = [System.Environment]::GetEnvironmentVariable\\(\"Path\",\"Machine\"\\) + \";\" + [System.Environment]::GetEnvironmentVariable\\(\"Path\",\"User\"\\); gh --version)",
+      "PowerShell($env:Path = [System.Environment]::GetEnvironmentVariable\\(\"Path\",\"Machine\"\\) + \";\" + [System.Environment]::GetEnvironmentVariable\\(\"Path\",\"User\"\\); gh auth status; gh pr list --repo describeloai/Node --state all --limit 20)"
     ],
     "additionalDirectories": [
       "c:\\storelyAI\\lib",
