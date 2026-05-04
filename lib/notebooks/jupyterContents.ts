@@ -736,3 +736,34 @@ export async function appendCellToNotebook(input: {
     totalCells: cells.length,
   };
 }
+
+// ─────────────────────────────────────────────────────────────────
+// Lab page HTML — diagnostic helper
+// ─────────────────────────────────────────────────────────────────
+//
+// Fetches the user-server's `/lab` page so callers can grep its HTML
+// for the sentinels that our injected extensions plant:
+//   • `__storelyThemeBridge`    — theme bridge IIFE wired up
+//   • `__storelySnippetBridge`  — snippet bridge IIFE wired up
+//   • `__storelyAllowedOrigins` — allowlist injected
+// Used by /api/notebooks/:id/lab/_diagnose to answer the recurring
+// question "is the extension actually present in the running
+// container?" without round-tripping through DevTools.
+
+export async function fetchLabHtml(input: {
+  clerkUserId: string;
+  notebookId: string;
+}): Promise<string> {
+  const username = clerkIdToHubUsername(input.clerkUserId);
+  const path =
+    `/user/${encodeURIComponent(username)}` +
+    `/${encodeURIComponent(input.notebookId)}/lab`;
+  const res = await hubFetch(path, { timeoutMs: 15_000 });
+  if (!res.ok) {
+    throw new HubError(
+      'HUB_USER_CONTENTS_FAILED',
+      `GET ${path} returned ${res.status}: ${await res.text().catch(() => '')}`,
+    );
+  }
+  return res.text();
+}
