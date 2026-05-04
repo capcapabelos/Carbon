@@ -39,7 +39,14 @@ export async function GET(
         clerkUserId: owner,
         notebookId: id,
       });
-      return NextResponse.json({ tabs });
+      // The picker polls this endpoint every 2s while the menu is
+      // open — without no-store any intermediary cache (browser, CDN,
+      // edge proxy) would freeze the list and brand-new notebooks the
+      // user just opened in JupyterLab wouldn't show up.
+      return NextResponse.json(
+        { tabs },
+        { headers: { 'Cache-Control': 'no-store, max-age=0' } },
+      );
     } catch (err) {
       if (err instanceof HubError) {
         // Hub-level failures (token, network, scope) return an empty
@@ -47,7 +54,7 @@ export async function GET(
         // is a soft surface; an error here shouldn't break the panel.
         return NextResponse.json(
           { tabs: [], error: err.code, message: err.message },
-          { status: 200 },
+          { status: 200, headers: { 'Cache-Control': 'no-store, max-age=0' } },
         );
       }
       return notebookErrorResponse(err);

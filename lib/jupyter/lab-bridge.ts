@@ -1,23 +1,30 @@
 // lib/jupyter/lab-bridge.ts
 //
-// Communication contract between the Node shell (parent window) and
-// the JupyterLab UI inside the embedded iframe.
+// Client-side bridge between the Node shell (parent window) and the
+// JupyterLab UI running inside the embedded iframe.
 //
-// Two distinct roles, do not confuse:
+// Two distinct files, do not confuse:
 //   • lib/notebooks/jupyterContents.ts   — talks to the JupyterHub
 //     REST API (server-to-server, lifecycle: spawn / pause / stop /
 //     fs cleanup, plus the user-server `/api/sessions` listing).
-//   • lib/jupyter/lab-bridge.ts (this)   — client-side hooks that
-//     consume the bridge endpoints and surface state to React.
+//   • lib/jupyter/lab-bridge.ts (this)   — client-side hooks +
+//     postMessage protocol with the iframe.
 //
-// Today the only signal we expose is "what notebooks are open in
-// JupyterLab right now". It comes from the user-server's REST
-// `/api/sessions` proxied through `/api/notebooks/:id/lab/tabs`.
-// Terminals / consoles / raw-file widgets are filtered server-side.
+// Two channels:
+//   1. Parent → iframe — commands (insert+run a snippet, open a
+//      terminal). Each carries a `requestId` and gets a paired
+//      `:reply` with `ok` / `error`.
+//   2. Iframe → parent — push events. A small JupyterLab server
+//      extension (services/jupyterhub/extensions/snippet-bridge)
+//      announces `snippet-bridge-ready` on load and emits
+//      `tabs.snapshot` on every change to the running session list,
+//      driving the open-notebook picker without polling.
 //
-// Future: a JupyterLab extension will posture-message back richer
-// state (active cell, focused tab, run results). When that lands,
-// new hooks live here next to this one.
+// HTTP `/api/notebooks/:id/lab/tabs` remains as the bootstrap
+// snapshot (rendered the moment the picker mounts) and as the
+// fallback the hook switches to if no push event arrives within
+// 5s — covers Hub deployments where the extension is missing or
+// older than the parent.
 
 'use client';
 
@@ -44,13 +51,85 @@ let registered: JupyterIframeRegistration | null = null;
 let snippetBridgeReady = false;
 const pendingReplies = new Map<string, ReturnType<typeof setTimeout>>();
 
+// Live tabs cache (Fase 3). `null` until the first event from the
+// iframe — distinguishes "bridge silent" from "list legitimately
+// empty". Cleared whenever the iframe unregisters so a stale
+// snapshot from artifact A never bleeds into artifact B's view.
+let tabsCache: ReadonlyArray<OpenNotebookTab> | null = null;
+let tabsLastEventAt: number | null = null;
+const tabsSubscribers = new Set<(tabs: OpenNotebookTab[]) => void>();
+
+function notifyTabsSubscribers(): void {
+  if (!tabsCache) return;
+  const snapshot = tabsCache.slice() as OpenNotebookTab[];
+  tabsSubscribers.forEach((fn) => fn(snapshot));
+}
+
+function applyTabsSnapshot(tabs: OpenNotebookTab[]): void {
+  if (tabsCache === null) {
+    // eslint-disable-next-line no-console
+    console.info(
+      '%c[lab-bridge] ✓ first tabs.snapshot received',
+      'color:#22c55e;font-weight:bold',
+      { count: tabs.length },
+    );
+  }
+  tabsCache = tabs;
+  tabsLastEventAt = Date.now();
+  notifyTabsSubscribers();
+}
+
+function applyTabsAdded(tab: OpenNotebookTab): void {
+  const next = (tabsCache ?? []).filter((t) => t.sessionId !== tab.sessionId);
+  next.push(tab);
+  tabsCache = next;
+  tabsLastEventAt = Date.now();
+  notifyTabsSubscribers();
+}
+
+function applyTabsRemoved(sessionId: string): void {
+  const prev = tabsCache ?? [];
+  tabsCache = prev.filter((t) => t.sessionId !== sessionId);
+  tabsLastEventAt = Date.now();
+  notifyTabsSubscribers();
+}
+
 export function registerJupyterIframe(window: Window | null, origin: string | null): void {
   registered = window && origin ? { window, origin } : null;
-  if (!registered) snippetBridgeReady = false;
+  if (!registered) {
+    snippetBridgeReady = false;
+    // Drop the cache silently — subscribers are NOT notified of the
+    // reset. The next iframe will push a fresh snapshot; until then,
+    // any newly-mounted hook bootstraps via HTTP.
+    tabsCache = null;
+    tabsLastEventAt = null;
+  }
 }
 
 export function getRegisteredJupyterIframe(): JupyterIframeRegistration | null {
   return registered;
+}
+
+/**
+ * Subscribe to live updates of the open-notebook list. The handler
+ * fires synchronously with the current cache if one exists, then on
+ * every subsequent event from the iframe. Returns an unsubscribe.
+ *
+ * If `tabsCache` is `null` (no event ever received), the handler
+ * does NOT fire on subscribe — consumers must bootstrap separately
+ * (the hook does an HTTP fetch in parallel).
+ */
+export function subscribeTabs(handler: (tabs: OpenNotebookTab[]) => void): () => void {
+  tabsSubscribers.add(handler);
+  if (tabsCache !== null) handler(tabsCache.slice() as OpenNotebookTab[]);
+  return () => {
+    tabsSubscribers.delete(handler);
+  };
+}
+
+/** Timestamp of the last `tabs.*` event, or null if none received. */
+export function getTabsLastEventAt(): number | null {
+  return tabsLastEventAt;
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -115,6 +194,13 @@ function installBridgeListeners(): void {
       );
       return;
     }
+
+    if (isTabsEventMessage(data)) {
+      if (data.type === 'tabs.snapshot') applyTabsSnapshot(data.tabs);
+      else if (data.type === 'tabs.added')   applyTabsAdded(data.tab);
+      else if (data.type === 'tabs.removed') applyTabsRemoved(data.sessionId);
+      return;
+    }
   });
 
   // Convenience: expose a manual diagnostics helper on `window` so
@@ -133,6 +219,18 @@ function installBridgeListeners(): void {
     console.log('snippet-bridge-ready announced:', snippetBridgeReady);
     // eslint-disable-next-line no-console
     console.log('pending requests :', pendingReplies.size);
+    // eslint-disable-next-line no-console
+    console.log(
+      'tabs cache       :',
+      tabsCache !== null ? `${tabsCache.length} tabs` : '(none — bridge silent)',
+    );
+    // eslint-disable-next-line no-console
+    console.log(
+      'tabs last event  :',
+      tabsLastEventAt ? new Date(tabsLastEventAt).toISOString() : '(never)',
+    );
+    // eslint-disable-next-line no-console
+    console.log('tabs subscribers :', tabsSubscribers.size);
     // eslint-disable-next-line no-console
     console.groupEnd();
   };
@@ -162,11 +260,97 @@ export interface OpenNotebookTabsState {
   error: string | null;
 }
 
+
+// ─────────────────────────────────────────────────────────────────
+// Live tabs event protocol — iframe → parent (push channel)
+// ─────────────────────────────────────────────────────────────────
+//
+// The iframe-side extension subscribes to JupyterLab's
+// `app.serviceManager.sessions.runningChanged` signal and emits
+// these messages whenever the open-notebook list changes. The
+// parent-side listener feeds a module-level cache that
+// `useOpenNotebookTabs` reads from — push wins; HTTP polling is the
+// fallback the hook only enables if no event arrives within 5s.
+//
+// Three message types:
+//
+//   { ns: 'node', type: 'tabs.snapshot', tabs: OpenNotebookTab[] }
+//     Full re-emission of the current list. Sent on bridge-ready
+//     and on every change — the list is small enough that full
+//     snapshots are cheaper to ship than a delta protocol that can
+//     desync.
+//
+//   { ns: 'node', type: 'tabs.added',  tab: OpenNotebookTab }
+//   { ns: 'node', type: 'tabs.removed', sessionId: string }
+//     Granular delta variants reserved in the protocol so the
+//     iframe can graduate to fine-grained pushes without a parent
+//     update. The v1 publisher emits only `tabs.snapshot`; consumers
+//     handle all three so the protocol can evolve without breaking
+//     the cache layer.
+//
+// Outbound `targetOrigin` from the iframe is '*' (no secrets, no
+// commands). The parent listener filters `event.origin` against the
+// registered iframe origin on its own side as defence-in-depth.
+
+export interface TabsSnapshotMessage {
+  ns: 'node';
+  type: 'tabs.snapshot';
+  tabs: OpenNotebookTab[];
+}
+
+export interface TabsAddedMessage {
+  ns: 'node';
+  type: 'tabs.added';
+  tab: OpenNotebookTab;
+}
+
+export interface TabsRemovedMessage {
+  ns: 'node';
+  type: 'tabs.removed';
+  sessionId: string;
+}
+
+export type TabsEventMessage =
+  | TabsSnapshotMessage
+  | TabsAddedMessage
+  | TabsRemovedMessage;
+
+/**
+ * Type-guard for inbound messages from the iframe. Narrows an
+ * arbitrary `event.data` to a `TabsEventMessage` so the listener
+ * can destructure each variant without manual casts.
+ */
+export function isTabsEventMessage(value: unknown): value is TabsEventMessage {
+  if (!value || typeof value !== 'object') return false;
+  const v = value as Record<string, unknown>;
+  if (v.ns !== 'node') return false;
+  return v.type === 'tabs.snapshot'
+      || v.type === 'tabs.added'
+      || v.type === 'tabs.removed';
+}
+
+
 /**
  * Subscribe to the open notebook tabs of the named server backing
- * this artifact. Re-fetches on each `notebookId` change. The picker
- * mounts only while the dropdown is open, so the fetch fires when
- * the user actually wants to see the list.
+ * this artifact. Events-first with HTTP fallback:
+ *
+ *   1. **Bootstrap** with one HTTP fetch on mount so the picker has
+ *      something to render before the iframe pushes.
+ *   2. **Subscribe** to the live `tabs.*` push channel. While
+ *      events flow, the cache is source of truth — updates arrive
+ *      in milliseconds.
+ *   3. **Visibility refresh** — re-fetch when the user returns the
+ *      browser tab to the foreground; cheap re-sync that catches
+ *      iframes throttled while in background.
+ *   4. **Fallback** — if no event arrives within 5s and the cache
+ *      is empty, the iframe-side publisher is treated as absent
+ *      (older Hub image / deploy glitch) and HTTP polling at 2s
+ *      kicks in. Any later push event cancels the poll.
+ *
+ * Errors never wipe the list — we keep the last good snapshot and
+ * surface the message via `error`. A flicker between "showing your
+ * tabs" and "empty because the network blipped" is the worst
+ * version of this UX.
  */
 export function useOpenNotebookTabs(notebookId: string): OpenNotebookTabsState {
   const [state, setState] = useState<OpenNotebookTabsState>({
@@ -180,34 +364,100 @@ export function useOpenNotebookTabs(notebookId: string): OpenNotebookTabsState {
       setState({ tabs: [], loading: false, error: null });
       return;
     }
-    const ac = new AbortController();
-    setState((prev) => ({ ...prev, loading: true, error: null }));
 
-    fetch(`/api/notebooks/${notebookId}/lab/tabs`, { signal: ac.signal })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json() as Promise<{ tabs: OpenNotebookTab[]; error?: string; message?: string }>;
-      })
-      .then((body) => {
-        if (ac.signal.aborted) return;
-        setState({
-          tabs: Array.isArray(body.tabs) ? body.tabs : [],
-          loading: false,
-          // Hub-level soft errors arrive as 200 with an `error` field;
-          // surface the message but don't throw.
-          error: body.error ? body.message ?? body.error : null,
+    let alive = true;
+    let inflight: AbortController | null = null;
+    let pollInterval: ReturnType<typeof setInterval> | null = null;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    let receivedLiveEvent = false;
+
+    const fetchOnce = async () => {
+      if (inflight) inflight.abort();
+      const ac = new AbortController();
+      inflight = ac;
+      try {
+        const res = await fetch(`/api/notebooks/${notebookId}/lab/tabs`, {
+          signal: ac.signal,
+          cache: 'no-store',
         });
-      })
-      .catch((err) => {
-        if (ac.signal.aborted) return;
-        setState({
-          tabs: [],
+        if (!alive || ac.signal.aborted) return;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const body = (await res.json()) as {
+          tabs: OpenNotebookTab[];
+          error?: string;
+          message?: string;
+        };
+        if (!alive || ac.signal.aborted) return;
+        setState((prev) => ({
+          // If a live event already populated the list, the HTTP
+          // bootstrap is stale — don't clobber. Otherwise apply.
+          tabs: receivedLiveEvent ? prev.tabs : (Array.isArray(body.tabs) ? body.tabs : []),
+          loading: false,
+          error: body.error ? body.message ?? body.error : null,
+        }));
+      } catch (err) {
+        if (!alive || ac.signal.aborted) return;
+        setState((prev) => ({
+          tabs: prev.tabs, // never wipe on error
           loading: false,
           error: err instanceof Error ? err.message : 'failed to load tabs',
-        });
-      });
+        }));
+      }
+    };
 
-    return () => ac.abort();
+    // (1) Bootstrap fetch.
+    fetchOnce();
+
+    // (2) Live subscribe. The handler fires synchronously now if
+    // the cache already has data, then on every future event.
+    const unsub = subscribeTabs((tabs) => {
+      if (!alive) return;
+      receivedLiveEvent = true;
+      // Live events arrived → cancel the fallback timer and any poll
+      // already running. From here on, push is the source of truth.
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      if (pollInterval) {
+        clearInterval(pollInterval);
+        pollInterval = null;
+      }
+      setState({ tabs, loading: false, error: null });
+    });
+
+    // (4) Fallback to polling if no event in 5s. We also check the
+    // module-level `getTabsLastEventAt` so a user navigating from
+    // an artifact where events DID flow doesn't get a needless poll
+    // window — the cache reset on iframe unregister makes that case
+    // rare, but the check is cheap.
+    fallbackTimer = setTimeout(() => {
+      fallbackTimer = null;
+      if (!alive || receivedLiveEvent) return;
+      if (getTabsLastEventAt() !== null) return; // cache exists, just lagging
+      pollInterval = setInterval(fetchOnce, 2000);
+    }, 5000);
+
+    // (3) Visibility refresh.
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchOnce();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+
+    return () => {
+      alive = false;
+      unsub();
+      if (inflight) inflight.abort();
+      if (pollInterval) clearInterval(pollInterval);
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
   }, [notebookId]);
 
   return state;

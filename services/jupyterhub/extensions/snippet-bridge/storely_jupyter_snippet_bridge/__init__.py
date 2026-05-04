@@ -30,9 +30,39 @@ Both reply on the same channel:
            ok: <boolean>,
            error: <string|null> }
 
+Outbound push events (iframe → parent, unsolicited — no requestId):
+
+  • `snippet-bridge-ready` — announces the extension loaded and is
+    listening. Sent once on lab page bootstrap; the parent treats it
+    as the "extension installed?" probe.
+
+         { ns: 'node', type: 'snippet-bridge-ready' }
+
+  • `tabs.snapshot` — full re-emission of the current open-notebook
+    list, sourced from `app.serviceManager.sessions` filtered to
+    type='notebook'. Sent on bridge-ready and on every change to the
+    running session list. Small list, so full snapshots are cheaper
+    than maintaining a delta protocol that can desync.
+
+         { ns: 'node',
+           type: 'tabs.snapshot',
+           tabs: [{ sessionId, path, name,
+                    kernelName, kernelStatus, lastActivity }, ...] }
+
+  • `tabs.added` / `tabs.removed` — granular delta variants reserved
+    in the protocol so the iframe can graduate to fine-grained
+    pushes later without a parent update. The v1 publisher emits
+    only `tabs.snapshot`; consumers handle all three.
+
+         { ns: 'node', type: 'tabs.added',  tab: <tab> }
+         { ns: 'node', type: 'tabs.removed', sessionId: <string> }
+
 The targetOrigin on postMessage from the parent is the iframe's exact
 origin (no wildcards). The iframe-side validates `event.origin`
-against the allowlist below as a defence-in-depth check.
+against the allowlist below as a defence-in-depth check. Outbound
+push events use targetOrigin '*' (they carry no secrets and no
+commands); the parent filters incoming `event.origin` against the
+registered iframe origin on its own listener.
 
 Iframe-side (this module):
   - JupyterLab is configured with `LabApp.expose_app_in_browser = True`
@@ -43,13 +73,17 @@ Iframe-side (this module):
     <script> immediately before </body> on the lab page. The script
     validates `event.origin` against `window.__storelyAllowedOrigins`
     (populated at single-user start from `STORELY_SNIPPET_BRIDGE_ORIGINS`),
-    then dispatches by `data.type` to either:
+    then dispatches inbound messages by `data.type` to either:
       • Walk `app.shell.widgets('main')` for the NotebookPanel whose
         `context.path` matches → activate, `notebook:insert-cell-below`,
         replace source via `cell.model.sharedModel.setSource(...)`,
         then `notebook:run-cell`.
       • `app.serviceManager.terminals.startNew()` → `terminal:open` →
         `session.send({type:'stdin', content:[cmd+'\\n']})`.
+  - For outbound push, the script also subscribes to
+    `app.serviceManager.sessions.runningChanged` and posts a fresh
+    `tabs.snapshot` to the parent on each signal + once on startup,
+    so the side-panel picker stays live without polling.
 
 Why a server extension (and not a federated labextension):
   Same trade-off the theme bridge made — see its module docstring.
@@ -296,6 +330,109 @@ _BRIDGE_JS = """
       window.parent.postMessage({ ns: 'node', type: 'snippet-bridge-ready' }, '*');
     } catch (err) { /* sandboxed parent — silently ignore */ }
   }
+
+  // ── Tabs event publisher ────────────────────────────────────────
+  //
+  // Subscribe to JupyterLab's session manager and push `tabs.snapshot`
+  // every time the running notebook list changes. The publisher
+  // always re-emits the full list — the list is small enough that a
+  // full snapshot is cheaper to ship than a delta protocol that can
+  // desync. The `log('info', 'tabs.snapshot posted', ...)` line is
+  // kept on purpose so the iframe console traces every push for
+  // debugging.
+
+  function postTabsSnapshot(sessions, parentWindow) {
+    var raw = [];
+    try {
+      var iter = (typeof sessions.running === 'function') ? sessions.running() : null;
+      if (Array.isArray(iter)) {
+        raw = iter;
+      } else if (iter && typeof iter[Symbol.iterator] === 'function') {
+        for (var s of iter) raw.push(s);
+      } else if (iter && typeof iter.next === 'function') {
+        // Defensive iterator support — same dual-dialect handling as
+        // findNotebookByPath: Lumino IIterator (returns value or
+        // undefined) vs standard JS protocol ({value, done}).
+        var step = iter.next();
+        while (step !== undefined) {
+          if (step && typeof step === 'object' && 'done' in step && 'value' in step) {
+            if (step.done === true) break;
+            raw.push(step.value);
+          } else {
+            raw.push(step);
+          }
+          step = iter.next();
+        }
+      }
+    } catch (err) {
+      log('error', 'sessions.running() threw:', err);
+      return;
+    }
+
+    var tabs = [];
+    for (var i = 0; i < raw.length; i++) {
+      var m = raw[i];
+      if (!m || m.type !== 'notebook') continue;
+      var p = (m.path != null) ? String(m.path) : (m.name != null ? String(m.name) : '');
+      var base = p.split('/').pop() || p || 'Untitled.ipynb';
+      var k = m.kernel || {};
+      tabs.push({
+        sessionId: m.id,
+        path: p,
+        name: base,
+        kernelName: k.name || null,
+        kernelStatus: k.execution_state || null,
+        lastActivity: k.last_activity || null,
+      });
+    }
+
+    if (parentWindow) {
+      try {
+        parentWindow.postMessage(
+          { ns: 'node', type: 'tabs.snapshot', tabs: tabs },
+          '*'
+        );
+        log('info', 'tabs.snapshot posted', { count: tabs.length });
+      } catch (err) { /* sandboxed parent — silently ignore */ }
+    }
+  }
+
+  function startTabsEventStream() {
+    var parentWindow = (window.parent && window.parent !== window) ? window.parent : null;
+    if (!parentWindow) return;
+
+    var attempts = 0;
+    function tryStart() {
+      attempts += 1;
+      var app = window.jupyterapp;
+      var sessions = app && app.serviceManager && app.serviceManager.sessions;
+      if (
+        !sessions ||
+        !sessions.runningChanged ||
+        typeof sessions.runningChanged.connect !== 'function'
+      ) {
+        if (attempts < 50) return setTimeout(tryStart, 200);
+        log('warn', 'serviceManager.sessions never ready — tabs events disabled');
+        return;
+      }
+
+      // Idempotent: prevent double-subscribe if the script is
+      // re-injected (hot reload, double LabHandler write, etc.).
+      if (sessions.__storelyTabsEventsWired) return;
+      sessions.__storelyTabsEventsWired = true;
+
+      sessions.runningChanged.connect(function () {
+        postTabsSnapshot(sessions, parentWindow);
+      });
+
+      // Initial snapshot — gives the parent a starting state without
+      // waiting for the first runningChanged signal.
+      postTabsSnapshot(sessions, parentWindow);
+    }
+    tryStart();
+  }
+
+  startTabsEventStream();
 })();
 """
 
