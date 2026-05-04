@@ -55,6 +55,14 @@ export async function POST(
       // creator; falls back to the current viewer for legacy rows.
       const owner = notebook.createdBy ?? ctx.userId;
 
+      // eslint-disable-next-line no-console
+      console.info('[insert-cell] → request', {
+        notebookId: id,
+        tabPath,
+        owner,
+        codeLen: code.length,
+      });
+
       const result = await appendCellToNotebook({
         clerkUserId: owner,
         notebookId: id,
@@ -62,14 +70,34 @@ export async function POST(
         code,
       });
 
+      // eslint-disable-next-line no-console
+      console.info('[insert-cell] ✓ success', {
+        notebookId: id,
+        tabPath,
+        ...result,
+      });
+
       return NextResponse.json({ ok: true, ...result });
     } catch (err) {
       if (err instanceof HubError) {
+        // eslint-disable-next-line no-console
+        console.error('[insert-cell] ✗ HubError', {
+          notebookId: id,
+          tabPath,
+          code: err.code,
+          message: err.message,
+        });
         return NextResponse.json(
           { error: err.code, message: err.message },
           { status: 502 },
         );
       }
+      // eslint-disable-next-line no-console
+      console.error('[insert-cell] ✗ exception', {
+        notebookId: id,
+        tabPath,
+        error: err instanceof Error ? err.message : err,
+      });
       return notebookErrorResponse(err);
     }
   });

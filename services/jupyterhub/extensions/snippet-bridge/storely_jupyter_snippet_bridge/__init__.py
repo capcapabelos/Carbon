@@ -22,6 +22,17 @@ Two message types over the same postMessage channel:
            command: <shell command>,
            requestId: <uuid> }
 
+  3. `doc.reload` — asks JupyterLab to revert a notebook's in-memory
+     model from disk. Paired with the parent's server-side append
+     (POST /lab/insert-cell): the file write lands the cell on disk,
+     this nudge pulls it into the live UI without forcing the user
+     to refresh manually. No-op success if the notebook isn't open.
+
+         { ns: 'node',
+           type: 'doc.reload',
+           target: { path: <ipynb path> },
+           requestId: <uuid> }
+
 Both reply on the same channel:
 
          { ns: 'node',
@@ -253,6 +264,46 @@ _BRIDGE_JS = """
     tryRun();
   }
 
+  function reloadDoc(target, requestId, parentWindow) {
+    var attempts = 0;
+    function tryRun() {
+      attempts += 1;
+      var app = window.jupyterapp;
+      if (!app || !app.commands) {
+        if (attempts < 50) return setTimeout(tryRun, 200);
+        log('warn', 'window.jupyterapp never ready — doc.reload dropped');
+        return reply(parentWindow, requestId, false, 'jupyterapp_not_ready');
+      }
+
+      var widget = findNotebookByPath(app, target.path);
+      if (!widget) {
+        // Not open in the UI — the parent's external write to disk
+        // is already complete, so this is a no-op success: when the
+        // user opens the notebook later they'll see the new cell.
+        return reply(parentWindow, requestId, true, null);
+      }
+
+      var ctx = widget.context;
+      if (!ctx || typeof ctx.revert !== 'function') {
+        log('warn', 'widget.context.revert unavailable — JupyterLab API drift?');
+        return reply(parentWindow, requestId, false, 'revert_unavailable');
+      }
+
+      // revert() reloads the in-memory model from disk. The parent
+      // just wrote the new cell to disk, so revert pulls it in. Any
+      // unsaved local edits in the UI are lost — the parent should
+      // only call this after a successful contents PUT.
+      Promise.resolve()
+        .then(function () { return ctx.revert(); })
+        .then(function () { reply(parentWindow, requestId, true, null); })
+        .catch(function (err) {
+          log('error', 'context.revert failed:', err);
+          reply(parentWindow, requestId, false, (err && err.message) || 'revert_failed');
+        });
+    }
+    tryRun();
+  }
+
   function openTerminalAndRun(command, requestId, parentWindow) {
     var attempts = 0;
     function tryRun() {
@@ -318,6 +369,12 @@ _BRIDGE_JS = """
     if (data.type === 'terminal.openAndRun') {
       if (typeof data.command !== 'string') return;
       openTerminalAndRun(data.command, data.requestId, event.source);
+      return;
+    }
+
+    if (data.type === 'doc.reload') {
+      if (!data.target || typeof data.target.path !== 'string') return;
+      reloadDoc(data.target, data.requestId, event.source);
       return;
     }
   });

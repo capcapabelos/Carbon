@@ -25,6 +25,7 @@ import Tooltip from '@/components/ui/Tooltip';
 import {
   useOpenNotebookTabs,
   openTerminalAndRun,
+  reloadDocFromDisk,
   type OpenNotebookTab,
 } from '@/lib/jupyter/lab-bridge';
 import sp from './sidePanel.module.css';
@@ -533,6 +534,16 @@ function ExpandedItemView({
               const code = isRead
                 ? buildReadSnippet({ sourceName, varName, format: readFormat })
                 : buildWriteSnippet({ sourceName, varName, type: writeType, pythonVar });
+
+              // eslint-disable-next-line no-console
+              console.info('%c[insert-cell] → START', 'color:#3b82f6;font-weight:bold', {
+                notebookId: item.notebookId,
+                tabPath: tab.path,
+                tabName: tab.name,
+                codeLen: code.length,
+                codePreview: code.slice(0, 60),
+              });
+
               try {
                 const res = await fetch(
                   `/api/notebooks/${item.notebookId}/lab/insert-cell`,
@@ -542,14 +553,29 @@ function ExpandedItemView({
                     body: JSON.stringify({ tabPath: tab.path, code }),
                   },
                 );
-                if (!res.ok) {
-                  const errBody = await res.json().catch(() => ({}));
+                const body = await res.json().catch(() => null);
+                if (res.ok) {
                   // eslint-disable-next-line no-console
-                  console.warn('[panel] insert-cell failed:', errBody);
+                  console.info('%c[insert-cell] ✓ SUCCESS', 'color:#22c55e;font-weight:bold', {
+                    status: res.status,
+                    ...body,
+                  });
+                  // Nudge JupyterLab to reload the notebook from disk
+                  // so the new cell shows up in the UI without a
+                  // manual refresh. Best-effort: the file change is
+                  // already persisted; if the extension isn't there
+                  // the user just has to refresh the iframe.
+                  reloadDocFromDisk({ tabPath: tab.path });
+                } else {
+                  // eslint-disable-next-line no-console
+                  console.error('%c[insert-cell] ✗ HTTP ERROR', 'color:#ef4444;font-weight:bold', {
+                    status: res.status,
+                    body,
+                  });
                 }
               } catch (err) {
                 // eslint-disable-next-line no-console
-                console.warn('[panel] insert-cell error:', err);
+                console.error('%c[insert-cell] ✗ EXCEPTION', 'color:#ef4444;font-weight:bold', err);
               }
             }}
           />

@@ -662,7 +662,11 @@ export async function appendCellToNotebook(input: {
     `/api/contents/${encodedPath}`;
 
   // 1. Read the current notebook content.
+  // eslint-disable-next-line no-console
+  console.info('[appendCell] GET', `${userBase}?content=1`);
   const getRes = await hubFetch(`${userBase}?content=1`, { timeoutMs: 20_000 });
+  // eslint-disable-next-line no-console
+  console.info('[appendCell] GET response', { status: getRes.status, ok: getRes.ok });
   if (!getRes.ok) {
     throw new HubError(
       'HUB_USER_CONTENTS_FAILED',
@@ -670,6 +674,11 @@ export async function appendCellToNotebook(input: {
     );
   }
   const file = (await getRes.json()) as JupyterContentsFile;
+  // eslint-disable-next-line no-console
+  console.info('[appendCell] file parsed', {
+    type: file.type,
+    cellCount: file.content?.cells?.length ?? 0,
+  });
   if (file.type !== 'notebook' || !file.content) {
     throw new HubError(
       'HUB_USER_CONTENTS_FAILED',
@@ -699,6 +708,8 @@ export async function appendCellToNotebook(input: {
   // 3. Write back. Preserve metadata + nbformat fields untouched —
   // overwriting them with defaults would drop kernel hints, custom
   // tags, etc.
+  // eslint-disable-next-line no-console
+  console.info('[appendCell] PUT', userBase, { newCellCount: cells.length });
   const putRes = await hubFetch(userBase, {
     method: 'PUT',
     timeoutMs: 20_000,
@@ -711,6 +722,8 @@ export async function appendCellToNotebook(input: {
       },
     },
   });
+  // eslint-disable-next-line no-console
+  console.info('[appendCell] PUT response', { status: putRes.status, ok: putRes.ok });
   if (!putRes.ok) {
     throw new HubError(
       'HUB_USER_CONTENTS_FAILED',

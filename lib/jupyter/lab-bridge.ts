@@ -172,10 +172,7 @@ function installBridgeListeners(): void {
       return;
     }
 
-    if (
-      data.type === 'snippet.insertAndRun:reply' ||
-      data.type === 'terminal.openAndRun:reply'
-    ) {
+    if (typeof data.type === 'string' && data.type.endsWith(':reply')) {
       const requestId = typeof data.requestId === 'string' ? data.requestId : '<no-id>';
       const ok = data.ok === true;
       const errMsg = typeof data.error === 'string' ? data.error : null;
@@ -559,6 +556,45 @@ export function sendSnippetToTab(opts: {
       type: 'snippet.insertAndRun',
       target: { path: opts.tabPath },
       code: opts.code,
+      requestId,
+    },
+    reg.origin,
+  );
+  return { delivered: true };
+}
+
+/**
+ * Ask the iframe to reload a notebook's in-memory model from disk.
+ * Paired with the server-side `appendCellToNotebook` REST flow:
+ * after the parent writes a cell to the .ipynb via /api/contents,
+ * this nudges JupyterLab to call `Context.revert()` on the matching
+ * NotebookPanel so the new cell shows up in the live UI without a
+ * manual page refresh.
+ *
+ * Best-effort: if the iframe extension isn't loaded (older Hub
+ * image), the file change still lands on disk — the user just has
+ * to refresh the iframe to see it.
+ */
+export function reloadDocFromDisk(opts: { tabPath: string }): SendSnippetResult {
+  const reg = getRegisteredJupyterIframe();
+  if (!reg) {
+    // eslint-disable-next-line no-console
+    console.warn('[lab-bridge] reloadDocFromDisk: no iframe registered — skipping nudge');
+    return { delivered: false };
+  }
+  const requestId = newRequestId();
+  // eslint-disable-next-line no-console
+  console.info('[lab-bridge] → doc.reload', {
+    targetOrigin: reg.origin,
+    tabPath: opts.tabPath,
+    requestId,
+  });
+  trackReply(requestId, 'doc.reload');
+  reg.window.postMessage(
+    {
+      ns: 'node',
+      type: 'doc.reload',
+      target: { path: opts.tabPath },
       requestId,
     },
     reg.origin,
