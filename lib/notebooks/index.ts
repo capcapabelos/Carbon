@@ -11,6 +11,8 @@ export {
   NotebookPathTakenError,
   NameInvalidError,
   KernelInvalidError,
+  NotebookDatasetNotFoundError,
+  DatasetNotFoundError,
 } from './errors';
 
 export type { NotebookErrorCode } from './errors';
@@ -25,8 +27,6 @@ export {
   getNotebookById,
   listNotebooks,
   updateNotebook,
-  archiveNotebook,
-  unarchiveNotebook,
   deleteNotebook,
 } from './queries';
 
@@ -35,6 +35,19 @@ export type {
   ListNotebooksInput,
   UpdateNotebookInput,
 } from './queries';
+
+export {
+  listNotebookDatasets,
+  pullNotebookDataset,
+  removeNotebookDataset,
+  getNotebookDatasetById,
+} from './notebookDatasets';
+
+export type {
+  NotebookDataset,
+  NotebookDatasetState,
+  PullNotebookDatasetInput,
+} from './notebookDatasets';
 
 export {
   validateNotebookName,

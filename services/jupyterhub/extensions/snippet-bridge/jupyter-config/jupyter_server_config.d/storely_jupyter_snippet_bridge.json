@@ -1,0 +1,7 @@
+{
+  "ServerApp": {
+    "jpserver_extensions": {
+      "storely_jupyter_snippet_bridge": true
+    }
+  }
+}

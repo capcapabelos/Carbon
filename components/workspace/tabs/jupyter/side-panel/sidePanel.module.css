@@ -1,0 +1,987 @@
+/* ═══════════════════════════════════════════════════════════════════
+   side-panel/sidePanel.module.css
+   Styles for the notebook side-panel — shared by SidePanel chrome and
+   the per-tab body components (DatasetsPanel, ObjectTypesPanel,
+   DashboardsPanel). Microsoft 11 / Fluent flavour:
+     • 8px hit-area radii, 6px on smaller chips
+     • 1px subtle borders, no heavy shadows
+     • Cubic ease-out for the slide-in (matches the iframe reflow)
+   ═══════════════════════════════════════════════════════════════════ */
+
+
+/* ── Animated wrapper ─────────────────────────────────────── */
+
+.panel,
+.panelOpen {
+  flex-shrink: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--ws-bg);
+  transition:
+    width 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+    border-right-width 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.panel {
+  width: 0;
+  border-right: 0 solid var(--ws-border, rgba(255, 255, 255, 0.07));
+}
+
+.panelOpen {
+  width: 320px;
+  border-right: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
+}
+
+
+/* ── Inner (fixed-width so contents don't reflow during slide) ── */
+
+.inner {
+  width: 320px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+
+/* ── Header ───────────────────────────────────────────────── */
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
+  flex-shrink: 0;
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.close {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 6px;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+  font-family: inherit;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.close:hover {
+  color: var(--ws-text);
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.04));
+  border-color: var(--ws-border, rgba(255, 255, 255, 0.07));
+}
+
+
+/* ── Body (scrollable region into which a Tab renders) ───── */
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════
+   Per-tab building blocks — shared by every panel body component.
+   Each Tab is just a different composition of these primitives.
+   ═══════════════════════════════════════════════════════════════════ */
+
+
+/* Tab outermost container — fills the body. */
+.tabRoot {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+
+/* ── Toolbar row (search input + add button) ─────────────── */
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
+  flex-shrink: 0;
+}
+
+.searchWrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.searchIcon {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ws-text-quaternary);
+  pointer-events: none;
+}
+
+.searchInput {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px 0 28px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  background: var(--ws-input-bg, var(--ws-bg));
+  color: var(--ws-text);
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
+  box-sizing: border-box;
+}
+
+.searchInput::placeholder {
+  color: var(--ws-text-quaternary);
+}
+
+.searchInput:focus {
+  border-color: rgba(243, 119, 38, 0.55);
+  box-shadow: 0 0 0 2px rgba(243, 119, 38, 0.12);
+}
+
+.addBtn,
+.addBtnActive {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #f37726;
+  background: #f37726;
+  color: #fff;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, transform 0.06s;
+  font-family: inherit;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.addBtn:hover,
+.addBtnActive {
+  background: #e76920;
+  border-color: #e76920;
+}
+
+.addBtn:active {
+  transform: translateY(1px);
+}
+
+.addBtn:focus-visible,
+.addBtnActive:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(243, 119, 38, 0.30);
+}
+
+
+/* ── Add-menu dropdown (anchored to the [+] button) ──────── */
+
+.addMenuWrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.addMenu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  min-width: 240px;
+  padding: 4px;
+  background: var(--ws-bg-elevated, var(--ws-bg));
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  border-radius: 8px;
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.10),
+    0 1px 2px rgba(0, 0, 0, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  animation: jpyAddMenuIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes jpyAddMenuIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.addMenuItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  color: var(--ws-text);
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background 0.1s;
+}
+
+.addMenuItem:hover,
+.addMenuItem:focus-visible {
+  outline: none;
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.05));
+}
+
+.addMenuIcon {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: rgba(243, 119, 38, 0.10);
+  color: #f37726;
+  flex-shrink: 0;
+}
+
+.addMenuText {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.addMenuLabel {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ws-text);
+}
+
+.addMenuHint {
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary);
+  line-height: 1.35;
+}
+
+
+/* ── Pulled-items list (the body below the toolbar) ──────── */
+
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+
+/* ── Pulled-item row (one binding) ───────────────────────── */
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
+  background: var(--ws-bg-elevated, transparent);
+  border-radius: 6px;
+  transition: background 0.1s, border-color 0.1s;
+  min-width: 0;
+}
+
+.item:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.04));
+}
+
+.itemIcon {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: rgba(243, 119, 38, 0.10);
+  color: #f37726;
+  flex-shrink: 0;
+}
+
+.itemMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.itemLabel {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.itemMeta {
+  font-size: 11px;
+  color: var(--ws-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.itemRemove {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 4px;
+  color: var(--ws-text-quaternary);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+  font-family: inherit;
+  padding: 0;
+  flex-shrink: 0;
+  opacity: 0;
+}
+
+.item:hover .itemRemove,
+.itemRemove:focus-visible {
+  opacity: 1;
+}
+
+.itemRemove:hover {
+  color: var(--ws-text);
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+  border-color: var(--ws-border, rgba(255, 255, 255, 0.07));
+}
+
+.itemRemove:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+
+/* ── Inline status messages (load/error above the list) ──── */
+
+.statusRow {
+  padding: 10px 16px;
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary);
+}
+
+.statusRowError {
+  padding: 10px 16px;
+  font-size: 11.5px;
+  color: #ef4444;
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════
+   Pulled-item EXPANDED view — the per-dataset configuration card.
+   Visual-only scaffold for now: dropdowns, action icons, code
+   snippets and tab switches don't run anything; they just lay the
+   surface that the hub-bridge phase will fill in.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.itemRow {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  color: inherit;
+  min-width: 0;
+}
+
+.itemRow:focus-visible {
+  outline: none;
+}
+
+.itemExpanded {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.10));
+  background: var(--ws-bg-elevated, var(--ws-bg));
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+/* — Title bar (sourceName + alias chips + ⋯ menu) — */
+.expandedHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
+}
+
+.expandedTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+
+.expandedTitle::-webkit-scrollbar { display: none; }
+
+.expandedAs {
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary);
+  flex-shrink: 0;
+}
+
+.codeChip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
+  color: var(--ws-text);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.codeChipAccent {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(243, 119, 38, 0.12);
+  border: 1px solid rgba(243, 119, 38, 0.25);
+  color: #f37726;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.dotsBtn {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 4px;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  font-family: inherit;
+  padding: 0;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.dotsBtn:hover {
+  color: var(--ws-text);
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+  border-color: var(--ws-border, rgba(255, 255, 255, 0.07));
+}
+
+/* — Section block — */
+.expSection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
+}
+
+.expSectionLabel {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ws-text);
+}
+
+.expSectionDesc {
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary);
+  line-height: 1.5;
+}
+
+/* — Dropdown (select-shaped button, decorative) — */
+.expDropdown {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.10));
+  background: var(--ws-input-bg, var(--ws-bg));
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ws-text);
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.12s, background 0.12s;
+  text-align: left;
+}
+
+.expDropdown:hover {
+  border-color: rgba(243, 119, 38, 0.45);
+}
+
+.expDropdownLabel {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.expDropdownIcon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ws-text-tertiary);
+  flex-shrink: 0;
+}
+
+.expDropdownWrap {
+  position: relative;
+}
+
+.expDropdownMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  padding: 4px;
+  background: var(--ws-bg-elevated, var(--ws-bg));
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.10));
+  border-radius: 6px;
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.10),
+    0 1px 2px rgba(0, 0, 0, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  animation: jpyAddMenuIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.expDropdownMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  color: var(--ws-text);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  transition: background 0.1s;
+}
+
+.expDropdownMenuItem:hover,
+.expDropdownMenuItem:focus-visible {
+  outline: none;
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.05));
+}
+
+.expDropdownMenuCheck {
+  width: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ws-text);
+  flex-shrink: 0;
+}
+
+.expDropdownMenuIcon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ws-text-tertiary);
+  flex-shrink: 0;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   Cell picker — popover menu attached to the snippet "Run" button.
+   Renders into document.body via portal so the card's overflow
+   clipping doesn't truncate the list. Anchor coords are computed
+   from the trigger button's getBoundingClientRect.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.cellPickerMenu {
+  position: fixed;
+  z-index: 10000;
+  width: 280px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--ws-bg-elevated, var(--ws-bg));
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.12));
+  border-radius: 6px;
+  box-shadow:
+    0 4px 16px rgba(0, 0, 0, 0.18),
+    0 1px 3px rgba(0, 0, 0, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  animation: jpyAddMenuIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cellPickerHeading {
+  padding: 8px 10px 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ws-text-tertiary);
+  border-bottom: 1px solid transparent;
+}
+
+.cellPickerEmpty {
+  padding: 12px 10px;
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary);
+  line-height: 1.45;
+  text-align: center;
+}
+
+.cellPickerNotice {
+  padding: 8px 10px 6px;
+  font-size: 11px;
+  color: var(--ws-text-quaternary);
+  line-height: 1.45;
+  font-style: italic;
+}
+
+.cellPickerDivider {
+  height: 1px;
+  background: var(--ws-border, rgba(255, 255, 255, 0.07));
+  margin: 4px 0;
+}
+
+.cellPickerItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  color: var(--ws-text);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  width: 100%;
+  min-width: 0;
+  transition: background 0.1s;
+}
+
+.cellPickerItem:hover,
+.cellPickerItem:focus-visible {
+  outline: none;
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.05));
+}
+
+.cellPickerItemPrimary {
+  font-weight: 600;
+}
+
+.cellPickerIcon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ws-text-tertiary);
+  flex-shrink: 0;
+}
+
+.cellPickerIndex {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ws-text-tertiary);
+  min-width: 18px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.cellPickerPreview {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cellPickerPreviewEmpty {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--ws-text-quaternary);
+  font-style: italic;
+}
+
+.cellPickerActiveBadge {
+  font-size: 9.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 5px;
+  border-radius: 3px;
+  background: rgba(243, 119, 38, 0.15);
+  color: #f37726;
+  flex-shrink: 0;
+}
+
+
+/* — Python variable input (write tab) — */
+.expVarInput {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.10));
+  background: var(--ws-input-bg, var(--ws-bg));
+  color: var(--ws-text);
+  border-radius: 6px;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
+  box-sizing: border-box;
+}
+
+.expVarInput::placeholder {
+  color: var(--ws-text-quaternary);
+}
+
+.expVarInput:focus {
+  border-color: rgba(243, 119, 38, 0.55);
+  box-shadow: 0 0 0 2px rgba(243, 119, 38, 0.12);
+}
+
+/* — Code-row header (label + small icon strip on the right) — */
+.expCodeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.expCodeRowLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ws-text);
+  min-width: 0;
+}
+
+.expCodeRowActions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.expCodeIconBtn {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 4px;
+  color: var(--ws-text-quaternary);
+  cursor: pointer;
+  font-family: inherit;
+  padding: 0;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.expCodeIconBtn:hover {
+  color: var(--ws-text);
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+  border-color: var(--ws-border, rgba(255, 255, 255, 0.07));
+}
+
+/* — Code block — */
+.expCodeBlock {
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--ws-input-bg, var(--ws-bg));
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--ws-text);
+  line-height: 1.55;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.expCodeBlock code {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+}
+
+/* Syntax-ish coloring (placeholder, pure visual) */
+.tokKeyword { color: #c084fc; }
+.tokIdent   { color: var(--ws-text); }
+.tokString  { color: #34d399; }
+.tokSymbol  { color: var(--ws-text-tertiary); }
+
+/* — Tabs (Read / Write) — */
+.expTabs {
+  display: flex;
+  border-bottom: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
+}
+
+.expTab,
+.expTabActive {
+  flex: 1;
+  padding: 9px 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: var(--ws-text-tertiary);
+  border-bottom: 2px solid transparent;
+  font-family: inherit;
+  transition: background 0.1s, color 0.1s, border-color 0.1s;
+}
+
+.expTab:hover {
+  color: var(--ws-text);
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.03));
+}
+
+.expTabActive {
+  color: var(--ws-text);
+  font-weight: 600;
+  border-bottom-color: #f37726;
+}
+
+/* — Collapse footer — */
+.expFooter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
+  color: var(--ws-text-tertiary);
+  font-size: 11.5px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.12s, color 0.12s;
+}
+
+.expFooter:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.04));
+  color: var(--ws-text);
+}
+
+
+/* ── Empty state shared by all tabs ──────────────────────── */
+
+.empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 40px 20px;
+}
+
+.emptyIcon {
+  width: 56px;
+  height: 56px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background: rgba(243, 119, 38, 0.10);
+  color: #f37726;
+  margin-bottom: 4px;
+}
+
+.emptyText {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ws-text);
+  margin: 0;
+}
+
+.emptyHint {
+  font-size: 12px;
+  color: var(--ws-text-tertiary);
+  line-height: 1.5;
+  margin: 0;
+  max-width: 240px;
+}
+
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ws-text);
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
+  border-radius: 4px;
+  vertical-align: -2px;
+}

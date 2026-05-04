@@ -57,6 +57,14 @@ COPY extensions/theme-bridge /tmp/theme-bridge
 RUN pip install /tmp/theme-bridge \
  && rm -rf /tmp/theme-bridge
 
+# Snippet bridge — server extension that receives code snippets from
+# the side-panel pickers and inserts/runs them in the targeted notebook
+# tab via JupyterLab commands. Same shape as the theme bridge: monkey-
+# patched LabHandler, postMessage handler, public Lab commands only.
+COPY extensions/snippet-bridge /tmp/snippet-bridge
+RUN pip install /tmp/snippet-bridge \
+ && rm -rf /tmp/snippet-bridge
+
 # Hub config + custom Authenticator
 WORKDIR /srv/jupyterhub
 

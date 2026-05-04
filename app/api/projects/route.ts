@@ -970,6 +970,43 @@ async function handleDELETE(request: NextRequest) {
 
   const table = type === 'project' ? 'user_projects' : 'project_files';
 
+  if (permanent && type === 'project') {
+    // Project hard-delete: cascade through every project_file (and its
+    // datasets) before dropping the project row, otherwise the FK
+    // project_files.project_id → user_projects(id) blocks the delete.
+    const { data: projectFiles } = await supabaseRLS
+      .from('project_files')
+      .select('id')
+      .eq('project_id', id);
+
+    const fileIds = (projectFiles || []).map(f => f.id);
+    if (fileIds.length > 0) {
+      const { data: linkedDs } = await supabaseRLS
+        .from('datasets')
+        .select('id')
+        .in('file_id', fileIds);
+
+      const dsIds = (linkedDs || []).map(d => d.id);
+      if (dsIds.length > 0) {
+        await supabaseRLS.from('dataset_rows').delete().in('dataset_id', dsIds);
+        await supabaseRLS.from('dataset_transactions').delete().in('dataset_id', dsIds);
+        await supabaseRLS.from('datasets').delete().in('id', dsIds);
+      }
+      await supabaseRLS.from('project_files').delete().in('id', fileIds);
+    }
+
+    const { error } = await supabaseRLS
+      .from('user_projects')
+      .delete()
+      .eq('id', id);
+
+    if (error) {
+      console.error('[Projects API] Project hard-delete error:', error);
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+    return NextResponse.json({ success: true, deleted: id, permanent: true });
+  }
+
   if (permanent) {
     // Hard delete — permanently remove + cascade to datasets
     // 1. Delete associated dataset_rows and datasets if this is a dataset file

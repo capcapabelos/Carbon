@@ -1,24 +1,25 @@
 // app/api/notebooks/[id]/route.ts
 //
-// Notebook detail — get / patch / delete (soft-archive by default).
+// Notebook detail — get / patch / delete.
 //
 // GET    /api/notebooks/:id            → { notebook }
 // PATCH  /api/notebooks/:id            body: { name?, description?, tags?, metadata? }
 //                                       also accepts { lastOpenedAt: 'now' } from the client
 //                                       when it opens the iframe — we set it to now() server-side.
 //                                       → { notebook }
-// DELETE /api/notebooks/:id            → { notebook } (state='archived')
-// DELETE /api/notebooks/:id?hard=1     → 204 (hard delete; rare)
+// DELETE /api/notebooks/:id            → 204 (hard delete: row + named server + workspace dir)
+//
+// Soft-archive was removed once the lifecycle UX (pause/resume) made
+// it redundant — pausing keeps the artifact and frees RAM, deleting
+// removes everything. Archive added a third state nobody asked for.
 
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import {
-  archiveNotebook,
   deleteNotebook,
   getNotebookById,
   notebookErrorResponse,
-  unarchiveNotebook,
   updateNotebook,
   validateNotebookName,
 } from '@/lib/notebooks';
@@ -77,14 +78,6 @@ export async function PATCH(
       if (body?.lastOpenedAt === 'now')   patch.lastOpenedAt = new Date().toISOString();
       if (body?.lastExecutedAt === 'now') patch.lastExecutedAt = new Date().toISOString();
 
-      // Unarchive shortcut: { state: 'active' } on PATCH revives a row.
-      if (body?.state === 'active') {
-        const restored = await unarchiveNotebook(supabaseRLS, id);
-        if (Object.keys(patch).length === 0) {
-          return NextResponse.json({ notebook: restored });
-        }
-      }
-
       const notebook = await updateNotebook(supabaseRLS, id, patch);
       return NextResponse.json({ notebook });
     } catch (err) {
@@ -94,7 +87,7 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  request: NextRequest,
+  _request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   return withRLSContext(async () => {
@@ -104,72 +97,66 @@ export async function DELETE(
     const { id } = await params;
     if (!id) return NextResponse.json({ error: 'id_required' }, { status: 400 });
 
-    const hard = request.nextUrl.searchParams.get('hard') === '1';
-
     try {
-      if (hard) {
-        // Capture creator + workspaceId BEFORE the row vanishes —
-        // both are needed for Hub-side cleanup (creator → which user
-        // owns the named server; workspaceId → which dir to rm).
-        let createdBy: string | null = null;
-        let workspaceId: string | null = null;
-        try {
-          const existing = await getNotebookById(supabaseRLS, id);
-          createdBy = existing.createdBy ?? ctx.userId;
-          workspaceId = existing.workspaceId;
-        } catch {
-          // Already gone or RLS-hidden; nothing to clean up on the Hub.
-        }
-
-        await deleteNotebook(supabaseRLS, id);
-
-        // Hub cleanup runs in two best-effort passes:
-        //   1. Stop+remove the named server (frees memory + Hub record).
-        //   2. rm -rf the per-artifact /workspace/<ws>/<id>/ dir via
-        //      the storely-platform managed service.
-        // Both are best-effort — we already deleted the DB row, so the
-        // user shouldn't see a failure on a successful delete. Hub
-        // misconfiguration is logged louder because it would silently
-        // leak resources on every future delete.
-        if (createdBy) {
-          try {
-            await stopNotebookServer({ clerkUserId: createdBy, notebookId: id });
-          } catch (stopErr) {
-            if (
-              stopErr instanceof HubError &&
-              (stopErr.code === 'HUB_TOKEN_MISSING' || stopErr.code === 'HUB_NOT_CONFIGURED')
-            ) {
-              console.warn('[notebooks/delete] Hub misconfigured:', stopErr.message);
-            } else if (
-              stopErr instanceof HubError &&
-              stopErr.code === 'HUB_USER_NOT_FOUND'
-            ) {
-              // Server was never spawned or already culled; not an error.
-            } else {
-              console.warn('[notebooks/delete] named-server stop skipped:', stopErr);
-            }
-          }
-        }
-
-        if (workspaceId) {
-          try {
-            await deleteNotebookWorkspaceDir({ workspaceId, notebookId: id });
-          } catch (fsErr) {
-            if (
-              fsErr instanceof HubError &&
-              (fsErr.code === 'HUB_TOKEN_MISSING' || fsErr.code === 'HUB_NOT_CONFIGURED')
-            ) {
-              console.warn('[notebooks/delete] Hub misconfigured (FS dir):', fsErr.message);
-            } else {
-              console.warn('[notebooks/delete] FS dir cleanup skipped:', fsErr);
-            }
-          }
-        }
-
-        return new NextResponse(null, { status: 204 });
+      // Capture creator + workspaceId BEFORE the row vanishes — both
+      // are needed for Hub-side cleanup (creator → which user owns
+      // the named server; workspaceId → which dir to rm).
+      let createdBy: string | null = null;
+      let workspaceId: string | null = null;
+      try {
+        const existing = await getNotebookById(supabaseRLS, id);
+        createdBy = existing.createdBy ?? ctx.userId;
+        workspaceId = existing.workspaceId;
+      } catch {
+        // Already gone or RLS-hidden; nothing to clean up on the Hub.
       }
-      const notebook = await archiveNotebook(supabaseRLS, id);
-      return NextResponse.json({ notebook });
+
+      await deleteNotebook(supabaseRLS, id);
+
+      // Hub cleanup runs in two best-effort passes:
+      //   1. Stop+remove the named server (frees memory + Hub record).
+      //   2. rm -rf the per-artifact /workspace/<ws>/<id>/ dir via
+      //      the storely-platform managed service.
+      // Both are best-effort — we already deleted the DB row, so the
+      // user shouldn't see a failure on a successful delete. Hub
+      // misconfiguration is logged louder because it would silently
+      // leak resources on every future delete.
+      if (createdBy) {
+        try {
+          await stopNotebookServer({ clerkUserId: createdBy, notebookId: id });
+        } catch (stopErr) {
+          if (
+            stopErr instanceof HubError &&
+            (stopErr.code === 'HUB_TOKEN_MISSING' || stopErr.code === 'HUB_NOT_CONFIGURED')
+          ) {
+            console.warn('[notebooks/delete] Hub misconfigured:', stopErr.message);
+          } else if (
+            stopErr instanceof HubError &&
+            stopErr.code === 'HUB_USER_NOT_FOUND'
+          ) {
+            // Server was never spawned or already culled; not an error.
+          } else {
+            console.warn('[notebooks/delete] named-server stop skipped:', stopErr);
+          }
+        }
+      }
+
+      if (workspaceId) {
+        try {
+          await deleteNotebookWorkspaceDir({ workspaceId, notebookId: id });
+        } catch (fsErr) {
+          if (
+            fsErr instanceof HubError &&
+            (fsErr.code === 'HUB_TOKEN_MISSING' || fsErr.code === 'HUB_NOT_CONFIGURED')
+          ) {
+            console.warn('[notebooks/delete] Hub misconfigured (FS dir):', fsErr.message);
+          } else {
+            console.warn('[notebooks/delete] FS dir cleanup skipped:', fsErr);
+          }
+        }
+      }
+
+      return new NextResponse(null, { status: 204 });
     } catch (err) {
       return notebookErrorResponse(err);
     }

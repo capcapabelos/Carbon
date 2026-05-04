@@ -18,12 +18,19 @@
 'use client';
 
 import React, { useCallback, useMemo, useState } from 'react';
-import { ChevronLeft } from 'lucide-react';
+import {
+  ChevronLeft,
+  Settings,
+} from 'lucide-react';
 import { useOrganization, useUser } from '@clerk/nextjs';
 import { canSpawnJupyterKernel } from '@/lib/ml/jupyter/buildIframeUrl';
 import type { Notebook } from '@/lib/notebooks/types';
 import JupyterHomeView from './JupyterHomeView';
 import JupyterEmbed from './JupyterEmbed';
+import ServerStatus from './ServerStatus';
+import SidePanel from './side-panel/SidePanel';
+import { RAIL_PANELS, type RailPanelId } from './side-panel/panels';
+import { useNotebookServerLifecycle } from './useNotebookServerLifecycle';
 import styles from './jupyter.module.css';
 
 
@@ -73,6 +80,23 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
     : '';
 
   const [selected, setSelected] = useState<Notebook | null>(null);
+  const [activePanel, setActivePanel] = useState<RailPanelId | null>(null);
+
+  // Real lifecycle: GET /api/notebooks/:id/server with adaptive
+  // polling + visibility-based check. Drives the iframe overlay +
+  // the status pill in the topNav. The hook handles the empty case
+  // (selected==null) by entering 'checking' until a real id arrives.
+  const lifecycle = useNotebookServerLifecycle(selected?.id ?? null);
+
+  // When the user leaves the embed (back to home) we collapse any open
+  // side-panel — otherwise re-entering a different notebook would
+  // briefly flash the previous panel state, which feels janky.
+  const closePanel = useCallback(() => setActivePanel(null), []);
+  const togglePanel = useCallback(
+    (id: RailPanelId) =>
+      setActivePanel((current) => (current === id ? null : id)),
+    [],
+  );
 
   const handleOpen = useCallback((notebook: Notebook) => {
     setSelected(notebook);
@@ -84,7 +108,10 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
     }).catch(() => { /* non-fatal: open already happened */ });
   }, []);
 
-  const handleBack = useCallback(() => setSelected(null), []);
+  const handleBack = useCallback(() => {
+    setSelected(null);
+    closePanel();
+  }, [closePanel]);
 
   // ── Loading: Clerk hydration ──
   if (!userLoaded || !orgLoaded) {
@@ -144,12 +171,41 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
             <span className={styles.breadcrumbCurrent} title={selected.name}>{selected.name}</span>
           </>
         }
+        actions={
+          <ServerStatus
+            status={lifecycle.status}
+            errorMessage={lifecycle.error}
+            onPause={lifecycle.pause}
+            onResume={lifecycle.resume}
+            onRestart={lifecycle.restart}
+            onRetry={lifecycle.refresh}
+          />
+        }
       >
-        <JupyterEmbed
-          hubUrl={hubUrl}
-          serverName={selected.id}
-          embedKey={selected.id}
-        />
+        <div className={styles.embedBody}>
+          <EmbedLeftRail
+            activePanel={activePanel}
+            onTogglePanel={togglePanel}
+          />
+          <SidePanel
+            activePanel={activePanel}
+            notebookId={selected.id}
+            onClose={closePanel}
+          />
+          <div className={styles.embedFrame}>
+            <div className={styles.embedFrameInner}>
+              <JupyterEmbed
+                hubUrl={hubUrl}
+                serverName={selected.id}
+                embedKey={selected.id}
+                lifecycleStatus={lifecycle.status}
+                lifecycleError={lifecycle.error}
+                onResume={lifecycle.resume}
+                onRetry={lifecycle.refresh}
+              />
+            </div>
+          </div>
+        </div>
       </Shell>
     );
   }
@@ -170,9 +226,11 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
 function Shell({
   children,
   breadcrumb,
+  actions,
 }: {
   children: React.ReactNode;
   breadcrumb?: React.ReactNode;
+  actions?: React.ReactNode;
 }) {
   return (
     <div className={styles.container}>
@@ -185,11 +243,76 @@ function Shell({
         ) : (
           <span className={styles.topNavTitle}>Jupyter</span>
         )}
+        {actions && <div className={styles.topNavRight}>{actions}</div>}
       </div>
       <div className={styles.body}>{children}</div>
     </div>
   );
 }
+
+
+// ─────────────────────────────────────────────────────────────────
+// Embed chrome — left rail + top-right action slot
+//
+// The rail iterates the panel registry from side-panel/panels.tsx so
+// adding a new tab is a one-line edit there (id + label + icon +
+// Body component). The SidePanel itself owns the slide animation and
+// the chrome — see side-panel/SidePanel.tsx.
+// ─────────────────────────────────────────────────────────────────
+
+function EmbedLeftRail({
+  activePanel,
+  onTogglePanel,
+}: {
+  activePanel: RailPanelId | null;
+  onTogglePanel: (id: RailPanelId) => void;
+}) {
+  return (
+    <nav className={styles.leftRail} aria-label="Notebook tools">
+      <div className={styles.railGroup}>
+        {RAIL_PANELS.map((p) => (
+          <RailItem
+            key={p.id}
+            icon={p.icon}
+            label={p.label}
+            active={activePanel === p.id}
+            onClick={() => onTogglePanel(p.id)}
+          />
+        ))}
+      </div>
+      <div className={styles.railGroupBottom}>
+        <RailItem icon={Settings} label="Notebook settings" disabled />
+      </div>
+    </nav>
+  );
+}
+
+
+function RailItem({
+  icon: Icon, label, active, onClick, disabled,
+}: {
+  icon: React.ComponentType<{ size?: number }>;
+  label: string;
+  active?: boolean;
+  onClick?: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className={active ? styles.railItemActive : styles.railItem}
+      title={disabled ? `${label} — coming soon` : label}
+      aria-label={label}
+      aria-pressed={active ? true : undefined}
+      onClick={onClick}
+      disabled={disabled}
+    >
+      <Icon size={18} />
+    </button>
+  );
+}
+
+
 
 
 function Loading({ message }: { message: string }) {

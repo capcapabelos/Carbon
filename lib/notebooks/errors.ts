@@ -12,8 +12,13 @@ export type NotebookErrorCode =
   | 'NOTEBOOK_LOOKUP_FAILED'
   | 'NOTEBOOK_LIST_FAILED'
   | 'NOTEBOOK_UPDATE_FAILED'
-  | 'NOTEBOOK_ARCHIVE_FAILED'
   | 'NOTEBOOK_DELETE_FAILED'
+  | 'NOTEBOOK_DATASET_NOT_FOUND'
+  | 'NOTEBOOK_DATASET_INSERT_FAILED'
+  | 'NOTEBOOK_DATASET_LOOKUP_FAILED'
+  | 'NOTEBOOK_DATASET_LIST_FAILED'
+  | 'NOTEBOOK_DATASET_DELETE_FAILED'
+  | 'DATASET_NOT_FOUND'
   | 'NAME_INVALID'
   | 'KERNEL_INVALID';
 
@@ -56,5 +61,17 @@ export class NameInvalidError extends NotebookError {
 export class KernelInvalidError extends NotebookError {
   constructor(kernel: string) {
     super('KERNEL_INVALID', `invalid kernel spec: ${kernel}`);
+  }
+}
+
+export class NotebookDatasetNotFoundError extends NotebookError {
+  constructor(detail: string) {
+    super('NOTEBOOK_DATASET_NOT_FOUND', `notebook_dataset not found: ${detail}`);
+  }
+}
+
+export class DatasetNotFoundError extends NotebookError {
+  constructor(detail: string) {
+    super('DATASET_NOT_FOUND', `dataset not found: ${detail}`);
   }
 }

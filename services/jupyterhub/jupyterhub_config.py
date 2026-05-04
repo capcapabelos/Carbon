@@ -488,7 +488,8 @@ if _allowed_ancestors:
         "    'xsrf_cookie_kwargs': {'samesite': 'None', 'secure': True},\n"
         "}\n"
         "c.LabApp.expose_app_in_browser = True\n"
-        f"os.environ['STORELY_THEME_BRIDGE_ORIGINS'] = {','.join(_allowed_ancestors)!r}\n",
+        f"os.environ['STORELY_THEME_BRIDGE_ORIGINS'] = {','.join(_allowed_ancestors)!r}\n"
+        f"os.environ['STORELY_SNIPPET_BRIDGE_ORIGINS'] = {','.join(_allowed_ancestors)!r}\n",
         encoding="utf-8",
     )
     # World-readable so the unprivileged spawned user can load it.

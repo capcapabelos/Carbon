@@ -1,0 +1,242 @@
+// components/workspace/tabs/jupyter/useNotebookServerLifecycle.ts
+//
+// React hook that owns the lifecycle of a notebook artifact's
+// JupyterHub named server from the frontend's perspective.
+//
+// State machine (six states):
+//
+//   checking   — initial fetch in flight, no UI decision yet
+//   running    — server is up; iframe should render normally
+//   paused     — server is down (idle-culled or never spawned); show overlay
+//   resuming   — POST in flight or Hub reports `pending=spawn`; show overlay+spinner
+//   pausing    — DELETE in flight or Hub reports `pending=stop`; show overlay+spinner
+//   error      — last operation failed; show overlay+retry; no auto-poll
+//
+// Polling cadence — adaptive so we are responsive when the user is
+// actively waiting and quiet when there's nothing to watch:
+//
+//   running     → 60 000 ms  (background, catches idle culler)
+//   paused      → 30 000 ms  (cheap, in case Hub spawned us externally)
+//   resuming    →  1 500 ms  (user is waiting; need fast UI updates)
+//   pausing     →  1 500 ms  (same)
+//   checking    → no poll    (already in flight)
+//   error       → no poll    (wait for user retry)
+//
+// On top of cadence-based polling, every `visibilitychange → visible`
+// triggers an immediate refresh — that's what catches the
+// "back-from-the-night" case where the page was hidden long enough
+// for the Hub idle culler to stop the server.
+//
+// Mutations (resume / pause / restart) optimistically set a
+// transitioning state, then issue the request; the server returns
+// the fresh status so we apply it without an extra GET. Failures
+// reset to 'error' with the message string.
+//
+// All async paths are guarded against unmount + notebookId change
+// via AbortController + a mounted ref.
+
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  NamedServerInfo,
+  NamedServerStatus,
+} from '@/lib/notebooks/jupyterContents';
+
+export type LifecycleStatus =
+  | 'checking'
+  | NamedServerStatus
+  | 'error';
+
+interface LifecycleState {
+  status: LifecycleStatus;
+  error: string | null;
+}
+
+export interface UseNotebookServerLifecycle {
+  status: LifecycleStatus;
+  error: string | null;
+  /** Re-issue a status check without changing the local state first.
+   *  Used by the UI's "Retry" button after errors. */
+  refresh: () => Promise<void>;
+  /** Resume / spawn. Idempotent on the server side. */
+  resume: () => Promise<void>;
+  /** Pause without removing the Hub record (preserves notebook_dir). */
+  pause: () => Promise<void>;
+  /** Pause + resume in one trip; same end-state as `resume()` from
+   *  paused, but cleanly bounces a hung kernel. */
+  restart: () => Promise<void>;
+}
+
+const POLL_INTERVAL_MS: Record<LifecycleStatus, number | null> = {
+  checking: null,
+  running:   60_000,
+  paused:    30_000,
+  resuming:    1_500,
+  pausing:     1_500,
+  error:    null,
+};
+
+
+export function useNotebookServerLifecycle(
+  notebookId: string | null,
+): UseNotebookServerLifecycle {
+  const [state, setState] = useState<LifecycleState>({
+    status: 'checking',
+    error: null,
+  });
+
+  // Ref-based controls so async work can self-cancel without
+  // dragging extra deps through the useCallback chain.
+  const mountedRef = useRef(true);
+  const abortRef = useRef<AbortController | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Track the latest notebookId so a stale in-flight response from a
+  // previous notebook can't bleed into the new one's state.
+  const activeNotebookIdRef = useRef<string | null>(notebookId);
+  useEffect(() => { activeNotebookIdRef.current = notebookId; }, [notebookId]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+    };
+  }, []);
+
+  // ── Status fetch (GET) ───────────────────────────────────
+  const fetchStatus = useCallback(async (id: string): Promise<NamedServerInfo> => {
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    const res = await fetch(`/api/notebooks/${id}/server`, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: ctrl.signal,
+    });
+    const body = await res.json().catch(() => ({} as any));
+    if (!res.ok) {
+      throw new Error(body?.message || body?.error || `HTTP ${res.status}`);
+    }
+    return body as NamedServerInfo;
+  }, []);
+
+  const refresh = useCallback(async (): Promise<void> => {
+    const id = activeNotebookIdRef.current;
+    if (!id) return;
+    try {
+      const info = await fetchStatus(id);
+      if (!mountedRef.current || activeNotebookIdRef.current !== id) return;
+      setState({ status: info.status, error: null });
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+      if (!mountedRef.current || activeNotebookIdRef.current !== id) return;
+      setState({
+        status: 'error',
+        error: err instanceof Error ? err.message : 'Status check failed',
+      });
+    }
+  }, [fetchStatus]);
+
+  // ── Mount + notebookId change: kick off initial check ────
+  useEffect(() => {
+    if (!notebookId) {
+      setState({ status: 'checking', error: null });
+      return;
+    }
+    setState({ status: 'checking', error: null });
+    refresh();
+    // refresh closes over activeNotebookIdRef which we just updated above
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notebookId]);
+
+  // ── Cadence-based polling ─────────────────────────────────
+  // setInterval (not setTimeout) so the loop self-reprograms even
+  // when refresh() doesn't change the state — without this, a long
+  // `pausing` or `resuming` transition that returns the same status
+  // on every poll would silently stop checking after the first
+  // tick (React skips the re-render → useEffect doesn't re-run →
+  // a setTimeout-based loop dies).
+  useEffect(() => {
+    if (!notebookId) return;
+    const interval = POLL_INTERVAL_MS[state.status];
+    if (interval == null) return;
+
+    pollTimerRef.current = setInterval(() => {
+      refresh();
+    }, interval);
+
+    return () => {
+      if (pollTimerRef.current) {
+        clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+  }, [notebookId, state.status, refresh]);
+
+  // ── Visibility-based immediate check ──────────────────────
+  // Catches the "tab hidden overnight, idle culler killed the
+  // server" case: the moment the user comes back to the tab we
+  // verify the status before they realise the iframe is broken.
+  useEffect(() => {
+    if (!notebookId) return;
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        refresh();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [notebookId, refresh]);
+
+  // ── Mutations (resume / pause / restart) ──────────────────
+  const callMutation = useCallback(async (
+    method: 'POST' | 'DELETE',
+    pathSuffix: string,
+    optimisticStatus: 'resuming' | 'pausing',
+  ): Promise<void> => {
+    const id = activeNotebookIdRef.current;
+    if (!id) return;
+    setState({ status: optimisticStatus, error: null });
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+
+    try {
+      const res = await fetch(`/api/notebooks/${id}/server${pathSuffix}`, {
+        method,
+        cache: 'no-store',
+        signal: ctrl.signal,
+      });
+      const body = await res.json().catch(() => ({} as any));
+      if (!res.ok) {
+        throw new Error(body?.message || body?.error || `HTTP ${res.status}`);
+      }
+      if (!mountedRef.current || activeNotebookIdRef.current !== id) return;
+      const info = body as NamedServerInfo;
+      setState({ status: info.status, error: null });
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+      if (!mountedRef.current || activeNotebookIdRef.current !== id) return;
+      setState({
+        status: 'error',
+        error: err instanceof Error ? err.message : 'Operation failed',
+      });
+    }
+  }, []);
+
+  const resume  = useCallback(() => callMutation('POST',   '',         'resuming'), [callMutation]);
+  const pause   = useCallback(() => callMutation('DELETE', '',         'pausing'),  [callMutation]);
+  const restart = useCallback(() => callMutation('POST',   '/restart', 'resuming'), [callMutation]);
+
+  return {
+    status: state.status,
+    error: state.error,
+    refresh,
+    resume,
+    pause,
+    restart,
+  };
+}

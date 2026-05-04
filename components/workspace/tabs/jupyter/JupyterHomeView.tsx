@@ -15,13 +15,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { MoreHorizontal, Pencil, Archive, ArchiveRestore, Trash2 } from 'lucide-react';
-import type { Notebook, NotebookState } from '@/lib/notebooks/types';
+import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import type { Notebook } from '@/lib/notebooks/types';
 import NewNotebookDialog from './NewNotebookDialog';
 import styles from './jupyter.module.css';
 
 
-type HomeTab = 'recents' | 'all' | 'archived';
+type HomeTab = 'recents' | 'all';
 
 interface JupyterHomeViewProps {
   userId: string;
@@ -38,15 +38,12 @@ export default function JupyterHomeView({ userId, onOpen }: JupyterHomeViewProps
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
 
-  const stateFor = (t: HomeTab): NotebookState =>
-    t === 'archived' ? 'archived' : 'active';
-
-  const refresh = useCallback(async (t: HomeTab) => {
+  const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const res = await fetch(
-        `/api/notebooks?state=${stateFor(t)}&limit=200`,
+        `/api/notebooks?state=active&limit=200`,
         { cache: 'no-store' },
       );
       const body = await res.json().catch(() => ({} as any));
@@ -60,7 +57,7 @@ export default function JupyterHomeView({ userId, onOpen }: JupyterHomeViewProps
     }
   }, []);
 
-  useEffect(() => { refresh(tab); }, [tab, refresh]);
+  useEffect(() => { refresh(); }, [refresh]);
 
   // Close any open row menu on outside click
   useEffect(() => {
@@ -113,41 +110,13 @@ export default function JupyterHomeView({ userId, onOpen }: JupyterHomeViewProps
     }
   }
 
-  async function handleArchive(id: string) {
-    try {
-      const res = await fetch(`/api/notebooks/${id}`, { method: 'DELETE' });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({} as any));
-        throw new Error(body?.message || body?.error || `HTTP ${res.status}`);
-      }
-      setNotebooks((curr) => curr.filter((n) => n.id !== id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Archive failed');
-    }
-  }
-
-  async function handleUnarchive(id: string) {
-    try {
-      const res = await fetch(`/api/notebooks/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state: 'active' }),
-      });
-      const body = await res.json().catch(() => ({} as any));
-      if (!res.ok) throw new Error(body?.message || body?.error || `HTTP ${res.status}`);
-      setNotebooks((curr) => curr.filter((n) => n.id !== id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unarchive failed');
-    }
-  }
-
-  async function handleHardDelete(id: string) {
+  async function handleDelete(id: string) {
     const confirmed = window.confirm(
-      'Permanently delete this notebook? The .ipynb file may persist on disk until reconciliation runs.',
+      'Delete this notebook? The kernel server is stopped, the workspace files are removed, and this cannot be undone.',
     );
     if (!confirmed) return;
     try {
-      const res = await fetch(`/api/notebooks/${id}?hard=1`, { method: 'DELETE' });
+      const res = await fetch(`/api/notebooks/${id}`, { method: 'DELETE' });
       if (!res.ok && res.status !== 204) {
         const body = await res.json().catch(() => ({} as any));
         throw new Error(body?.message || body?.error || `HTTP ${res.status}`);
@@ -200,7 +169,7 @@ export default function JupyterHomeView({ userId, onOpen }: JupyterHomeViewProps
             <button
               type="button"
               className={styles.homeErrorRetry}
-              onClick={() => refresh(tab)}
+              onClick={() => refresh()}
             >
               Retry
             </button>
@@ -209,7 +178,7 @@ export default function JupyterHomeView({ userId, onOpen }: JupyterHomeViewProps
 
         {/* ── Tabs ───────────────────────────────────────────────── */}
         <div className={styles.homeTabs}>
-          {(['recents', 'all', 'archived'] as HomeTab[]).map((t) => (
+          {(['recents', 'all'] as HomeTab[]).map((t) => (
             <button
               key={t}
               type="button"
@@ -234,7 +203,7 @@ export default function JupyterHomeView({ userId, onOpen }: JupyterHomeViewProps
               <div className={styles.spinner} /> Loading…
             </div>
           ) : filtered.length === 0 ? (
-            <EmptyState tab={tab} hasSearch={!!search.trim()} onNew={() => setDialogOpen(true)} />
+            <EmptyState hasSearch={!!search.trim()} onNew={() => setDialogOpen(true)} />
           ) : (
             filtered.map((nb) => (
               <NotebookRow
@@ -251,9 +220,7 @@ export default function JupyterHomeView({ userId, onOpen }: JupyterHomeViewProps
                 onRenameStart={() => { setRenamingId(nb.id); setMenuFor(null); }}
                 onRenameSubmit={(name) => handleRename(nb.id, name)}
                 onRenameCancel={() => setRenamingId(null)}
-                onArchive={() => { handleArchive(nb.id); setMenuFor(null); }}
-                onUnarchive={() => { handleUnarchive(nb.id); setMenuFor(null); }}
-                onHardDelete={() => { handleHardDelete(nb.id); setMenuFor(null); }}
+                onDelete={() => { handleDelete(nb.id); setMenuFor(null); }}
               />
             ))
           )}
@@ -288,18 +255,15 @@ interface NotebookRowProps {
   onRenameStart: () => void;
   onRenameSubmit: (name: string) => void;
   onRenameCancel: () => void;
-  onArchive: () => void;
-  onUnarchive: () => void;
-  onHardDelete: () => void;
+  onDelete: () => void;
 }
 
 function NotebookRow({
   notebook, viewerUserId, menuOpen, renaming,
   onOpen, onMenuToggle,
   onRenameStart, onRenameSubmit, onRenameCancel,
-  onArchive, onUnarchive, onHardDelete,
+  onDelete,
 }: NotebookRowProps) {
-  const isArchived = notebook.state === 'archived';
   // The creator label gracefully degrades: "You" when the viewer is the
   // creator (most common case), "Teammate" for everyone else (we don't
   // resolve the Clerk user_id → display name client-side; that's
@@ -311,7 +275,7 @@ function NotebookRow({
 
   return (
     <div
-      className={isArchived ? `${styles.notebookRow} ${styles.notebookRowArchived}` : styles.notebookRow}
+      className={styles.notebookRow}
       onClick={renaming ? undefined : onOpen}
       role="button"
       tabIndex={0}
@@ -356,22 +320,11 @@ function NotebookRow({
 
       {menuOpen && (
         <div className={styles.notebookMenu} onClick={(e) => e.stopPropagation()}>
-          {!isArchived && (
-            <button type="button" className={styles.notebookMenuItem} onClick={onRenameStart}>
-              <Pencil size={13} /> Rename
-            </button>
-          )}
-          {isArchived ? (
-            <button type="button" className={styles.notebookMenuItem} onClick={onUnarchive}>
-              <ArchiveRestore size={13} /> Restore
-            </button>
-          ) : (
-            <button type="button" className={styles.notebookMenuItem} onClick={onArchive}>
-              <Archive size={13} /> Archive
-            </button>
-          )}
-          <button type="button" className={styles.notebookMenuItemDanger} onClick={onHardDelete}>
-            <Trash2 size={13} /> Delete permanently
+          <button type="button" className={styles.notebookMenuItem} onClick={onRenameStart}>
+            <Pencil size={13} /> Rename
+          </button>
+          <button type="button" className={styles.notebookMenuItemDanger} onClick={onDelete}>
+            <Trash2 size={13} /> Delete
           </button>
         </div>
       )}
@@ -407,23 +360,14 @@ function RenameInput({
 
 
 function EmptyState({
-  tab, hasSearch, onNew,
-}: { tab: HomeTab; hasSearch: boolean; onNew: () => void }) {
+  hasSearch, onNew,
+}: { hasSearch: boolean; onNew: () => void }) {
   if (hasSearch) {
     return (
       <div className={styles.homeTableEmpty}>
         <EmptyTableIcon />
         <span className={styles.homeTableEmptyText}>No notebooks match</span>
         <span className={styles.homeTableEmptyHint}>Try a different search.</span>
-      </div>
-    );
-  }
-  if (tab === 'archived') {
-    return (
-      <div className={styles.homeTableEmpty}>
-        <EmptyTableIcon />
-        <span className={styles.homeTableEmptyText}>No archived notebooks</span>
-        <span className={styles.homeTableEmptyHint}>Notebooks you archive land here.</span>
       </div>
     );
   }
@@ -483,7 +427,7 @@ function EmptyTableIcon() {
 // ─────────────────────────────────────────────────────────────────
 
 function tabLabel(t: HomeTab): string {
-  return ({ recents: 'Recents', all: 'All', archived: 'Archived' } as const)[t];
+  return ({ recents: 'Recents', all: 'All' } as const)[t];
 }
 
 function formatRelative(iso: string | null): string {

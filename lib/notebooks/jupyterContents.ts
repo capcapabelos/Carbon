@@ -255,6 +255,39 @@ async function ensureNamedServerRunning(
 }
 
 // ─────────────────────────────────────────────────────────────────
+// Server status enum — UX projection of Hub's per-server dict
+//
+// JupyterHub's /hub/api/users/<u> returns `servers: { [name]: {ready,
+// pending} }`. We collapse those raw flags into four states the
+// frontend actually needs to render:
+//
+//   running   ↔  ready=true
+//   resuming  ↔  pending='spawn'  (spawn in progress)
+//   pausing   ↔  pending='stop'   (stop in progress, e.g. idle culler)
+//   paused    ↔  ready=false && pending=null  OR  no entry at all
+//
+// "missing" (no entry) collapses into `paused` because for the user
+// the effect is identical: "click resume to bring the kernel back".
+// ─────────────────────────────────────────────────────────────────
+
+export type NamedServerStatus = 'running' | 'paused' | 'resuming' | 'pausing';
+
+export interface NamedServerInfo {
+  status: NamedServerStatus;
+  /** Raw `pending` value from the Hub when in transition; null otherwise. */
+  pending: 'spawn' | 'stop' | null;
+}
+
+function deriveServerStatus(server: HubServerInfo | undefined | null): NamedServerInfo {
+  if (!server) return { status: 'paused', pending: null };
+  if (server.pending === 'spawn') return { status: 'resuming', pending: 'spawn' };
+  if (server.pending === 'stop')  return { status: 'pausing',  pending: 'stop'  };
+  if (server.ready === true)      return { status: 'running',  pending: null    };
+  return { status: 'paused', pending: null };
+}
+
+
+// ─────────────────────────────────────────────────────────────────
 // Public API — what /api/notebooks calls
 // ─────────────────────────────────────────────────────────────────
 
@@ -361,6 +394,81 @@ export async function deleteNotebookWorkspaceDir(
   );
 }
 
+export interface GetNamedServerStatusInput {
+  clerkUserId: string;
+  notebookId: string;
+}
+
+/**
+ * Read the lifecycle status of a notebook artifact's named server.
+ * Single Hub API call (`GET /hub/api/users/<u>`); the server dict is
+ * collapsed into the four-state enum the UX cares about.
+ *
+ * Treated as best-effort observability: any Hub-level error
+ * (unreachable, auth, etc.) propagates as HubError so the API layer
+ * can surface a 502 — the frontend will fall back to its `paused`
+ * presentation if the status check itself fails, so the user always
+ * has a path forward (click Resume).
+ */
+export async function getNamedServerStatus(
+  input: GetNamedServerStatusInput,
+): Promise<NamedServerInfo> {
+  if (!input.clerkUserId || !input.notebookId) {
+    throw new HubError(
+      'HUB_USER_LOOKUP_FAILED',
+      'getNamedServerStatus requires both clerkUserId and notebookId.',
+    );
+  }
+  const username = clerkIdToHubUsername(input.clerkUserId);
+  const info = await getHubUser(username);
+  // Hub user record may not exist yet (e.g. user never opened /hub/login
+  // and we skipped provisioning) — that's a paused state for our UX.
+  if (!info) return { status: 'paused', pending: null };
+  return deriveServerStatus(info.servers?.[input.notebookId]);
+}
+
+
+export interface PauseNamedServerInput {
+  clerkUserId: string;
+  notebookId: string;
+}
+
+/**
+ * Pause (stop) a notebook artifact's named server WITHOUT removing
+ * the Hub record. Equivalent to what the idle culler does — frees
+ * RAM but preserves the server's identity so a subsequent resume
+ * re-spawns the SAME server name (and thus the same notebook_dir on
+ * disk). Distinct from {@link stopNotebookServer} which uses
+ * `?remove=true` for hard-delete cleanup and would force a brand-new
+ * named-server allocation on next start.
+ *
+ * Idempotent: 404 ("never existed" or "already gone") counts as
+ * success — the desired end-state (server not running) is reached.
+ */
+export async function pauseNamedServer(
+  input: PauseNamedServerInput,
+): Promise<void> {
+  if (!input.clerkUserId || !input.notebookId) {
+    throw new HubError(
+      'HUB_NAMED_SERVER_PAUSE_FAILED',
+      'pauseNamedServer requires both clerkUserId and notebookId.',
+    );
+  }
+  const username = clerkIdToHubUsername(input.clerkUserId);
+  const res = await hubFetch(namedServerPath(username, input.notebookId), {
+    method: 'DELETE',
+    timeoutMs: 30_000,
+  });
+  if (res.ok || res.status === 204 || res.status === 404) return;
+  throw new HubError(
+    'HUB_NAMED_SERVER_PAUSE_FAILED',
+    `Hub DELETE /servers/${input.notebookId} (pause) returned ${res.status}: ${await res
+      .text()
+      .catch(() => '')}`,
+  );
+}
+
+
 export interface StopNotebookServerInput {
   clerkUserId: string;
   notebookId: string;
@@ -403,4 +511,92 @@ export async function stopNotebookServer(
       .text()
       .catch(() => '')}`,
   );
+}
+
+// ─────────────────────────────────────────────────────────────────
+// User-server REST API — kernel sessions
+// ─────────────────────────────────────────────────────────────────
+//
+// /api/sessions on the user's named server lists every open kernel
+// session — one per notebook tab the user has running, plus consoles
+// and terminals. Used by the side-panel "Run snippet in a cell"
+// picker to surface the notebooks the user could push a snippet
+// into. Filtering to type='notebook' happens at the call site so
+// other future call sites can pick a different filter.
+//
+// The platform service token has `access:servers` scope, which is
+// what lets the Hub proxy authorize this call into the user's
+// single-user server.
+
+interface RawJupyterSession {
+  id: string;
+  path?: string;
+  name?: string;
+  type?: string; // 'notebook' | 'console' | 'terminal' | 'file'
+  kernel?: {
+    id?: string;
+    name?: string;
+    execution_state?: string;
+    last_activity?: string;
+  } | null;
+}
+
+export interface JupyterNotebookTab {
+  /** Jupyter session id (NOT the kernel id). */
+  sessionId: string;
+  /** .ipynb path relative to the named server's notebook_dir. */
+  path: string;
+  /** Basename of the path — what we render in the menu. */
+  name: string;
+  /** Kernel name, e.g. 'python3'. */
+  kernelName: string | null;
+  /** 'idle' | 'busy' | 'starting' | etc. */
+  kernelStatus: string | null;
+  /** ISO timestamp of last kernel activity, when reported. Used as a
+   *  proxy for "most recently used" so the picker can sort. */
+  lastActivity: string | null;
+}
+
+export async function listNotebookTabs(input: {
+  clerkUserId: string;
+  notebookId: string;
+}): Promise<JupyterNotebookTab[]> {
+  const hubUsername = clerkIdToHubUsername(input.clerkUserId);
+  const path =
+    `/user/${encodeURIComponent(hubUsername)}` +
+    `/${encodeURIComponent(input.notebookId)}/api/sessions`;
+
+  const res = await hubFetch(path, { timeoutMs: 15_000 });
+
+  // Server not running, never spawned, or transiently unavailable.
+  // Treat as "no open tabs" — the picker shows an empty state.
+  if (res.status === 404 || res.status === 503 || res.status === 424) {
+    return [];
+  }
+  if (!res.ok) {
+    throw new HubError(
+      'HUB_USER_SESSIONS_FAILED',
+      `Hub /user/${hubUsername}/${input.notebookId}/api/sessions returned ${res.status}: ${await res
+        .text()
+        .catch(() => '')}`,
+    );
+  }
+
+  const raw = (await res.json()) as RawJupyterSession[] | unknown;
+  if (!Array.isArray(raw)) return [];
+
+  return raw
+    .filter((s): s is RawJupyterSession => !!s && typeof s === 'object' && (s as any).type === 'notebook')
+    .map((s) => {
+      const fullPath = s.path ?? s.name ?? '';
+      const base = fullPath.split('/').pop() ?? fullPath;
+      return {
+        sessionId: s.id,
+        path: fullPath,
+        name: base || 'Untitled.ipynb',
+        kernelName: s.kernel?.name ?? null,
+        kernelStatus: s.kernel?.execution_state ?? null,
+        lastActivity: s.kernel?.last_activity ?? null,
+      };
+    });
 }

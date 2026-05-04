@@ -47,6 +47,13 @@ interface FileContextMenuProps {
   file: ContextMenuFile;
   onAction: (action: ContextAction, file: ContextMenuFile) => void;
   onClose: () => void;
+  /**
+   * 'file' (default) → full file/folder menu (Move, Pin, Add tags…).
+   * 'project' → trimmed menu for project rows in FilesTab: Open, Rename,
+   * Copy link, Copy RID, Move to trash. Pin/Move/Tags don't apply at the
+   * project level (a project lives in a Space, not a folder).
+   */
+  kind?: 'file' | 'project';
 }
 
 // ============================================================================
@@ -140,7 +147,7 @@ const icons = {
 // ============================================================================
 
 export default function FileContextMenu({
-  x, y, file, onAction, onClose,
+  x, y, file, onAction, onClose, kind = 'file',
 }: FileContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -173,36 +180,57 @@ export default function FileContextMenu({
       style={{ left: clampedX, top: clampedY }}
       onContextMenu={e => e.preventDefault()}
     >
-      {/* Group 1: Navigate */}
-      {file.type === 'folder' && (
-        <MenuItem icon={icons.open} label="Open" onClick={() => { onAction('open', file); onClose(); }} />
+      {kind === 'project' ? (
+        <>
+          <MenuItem icon={icons.open} label="Open" onClick={() => { onAction('open', file); onClose(); }} />
+          <MenuItem icon={icons.rename} label="Rename" onClick={() => { onAction('rename', file); onClose(); }} />
+          <MenuItem icon={icons.copyLink} label="Copy link" onClick={() => { onAction('copyLink', file); onClose(); }} />
+          <MenuItem icon={icons.copyRID} label="Copy RID" onClick={() => { onAction('copyRID', file); onClose(); }} />
+          <MenuDivider />
+          {/* Per-project trash lives inside the project sidebar — projects
+              themselves don't get a "Move to trash" path; deletion is
+              permanent and cascades through every file inside. */}
+          <MenuItem
+            icon={icons.trash}
+            label="Delete"
+            danger
+            onClick={() => { onAction('trash', file); onClose(); }}
+          />
+        </>
+      ) : (
+        <>
+          {/* Group 1: Navigate */}
+          {file.type === 'folder' && (
+            <MenuItem icon={icons.open} label="Open" onClick={() => { onAction('open', file); onClose(); }} />
+          )}
+
+          {/* Group 2: Edit */}
+          <MenuItem icon={icons.rename} label="Rename" onClick={() => { onAction('rename', file); onClose(); }} />
+          <MenuItem icon={icons.move} label="Move…" onClick={() => { onAction('move', file); onClose(); }} />
+          <MenuItem icon={icons.copyLink} label="Copy link" onClick={() => { onAction('copyLink', file); onClose(); }} />
+          <MenuItem icon={icons.copyRID} label="Copy RID" onClick={() => { onAction('copyRID', file); onClose(); }} />
+
+          <MenuDivider />
+
+          {/* Group 3: Organization */}
+          <MenuItem icon={icons.tags} label="Add tags…" onClick={() => { onAction('addTags', file); onClose(); }} />
+          <MenuItem
+            icon={icons.pin}
+            label={file.pinned ? 'Unpin from project' : 'Pin in project'}
+            onClick={() => { onAction(file.pinned ? 'unpin' : 'pin', file); onClose(); }}
+          />
+
+          <MenuDivider />
+
+          {/* Group 4: Danger */}
+          <MenuItem
+            icon={icons.trash}
+            label="Move to trash…"
+            danger
+            onClick={() => { onAction('trash', file); onClose(); }}
+          />
+        </>
       )}
-
-      {/* Group 2: Edit */}
-      <MenuItem icon={icons.rename} label="Rename" onClick={() => { onAction('rename', file); onClose(); }} />
-      <MenuItem icon={icons.move} label="Move…" onClick={() => { onAction('move', file); onClose(); }} />
-      <MenuItem icon={icons.copyLink} label="Copy link" onClick={() => { onAction('copyLink', file); onClose(); }} />
-      <MenuItem icon={icons.copyRID} label="Copy RID" onClick={() => { onAction('copyRID', file); onClose(); }} />
-
-      <MenuDivider />
-
-      {/* Group 3: Organization */}
-      <MenuItem icon={icons.tags} label="Add tags…" onClick={() => { onAction('addTags', file); onClose(); }} />
-      <MenuItem
-        icon={icons.pin}
-        label={file.pinned ? 'Unpin from project' : 'Pin in project'}
-        onClick={() => { onAction(file.pinned ? 'unpin' : 'pin', file); onClose(); }}
-      />
-
-      <MenuDivider />
-
-      {/* Group 4: Danger */}
-      <MenuItem
-        icon={icons.trash}
-        label="Move to trash…"
-        danger
-        onClick={() => { onAction('trash', file); onClose(); }}
-      />
     </div>
   );
 

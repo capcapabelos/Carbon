@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "storely-jupyter-snippet-bridge"
+version = "0.1.0"
+description = "Receive code snippets from the parent app and insert+run them in the targeted notebook tab via JupyterLab commands."
+requires-python = ">=3.10"
+license = { text = "Proprietary" }
+authors = [{ name = "storelyAI" }]
+dependencies = [
+    "jupyter_server>=2.0,<3.0",
+    "jupyterlab>=4.3,<5.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["storely_jupyter_snippet_bridge"]
+
+# Auto-enable the server extension on install. Same channel
+# (jupyter_server_config.d/*.json) used by storely-jupyter-theme-bridge.
+[tool.hatch.build.targets.wheel.shared-data]
+"jupyter-config/jupyter_server_config.d" = "etc/jupyter/jupyter_server_config.d"

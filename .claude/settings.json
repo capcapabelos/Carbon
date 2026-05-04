@@ -59,7 +59,12 @@
       "Bash(Get-ChildItem -Path \"c:\\\\storelyAI\" -Recurse -Filter \"*trigger*\" -ErrorAction SilentlyContinue)",
       "Bash(Select-Object FullName)",
       "Bash(link)",
-      "Bash(position\")"
+      "Bash(position\")",
+      "Bash(Select-String -Pattern \"FilesTab|FileContextMenu\")",
+      "Bash(Select-Object -First 30)",
+      "Bash(findstr /n \"const.*APPS\\\\|const.*apps\\\\|const.*VIEW\" components/workspace/WorkspaceShell.tsx)",
+      "Bash(grep -E \"\\(docker|config|Dockerfile|docker-compose|\\\\.py$\\)\")",
+      "Bash(dir c:\\\\storelyAI)"
     ],
     "additionalDirectories": [
       "c:\\storelyAI\\lib",

@@ -217,38 +217,6 @@ export async function updateNotebook(
   return rowToNotebook(data);
 }
 
-export async function archiveNotebook(
-  db: SupabaseClient,
-  id: string,
-): Promise<Notebook> {
-  const { data, error } = await db
-    .from('notebooks')
-    .update({ state: 'archived' })
-    .eq('id', id)
-    .select(NOTEBOOK_COLS)
-    .maybeSingle<NotebookRow>();
-
-  if (error) throw new NotebookError('NOTEBOOK_ARCHIVE_FAILED', error.message, error);
-  if (!data) throw new NotebookNotFoundError(`id=${id}`);
-  return rowToNotebook(data);
-}
-
-export async function unarchiveNotebook(
-  db: SupabaseClient,
-  id: string,
-): Promise<Notebook> {
-  const { data, error } = await db
-    .from('notebooks')
-    .update({ state: 'active' })
-    .eq('id', id)
-    .select(NOTEBOOK_COLS)
-    .maybeSingle<NotebookRow>();
-
-  if (error) throw new NotebookError('NOTEBOOK_ARCHIVE_FAILED', error.message, error);
-  if (!data) throw new NotebookNotFoundError(`id=${id}`);
-  return rowToNotebook(data);
-}
-
 export async function deleteNotebook(
   db: SupabaseClient,
   id: string,

@@ -26,6 +26,8 @@ import ProjectDetailView from './ProjectDetailView';
 import type { Project, ProjectFile } from './ProjectDetailView';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import { FileTypeIcon } from './FileTypeIcon';
+import FileContextMenu from './FileContextMenu';
+import type { ContextAction, ContextMenuFile } from './FileContextMenu';
 
 // ============================================================================
 // TYPES
@@ -116,6 +118,9 @@ export default function FilesTab() {
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const deepNavConsumed = useRef(false);
+
+  // Right-click menu on a project row (Open / Rename / Copy link / Copy RID / Trash).
+  const [projectMenu, setProjectMenu] = useState<{ x: number; y: number; project: Project } | null>(null);
 
   // ── Persist nav state ──
   useEffect(() => {
@@ -270,6 +275,76 @@ export default function FilesTab() {
     } catch (err: any) { toast.error(err.message || 'Failed'); }
     finally { setIsCreating(false); }
   }, [isLoaded, userId, newName, newDesc, fetchProjects, selectProject]);
+
+  // ── Right-click on a project row ──
+  // Trash is the only destructive action wired right now (the user's stated
+  // immediate need); rename/copyLink/copyRID are implemented in-line below
+  // because they're trivial. "open" mirrors the row's left-click.
+  const handleProjectContextMenu = useCallback((e: React.MouseEvent, project: Project) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setProjectMenu({ x: e.clientX, y: e.clientY, project });
+  }, []);
+
+  const handleProjectAction = useCallback(async (action: ContextAction, _f: ContextMenuFile) => {
+    if (!projectMenu) return;
+    const project = projectMenu.project;
+
+    switch (action) {
+      case 'open':
+        selectProject(project);
+        break;
+      case 'copyRID':
+        navigator.clipboard?.writeText(project.id);
+        toast.success('RID copied');
+        break;
+      case 'copyLink':
+        navigator.clipboard?.writeText(`${window.location.origin}/project/${project.id}`);
+        toast.success('Link copied');
+        break;
+      case 'rename': {
+        const next = window.prompt('Rename project', project.name)?.trim();
+        if (!next || next === project.name) return;
+        try {
+          const resp = await fetch('/api/projects', {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: project.id, type: 'project', updates: { name: next } }),
+          });
+          if (!resp.ok) throw new Error('Failed');
+          toast.success('Project renamed');
+          fetchProjects();
+        } catch { toast.error('Failed to rename project'); }
+        break;
+      }
+      case 'trash': {
+        // Project deletion is permanent — there is no project-level trash
+        // (per-project trash lives inside ProjectDetailView's sidebar and
+        // only catches files within that project). Cascades through every
+        // file + dataset inside the project on the server.
+        const ok = window.confirm(
+          `Permanently delete "${project.name}"?\n\n` +
+          `This removes the project and every file, folder, dataset, ` +
+          `notebook and graph inside it. This cannot be undone.`
+        );
+        if (!ok) return;
+        try {
+          const resp = await fetch(
+            `/api/projects?id=${project.id}&type=project&permanent=true`,
+            { method: 'DELETE' }
+          );
+          if (!resp.ok) {
+            const err = await resp.json().catch(() => ({}));
+            throw new Error(err.error || `Failed (${resp.status})`);
+          }
+          toast.success(`"${project.name}" deleted`);
+          fetchProjects();
+        } catch (err: any) {
+          toast.error(err.message || 'Failed to delete project');
+        }
+        break;
+      }
+    }
+  }, [projectMenu, selectProject, fetchProjects]);
 
   const filtered = projects.filter(p => {
     if (filterTab === 'favorites') return p.starred;
@@ -500,7 +575,12 @@ export default function FilesTab() {
                 </div>
               ) : (
                 filtered.map(project => (
-                  <div key={project.id} className={styles.ptRow} onClick={() => selectProject(project)}>
+                  <div
+                    key={project.id}
+                    className={styles.ptRow}
+                    onClick={() => selectProject(project)}
+                    onContextMenu={e => handleProjectContextMenu(e, project)}
+                  >
                     <div className={styles.ptProjectName}>
                       <span className={styles.ptProjectIcon}>{renderIconByName('projects', 16, '#E8A838')}</span>
                       <div className={styles.ptProjectInfo}>
@@ -604,6 +684,17 @@ export default function FilesTab() {
             </div>
           </div>
         </div>
+      )}
+
+      {projectMenu && (
+        <FileContextMenu
+          x={projectMenu.x}
+          y={projectMenu.y}
+          file={{ id: projectMenu.project.id, name: projectMenu.project.name, type: 'project' }}
+          kind="project"
+          onAction={handleProjectAction}
+          onClose={() => setProjectMenu(null)}
+        />
       )}
     </div>
   );

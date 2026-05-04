@@ -9,17 +9,22 @@ import { NextResponse } from 'next/server';
 import { NotebookError, type NotebookErrorCode } from './errors';
 
 const STATUS_BY_CODE: Record<NotebookErrorCode, number> = {
-  NOTEBOOK_NOT_FOUND:     404,
-  NOTEBOOK_NAME_TAKEN:    409,
-  NOTEBOOK_PATH_TAKEN:    409,
-  NAME_INVALID:           400,
-  KERNEL_INVALID:         400,
-  NOTEBOOK_INSERT_FAILED: 500,
-  NOTEBOOK_LOOKUP_FAILED: 500,
-  NOTEBOOK_LIST_FAILED:   500,
-  NOTEBOOK_UPDATE_FAILED: 500,
-  NOTEBOOK_ARCHIVE_FAILED:500,
-  NOTEBOOK_DELETE_FAILED: 500,
+  NOTEBOOK_NOT_FOUND:             404,
+  NOTEBOOK_NAME_TAKEN:            409,
+  NOTEBOOK_PATH_TAKEN:             409,
+  NAME_INVALID:                    400,
+  KERNEL_INVALID:                  400,
+  NOTEBOOK_INSERT_FAILED:          500,
+  NOTEBOOK_LOOKUP_FAILED:          500,
+  NOTEBOOK_LIST_FAILED:            500,
+  NOTEBOOK_UPDATE_FAILED:          500,
+  NOTEBOOK_DELETE_FAILED:          500,
+  NOTEBOOK_DATASET_NOT_FOUND:      404,
+  NOTEBOOK_DATASET_INSERT_FAILED:  500,
+  NOTEBOOK_DATASET_LOOKUP_FAILED:  500,
+  NOTEBOOK_DATASET_LIST_FAILED:    500,
+  NOTEBOOK_DATASET_DELETE_FAILED:  500,
+  DATASET_NOT_FOUND:               404,
 };
 
 export function statusForNotebookCode(code: NotebookErrorCode): number {

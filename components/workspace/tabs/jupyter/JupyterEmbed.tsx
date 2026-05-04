@@ -1,10 +1,18 @@
 // components/workspace/tabs/jupyter/JupyterEmbed.tsx
 //
 // The actual JupyterHub iframe — auth bridge + theme bridge + spinner
-// while we mint a Clerk JWT and build the URL. This is the same
-// machinery the previous JupyterTab had inline; it now takes an
-// optional `notebookPath` so the home grid can route the embed to a
-// specific .ipynb instead of the default Lab landing.
+// while we mint a Clerk JWT and build the URL. Plus, since L4, the
+// server-lifecycle overlay: when the named server is paused / in
+// transition / errored, an absolute overlay covers the iframe with
+// the appropriate state, while the iframe itself stays mounted so
+// JupyterLab keeps its sessionStorage state across overlays.
+//
+// On a paused → running transition we bump a local `reloadKey` that
+// is concatenated into the iframe `key`. That force-remounts the
+// iframe so a stale "Server not running" page from the Hub is
+// replaced by a fresh /lab load against the now-running named server.
+// The remount is invisible from the user's perspective because the
+// overlay was covering the iframe during the transition anyway.
 
 'use client';
 
@@ -12,26 +20,44 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@clerk/nextjs';
 import { buildJupyterIframeUrl } from '@/lib/ml/jupyter/buildIframeUrl';
 import { useDarkMode } from '@/context/DarkModeContext';
+import { registerJupyterIframe } from '@/lib/jupyter/lab-bridge';
+import ServerStatusOverlay from './ServerStatusOverlay';
+import type { LifecycleStatus } from './useNotebookServerLifecycle';
 import styles from './jupyter.module.css';
 
 interface JupyterEmbedProps {
   hubUrl: string;
   /** JupyterHub named-server name (= the notebook artifact's UUID).
-   *  Lands the iframe on /user-redirect/<serverName>/lab/ — the
-   *  full Lab UI scoped to that named server's per-artifact filesystem. */
+   *  Lands the iframe on /user-redirect/<serverName>/lab/. */
   serverName?: string;
   /** Forces remount of the iframe — pass the notebook id so going from
    *  notebook A → home → notebook B doesn't reuse A's bridge state. */
   embedKey?: string;
+
+  /** Lifecycle status from useNotebookServerLifecycle. Drives which
+   *  overlay (if any) is rendered on top of the iframe. */
+  lifecycleStatus: LifecycleStatus;
+  /** Last lifecycle error message; only consumed when status='error'. */
+  lifecycleError?: string | null;
+  /** Called when the user clicks Resume in the paused overlay. */
+  onResume: () => void;
+  /** Called when the user clicks Retry in the error overlay. */
+  onRetry: () => void;
 }
 
-export default function JupyterEmbed({ hubUrl, serverName, embedKey }: JupyterEmbedProps) {
+export default function JupyterEmbed({
+  hubUrl, serverName, embedKey,
+  lifecycleStatus, lifecycleError, onResume, onRetry,
+}: JupyterEmbedProps) {
   const { getToken } = useAuth();
   const { darkMode } = useDarkMode();
 
   const [iframeUrl, setIframeUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  /** Bumped when status transitions from down→running so the iframe
+   *  reloads against a freshly-spawned server. */
+  const [reloadKey, setReloadKey] = useState<number>(0);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const bridgeReadyRef = useRef<boolean>(false);
@@ -67,12 +93,18 @@ export default function JupyterEmbed({ hubUrl, serverName, embedKey }: JupyterEm
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [darkMode]);
 
+  // Unregister on unmount so the snippet bridge doesn't try to
+  // postMessage to a torn-down iframe (notebook switch / tab close).
+  useEffect(() => {
+    return () => registerJupyterIframe(null, null);
+  }, []);
+
   // Mint Clerk token + build URL. Re-runs when serverName changes,
   // since the destination changes.
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    setError(null);
+    setAuthLoading(true);
+    setAuthError(null);
     setIframeUrl(null);
 
     (async () => {
@@ -83,26 +115,41 @@ export default function JupyterEmbed({ hubUrl, serverName, embedKey }: JupyterEm
         if (!cancelled) setIframeUrl(url);
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Auth bridge failed');
+          setAuthError(err instanceof Error ? err.message : 'Auth bridge failed');
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setAuthLoading(false);
       }
     })();
 
     return () => { cancelled = true; };
   }, [hubUrl, serverName, getToken]);
 
-  if (error) {
+  // Detect down → running transitions and force-reload the iframe so
+  // a stale "Server not running" page is replaced by a fresh /lab.
+  const prevLifecycleRef = useRef<LifecycleStatus>(lifecycleStatus);
+  useEffect(() => {
+    const prev = prevLifecycleRef.current;
+    const wasDown =
+      prev === 'paused' || prev === 'pausing' || prev === 'resuming';
+    if (wasDown && lifecycleStatus === 'running') {
+      setReloadKey((k) => k + 1);
+    }
+    prevLifecycleRef.current = lifecycleStatus;
+  }, [lifecycleStatus]);
+
+  // ── Auth bridge gates rendering BEFORE the iframe exists at all ──
+  // (iframe URL needs the token; without it there's nothing to render)
+  if (authError) {
     return (
       <div className={styles.statePanel}>
         <h3 className={styles.stateTitle}>Couldn't reach Jupyter</h3>
-        <p className={styles.stateDesc}>{error}</p>
+        <p className={styles.stateDesc}>{authError}</p>
       </div>
     );
   }
 
-  if (loading || !iframeUrl) {
+  if (authLoading || !iframeUrl) {
     return (
       <div className={styles.statePanel}>
         <div className={styles.spinner} />
@@ -111,20 +158,66 @@ export default function JupyterEmbed({ hubUrl, serverName, embedKey }: JupyterEm
     );
   }
 
+  // ── Auth bridge OK: iframe always mounts; overlay floats on top ──
+  //
+  // Critical: only point the iframe at the Hub URL when the named
+  // server is actually serving (`running` or in the brief `pausing`
+  // window where it's still up). In any other state the Hub returns
+  // a 404 / "Server not running" page that bleeds through the
+  // overlay's blur. `about:blank` keeps the iframe mounted so the
+  // theme bridge / refs stay alive without leaking that 404.
+  const iframeAllowedToLoad =
+    lifecycleStatus === 'running' || lifecycleStatus === 'pausing';
+  const iframeSrc = iframeAllowedToLoad ? iframeUrl : 'about:blank';
+
   return (
-    <iframe
-      ref={iframeRef}
-      key={embedKey ?? iframeUrl}
-      src={iframeUrl}
-      title="JupyterLab"
-      className={styles.iframe}
-      onLoad={() => { bridgeReadyRef.current = false; }}
-      // sandbox is intentionally NOT applied — JupyterLab needs full
-      // capabilities (cookies, scripts, popups for completion docs,
-      // form submission for save dialogs). The trust boundary is the
-      // iframe's origin (our own JupyterHub) + its CSP frame-ancestors
-      // restricting embedders to this app only.
-      allow="clipboard-read; clipboard-write"
-    />
+    <>
+      <iframe
+        ref={iframeRef}
+        key={`${embedKey ?? iframeUrl}-${reloadKey}`}
+        src={iframeSrc}
+        title="JupyterLab"
+        className={styles.iframe}
+        onLoad={() => {
+          bridgeReadyRef.current = false;
+          // Register the iframe with the snippet bridge ONLY when it's
+          // the real JupyterLab URL — about:blank loads (paused state)
+          // don't expose a usable target.
+          const win = iframeRef.current?.contentWindow ?? null;
+          if (iframeAllowedToLoad && win && hubUrl) {
+            registerJupyterIframe(win, hubUrl);
+          } else {
+            registerJupyterIframe(null, null);
+          }
+        }}
+        // sandbox is intentionally NOT applied — JupyterLab needs full
+        // capabilities (cookies, scripts, popups for completion docs,
+        // form submission for save dialogs). The trust boundary is the
+        // iframe's origin (our own JupyterHub) + its CSP frame-ancestors
+        // restricting embedders to this app only.
+        allow="clipboard-read; clipboard-write"
+      />
+
+      {/* Lifecycle overlay — covers the iframe per status. `checking`
+          and `running` deliberately render nothing here; the auth-
+          bridge spinner already covers `checking`, and `running` is
+          the desired clean state. */}
+      {lifecycleStatus === 'paused' && (
+        <ServerStatusOverlay kind="paused" onResume={onResume} />
+      )}
+      {lifecycleStatus === 'resuming' && (
+        <ServerStatusOverlay kind="resuming" />
+      )}
+      {lifecycleStatus === 'pausing' && (
+        <ServerStatusOverlay kind="pausing" />
+      )}
+      {lifecycleStatus === 'error' && (
+        <ServerStatusOverlay
+          kind="error"
+          errorMessage={lifecycleError ?? null}
+          onRetry={onRetry}
+        />
+      )}
+    </>
   );
 }

@@ -62,6 +62,462 @@
 }
 
 
+/* ── Embed chrome (left rail + framed iframe) ────────────────────
+   Win11/Fluent inspired:
+     - 8px corner radius on the framed iframe
+     - 1px subtle borders
+     - 12px outer padding so the frame "floats"
+     - 36×36 rail items with 8px hit-area radius
+   Everything pulls from --ws-* tokens so dark/light Just Works.
+   ───────────────────────────────────────────────────────────────── */
+
+.embedBody {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  background: var(--ws-bg);
+}
+
+.leftRail {
+  width: 48px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 4px 0;
+  border-right: 1px solid var(--ws-border, rgba(255, 255, 255, 0.07));
+  background: var(--ws-bg);
+}
+
+.railGroup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding-top: 8px;
+}
+
+.railGroupBottom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding-bottom: 8px;
+}
+
+.railItem {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 8px;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+  font-family: inherit;
+  padding: 0;
+}
+
+.railItem:hover:not(:disabled) {
+  color: var(--ws-text);
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.04));
+  border-color: var(--ws-border, rgba(255, 255, 255, 0.07));
+}
+
+.railItem:focus-visible {
+  outline: none;
+  border-color: rgba(243, 119, 38, 0.6);
+  box-shadow: 0 0 0 2px rgba(243, 119, 38, 0.15);
+}
+
+.railItem:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.railItemActive {
+  composes: railItem;
+  color: #f37726;
+  background: rgba(243, 119, 38, 0.12);
+  border-color: rgba(243, 119, 38, 0.30);
+}
+
+.railItemActive:hover {
+  background: rgba(243, 119, 38, 0.16);
+  border-color: rgba(243, 119, 38, 0.40);
+}
+
+
+/* Side-panel styles moved to side-panel/sidePanel.module.css.
+   The container in JupyterTab.tsx renders <SidePanel/> which owns
+   its own chrome + per-tab body styling. */
+
+.embedFrame {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.embedFrameInner {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: var(--ws-bg);
+  min-width: 0;
+  min-height: 0;
+  /* Anchor for the paused overlay (position: absolute; inset: 0). */
+  position: relative;
+}
+
+
+/* ── Top-nav right-side action slot ──────────────────────────── */
+
+.topNavRight {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.topNavAction {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 6px;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+  font-family: inherit;
+  padding: 0;
+}
+
+.topNavAction:hover:not(:disabled) {
+  color: var(--ws-text);
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.04));
+  border-color: var(--ws-border, rgba(255, 255, 255, 0.07));
+}
+
+.topNavAction:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+
+/* ── Server status pill (Active / Paused dropdown) ────────────
+   Foundry-style status indicator anchored in the topNavRight slot.
+   Uses a small dot+icon combo so the state reads at a glance, plus
+   a chevron to advertise the dropdown affordance.
+   ───────────────────────────────────────────────────────────── */
+
+.statusWrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.statusBtnActive,
+.statusBtnPaused,
+.statusBtnTransitioning,
+.statusBtnChecking,
+.statusBtnError {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px 0 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.statusBtnActive {
+  background: rgba(45, 134, 89, 0.12);
+  color: #2D8659;
+  border-color: rgba(45, 134, 89, 0.30);
+}
+
+.statusBtnActive:hover {
+  background: rgba(45, 134, 89, 0.18);
+  border-color: rgba(45, 134, 89, 0.45);
+}
+
+.statusBtnPaused {
+  background: rgba(243, 119, 38, 0.12);
+  color: #f37726;
+  border-color: rgba(243, 119, 38, 0.32);
+}
+
+.statusBtnPaused:hover {
+  background: rgba(243, 119, 38, 0.18);
+  border-color: rgba(243, 119, 38, 0.48);
+}
+
+/* Transitioning — informational tone (blue) so it never gets confused
+   with paused or error. */
+.statusBtnTransitioning {
+  background: rgba(45, 114, 210, 0.12);
+  color: #2d72d2;
+  border-color: rgba(45, 114, 210, 0.30);
+}
+
+.statusBtnTransitioning:hover {
+  background: rgba(45, 114, 210, 0.18);
+  border-color: rgba(45, 114, 210, 0.45);
+}
+
+/* Checking — neutral grey; only seen briefly on mount. */
+.statusBtnChecking {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.05));
+  color: var(--ws-text-tertiary);
+  border-color: var(--ws-border, rgba(255, 255, 255, 0.10));
+}
+
+.statusBtnChecking:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.08));
+  color: var(--ws-text-secondary);
+}
+
+/* Error — red, eye-catching but bounded; the actual error message
+   surfaces in the tooltip + the overlay. */
+.statusBtnError {
+  background: rgba(214, 50, 47, 0.12);
+  color: #d6322f;
+  border-color: rgba(214, 50, 47, 0.32);
+}
+
+.statusBtnError:hover {
+  background: rgba(214, 50, 47, 0.18);
+  border-color: rgba(214, 50, 47, 0.48);
+}
+
+.statusBtnIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.statusBtnLabel {
+  letter-spacing: -0.005em;
+}
+
+/* Inline spinner in the pill — sized to match the lucide icon glyphs
+   (~13px) so the swap from icon→spinner feels seamless. Border thin
+   to read crisply at 12-13px, currentColor so it picks up whichever
+   variant the parent pill is in. */
+.statusBtnSpinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: jpySpin 0.7s linear infinite;
+  opacity: 0.85;
+}
+
+
+.statusDropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  min-width: 200px;
+  padding: 4px;
+  background: var(--ws-bg-elevated, var(--ws-bg));
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
+  border-radius: 8px;
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.10),
+    0 1px 2px rgba(0, 0, 0, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  animation: jpyStatusDropIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes jpyStatusDropIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.statusMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  color: var(--ws-text);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.1s, color 0.1s;
+}
+
+.statusMenuItem:hover:not(:disabled),
+.statusMenuItem:focus-visible:not(:disabled) {
+  outline: none;
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.05));
+}
+
+.statusMenuItem:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.statusMenuIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ws-text-tertiary);
+  flex-shrink: 0;
+}
+
+.statusMenuSep {
+  height: 1px;
+  background: var(--ws-border, rgba(255, 255, 255, 0.07));
+  margin: 4px 6px;
+}
+
+
+/* ── Paused overlay (covers the iframe, leaves rail/topnav alone) ──
+   Backdrop is a subtle dark wash + blur — the blur softens the
+   frozen iframe behind so the resume card carries the eye. The
+   card itself is a Win11-flavoured "modal-on-canvas": rounded,
+   single border, gentle shadow, no acrylic.
+   ───────────────────────────────────────────────────────────────── */
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  z-index: 5;
+  padding: 24px;
+  animation: jpyOverlayIn 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes jpyOverlayIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.overlayCard {
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 28px 28px 24px;
+  background: var(--ws-bg-elevated, var(--ws-bg));
+  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.10));
+  border-radius: 12px;
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.30),
+    0 2px 6px rgba(0, 0, 0, 0.18);
+}
+
+.overlayIcon {
+  width: 64px;
+  height: 64px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  background: rgba(243, 119, 38, 0.12);
+  color: #f37726;
+  margin-bottom: 4px;
+}
+
+.overlayIconError {
+  width: 64px;
+  height: 64px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  background: rgba(214, 50, 47, 0.12);
+  color: #d6322f;
+  margin-bottom: 4px;
+}
+
+/* Big version of the inline spinner — replaces the icon glyph
+   inside the overlayIcon halo for transitioning states. */
+.overlaySpinner {
+  width: 28px;
+  height: 28px;
+  border: 2.5px solid rgba(243, 119, 38, 0.20);
+  border-top-color: #f37726;
+  border-radius: 50%;
+  animation: jpySpin 0.7s linear infinite;
+}
+
+.overlayTitle {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ws-text);
+  margin: 0;
+}
+
+.overlayDesc {
+  font-size: 13px;
+  color: var(--ws-text-secondary);
+  line-height: 1.55;
+  margin: 0 0 6px;
+  max-width: 280px;
+}
+
+.overlayResumeBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 18px;
+  border-radius: 6px;
+  border: 1px solid #f37726;
+  background: #f37726;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, transform 0.06s;
+}
+
+.overlayResumeBtn:hover {
+  background: #e76920;
+  border-color: #e76920;
+}
+
+.overlayResumeBtn:active {
+  transform: translateY(1px);
+}
+
+.overlayResumeBtn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(243, 119, 38, 0.30);
+}
+
+
 /* ── State panels (loading / error / empty / read-only) ──────── */
 
 .statePanel {

@@ -24,8 +24,10 @@ export type HubErrorCode =
   | 'HUB_USER_TOKEN_MISSING'
   | 'HUB_LOGIN_FAILED'
   | 'HUB_SERVER_SPAWN_FAILED'
+  | 'HUB_NAMED_SERVER_PAUSE_FAILED'
   | 'HUB_NAMED_SERVER_DELETE_FAILED'
-  | 'HUB_FS_DELETE_FAILED';
+  | 'HUB_FS_DELETE_FAILED'
+  | 'HUB_USER_SESSIONS_FAILED';
 
 export class HubError extends Error {
   readonly code: HubErrorCode;
