@@ -112,6 +112,7 @@ Origin allowlist resolution:
 """
 from __future__ import annotations
 
+import importlib
 import json
 import os
 from typing import Any
@@ -514,6 +515,47 @@ def _build_inline_script(allowed_origins: list[str]) -> str:
 # ──────────────────────────────────────────────────────────────────────
 
 
+_LAB_HANDLER_CANDIDATES = [
+    # Historical path (JupyterLab 4.0–4.4).
+    ("jupyterlab.handlers.lab_handler", "LabHandler"),
+    # Possible refactored locations in newer JupyterLab versions.
+    ("jupyterlab.handlers", "LabHandler"),
+    ("jupyterlab_server.handlers", "LabHandler"),
+    ("jupyterlab.serverextension", "LabHandler"),
+]
+
+
+def _resolve_lab_handler(log: Any) -> tuple[Any, str | None]:
+    """Find the LabHandler class across JupyterLab version variants.
+
+    Returns (cls, found_at) where `found_at` is the importable module
+    path that yielded the class, or (None, None) if no candidate
+    imported cleanly. Logs each attempt at debug level so a failed
+    discovery leaves a breadcrumb in Hub logs.
+    """
+    attempts: list[str] = []
+    for module_path, attr in _LAB_HANDLER_CANDIDATES:
+        try:
+            mod = importlib.import_module(module_path)
+        except ImportError as err:
+            attempts.append(f"{module_path}: ImportError ({err})")
+            continue
+        cls = getattr(mod, attr, None)
+        if cls is None:
+            attempts.append(f"{module_path}: module imported but '{attr}' not found")
+            continue
+        log.info(
+            "storely-snippet-bridge: resolved LabHandler at %s.%s",
+            module_path, attr,
+        )
+        return cls, f"{module_path}.{attr}"
+    log.error(
+        "storely-snippet-bridge: LabHandler not found. Attempts:\n  - %s",
+        "\n  - ".join(attempts),
+    )
+    return None, None
+
+
 def _patch_lab_handler(allowed_origins: list[str], log: Any) -> None:
     """Wrap LabHandler.write so every lab page gets the bridge script.
 
@@ -522,17 +564,12 @@ def _patch_lab_handler(allowed_origins: list[str], log: Any) -> None:
     bridge guards on its own sentinel, so the two coexist on the same
     LabHandler without stomping each other.
     """
-    try:
-        from jupyterlab.handlers.lab_handler import LabHandler
-    except ImportError as err:
-        log.warning(
-            "storely-snippet-bridge: LabHandler import failed (%s) — "
-            "extension installed but inactive",
-            err,
-        )
+    LabHandler, _found_at = _resolve_lab_handler(log)
+    if LabHandler is None:
         return
 
     if getattr(LabHandler, "_storely_snippet_bridge_patched", False):
+        log.info("storely-snippet-bridge: LabHandler already patched (idempotent skip)")
         return
 
     inline_script = _build_inline_script(allowed_origins)
@@ -583,14 +620,19 @@ def _resolve_allowed_origins() -> list[str]:
 
 
 def _load_jupyter_server_extension(serverapp: Any) -> None:
+    log = serverapp.log
+    log.info("storely-snippet-bridge: extension load entry called")
     origins = _resolve_allowed_origins()
     if not origins:
-        serverapp.log.warning(
+        log.warning(
             "storely-snippet-bridge: STORELY_SNIPPET_BRIDGE_ORIGINS is empty — "
             "extension loaded but every postMessage will be rejected. Set "
             "NEXT_PUBLIC_APP_URL on the Hub deployment to enable.",
         )
-    _patch_lab_handler(origins, serverapp.log)
+    else:
+        log.info("storely-snippet-bridge: allowed origins = %s", origins)
+    _patch_lab_handler(origins, log)
+    log.info("storely-snippet-bridge: extension load complete")
 
 
 def _jupyter_server_extension_points() -> list[dict[str, str]]:

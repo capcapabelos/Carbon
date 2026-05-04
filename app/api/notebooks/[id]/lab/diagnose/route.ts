@@ -1,6 +1,6 @@
-// app/api/notebooks/[id]/lab/_diagnose/route.ts
+// app/api/notebooks/[id]/lab/diagnose/route.ts
 //
-// GET /api/notebooks/:id/lab/_diagnose  → JSON report
+// GET /api/notebooks/:id/lab/diagnose  → JSON report
 //
 // Diagnostic endpoint that fetches the user-server's lab page HTML
 // (server-side, with the platform token) and looks for the sentinel
@@ -9,7 +9,7 @@
 // without making the operator switch to the iframe DevTools console.
 //
 // Hit it from the browser (you're already authenticated via Clerk):
-//   /api/notebooks/<id>/lab/_diagnose
+//   /api/notebooks/<id>/lab/diagnose
 //
 // Interpretation:
 //   themeBridge.injected=true,  snippetBridge.injected=true
@@ -37,7 +37,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { getNotebookById, notebookErrorResponse } from '@/lib/notebooks';
-import { fetchLabHtml } from '@/lib/notebooks/jupyterContents';
+import { fetchLabPage } from '@/lib/notebooks/jupyterContents';
 import { HubError } from '@/lib/notebooks/jupyterContents.errors';
 
 function extractAllowlist(html: string): string | null {
@@ -47,6 +47,11 @@ function extractAllowlist(html: string): string | null {
   // whether NEXT_PUBLIC_APP_URL propagated.
   const m = html.match(/__storelyAllowedOrigins[^[]*(\[[^\]]*\])/);
   return m ? m[1] : null;
+}
+
+function extractTitle(html: string): string | null {
+  const m = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+  return m ? m[1].trim() : null;
 }
 
 export async function GET(
@@ -64,31 +69,77 @@ export async function GET(
       const notebook = await getNotebookById(supabaseRLS, id);
       const owner = notebook.createdBy ?? ctx.userId;
 
-      const html = await fetchLabHtml({
-        clerkUserId: owner,
-        notebookId: id,
+      // Try a few path variants — JupyterLab often serves at `/lab/`
+      // (with trailing slash) while `/lab` may 302 or hit a stub.
+      // The lab handler we monkey-patch only fires on the real lab
+      // page, so the variant that returns the largest 2xx HTML is
+      // the one we should be measuring.
+      const variants = ['/lab', '/lab/', '/lab/tree'];
+      const probes = await Promise.all(
+        variants.map((suffix) =>
+          fetchLabPage({ clerkUserId: owner, notebookId: id, pathSuffix: suffix })
+            .then((p) => ({ ...p, error: null as string | null }))
+            .catch((err) => ({
+              path: suffix,
+              status: 0,
+              ok: false,
+              contentType: null as string | null,
+              body: '',
+              error: err instanceof Error ? err.message : String(err),
+            })),
+        ),
+      );
+
+      const probesReport = probes.map((p) => {
+        const html = p.body || '';
+        return {
+          path: p.path,
+          status: p.status,
+          ok: p.ok,
+          contentType: p.contentType,
+          htmlBytes: html.length,
+          bodyClosingFound: html.includes('</body>'),
+          title: extractTitle(html),
+          // First 400 chars so we can tell at a glance whether this
+          // is the real lab page, a Hub login redirect, or an error.
+          headPreview: html.slice(0, 400),
+          themeBridgeInjected: html.includes('__storelyThemeBridge'),
+          snippetBridgeInjected: html.includes('__storelySnippetBridge'),
+          tabsEventsHookInjected: html.includes('__storelyTabsEventsWired'),
+          allowlistInjected: html.includes('__storelyAllowedOrigins'),
+          allowlistValue: extractAllowlist(html),
+          error: p.error,
+        };
       });
 
-      const allowlist = extractAllowlist(html);
+      // Pick the variant most likely to be the actual lab page —
+      // largest 2xx response with a closing body tag.
+      const best = probesReport
+        .filter((p) => p.ok && p.bodyClosingFound)
+        .sort((a, b) => b.htmlBytes - a.htmlBytes)[0]
+        ?? probesReport[0];
 
       const report = {
         ok: true,
         notebookId: id,
         owner,
-        htmlBytes: html.length,
-        bodyClosingFound: html.includes('</body>'),
-        themeBridge: {
-          injected: html.includes('__storelyThemeBridge'),
-        },
+        probedVariants: probesReport,
+        bestVariant: best ? { path: best.path, htmlBytes: best.htmlBytes } : null,
+        themeBridge: { injected: !!best?.themeBridgeInjected },
         snippetBridge: {
-          injected: html.includes('__storelySnippetBridge'),
-          tabsEventsHook: html.includes('__storelyTabsEventsWired'),
+          injected: !!best?.snippetBridgeInjected,
+          tabsEventsHook: !!best?.tabsEventsHookInjected,
         },
         allowlist: {
-          injected: html.includes('__storelyAllowedOrigins'),
-          value: allowlist,
+          injected: !!best?.allowlistInjected,
+          value: best?.allowlistValue ?? null,
         },
-        verdict: deriveVerdict(html, allowlist),
+        verdict: deriveVerdict(
+          !!best?.themeBridgeInjected,
+          !!best?.snippetBridgeInjected,
+          best?.allowlistValue ?? null,
+          probesReport,
+        ),
       };
 
       return NextResponse.json(report, {
@@ -106,11 +157,25 @@ export async function GET(
   });
 }
 
-function deriveVerdict(html: string, allowlist: string | null): string {
-  const theme = html.includes('__storelyThemeBridge');
-  const snippet = html.includes('__storelySnippetBridge');
+function deriveVerdict(
+  theme: boolean,
+  snippet: boolean,
+  allowlist: string | null,
+  probes: Array<{ status: number; ok: boolean; htmlBytes: number; bodyClosingFound: boolean }>,
+): string {
+  // First, sanity-check that we got SOMETHING resembling a lab page.
+  // A 5KB response with no closing body usually means we hit a Hub
+  // login redirect or "server not running" interstitial, not the
+  // real lab page. In that case the bridge presence question is
+  // moot — we're not even looking at the right page.
+  const anyLikelyLab = probes.some(
+    (p) => p.ok && p.bodyClosingFound && p.htmlBytes > 20_000,
+  );
+  if (!anyLikelyLab) {
+    return 'NO_LAB_PAGE_REACHED — none of the probed variants returned a real-sized lab HTML. Either the named server is paused, the platform token lacks access:servers scope, or JupyterHub is rerouting our request to a login/error page. Inspect each probedVariants entry: status, contentType, title and headPreview tell us which page we are actually getting.';
+  }
   if (!theme && !snippet) {
-    return 'BOTH_EXTENSIONS_MISSING — LabHandler patch is not applying. Check Hub build logs for pip install errors and verify both extensions are installed in the running image.';
+    return 'BOTH_EXTENSIONS_MISSING — got the lab page but neither extension patched LabHandler. Check Hub startup logs for `storely-*-bridge: LabHandler patched` (presence) or `LabHandler import failed` warnings.';
   }
   if (theme && !snippet) {
     return 'SNIPPET_BRIDGE_ONLY_MISSING — theme-bridge patches LabHandler but snippet-bridge does not. The pip install of services/jupyterhub/extensions/snippet-bridge failed in the Hub image, OR _load_jupyter_server_extension raised an import error specific to snippet-bridge. Check Hub startup logs for the warning line.';

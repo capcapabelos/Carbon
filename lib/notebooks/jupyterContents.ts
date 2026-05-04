@@ -750,20 +750,37 @@ export async function appendCellToNotebook(input: {
 // question "is the extension actually present in the running
 // container?" without round-tripping through DevTools.
 
-export async function fetchLabHtml(input: {
+export interface LabPageProbe {
+  /** Path probed (relative to hub base URL). */
+  path: string;
+  /** HTTP status returned by the Hub proxy. */
+  status: number;
+  /** True iff the response was 2xx — body parsed, others returned raw. */
+  ok: boolean;
+  /** Content-Type header, when present. */
+  contentType: string | null;
+  /** Response body (full HTML or raw error body, capped). */
+  body: string;
+}
+
+export async function fetchLabPage(input: {
   clerkUserId: string;
   notebookId: string;
-}): Promise<string> {
+  /** Override the path probed — useful for trying variants like
+   *  `/lab/` vs `/lab` vs `/lab/tree/<file>`. Defaults to `/lab`. */
+  pathSuffix?: string;
+}): Promise<LabPageProbe> {
   const username = clerkIdToHubUsername(input.clerkUserId);
+  const suffix = input.pathSuffix ?? '/lab';
   const path =
     `/user/${encodeURIComponent(username)}` +
-    `/${encodeURIComponent(input.notebookId)}/lab`;
+    `/${encodeURIComponent(input.notebookId)}${suffix}`;
   const res = await hubFetch(path, { timeoutMs: 15_000 });
-  if (!res.ok) {
-    throw new HubError(
-      'HUB_USER_CONTENTS_FAILED',
-      `GET ${path} returned ${res.status}: ${await res.text().catch(() => '')}`,
-    );
-  }
-  return res.text();
+  return {
+    path,
+    status: res.status,
+    ok: res.ok,
+    contentType: res.headers.get('content-type'),
+    body: await res.text().catch(() => ''),
+  };
 }

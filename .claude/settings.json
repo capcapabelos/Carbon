@@ -67,7 +67,13 @@
       "Bash(dir c:\\\\storelyAI)",
       "Bash(python -c \"import ast; ast.parse\\(open\\('c:/storelyAI/services/jupyterhub/extensions/snippet-bridge/storely_jupyter_snippet_bridge/__init__.py'\\).read\\(\\)\\)\")",
       "Bash(echo \"TS_EXIT=$?\")",
-      "Bash(echo \"PY_EXIT=$?\")"
+      "Bash(echo \"PY_EXIT=$?\")",
+      "Bash(mkdir -p \"c:/storelyAI/app/api/notebooks/[id]/lab/diagnose\")",
+      "Bash(mv \"c:/storelyAI/app/api/notebooks/[id]/lab/_diagnose/route.ts\" \"c:/storelyAI/app/api/notebooks/[id]/lab/diagnose/route.ts\")",
+      "Bash(rmdir \"c:/storelyAI/app/api/notebooks/[id]/lab/_diagnose\")",
+      "Bash(echo \"SNIPPET=$?\")",
+      "Bash(python -c \"import ast; ast.parse\\(open\\('c:/storelyAI/services/jupyterhub/extensions/theme-bridge/storely_jupyter_theme_bridge/__init__.py'\\).read\\(\\)\\)\")",
+      "Bash(echo \"THEME=$?\")"
     ],
     "additionalDirectories": [
       "c:\\storelyAI\\lib",

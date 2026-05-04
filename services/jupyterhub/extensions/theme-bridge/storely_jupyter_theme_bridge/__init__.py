@@ -41,6 +41,7 @@ Origin allowlist resolution:
 """
 from __future__ import annotations
 
+import importlib
 import json
 import os
 from typing import Any
@@ -128,6 +129,46 @@ def _build_inline_script(allowed_origins: list[str]) -> str:
 # ──────────────────────────────────────────────────────────────────────
 
 
+_LAB_HANDLER_CANDIDATES = [
+    # Historical path (JupyterLab 4.0–4.4).
+    ("jupyterlab.handlers.lab_handler", "LabHandler"),
+    # Possible refactored locations in newer JupyterLab versions.
+    ("jupyterlab.handlers", "LabHandler"),
+    ("jupyterlab_server.handlers", "LabHandler"),
+    ("jupyterlab.serverextension", "LabHandler"),
+]
+
+
+def _resolve_lab_handler(log: Any) -> Any:
+    """Find the LabHandler class across JupyterLab version variants.
+
+    Returns the class, or None if no candidate path imports cleanly.
+    Logs each attempt so a discovery miss leaves a breadcrumb in Hub
+    logs (otherwise a missing extension is invisible to the operator).
+    """
+    attempts: list[str] = []
+    for module_path, attr in _LAB_HANDLER_CANDIDATES:
+        try:
+            mod = importlib.import_module(module_path)
+        except ImportError as err:
+            attempts.append(f"{module_path}: ImportError ({err})")
+            continue
+        cls = getattr(mod, attr, None)
+        if cls is None:
+            attempts.append(f"{module_path}: module imported but '{attr}' not found")
+            continue
+        log.info(
+            "storely-theme-bridge: resolved LabHandler at %s.%s",
+            module_path, attr,
+        )
+        return cls
+    log.error(
+        "storely-theme-bridge: LabHandler not found. Attempts:\n  - %s",
+        "\n  - ".join(attempts),
+    )
+    return None
+
+
 def _patch_lab_handler(allowed_origins: list[str], log: Any) -> None:
     """Wrap `LabHandler.write` so every lab page gets the bridge script.
 
@@ -140,17 +181,12 @@ def _patch_lab_handler(allowed_origins: list[str], log: Any) -> None:
     full HTML string, so a single replace is sufficient and there's no
     risk of splitting ``</body>`` across chunks.
     """
-    try:
-        from jupyterlab.handlers.lab_handler import LabHandler
-    except ImportError as err:
-        log.warning(
-            "storely-theme-bridge: LabHandler import failed (%s) — "
-            "extension installed but inactive",
-            err,
-        )
+    LabHandler = _resolve_lab_handler(log)
+    if LabHandler is None:
         return
 
     if getattr(LabHandler, "_storely_theme_bridge_patched", False):
+        log.info("storely-theme-bridge: LabHandler already patched (idempotent skip)")
         return
 
     inline_script = _build_inline_script(allowed_origins)
@@ -203,14 +239,19 @@ def _resolve_allowed_origins() -> list[str]:
 
 
 def _load_jupyter_server_extension(serverapp: Any) -> None:
+    log = serverapp.log
+    log.info("storely-theme-bridge: extension load entry called")
     origins = _resolve_allowed_origins()
     if not origins:
-        serverapp.log.warning(
+        log.warning(
             "storely-theme-bridge: STORELY_THEME_BRIDGE_ORIGINS is empty — "
             "extension loaded but every postMessage will be rejected. "
             "Set NEXT_PUBLIC_APP_URL in the Hub deployment to enable.",
         )
-    _patch_lab_handler(origins, serverapp.log)
+    else:
+        log.info("storely-theme-bridge: allowed origins = %s", origins)
+    _patch_lab_handler(origins, log)
+    log.info("storely-theme-bridge: extension load complete")
 
 
 def _jupyter_server_extension_points() -> list[dict[str, str]]:
