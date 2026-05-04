@@ -171,13 +171,48 @@ export function sendSnippetToTab(opts: {
   code: string;
 }): SendSnippetResult {
   const reg = getRegisteredJupyterIframe();
-  if (!reg) return { delivered: false };
+  if (!reg) {
+    // eslint-disable-next-line no-console
+    console.warn('[lab-bridge] sendSnippetToTab: no iframe registered yet — message dropped');
+    return { delivered: false };
+  }
+  const requestId = newRequestId();
+  // eslint-disable-next-line no-console
+  console.info('[lab-bridge] → snippet.insertAndRun', {
+    targetOrigin: reg.origin,
+    tabPath: opts.tabPath,
+    requestId,
+  });
   reg.window.postMessage(
     {
       ns: 'node',
       type: 'snippet.insertAndRun',
       target: { path: opts.tabPath },
       code: opts.code,
+      requestId,
+    },
+    reg.origin,
+  );
+  return { delivered: true };
+}
+
+/**
+ * Open a fresh terminal tab in JupyterLab and run a shell command in
+ * it. Handler lives in the same iframe-side extension as
+ * `sendSnippetToTab` (see services/jupyterhub/extensions/snippet-bridge).
+ *
+ * Used by the "Install" section's Run button — running `pip install`
+ * in a side terminal keeps the install output visible without
+ * polluting the active notebook.
+ */
+export function openTerminalAndRun(opts: { command: string }): SendSnippetResult {
+  const reg = getRegisteredJupyterIframe();
+  if (!reg) return { delivered: false };
+  reg.window.postMessage(
+    {
+      ns: 'node',
+      type: 'terminal.openAndRun',
+      command: opts.command,
       requestId: newRequestId(),
     },
     reg.origin,

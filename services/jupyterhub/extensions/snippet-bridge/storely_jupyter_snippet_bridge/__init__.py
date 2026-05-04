@@ -1,36 +1,55 @@
-"""Snippet bridge: parent-app side-panel → JupyterLab notebook cell.
+"""Snippet bridge: parent-app side-panel → JupyterLab.
 
-Parent-side flow (components/workspace/tabs/jupyter/side-panel/...):
-  1. The user pulls a dataset into a notebook artifact and expands the
-     resulting card in the side panel. The "Run snippet in a cell"
-     button opens a picker listing the notebooks currently open in
-     JupyterLab (sourced from /api/sessions filtered to type=notebook).
-  2. The user picks a target notebook. The parent posts a message to
-     the iframe with shape:
-       { ns: 'node',
-         type: 'snippet.insertAndRun',
-         target: { path: <ipynb path relative to notebook_dir> },
-         code: <python source>,
-         requestId: <uuid> }
-     The targetOrigin on postMessage is the iframe's exact origin
-     (no wildcards), and the iframe-side validates `event.origin`
-     against the allowlist below as a defence-in-depth check.
+Two message types over the same postMessage channel:
+
+  1. `snippet.insertAndRun` — drops a code snippet into a specific
+     open notebook tab and runs it. Used by the dataset card's
+     "Run snippet in a cell" picker.
+
+         { ns: 'node',
+           type: 'snippet.insertAndRun',
+           target: { path: <ipynb path relative to notebook_dir> },
+           code: <python source>,
+           requestId: <uuid> }
+
+  2. `terminal.openAndRun` — opens a new terminal tab in JupyterLab
+     and runs a shell command in it. Used by the "Install" section's
+     Run button so the package install lands in a separate tab the
+     user can watch live without polluting the active notebook.
+
+         { ns: 'node',
+           type: 'terminal.openAndRun',
+           command: <shell command>,
+           requestId: <uuid> }
+
+Both reply on the same channel:
+
+         { ns: 'node',
+           type: '<original-type>:reply',
+           requestId: <uuid>,
+           ok: <boolean>,
+           error: <string|null> }
+
+The targetOrigin on postMessage from the parent is the iframe's exact
+origin (no wildcards). The iframe-side validates `event.origin`
+against the allowlist below as a defence-in-depth check.
 
 Iframe-side (this module):
-  3. JupyterLab is configured with `LabApp.expose_app_in_browser = True`
-     by the wrapping jupyter_server_config.py (same toggle the theme
-     bridge relies on), so `window.jupyterapp` is reachable from a
-     page-level <script>.
-  4. We monkey-patch `LabHandler.write` to inject a small inline
-     <script> immediately before </body> on the lab page. The script:
-       a) Validates `event.origin` against `window.__storelyAllowedOrigins`
-          (populated at single-user start from `STORELY_SNIPPET_BRIDGE_ORIGINS`).
-       b) Walks `app.shell.widgets('main')` to find the NotebookPanel
-          whose `context.path` matches the target.
-       c) Activates that tab, runs `notebook:insert-cell-below`,
-          replaces the new cell's source with the snippet via
-          `cell.model.sharedModel.setSource(...)`, then runs
-          `notebook:run-cell`.
+  - JupyterLab is configured with `LabApp.expose_app_in_browser = True`
+    by the wrapping jupyter_server_config.py (same toggle the theme
+    bridge relies on), so `window.jupyterapp` is reachable from a
+    page-level <script>.
+  - We monkey-patch `LabHandler.write` to inject a small inline
+    <script> immediately before </body> on the lab page. The script
+    validates `event.origin` against `window.__storelyAllowedOrigins`
+    (populated at single-user start from `STORELY_SNIPPET_BRIDGE_ORIGINS`),
+    then dispatches by `data.type` to either:
+      • Walk `app.shell.widgets('main')` for the NotebookPanel whose
+        `context.path` matches → activate, `notebook:insert-cell-below`,
+        replace source via `cell.model.sharedModel.setSource(...)`,
+        then `notebook:run-cell`.
+      • `app.serviceManager.terminals.startNew()` → `terminal:open` →
+        `session.send({type:'stdin', content:[cmd+'\\n']})`.
 
 Why a server extension (and not a federated labextension):
   Same trade-off the theme bridge made — see its module docstring.
@@ -78,15 +97,56 @@ _BRIDGE_JS = """
     else fn.call(window.console, '[storely-snippet-bridge] ' + msg);
   }
 
-  function findNotebookByPath(app, targetPath) {
+  // Walk all main-area widgets looking for a NotebookPanel whose
+  // context.path matches the target. Handles both iterator dialects
+  // we've seen across Lab versions:
+  //   • Lumino's IIterator (Lab 3 + parts of 4): next() returns the
+  //     value directly, undefined when exhausted.
+  //   • Standard JS iterator (Lab 4+): next() returns {value, done}.
+  // The wrong assumption produces "notebook_not_open" replies on a
+  // notebook that's clearly open — exactly the silent failure mode
+  // we hit in the field.
+  function iterateMainWidgets(app, visit) {
     var widgets = app.shell.widgets('main');
-    var step = widgets.next();
-    while (step && !step.done) {
-      var w = step.value;
-      if (w && w.context && w.context.path === targetPath) return w;
-      step = widgets.next();
+    if (!widgets) return;
+    if (typeof widgets[Symbol.iterator] === 'function') {
+      var iter = widgets[Symbol.iterator]();
+      var step = iter.next();
+      while (step && step.done === false) {
+        if (visit(step.value) === true) return;
+        step = iter.next();
+      }
+      return;
     }
-    return null;
+    // Lumino fallback.
+    var w;
+    while ((w = widgets.next()) !== undefined) {
+      // Some versions wrap in {value, done} even via Lumino — guard.
+      if (w && typeof w === 'object' && 'done' in w && 'value' in w) {
+        if (w.done === true) return;
+        if (visit(w.value) === true) return;
+      } else {
+        if (visit(w) === true) return;
+      }
+    }
+  }
+
+  function findNotebookByPath(app, targetPath) {
+    var found = null;
+    var seen = [];
+    iterateMainWidgets(app, function (w) {
+      if (!w) return false;
+      var path = w.context && w.context.path;
+      if (path) seen.push(path);
+      if (w.context && path === targetPath) { found = w; return true; }
+      return false;
+    });
+    if (!found) {
+      log('warn', 'findNotebookByPath: target not found', {
+        target: targetPath, seen: seen,
+      });
+    }
+    return found;
   }
 
   function setCellSource(cell, code) {
@@ -159,13 +219,73 @@ _BRIDGE_JS = """
     tryRun();
   }
 
+  function openTerminalAndRun(command, requestId, parentWindow) {
+    var attempts = 0;
+    function tryRun() {
+      attempts += 1;
+      var app = window.jupyterapp;
+      if (!app || !app.serviceManager || !app.serviceManager.terminals || !app.commands) {
+        if (attempts < 50) return setTimeout(tryRun, 200);
+        log('warn', 'serviceManager.terminals never ready — terminal request dropped');
+        return reply(parentWindow, requestId, false, 'terminals_not_ready');
+      }
+
+      app.serviceManager.terminals.startNew()
+        .then(function (session) {
+          // Open the new terminal's UI tab so the user sees the command
+          // run + its output. terminal:open is the public command that
+          // mirrors what the launcher card does on click.
+          return app.commands.execute('terminal:open', { name: session.name })
+            .then(function () {
+              // Wait briefly for the websocket on the freshly-created
+              // terminal to be ready — sending stdin before connect
+              // drops the input on the floor.
+              setTimeout(function () {
+                try {
+                  session.send({ type: 'stdin', content: [command + '\n'] });
+                  reply(parentWindow, requestId, true);
+                } catch (err) {
+                  log('error', 'terminal stdin send failed:', err);
+                  reply(parentWindow, requestId, false, (err && err.message) || 'send_failed');
+                }
+              }, 250);
+            });
+        })
+        .catch(function (err) {
+          log('error', 'terminal startNew failed:', err);
+          reply(parentWindow, requestId, false, (err && err.message) || 'unknown');
+        });
+    }
+    tryRun();
+  }
+
   window.addEventListener('message', function (event) {
-    if (ALLOWED.indexOf(event.origin) === -1) return;
     var data = event.data;
-    if (!data || data.ns !== 'node' || data.type !== 'snippet.insertAndRun') return;
-    if (!data.target || typeof data.target.path !== 'string') return;
-    if (typeof data.code !== 'string') return;
-    insertAndRun(data.target, data.code, data.requestId, event.source);
+    if (!data || data.ns !== 'node') return;
+    // From here on we know the message is meant for us — log so we
+    // can see in the iframe console whether the listener is wired
+    // and whether origin filtering is the silent rejecter.
+    log('info', 'received', {
+      origin: event.origin,
+      type: data.type,
+      requestId: data.requestId,
+      originAllowed: ALLOWED.indexOf(event.origin) !== -1,
+      allowedOrigins: ALLOWED,
+    });
+    if (ALLOWED.indexOf(event.origin) === -1) return;
+
+    if (data.type === 'snippet.insertAndRun') {
+      if (!data.target || typeof data.target.path !== 'string') return;
+      if (typeof data.code !== 'string') return;
+      insertAndRun(data.target, data.code, data.requestId, event.source);
+      return;
+    }
+
+    if (data.type === 'terminal.openAndRun') {
+      if (typeof data.command !== 'string') return;
+      openTerminalAndRun(data.command, data.requestId, event.source);
+      return;
+    }
   });
 
   // Tell the parent we're ready — saves it from polling. targetOrigin '*'

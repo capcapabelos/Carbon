@@ -25,6 +25,7 @@ import Tooltip from '@/components/ui/Tooltip';
 import {
   useOpenNotebookTabs,
   sendSnippetToTab,
+  openTerminalAndRun,
   type OpenNotebookTab,
 } from '@/lib/jupyter/lab-bridge';
 import sp from './sidePanel.module.css';
@@ -270,6 +271,7 @@ function ExpandedItemView({
   const [pythonVar, setPythonVar] = useState('');
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
   const [cellMenuOpen, setCellMenuOpen] = useState(false);
+  const [installState, setInstallState] = useState<'idle' | 'done'>('idle');
   const formatWrapRef = useRef<HTMLDivElement | null>(null);
   const runBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -301,6 +303,12 @@ function ExpandedItemView({
   useEffect(() => {
     setFormatMenuOpen(false);
   }, [tab]);
+
+  // Picking a different read format means a different package — the
+  // previous tick on the install button no longer applies.
+  useEffect(() => {
+    setInstallState('idle');
+  }, [readFormat]);
 
   return (
     <div className={sp.itemExpanded}>
@@ -403,9 +411,23 @@ function ExpandedItemView({
               Install <span className={sp.codeChip}>{activeReadOption.pkg}</span>
             </span>
             <span className={sp.expCodeRowActions}>
-              <Tooltip content="Run install in a cell">
-                <button type="button" className={sp.expCodeIconBtn} disabled aria-label="Run install in a cell">
-                  <Play size={12} />
+              <Tooltip
+                content={installState === 'done' ? 'Installed' : 'Run in a new terminal'}
+              >
+                <button
+                  type="button"
+                  className={sp.expCodeIconBtn}
+                  aria-label={installState === 'done' ? 'Installed' : 'Run in a new terminal'}
+                  onClick={() => {
+                    const result = openTerminalAndRun({
+                      command: `pip install ${activeReadOption.pkg}`,
+                    });
+                    if (result.delivered) setInstallState('done');
+                  }}
+                >
+                  {installState === 'done'
+                    ? <Check size={12} />
+                    : <Play size={12} />}
                 </button>
               </Tooltip>
               <Tooltip content="Copy">
@@ -415,7 +437,7 @@ function ExpandedItemView({
               </Tooltip>
             </span>
           </div>
-          <pre className={sp.expCodeBlock}><code>%pip install {activeReadOption.pkg}</code></pre>
+          <pre className={sp.expCodeBlock}><code>pip install {activeReadOption.pkg}</code></pre>
           <span className={sp.expSectionDesc}>
             Installing <span className={sp.codeChip}>{activeReadOption.pkg}</span> is required
             to read this dataset into a {activeReadOption.label}.
