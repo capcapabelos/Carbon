@@ -33,6 +33,7 @@
 // start pinning to versions.
 
 import supabaseAdmin from '@/lib/db/client';
+import { getDatasetSchemaImpact } from './schemaDependencies';
 
 export type SchemaVersionOrigin =
   | 'sync'
@@ -95,9 +96,61 @@ export async function recordSchemaVersion(
   const row = Array.isArray(data) ? data[0] : data;
   if (!row || !row.version_id) return null;
 
-  return {
+  const result: RecordSchemaVersionResult = {
     versionId: String(row.version_id),
     versionNumber: Number(row.version_number ?? 0),
     isNew: Boolean(row.is_new),
   };
+
+  // Phase 3e: when a NEW version lands, compute impact across every
+  // registered consumer and log breaking ones. We don't surface this
+  // to the user yet — the Impact panel UI fetches the same data on
+  // demand. This server-side log means breaking schema changes show
+  // up in production logs the moment they're recorded, regardless
+  // of whether anyone has the dashboard open.
+  if (result.isNew) {
+    void emitSchemaImpactLog(datasetId, origin, result.versionId).catch((err) => {
+      console.error('[recordSchemaVersion] impact log failed:', err);
+    });
+  }
+
+  return result;
+}
+
+async function emitSchemaImpactLog(
+  datasetId: string,
+  origin: SchemaVersionOrigin,
+  newVersionId: string,
+): Promise<void> {
+  const report = await getDatasetSchemaImpact(datasetId, {
+    toVersionId: newVersionId,
+  });
+  const breakingCount = report.summary.breaking;
+  const compatibleCount = report.summary.compatible;
+  if (breakingCount === 0 && compatibleCount === 0) {
+    // No registered consumers / no impact — keep the log quiet.
+    return;
+  }
+  const tag = '[schema-impact]';
+  if (breakingCount > 0) {
+    console.warn(
+      `${tag} BREAKING schema change on dataset ${datasetId} ` +
+      `(version ${newVersionId.slice(0, 8)}, origin=${origin}): ` +
+      `${breakingCount} consumer(s) affected, ${compatibleCount} compatible.`,
+    );
+    for (const c of report.consumers) {
+      if (c.impact.level !== 'breaking') continue;
+      console.warn(
+        `  - ${c.dependency.consumerKind}/${c.dependency.consumerId}: ` +
+        `dropped=[${c.impact.brokenColumns.join(',')}] ` +
+        `changed=[${c.impact.changedColumns.map((ch) => `${ch.name}:${ch.from}→${ch.to}`).join(',')}]`,
+      );
+    }
+  } else {
+    console.info(
+      `${tag} compatible schema change on dataset ${datasetId} ` +
+      `(version ${newVersionId.slice(0, 8)}, origin=${origin}): ` +
+      `${compatibleCount} consumer(s) auto-compatible.`,
+    );
+  }
 }
