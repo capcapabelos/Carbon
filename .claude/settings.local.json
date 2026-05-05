@@ -309,7 +309,13 @@
       "WebFetch(domain:docs.kuzudb.com)",
       "Bash(grep -r \"dataset_rows\\\\|table schema\\\\|CREATE TABLE\" /c/storelyAI/lib/db/*.ts)",
       "Bash(cat /c/storelyAI/.github/workflows/*.yml)",
-      "Bash(cat /c/storelyAI/supabase/migrations/*.sql)"
+      "Bash(cat /c/storelyAI/supabase/migrations/*.sql)",
+      "Bash(git merge *)",
+      "Bash(python -c ' *)",
+      "Bash(git commit -m ' *)",
+      "Bash(openssl rand *)",
+      "Bash(echo \"NODE_SDK_SIGNING_KEY=$\\(openssl rand -hex 32\\)\")",
+      "Bash(echo \"JUPYTERHUB_PLATFORM_TOKEN=$\\(openssl rand -hex 48\\)\")"
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail",
