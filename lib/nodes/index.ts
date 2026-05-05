@@ -1,5 +1,5 @@
 // lib/nodes/index.ts
-// v18.0: Unified registry — 105 external + 8 in-suite = 113 nodes
+// v18.0: Unified registry — 92 external + 8 in-suite = 100 nodes
 // 🔥 +HTTP Request, +AWS Lambda, +AWS SNS, +AWS SNS Trigger, +AWS Certificate Manager,
 //    +AWS Cognito, +AWS Comprehend, +AWS ELB, +AWS IAM, +AWS Rekognition, +AWS S3, +AWS SES, +AWS SQS
 // 🆕 +ActiveCampaign, +Affinity, +AffinityTrigger, +AgileCRM, +Copper, +CopperTrigger,
@@ -82,7 +82,7 @@ export { mongoDbNode } from './mongodb';
 export { stripeNode } from './stripe';
 
 // 🆕 CRM Services
-export { activeCampaignNode } from './activeCampaign';
+export { activeCampaignNode, activeCampaignTriggerNode } from './activeCampaign';
 export { affinityNode, affinityTriggerNode } from './affinity';
 export { agileCrmNode } from './agileCrm';
 export { copperNode, copperTriggerNode } from './copper';
@@ -183,7 +183,7 @@ import { mongoDbNode } from './mongodb';
 import { stripeNode } from './stripe';
 
 // 🆕 CRM Services imports
-import { activeCampaignNode } from './activeCampaign';
+import { activeCampaignNode, activeCampaignTriggerNode } from './activeCampaign';
 import { affinityNode, affinityTriggerNode } from './affinity';
 import { agileCrmNode } from './agileCrm';
 import { copperNode, copperTriggerNode } from './copper';
@@ -265,7 +265,7 @@ export const appNodes: INodeTypeDescription[] = [
   awsSesNode,
   awsSqsNode,
   // 🆕 CRM Services (11)
-  activeCampaignNode,
+  activeCampaignNode, activeCampaignTriggerNode,
   affinityNode, affinityTriggerNode,
   agileCrmNode,
   copperNode, copperTriggerNode,
@@ -275,7 +275,7 @@ export const appNodes: INodeTypeDescription[] = [
   zendeskNode, zendeskTriggerNode,
 ];
 
-/** ALL nodes — external + in-suite (113) */
+/** ALL nodes — external + in-suite (100) */
 export const allNodes: INodeTypeDescription[] = [...appNodes, ...inSuiteNodes];
 
 /** Lookup maps */
