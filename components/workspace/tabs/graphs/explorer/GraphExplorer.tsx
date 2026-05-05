@@ -15,15 +15,17 @@ import type { default as NVLClass } from '@neo4j-nvl/base';
 import type {
   Node as NvlNode,
   Relationship as NvlRelationship,
+  Layout,
 } from '@neo4j-nvl/base';
 import type { MouseEventCallbacks } from '@neo4j-nvl/react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import * as d3 from 'd3-force';
 import {
   NodeStyleEditor,
   RelStyleEditor,
 } from '@/components/workspace/tabs/twin/TwinStyleEditor';
 import type { NodeLabelStyle, RelTypeStyle } from '@/components/workspace/tabs/twin/hooks/useTwinGraph';
-import GraphSidebar from '../canvas/GraphSidebar';
+import GraphSidebar, { type ForceSettings } from '../canvas/GraphSidebar';
 import ExplorerSearch, { type SearchResult, type SchemaLabel, type SchemaEdgeLabel, type PatternResult } from './ExplorerSearch';
 import NodeContextMenu from './NodeContextMenu';
 import NodeInspector, { type SchemaProperty } from './NodeInspector';
@@ -61,6 +63,18 @@ interface CanvasEdge {
   targetId: string;
 }
 
+interface SavedView {
+  id: string;
+  name: string;
+  zoom: number;
+  panX: number;
+  panY: number;
+  hiddenLabels: string[];
+  collapsedLabels: string[];
+  layout: string;
+  createdAt: number;
+}
+
 interface Props {
   userId: string;
   onBack: () => void;
@@ -73,11 +87,17 @@ export default function GraphExplorer({ userId, onBack }: Props) {
   const [colorSidebarOpen, setColorSidebarOpen] = useState(true);
   const [configSidebarOpen, setConfigSidebarOpen] = useState(false);
 
-  // GraphSidebar controls — kept as local state. Wiring into the NVL
-  // layout is deferred; toggles here just drive the panel UI for now.
+  // GraphSidebar controls — kept as local state.
   const [clickToAdd, setClickToAdd] = useState(false);
   const [onionEnabled, setOnionEnabled] = useState(false);
   const [minLayer, setMinLayer] = useState(0);
+
+  // Layout state — wired into NVL
+  const [activeLayout, setActiveLayout] = useState<Layout>('forceDirected');
+  const [frozenLayout, setFrozenLayout] = useState(false);
+  const [hierarchicalDir, setHierarchicalDir] = useState<'up' | 'down' | 'left' | 'right'>('down');
+  // Ref to store the layout before freezing, so we can restore it
+  const preFreezeLayoutRef = useRef<Layout>('forceDirected');
 
   // Schema — loaded on mount for the faceted search
   const [schemaLabels, setSchemaLabels] = useState<SchemaLabel[]>([]);
@@ -91,6 +111,27 @@ export default function GraphExplorer({ userId, onBack }: Props) {
   // Style state
   const [labelStyles, setLabelStyles] = useState<Map<string, NodeLabelStyle>>(() => new Map());
   const [relStyles, setRelStyles] = useState<Map<string, RelTypeStyle>>(() => new Map());
+
+  // Force simulation state
+  const [forceSettings, setForceSettings] = useState<ForceSettings>({
+    charge: -150,
+    elasticity: 50,
+    gravity: 0.05,
+  });
+
+  // Visual metrics state
+  const [nodeSizeMode, setNodeSizeMode] = useState<'constant' | 'degree' | 'property'>('constant');
+  const [nodeSizeRange, setNodeSizeRange] = useState<[number, number]>([20, 60]);
+  const [nodeSizeProperty, setNodeSizeProperty] = useState<string>('');
+  const [scaleEdgesByDegree, setScaleEdgesByDegree] = useState(true);
+  type SimNode = d3.SimulationNodeDatum & { id: string };
+  const simulationRef = useRef<d3.Simulation<SimNode, d3.SimulationLinkDatum<SimNode>> | null>(null);
+
+  // Phase 4: Filters, Grouping, Bookmarks
+  const [hiddenLabels, setHiddenLabels] = useState<Set<string>>(() => new Set());
+  const [collapsedLabels, setCollapsedLabels] = useState<Set<string>>(() => new Set());
+  const [savedViews, setSavedViews] = useState<SavedView[]>([]);
+  const [bookmarksOpen, setBookmarksOpen] = useState(false);
 
   // Persisted positions — rehidrated from DB, updated on drag/layout
   const [positions, setPositions] = useState<Record<string, { x: number; y: number; pinned?: boolean }>>({});
@@ -149,10 +190,23 @@ export default function GraphExplorer({ userId, onBack }: Props) {
           positions: pos,
           labelStyles: labelStylesObj,
           relStyles: relStylesObj,
+          layout: activeLayout,
+          hierarchicalDir,
+          nodeSizeMode,
+          nodeSizeProperty,
+          nodeSizeRange,
+          scaleEdgesByDegree,
+          hiddenLabels: Array.from(hiddenLabels),
+          collapsedLabels: Array.from(collapsedLabels),
+          savedViews,
         }),
       }).catch(() => {});
     }, AUTOSAVE_DELAY);
-  }, [userId, canvasNodes, canvasEdges, positions, labelStyles, relStyles]);
+  }, [
+    userId, canvasNodes, canvasEdges, positions, labelStyles, relStyles, 
+    activeLayout, hierarchicalDir, nodeSizeMode, nodeSizeProperty, 
+    nodeSizeRange, scaleEdgesByDegree, hiddenLabels, collapsedLabels, savedViews
+  ]);
 
   // Trigger autosave when canvas state changes
   useEffect(() => {
@@ -220,6 +274,36 @@ export default function GraphExplorer({ userId, onBack }: Props) {
           setRelStyles(new Map(Object.entries(savedRelStyles)) as Map<string, RelTypeStyle>);
         }
 
+        // Hydrate layout preference
+        if (data.layout) {
+          setActiveLayout(data.layout);
+          preFreezeLayoutRef.current = data.layout;
+        }
+        if (data.hierarchicalDir) {
+          setHierarchicalDir(data.hierarchicalDir);
+        }
+        if (data.nodeSizeMode) {
+          setNodeSizeMode(data.nodeSizeMode);
+        }
+        if (data.nodeSizeProperty) {
+          setNodeSizeProperty(data.nodeSizeProperty);
+        }
+        if (data.nodeSizeRange) {
+          setNodeSizeRange(data.nodeSizeRange);
+        }
+        if (data.scaleEdgesByDegree !== undefined) {
+          setScaleEdgesByDegree(data.scaleEdgesByDegree);
+        }
+        if (data.hiddenLabels) {
+          setHiddenLabels(new Set(data.hiddenLabels));
+        }
+        if (data.collapsedLabels) {
+          setCollapsedLabels(new Set(data.collapsedLabels));
+        }
+        if (data.savedViews) {
+          setSavedViews(data.savedViews);
+        }
+
         // Mark hydration complete — autosave can start
         hydrated.current = true;
       })
@@ -245,6 +329,10 @@ export default function GraphExplorer({ userId, onBack }: Props) {
     return m;
   }, [schemaLabels, canvasNodes, labelStyles]);
 
+  // Ref tracking IDs of nodes just added — used by the smart-fit effect
+  // so the camera zooms to the *new* subgraph instead of the whole canvas.
+  const pendingFitIds = useRef<string[]>([]);
+
   // ── Add node from search ────────────────────────────────────
   const handleSearchSelect = useCallback((result: SearchResult) => {
     setCanvasNodes((prev) => {
@@ -262,18 +350,19 @@ export default function GraphExplorer({ userId, onBack }: Props) {
       });
       return next;
     });
-
-    // Also expand this node's neighbours immediately
-    expandNode(result.id, result.label, result.datasetId, result.properties);
+    // Queue this ID for smart camera focus
+    pendingFitIds.current = [result.id];
   }, []);
 
   // ── Add pattern results (nodes + edges) to canvas ──────────
   const handlePatternResult = useCallback((result: PatternResult) => {
+    const newIds: string[] = [];
     if (result.nodes.length > 0) {
       setCanvasNodes((prev) => {
         const next = new Map(prev);
         for (const n of result.nodes) {
           if (!next.has(n.id)) {
+            newIds.push(n.id);
             next.set(n.id, {
               id: n.id,
               label: n.label,
@@ -295,6 +384,8 @@ export default function GraphExplorer({ userId, onBack }: Props) {
         return next;
       });
     }
+    // Queue new node IDs for smart camera focus
+    if (newIds.length > 0) pendingFitIds.current = newIds;
   }, []);
 
   // ── Expand neighbours ───────────────────────────────────────
@@ -339,34 +430,193 @@ export default function GraphExplorer({ userId, onBack }: Props) {
     [userId],
   );
 
+  // ── D3 Physics Simulation ───────────────────────────────────────
+  useEffect(() => {
+    // Only run if activeLayout is forceDirected and not frozen
+    if (activeLayout !== 'forceDirected' || frozenLayout) {
+      if (simulationRef.current) {
+        simulationRef.current.stop();
+        simulationRef.current = null;
+      }
+      return;
+    }
+
+    const nodes = [...canvasNodes.values()].map(n => {
+      const pos = positions[n.id];
+      return { 
+        id: n.id, 
+        ...(pos ? { x: pos.x, y: pos.y, fx: pos.pinned ? pos.x : null, fy: pos.pinned ? pos.y : null } : {})
+      } as d3.SimulationNodeDatum & { id: string };
+    });
+
+    const links = [...canvasEdges.values()]
+      .filter(e => canvasNodes.has(e.sourceId) && canvasNodes.has(e.targetId))
+      .map(e => ({ source: e.sourceId, target: e.targetId }) as d3.SimulationLinkDatum<d3.SimulationNodeDatum>);
+
+    if (!simulationRef.current) {
+      // Create new simulation
+      simulationRef.current = d3.forceSimulation<SimNode, d3.SimulationLinkDatum<SimNode>>(nodes)
+        .force('link', d3.forceLink(links).id((d: any) => d.id).distance(forceSettings.elasticity))
+        .force('charge', d3.forceManyBody().strength(forceSettings.charge))
+        .force('center', d3.forceCenter(0, 0).strength(forceSettings.gravity))
+        .alphaDecay(0.02)
+        .on('tick', () => {
+          const nvl = nvlRef.current;
+          if (!nvl) return;
+          const simNodes = simulationRef.current?.nodes() || [];
+          const posUpdates = simNodes.map(sn => ({ id: (sn as any).id, x: sn.x || 0, y: sn.y || 0 }));
+          (nvl as any).setNodePositions(posUpdates);
+        });
+    } else {
+      // Update existing simulation
+      const sim = simulationRef.current;
+      sim.nodes(nodes);
+      (sim.force('link') as d3.ForceLink<any, any>).links(links).distance(forceSettings.elasticity);
+      (sim.force('charge') as d3.ForceManyBody<any>).strength(forceSettings.charge);
+      (sim.force('center') as d3.ForceCenter<any>).strength(forceSettings.gravity);
+      
+      // Heat up simulation slightly if parameters changed or nodes added
+      sim.alpha(0.3).restart();
+    }
+
+    // Cleanup on unmount handled by stopping if deps change to inactive state
+  }, [activeLayout, frozenLayout, canvasNodes, canvasEdges, positions, forceSettings]);
+
+  // ── Visual Metrics Calculations ───────────────────────────────
+  const availableProperties = useMemo(() => {
+    const props = new Set<string>();
+    for (const label of schemaLabels) {
+      for (const p of label.properties) {
+        props.add(p.name);
+      }
+    }
+    return Array.from(props).sort();
+  }, [schemaLabels]);
+
+  const degreeMap = useMemo(() => {
+    const map = new Map<string, number>();
+    if (nodeSizeMode !== 'degree' && !scaleEdgesByDegree) return map;
+    for (const edge of canvasEdges.values()) {
+      map.set(edge.sourceId, (map.get(edge.sourceId) ?? 0) + 1);
+      map.set(edge.targetId, (map.get(edge.targetId) ?? 0) + 1);
+    }
+    return map;
+  }, [canvasEdges, nodeSizeMode, scaleEdgesByDegree]);
+
+  const maxDegree = useMemo(() => {
+    if (degreeMap.size === 0) return 1;
+    return Math.max(1, ...Array.from(degreeMap.values()));
+  }, [degreeMap]);
+
+  const maxPropertyValue = useMemo(() => {
+    if (nodeSizeMode !== 'property' || !nodeSizeProperty) return 1;
+    let max = 0;
+    for (const cn of canvasNodes.values()) {
+      const val = parseFloat(cn.properties[nodeSizeProperty] as string);
+      if (!isNaN(val) && val > max) max = val;
+    }
+    return Math.max(1, max);
+  }, [canvasNodes, nodeSizeMode, nodeSizeProperty]);
+
+  const scaleValue = useCallback((val: number, maxVal: number, range: [number, number]) => {
+    if (maxVal <= 0) return range[0];
+    const ratio = Math.min(1, Math.max(0, val / maxVal));
+    return range[0] + ratio * (range[1] - range[0]);
+  }, []);
+
   // ── Build NVL nodes ─────────────────────────────────────────
   const nvlNodes: NvlNode[] = useMemo(() => {
-    return [...canvasNodes.values()].map((cn) => {
-      const pos = positions[cn.id];
-      return {
-        id: cn.id,
-        size: NODE_SIZE,
-        color: labelColorMap.get(cn.label) ?? PASTEL_PALETTE[0],
-        caption: '',
-        ...(pos ? { x: pos.x, y: pos.y, pinned: pos.pinned ?? true } : {}),
-      } as NvlNode;
-    });
-  }, [canvasNodes, labelColorMap, positions]);
+    const nodes: NvlNode[] = [];
+    const groupAgg: Record<string, { count: number; x: number; y: number }> = {};
+
+    for (const cn of canvasNodes.values()) {
+      if (hiddenLabels.has(cn.label)) continue;
+
+      if (collapsedLabels.has(cn.label)) {
+        const g = groupAgg[cn.label] ||= { count: 0, x: 0, y: 0 };
+        g.count++;
+        const pos = positions[cn.id];
+        if (pos) { g.x += pos.x; g.y += pos.y; }
+      } else {
+        const pos = positions[cn.id];
+        let size = NODE_SIZE;
+        if (nodeSizeMode === 'degree') {
+          size = scaleValue(degreeMap.get(cn.id) ?? 0, maxDegree, nodeSizeRange);
+        } else if (nodeSizeMode === 'property' && nodeSizeProperty) {
+          const val = parseFloat(cn.properties[nodeSizeProperty] as string) || 0;
+          size = scaleValue(val, maxPropertyValue, nodeSizeRange);
+        }
+
+        nodes.push({
+          id: cn.id,
+          size,
+          color: labelColorMap.get(cn.label) ?? PASTEL_PALETTE[0],
+          caption: '',
+          ...(pos ? { x: pos.x, y: pos.y, pinned: pos.pinned ?? true } : {}),
+        } as NvlNode);
+      }
+    }
+
+    for (const [label, g] of Object.entries(groupAgg)) {
+      nodes.push({
+        id: `__group:${label}`,
+        caption: `${label} (${g.count})`,
+        color: labelColorMap.get(label) ?? PASTEL_PALETTE[0],
+        size: 30 + Math.sqrt(g.count) * 6,
+        pinned: false,
+        x: g.count > 0 ? g.x / g.count : 0,
+        y: g.count > 0 ? g.y / g.count : 0,
+      } as NvlNode);
+    }
+
+    return nodes;
+  }, [canvasNodes, labelColorMap, positions, nodeSizeMode, nodeSizeProperty, nodeSizeRange, degreeMap, maxDegree, maxPropertyValue, scaleValue, hiddenLabels, collapsedLabels]);
 
   // ── Build NVL rels ──────────────────────────────────────────
   const nvlRels: NvlRelationship[] = useMemo(() => {
-    const nodeIds = canvasNodes;
-    return [...canvasEdges.values()]
-      .filter((e) => nodeIds.has(e.sourceId) && nodeIds.has(e.targetId))
-      .map((e) => ({
+    const rels: NvlRelationship[] = [];
+    const seenEdges = new Set<string>();
+
+    const remap = (id: string): string | null => {
+      const n = canvasNodes.get(id);
+      if (!n || hiddenLabels.has(n.label)) return null;
+      if (collapsedLabels.has(n.label)) return `__group:${n.label}`;
+      return id;
+    };
+
+    for (const e of canvasEdges.values()) {
+      const s = remap(e.sourceId);
+      const t = remap(e.targetId);
+      
+      if (!s || !t) continue;
+      if (s === t && s.startsWith('__group:')) continue;
+
+      if (s.startsWith('__group:') || t.startsWith('__group:')) {
+        const dedupKey = `${s}::${t}`;
+        if (seenEdges.has(dedupKey)) continue;
+        seenEdges.add(dedupKey);
+      }
+
+      let width = relStyles.get(e.label)?.width ?? 1;
+      if (scaleEdgesByDegree) {
+        const sourceDeg = degreeMap.get(e.sourceId) ?? 0;
+        const targetDeg = degreeMap.get(e.targetId) ?? 0;
+        const avgDeg = (sourceDeg + targetDeg) / 2;
+        width = scaleValue(avgDeg, maxDegree, [1, 5]);
+      }
+
+      rels.push({
         id: e.id,
-        from: e.sourceId,
-        to: e.targetId,
+        from: s,
+        to: t,
         caption: e.label,
         color: relStyles.get(e.label)?.color ?? REL_COLOR,
-        width: relStyles.get(e.label)?.width ?? 1,
-      } as NvlRelationship));
-  }, [canvasEdges, canvasNodes, relStyles]);
+        width,
+      } as NvlRelationship);
+    }
+
+    return rels;
+  }, [canvasEdges, canvasNodes, relStyles, scaleEdgesByDegree, degreeMap, maxDegree, scaleValue, hiddenLabels, collapsedLabels]);
 
   // ── Label summaries for sidebar ─────────────────────────────
   const labelCounts = useMemo(() => {
@@ -596,8 +846,18 @@ export default function GraphExplorer({ userId, onBack }: Props) {
   const mouseCallbacks: MouseEventCallbacks = useMemo(() => ({
     onPan: true,
     onZoom: true,
-    onDrag: (nodes: NvlNode[]) => {
-      for (const n of nodes) n.pinned = true;
+    onDrag: frozenLayout ? false : (nodes: NvlNode[]) => {
+      for (const n of nodes) {
+        n.pinned = true;
+        // Also update simulation position so it doesn't fight the user drag immediately
+        if (simulationRef.current) {
+          const simNode = simulationRef.current.nodes().find((sn: any) => sn.id === n.id);
+          if (simNode) {
+            simNode.fx = n.x;
+            simNode.fy = n.y;
+          }
+        }
+      }
       capturePositions();
     },
     onNodeRightClick: (node: NvlNode, _hits: any, evt: any) => {
@@ -611,20 +871,35 @@ export default function GraphExplorer({ userId, onBack }: Props) {
       setEdgeCtxMenu({ edgeId: rel.id, x: evt.clientX, y: evt.clientY });
     },
     onNodeDoubleClick: (node: NvlNode) => {
+      if (node.id.startsWith('__group:')) {
+        const label = node.id.replace('__group:', '');
+        setCollapsedLabels((prev) => { const n = new Set(prev); n.delete(label); return n; });
+        return;
+      }
       const cn = canvasNodes.get(node.id);
       if (cn && !expanding) {
         expandNode(cn.id, cn.label, cn.datasetId, cn.properties);
       }
     },
-  }), [canvasNodes, expanding, expandNode, capturePositions]);
+  }), [canvasNodes, expanding, expandNode, capturePositions, frozenLayout]);
 
-  // Fit when nodes change
+  // ── Smart fit — zoom to newly added nodes, not the whole graph ──
   const prevCount = useRef(0);
   useEffect(() => {
     if (nvlNodes.length > 0 && nvlNodes.length !== prevCount.current) {
+      const isFirstPaint = prevCount.current === 0;
       prevCount.current = nvlNodes.length;
       setTimeout(() => {
-        try { nvlRef.current?.fit(nvlNodes.map((n) => n.id)); } catch {}
+        try {
+          if (isFirstPaint) {
+            // Very first render — fit everything so the user sees the full picture
+            nvlRef.current?.fit(nvlNodes.map((n) => n.id));
+          } else if (pendingFitIds.current.length > 0) {
+            // Subsequent additions — zoom only to the new subgraph
+            nvlRef.current?.fit(pendingFitIds.current);
+          }
+          pendingFitIds.current = [];
+        } catch {}
       }, 400);
     }
   }, [nvlNodes]);
@@ -665,10 +940,13 @@ export default function GraphExplorer({ userId, onBack }: Props) {
             <div className={styles.emptyCanvas}>
               {renderIconByName('graph', 48, 'rgba(255,255,255,0.08)')}
               <span className={styles.emptyCanvasText}>
-                Search for a node to start exploring
+                Search for a starting node, or build a pattern
               </span>
               <span className={styles.emptyCanvasHint}>
-                Double-click any node to expand its neighbours
+                Pick a label → add filters or chain relationships → press ▶ to execute
+              </span>
+              <span className={styles.emptyCanvasHint}>
+                Double-click any node on the canvas to expand its neighbours
               </span>
             </div>
           ) : (
@@ -676,7 +954,12 @@ export default function GraphExplorer({ userId, onBack }: Props) {
               ref={nvlRef}
               nodes={nvlNodes}
               rels={nvlRels}
-              layout="forceDirected"
+              layout={frozenLayout ? 'free' : activeLayout}
+              layoutOptions={
+                activeLayout === 'hierarchical'
+                  ? { direction: hierarchicalDir }
+                  : undefined
+              }
               nvlOptions={{
                 initialZoom: 0.8,
                 minZoom: 0.05,
@@ -707,6 +990,30 @@ export default function GraphExplorer({ userId, onBack }: Props) {
                 anySidebarOpen ? styles.canvasTopRightShifted : ''
               }`}
             >
+              <button
+                type="button"
+                className={styles.sidebarToggle}
+                onClick={() => {
+                  try {
+                    nvlRef.current?.saveToFile({ filename: 'graph-explorer', backgroundColor: '#111113' });
+                  } catch {}
+                }}
+                title="Export Snapshot"
+                aria-label="Export canvas as PNG"
+              >
+                {renderIconByName('download', 16, 'currentColor')}
+              </button>
+
+              <button
+                type="button"
+                className={`${styles.sidebarToggle} ${bookmarksOpen ? styles.configToggleActive : ''}`}
+                onClick={() => setBookmarksOpen((o) => !o)}
+                title="Saved Views"
+                aria-label="Toggle bookmarks panel"
+              >
+                {renderIconByName('bookmark', 16, 'currentColor')}
+              </button>
+
               <button
                 type="button"
                 className={styles.sidebarToggle}
@@ -742,6 +1049,82 @@ export default function GraphExplorer({ userId, onBack }: Props) {
           );
         })()}
 
+        {/* ── Bookmarks Popover ── */}
+        {bookmarksOpen && (
+          <div className={styles.bookmarksPopover}>
+            <div className={styles.bookmarksHeader}>
+              <span className={styles.bookmarksTitle}>Saved Views</span>
+              <button
+                className={styles.actionBtn}
+                onClick={() => {
+                  const name = prompt('Name this view:');
+                  if (!name) return;
+                  const z = nvlRef.current?.getScale() || 1;
+                  const p = nvlRef.current?.getPan() || { x: 0, y: 0 };
+                  setSavedViews((prev) => [
+                    ...prev,
+                    {
+                      id: crypto.randomUUID(),
+                      name,
+                      zoom: z,
+                      panX: p.x,
+                      panY: p.y,
+                      hiddenLabels: Array.from(hiddenLabels),
+                      collapsedLabels: Array.from(collapsedLabels),
+                      layout: activeLayout,
+                      createdAt: Date.now(),
+                    },
+                  ]);
+                }}
+              >
+                Save Current View
+              </button>
+            </div>
+            <div className={styles.bookmarksList}>
+              {savedViews.length === 0 ? (
+                <div className={styles.noBookmarks}>No saved views yet.</div>
+              ) : (
+                savedViews.map((v) => (
+                  <div key={v.id} className={styles.bookmarkItem}>
+                    <div className={styles.bookmarkInfo}>
+                      <span className={styles.bookmarkName}>{v.name}</span>
+                      <span className={styles.bookmarkDate}>
+                        {new Date(v.createdAt).toLocaleDateString()}
+                      </span>
+                    </div>
+                    <div className={styles.bookmarkActions}>
+                      <button
+                        className={styles.bookmarkActionBtn}
+                        title="Restore view"
+                        onClick={() => {
+                          nvlRef.current?.setZoomAndPan(v.zoom, v.panX, v.panY);
+                          setHiddenLabels(new Set(v.hiddenLabels));
+                          setCollapsedLabels(new Set(v.collapsedLabels));
+                          if (v.layout) {
+                            setActiveLayout(v.layout as Layout);
+                            try { nvlRef.current?.setLayout(v.layout as Layout); } catch {}
+                          }
+                        }}
+                      >
+                        {renderIconByName('play', 14, 'currentColor')}
+                      </button>
+                      <button
+                        className={styles.bookmarkActionBtn}
+                        title="Delete view"
+                        onClick={() => {
+                          setSavedViews((prev) => prev.filter((sv) => sv.id !== v.id));
+                        }}
+                      >
+                        {renderIconByName('trash', 14, 'currentColor')}
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Expanding indicator */}
         {expanding && (
           <div className={styles.expandingBadge}>Expanding…</div>
@@ -762,13 +1145,43 @@ export default function GraphExplorer({ userId, onBack }: Props) {
                     dotSt?.pattern && dotSt?.icon
                       ? { backgroundImage: `url("${dotSt.icon}")`, backgroundSize: 'cover', backgroundColor: dotSt.color || lc.color }
                       : { backgroundColor: dotSt?.color || lc.color };
+                  const isHidden = hiddenLabels.has(lc.label);
+                  const isCollapsed = collapsedLabels.has(lc.label);
                   return (
-                    <div key={lc.label} className={styles.colorItem}>
+                    <div key={lc.label} className={`${styles.colorItem} ${isHidden ? styles.colorItemHidden : ''}`}>
                       <button className={styles.colorDot} style={bgStyle}
                         onClick={(e) => setNodeEditor({ label: lc.label, rect: e.currentTarget.getBoundingClientRect() })}
                         title="Edit style" />
                       <span className={styles.colorLabel}>{lc.label}</span>
                       <span className={styles.colorMeta}>{lc.count}</span>
+                      <div className={styles.colorActions}>
+                        <button
+                          className={`${styles.colorActionBtn} ${isCollapsed ? styles.colorActionBtnActive : ''}`}
+                          onClick={() => {
+                            setCollapsedLabels((prev) => {
+                              const n = new Set(prev);
+                              if (n.has(lc.label)) n.delete(lc.label); else n.add(lc.label);
+                              return n;
+                            });
+                          }}
+                          title={isCollapsed ? 'Uncollapse group' : 'Collapse into group'}
+                        >
+                          {renderIconByName('layers', 14, 'currentColor')}
+                        </button>
+                        <button
+                          className={`${styles.colorActionBtn} ${isHidden ? styles.colorActionBtnActive : ''}`}
+                          onClick={() => {
+                            setHiddenLabels((prev) => {
+                              const n = new Set(prev);
+                              if (n.has(lc.label)) n.delete(lc.label); else n.add(lc.label);
+                              return n;
+                            });
+                          }}
+                          title={isHidden ? 'Show nodes' : 'Hide nodes'}
+                        >
+                          {renderIconByName(isHidden ? 'eye-off' : 'eye', 14, 'currentColor')}
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -830,6 +1243,42 @@ export default function GraphExplorer({ userId, onBack }: Props) {
         <GraphSidebar
           open={configSidebarOpen}
           onClose={() => setConfigSidebarOpen(false)}
+          activeLayout={activeLayout}
+          onLayoutChange={(layout) => {
+            setActiveLayout(layout);
+            preFreezeLayoutRef.current = layout;
+            if (frozenLayout) setFrozenLayout(false);
+            // Apply layout change to NVL immediately
+            try { nvlRef.current?.setLayout(layout); } catch {}
+            scheduleSave();
+          }}
+          frozenLayout={frozenLayout}
+          onToggleFrozen={() => {
+            setFrozenLayout((prev) => {
+              if (!prev) {
+                // Freezing: switch to free layout
+                preFreezeLayoutRef.current = activeLayout;
+                try { nvlRef.current?.setLayout('free'); } catch {}
+              } else {
+                // Unfreezing: restore previous layout
+                try { nvlRef.current?.setLayout(preFreezeLayoutRef.current); } catch {}
+              }
+              return !prev;
+            });
+            scheduleSave();
+          }}
+          hierarchicalDir={hierarchicalDir}
+          onHierarchicalDirChange={(dir) => {
+            setHierarchicalDir(dir);
+            if (activeLayout === 'hierarchical') {
+              try {
+                nvlRef.current?.setLayoutOptions({ direction: dir });
+                // Force NVL to re-calculate layout with new direction
+                nvlRef.current?.setLayout('hierarchical');
+              } catch {}
+            }
+            scheduleSave();
+          }}
           clickToAdd={clickToAdd}
           onToggleClickToAdd={() => setClickToAdd((v) => !v)}
           onionEnabled={onionEnabled}
@@ -841,6 +1290,18 @@ export default function GraphExplorer({ userId, onBack }: Props) {
             try { nvlRef.current?.fit(Array.from(canvasNodes.keys())); } catch {}
           }}
           nodeCount={canvasNodes.size}
+          edgeCount={canvasEdges.size}
+          forceSettings={forceSettings}
+          onForceSettingsChange={setForceSettings}
+          nodeSizeMode={nodeSizeMode}
+          onNodeSizeModeChange={setNodeSizeMode}
+          nodeSizeProperty={nodeSizeProperty}
+          onNodeSizePropertyChange={setNodeSizeProperty}
+          nodeSizeRange={nodeSizeRange}
+          onNodeSizeRangeChange={setNodeSizeRange}
+          availableProperties={availableProperties}
+          scaleEdgesByDegree={scaleEdgesByDegree}
+          onToggleScaleEdges={() => setScaleEdgesByDegree((v) => !v)}
         />
       </div>
 

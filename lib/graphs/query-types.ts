@@ -18,7 +18,7 @@ export interface QueryNodeChip {
     dataType: string;
     isId: boolean;
   }>;
-  filter?: { column: string; propName: string; value: string };
+  filter?: { column: string; propName: string; value: string; operator?: string };
 }
 
 export interface QueryRelChip {
@@ -57,6 +57,12 @@ export interface UnifiedNode {
   datasetId: string;
   properties: Record<string, unknown>;
   display: string;
+  _lineage?: {
+    sourceTable?: string;
+    sourceUrl?: string;
+    ingestedAt?: string;
+    [key: string]: unknown;
+  };
 }
 
 export interface UnifiedEdge {
@@ -82,6 +88,13 @@ export interface HydrationScope {
     idColumns: string[];
     properties: Array<{ name: string; column: string; dataType: string }>;
     filter?: { column: string; value: string };
+    irFilters?: Array<{
+      property: string;
+      column: string;
+      operator: string;
+      value?: string | string[];
+      dataType?: string;
+    }>;
   }>;
   edgeScopes: QueryEdgeLabel[];
 }
@@ -95,10 +108,11 @@ export function buildNodeId(
   data: Record<string, unknown>,
   rowIndex: number,
 ): string {
+  const encLabel = encodeURIComponent(label);
   if (idColumns.length > 0) {
-    return `${label}:${idColumns.map((c) => String(data[c] ?? '')).join(':')}`;
+    return `${encLabel}:${idColumns.map((c) => encodeURIComponent(String(data[c] ?? ''))).join(':')}`;
   }
-  return `${label}:row:${rowIndex}`;
+  return `${encLabel}:row:${rowIndex}`;
 }
 
 /** Pick a human-readable display string from node properties. */

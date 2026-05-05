@@ -15,7 +15,7 @@
 //   └ Section
 //       ├ instances → actions (search + New graph) + grid of window cards
 //       └ explore   → (empty for now)
-//
+// tes
 
 'use client';
 
@@ -85,15 +85,15 @@ interface RawGraphRow {
    * resilient across PostgREST upgrades.
    */
   graphs?:
-    | Array<{
-        state: { nodes?: unknown[]; edges?: unknown[] } | string | null;
-        updated_at: string;
-      }>
-    | {
-        state: { nodes?: unknown[]; edges?: unknown[] } | string | null;
-        updated_at: string;
-      }
-    | null;
+  | Array<{
+    state: { nodes?: unknown[]; edges?: unknown[] } | string | null;
+    updated_at: string;
+  }>
+  | {
+    state: { nodes?: unknown[]; edges?: unknown[] } | string | null;
+    updated_at: string;
+  }
+  | null;
 }
 
 /**
@@ -382,7 +382,7 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer }: G
       .then((data: { count?: number }) => {
         if (!cancelled) setExplorerCount(data.count ?? 0);
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => { cancelled = true; };
   }, [userId]);
 

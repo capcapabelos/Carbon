@@ -2,17 +2,8 @@
 // ═══════════════════════════════════════════════════════════════════
 // POST /api/graphs/explorer/cypher
 //
-// Executes a Cypher query against the user's graph data.
-//
-// Auth: requires a Clerk session. The userId is read from the session
-// (never from the body). Any body-supplied userId is ignored.
-//
-// Body: { cypher: string, graphId?: string }
-// Returns: { nodes, edges, elapsed }
-//
-// Engine selection (feature flag):
-//   - KUZU_SERVICE_URL set  → remote per-graph kuzu-service (HTTP+HMAC)
-//   - otherwise              → in-process per-user kuzu-engine (legacy)
+// Raw Cypher execution. Tries IR pipeline for caching when catalog
+// is available, falls back to direct Kuzu execution otherwise.
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -26,6 +17,12 @@ import { resolveGraphId } from '@/lib/graphs/resolve-graph-id';
 import { requirePermission } from '@/lib/graphs/auth';
 import { checkCypherSafe } from '@/lib/graphs/cypher-safety';
 import { checkRateLimit, rateLimitResponseBody } from '@/lib/graphs/rate-limit';
+
+// ── IR pipeline ────────────────────────────────────────────────
+import { compileCypherToIR } from '@/lib/graphs/ir-compiler-cypher';
+import { executeIR } from '@/lib/graphs/ir-executor';
+import { supabaseRLS } from '@/lib/db/supabase-rls';
+import type { CompiledCatalog } from '@/lib/graphs/catalog-types';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 
@@ -62,6 +59,31 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Try IR pipeline for caching
+  // If the Cypher can be parsed into IR, we get caching and unified
+  // routing for free. If parsing fails, fall back to direct execution.
+  try {
+    const catalog = await loadCatalog();
+    if (catalog) {
+      const ir = compileCypherToIR(cypher, catalog);
+      const result = await executeIR(ir, { userId, workspaceId, graphId });
+
+      return NextResponse.json(
+        {
+          nodes: result.nodes,
+          edges: result.edges,
+          elapsed: result.elapsed,
+          route: result.route,
+          cacheHit: result.cacheHit,
+        },
+        { headers: NO_CACHE },
+      );
+    }
+  } catch {
+    // IR parsing failed — fall through to direct execution
+  }
+
+  // ── Direct execution fallback ────────────────────────────────
   const t0 = Date.now();
 
   try {
@@ -81,7 +103,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Legacy in-process path — per-user merged graph
+    // Legacy in-process path
     const result = await kuzuQueryLegacy(userId, cypher);
     return NextResponse.json(
       { nodes: result.nodes, edges: result.edges, elapsed: Date.now() - t0 },
@@ -100,4 +122,29 @@ export async function POST(req: NextRequest) {
       { status: 400, headers: NO_CACHE },
     );
   }
+}
+
+// ── Helpers ────────────────────────────────────────────────────
+
+async function loadCatalog(): Promise<CompiledCatalog | null> {
+  const { data } = await supabaseRLS
+    .from('graph_catalogs')
+    .select('*')
+    .eq('status', 'valid')
+    .order('version', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (!data) return null;
+
+  return {
+    id: data.id,
+    graphId: data.graph_id,
+    version: data.version,
+    status: data.status,
+    compiledAt: data.compiled_at,
+    nodeLabels: data.node_labels ?? [],
+    edgeLabels: data.edge_labels ?? [],
+    diagnostics: data.diagnostics ?? [],
+  };
 }

@@ -33,6 +33,7 @@ import RowEditPanel from './RowEditPanel';
 import DatasetContextMenu from './DatasetContextMenu';
 import DropConfirmDialog from './DropConfirmDialog';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
+import { BacklinksButton } from '@/components/workspace/shared/BacklinksButton';
 import s from './datasets.module.css';
 
 const MonacoEditor_ = dynamic(() => import('@monaco-editor/react'), { ssr: false });
@@ -524,6 +525,9 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
             )}
           </div>
           <div className={s.spacer} />
+          <div style={{ marginRight: 8, display: 'flex' }}>
+            <BacklinksButton resourceId={dataset.file_id || dataset.id} resourceType="dataset" />
+          </div>
           {activeTab === 'data' && (
             <>
               <div className={s.filter}>

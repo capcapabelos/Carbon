@@ -22,6 +22,7 @@ import ProjectLocationPicker, { type LocationSelection } from '../projects/Proje
 import { FolioEditor } from './folio';
 import styles from './pages.module.css';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { useWorkspaceRole } from '@/lib/hooks/useWorkspaceRole';
 
 // ============================================================================
 // TYPES
@@ -103,10 +104,24 @@ function ProjectIcon16() {
 // ============================================================================
 
 const EXAMPLE_TEMPLATES = [
-  { id: 'tpl-1', title: 'Create a Page Template for dynamic table row generation', desc: 'Create dynamic documents using Page Templates and automatic table row generators.' },
-  { id: 'tpl-2', title: 'Dynamically generate sections with Page Templates', desc: 'Dynamically create content for each object in a set using section generators.' },
-  { id: 'tpl-3', title: 'Embed object data in a Page Template', desc: 'Integrate Page content with the Ontology by embedding object cards and property values.' },
-  { id: 'tpl-4', title: 'Format and design documents in Page', desc: 'Learn basic formatting and layout options for the collaborative rich-text editor.' },
+  { 
+    id: 'tpl-prd', 
+    title: 'Product Requirements (PRD)', 
+    desc: 'Standard template for scoping new features and product requirements.', 
+    content: '<h1 data-block-id="prd-1" data-block-type="h1">Product Requirements Document</h1><div data-block-id="prd-2" data-block-type="callout" data-block-settings=\'{"type":"info"}\'><strong>Status:</strong> Draft &nbsp;|&nbsp; <strong>Target Release:</strong> Q3</div><h2 data-block-id="prd-3" data-block-type="h2">1. Overview</h2><p data-block-id="prd-4" data-block-type="p">Briefly describe the objective of this product or feature and why it matters to the users.</p><h2 data-block-id="prd-5" data-block-type="h2">2. Goals & Non-Goals</h2><div data-block-id="prd-6" data-block-type="columns"></div><h2 data-block-id="prd-7" data-block-type="h2">3. User Stories</h2><div data-block-id="prd-8" data-block-type="table"></div><h2 data-block-id="prd-9" data-block-type="h2">4. Design & Architecture</h2><div data-block-id="prd-10" data-block-type="file"></div>' 
+  },
+  { 
+    id: 'tpl-meeting', 
+    title: 'Meeting Notes', 
+    desc: 'Structured meeting minutes with action items and agenda.', 
+    content: '<h1 data-block-id="mtg-1" data-block-type="h1">Weekly Sync</h1><p data-block-id="mtg-2" data-block-type="p"><strong>Date:</strong> <span style="color:var(--ws-text-tertiary)">@Today</span></p><h2 data-block-id="mtg-3" data-block-type="h2">Agenda</h2><p data-block-id="mtg-4" data-block-type="p">1. Project updates<br>2. Blockers<br>3. Next steps</p><h2 data-block-id="mtg-5" data-block-type="h2">Action Items</h2><div data-block-id="mtg-6" data-block-type="checklist"></div>' 
+  },
+  { 
+    id: 'tpl-techspec', 
+    title: 'Technical Specification', 
+    desc: 'Architecture design document for engineering teams.', 
+    content: '<h1 data-block-id="tech-1" data-block-type="h1">Technical Specification</h1><div data-block-id="tech-2" data-block-type="callout" data-block-settings=\'{"type":"warning"}\'>Ensure all API endpoints are reviewed by the security team before merging.</div><h2 data-block-id="tech-3" data-block-type="h2">Architecture Diagram</h2><div data-block-id="tech-4" data-block-type="mermaid" data-block-settings=\'{"code":"graph TD;\\n  Client--\>API_Gateway;\\n  API_Gateway--\>Auth_Service;\\n  API_Gateway--\>Data_Service;"}\'></div><h2 data-block-id="tech-5" data-block-type="h2">Data Models</h2><div data-block-id="tech-6" data-block-type="code-block" data-block-settings=\'{"language":"typescript","code":"interface User {\\n  id: string;\\n  name: string;\\n}"}\'></div>' 
+  },
 ];
 
 // ============================================================================
@@ -117,6 +132,7 @@ export default function PageTab() {
   const { user, isLoaded } = useUser();
   const userId = user?.id || '';
   const { trackRecent, currentView, navigateTo } = useWorkspace();
+  const { role, canWrite, isLoaded: roleLoaded } = useWorkspaceRole();
 
   const [filterTab, setFilterTab] = useState<FilterTab>(restorePageNav());
   const [documents, setDocuments] = useState<PageDocument[]>([]);
@@ -131,6 +147,7 @@ export default function PageTab() {
   const [showLocDropdown, setShowLocDropdown] = useState(false);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const [selectedTemplate, setSelectedTemplate] = useState<{ id: string; content: string } | null>(null);
   const locDropdownRef = useRef<HTMLDivElement>(null);
 
   // Open doc / context menu
@@ -255,11 +272,12 @@ export default function PageTab() {
   useEffect(() => { if (isLoaded && userId) fetchDocuments(); }, [isLoaded, userId, fetchDocuments]);
 
   // ── Open Save modal — load locations & set default ──
-  const openSaveModal = useCallback(async () => {
+  const openSaveModal = useCallback(async (template?: { id: string; content: string }) => {
     const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
     setNewDocName(`New Document - ${ts}`);
     setIsCreating(false);
     setShowLocDropdown(false);
+    setSelectedTemplate(template || null);
     setShowSaveModal(true);
 
     // Load persisted recents
@@ -296,7 +314,7 @@ export default function PageTab() {
           parentId: selectedLocation.folderId,
           name: newDocName.trim(),
           fileType: 'page',
-          metadata: { content: '', word_count: 0 },
+          metadata: { content: selectedTemplate ? selectedTemplate.content : '', word_count: 0 },
         }),
       });
       if (res.ok) {
@@ -339,7 +357,7 @@ export default function PageTab() {
       }
     } catch { toast.error('Failed to create document'); }
     finally { setIsCreating(false); }
-  }, [newDocName, selectedLocation, userId, isCreating, fetchDocuments, trackRecent]);
+  }, [newDocName, selectedLocation, userId, isCreating, fetchDocuments, trackRecent, selectedTemplate]);
 
   // ── Delete / Duplicate / Open ──
   const handleDelete = useCallback(async (doc: PageDocument) => {
@@ -587,8 +605,9 @@ export default function PageTab() {
           pinned: openDoc.pinned,
         }}
         userId={userId}
+        readOnly={!canWrite}
         onBack={() => setOpenDoc(null)}
-        onSave={handleSaveContent}
+        onSave={canWrite ? handleSaveContent : undefined}
         onNavigate={handleNavigateToResource}
       />
     );
@@ -608,31 +627,38 @@ export default function PageTab() {
           <input className={styles.topBarSearchInput} placeholder="Search documents" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
         </div>
         <div className={styles.topBarActions}>
-          <button className={styles.newDocBtn} onClick={openSaveModal}>+ New document</button>
+          {canWrite && <button className={styles.newDocBtn} onClick={() => openSaveModal()}>+ New document</button>}
+          {roleLoaded && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 28, padding: '0 8px', borderRadius: 6, background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border-subtle)', fontSize: 11, fontWeight: 500, color: 'var(--ws-text-tertiary)' }}>
+              {role === 'owner' ? 'Owner' : role === 'admin' ? 'Admin' : role === 'editor' ? 'Editor' : 'Viewer'}
+            </div>
+          )}
           <button className={styles.helpBtn} title="Help">?</button>
         </div>
       </div>
 
       {/* ── Hero cards ── */}
+      {canWrite && (
       <div className={styles.heroSection}>
         <div className={styles.heroCards}>
-          <div className={styles.heroCard} onClick={openSaveModal}>
+          <div className={styles.heroCard} onClick={() => openSaveModal()}>
             <div className={styles.heroCardIcon} style={{ background: 'rgba(251,191,36,0.1)' }}><PageDocIcon size={18} style={{ color: '#FBBF24' }} /></div>
             <span className={styles.heroCardTitle}>Document</span>
             <span className={styles.heroCardDesc}>Create a rich-text document that integrates and embeds content from other applications.</span>
           </div>
-          <div className={styles.heroCard}>
+          <div className={styles.heroCard} onClick={() => openSaveModal(EXAMPLE_TEMPLATES[0])}>
             <div className={styles.heroCardIcon} style={{ background: 'rgba(13,128,80,0.1)' }}><svg width={18} height={18} viewBox="0 0 18 18" fill="none" stroke="#0d8050" strokeWidth="1.5"><rect x="3" y="2" width="12" height="14" rx="1.5" /><path d="M6 5.5h6M6 8h6M6 10.5h4" /></svg></div>
             <span className={styles.heroCardTitle}>Document template</span>
             <span className={styles.heroCardDesc}>Create a blueprint to automatically populate a document with data tailored to the specific use case.</span>
           </div>
-          <div className={styles.heroCard}>
+          <div className={styles.heroCard} onClick={() => openSaveModal(EXAMPLE_TEMPLATES[1])}>
             <div className={styles.heroCardIcon} style={{ background: 'rgba(45,114,210,0.1)' }}><svg width={18} height={18} viewBox="0 0 18 18" fill="none" stroke="#2d72d2" strokeWidth="1.5"><circle cx="9" cy="9" r="7" /><path d="M9 5v4l3 2" /></svg></div>
             <span className={styles.heroCardTitle}>From template</span>
             <span className={styles.heroCardDesc}>Generate a new document on demand based on given selected objects.</span>
           </div>
         </div>
       </div>
+      )}
 
       {/* ── Filter tabs ── */}
       <div className={styles.filterBar}>
@@ -659,7 +685,7 @@ export default function PageTab() {
             <div className={styles.docsEmpty}>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, padding: '20px 0' }}>
                 <div style={{ width: 56, height: 56, borderRadius: 14, background: 'rgba(251,191,36,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><PageDocIcon size={28} style={{ color: 'var(--ws-text-quaternary)' }} /></div>
-                {filterTab === 'favorites' ? (<><span style={{ fontSize: 15, fontWeight: 600 }}>No favorited documents</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>Star a document to add it to your favorites.</span></>) : searchQuery ? (<><span style={{ fontSize: 15, fontWeight: 600 }}>No results found</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>Try a different search term.</span></>) : (<><span style={{ fontSize: 15, fontWeight: 600 }}>No documents yet</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', maxWidth: 360, textAlign: 'center', lineHeight: 1.5 }}>Create your first document to start writing reports and collaborating.</span><button className={styles.newDocBtn} style={{ marginTop: 4 }} onClick={openSaveModal}>+ New document</button></>)}
+                {filterTab === 'favorites' ? (<><span style={{ fontSize: 15, fontWeight: 600 }}>No favorited documents</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>Star a document to add it to your favorites.</span></>) : searchQuery ? (<><span style={{ fontSize: 15, fontWeight: 600 }}>No results found</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>Try a different search term.</span></>) : (<><span style={{ fontSize: 15, fontWeight: 600 }}>No documents yet</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', maxWidth: 360, textAlign: 'center', lineHeight: 1.5 }}>Create your first document to start writing reports and collaborating.</span>{canWrite && <button className={styles.newDocBtn} style={{ marginTop: 4 }} onClick={() => openSaveModal()}>+ New document</button>}</>)}
               </div>
             </div>
           ) : filtered.map(doc => (
@@ -680,26 +706,32 @@ export default function PageTab() {
       </div>
 
       {/* ── Reference examples ── */}
+      {canWrite && (
       <div className={styles.examplesSection}>
         <h2 className={styles.examplesTitle}>Explore reference examples</h2>
         <p className={styles.examplesSubtitle}>Get started using example Page documents and templates from Marketplace</p>
         <div className={styles.examplesGrid}>
           {EXAMPLE_TEMPLATES.map(tpl => (
-            <div key={tpl.id} className={styles.exampleCard}>
+            <div key={tpl.id} className={styles.exampleCard} onClick={() => openSaveModal({ id: tpl.id, content: tpl.content })}>
               <div className={styles.exampleCardPreview}><svg className={styles.exampleCardPreviewIcon} viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.2"><rect x="8" y="6" width="32" height="36" rx="3" /><path d="M14 14h20M14 20h20M14 26h14M14 32h8" /></svg></div>
               <div className={styles.exampleCardBody}><div className={styles.exampleCardTitle}>{tpl.title}</div><div className={styles.exampleCardDesc}>{tpl.desc}</div></div>
             </div>
           ))}
         </div>
       </div>
+      )}
 
       {/* ── Context menu ── */}
       {ctxMenu && (
         <div className={styles.ctxMenu} style={{ left: ctxMenu.x, top: ctxMenu.y }}>
           <button className={styles.ctxMenuItem} onClick={() => { handleOpenDoc(ctxMenu.doc); setCtxMenu(null); }}><svg className={styles.ctxMenuIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 14l3-1L13.5 4.5a1.4 1.4 0 00-2-2L3 11l-1 3z" /></svg>Open</button>
-          <button className={styles.ctxMenuItem} onClick={() => handleDuplicate(ctxMenu.doc)}><svg className={styles.ctxMenuIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="5" y="5" width="9" height="9" rx="1.5" /><path d="M5 11H3.5A1.5 1.5 0 012 9.5v-7A1.5 1.5 0 013.5 1h7A1.5 1.5 0 0112 2.5V5" /></svg>Duplicate</button>
-          <div className={styles.ctxMenuDivider} />
-          <button className={`${styles.ctxMenuItem} ${styles.ctxMenuItemDanger}`} onClick={() => handleDelete(ctxMenu.doc)}><svg className={styles.ctxMenuIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 4h12M5 4V2.5A.5.5 0 015.5 2h5a.5.5 0 01.5.5V4M6.5 7v4M9.5 7v4" /><path d="M3.5 4l.5 9.5a1 1 0 001 .5h6a1 1 0 001-.5L12.5 4" /></svg>Move to trash</button>
+          {canWrite && (
+            <>
+              <button className={styles.ctxMenuItem} onClick={() => handleDuplicate(ctxMenu.doc)}><svg className={styles.ctxMenuIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="5" y="5" width="9" height="9" rx="1.5" /><path d="M5 11H3.5A1.5 1.5 0 012 9.5v-7A1.5 1.5 0 013.5 1h7A1.5 1.5 0 0112 2.5V5" /></svg>Duplicate</button>
+              <div className={styles.ctxMenuDivider} />
+              <button className={`${styles.ctxMenuItem} ${styles.ctxMenuItemDanger}`} onClick={() => handleDelete(ctxMenu.doc)}><svg className={styles.ctxMenuIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 4h12M5 4V2.5A.5.5 0 015.5 2h5a.5.5 0 01.5.5V4M6.5 7v4M9.5 7v4" /><path d="M3.5 4l.5 9.5a1 1 0 001 .5h6a1 1 0 001-.5L12.5 4" /></svg>Move to trash</button>
+            </>
+          )}
         </div>
       )}
 

@@ -16,44 +16,12 @@ import type {
   UnifiedNode,
   UnifiedEdge,
 } from './query-types';
-import { buildNodeId, buildDisplay } from './query-types';
-
-// ── Safety ─────────────────────────────────────────────────────
-
-const SAFE_COLUMN_RE = /^[a-zA-Z0-9_ .\-]+$/;
-function isSafeColumn(name: string): boolean {
-  return SAFE_COLUMN_RE.test(name) && name.length > 0 && name.length <= 128;
-}
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function isUuid(val: string): boolean {
-  return UUID_RE.test(val);
-}
-
-// ── Helpers ────────────────────────────────────────────────────
-
-/** Map a raw dataset_rows row to a UnifiedNode. */
-function rowToNode(
-  label: string,
-  datasetId: string,
-  idColumns: string[],
-  properties: Array<{ name: string; column: string }>,
-  row: { row_index: number; data: Record<string, unknown> },
-): UnifiedNode {
-  const data = row.data ?? {};
-  const props: Record<string, unknown> = {};
-  for (const p of properties) {
-    const col = p.column ?? p.name;
-    props[p.name] = data[col];
-  }
-  const id = buildNodeId(label, idColumns, data, row.row_index);
-  return { id, label, datasetId, properties: props, display: buildDisplay(props, id) };
-}
-
-/** Extract the PK value(s) from a data row for a given set of id columns. */
-function extractPk(idColumns: string[], data: Record<string, unknown>): string {
-  return idColumns.map((c) => String(data[c] ?? '')).join(':');
-}
+import {
+  isSafeColumn,
+  isUuid,
+  rowToNode,
+  resolveHop,
+} from './pg-edge-resolver';
 
 // ── Single node search ─────────────────────────────────────────
 
@@ -77,11 +45,11 @@ export async function executePgSingle(
   const params: unknown[] = [chip.datasetId];
 
   if (chip.filter && isSafeColumn(chip.filter.column)) {
-    const isIdColumn = chip.properties.some(
-      (p) => p.column === chip.filter!.column && p.isId,
-    );
+    const propDef = chip.properties.find(p => p.column === chip.filter!.column);
+    const isIdColumn = propDef?.isId;
+    const isNumericOrBool = propDef?.dataType === 'number' || propDef?.dataType === 'boolean' || propDef?.dataType === 'date';
 
-    if (isIdColumn) {
+    if (isIdColumn || isNumericOrBool) {
       // Exact match → hits B-tree partial index (node_id purpose)
       sql += ` AND data->>'${chip.filter.column}' = $2`;
     } else {
@@ -96,9 +64,7 @@ export async function executePgSingle(
 
   const { rows } = await workerDb.query<{ row_index: number; data: Record<string, unknown> }>(sql, params);
 
-  const nodes = rows.map((r) => rowToNode(
-    chip.label, chip.datasetId, chip.idColumns, chip.properties, r,
-  ));
+  const nodes = rows.map((r) => rowToNode(chip, r));
 
   return { nodes, edges: [], route: 'pg-single', elapsed: Date.now() - t0 };
 }
@@ -167,7 +133,7 @@ export async function executePgChain(
   };
 }
 
-// ── Internal hop resolution ────────────────────────────────────
+// ── Internal node loading ────────────────────────────────────
 
 async function loadNodes(chip: QueryNodeChip, limit: number): Promise<UnifiedNode[]> {
   if (!isUuid(chip.datasetId)) return [];
@@ -176,10 +142,11 @@ async function loadNodes(chip: QueryNodeChip, limit: number): Promise<UnifiedNod
   const params: unknown[] = [chip.datasetId];
 
   if (chip.filter && isSafeColumn(chip.filter.column)) {
-    const isIdColumn = chip.properties.some(
-      (p) => p.column === chip.filter!.column && p.isId,
-    );
-    if (isIdColumn) {
+    const propDef = chip.properties.find(p => p.column === chip.filter!.column);
+    const isIdColumn = propDef?.isId;
+    const isNumericOrBool = propDef?.dataType === 'number' || propDef?.dataType === 'boolean' || propDef?.dataType === 'date';
+    
+    if (isIdColumn || isNumericOrBool) {
       sql += ` AND data->>'${chip.filter.column}' = $2`;
     } else {
       sql += ` AND data->>'${chip.filter.column}' ILIKE '%' || $2 || '%'`;
@@ -191,212 +158,42 @@ async function loadNodes(chip: QueryNodeChip, limit: number): Promise<UnifiedNod
   params.push(Math.min(limit, 200));
 
   const { rows } = await workerDb.query<{ row_index: number; data: Record<string, unknown> }>(sql, params);
-  return rows.map((r) => rowToNode(chip.label, chip.datasetId, chip.idColumns, chip.properties, r));
+  return rows.map((r) => rowToNode(chip, r));
 }
 
-interface HopResult {
-  nodes: UnifiedNode[];
-  edges: UnifiedEdge[];
-}
+// ── IR-based node mapping ──────────────────────────────────────
 
-async function resolveHop(
-  sourceNodes: UnifiedNode[],
-  edgeDef: QueryEdgeLabel,
-  srcChip: QueryNodeChip,
-  tgtChip: QueryNodeChip,
-  isForward: boolean,
-  limit: number,
-): Promise<HopResult> {
-  if (sourceNodes.length === 0) return { nodes: [], edges: [] };
-
-  const hasJoinTable = edgeDef.datasetId && edgeDef.fromColumn && edgeDef.toColumn;
-
-  if (hasJoinTable) {
-    return resolveJoinTableHop(sourceNodes, edgeDef, srcChip, tgtChip, isForward, limit);
-  }
-
-  return resolveFkHop(sourceNodes, edgeDef, srcChip, tgtChip, isForward, limit);
-}
+import type { IRNode } from './graph-query-ir';
+import { buildNodeId, buildDisplay } from './query-types';
 
 /**
- * Resolve a hop via a join table (edge has its own dataset).
- *
- * 1. Extract source PKs
- * 2. Query join table WHERE data->>'fromCol' = ANY(sourcePKs)
- * 3. Extract target PKs from join-table rows
- * 4. Query target dataset WHERE data->>'pk' = ANY(targetPKs)
- * 5. Build edges
+ * Map a raw PG row to a UnifiedNode using IR node metadata.
+ * Used by ir-executor when running SQL generated from IR lowering.
  */
-async function resolveJoinTableHop(
-  sourceNodes: UnifiedNode[],
-  edgeDef: QueryEdgeLabel,
-  srcChip: QueryNodeChip,
-  tgtChip: QueryNodeChip,
-  isForward: boolean,
-  limit: number,
-): Promise<HopResult> {
-  const matchCol = isForward ? edgeDef.fromColumn! : edgeDef.toColumn!;
-  const otherCol = isForward ? edgeDef.toColumn! : edgeDef.fromColumn!;
-
-  if (!isSafeColumn(matchCol) || !isSafeColumn(otherCol) || !isUuid(edgeDef.datasetId!)) {
-    return { nodes: [], edges: [] };
+export function rowToNodeFromIR(
+  irNode: IRNode,
+  row: { row_index: number; data: Record<string, unknown> },
+): UnifiedNode {
+  const d = row.data ?? {};
+  const id = buildNodeId(irNode.label, irNode.idColumns, d, row.row_index);
+  const props: Record<string, unknown> = {};
+  for (const p of irNode.properties) {
+    const col = p.column ?? p.name;
+    if (col in d) props[p.name] = d[col];
   }
 
-  // Extract source PK values
-  const srcPks = sourceNodes.map((n) => {
-    const pkCols = srcChip.idColumns;
-    return pkCols.length > 0
-      ? pkCols.map((c) => String(n.properties[c] ?? '')).join(':')
-      : n.id.split(':').slice(1).join(':');
-  }).filter(Boolean);
+  // 4C: Lineage Tracking
+  const _lineage: Record<string, unknown> = { sourceTable: irNode.datasetId };
+  if (d._source_url) _lineage.sourceUrl = d._source_url;
+  if (d._created_at) _lineage.ingestedAt = d._created_at;
 
-  if (srcPks.length === 0) return { nodes: [], edges: [] };
-
-  // For single-column PKs, use the raw value. For composite, this won't work via simple ANY.
-  // Most common case is single PK.
-  const srcIdCol = srcChip.idColumns[0];
-  const srcPkValues = sourceNodes
-    .map((n) => String(n.properties[srcIdCol] ?? ''))
-    .filter(Boolean);
-
-  if (srcPkValues.length === 0) return { nodes: [], edges: [] };
-
-  // Query join table
-  const { rows: joinRows } = await workerDb.query<{ data: Record<string, unknown> }>(
-    `SELECT data FROM dataset_rows WHERE dataset_id = $1 AND data->>'${matchCol}' = ANY($2::text[]) LIMIT $3`,
-    [edgeDef.datasetId, srcPkValues, limit],
-  );
-
-  // Extract target PK values from join rows
-  const tgtPkValues = [...new Set(
-    joinRows.map((r) => String((r.data ?? {})[otherCol] ?? '')).filter(Boolean),
-  )];
-
-  if (tgtPkValues.length === 0) return { nodes: [], edges: [] };
-
-  // Load target nodes
-  const tgtIdCol = tgtChip.idColumns[0];
-  if (!tgtIdCol || !isSafeColumn(tgtIdCol) || !isUuid(tgtChip.datasetId)) {
-    return { nodes: [], edges: [] };
-  }
-
-  const { rows: tgtRows } = await workerDb.query<{ row_index: number; data: Record<string, unknown> }>(
-    `SELECT row_index, data FROM dataset_rows WHERE dataset_id = $1 AND data->>'${tgtIdCol}' = ANY($2::text[]) LIMIT $3`,
-    [tgtChip.datasetId, tgtPkValues, limit],
-  );
-
-  const targetNodes = tgtRows.map((r) =>
-    rowToNode(tgtChip.label, tgtChip.datasetId, tgtChip.idColumns, tgtChip.properties, r),
-  );
-
-  // Build edge lookup for target nodes
-  const tgtById = new Map(targetNodes.map((n) => [String(n.properties[tgtIdCol] ?? ''), n]));
-
-  // Build edges from join rows
-  const edges: UnifiedEdge[] = [];
-  const srcById = new Map(sourceNodes.map((n) => [String(n.properties[srcIdCol] ?? ''), n]));
-
-  for (const jr of joinRows) {
-    const d = jr.data ?? {};
-    const srcPk = String(d[matchCol] ?? '');
-    const tgtPk = String(d[otherCol] ?? '');
-    const srcNode = srcById.get(srcPk);
-    const tgtNode = tgtById.get(tgtPk);
-    if (srcNode && tgtNode) {
-      const sourceId = isForward ? srcNode.id : tgtNode.id;
-      const targetId = isForward ? tgtNode.id : srcNode.id;
-      const edgeId = `${edgeDef.label}|${sourceId}|${targetId}`;
-      edges.push({ id: edgeId, label: edgeDef.label, sourceId, targetId });
-    }
-  }
-
-  return { nodes: targetNodes, edges };
+  return {
+    id,
+    label: irNode.label,
+    datasetId: irNode.datasetId,
+    properties: props,
+    display: buildDisplay(props, id),
+    _lineage,
+  };
 }
 
-/**
- * Resolve a hop via FK (no join table).
- *
- * Forward: source row has FK column pointing to target PK.
- * Reverse: scan target rows whose FK = source PK.
- */
-async function resolveFkHop(
-  sourceNodes: UnifiedNode[],
-  edgeDef: QueryEdgeLabel,
-  srcChip: QueryNodeChip,
-  tgtChip: QueryNodeChip,
-  isForward: boolean,
-  limit: number,
-): Promise<HopResult> {
-  const fkCol = edgeDef.fromColumn;
-  if (!fkCol || !isSafeColumn(fkCol)) return { nodes: [], edges: [] };
-
-  if (isForward) {
-    // FK is on the source table pointing to target PK
-    // Extract FK values from source node properties
-    const fkValues = [...new Set(
-      sourceNodes.map((n) => String(n.properties[fkCol] ?? '')).filter(Boolean),
-    )];
-    if (fkValues.length === 0) return { nodes: [], edges: [] };
-
-    const tgtIdCol = tgtChip.idColumns[0];
-    if (!tgtIdCol || !isSafeColumn(tgtIdCol) || !isUuid(tgtChip.datasetId)) {
-      return { nodes: [], edges: [] };
-    }
-
-    const { rows } = await workerDb.query<{ row_index: number; data: Record<string, unknown> }>(
-      `SELECT row_index, data FROM dataset_rows WHERE dataset_id = $1 AND data->>'${tgtIdCol}' = ANY($2::text[]) LIMIT $3`,
-      [tgtChip.datasetId, fkValues, limit],
-    );
-
-    const targetNodes = rows.map((r) =>
-      rowToNode(tgtChip.label, tgtChip.datasetId, tgtChip.idColumns, tgtChip.properties, r),
-    );
-
-    // Build edges: source.FK → target.PK
-    const tgtById = new Map(targetNodes.map((n) => [String(n.properties[tgtIdCol] ?? ''), n]));
-    const edges: UnifiedEdge[] = [];
-
-    for (const src of sourceNodes) {
-      const fkVal = String(src.properties[fkCol] ?? '');
-      const tgt = tgtById.get(fkVal);
-      if (tgt) {
-        const edgeId = `${edgeDef.label}|${src.id}|${tgt.id}`;
-        edges.push({ id: edgeId, label: edgeDef.label, sourceId: src.id, targetId: tgt.id });
-      }
-    }
-
-    return { nodes: targetNodes, edges };
-  }
-
-  // Reverse: scan target (which is the edge's source) for rows whose FK matches our PK
-  const srcIdCol = srcChip.idColumns[0];
-  if (!srcIdCol || !isUuid(tgtChip.datasetId)) return { nodes: [], edges: [] };
-
-  const srcPkValues = [...new Set(
-    sourceNodes.map((n) => String(n.properties[srcIdCol] ?? '')).filter(Boolean),
-  )];
-  if (srcPkValues.length === 0) return { nodes: [], edges: [] };
-
-  const { rows } = await workerDb.query<{ row_index: number; data: Record<string, unknown> }>(
-    `SELECT row_index, data FROM dataset_rows WHERE dataset_id = $1 AND data->>'${fkCol}' = ANY($2::text[]) LIMIT $3`,
-    [tgtChip.datasetId, srcPkValues, limit],
-  );
-
-  const targetNodes = rows.map((r) =>
-    rowToNode(tgtChip.label, tgtChip.datasetId, tgtChip.idColumns, tgtChip.properties, r),
-  );
-
-  const edges: UnifiedEdge[] = [];
-  const srcById = new Map(sourceNodes.map((n) => [String(n.properties[srcIdCol] ?? ''), n]));
-
-  for (const tgtNode of targetNodes) {
-    const fkVal = String(tgtNode.properties[fkCol] ?? '');
-    const srcNode = srcById.get(fkVal);
-    if (srcNode) {
-      const edgeId = `${edgeDef.label}|${tgtNode.id}|${srcNode.id}`;
-      edges.push({ id: edgeId, label: edgeDef.label, sourceId: tgtNode.id, targetId: srcNode.id });
-    }
-  }
-
-  return { nodes: targetNodes, edges };
-}

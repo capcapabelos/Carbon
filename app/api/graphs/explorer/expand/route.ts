@@ -9,35 +9,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
+import { resolveHop, NodeDef } from '@/lib/graphs/pg-edge-resolver';
+import { UnifiedNode, UnifiedEdge } from '@/lib/graphs/query-types';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 const EXPAND_LIMIT = 15;
 
-interface ExpandedNode {
-  id: string;
-  label: string;
-  datasetId: string;
-  properties: Record<string, unknown>;
-  display: string;
-}
-
-interface ExpandedEdge {
-  id: string;
-  label: string;
-  sourceId: string;
-  targetId: string;
-}
-
 export async function GET(req: NextRequest) {
   const ctx = await requirePermission('view');
   if (!ctx.ok) return ctx.response;
-  const { userId, workspaceId } = ctx;
 
   const sp = req.nextUrl.searchParams;
   const nodeId = sp.get('nodeId');
   const label = sp.get('label');
   let properties: Record<string, unknown> = {};
   try { properties = JSON.parse(sp.get('properties') ?? '{}'); } catch {}
+
+  const datasetId = sp.get('datasetId'); // Not strictly required if we trust label, but good for completeness.
 
   if (!nodeId || !label) {
     return NextResponse.json({ nodes: [], edges: [] }, { headers: NO_CACHE });
@@ -54,10 +42,7 @@ export async function GET(req: NextRequest) {
   }
 
   // ── 2. Merge labels ───────────────────────────────────────────
-  const nodeLabelMap = new Map<
-    string,
-    { label: string; datasetId: string; idColumns: string[]; properties: any[] }
-  >();
+  const nodeLabelMap = new Map<string, NodeDef>();
   const edgeLabelList: Array<{
     label: string;
     sourceLabel: string;
@@ -101,21 +86,17 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ nodes: [], edges: [] }, { headers: NO_CACHE });
   }
 
-  // Extract PK values from the node's properties for FK matching
-  const pkValues = new Map<string, string>();
-  for (const col of thisLabelDef.idColumns) {
-    const val = String(properties[col] ?? '');
-    if (val) pkValues.set(col, val);
-  }
-  // Also check raw property values (column might differ from property name)
-  for (const p of thisLabelDef.properties) {
-    if (p.isId && properties[p.name] != null) {
-      pkValues.set(p.column ?? p.name, String(properties[p.name]));
-    }
-  }
+  // Reconstruct the node as UnifiedNode so we can pass it to resolveHop
+  const sourceNode: UnifiedNode = {
+    id: nodeId,
+    label: label,
+    datasetId: datasetId ?? thisLabelDef.datasetId,
+    properties,
+    display: String(properties.name ?? properties.nombre ?? properties.title ?? Object.values(properties)[0] ?? nodeId),
+  };
 
-  const expandedNodes: ExpandedNode[] = [];
-  const expandedEdges: ExpandedEdge[] = [];
+  const expandedNodes: UnifiedNode[] = [];
+  const expandedEdges: UnifiedEdge[] = [];
   const seenNodes = new Set<string>();
   const seenEdges = new Set<string>();
 
@@ -128,192 +109,26 @@ export async function GET(req: NextRequest) {
     const otherDef = nodeLabelMap.get(otherLabel);
     if (!otherDef) continue;
 
-    if (el.datasetId && el.fromColumn && el.toColumn) {
-      // ── Join table edge ──
-      const matchColumn = isSource ? el.fromColumn : el.toColumn;
-      const otherColumn = isSource ? el.toColumn : el.fromColumn;
+    // Use our shared resolver
+    const result = await resolveHop(
+      [sourceNode],
+      el,
+      isSource ? thisLabelDef : otherDef, // srcDef
+      isSource ? otherDef : thisLabelDef, // tgtDef
+      isSource, // isForward
+      EXPAND_LIMIT
+    );
 
-      // Find matching PK value for the current node
-      let matchValue: string | null = null;
-      for (const [, v] of pkValues) {
-        matchValue = v;
-        break;
+    for (const n of result.nodes) {
+      if (!seenNodes.has(n.id)) {
+        seenNodes.add(n.id);
+        expandedNodes.push(n);
       }
-      if (!matchValue) continue;
-
-      // Query join table for rows that reference this node
-      const { data: edgeRows } = await supabaseRLS
-        .from('dataset_rows')
-        .select('data')
-        .eq('dataset_id', el.datasetId)
-        .ilike(`data->>` + matchColumn, matchValue)
-        .limit(EXPAND_LIMIT);
-
-      if (!edgeRows) continue;
-
-      // Collect other-side PK values
-      const otherPkVals = new Set<string>();
-      for (const er of edgeRows) {
-        const d = (er.data ?? {}) as Record<string, unknown>;
-        const v = String(d[otherColumn!] ?? '');
-        if (v) otherPkVals.add(v);
-      }
-
-      // Load other-side nodes
-      if (otherPkVals.size > 0 && otherDef.idColumns.length > 0) {
-        const pkCol = otherDef.idColumns[0];
-        const { data: otherRows } = await supabaseRLS
-          .from('dataset_rows')
-          .select('data')
-          .eq('dataset_id', otherDef.datasetId)
-          .limit(200);
-
-        if (otherRows) {
-          for (const or of otherRows) {
-            const d = (or.data ?? {}) as Record<string, unknown>;
-            const pv = String(d[pkCol] ?? '');
-            if (!otherPkVals.has(pv)) continue;
-
-            const otherId = `${otherLabel}:${pv}`;
-            if (seenNodes.has(otherId)) continue;
-            seenNodes.add(otherId);
-
-            const props: Record<string, unknown> = {};
-            for (const p of otherDef.properties) {
-              const col = p.column ?? p.name;
-              if (col in d) props[p.name] = d[col];
-            }
-
-            expandedNodes.push({
-              id: otherId,
-              label: otherLabel,
-              datasetId: otherDef.datasetId,
-              properties: props,
-              display: String(props.name ?? props.nombre ?? props.title ?? Object.values(props)[0] ?? otherId),
-            });
-
-            const edgeId = isSource
-              ? `${el.label}|${nodeId}|${otherId}`
-              : `${el.label}|${otherId}|${nodeId}`;
-            if (!seenEdges.has(edgeId)) {
-              seenEdges.add(edgeId);
-              expandedEdges.push({
-                id: edgeId,
-                label: el.label,
-                sourceId: isSource ? nodeId : otherId,
-                targetId: isSource ? otherId : nodeId,
-              });
-            }
-          }
-        }
-      }
-    } else if (el.fromColumn) {
-      // ── FK edge (no join table) ──
-      if (isSource) {
-        // This node is source → from_column is FK on source pointing to target PK
-        // We already have the FK value in properties
-        const fkCol = el.fromColumn;
-        // Try to find FK value from raw data or properties
-        let fkVal: string | null = null;
-        for (const p of thisLabelDef.properties) {
-          if ((p.column ?? p.name) === fkCol && properties[p.name] != null) {
-            fkVal = String(properties[p.name]);
-            break;
-          }
-        }
-        // Also try direct column name match
-        if (!fkVal && properties[fkCol] != null) {
-          fkVal = String(properties[fkCol]);
-        }
-
-        if (!fkVal || otherDef.idColumns.length === 0) continue;
-
-        // Load target node by PK
-        const pkCol = otherDef.idColumns[0];
-        const { data: tgtRows } = await supabaseRLS
-          .from('dataset_rows')
-          .select('data')
-          .eq('dataset_id', otherDef.datasetId)
-          .limit(200);
-
-        if (tgtRows) {
-          for (const tr of tgtRows) {
-            const d = (tr.data ?? {}) as Record<string, unknown>;
-            if (String(d[pkCol] ?? '') !== fkVal) continue;
-
-            const otherId = `${otherLabel}:${fkVal}`;
-            if (seenNodes.has(otherId)) continue;
-            seenNodes.add(otherId);
-
-            const props: Record<string, unknown> = {};
-            for (const p of otherDef.properties) {
-              const col = p.column ?? p.name;
-              if (col in d) props[p.name] = d[col];
-            }
-
-            expandedNodes.push({
-              id: otherId, label: otherLabel, datasetId: otherDef.datasetId,
-              properties: props,
-              display: String(props.name ?? props.nombre ?? props.title ?? Object.values(props)[0] ?? otherId),
-            });
-
-            const edgeId = `${el.label}|${nodeId}|${otherId}`;
-            if (!seenEdges.has(edgeId)) {
-              seenEdges.add(edgeId);
-              expandedEdges.push({ id: edgeId, label: el.label, sourceId: nodeId, targetId: otherId });
-            }
-            break; // FK is 1:1 or 1:N — one match is enough for this direction
-          }
-        }
-      } else {
-        // This node is target → find source nodes whose from_column = this PK
-        const sourceDef = nodeLabelMap.get(el.sourceLabel);
-        if (!sourceDef) continue;
-
-        let thisPk: string | null = null;
-        for (const [, v] of pkValues) { thisPk = v; break; }
-        if (!thisPk) continue;
-
-        const { data: srcRows } = await supabaseRLS
-          .from('dataset_rows')
-          .select('data')
-          .eq('dataset_id', sourceDef.datasetId)
-          .limit(200);
-
-        if (srcRows) {
-          let found = 0;
-          for (const sr of srcRows) {
-            if (found >= EXPAND_LIMIT) break;
-            const d = (sr.data ?? {}) as Record<string, unknown>;
-            if (String(d[el.fromColumn!] ?? '') !== thisPk) continue;
-
-            const srcPk = sourceDef.idColumns.length > 0
-              ? sourceDef.idColumns.map((c: string) => String(d[c] ?? '')).join(':')
-              : JSON.stringify(d).slice(0, 32);
-            const otherId = `${el.sourceLabel}:${srcPk}`;
-            if (seenNodes.has(otherId)) continue;
-            seenNodes.add(otherId);
-
-            const props: Record<string, unknown> = {};
-            for (const p of sourceDef.properties) {
-              const col = p.column ?? p.name;
-              if (col in d) props[p.name] = d[col];
-            }
-
-            expandedNodes.push({
-              id: otherId, label: el.sourceLabel, datasetId: sourceDef.datasetId,
-              properties: props,
-              display: String(props.name ?? props.nombre ?? props.title ?? Object.values(props)[0] ?? otherId),
-            });
-
-            const edgeId = `${el.label}|${otherId}|${nodeId}`;
-            if (!seenEdges.has(edgeId)) {
-              seenEdges.add(edgeId);
-              expandedEdges.push({ id: edgeId, label: el.label, sourceId: otherId, targetId: nodeId });
-            }
-            found++;
-          }
-        }
+    }
+    for (const e of result.edges) {
+      if (!seenEdges.has(e.id)) {
+        seenEdges.add(e.id);
+        expandedEdges.push(e);
       }
     }
   }

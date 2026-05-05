@@ -185,7 +185,7 @@ const BLOCKS: BlockDef[] = [
     ),
   },
   {
-    id: 'graph',
+    id: 'chart',
     label: 'Graph / Chart',
     category: 'Embed',
     description: 'Embed an interactive chart or graph visualization from your data sources.',
@@ -196,6 +196,42 @@ const BLOCKS: BlockDef[] = [
           {[40, 65, 35, 80, 55, 70, 45].map((h, i) => (
             <div key={i} style={{ flex: 1, height: `${h}%`, background: i === 3 ? '#2d72d2' : '#d8e4f0', borderRadius: 2 }} />
           ))}
+        </div>
+      </PreviewSkeleton>
+    ),
+  },
+  {
+    id: 'query-result',
+    label: 'Query Result',
+    category: 'Embed',
+    description: 'Embed a live data table from any dataset. Auto-refreshes to show the latest rows.',
+    icon: ico.table,
+    preview: (
+      <PreviewSkeleton>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 0, border: '1px solid var(--ws-border-strong)', borderRadius: 4, overflow: 'hidden' }}>
+          {Array.from({ length: 9 }).map((_, i) => (
+            <div key={i} style={{ height: 18, background: i < 3 ? 'var(--ws-bg-subtle)' : 'var(--ws-bg-elevated)', borderBottom: i < 6 ? '1px solid var(--ws-border)' : 'none', borderRight: (i % 3) < 2 ? '1px solid var(--ws-border)' : 'none' }} />
+          ))}
+        </div>
+      </PreviewSkeleton>
+    ),
+  },
+  {
+    id: 'workflow-status',
+    label: 'Workflow Status',
+    category: 'Embed',
+    description: 'Embed a live status card for any workflow — shows run status and last execution.',
+    icon: ico.graph,
+    preview: (
+      <PreviewSkeleton>
+        <div style={{ border: '1px solid var(--ws-border-strong)', borderRadius: 6, padding: 12, background: 'var(--ws-bg-elevated)' }}>
+          <div className={styles.skelRow}>
+            <div className={styles.skelCircle} />
+            <div style={{ flex: 1 }}>
+              <div className={styles.skelLine} style={{ width: '50%', marginBottom: 6 }} />
+              <div className={styles.skelLine} style={{ width: '30%' }} />
+            </div>
+          </div>
         </div>
       </PreviewSkeleton>
     ),
@@ -249,7 +285,7 @@ const BLOCKS: BlockDef[] = [
     ),
   },
   {
-    id: 'file-attachment',
+    id: 'file',
     label: 'File Attachment',
     category: 'Media',
     description: 'Attach a file to your document. Viewers can download it directly.',
@@ -566,6 +602,18 @@ export default function BlockPicker({ onInsert, onClose }: BlockPickerProps) {
     if (!selectedId) return;
     if (selectedId === 'table') {
       onInsert(selectedId, { rows: tableRows, cols: tableCols });
+    } else if (selectedId === 'image') {
+      const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/*';
+      input.onchange = (ev) => {
+        const file = (ev.target as HTMLInputElement)?.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (re) => {
+          onInsert('image', { url: re.target?.result, layout: 'inline' });
+        };
+        reader.readAsDataURL(file);
+      };
+      input.click();
     } else {
       onInsert(selectedId);
     }
@@ -612,6 +660,18 @@ export default function BlockPicker({ onInsert, onClose }: BlockPickerProps) {
                     onDoubleClick={() => {
                       if (block.id === 'table') {
                         onInsert(block.id, { rows: tableRows, cols: tableCols });
+                      } else if (block.id === 'image') {
+                        const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/*';
+                        input.onchange = (ev) => {
+                          const file = (ev.target as HTMLInputElement)?.files?.[0];
+                          if (!file) return;
+                          const reader = new FileReader();
+                          reader.onload = (re) => {
+                            onInsert('image', { url: re.target?.result, layout: 'inline' });
+                          };
+                          reader.readAsDataURL(file);
+                        };
+                        input.click();
                       } else {
                         onInsert(block.id);
                       }

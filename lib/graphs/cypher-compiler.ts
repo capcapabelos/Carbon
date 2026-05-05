@@ -19,7 +19,7 @@
 interface ChipNode {
   kind: 'node';
   label: string;
-  filter?: { propName: string; value: string };
+  filter?: { propName: string; value: string; dataType?: string };
 }
 
 interface ChipRel {
@@ -65,7 +65,9 @@ export function compileCypher(chips: Chip[], limit = 30): string {
     const label = ident(n.label);
     let cypher = `MATCH (${alias}:${label})`;
     if (n.filter) {
-      cypher += ` WHERE ${alias}.${ident(n.filter.propName)} CONTAINS '${escape(n.filter.value)}'`;
+      const isNumericOrBool = n.filter.dataType === 'number' || n.filter.dataType === 'boolean' || n.filter.dataType === 'date';
+      const operator = isNumericOrBool ? '=' : 'CONTAINS';
+      cypher += ` WHERE ${alias}.${ident(n.filter.propName)} ${operator} '${escape(n.filter.value)}'`;
     }
     cypher += ` RETURN ${alias} LIMIT ${limit}`;
     return cypher;
@@ -81,8 +83,14 @@ export function compileCypher(chips: Chip[], limit = 30): string {
     let cypher = `MATCH path = (n0:${fromLabel})-[*${pathChip.minDepth}..${pathChip.maxDepth}]->(n1:${toLabel})`;
 
     const wheres: string[] = [];
-    if (from.filter) wheres.push(`n0.${ident(from.filter.propName)} CONTAINS '${escape(from.filter.value)}'`);
-    if (to.filter) wheres.push(`n1.${ident(to.filter.propName)} CONTAINS '${escape(to.filter.value)}'`);
+    if (from.filter) {
+      const isNumericOrBool = from.filter.dataType === 'number' || from.filter.dataType === 'boolean' || from.filter.dataType === 'date';
+      wheres.push(`n0.${ident(from.filter.propName)} ${isNumericOrBool ? '=' : 'CONTAINS'} '${escape(from.filter.value)}'`);
+    }
+    if (to.filter) {
+      const isNumericOrBool = to.filter.dataType === 'number' || to.filter.dataType === 'boolean' || to.filter.dataType === 'date';
+      wheres.push(`n1.${ident(to.filter.propName)} ${isNumericOrBool ? '=' : 'CONTAINS'} '${escape(to.filter.value)}'`);
+    }
     if (wheres.length > 0) cypher += ` WHERE ${wheres.join(' AND ')}`;
 
     cypher += ` RETURN nodes(path) AS _nodes, relationships(path) AS _rels LIMIT ${limit}`;
@@ -125,7 +133,8 @@ export function compileCypher(chips: Chip[], limit = 30): string {
   for (const chip of chips) {
     if (chip.kind === 'node') {
       if (chip.filter) {
-        wheres.push(`n${ni}.${ident(chip.filter.propName)} CONTAINS '${escape(chip.filter.value)}'`);
+        const isNumericOrBool = chip.filter.dataType === 'number' || chip.filter.dataType === 'boolean' || chip.filter.dataType === 'date';
+        wheres.push(`n${ni}.${ident(chip.filter.propName)} ${isNumericOrBool ? '=' : 'CONTAINS'} '${escape(chip.filter.value)}'`);
       }
       ni++;
     }

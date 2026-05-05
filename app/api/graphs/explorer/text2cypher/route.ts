@@ -2,12 +2,11 @@
 // ═══════════════════════════════════════════════════════════════════
 // POST /api/graphs/explorer/text2cypher
 //
-// Translates natural language to Cypher using Claude. Schema context
-// is scoped to the authenticated user — never exposes other users'
-// labels.
+// Translates natural language → Cypher using Claude + IR pipeline.
+// Falls back to direct Cypher generation when no catalog exists.
 //
 // Body: { question: string }
-// Returns: { cypher, explanation, confidence }
+// Returns: { cypher, explanation, confidence, ir? }
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -15,6 +14,11 @@ import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { checkCypherSafe } from '@/lib/graphs/cypher-safety';
 import { checkRateLimit, rateLimitResponseBody } from '@/lib/graphs/rate-limit';
+
+// ── IR pipeline ────────────────────────────────────────────────
+import { compileNLToIR } from '@/lib/graphs/ir-compiler-nl';
+import { lowerIRToCypher } from '@/lib/graphs/ir-lowering-cypher';
+import type { CompiledCatalog } from '@/lib/graphs/catalog-types';
 
 export async function POST(req: NextRequest) {
   const ctx = await requirePermission('write');
@@ -42,12 +46,60 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'bad_request', message: 'question is required' }, { status: 400 });
   }
 
-  // ── Build schema context from graph_explorer ──────────────────
+  try {
+    // ── Try IR pipeline first ─────────────────────────────────
+    const catalog = await loadCatalog();
 
+    if (catalog) {
+      // New path: NL → IR → Cypher
+      const { ir, explanation, confidence } = await compileNLToIR(question, catalog);
+      const cypher = lowerIRToCypher(ir);
+
+      // Safety: double-check the generated Cypher
+      const safety = checkCypherSafe(cypher);
+      if (!safety.safe) {
+        return NextResponse.json(
+          {
+            error: 'cypher_destructive_blocked',
+            message: `The generated query contained a disallowed keyword ("${safety.keyword}"). Try rephrasing your question.`,
+          },
+          { status: 400 },
+        );
+      }
+
+      return NextResponse.json({
+        cypher,
+        explanation,
+        confidence,
+        ir,
+      });
+    }
+
+    // ── Fallback: Legacy path (no catalog available) ──────────
+    // If no compiled catalog exists, fall back to the legacy
+    // text2cypher which generates raw Cypher from schema context.
+    return await legacyText2Cypher(question);
+  } catch (err: any) {
+    // If the IR pipeline fails (e.g. Claude returns invalid JSON),
+    // If the IR pipeline fails, try the legacy path as fallback.
+    try {
+      return await legacyText2Cypher(question);
+    } catch (fallbackErr: any) {
+      return NextResponse.json(
+        { error: `AI generation failed: ${fallbackErr.message}` },
+        { status: 500 },
+      );
+    }
+  }
+}
+
+// ── Legacy text2cypher (unchanged behavior) ────────────────────
+
+async function legacyText2Cypher(question: string) {
+  // Build schema context from graph_explorer
   const { data: entries } = await supabaseRLS
     .from('graph_explorer')
-    .select('node_labels, edge_labels')
-    ;
+    .select('node_labels, edge_labels');
 
   const nodeLabels: string[] = [];
   const nodeProps: string[] = [];
@@ -91,44 +143,63 @@ IMPORTANT RULES:
 - For variable-length paths: MATCH path = (a)-[*1..3]->(b) RETURN nodes(path), relationships(path)
 `;
 
-  try {
-    const Anthropic = (await import('@anthropic-ai/sdk')).default;
-    const client = new Anthropic();
+  const Anthropic = (await import('@anthropic-ai/sdk')).default;
+  const client = new Anthropic();
 
-    const msg = await client.messages.create({
-      model: 'claude-sonnet-4-20250514',
-      max_tokens: 800,
-      system: `You are a Cypher query expert for Kuzu graph database. Given a natural language question about a graph, generate a Cypher query.
+  const msg = await client.messages.create({
+    model: 'claude-sonnet-4-20250514',
+    max_tokens: 800,
+    system: `You are a Cypher query expert for Kuzu graph database. Given a natural language question about a graph, generate a Cypher query.
 ${schemaContext}
 Respond with ONLY a JSON object: { "cypher": "...", "explanation": "...", "confidence": "high"|"medium"|"low" }
 Do not include markdown code fences. Return raw JSON only.`,
-      messages: [{ role: 'user', content: question.trim() }],
-    });
+    messages: [{ role: 'user', content: question.trim() }],
+  });
 
-    const text = msg.content[0].type === 'text' ? msg.content[0].text : '';
-    const parsed = JSON.parse(text.trim());
+  const text = msg.content[0].type === 'text' ? msg.content[0].text : '';
+  const parsed = JSON.parse(text.trim());
 
-    // Defence-in-depth: even though the system prompt instructs the model
-    // to return read-only queries, a prompt injection attack could coax it
-    // into emitting destructive Cypher. Refuse to return such output.
-    const generatedCypher = String(parsed.cypher ?? '');
-    const safety = checkCypherSafe(generatedCypher);
-    if (!safety.safe) {
-      return NextResponse.json(
-        {
-          error: 'cypher_destructive_blocked',
-          message: `The generated query contained a disallowed keyword ("${safety.keyword}"). Try rephrasing your question.`,
-        },
-        { status: 400 },
-      );
-    }
-
-    return NextResponse.json({
-      cypher: generatedCypher,
-      explanation: parsed.explanation || '',
-      confidence: parsed.confidence || 'medium',
-    });
-  } catch (err: any) {
-    return NextResponse.json({ error: `AI generation failed: ${err.message}` }, { status: 500 });
+  const generatedCypher = String(parsed.cypher ?? '');
+  const { checkCypherSafe } = await import('@/lib/graphs/cypher-safety');
+  const safety = checkCypherSafe(generatedCypher);
+  if (!safety.safe) {
+    return NextResponse.json(
+      {
+        error: 'cypher_destructive_blocked',
+        message: `The generated query contained a disallowed keyword ("${safety.keyword}"). Try rephrasing your question.`,
+      },
+      { status: 400 },
+    );
   }
+
+  return NextResponse.json({
+    cypher: generatedCypher,
+    explanation: parsed.explanation || '',
+    confidence: parsed.confidence || 'medium',
+  });
+}
+
+// ── Helpers ────────────────────────────────────────────────────
+
+async function loadCatalog(): Promise<CompiledCatalog | null> {
+  const { data } = await supabaseRLS
+    .from('graph_catalogs')
+    .select('*')
+    .eq('status', 'valid')
+    .order('version', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (!data) return null;
+
+  return {
+    id: data.id,
+    graphId: data.graph_id,
+    version: data.version,
+    status: data.status,
+    compiledAt: data.compiled_at,
+    nodeLabels: data.node_labels ?? [],
+    edgeLabels: data.edge_labels ?? [],
+    diagnostics: data.diagnostics ?? [],
+  };
 }

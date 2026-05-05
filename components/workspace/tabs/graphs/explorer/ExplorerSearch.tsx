@@ -15,6 +15,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { compileCypher } from '@/lib/graphs/cypher-compiler';
 import styles from './explorerSearch.module.css';
+import TabularResult from './TabularResult';
 
 // ── Types ───────────────────────────────────────────────────────
 
@@ -29,6 +30,7 @@ export interface SearchResult {
 export interface PatternResult {
   nodes: SearchResult[];
   edges: Array<{ id: string; label: string; sourceId: string; targetId: string }>;
+  tabular?: { columns: string[]; rows: Record<string, unknown>[] };
 }
 
 export interface SchemaLabel {
@@ -58,7 +60,7 @@ export interface SchemaEdgeLabel {
 
 // ── Chip types ──────────────────────────────────────────────────
 
-interface NodeFilter { column: string; propName: string; value: string }
+interface NodeFilter { column: string; propName: string; value: string; dataType?: string; operator?: string }
 interface ChipNode { kind: 'node'; label: SchemaLabel; filter?: NodeFilter }
 interface ChipRel  { kind: 'rel';  label: string | null }
 interface ChipPath { kind: 'path'; minDepth: number; maxDepth: number }
@@ -82,6 +84,52 @@ type Step =
   | 'pathDepth'    // Pick depth range
   | 'value';       // Enter filter value for current node
 
+// Operator options per data type
+interface OpOption { value: string; label: string }
+
+function getOperatorsForType(dataType: string): OpOption[] {
+  const dt = dataType.toLowerCase();
+  if (['number', 'integer', 'float', 'decimal'].includes(dt)) {
+    return [
+      { value: 'eq', label: '=' }, { value: 'neq', label: '≠' },
+      { value: 'gt', label: '>' }, { value: 'lt', label: '<' },
+      { value: 'gte', label: '≥' }, { value: 'lte', label: '≤' },
+      { value: 'between', label: 'between' },
+      { value: 'null', label: 'is null' }, { value: 'not_null', label: 'not null' },
+    ];
+  }
+  if (['boolean'].includes(dt)) {
+    return [
+      { value: 'eq', label: '=' }, { value: 'neq', label: '≠' },
+    ];
+  }
+  if (['date', 'datetime', 'timestamp'].includes(dt)) {
+    return [
+      { value: 'eq', label: '=' }, { value: 'gt', label: 'after' }, { value: 'lt', label: 'before' },
+      { value: 'gte', label: '≥' }, { value: 'lte', label: '≤' },
+      { value: 'between', label: 'between' },
+      { value: 'null', label: 'is null' }, { value: 'not_null', label: 'not null' },
+    ];
+  }
+  // Default: string
+  return [
+    { value: 'contains', label: 'contains' }, { value: 'eq', label: '=' }, { value: 'neq', label: '≠' },
+    { value: 'in', label: 'in' },
+    { value: 'null', label: 'is null' }, { value: 'not_null', label: 'not null' },
+    { value: 'regex', label: 'regex' },
+  ];
+}
+
+// Human-readable step label — shown as a visual badge in the input bar
+const STEP_LABELS: Record<Step, string> = {
+  labels:     'Node',
+  afterNode:  'Filter / Connect',
+  relTarget:  'Target',
+  pathTarget: 'Destination',
+  pathDepth:  'Depth',
+  value:      'Value',
+};
+
 interface Props {
   labels: SchemaLabel[];
   edgeLabels: SchemaEdgeLabel[];
@@ -100,9 +148,12 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
 
   // Temporary state while building a filter on the current node
   const [filterProp, setFilterProp] = useState<{ name: string; column: string; dataType: string } | null>(null);
+  const [filterOp, setFilterOp] = useState<string>('contains');
   const [filterValue, setFilterValue] = useState('');
+  const [filterValue2, setFilterValue2] = useState(''); // for 'between' operator
 
   const [results, setResults] = useState<SearchResult[]>([]);
+  const [tabularData, setTabularData] = useState<{ columns: string[]; rows: Record<string, unknown>[] } | null>(null);
   const [loading, setLoading] = useState(false);
   const [noResults, setNoResults] = useState(false);
   const [filterText, setFilterText] = useState('');
@@ -180,7 +231,9 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
     setChips([]);
     setPendingRel(undefined);
     setFilterProp(null);
+    setFilterOp('contains');
     setFilterValue('');
+    setFilterValue2('');
     setResults([]);
     setNoResults(false);
     setFilterText('');
@@ -250,7 +303,14 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
   const handlePickProp = useCallback((prop: { name: string; column: string; dataType: string }) => {
     setFilterProp(prop);
     setFilterValue('');
+    setFilterValue2('');
     setFilterText('');
+    // Default operator based on dataType
+    const dt = prop.dataType.toLowerCase();
+    if (['number', 'integer', 'float', 'decimal'].includes(dt)) setFilterOp('eq');
+    else if (['boolean'].includes(dt)) setFilterOp('eq');
+    else if (['date', 'datetime', 'timestamp'].includes(dt)) setFilterOp('eq');
+    else setFilterOp('contains');
     setStep('value');
     setTimeout(() => inputRef.current?.focus(), 50);
 
@@ -263,13 +323,25 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
       .finally(() => setValuesLoading(false));
   }, [lastNodeChip]);
 
-  // Confirm filter value → stamp it on the current node chip → back to afterNode
+  // Confirm filter value
   const confirmFilter = useCallback(() => {
-    if (!filterProp || !filterValue.trim()) return;
-    const filter: NodeFilter = { column: filterProp.column, propName: filterProp.name, value: filterValue.trim() };
+    if (!filterProp) return;
+    // null/not_null don't need a value
+    const needsNoValue = filterOp === 'null' || filterOp === 'not_null';
+    if (!needsNoValue && !filterValue.trim()) return;
+
+    let finalValue = filterValue.trim();
+    if (filterOp === 'between') finalValue = `${filterValue.trim()},${filterValue2.trim()}`;
+
+    const filter: NodeFilter = {
+      column: filterProp.column,
+      propName: filterProp.name,
+      value: needsNoValue ? '' : finalValue,
+      dataType: filterProp.dataType,
+      operator: filterOp,
+    };
     setChips((prev) => {
       const next = [...prev];
-      // Find last node chip and stamp the filter
       for (let i = next.length - 1; i >= 0; i--) {
         if (next[i].kind === 'node') {
           next[i] = { ...next[i], filter } as ChipNode;
@@ -279,12 +351,15 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
       return next;
     });
     setFilterProp(null);
+    setFilterOp('contains');
     setFilterValue('');
+    setFilterValue2('');
     setDistinctValues([]);
     setNoResults(false);
+    setTabularData(null);
     setStep('afterNode');
     setTimeout(() => inputRef.current?.focus(), 50);
-  }, [filterProp, filterValue]);
+  }, [filterProp, filterOp, filterValue, filterValue2]);
 
   // ── Execute ────────────────────────────────────────────────────
 
@@ -316,7 +391,7 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
         toColumn: el.toColumn ?? null,
       }));
 
-      const res = await fetch('/api/graphs/explorer/query', {
+      const res = await fetch('/api/graphs/explorer/execute', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId, chips: queryChips, edgeLabels: queryEdges, limit: 30 }),
@@ -324,53 +399,14 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
       const data = await res.json();
 
       if (data.error) {
-        // Fallback: compile to Cypher → KuZu direct
-        const compilerChips = chips.map((c) => {
-          if (c.kind === 'node') return { kind: 'node' as const, label: c.label.label, filter: c.filter };
-          if (c.kind === 'path') return { kind: 'path' as const, minDepth: c.minDepth, maxDepth: c.maxDepth };
-          return { kind: 'rel' as const, label: c.label };
-        });
-        const cypher = compileCypher(compilerChips, 30);
-
-        if (cypher) {
-          const cypherRes = await fetch('/api/graphs/explorer/cypher', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId, cypher }),
-          });
-          const cypherData = await cypherRes.json();
-
-          if (!cypherData.error && (cypherData.nodes?.length > 0)) {
-            const nodes: SearchResult[] = cypherData.nodes.map((n: any) => ({
-              id: n.id, label: n.label, datasetId: '', properties: n.properties ?? {}, display: n.display ?? n.id,
-            }));
-            onPatternResult({ nodes, edges: cypherData.edges ?? [] });
-            reset(); setOpen(false);
-            return;
-          }
-        }
-
-        // Final fallback: legacy search for single-node
-        if (nodeChips.length === 1) {
-          const label = nodeChips[0].label;
-          const f = nodeChips[0].filter;
-          const params = new URLSearchParams({
-            datasetId: label.datasetId, label: label.label,
-            idColumns: JSON.stringify(label.idColumns), properties: JSON.stringify(label.properties),
-            limit: '20',
-          });
-          if (f) { params.set('column', f.column); params.set('value', f.value); }
-          const fallbackRes = await fetch(`/api/graphs/explorer/search?${params}`);
-          const fallbackData = await fallbackRes.json();
-          const found: SearchResult[] = fallbackData.results ?? [];
-          if (found.length > 0) {
-            for (const r of found) onSelect(r);
-            reset(); setOpen(false);
-            return;
-          }
-        }
-
         setNoResults(true); setOpen(true);
+        return;
+      }
+
+      if (data.tabular) {
+        setTabularData(data.tabular);
+        onPatternResult({ nodes: [], edges: [], tabular: data.tabular });
+        reset(); setOpen(false);
         return;
       }
 
@@ -379,7 +415,7 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
         label: n.label,
         datasetId: n.datasetId ?? '',
         properties: n.properties ?? {},
-        display: n.display ?? n.id,
+        display: n.display ?? String(Object.values(n.properties ?? {})[0] ?? n.id),
       }));
 
       if (nodes.length > 0) {
@@ -399,10 +435,10 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
-      if (step === 'value' && filterProp && filterValue.trim()) {
-        // Confirm filter, don't execute
-        confirmFilter();
-      } else {
+      if (step === 'value') {
+        // Always confirm the filter — never accidentally execute from here
+        if (filterProp && filterValue.trim()) confirmFilter();
+      } else if (canExecute) {
         executeSearch();
       }
       return;
@@ -458,7 +494,7 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
           {nc.label.label}
           {nc.filter && (
             <span className={styles.chipFilter}>
-              {nc.filter.propName}: {nc.filter.value}
+              {nc.filter.propName}{nc.filter.operator ? ` ${nc.filter.operator}` : ':'} {nc.filter.value}
             </span>
           )}
         </span>
@@ -499,9 +535,14 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
 
         {renderChips()}
 
-        {/* Active filter prop chip (while typing value) */}
+        {/* Visual step badge — shows what the input is expecting */}
+        {chips.length > 0 && (
+          <span className={styles.stepBadge}>{STEP_LABELS[step]}</span>
+        )}
+
+        {/* Active filter prop + operator chip (while typing value) */}
         {filterProp && step === 'value' && (
-          <span className={styles.chipProp}>{filterProp.name}:</span>
+          <span className={styles.chipProp}>{filterProp.name} {filterOp}:</span>
         )}
 
         <input
@@ -509,10 +550,12 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
           className={styles.input}
           type="text"
           placeholder={
-            step === 'labels' ? 'Search nodes…'
-              : step === 'afterNode' ? 'Relationship or property…'
-              : step === 'relTarget' ? 'Target node…'
-              : 'value (Enter to confirm)'
+            step === 'labels' ? 'Search nodes or start building a pattern…'
+              : step === 'afterNode' ? 'Filter by property or chain a relationship…'
+              : step === 'relTarget' ? 'Pick a target node label…'
+              : step === 'pathTarget' ? 'Pick destination label…'
+              : step === 'pathDepth' ? 'Choose traversal depth…'
+              : 'Type value then Enter to confirm'
           }
           value={step === 'value' ? filterValue : filterText}
           onChange={(e) => {
@@ -549,6 +592,27 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
           )}
         </button>
       </div>
+
+      {/* ── Tabular Result Render ── */}
+      {tabularData && (
+        <div className={styles.tabularOverlay}>
+          <div className={styles.tabularHeader}>
+            <button className={styles.saveViewBtn} onClick={() => {
+              // Implementation of saving view
+              alert("View Saved (Implementation pending)");
+            }}>
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
+                <path d="M14 2H2v12h12V2zm-2 10H4v-2h8v2zm0-4H4V6h8v2z" />
+              </svg>
+              Save View
+            </button>
+            <button className={styles.clearTabularBtn} onClick={() => setTabularData(null)}>
+              Close
+            </button>
+          </div>
+          <TabularResult columns={tabularData.columns} rows={tabularData.rows} />
+        </div>
+      )}
 
       {/* ── Dropdown ── */}
       {open && (
@@ -666,26 +730,117 @@ export default function ExplorerSearch({ labels, edgeLabels, userId, onSelect, o
             </>
           )}
 
-          {/* Value step — distinct values + type hint */}
+          {/* Value step — operator selector + distinct values + type hint */}
           {step === 'value' && (
             <>
-              {valuesLoading ? (
-                <div className={styles.noResults}>Loading values…</div>
-              ) : distinctValues.length > 0 ? (
+              {/* Operator selector */}
+              {filterProp && (
                 <>
-                  <div className={styles.dropdownHeader}>Values</div>
-                  {distinctValues
-                    .filter((dv) => !filterValue.trim() || dv.value.toLowerCase().includes(filterValue.toLowerCase()))
-                    .map((dv) => (
-                      <button key={dv.value} type="button" className={styles.valueItem}
-                        onClick={() => { setFilterValue(dv.value); }}>
-                        <span className={styles.valueName}>{dv.value}</span>
-                        <span className={styles.valueCount}>{dv.count}</span>
+                  <div className={styles.dropdownHeader}>Operator</div>
+                  <div className={styles.operatorRow}>
+                    {getOperatorsForType(filterProp.dataType).map(op => (
+                      <button
+                        key={op.value}
+                        type="button"
+                        className={`${styles.operatorBtn} ${filterOp === op.value ? styles.operatorBtnActive : ''}`}
+                        onClick={() => {
+                          setFilterOp(op.value);
+                          // Auto-confirm for null/not_null
+                          if (op.value === 'null' || op.value === 'not_null') {
+                            const filter: NodeFilter = {
+                              column: filterProp.column, propName: filterProp.name,
+                              value: '', dataType: filterProp.dataType, operator: op.value,
+                            };
+                            setChips(prev => {
+                              const next = [...prev];
+                              for (let i = next.length - 1; i >= 0; i--) {
+                                if (next[i].kind === 'node') { next[i] = { ...next[i], filter } as ChipNode; break; }
+                              }
+                              return next;
+                            });
+                            setFilterProp(null); setFilterOp('contains');
+                            setFilterValue(''); setFilterValue2('');
+                            setDistinctValues([]); setNoResults(false);
+                            setStep('afterNode');
+                            setTimeout(() => inputRef.current?.focus(), 50);
+                          }
+                        }}
+                      >
+                        {op.label}
                       </button>
                     ))}
+                  </div>
                 </>
-              ) : (
-                <div className={styles.noResults}>Type a value and press Enter to confirm filter</div>
+              )}
+
+              {/* Between: second value hint */}
+              {filterOp === 'between' && (
+                <div className={styles.betweenRow}>
+                  <input
+                    className={styles.betweenInput}
+                    type="text"
+                    placeholder="Min value"
+                    value={filterValue}
+                    onChange={e => setFilterValue(e.target.value)}
+                  />
+                  <span className={styles.betweenSep}>to</span>
+                  <input
+                    className={styles.betweenInput}
+                    type="text"
+                    placeholder="Max value"
+                    value={filterValue2}
+                    onChange={e => setFilterValue2(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); confirmFilter(); } }}
+                  />
+                  <button type="button" className={styles.operatorBtn} onClick={confirmFilter}>Apply</button>
+                </div>
+              )}
+
+              {filterOp !== 'null' && filterOp !== 'not_null' && filterOp !== 'between' && (
+                <>
+                  {valuesLoading ? (
+                    <div className={styles.noResults}>Loading values…</div>
+                  ) : distinctValues.length > 0 ? (
+                    <>
+                      <div className={styles.dropdownHeader}>Values</div>
+                      {distinctValues
+                        .filter((dv) => !filterValue.trim() || dv.value.toLowerCase().includes(filterValue.toLowerCase()))
+                        .map((dv) => (
+                          <button key={dv.value} type="button" className={styles.valueItem}
+                            onClick={() => {
+                              if (filterProp) {
+                                const filter: NodeFilter = {
+                                  column: filterProp.column, propName: filterProp.name,
+                                  value: dv.value, dataType: filterProp.dataType, operator: filterOp,
+                                };
+                                setChips((prev) => {
+                                  const next = [...prev];
+                                  for (let i = next.length - 1; i >= 0; i--) {
+                                    if (next[i].kind === 'node') {
+                                      next[i] = { ...next[i], filter } as ChipNode;
+                                      break;
+                                    }
+                                  }
+                                  return next;
+                                });
+                                setFilterProp(null); setFilterOp('contains');
+                                setFilterValue(''); setFilterValue2('');
+                                setDistinctValues([]); setNoResults(false);
+                                setStep('afterNode');
+                                setTimeout(() => inputRef.current?.focus(), 50);
+                              }
+                            }}>
+                            <span className={styles.valueName}>{dv.value}</span>
+                            <span className={styles.valueCount}>{dv.count}</span>
+                          </button>
+                        ))}
+                    </>
+                  ) : (
+                    <div className={styles.noResults}>
+                      {filterOp === 'in' ? 'Type comma-separated values, then Enter' : 'Type a value and press Enter'}
+                    </div>
+                  )}
+                </>
               )}
 
               {/* Results for simple single-node search */}

@@ -39,13 +39,28 @@ export async function GET(_req: NextRequest) {
     );
   }
 
+  // Extract layout preferences stored under __meta__ inside positions
+  const rawPositions = (data.positions ?? {}) as Record<string, unknown>;
+  const meta = (rawPositions.__meta__ ?? {}) as Record<string, unknown>;
+  // Return positions without the __meta__ key
+  const { __meta__: _discard, ...cleanPositions } = rawPositions;
+
   return NextResponse.json(
     {
       nodes: data.nodes ?? {},
       edges: data.edges ?? {},
-      positions: data.positions ?? {},
+      positions: cleanPositions,
       labelStyles: data.label_styles ?? {},
       relStyles: data.rel_styles ?? {},
+      layout: meta.layout ?? null,
+      hierarchicalDir: meta.hierarchicalDir ?? null,
+      nodeSizeMode: meta.nodeSizeMode ?? 'constant',
+      nodeSizeProperty: meta.nodeSizeProperty ?? '',
+      nodeSizeRange: meta.nodeSizeRange ?? [20, 60],
+      scaleEdgesByDegree: meta.scaleEdgesByDegree ?? true,
+      hiddenLabels: meta.hiddenLabels ?? [],
+      collapsedLabels: meta.collapsedLabels ?? [],
+      savedViews: meta.savedViews ?? [],
       updatedAt: data.updated_at,
     },
     { headers: NO_CACHE },
@@ -60,7 +75,27 @@ export async function PUT(req: NextRequest) {
   const { userId, workspaceId } = ctx;
 
   const body = await req.json();
-  const { nodes, edges, positions, labelStyles, relStyles } = body;
+  const { 
+    nodes, edges, positions, labelStyles, relStyles, layout, hierarchicalDir,
+    nodeSizeMode, nodeSizeProperty, nodeSizeRange, scaleEdgesByDegree,
+    hiddenLabels, collapsedLabels, savedViews
+  } = body;
+
+  // Embed layout preferences inside positions JSONB under __meta__
+  const positionsWithMeta = {
+    ...(positions ?? {}),
+    __meta__: {
+      layout: layout ?? 'forceDirected',
+      hierarchicalDir: hierarchicalDir ?? 'down',
+      nodeSizeMode: nodeSizeMode ?? 'constant',
+      nodeSizeProperty: nodeSizeProperty ?? '',
+      nodeSizeRange: nodeSizeRange ?? [20, 60],
+      scaleEdgesByDegree: scaleEdgesByDegree ?? true,
+      hiddenLabels: hiddenLabels ?? [],
+      collapsedLabels: collapsedLabels ?? [],
+      savedViews: savedViews ?? [],
+    },
+  };
 
   const { error } = await supabaseRLS
     .from('explorer_config')
@@ -70,7 +105,7 @@ export async function PUT(req: NextRequest) {
         created_by: userId,
         nodes: nodes ?? {},
         edges: edges ?? {},
-        positions: positions ?? {},
+        positions: positionsWithMeta,
         label_styles: labelStyles ?? {},
         rel_styles: relStyles ?? {},
       },

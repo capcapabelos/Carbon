@@ -7,8 +7,9 @@
 //   - object_types (name ILIKE)
 //   - objects (name ILIKE, cross-type, with type name/color)
 //   - project_files (name ILIKE, excludes trashed)
+//   - page content (metadata->>'content' ILIKE, type=page)
 //
-// Returns: { objectTypes[], objects[], files[] }
+// Returns: { objectTypes[], objects[], files[], pages[] }
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -19,6 +20,62 @@ const supabaseAdmin = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY!,
 );
 
+// ── Helpers ───────────────────────────────────────────────────────
+
+/**
+ * Strip HTML tags from a string, collapse whitespace, and trim.
+ * Used to convert raw Folio editor HTML into searchable plain text
+ * for snippet generation. Intentionally simple — no DOM parser
+ * needed for snippet extraction.
+ */
+function stripHtml(html: string): string {
+  return html
+    .replace(/<[^>]*>/g, ' ')       // tags → space
+    .replace(/&nbsp;/gi, ' ')       // non-breaking spaces
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ')           // collapse whitespace
+    .trim();
+}
+
+/**
+ * Extract a contextual snippet (~120 chars) around the first
+ * occurrence of `term` in `plainText`. Returns null if the term
+ * is not found. The snippet is prefixed/suffixed with "…" when
+ * truncated.
+ */
+function extractSnippet(plainText: string, term: string, maxLen = 120): string | null {
+  const lower = plainText.toLowerCase();
+  const idx = lower.indexOf(term.toLowerCase());
+  if (idx === -1) return null;
+
+  // Centre the window around the match
+  const half = Math.floor((maxLen - term.length) / 2);
+  let start = Math.max(0, idx - half);
+  let end = Math.min(plainText.length, idx + term.length + half);
+
+  // Snap to word boundaries (don't cut mid-word)
+  if (start > 0) {
+    const spaceIdx = plainText.indexOf(' ', start);
+    if (spaceIdx !== -1 && spaceIdx < idx) start = spaceIdx + 1;
+  }
+  if (end < plainText.length) {
+    const spaceIdx = plainText.lastIndexOf(' ', end);
+    if (spaceIdx > idx + term.length) end = spaceIdx;
+  }
+
+  let snippet = plainText.slice(start, end);
+  if (start > 0) snippet = '…' + snippet;
+  if (end < plainText.length) snippet = snippet + '…';
+
+  return snippet;
+}
+
+// ── GET handler ───────────────────────────────────────────────────
+
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const userId = searchParams.get('userId');
@@ -26,14 +83,14 @@ export async function GET(request: NextRequest) {
   const limit = Math.min(parseInt(searchParams.get('limit') || '8', 10), 20);
 
   if (!userId || !q || q.length < 2) {
-    return NextResponse.json({ objectTypes: [], objects: [], files: [] });
+    return NextResponse.json({ objectTypes: [], objects: [], files: [], pages: [] });
   }
 
   const pattern = `%${q}%`;
 
   try {
-    // Run all 3 queries in parallel
-    const [typesRes, objectsRes, filesRes] = await Promise.all([
+    // Run all 4 queries in parallel
+    const [typesRes, objectsRes, filesRes, pagesRes] = await Promise.all([
       // 1. Object types
       supabaseAdmin
         .from('object_types')
@@ -54,7 +111,7 @@ export async function GET(request: NextRequest) {
         .order('name')
         .limit(limit),
 
-      // 3. Project files
+      // 3. Project files (title match)
       supabaseAdmin
         .from('project_files')
         .select('id, name, type, project_id, parent_id, metadata, url')
@@ -62,6 +119,20 @@ export async function GET(request: NextRequest) {
         .eq('trash_status', 'active')
         .ilike('name', pattern)
         .order('name')
+        .limit(limit),
+
+      // 4. Pages — content body search (notepad-aware search)
+      // Searches inside metadata->>'content' for pages whose body
+      // mentions the search term. Ordered by updated_at DESC so the
+      // most recently edited pages surface first.
+      supabaseAdmin
+        .from('project_files')
+        .select('id, name, type, project_id, parent_id, metadata, url, updated_at')
+        .eq('created_by', userId)
+        .eq('trash_status', 'active')
+        .eq('type', 'page')
+        .ilike('metadata->>content', pattern)
+        .order('updated_at', { ascending: false })
         .limit(limit),
     ]);
 
@@ -88,7 +159,7 @@ export async function GET(request: NextRequest) {
       };
     });
 
-    // Map files
+    // Map files (title matches)
     const files = (filesRes.data || []).map((f: any) => ({
       id: f.id,
       name: f.name,
@@ -99,7 +170,34 @@ export async function GET(request: NextRequest) {
       metadata: f.metadata || null,
     }));
 
-    return NextResponse.json({ objectTypes, objects, files });
+    // ── Notepad content matches ───────────────────────────────────
+    // Deduplicate: if a page already appeared in the `files` results
+    // (matched by title), don't show it again in the pages section.
+    const titleMatchedIds = new Set(
+      files
+        .filter((f: any) => f.type === 'page')
+        .map((f: any) => f.id),
+    );
+
+    const pages = (pagesRes.data || [])
+      .filter((p: any) => !titleMatchedIds.has(p.id))
+      .map((p: any) => {
+        const rawContent = p.metadata?.content || '';
+        const plainText = stripHtml(rawContent);
+        const snippet = extractSnippet(plainText, q) || plainText.slice(0, 120) + (plainText.length > 120 ? '…' : '');
+
+        return {
+          id: p.id,
+          name: p.name,
+          projectId: p.project_id,
+          parentId: p.parent_id,
+          url: p.url,
+          snippet,
+          metadata: p.metadata ? { ...p.metadata, content: undefined } : null,
+        };
+      });
+
+    return NextResponse.json({ objectTypes, objects, files, pages });
   } catch (err: any) {
     console.error('[OmniSearch API] Error:', err);
     return NextResponse.json({ error: err.message }, { status: 500 });

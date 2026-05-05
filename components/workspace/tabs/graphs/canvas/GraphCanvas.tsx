@@ -1879,6 +1879,12 @@ export default function GraphCanvas({
       <GraphSidebar
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
+        activeLayout={'forceDirected'}
+        onLayoutChange={() => {}}
+        frozenLayout={false}
+        onToggleFrozen={() => {}}
+        hierarchicalDir={'down'}
+        onHierarchicalDirChange={() => {}}
         clickToAdd={clickToAdd}
         onToggleClickToAdd={() => setClickToAdd((v) => !v)}
         onionEnabled={onionEnabled}
@@ -1891,6 +1897,7 @@ export default function GraphCanvas({
         }}
         onExpandAll={handleExpandAll}
         nodeCount={nodeCount}
+        edgeCount={0}
       />
     </div>
   );
