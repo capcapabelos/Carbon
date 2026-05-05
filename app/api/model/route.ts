@@ -31,6 +31,10 @@ import { requirePermission } from '@/lib/graphs/auth';
 import { syncDatasetToObjects } from '@/app/api/model/objects/sync';
 import { setSyncStatus, patchSyncStatus } from '@/app/api/model/objects/sync-status';
 import { enrichDatasetsWithOrphanFlag } from '@/lib/datasets/orphan-rebirth';
+import {
+  registerSchemaDependency,
+  unregisterSchemaDependency,
+} from '@/lib/datasets/schemaDependencies';
 
 // ─── Background dataset → objects sync ──────────────────────────────
 //
@@ -343,6 +347,69 @@ async function createDefaultActions(objectTypeId: string) {
   if (error) { for (const row of rows) { await supabaseRLS.from('object_type_actions').upsert(row, { onConflict: 'object_type_id,action_type', ignoreDuplicates: true }); } }
 }
 
+// ─── Schema dependency tracking (Phase 3) ─────────────────────────
+//
+// Whenever an object type is created / its properties change / its
+// dataset bindings change, we declare which dataset columns it reads
+// in `schema_dependencies`. The Phase 3 impact panel uses this to
+// answer "if I change dataset X's schema, what object types break?".
+//
+// One row per (object_type, dataset) — a multi-dataset object_type
+// gets one row per binding. Re-runs are idempotent (upsert on the
+// unique constraint).
+//
+// This function reads the OT's CURRENT canonical state (PK column,
+// title column, properties, bindings) instead of trusting the
+// caller's input body, so the same call works for create, batch
+// create, property updates, and dataset-binding changes.
+async function refreshObjectTypeDependencies(
+  objectTypeId: string,
+  workspaceId: string,
+): Promise<void> {
+  const [{ data: ot }, { data: props }, { data: bindings }] = await Promise.all([
+    supabaseRLS
+      .from('object_types')
+      .select('primary_key_column, title_column')
+      .eq('id', objectTypeId)
+      .maybeSingle(),
+    supabaseRLS
+      .from('object_type_properties')
+      .select('column_name')
+      .eq('object_type_id', objectTypeId),
+    supabaseRLS
+      .from('object_type_datasets')
+      .select('dataset_id')
+      .eq('object_type_id', objectTypeId),
+  ]);
+
+  if (!ot) return;
+  const datasetIds = (bindings ?? [])
+    .map((b: { dataset_id: string | null }) => b.dataset_id)
+    .filter((id): id is string => typeof id === 'string' && id.length > 0);
+  if (datasetIds.length === 0) return;
+
+  const refs = new Set<string>();
+  if (ot.primary_key_column) refs.add(String(ot.primary_key_column));
+  if (ot.title_column) refs.add(String(ot.title_column));
+  for (const p of (props ?? []) as Array<{ column_name: string | null }>) {
+    if (p.column_name) refs.add(String(p.column_name));
+  }
+  const columnRefs = Array.from(refs);
+
+  await Promise.all(
+    datasetIds.map((datasetId) =>
+      registerSchemaDependency({
+        workspaceId,
+        consumerKind: 'object_type',
+        consumerId: objectTypeId,
+        datasetId,
+        columnRefs,
+        followMode: 'auto_compatible',
+      }),
+    ),
+  );
+}
+
 async function handleCreateObjectType(body: any, userId: string, workspaceId: string) {
   const { projectId, name, pluralName, description, color, icon, sourceId, sourceService, datasetId, datasetName, primaryKeyColumn, titleColumn, properties, actions, saveLocation } = body;
   if (!name?.trim()) return NextResponse.json({ error: 'name required' }, { status: 400 });
@@ -397,6 +464,11 @@ async function handleCreateObjectType(body: any, userId: string, workspaceId: st
   }
 
   await createDefaultActions(objectType.id);
+
+  // Phase 3: declare which columns this object type reads from the
+  // backing dataset(s). After object_type_datasets / properties are
+  // in place, the helper reads the canonical state and upserts.
+  await refreshObjectTypeDependencies(objectType.id, workspaceId);
 
   if (actions && actions.length > 0) {
     for (const action of actions) {
@@ -473,6 +545,10 @@ async function handleBatchCreate(body: any, userId: string, workspaceId: string)
     }
 
     await createDefaultActions(created.id);
+
+    // Phase 3: register schema dependency. Same helper as the
+    // single-create path; reads OT canonical state from the DB.
+    await refreshObjectTypeDependencies(created.id, workspaceId);
 
     if (ot.actions) { for (const action of ot.actions) { await supabaseRLS.from('object_type_actions').update({ enabled: action.enabled !== false }).eq('object_type_id', created.id).eq('action_type', action.type || action.action_type); } }
 
@@ -869,10 +945,21 @@ export async function PUT(request: NextRequest) {
 
     // ── Property delete ──
     if (resource === 'property' && body.action === 'delete') {
+      // Capture object_type_id before deletion so we can refresh deps.
+      const { data: propBeforeDelete } = await supabaseRLS
+        .from('object_type_properties')
+        .select('object_type_id')
+        .eq('id', id)
+        .maybeSingle();
       const { error } = await supabaseRLS.from('object_type_properties').delete().eq('id', id);
       if (error) throw error;
-      // Update property_count
-      const prop = await supabaseRLS.from('object_type_properties').select('object_type_id').eq('id', id).maybeSingle();
+      if (propBeforeDelete?.object_type_id) {
+        // Phase 3: dropping a property shrinks the OT's column refs.
+        await refreshObjectTypeDependencies(
+          String(propBeforeDelete.object_type_id),
+          workspaceId,
+        );
+      }
       return NextResponse.json({ success: true, deleted: id });
     }
 
@@ -900,6 +987,8 @@ export async function PUT(request: NextRequest) {
         ({ data, error } = await supabaseRLS.from('object_type_properties').insert(rowWithout).select().single());
       }
       if (error) throw error;
+      // Phase 3: a new property extends the OT's column refs.
+      await refreshObjectTypeDependencies(object_type_id, workspaceId);
       return NextResponse.json({ property: data }, { status: 201 });
     }
 
@@ -923,6 +1012,8 @@ export async function PUT(request: NextRequest) {
       const { datasetId, role, keyColumn, datasetName: dsName, sourceService: dsSvc, action: dsAction } = body;
       if (dsAction === 'remove' && datasetId) {
         await supabaseRLS.from('object_type_datasets').delete().eq('object_type_id', id).eq('dataset_id', datasetId);
+        // Phase 3: drop the schema dependency for the unbound dataset.
+        await unregisterSchemaDependency('object_type', id, datasetId);
         return NextResponse.json({ success: true });
       }
       if (!datasetId) return NextResponse.json({ error: 'datasetId required' }, { status: 400 });
@@ -936,6 +1027,9 @@ export async function PUT(request: NextRequest) {
       if (otdErr) return NextResponse.json({ error: otdErr.message }, { status: 500 });
       // Also update legacy field on object_types for backwards compat
       await supabaseRLS.from('object_types').update({ dataset_id: resolvedDsId, dataset_name: dsName || null, source_service: dsSvc || null, updated_at: new Date().toISOString() }).eq('id', id);
+
+      // Phase 3: a new dataset binding means a new dependency row.
+      await refreshObjectTypeDependencies(id, workspaceId);
 
       // ── Auto-sync: create/update objects from dataset rows ──
       const { data: otForSync } = await supabaseRLS
@@ -1054,6 +1148,11 @@ export async function PUT(request: NextRequest) {
         }
       })();
     }
+
+    // Phase 3: PK/title or property changes shift the column refs of
+    // this object type's schema dependency. Refresh from canonical
+    // state regardless of which fields the caller updated.
+    await refreshObjectTypeDependencies(id, workspaceId);
 
     // ── Auto-sync objects when PK or title column changes ──
     if ((updates.primary_key_column !== undefined || updates.title_column !== undefined)
@@ -1224,6 +1323,11 @@ export async function DELETE(request: NextRequest) {
   // Step 8: Delete the object type itself
   const { error } = await supabaseRLS.from('object_types').delete().eq('id', id);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+  // Phase 3: drop ALL schema dependencies for this object type. The
+  // ON DELETE CASCADE on dataset_id wouldn't fire here (the OT's
+  // dataset still exists); we clean explicitly per consumer_id.
+  await unregisterSchemaDependency('object_type', id);
 
   return NextResponse.json({
     success: true,
