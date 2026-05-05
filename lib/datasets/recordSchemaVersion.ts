@@ -33,7 +33,10 @@
 // start pinning to versions.
 
 import supabaseAdmin from '@/lib/db/client';
-import { getDatasetSchemaImpact } from './schemaDependencies';
+import {
+  reconcileSchemaImpact,
+  summarizeReconcile,
+} from './reconcileSchemaImpact';
 
 export type SchemaVersionOrigin =
   | 'sync'
@@ -102,55 +105,34 @@ export async function recordSchemaVersion(
     isNew: Boolean(row.is_new),
   };
 
-  // Phase 3e: when a NEW version lands, compute impact across every
-  // registered consumer and log breaking ones. We don't surface this
-  // to the user yet — the Impact panel UI fetches the same data on
-  // demand. This server-side log means breaking schema changes show
-  // up in production logs the moment they're recorded, regardless
-  // of whether anyone has the dashboard open.
+  // Phase 5: when a NEW version lands, run reconciliation. The
+  // orchestrator computes impact per consumer, persists health
+  // status onto schema_dependencies, and applies Tier 1 auto-fixes
+  // where wired (object_type properties get `deprecated_at` stamped
+  // when their source column is dropped or cross-compatGroup
+  // changed). Best-effort + fire-and-forget — a reconciliation
+  // failure doesn't roll back the version commit.
   if (result.isNew) {
-    void emitSchemaImpactLog(datasetId, origin, result.versionId).catch((err) => {
-      console.error('[recordSchemaVersion] impact log failed:', err);
+    void runReconciliation(datasetId, origin, result.versionId).catch((err) => {
+      console.error('[recordSchemaVersion] reconcile failed:', err);
     });
   }
 
   return result;
 }
 
-async function emitSchemaImpactLog(
+async function runReconciliation(
   datasetId: string,
   origin: SchemaVersionOrigin,
   newVersionId: string,
 ): Promise<void> {
-  const report = await getDatasetSchemaImpact(datasetId, {
-    toVersionId: newVersionId,
-  });
-  const breakingCount = report.summary.breaking;
-  const compatibleCount = report.summary.compatible;
-  if (breakingCount === 0 && compatibleCount === 0) {
-    // No registered consumers / no impact — keep the log quiet.
-    return;
-  }
-  const tag = '[schema-impact]';
-  if (breakingCount > 0) {
-    console.warn(
-      `${tag} BREAKING schema change on dataset ${datasetId} ` +
-      `(version ${newVersionId.slice(0, 8)}, origin=${origin}): ` +
-      `${breakingCount} consumer(s) affected, ${compatibleCount} compatible.`,
-    );
-    for (const c of report.consumers) {
-      if (c.impact.level !== 'breaking') continue;
-      console.warn(
-        `  - ${c.dependency.consumerKind}/${c.dependency.consumerId}: ` +
-        `dropped=[${c.impact.brokenColumns.join(',')}] ` +
-        `changed=[${c.impact.changedColumns.map((ch) => `${ch.name}:${ch.from}→${ch.to}`).join(',')}]`,
-      );
-    }
-  } else {
-    console.info(
-      `${tag} compatible schema change on dataset ${datasetId} ` +
-      `(version ${newVersionId.slice(0, 8)}, origin=${origin}): ` +
-      `${compatibleCount} consumer(s) auto-compatible.`,
-    );
+  const summary = await reconcileSchemaImpact(datasetId, newVersionId);
+  if (summary.evaluated === 0) return;
+
+  const headline = summarizeReconcile(summary);
+  if (summary.broken > 0) {
+    console.warn(`[schema-impact] origin=${origin} ${headline}`);
+  } else if (summary.degraded > 0 || summary.autoFixed > 0) {
+    console.info(`[schema-impact] origin=${origin} ${headline}`);
   }
 }
