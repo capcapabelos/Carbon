@@ -1,5 +1,6 @@
 // lib/nodes/index.ts
-// v17.0: Unified registry — 94 external + 8 in-suite = 102 nodes
+// v18.0: Unified registry — 85 external + 8 in-suite = 93 nodes
+// 🔥 +Merge, +Switch, +Wait, +HTML, +AI Transform
 // 🔥 +HTTP Request, +AWS Lambda, +AWS SNS, +AWS SNS Trigger, +AWS Certificate Manager,
 //    +AWS Cognito, +AWS Comprehend, +AWS ELB, +AWS IAM, +AWS Rekognition, +AWS S3, +AWS SES, +AWS SQS
 
@@ -56,6 +57,11 @@ export { npmNode } from './npm';
 export { functionNode } from './function';
 export { functionItemNode } from './functionItem';
 export { n8nNode } from './n8n';
+export { mergeNode } from './merge';
+export { switchNode } from './switch';
+export { waitNode } from './wait';
+export { htmlNode } from './html';
+export { aiTransformNode } from './aiTransform';
 export { azureStorageNode } from './azure';
 export { microsoftDynamicsCrmNode } from './dynamics';
 export { microsoftEntraNode } from './entra';
@@ -140,6 +146,11 @@ import { npmNode } from './npm';
 import { functionNode } from './function';
 import { functionItemNode } from './functionItem';
 import { n8nNode } from './n8n';
+import { mergeNode } from './merge';
+import { switchNode } from './switch';
+import { waitNode } from './wait';
+import { htmlNode } from './html';
+import { aiTransformNode } from './aiTransform';
 import { azureStorageNode } from './azure';
 import { microsoftDynamicsCrmNode } from './dynamics';
 import { microsoftEntraNode } from './entra';
@@ -185,7 +196,7 @@ import { awsS3Node } from './aws/s3/AwsS3.node';
 import { awsSesNode } from './aws/ses/AwsSes.node';
 import { awsSqsNode } from './aws/sqs/AwsSqs.node';
 
-/** External app nodes (94) */
+/** External app nodes (85) */
 export const appNodes: INodeTypeDescription[] = [
   discordNode,
   telegramNode, telegramTriggerNode,
@@ -196,6 +207,7 @@ export const appNodes: INodeTypeDescription[] = [
   postgresNode, postgresTriggerNode,
   jiraNode, jiraTriggerNode,
   npmNode, functionNode, functionItemNode, n8nNode,
+  mergeNode, switchNode, waitNode, htmlNode, aiTransformNode,
   codeNode,
   googleCalendarNode,
   linearNode, linearTriggerNode,
@@ -244,7 +256,7 @@ export const appNodes: INodeTypeDescription[] = [
   awsSqsNode,
 ];
 
-/** ALL nodes — external + in-suite (102) */
+/** ALL nodes — external + in-suite (93) */
 export const allNodes: INodeTypeDescription[] = [...appNodes, ...inSuiteNodes];
 
 /** Lookup maps */
