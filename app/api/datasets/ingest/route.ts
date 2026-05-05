@@ -343,15 +343,22 @@ async function handleAbortTransaction(body: any): Promise<NextResponse> {
 // UTILS
 // ============================================================================
 
+// Returns one of the 27 canonical types from lib/types/base-types.ts.
+// Single-value heuristic: caller picks per-column from a sample. The
+// global inferType in base-types takes an array and is richer (Email/
+// URL/UUID/Phone detection); we keep this local single-value version
+// for the upsert hot path where a per-row sample of one is sufficient.
 function inferType(value: any): string {
-  if (value === null || value === undefined) return 'string';
-  if (typeof value === 'number') return Number.isInteger(value) ? 'integer' : 'number';
-  if (typeof value === 'boolean') return 'boolean';
+  if (value === null || value === undefined) return 'String';
+  if (typeof value === 'number') return Number.isInteger(value) ? 'Integer' : 'Double';
+  if (typeof value === 'boolean') return 'Boolean';
   if (typeof value === 'string') {
-    if (/^\d{4}-\d{2}-\d{2}/.test(value)) return 'datetime';
-    if (/^-?\d+$/.test(value)) return 'integer';
-    if (/^-?\d+\.\d+$/.test(value)) return 'number';
+    if (/^\d{4}-\d{2}-\d{2}T/.test(value)) return 'Timestamp';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return 'Date';
+    if (/^-?\d+$/.test(value)) return 'Integer';
+    if (/^-?\d+\.\d+$/.test(value)) return 'Double';
   }
-  if (typeof value === 'object') return 'json';
-  return 'string';
+  if (Array.isArray(value)) return 'Array';
+  if (typeof value === 'object') return 'Object';
+  return 'String';
 }

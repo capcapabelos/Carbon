@@ -49,7 +49,11 @@ const EXCEL_EXTENSIONS = new Set(['xlsx', 'xls', 'xlsm']);
 // TYPE DETECTION
 // ============================================================================
 
-type ColumnType = 'integer' | 'decimal' | 'boolean' | 'datetime' | 'string';
+// Subset of the 27 canonical types in lib/types/base-types.ts that
+// CSV/Excel sample-based detection can produce. Anything more specific
+// (Email/URL/UUID/etc.) needs richer sampling; covered by the global
+// inferType helper if/when this function delegates to it.
+type ColumnType = 'Integer' | 'Decimal' | 'Boolean' | 'Date' | 'Timestamp' | 'String';
 
 interface DetectedColumn {
   name: string;
@@ -59,14 +63,15 @@ interface DetectedColumn {
 
 /**
  * Detect column type by sampling values.
- * Checks in order: boolean → integer → decimal → datetime → string
+ * Checks in order: boolean → integer → decimal → date → timestamp → string
  */
 function detectColumnType(values: any[]): { type: ColumnType; nullable: boolean } {
   let hasNull = false;
   let couldBeBoolean = true;
   let couldBeInteger = true;
   let couldBeDecimal = true;
-  let couldBeDatetime = true;
+  let couldBeDate = true;       // strict YYYY-MM-DD only
+  let couldBeTimestamp = true;  // any parseable date+time
   let sampledCount = 0;
 
   for (const val of values) {
@@ -93,25 +98,33 @@ function detectColumnType(values: any[]): { type: ColumnType; nullable: boolean 
       couldBeDecimal = false;
     }
 
-    // Datetime check — ISO dates, common formats
-    if (couldBeDatetime) {
+    // Date-only check (YYYY-MM-DD)
+    if (couldBeDate && !/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+      couldBeDate = false;
+    }
+
+    // Timestamp check — anything parseable by Date with at least 6 chars
+    if (couldBeTimestamp) {
       const d = new Date(str);
       if (isNaN(d.getTime()) || str.length < 6) {
-        couldBeDatetime = false;
+        couldBeTimestamp = false;
       }
     }
   }
 
   // If no non-null values sampled, default to string
-  if (sampledCount === 0) return { type: 'string', nullable: true };
+  if (sampledCount === 0) return { type: 'String', nullable: true };
 
-  // Priority: boolean > integer > decimal > datetime > string
-  if (couldBeBoolean && sampledCount >= 1) return { type: 'boolean', nullable: hasNull };
-  if (couldBeInteger) return { type: 'integer', nullable: hasNull };
-  if (couldBeDecimal) return { type: 'decimal', nullable: hasNull };
-  if (couldBeDatetime && sampledCount >= 2) return { type: 'datetime', nullable: hasNull };
+  // Priority: boolean > integer > decimal > date > timestamp > string.
+  // Date wins over Timestamp when ALL samples match YYYY-MM-DD strictly,
+  // because every Date string also parses as a Timestamp via `new Date()`.
+  if (couldBeBoolean && sampledCount >= 1) return { type: 'Boolean', nullable: hasNull };
+  if (couldBeInteger) return { type: 'Integer', nullable: hasNull };
+  if (couldBeDecimal) return { type: 'Decimal', nullable: hasNull };
+  if (couldBeDate) return { type: 'Date', nullable: hasNull };
+  if (couldBeTimestamp && sampledCount >= 2) return { type: 'Timestamp', nullable: hasNull };
 
-  return { type: 'string', nullable: hasNull };
+  return { type: 'String', nullable: hasNull };
 }
 
 /**
