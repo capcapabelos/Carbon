@@ -40,6 +40,26 @@ DatasetFormat = Literal["pandas", "polars"]
 MINOR-version bump; removing one is a MAJOR (breaks existing snippets)."""
 
 
+ValidationMode = Literal["strict", "evolve"]
+"""Per-write schema policy (Phase 4 of schema enforcement).
+
+    ``strict`` (default)
+        Commit fails with ``SchemaMismatchError`` if the staged rows'
+        inferred column shape doesn't fit the dataset's declared
+        schema (within compatGroup tolerance — Integer↔Long is OK,
+        String→Integer is not). The dataset's data stays untouched
+        on rejection. Bootstrap: an empty/null declared schema is
+        seeded by the first write.
+
+    ``evolve``
+        Commit accepts whatever shape the staged rows infer, and the
+        dataset's ``schema`` advances to match. A new
+        ``dataset_schema_versions`` row is emitted with origin=sdk;
+        consumers (object types, dashboards, graphs, ML runs) are
+        flagged via the impact-analysis pipeline.
+"""
+
+
 ColumnType = Literal[
     "text",
     "number",
@@ -113,8 +133,21 @@ class DatasetNotFoundError(NodeError):
 
 class SchemaMismatchError(NodeError):
     """``write_table`` rows do not match ``datasets.schema`` columns
-    (HTTP 409 SCHEMA_MISMATCH). Inspect ``e.expected`` / ``e.received``
-    on the raised instance for diagnostics."""
+    (HTTP 409 SCHEMA_MISMATCH). Inspect the structured attributes
+    on the raised instance for column-level diagnostics:
+
+        e.extra_columns      list[str] — columns in your DataFrame
+                                          that the dataset doesn't
+                                          declare.
+        e.missing_required   list[str] — declared non-nullable
+                                          columns the DataFrame omits.
+        e.type_mismatches    list[dict] — per-column type drift, each
+                                          {column, declared, received}.
+
+    Pass ``validation='evolve'`` to ``write_table`` / ``transaction``
+    when you intend to reshape the dataset's schema instead of
+    matching it.
+    """
 
     def __init__(
         self,
@@ -124,10 +157,16 @@ class SchemaMismatchError(NodeError):
         status_code: Optional[int] = None,
         expected: Optional[list[str]] = None,
         received: Optional[list[str]] = None,
+        extra_columns: Optional[list[str]] = None,
+        missing_required: Optional[list[str]] = None,
+        type_mismatches: Optional[list[dict[str, Any]]] = None,
     ) -> None:
         super().__init__(message, code=code, status_code=status_code)
         self.expected = expected
         self.received = received
+        self.extra_columns = extra_columns or []
+        self.missing_required = missing_required or []
+        self.type_mismatches = type_mismatches or []
 
 
 class TransactionConflictError(NodeError):
@@ -193,8 +232,21 @@ def _raise_for_status(method: str, path: str, status: int, body: Any) -> None:
         )
     if status == 409:
         if code == "SCHEMA_MISMATCH":
+            # Extract Phase 4 column-level details from the wire body
+            # so the user can inspect specifically what didn't fit.
+            details_body = body if isinstance(body, dict) else {}
+            extra_columns = details_body.get("extraColumns")
+            missing_required = details_body.get("missingRequired")
+            type_mismatches = details_body.get("typeMismatches")
+            inferred = details_body.get("inferred")
+            declared = details_body.get("declared")
             raise SchemaMismatchError(
                 message, code=code, status_code=status,
+                extra_columns=extra_columns if isinstance(extra_columns, list) else None,
+                missing_required=missing_required if isinstance(missing_required, list) else None,
+                type_mismatches=type_mismatches if isinstance(type_mismatches, list) else None,
+                expected=[c.get("name") for c in declared] if isinstance(declared, list) else None,
+                received=[c.get("name") for c in inferred] if isinstance(inferred, list) else None,
             )
         if code == "TRANSACTION_CLOSED":
             raise TransactionConflictError(
@@ -507,6 +559,7 @@ class Transaction:
         dataset_ref: str,
         txn_id: str,
         mode: str = "replace",
+        validation: ValidationMode = "strict",
     ) -> None:
         # `dataset_ref` is the URL-segment used to build endpoint
         # paths — same string the user passed to Dataset.get(). It
@@ -514,6 +567,7 @@ class Transaction:
         self._ref = dataset_ref
         self._id = txn_id
         self._mode = mode
+        self._validation = validation
         self._is_open = True
 
     @property
@@ -525,6 +579,11 @@ class Transaction:
     def is_open(self) -> bool:
         """``True`` until ``commit()`` or ``abort()`` is called."""
         return self._is_open
+
+    @property
+    def validation(self) -> ValidationMode:
+        """The schema policy this transaction was opened with."""
+        return self._validation
 
     def _path(self, suffix: str = "") -> str:
         return (
@@ -836,6 +895,7 @@ class Dataset:
         df: Any,
         *,
         format: Optional[DatasetFormat] = None,  # noqa: ARG002 — auto-detected
+        validation: ValidationMode = "strict",
     ) -> str:
         """Atomically replace this dataset's contents with the rows of ``df``.
 
@@ -849,6 +909,14 @@ class Dataset:
                 of dicts. Format is auto-detected.
             format: ignored; kept for forward-compat with future
                 modes that need an explicit hint.
+            validation: schema policy at commit (default ``'strict'``).
+                ``'strict'`` rejects DataFrames whose inferred shape
+                doesn't fit the dataset's declared schema (within
+                compatGroup tolerance — Integer↔Long is OK, String→
+                Integer is not). Pass ``'evolve'`` to advance the
+                dataset's schema to match your DataFrame; consumers
+                downstream (object types, dashboards, graphs, ML)
+                are flagged via the impact-analysis pipeline.
 
         Returns:
             The committed transaction id (UUID string). Useful for
@@ -858,31 +926,49 @@ class Dataset:
             DatasetNotFoundError: the dataset doesn't exist in the
                 kernel's workspace.
             SchemaMismatchError: ``df`` columns don't match the dataset's
-                declared schema.
+                declared schema (only raised under
+                ``validation='strict'``). Inspect the structured
+                attributes ``e.extra_columns``, ``e.missing_required``,
+                ``e.type_mismatches`` for column-level diagnostics.
             NodeWorkspaceError: the kernel cannot write to this dataset.
         """
-        with self.transaction() as tx:
+        with self.transaction(validation=validation) as tx:
             tx.append(df)
         # tx.id is just a string; remains accessible after close.
         return tx.id
 
-    def transaction(self) -> Transaction:
+    def transaction(
+        self,
+        *,
+        validation: ValidationMode = "strict",
+    ) -> Transaction:
         """Open a multi-batch write transaction.
 
         Use this for very large writes that don't fit comfortably in
         memory at once, or when the pipeline needs to interleave
         appends with other work. v1 supports ``mode="replace"`` only
         (the eventual commit replaces the dataset atomically).
+
+        Args:
+            validation: schema policy at commit time. ``'strict'``
+                (default) requires the inferred shape to fit the
+                dataset's declared schema; ``'evolve'`` updates the
+                schema to match what's been written.
         """
+        if validation not in ("strict", "evolve"):
+            raise ValueError(
+                f"validation must be 'strict' or 'evolve', got {validation!r}"
+            )
         body = _request(
             "POST",
             f"/api/sdk/v1/datasets/{quote(self._ref, safe='')}/transactions",
-            json={"mode": "replace"},
+            json={"mode": "replace", "validation": validation},
         )
         return Transaction(
             dataset_ref=self._ref,
             txn_id=str(body["transactionId"]),
             mode=str(body.get("mode", "replace")),
+            validation=cast(ValidationMode, body.get("validation", validation)),
         )
 
     # ── History / introspection ─────────────────────────────────────

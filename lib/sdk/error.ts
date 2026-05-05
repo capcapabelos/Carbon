@@ -15,10 +15,14 @@ import {
 export function sdkError(
   code: SdkErrorCode,
   message: string,
-  init?: { status?: number },
+  init?: { status?: number; details?: Record<string, unknown> },
 ): NextResponse {
   const status = init?.status ?? SDK_ERROR_STATUS[code] ?? 500;
-  const body: SdkErrorResponse = { error: code, message };
+  const body: SdkErrorResponse & Record<string, unknown> = {
+    error: code,
+    message,
+    ...(init?.details ?? {}),
+  };
   return NextResponse.json(body, {
     status,
     headers: { 'Cache-Control': 'no-store, max-age=0' },

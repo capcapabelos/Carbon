@@ -153,15 +153,55 @@ export interface DatasetVersionsResponse {
 /** Reserved enum — v1 only accepts 'replace'. 'append' rejects 400. */
 export type SdkTransactionMode = 'replace' | 'append';
 
+/**
+ * Per-transaction schema policy. Phase 4 of schema enforcement.
+ *
+ *   'strict'  — commit fails with SCHEMA_MISMATCH if the staged
+ *               rows' inferred column shape doesn't fit
+ *               `datasets.schema` (within compatGroup tolerance).
+ *               Empty/null declared schema is the bootstrap case:
+ *               the first write seeds it from inference.
+ *   'evolve'  — commit accepts whatever shape the staged rows
+ *               infer to, advances `datasets.schema` accordingly,
+ *               and emits a new dataset_schema_versions row with
+ *               origin='sdk'. Consumers may be flagged as breaking
+ *               by Phase 3e.
+ *
+ * Default is 'strict' — the safe posture for shared workspaces.
+ */
+export type SdkValidationMode = 'strict' | 'evolve';
+
 /** Body of POST /api/sdk/v1/datasets/{nameOrId}/transactions. */
 export interface OpenTransactionRequest {
   mode: SdkTransactionMode;
+  /** Optional. Defaults to 'strict' server-side. */
+  validation?: SdkValidationMode;
 }
 
 export interface OpenTransactionResponse {
   transactionId: string;
   createdAt: string; // ISO 8601
   mode: SdkTransactionMode;
+  validation: SdkValidationMode;
+}
+
+/**
+ * Detail payload that accompanies a SCHEMA_MISMATCH commit response.
+ * The shapes are exposed verbatim so the Python SDK can surface
+ * specific column-level errors instead of a vague "schema didn't
+ * match".
+ */
+export interface SchemaMismatchDetails {
+  /** Columns present in the staged rows that aren't declared. */
+  extraColumns: string[];
+  /** Columns declared as non-nullable that the staged rows omit. */
+  missingRequired: string[];
+  /** Columns whose inferred type crosses compatGroups vs declared. */
+  typeMismatches: Array<{
+    column: string;
+    declared: string;
+    received: string;
+  }>;
 }
 
 /** Body of POST .../transactions/{txnId}/rows. */
