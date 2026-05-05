@@ -21,6 +21,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
+import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
 
 export async function POST(request: NextRequest) {
   try {
@@ -246,6 +247,25 @@ async function handleUpsertRows(body: any): Promise<NextResponse> {
     .from('datasets')
     .update(updatePayload)
     .eq('id', dataset.id);
+
+  // Phase 2: emit a schema version when columns shape changed.
+  // RPC short-circuits to a no-op when columns equal the current
+  // head, so a re-ingest with identical shape doesn't bloat history.
+  const persistedSchema = updatePayload.schema as
+    | Array<Record<string, unknown>>
+    | undefined;
+  const datasetWorkspaceId = (dataset.workspace_id ?? workspaceId) as
+    | string
+    | undefined;
+  if (persistedSchema && datasetWorkspaceId) {
+    await recordSchemaVersion({
+      datasetId: dataset.id,
+      workspaceId: datasetWorkspaceId,
+      columns: persistedSchema,
+      origin: 'ingest',
+      createdBy: userId ?? null,
+    });
+  }
 
   return NextResponse.json({
     success: true,

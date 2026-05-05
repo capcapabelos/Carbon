@@ -25,6 +25,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
+import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
 
@@ -383,6 +384,17 @@ export async function POST(request: NextRequest) {
       .from('dataset_transactions')
       .update({ dataset_id: dataset.id })
       .eq('id', txn.id);
+
+    // ── 8b. Phase 2 — emit v1 of the schema (file uploads always
+    //        seed a fresh version since the dataset is new). The RPC
+    //        is idempotent if the row already exists, so no race.
+    await recordSchemaVersion({
+      datasetId: dataset.id,
+      workspaceId,
+      columns: schema as unknown as Array<Record<string, unknown>>,
+      origin: 'parse',
+      createdBy: userId,
+    });
 
     // ── 9. Insert rows in batches ──
     let insertedRows = 0;
