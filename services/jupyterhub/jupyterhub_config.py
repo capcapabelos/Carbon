@@ -205,6 +205,93 @@ async def pre_spawn_hook(spawner) -> None:
     if server_name:
         spawner.environment["STORELY_NOTEBOOK_ID"] = server_name
 
+    # Mint a per-named-server JWT for the node-sdk. The SDK reads
+    # NODE_API_BASE + NODE_API_TOKEN at runtime and signs every call
+    # to /api/sdk/v1/* with it. Token TTL is 24h, refreshed by
+    # pause + resume of the named server. See docs/sdk-v1-contract.md.
+    #
+    # Best-effort: a mint failure is logged but does not block the
+    # spawn — the kernel still comes up; only `from node.transforms`
+    # calls are affected. This avoids a Vercel hiccup blocking the
+    # whole notebook UX.
+    if server_name:
+        clerk_user_id = auth_state.get("clerk_user_id") or spawner.user.name
+        await _mint_node_sdk_token(spawner, workspace_id, server_name, clerk_user_id)
+
+
+async def _mint_node_sdk_token(
+    spawner,
+    workspace_id: str,
+    notebook_id: str,
+    clerk_user_id: str,
+) -> None:
+    """Best-effort POST to Vercel's mint-kernel-token endpoint."""
+    api_base = os.environ.get("NODE_API_BASE", "").strip().rstrip("/")
+    platform_token = os.environ.get("JUPYTERHUB_PLATFORM_TOKEN", "").strip()
+    if not api_base or not platform_token:
+        spawner.log.info(
+            "node-sdk: mint skipped — NODE_API_BASE or "
+            "JUPYTERHUB_PLATFORM_TOKEN not set on Hub deployment.",
+        )
+        return
+
+    try:
+        import httpx  # already in requirements.txt
+    except ImportError as err:
+        spawner.log.warning("node-sdk: httpx unavailable for mint call: %s", err)
+        return
+
+    url = f"{api_base}/api/sdk/internal/mint-kernel-token"
+    payload = {
+        "workspaceId": workspace_id,
+        "notebookId": notebook_id,
+        "userId": clerk_user_id,
+        "ttlSec": 86_400,
+    }
+    headers = {
+        "Authorization": f"token {platform_token}",
+        "Content-Type": "application/json",
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(url, json=payload, headers=headers)
+    except Exception as err:
+        spawner.log.warning(
+            "node-sdk: mint POST failed for %s/%s — %s",
+            spawner.user.name, notebook_id, err,
+        )
+        return
+
+    if resp.status_code != 200:
+        spawner.log.warning(
+            "node-sdk: mint returned %s for %s/%s — body: %s",
+            resp.status_code, spawner.user.name, notebook_id,
+            resp.text[:300],
+        )
+        return
+
+    try:
+        data = resp.json()
+    except ValueError:
+        spawner.log.warning("node-sdk: mint response is not valid JSON")
+        return
+
+    token = data.get("token")
+    expires_at = data.get("expiresAt")
+    if not token:
+        spawner.log.warning("node-sdk: mint response missing 'token' field")
+        return
+
+    spawner.environment["NODE_API_BASE"] = api_base
+    spawner.environment["NODE_API_TOKEN"] = token
+    if expires_at:
+        spawner.environment["NODE_TOKEN_EXPIRES_AT"] = expires_at
+    spawner.log.info(
+        "node-sdk: minted kernel token for %s/%s (expires %s)",
+        spawner.user.name, notebook_id, expires_at or "(unknown)",
+    )
+
 
 c.Spawner.pre_spawn_hook = pre_spawn_hook
 

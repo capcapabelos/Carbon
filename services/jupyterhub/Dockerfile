@@ -65,6 +65,21 @@ COPY extensions/snippet-bridge /tmp/snippet-bridge
 RUN pip install /tmp/snippet-bridge \
  && rm -rf /tmp/snippet-bridge
 
+# node-sdk — Python package that exposes `from node.transforms import
+# Dataset` inside every kernel. The SDK reads NODE_API_BASE +
+# NODE_API_TOKEN that the pre_spawn_hook injects, hits /api/sdk/v1/*
+# on the Vercel deployment, and surfaces datasets as pandas/polars
+# DataFrames. Pinned in lockstep with the Hub image: rebuilding the
+# image is the canonical way to roll out a new SDK version.
+#
+# pandas + polars come from requirements.txt above (the data-science
+# stack), so node-sdk's optional extras stay un-requested here.
+# httpx is also already in requirements.txt; pyjwt is a tiny pull.
+COPY node-sdk /tmp/node-sdk
+RUN pip install /tmp/node-sdk \
+ && rm -rf /tmp/node-sdk \
+ && python -c "from node.transforms import Dataset; assert hasattr(Dataset, 'get'), 'node.transforms.Dataset.get missing'; print('node-sdk smoke test ok')"
+
 # Hub config + custom Authenticator
 WORKDIR /srv/jupyterhub
 
