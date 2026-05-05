@@ -24,7 +24,6 @@ import { renderDatasetIcon } from '@/lib/icons/dataset';
 import Tooltip from '@/components/ui/Tooltip';
 import {
   useOpenNotebookTabs,
-  openTerminalAndRun,
   sendSnippetToTab,
   type OpenNotebookTab,
 } from '@/lib/jupyter/lab-bridge';
@@ -202,14 +201,14 @@ function NotebookTabsMenu({
 
 
 // ─────────────────────────────────────────────────────────────────
-// ExpandedItemView — visual scaffold for the per-dataset config card.
+// ExpandedItemView — per-dataset config card.
 //   • Title bar with sourceName + alias chips and a ⋯ button.
-//   • "Dataset format" section with a (decorative) dropdown.
-//   • "Install <pkg>" section with action icons + shell command.
-//   • Read / Write tabs that swap a Python snippet.
+//   • "Dataset format" / "Dataset type" dropdown (context-aware
+//     for the active tab).
+//   • Read / Write tabs that swap the snippet body.
 //   • "Collapse" footer.
-// All interactive controls except the tab switch and the collapse
-// footer are intentionally inert — the hub-bridge phase wires them.
+// pandas + polars ship pre-installed in the Hub kernel image (see
+// services/jupyterhub/requirements.txt) — no install hint needed.
 // ─────────────────────────────────────────────────────────────────
 
 type DatasetFormat = 'pandas' | 'polars';
@@ -248,9 +247,9 @@ function buildWriteSnippet(opts: {
   ].join('\n');
 }
 
-const READ_FORMAT_OPTIONS: { value: DatasetFormat; label: string; pkg: string }[] = [
-  { value: 'pandas', label: 'pandas DataFrame', pkg: 'pandas' },
-  { value: 'polars', label: 'polars DataFrame', pkg: 'polars' },
+const READ_FORMAT_OPTIONS: { value: DatasetFormat; label: string }[] = [
+  { value: 'pandas', label: 'pandas DataFrame' },
+  { value: 'polars', label: 'polars DataFrame' },
 ];
 
 const WRITE_TYPE_OPTIONS: { value: DatasetWriteType; label: string }[] = [
@@ -271,7 +270,6 @@ function ExpandedItemView({
   const [pythonVar, setPythonVar] = useState('');
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
   const [cellMenuOpen, setCellMenuOpen] = useState(false);
-  const [installState, setInstallState] = useState<'idle' | 'done'>('idle');
   const formatWrapRef = useRef<HTMLDivElement | null>(null);
   const runBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -303,12 +301,6 @@ function ExpandedItemView({
   useEffect(() => {
     setFormatMenuOpen(false);
   }, [tab]);
-
-  // Picking a different read format means a different package — the
-  // previous tick on the install button no longer applies.
-  useEffect(() => {
-    setInstallState('idle');
-  }, [readFormat]);
 
   return (
     <div className={sp.itemExpanded}>
@@ -402,48 +394,6 @@ function ExpandedItemView({
           )}
         </div>
       </div>
-
-      {/* — Install (read-only — install applies to the chosen read format) — */}
-      {isRead && (
-        <div className={sp.expSection}>
-          <div className={sp.expCodeRow}>
-            <span className={sp.expCodeRowLabel}>
-              Install <span className={sp.codeChip}>{activeReadOption.pkg}</span>
-            </span>
-            <span className={sp.expCodeRowActions}>
-              <Tooltip
-                content={installState === 'done' ? 'Installed' : 'Run in a new terminal'}
-              >
-                <button
-                  type="button"
-                  className={sp.expCodeIconBtn}
-                  aria-label={installState === 'done' ? 'Installed' : 'Run in a new terminal'}
-                  onClick={() => {
-                    const result = openTerminalAndRun({
-                      command: `pip install ${activeReadOption.pkg}`,
-                    });
-                    if (result.delivered) setInstallState('done');
-                  }}
-                >
-                  {installState === 'done'
-                    ? <Check size={12} />
-                    : <Play size={12} />}
-                </button>
-              </Tooltip>
-              <Tooltip content="Copy">
-                <button type="button" className={sp.expCodeIconBtn} disabled aria-label="Copy">
-                  <Copy size={12} />
-                </button>
-              </Tooltip>
-            </span>
-          </div>
-          <pre className={sp.expCodeBlock}><code>pip install {activeReadOption.pkg}</code></pre>
-          <span className={sp.expSectionDesc}>
-            Installing <span className={sp.codeChip}>{activeReadOption.pkg}</span> is required
-            to read this dataset into a {activeReadOption.label}.
-          </span>
-        </div>
-      )}
 
       {/* — Tabs — */}
       <div className={sp.expTabs}>
