@@ -62,6 +62,7 @@ import {
   rebirthOrphanInPlace,
   deleteShadowDuplicate,
 } from '@/lib/datasets/orphan-rebirth';
+import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
 
 // ============================================================================
 // TYPES
@@ -1017,6 +1018,21 @@ export class DatasetWriter {
       updatePayload.foreign_keys = foreignKeys;
     }
     await supabaseAdmin.from('datasets').update(updatePayload).eq('id', datasetId);
+
+    // Phase 2: emit a schema version if the columns shape changed.
+    // The RPC short-circuits when columns equal the current head, so
+    // a stable polling sync over an unchanged schema is a single
+    // jsonb-equality check, not a write. Best-effort: a failure here
+    // doesn't roll back the schema persist above.
+    if (this.workspaceId) {
+      await recordSchemaVersion({
+        datasetId,
+        workspaceId: this.workspaceId,
+        columns: columns as unknown as Array<Record<string, unknown>>,
+        origin: 'sync',
+        createdBy: null,
+      });
+    }
   }
 
   // ============================================================================

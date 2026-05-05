@@ -160,7 +160,14 @@ for (const [alias, canonical] of Object.entries(ALIAS_TO_CANONICAL)) {
 // Used during dataset ingestion and schema inference.
 
 export function normalizeDbType(raw: string): string {
-  const t = raw.toLowerCase().trim();
+  // Adapter outputs are sometimes namespaced (e.g. polling worker's
+  // postgres adapter emits 'postgres:int8', mysql:'int4', oracle:
+  // 'NUMBER'). Strip a leading `<word>:` prefix so the alias lookup
+  // and the pattern matchers below see only the type token. Without
+  // this, 'postgres:int8' falls through `t === 'int8'` and lands on
+  // the generic `t.includes('int')` → 'Integer' branch, when the
+  // correct answer is 'Long'.
+  const t = raw.toLowerCase().trim().replace(/^[a-z]+:/, '');
 
   // Direct alias hit
   if (ALIAS_TO_CANONICAL[t]) return ALIAS_TO_CANONICAL[t];

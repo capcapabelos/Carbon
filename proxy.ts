@@ -55,6 +55,13 @@ const isPublicRoute = createRouteMatcher([
   '/sign-up(.*)',
   '/legal(.*)',
   '/api/clerk-webhook', // Svix signature-verified inside the route
+  // node.transforms SDK — these routes carry their own auth.
+  // /api/sdk/v1/*       → Authorization: Bearer <kernel JWT>, verified
+  //                       by lib/sdk/auth.ts:authenticateSdkRequest.
+  // /api/sdk/internal/* → Authorization: token <JUPYTERHUB_PLATFORM_TOKEN>,
+  //                       verified by authenticateSdkPlatformRequest.
+  // Neither flow has a Clerk session — `auth.protect()` would 404 them.
+  '/api/sdk(.*)',
 ]);
 
 // ── Host classification ──────────────────────────────────────────────
