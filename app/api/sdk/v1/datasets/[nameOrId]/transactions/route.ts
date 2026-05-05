@@ -67,7 +67,7 @@ export async function POST(
   const ds = resolved.dataset;
 
   const { data, error } = await supabaseAdmin
-    .from('dataset_transactions')
+    .from('sdk_dataset_transactions')
     .insert({
       dataset_id: ds.id,
       workspace_id: ds.workspaceId,

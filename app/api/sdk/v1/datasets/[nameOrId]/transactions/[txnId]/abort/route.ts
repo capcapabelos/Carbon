@@ -52,7 +52,7 @@ export async function POST(
   }
 
   const { data: txn, error: txnErr } = await supabaseAdmin
-    .from('dataset_transactions')
+    .from('sdk_dataset_transactions')
     .select('id, dataset_id, workspace_id, status')
     .eq('id', txnId)
     .maybeSingle();

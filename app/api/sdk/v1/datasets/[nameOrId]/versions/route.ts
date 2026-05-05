@@ -73,7 +73,7 @@ export async function GET(
   // Fetch one extra row beyond the requested limit so we can report
   // hasMore without a separate COUNT round-trip.
   const { data, error } = await supabaseAdmin
-    .from('dataset_transactions')
+    .from('sdk_dataset_transactions')
     .select('id, mode, row_count, created_at, committed_at, created_by')
     .eq('dataset_id', resolved.dataset.id)
     .eq('status', 'committed')

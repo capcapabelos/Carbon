@@ -81,7 +81,7 @@ export async function POST(
   // "client sent the wrong dataset in the URL" case with the right
   // error code; the RPC itself only checks workspace.
   const { data: txn, error: txnErr } = await supabaseAdmin
-    .from('dataset_transactions')
+    .from('sdk_dataset_transactions')
     .select('id, dataset_id, workspace_id, status')
     .eq('id', txnId)
     .maybeSingle();
