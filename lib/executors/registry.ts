@@ -61,6 +61,16 @@ import { jiraExecutor } from './services/jira.executor';
 import { salesforceExecutor } from './services/salesforce.executor';
 import { linearExecutor } from './services/linear.executor';
 
+// CRM Services (new)
+import { activeCampaignExecutor } from './services/activecampaign.executor';
+import { affinityExecutor } from './services/affinity.executor';
+import { agileCrmExecutor } from './services/agilecrm.executor';
+import { copperExecutor } from './services/copper.executor';
+import { freshdeskExecutor } from './services/freshdesk.executor';
+import { mondayComExecutor } from './services/mondaycom.executor';
+import { salesmateExecutor } from './services/salesmate.executor';
+import { zendeskExecutor } from './services/zendesk.executor';
+
 // Video
 import { youtubeExecutor } from './services/youtube.executor';
 
@@ -205,6 +215,22 @@ const executorMap = new Map<string, ServiceExecutor>([
   ['salesforcetrigger', salesforceExecutor],              // trigger uses same executor
   ['linear', linearExecutor],
   ['lineartrigger', linearExecutor],                      // trigger uses same executor
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // CRM SERVICES (new)
+  // ═══════════════════════════════════════════════════════════════════════════
+  ['activecampaign', activeCampaignExecutor],
+  ['activecampaigntrigger', activeCampaignExecutor],      // trigger uses same executor
+  ['affinity', affinityExecutor],
+  ['affinitytrigger', affinityExecutor],                  // trigger uses same executor
+  ['agilecrm', agileCrmExecutor],
+  ['copper', copperExecutor],
+  ['coppertrigger', copperExecutor],                      // trigger uses same executor
+  ['freshdesk', freshdeskExecutor],
+  ['mondaycom', mondayComExecutor],
+  ['salesmate', salesmateExecutor],
+  ['zendesk', zendeskExecutor],
+  ['zendesktrigger', zendeskExecutor],                    // trigger uses same executor
 
   // ═══════════════════════════════════════════════════════════════════════════
   // VIDEO
