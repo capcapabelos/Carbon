@@ -46,6 +46,7 @@ export interface NotebookDataset {
     rowCount: number | null;
     sizeBytes: number | null;
     status: string | null;
+    contentType: string | null;
   } | null;
 }
 
@@ -70,6 +71,7 @@ interface NotebookDatasetRow {
     row_count: number | null;
     size_bytes: number | null;
     status: string | null;
+    content_type: string | null;
   } | null;
 }
 
@@ -77,7 +79,7 @@ const NOTEBOOK_DATASET_COLS = `
   id, workspace_id, notebook_id, dataset_id, source_name, state,
   error, metadata, created_by, created_at, updated_at,
   datasets (
-    id, name, display_name, service, row_count, size_bytes, status
+    id, name, display_name, service, row_count, size_bytes, status, content_type
   )
 `.replace(/\s+/g, ' ').trim();
 
@@ -103,6 +105,7 @@ function rowToNotebookDataset(row: NotebookDatasetRow): NotebookDataset {
           rowCount: row.datasets.row_count,
           sizeBytes: row.datasets.size_bytes,
           status: row.datasets.status,
+          contentType: row.datasets.content_type,
         }
       : null,
   };

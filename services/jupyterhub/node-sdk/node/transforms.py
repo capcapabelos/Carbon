@@ -25,9 +25,11 @@ retries (idempotent GET only — no automatic retry of writes).
 from __future__ import annotations
 
 import os
+import tempfile
 import time
 from dataclasses import dataclass
-from typing import Any, Iterator, Literal, Optional, cast
+from pathlib import Path
+from typing import Any, Iterator, Literal, Optional, Union, cast
 from urllib.parse import quote
 
 
@@ -174,6 +176,13 @@ class TransactionConflictError(NodeError):
     or aborted (HTTP 409 TRANSACTION_CLOSED)."""
 
 
+class NotAFileDatasetError(NodeError):
+    """Raised by ``Dataset.files()`` / ``Files.download()`` when the
+    target dataset is tabular (``content_type='table'`` or ``'page'``).
+    The files-API only applies to non-tabular datasets uploaded via
+    the notebook's "From computer" flow (HTTP 400 NOT_A_FILE_DATASET)."""
+
+
 class NodeNetworkError(NodeError):
     """Transport-layer failure after the SDK's retry budget was
     exhausted. Wraps the underlying ``httpx`` exception in ``__cause__``."""
@@ -229,6 +238,10 @@ def _raise_for_status(method: str, path: str, status: int, body: Any) -> None:
             f"{code or 'DATASET_NOT_FOUND'}: {message}",
             code=code or "DATASET_NOT_FOUND",
             status_code=status,
+        )
+    if status == 400 and code == "NOT_A_FILE_DATASET":
+        raise NotAFileDatasetError(
+            message, code=code, status_code=status,
         )
     if status == 409:
         if code == "SCHEMA_MISMATCH":
@@ -315,6 +328,61 @@ def _request_once(
         _raise_for_status(method, path, r.status_code, body)
 
     return body
+
+
+def _request_multipart(
+    path: str,
+    *,
+    files: dict[str, Any],
+    data: Optional[dict[str, str]] = None,
+) -> Any:
+    """POST a multipart/form-data body to the platform.
+
+    Used by the upload path (``Files.upload``); standard JSON requests
+    go through ``_request``. POST is non-idempotent so retries are
+    deliberately not applied — a half-uploaded file shouldn't double-
+    insert if the network blips.
+
+    ``files`` follows httpx's contract:
+        {"file": (name, fh, mime)}      — file-like object, will be streamed
+        {"file": (name, b"bytes", mime)} — in-memory bytes
+    ``data`` is sent as additional form fields (e.g. {"filename": "..."}).
+    """
+    try:
+        import httpx
+    except ImportError as e:  # pragma: no cover — install metadata covers this
+        raise NodeError(
+            "node-sdk requires httpx. Reinstall with `pip install node-sdk`."
+        ) from e
+
+    url = f"{_api_base()}{path}"
+    headers = {"Authorization": f"Bearer {_api_token()}"}
+
+    try:
+        with httpx.Client(timeout=300.0) as client:
+            r = client.post(url, files=files, data=data, headers=headers)
+    except httpx.HTTPError as e:
+        raise NodeNetworkError(f"POST {path} failed: {e}") from e
+
+    try:
+        body = r.json()
+    except ValueError:
+        body = {"message": r.text}
+
+    if r.status_code != 200:
+        _raise_for_status("POST", path, r.status_code, body)
+
+    return body
+
+
+def _guess_mime(p: "Path") -> Optional[str]:
+    """Guess a MIME type from a path's extension via the stdlib.
+
+    Returns ``None`` for unknown extensions; the server treats that
+    as ``application/octet-stream`` for storage metadata.
+    """
+    import mimetypes
+    return mimetypes.guess_type(str(p))[0]
 
 
 def _request(
@@ -673,6 +741,231 @@ class Transaction:
 
 
 # ─────────────────────────────────────────────────────────────────
+# Files (non-tabular datasets)
+# ─────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class FileEntry:
+    """Manifest entry of a non-tabular (``content_type='file'``) dataset.
+
+    Returned by ``Dataset.files().list()``. The download URL is a
+    short-lived (~10 min) signed URL minted server-side; persist
+    file paths from ``download()`` instead of these URLs.
+    """
+
+    filename: str
+    size_bytes: int
+    mime_type: Optional[str]
+    download_url: str
+    expires_in: int
+    uploaded_at: str
+
+
+class Files:
+    """Bytes-side handle for a non-tabular dataset.
+
+    Acquired via ``Dataset.files()``; the typical shape is::
+
+        local_paths = ds.files().download()
+        with open(local_paths[0]) as f:
+            ...
+
+    ``list()`` returns the manifest (filenames + metadata) without
+    fetching any bytes. ``download()`` fetches every file in the
+    dataset to a destination directory (a fresh temp dir by default)
+    and returns the local paths in the same order.
+
+    Tabular datasets raise ``NotAFileDatasetError`` on the first
+    ``list()`` / ``download()`` call — by design, the files-API does
+    not silently degrade to "empty manifest".
+    """
+
+    def __init__(self, *, dataset_ref: str) -> None:
+        self._ref = dataset_ref
+
+    def list(self) -> "list[FileEntry]":
+        """Return manifest entries without downloading bytes.
+
+        Each call mints fresh signed URLs server-side; do not cache
+        the returned ``FileEntry`` instances across long delays.
+        """
+        body = _request(
+            "GET",
+            f"/api/sdk/v1/datasets/{quote(self._ref, safe='')}/files",
+        )
+        out: list[FileEntry] = []
+        for f in body.get("files", []):
+            if not isinstance(f, dict):
+                continue
+            mime = f.get("mimeType")
+            out.append(
+                FileEntry(
+                    filename=str(f.get("filename", "")),
+                    size_bytes=int(f.get("sizeBytes", 0) or 0),
+                    mime_type=str(mime) if isinstance(mime, str) and mime else None,
+                    download_url=str(f.get("downloadUrl", "")),
+                    expires_in=int(f.get("expiresIn", 0) or 0),
+                    uploaded_at=str(f.get("uploadedAt", "")),
+                )
+            )
+        return out
+
+    def download(
+        self,
+        dest: Optional[Union[str, Path]] = None,
+    ) -> "list[Path]":
+        """Download every file in the dataset to ``dest`` (or a fresh
+        temp dir) and return their local paths.
+
+        Args:
+            dest: Optional directory to download into. Created if it
+                does not exist. When ``None``, a unique temp directory
+                is allocated under the OS default (cleaned up by the
+                kernel's process exit, not by the SDK).
+
+        Returns:
+            A list of ``pathlib.Path`` instances, one per manifest
+            entry, in the same order as ``list()``.
+
+        Raises:
+            NotAFileDatasetError: dataset is tabular.
+            NodeNetworkError: a file's signed URL fetch failed.
+        """
+        try:
+            import httpx
+        except ImportError as e:  # pragma: no cover — install metadata covers this
+            raise NodeError(
+                "node-sdk requires httpx. Reinstall with `pip install node-sdk`."
+            ) from e
+
+        if dest is None:
+            dest_dir = Path(tempfile.mkdtemp(prefix="node-files-"))
+        else:
+            dest_dir = Path(dest)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+
+        entries = self.list()
+        out: list[Path] = []
+
+        # Sequential downloads — the v1 cap is 1 file per upload, so
+        # parallelism would just add complexity. Streamed in 64 KB
+        # chunks so a 100 MB file doesn't balloon RAM.
+        with httpx.Client(timeout=300.0, follow_redirects=True) as client:
+            for entry in entries:
+                local = dest_dir / entry.filename
+                try:
+                    with client.stream("GET", entry.download_url) as r:
+                        if r.status_code != 200:
+                            raise NodeNetworkError(
+                                f"download {entry.filename!r} failed: HTTP {r.status_code}",
+                            )
+                        with open(local, "wb") as fh:
+                            for chunk in r.iter_bytes(chunk_size=64 * 1024):
+                                fh.write(chunk)
+                except httpx.HTTPError as e:
+                    raise NodeNetworkError(
+                        f"download {entry.filename!r} failed: {e}",
+                    ) from e
+                out.append(local)
+        return out
+
+    def upload(
+        self,
+        path: Union[str, "Path"],
+        *,
+        recursive: bool = True,
+    ) -> "list[FileEntry]":
+        """Upload a file or directory of files to this dataset.
+
+        Args:
+            path: Local file or directory inside the kernel filesystem.
+                A file uploads exactly one entry. A directory uploads
+                every regular file inside (subdirectories follow ``recursive``).
+            recursive: When ``path`` is a directory, descend into
+                subdirectories. Defaults to ``True``. Files keep only
+                their basename in the dataset manifest — directory
+                structure is flattened, since the manifest is a flat
+                list keyed by filename.
+
+        Behavior:
+            · Idempotent on filename: re-uploading ``report.pdf``
+              overwrites the previous entry's bytes and metadata.
+            · Pristine tabular conversion: if this dataset is still
+              ``content_type='table'`` with zero rows (created via
+              "Write to dataset" but never written), the first upload
+              promotes it to ``content_type='file'`` server-side and
+              seeds the manifest schema. The conversion is logged in
+              ``dataset_schema_versions`` with ``origin='sdk'``.
+            · Tabular with rows raises ``NotAFileDatasetError`` to
+              prevent silent data loss; create a fresh dataset for
+              files instead.
+
+        Returns:
+            The dataset's manifest after the upload, in catalog order.
+            Useful for chaining with ``download(dest)`` or for asserting
+            on file count in tests.
+
+        Raises:
+            FileNotFoundError: ``path`` doesn't exist.
+            ValueError:        ``path`` is empty or no regular files.
+            NotAFileDatasetError: dataset has tabular rows that the
+                upload would discard.
+            NodeNetworkError:  an upload failed mid-flight; partial
+                state may remain (each file is its own commit, no
+                cross-file rollback in v1).
+        """
+        p = Path(path).expanduser()
+        if not p.exists():
+            raise FileNotFoundError(f"path does not exist: {p}")
+
+        if p.is_file():
+            files_to_upload: list[Path] = [p]
+        elif p.is_dir():
+            iterator = p.rglob("*") if recursive else p.iterdir()
+            files_to_upload = sorted(f for f in iterator if f.is_file())
+        else:
+            raise ValueError(
+                f"path is neither a regular file nor a directory: {p}",
+            )
+
+        if not files_to_upload:
+            raise ValueError(f"no regular files under {p}")
+
+        endpoint = f"/api/sdk/v1/datasets/{quote(self._ref, safe='')}/files/upload"
+
+        for f in files_to_upload:
+            mime = _guess_mime(f) or "application/octet-stream"
+            with open(f, "rb") as fh:
+                _request_multipart(
+                    endpoint,
+                    files={"file": (f.name, fh, mime)},
+                    data={"filename": f.name},
+                )
+
+        # Refresh the manifest from the server. /files mints fresh
+        # signed URLs; the local list() call returns canonical state.
+        return self.list()
+
+    def upload_directory(
+        self,
+        path: Union[str, "Path"],
+        *,
+        recursive: bool = True,
+    ) -> "list[FileEntry]":
+        """Foundry-style alias for :meth:`upload`.
+
+        Identical semantics; preferred when the surrounding code reads
+        more naturally with the directory framing
+        (``ds.upload_directory("/work/outputs")``).
+        """
+        return self.upload(path, recursive=recursive)
+
+    def __repr__(self) -> str:
+        return f"Files(dataset={self._ref!r})"
+
+
+# ─────────────────────────────────────────────────────────────────
 # Dataset
 # ─────────────────────────────────────────────────────────────────
 
@@ -825,6 +1118,12 @@ class Dataset:
                 self._id = str(body["id"])
                 self._name = str(body["name"])
                 self._schema_cache = _columns_from_wire(body.get("schema", []))
+            # /rows response carries the dataset's authoritative row
+            # count — refresh it on every page so `row_count` stays
+            # accurate after a write_table that bumped the total.
+            rc = body.get("rowCount")
+            if isinstance(rc, (int, float)):
+                self._row_count = int(rc)
             yield body
             if not body.get("hasMore"):
                 return
@@ -970,6 +1269,45 @@ class Dataset:
             mode=str(body.get("mode", "replace")),
             validation=cast(ValidationMode, body.get("validation", validation)),
         )
+
+    # ── Files (non-tabular datasets) ────────────────────────────────
+
+    def files(self) -> Files:
+        """Return a ``Files`` handle for non-tabular datasets.
+
+        For datasets uploaded via the notebook side-panel's "From
+        computer" flow, ``ds.files().download()`` materialises the
+        bytes locally and returns the paths::
+
+            ds = Dataset.get("my_upload")
+            paths = ds.files().download()
+            with open(paths[0]) as f:
+                ...
+
+        Calling on a tabular dataset raises ``NotAFileDatasetError``
+        on the first network call (``list()`` / ``download()``).
+        Construction itself is local — no HTTP yet.
+        """
+        return Files(dataset_ref=self._ref)
+
+    def upload_directory(
+        self,
+        path: Union[str, Path],
+        *,
+        recursive: bool = True,
+    ) -> "list[FileEntry]":
+        """Upload one or more local files to this dataset.
+
+        Convenience wrapper for ``self.files().upload(path)`` so the
+        common case reads as a single statement::
+
+            Dataset.get("yu").upload_directory("/work/outputs")
+
+        Behavior, errors, and idempotency match :meth:`Files.upload`.
+        See its docstring for details on the pristine-tabular
+        promotion path and the per-filename UPSERT semantics.
+        """
+        return self.files().upload(path, recursive=recursive)
 
     # ── History / introspection ─────────────────────────────────────
 

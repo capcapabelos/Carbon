@@ -1234,20 +1234,39 @@
 
 .propsSelect {
   width: 100%;
-  padding: 7px 10px;
-  border-radius: 3px;
-  border: 1px solid var(--ws-border);
-  background: var(--ws-input-bg);
+  padding: 7px 32px 7px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--ws-border-strong);
+  background-color: var(--ws-bg-elevated);
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
   font-size: 13px;
   font-family: inherit;
   color: var(--ws-text);
   cursor: pointer;
-  appearance: auto;
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  color-scheme: light dark;
+  transition: border-color 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.propsSelect:hover {
+  border-color: var(--ws-text-quaternary);
+  background-color: var(--ws-bg-hover);
 }
 
 .propsSelect:focus {
   outline: none;
   border-color: #2d72d2;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.18);
+}
+
+.propsSelect option {
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
 }
 
 /* ============================================================================

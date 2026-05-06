@@ -41,6 +41,9 @@ export interface ResolvedDataset {
   currentTransactionId: string | null;
   /** ISO 8601; `null` for never-committed datasets. */
   lastCommittedAt: string | null;
+  /** 'table' | 'page' | 'file'. Lets `Dataset.files()` reject
+   *  non-tabular reads against a tabular dataset (and vice versa). */
+  contentType: string | null;
 }
 
 export type ResolveResult =
@@ -56,7 +59,7 @@ export async function resolveDatasetForKernel(
   if (!ref) return { kind: 'not_found' };
 
   const cols =
-    'id, name, workspace_id, schema, row_count, current_transaction_id, last_committed_at';
+    'id, name, workspace_id, schema, row_count, current_transaction_id, last_committed_at, content_type';
 
   if (UUID_RE.test(ref)) {
     const { data } = await supabaseAdmin
@@ -90,6 +93,7 @@ function shape(row: {
   row_count: number | null;
   current_transaction_id: string | null;
   last_committed_at: string | null;
+  content_type: string | null;
 }): ResolvedDataset {
   return {
     id: row.id,
@@ -99,5 +103,6 @@ function shape(row: {
     rowCount: typeof row.row_count === 'number' ? row.row_count : 0,
     currentTransactionId: row.current_transaction_id ?? null,
     lastCommittedAt: row.last_committed_at ?? null,
+    contentType: row.content_type ?? null,
   };
 }

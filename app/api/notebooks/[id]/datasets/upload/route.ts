@@ -1,0 +1,335 @@
+// app/api/notebooks/[id]/datasets/upload/route.ts
+//
+// POST /api/notebooks/:id/datasets/upload  (multipart/form-data)
+//   fields: file (single binary, ≤100 MB),
+//           alias (string, the dataset's workspace-unique name)
+//   → 200 { item: NotebookDataset }
+//
+// Pivots the "From computer" entry of DatasetsPanel into a real
+// non-tabular dataset. The flow:
+//
+//   1. Validate the alias (non-empty, slug-shaped, unique in workspace).
+//   2. Validate the file (extension whitelist, ≤100 MB).
+//   3. Insert a `datasets` row with `content_type='file'`, schema =
+//      fixed manifest (filename / size_bytes / mime_type / storage_path
+//      / uploaded_at), service='upload', storage_backend='supabase_storage'.
+//   4. Upload bytes to `dataset-files/<workspace_id>/<dataset_id>/<filename>`.
+//   5. Open + commit a `dataset_transactions` row carrying a single
+//      manifest row in `dataset_rows`. Same pattern as /api/datasets/parse.
+//   6. recordSchemaVersion → v1 of the manifest schema.
+//   7. Bind the dataset into the notebook via pullNotebookDataset.
+//
+// Failure handling: any error after the dataset insert (3) cleans up
+// the storage upload (4) and the dataset row (3) so partial state
+// doesn't leak. dataset_transactions / notebook_datasets / schema
+// version emission are best-effort tail steps.
+
+import { NextRequest, NextResponse } from 'next/server';
+import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
+import {
+  getNotebookById,
+  notebookErrorResponse,
+  pullNotebookDataset,
+} from '@/lib/notebooks';
+import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
+
+// Permissive whitelist — every common text-document container the
+// kernel can plausibly process via pandas / pdfplumber / python-docx.
+// Keep symmetric with the UI-side whitelist in DatasetsPanel.tsx.
+const ALLOWED_EXTENSIONS = new Set([
+  'txt', 'md', 'csv', 'json', 'jsonl', 'pdf', 'docx', 'doc', 'rtf',
+  'html', 'htm', 'log', 'xml', 'yaml', 'yml', 'tsv',
+]);
+
+const MAX_FILE_BYTES = 100 * 1024 * 1024; // 100 MB
+const STORAGE_BUCKET = 'dataset-files';
+
+const MANIFEST_SCHEMA: Array<{ name: string; type: string; nullable: boolean }> = [
+  { name: 'filename',     type: 'String',    nullable: false },
+  { name: 'size_bytes',   type: 'Long',      nullable: false },
+  { name: 'mime_type',    type: 'String',    nullable: true  },
+  { name: 'storage_path', type: 'String',    nullable: false },
+  { name: 'uploaded_at',  type: 'Timestamp', nullable: false },
+];
+
+function aliasIsValid(alias: string): boolean {
+  return /^[A-Za-z0-9_.\-]{1,80}$/.test(alias);
+}
+
+function safeFilename(raw: string): string {
+  // Strip path traversal and weird control chars; preserve extension.
+  const base = raw.split(/[\\/]/).pop() ?? raw;
+  return base.replace(/[\x00-\x1f<>:"|?*]/g, '_').slice(0, 240);
+}
+
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf('.');
+  if (dot < 0 || dot === name.length - 1) return '';
+  return name.slice(dot + 1).toLowerCase();
+}
+
+export async function POST(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  return withRLSContext(async () => {
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+
+    const { id: notebookId } = await params;
+    if (!notebookId) {
+      return NextResponse.json({ error: 'id_required' }, { status: 400 });
+    }
+
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch {
+      return NextResponse.json({ error: 'invalid_multipart' }, { status: 400 });
+    }
+
+    const aliasRaw = formData.get('alias');
+    const fileEntry = formData.get('file');
+    const alias =
+      typeof aliasRaw === 'string' ? aliasRaw.trim() : '';
+
+    if (!alias) {
+      return NextResponse.json(
+        { error: 'alias_required', message: 'Dataset alias is required.' },
+        { status: 400 },
+      );
+    }
+    if (!aliasIsValid(alias)) {
+      return NextResponse.json(
+        {
+          error: 'alias_invalid',
+          message: 'Alias must be 1–80 chars: letters, digits, _ - .',
+        },
+        { status: 400 },
+      );
+    }
+    if (!(fileEntry instanceof File)) {
+      return NextResponse.json(
+        { error: 'file_required', message: 'No file received.' },
+        { status: 400 },
+      );
+    }
+
+    const filename = safeFilename(fileEntry.name);
+    const ext = extensionOf(filename);
+    if (!ALLOWED_EXTENSIONS.has(ext)) {
+      return NextResponse.json(
+        {
+          error: 'unsupported_extension',
+          message: `Extension ".${ext}" is not allowed.`,
+        },
+        { status: 400 },
+      );
+    }
+    if (fileEntry.size > MAX_FILE_BYTES) {
+      return NextResponse.json(
+        {
+          error: 'file_too_large',
+          message: `File exceeds 100 MB cap (got ${(fileEntry.size / 1024 / 1024).toFixed(1)} MB).`,
+        },
+        { status: 413 },
+      );
+    }
+    if (fileEntry.size === 0) {
+      return NextResponse.json(
+        { error: 'file_empty', message: 'File is empty.' },
+        { status: 400 },
+      );
+    }
+
+    // Access gate — RLS-checked notebook lookup. If the user can't
+    // see this notebook (wrong workspace, missing membership), this
+    // throws NotebookNotFoundError before we touch any other table.
+    let notebook;
+    try {
+      notebook = await getNotebookById(supabaseRLS, notebookId);
+    } catch (err) {
+      return notebookErrorResponse(err);
+    }
+
+    // Alias must be unique within the workspace — `Dataset.get(alias)`
+    // resolves by (workspace_id, name) and a duplicate would shadow.
+    const { data: clash, error: clashErr } = await supabaseAdmin
+      .from('datasets')
+      .select('id')
+      .eq('workspace_id', notebook.workspaceId)
+      .eq('name', alias)
+      .limit(1)
+      .maybeSingle<{ id: string }>();
+    if (clashErr) {
+      return NextResponse.json(
+        { error: 'alias_check_failed', message: clashErr.message },
+        { status: 500 },
+      );
+    }
+    if (clash) {
+      return NextResponse.json(
+        {
+          error: 'alias_taken',
+          message: `Alias "${alias}" already exists in this workspace.`,
+        },
+        { status: 409 },
+      );
+    }
+
+    // ── Insert the dataset row first so we have an id for the
+    //    storage path. We can roll it back if the upload fails.
+    const sizeBytes = fileEntry.size;
+    const mimeType = fileEntry.type || null;
+    const uploadedAt = new Date().toISOString();
+
+    const { data: dataset, error: dsErr } = await supabaseAdmin
+      .from('datasets')
+      .insert({
+        workspace_id: notebook.workspaceId,
+        created_by: ctx.userId ?? null,
+        project_id: notebook.projectId,
+        file_id: null,
+        credential_id: null,
+        service: 'upload',
+        name: alias,
+        display_name: alias,
+        schema: MANIFEST_SCHEMA,
+        row_count: 1,
+        column_count: MANIFEST_SCHEMA.length,
+        size_bytes: sizeBytes,
+        status: 'active',
+        content_type: 'file',
+        storage_backend: 'supabase_storage',
+        last_sync_at: uploadedAt,
+      })
+      .select('id')
+      .single<{ id: string }>();
+
+    if (dsErr || !dataset) {
+      return NextResponse.json(
+        { error: 'dataset_insert_failed', message: dsErr?.message },
+        { status: 500 },
+      );
+    }
+
+    const storagePath = `${notebook.workspaceId}/${dataset.id}/${filename}`;
+
+    // ── Upload bytes. The bucket has a 100 MB cap server-side so the
+    //    extra check above just gives a friendlier error than Storage's.
+    const uploadBuffer = await fileEntry.arrayBuffer();
+    const { error: upErr } = await supabaseAdmin.storage
+      .from(STORAGE_BUCKET)
+      .upload(storagePath, uploadBuffer, {
+        contentType: mimeType ?? 'application/octet-stream',
+        upsert: false,
+      });
+
+    if (upErr) {
+      // Roll back the dataset insert — no orphan row.
+      await supabaseAdmin.from('datasets').delete().eq('id', dataset.id);
+      return NextResponse.json(
+        { error: 'storage_upload_failed', message: upErr.message },
+        { status: 500 },
+      );
+    }
+
+    // ── Open + commit a dataset_transactions row carrying the single
+    //    manifest entry. Mirrors the parse route's pattern so polling
+    //    and notebook uploads land structurally identical rows.
+    const { data: txn, error: txnErr } = await supabaseAdmin
+      .from('dataset_transactions')
+      .insert({
+        dataset_id: dataset.id,
+        type: 'SNAPSHOT',
+        status: 'open',
+        row_count: 1,
+        size_bytes: sizeBytes,
+        metadata: {
+          source: 'notebook_upload',
+          notebook_id: notebookId,
+          filename,
+          mime_type: mimeType,
+        },
+      })
+      .select('id')
+      .single<{ id: string }>();
+
+    if (txnErr || !txn) {
+      await supabaseAdmin.storage.from(STORAGE_BUCKET).remove([storagePath]);
+      await supabaseAdmin.from('datasets').delete().eq('id', dataset.id);
+      return NextResponse.json(
+        { error: 'transaction_open_failed', message: txnErr?.message },
+        { status: 500 },
+      );
+    }
+
+    const manifestRow = {
+      filename,
+      size_bytes: sizeBytes,
+      mime_type: mimeType,
+      storage_path: storagePath,
+      uploaded_at: uploadedAt,
+    };
+
+    const { error: rowErr } = await supabaseAdmin
+      .from('dataset_rows')
+      .insert({
+        dataset_id: dataset.id,
+        transaction_id: txn.id,
+        row_index: 0,
+        data: manifestRow,
+      });
+
+    if (rowErr) {
+      await supabaseAdmin.from('dataset_transactions').delete().eq('id', txn.id);
+      await supabaseAdmin.storage.from(STORAGE_BUCKET).remove([storagePath]);
+      await supabaseAdmin.from('datasets').delete().eq('id', dataset.id);
+      return NextResponse.json(
+        { error: 'manifest_row_insert_failed', message: rowErr.message },
+        { status: 500 },
+      );
+    }
+
+    await supabaseAdmin
+      .from('dataset_transactions')
+      .update({
+        status: 'committed',
+        committed_at: new Date().toISOString(),
+      })
+      .eq('id', txn.id);
+
+    // ── Phase 2 schema versioning. Best-effort: a failure here does
+    //    not invalidate the upload, the user can still use the dataset.
+    try {
+      await recordSchemaVersion({
+        datasetId: dataset.id,
+        workspaceId: notebook.workspaceId,
+        columns: MANIFEST_SCHEMA as unknown as Array<Record<string, unknown>>,
+        origin: 'parse',
+        createdBy: ctx.userId ?? null,
+      });
+    } catch (err) {
+      console.warn('[notebook-upload] recordSchemaVersion failed:', err);
+    }
+
+    // ── Bind into the notebook so the side-panel sees it on next refresh.
+    let item;
+    try {
+      item = await pullNotebookDataset(supabaseAdmin, {
+        workspaceId: notebook.workspaceId,
+        notebookId,
+        datasetId: dataset.id,
+        sourceName: alias,
+        createdBy: ctx.userId ?? null,
+        metadata: { source: 'upload' },
+      });
+    } catch (err) {
+      return notebookErrorResponse(err);
+    }
+
+    return NextResponse.json({ item });
+  });
+}

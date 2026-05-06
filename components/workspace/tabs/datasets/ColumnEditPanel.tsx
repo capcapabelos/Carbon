@@ -30,7 +30,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { renderDataTypeIcon } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
-import { BASE_TYPES, normalizeDbType } from '@/lib/types/base-types';
+import { BASE_TYPES, normalizeDbType, getCompatGroup } from '@/lib/types/base-types';
 import p from './rowEditPanel.module.css';
 
 // Mirrors DatasetTab's local SchemaColumn shape so prop assignment
@@ -73,6 +73,8 @@ export default function ColumnEditPanel({
     () => normalizeDbType(column.type),
     [column.type],
   );
+  const sourceGroup = useMemo(() => getCompatGroup(initialType), [initialType]);
+
   const initialDescription =
     typeof column.description === 'string' ? column.description : '';
 
@@ -95,8 +97,12 @@ export default function ColumnEditPanel({
     type !== initialType ||
     description.trim() !== initialDescription.trim();
 
+  const typeCompatible =
+    sourceGroup === 'unknown' ||
+    getCompatGroup(type) === sourceGroup;
+
   const canSave =
-    dirty && !!trimmedName && !collision && !saving;
+    dirty && !!trimmedName && !collision && !saving && typeCompatible;
 
   const handleSave = useCallback(async () => {
     if (!canSave) return;
@@ -195,13 +201,49 @@ export default function ColumnEditPanel({
               cursor: 'pointer',
             }}
           >
-            {BASE_TYPES.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.value} — {t.description}
-              </option>
-            ))}
+            {(() => {
+              const groups: { group: string; items: typeof BASE_TYPES }[] = [];
+              for (const bt of BASE_TYPES) {
+                const last = groups[groups.length - 1];
+                if (last && last.group === bt.group) last.items.push(bt);
+                else groups.push({ group: bt.group, items: [bt] });
+              }
+              return groups.map((g) => (
+                <optgroup key={g.group} label={g.group}>
+                  {g.items.map((t) => {
+                    const compatible =
+                      sourceGroup === 'unknown' ||
+                      t.compatGroup === sourceGroup;
+                    return (
+                      <option
+                        key={t.value}
+                        value={t.value}
+                        disabled={!compatible}
+                      >
+                        {t.value} — {t.description}
+                      </option>
+                    );
+                  })}
+                </optgroup>
+              ));
+            })()}
           </select>
-          {type !== initialType && (
+          {sourceGroup !== 'unknown' && (
+            <span
+              style={{
+                fontSize: 11,
+                color: 'var(--text-color-secondary, #57606a)',
+                marginTop: 2,
+                lineHeight: 1.45,
+              }}
+            >
+              Only types compatible with{' '}
+              <strong style={{ fontWeight: 600 }}>{initialType}</strong> can be
+              selected. Cross-group changes (e.g. text → date) would break
+              downstream object types and link types.
+            </span>
+          )}
+          {type !== initialType && typeCompatible && (
             <span
               style={{
                 fontSize: 11,
