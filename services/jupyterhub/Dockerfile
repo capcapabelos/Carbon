@@ -2,10 +2,23 @@
 #
 # Single-stage build over the official JupyterHub image. The base image
 # ships a virtualenv at /srv/venv (with PATH pre-pointed at it), so
-# `pip install` lands deps in the right place automatically. We tried a
-# multi-stage layout first but the COPY paths broke against the venv
-# layout — single-stage is simpler, image size diff is negligible
-# (~200 MB), and Railway's disk doesn't care.
+# `pip install` lands deps in the right place automatically.
+#
+# Phase 7 sidecar layout: this image now also packages the env-builder
+# microservice. JupyterHub runs it as a managed service (declared in
+# jupyterhub_config.py via c.JupyterHub.services), so the Hub spawns,
+# monitors, and restarts uvicorn the same way it does for storely-fs
+# and idle-culler. The two share /workspace + /srv/venv, which is the
+# whole reason we collapsed env-builder into this container instead of
+# a separate Railway service (Railway volumes can't be mounted on more
+# than one service).
+#
+# Build context: REPO ROOT. The Dockerfile path is
+# `services/jupyterhub/Dockerfile` and COPY paths are repo-root-
+# relative so we can pull in services/env-builder/src/ as well as the
+# JupyterHub-specific files. In Railway, set the service's "Root
+# Directory" to empty (= repo root) and "Dockerfile Path" to
+# `services/jupyterhub/Dockerfile`.
 
 FROM quay.io/jupyterhub/jupyterhub:5
 
@@ -16,13 +29,16 @@ ENV PYTHONUNBUFFERED=1 \
     PORT=8000
 
 # System tools:
-#   - curl   → Railway/Docker healthcheck
-#   - sudo   → LocalAuthenticator.create_system_users runs useradd/userdel
-#              via sudo without password (allowed below)
+#   - curl    → Railway/Docker healthcheck + micromamba install
+#   - sudo    → LocalAuthenticator.create_system_users runs useradd/userdel
+#               via sudo without password (allowed below)
+#   - bzip2   → micromamba tarball is bz2-compressed; the slim base image
+#               ships gunzip but not bunzip2 by default
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
     curl \
     sudo \
+    bzip2 \
  && rm -rf /var/lib/apt/lists/*
 
 # Allow the Hub (running as root in this container) to provision Linux
@@ -32,9 +48,24 @@ RUN echo 'root ALL=(ALL) NOPASSWD: /usr/sbin/useradd, /usr/sbin/userdel, /usr/sb
     > /etc/sudoers.d/jupyterhub \
  && chmod 0440 /etc/sudoers.d/jupyterhub
 
+# ── micromamba binary (Phase 2-7 sidecar) ────────────────────────
+# env-builder shells out to `micromamba` to resolve manifests and
+# install per-notebook envs into /workspace. We pull the standalone
+# binary (no conda installation needed) — this is exactly how the
+# mambaorg/micromamba base image gets it.
+#
+# Pinned to the same version the standalone env-builder image was
+# built against so behavior is identical between the old separate-
+# service deployment and this sidecar layout.
+RUN curl -L "https://micro.mamba.pm/api/micromamba/linux-64/2.0.5" \
+    | tar -xj -C /usr/local --strip-components=1 bin/micromamba \
+ && /usr/local/bin/micromamba --version
+
 # Install our Python deps into the base image's existing /srv/venv
 # (PATH already prepends /srv/venv/bin, so `pip` is the venv pip).
-COPY requirements.txt /tmp/requirements.txt
+# This now covers env-builder's deps too (fastapi, uvicorn, pydantic,
+# structlog) — see services/jupyterhub/requirements.txt.
+COPY services/jupyterhub/requirements.txt /tmp/requirements.txt
 RUN pip install --upgrade pip \
  && pip install -r /tmp/requirements.txt \
  && rm /tmp/requirements.txt
@@ -53,7 +84,7 @@ RUN python -m ipykernel install --sys-prefix \
 # docstring in storely_jupyter_theme_bridge/__init__.py for the protocol.
 # Local path install (PEP 660 editable not used so the wheel/share-data
 # is materialised properly in /srv/venv).
-COPY extensions/theme-bridge /tmp/theme-bridge
+COPY services/jupyterhub/extensions/theme-bridge /tmp/theme-bridge
 RUN pip install /tmp/theme-bridge \
  && rm -rf /tmp/theme-bridge
 
@@ -61,7 +92,7 @@ RUN pip install /tmp/theme-bridge \
 # the side-panel pickers and inserts/runs them in the targeted notebook
 # tab via JupyterLab commands. Same shape as the theme bridge: monkey-
 # patched LabHandler, postMessage handler, public Lab commands only.
-COPY extensions/snippet-bridge /tmp/snippet-bridge
+COPY services/jupyterhub/extensions/snippet-bridge /tmp/snippet-bridge
 RUN pip install /tmp/snippet-bridge \
  && rm -rf /tmp/snippet-bridge
 
@@ -75,7 +106,7 @@ RUN pip install /tmp/snippet-bridge \
 # pandas + polars come from requirements.txt above (the data-science
 # stack), so node-sdk's optional extras stay un-requested here.
 # httpx is also already in requirements.txt; pyjwt is a tiny pull.
-COPY node-sdk /tmp/node-sdk
+COPY services/jupyterhub/node-sdk /tmp/node-sdk
 RUN pip install /tmp/node-sdk \
  && rm -rf /tmp/node-sdk \
  && python -c "from node.transforms import Dataset; assert hasattr(Dataset, 'get'), 'node.transforms.Dataset.get missing'; print('node-sdk smoke test ok')"
@@ -83,15 +114,24 @@ RUN pip install /tmp/node-sdk \
 # Hub config + custom Authenticator
 WORKDIR /srv/jupyterhub
 
-COPY jupyterhub_config.py /srv/jupyterhub/jupyterhub_config.py
-COPY clerk_authenticator.py /srv/jupyterhub/clerk_authenticator.py
+COPY services/jupyterhub/jupyterhub_config.py /srv/jupyterhub/jupyterhub_config.py
+COPY services/jupyterhub/clerk_authenticator.py /srv/jupyterhub/clerk_authenticator.py
 # Managed service that handles per-artifact workspace-dir cleanup on
 # hard-delete. The Hub launches it as a subprocess and proxies
 # /services/storely-platform/* to it (see jupyterhub_config.py).
-COPY storely_fs_service.py /srv/jupyterhub/storely_fs_service.py
+COPY services/jupyterhub/storely_fs_service.py /srv/jupyterhub/storely_fs_service.py
+
+# ── env-builder source (Phase 7 sidecar) ─────────────────────────
+# Shipped at /srv/env-builder/src/. JupyterHub's managed-services
+# spec in jupyterhub_config.py runs:
+#   uvicorn src.main:app --app-dir /srv/env-builder --port 8081
+# from this dir. Same Python + venv as the Hub, same /workspace
+# volume — no inter-container coordination needed.
+COPY services/env-builder/src /srv/env-builder/src
 
 # Workspace volume mount point. Per-workspace notebook dirs are created
-# on first spawn (see pre_spawn_hook in jupyterhub_config.py).
+# on first spawn (see pre_spawn_hook in jupyterhub_config.py). Same
+# /workspace mount the env-builder writes into for per-notebook envs.
 RUN mkdir -p /workspace && chmod 0755 /workspace
 
 # State directory (Hub's SQLite, cookies, etc.) — persists on volume.

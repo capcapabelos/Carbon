@@ -37,3 +37,16 @@ jupyterhub-idle-culler>=1.4,<2.0
 # Used when HUB_DB_URL points to Postgres (e.g. Supabase). If unset,
 # Hub falls back to SQLite on the persistent volume.
 psycopg2-binary>=2.9,<3.0
+
+# ── env-builder sidecar (Phase 2-7) ─────────────────────────────
+# The env-builder runs inside this container as a JupyterHub managed
+# service (see jupyterhub_config.py). Uses the same /srv/venv as the
+# rest of the Hub. Pinned to the same versions the standalone image
+# was tested against — bump in lockstep with services/env-builder/
+# requirements.txt if those ever change.
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pydantic==2.10.4
+structlog==25.1.0
+# httpx + PyYAML are already pulled in above (httpx for the auth
+# bridge, PyYAML transitively via jupyterlab) — no need to repeat.

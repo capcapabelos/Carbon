@@ -47,6 +47,47 @@ c = get_config()  # type: ignore[name-defined]  # noqa: F821
 
 
 # ──────────────────────────────────────────────────────────────────
+# node-sdk publish to shared volume (Phase 4)
+# ──────────────────────────────────────────────────────────────────
+# The env-builder service runs micromamba with the per-notebook
+# manifest, which references `node-sdk @ file:///workspace/.node-sdk-source`
+# (see lib/notebooks/environments/defaults.ts REQUIRED_PIP_PACKAGES).
+# The SDK source is baked into THIS image at /srv/node-sdk during
+# its Docker build — env-builder doesn't have a copy in its image,
+# only this volume bridge.
+#
+# We sync /srv/node-sdk → /workspace/.node-sdk-source on every Hub
+# startup so an updated SDK ships with the Hub deploy and is
+# immediately available to the next env build. Best-effort: if the
+# source dir doesn't exist (dev image, partial build) we log + skip
+# rather than crashing the Hub.
+
+_NODE_SDK_SRC = Path("/srv/node-sdk")
+_NODE_SDK_VOLUME_DEST = Path("/workspace/.node-sdk-source")
+try:
+    if _NODE_SDK_SRC.exists() and _NODE_SDK_SRC.is_dir():
+        _NODE_SDK_VOLUME_DEST.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+        if _NODE_SDK_VOLUME_DEST.exists():
+            shutil.rmtree(_NODE_SDK_VOLUME_DEST)
+        shutil.copytree(_NODE_SDK_SRC, _NODE_SDK_VOLUME_DEST)
+        print(
+            f"[node-sdk] published {_NODE_SDK_SRC} → {_NODE_SDK_VOLUME_DEST}",
+            flush=True,
+        )
+    else:
+        print(
+            f"[node-sdk] source not found at {_NODE_SDK_SRC}; per-notebook envs "
+            "that depend on node-sdk will fail to install until this is fixed.",
+            flush=True,
+        )
+except Exception as _err:  # noqa: BLE001 — never let bootstrap kill the Hub
+    print(
+        f"[node-sdk] publish to {_NODE_SDK_VOLUME_DEST} failed: {_err}",
+        flush=True,
+    )
+
+
+# ──────────────────────────────────────────────────────────────────
 # Network / bind
 # ──────────────────────────────────────────────────────────────────
 
@@ -205,6 +246,17 @@ async def pre_spawn_hook(spawner) -> None:
     if server_name:
         spawner.environment["STORELY_NOTEBOOK_ID"] = server_name
 
+    # Phase 4: per-notebook env spawner override.
+    # Gated by NODE_PER_NOTEBOOK_ENV + workspace allowlist. When
+    # enabled AND the per-notebook .env/ exists with a singleuser
+    # binary, points spawner.cmd at that env's jupyterhub-singleuser.
+    # Falls back silently to the baseline image when any precondition
+    # is missing (build hasn't run, manifest missing jupyterhub, etc).
+    if server_name:
+        _maybe_use_per_notebook_env(
+            spawner, workspace_id, server_name, notebook_dir,
+        )
+
     # Mint a per-named-server JWT for the node-sdk. The SDK reads
     # NODE_API_BASE + NODE_API_TOKEN at runtime and signs every call
     # to /api/sdk/v1/* with it. Token TTL is 24h, refreshed by
@@ -217,6 +269,86 @@ async def pre_spawn_hook(spawner) -> None:
     if server_name:
         clerk_user_id = auth_state.get("clerk_user_id") or spawner.user.name
         await _mint_node_sdk_token(spawner, workspace_id, server_name, clerk_user_id)
+
+
+# ──────────────────────────────────────────────────────────────────
+# Phase 4: per-notebook env feature flag + spawner override
+# ──────────────────────────────────────────────────────────────────
+# The flag + allowlist live in env vars (read on every spawn so a
+# flip propagates without a Hub restart). Defense-in-depth: even if
+# the flag is on, the override only activates when the per-notebook
+# .env/ actually exists on disk + contains the singleuser binary.
+# The fallback path (baseline image) keeps the kernel usable while
+# the user resolves whatever is missing.
+
+
+def _per_notebook_env_enabled_for(workspace_id: str) -> bool:
+    """True iff `NODE_PER_NOTEBOOK_ENV` is on AND `workspace_id`
+    is in the rollout allowlist `NODE_PER_NOTEBOOK_ENV_WORKSPACES`
+    (CSV of UUIDs, or `*` for everyone). Defensive default: flag on
+    without an explicit allowlist matches NOBODY — the operator
+    must opt workspaces in deliberately.
+    """
+    flag = os.environ.get("NODE_PER_NOTEBOOK_ENV", "").strip().lower()
+    if flag not in ("1", "true", "yes", "on"):
+        return False
+    allowlist_raw = os.environ.get(
+        "NODE_PER_NOTEBOOK_ENV_WORKSPACES", "",
+    ).strip()
+    if not allowlist_raw:
+        return False
+    if allowlist_raw == "*":
+        return True
+    allowed = {ws.strip() for ws in allowlist_raw.split(",") if ws.strip()}
+    return workspace_id in allowed
+
+
+def _maybe_use_per_notebook_env(
+    spawner,
+    workspace_id: str,
+    notebook_id: str,
+    notebook_dir: Path,
+) -> None:
+    """If per-notebook envs are enabled for this workspace AND the
+    notebook's `.env/bin/jupyterhub-singleuser` exists, override
+    `spawner.cmd` to launch from that binary. Otherwise no-op
+    (the kernel falls back to the baseline image's Python).
+
+    Failure modes that fall back to baseline (no exception raised):
+      · NODE_PER_NOTEBOOK_ENV flag off
+      · workspace_id not in allowlist
+      · .env/ missing (build hasn't run, or build failed)
+      · .env/bin/jupyterhub-singleuser missing (manifest didn't
+        include the jupyterhub conda package — graceful for envs
+        built before Phase 4 added it to the auto-inject list)
+
+    The override also prepends the env's bin dir to PATH so any
+    subprocess call from inside the kernel resolves to the per-
+    notebook binaries first.
+    """
+    if not _per_notebook_env_enabled_for(workspace_id):
+        return
+
+    env_dir = notebook_dir / ".env"
+    singleuser = env_dir / "bin" / "jupyterhub-singleuser"
+    if not singleuser.exists():
+        spawner.log.info(
+            "per-notebook-env: %s/%s — no .env/bin/jupyterhub-singleuser, "
+            "spawning with baseline image instead",
+            workspace_id, notebook_id,
+        )
+        return
+
+    spawner.cmd = [str(singleuser)]
+    bin_dir = env_dir / "bin"
+    existing_path = spawner.environment.get(
+        "PATH", os.environ.get("PATH", ""),
+    )
+    spawner.environment["PATH"] = f"{bin_dir}{os.pathsep}{existing_path}"
+    spawner.log.info(
+        "per-notebook-env: %s/%s spawning with %s",
+        workspace_id, notebook_id, singleuser,
+    )
 
 
 async def _mint_node_sdk_token(
@@ -397,6 +529,78 @@ if _platform_token:
             "access:services!service=storely-platform",
         ],
     })
+
+
+# ──────────────────────────────────────────────────────────────────
+# env-builder sidecar (Phase 7)
+# ──────────────────────────────────────────────────────────────────
+#
+# Same container, separate process. JupyterHub launches uvicorn as
+# a managed subprocess (restarts on crash, stops on Hub shutdown,
+# inherits this process's env vars by default). The env-builder's
+# FastAPI app listens on ENV_BUILDER_INTERNAL_PORT (default 8081).
+#
+# Reachability:
+#   · From the Next.js Hub (storelyAI service) — Railway private
+#     networking: http://node.railway.internal:8081/jobs.
+#   · NOT exposed publicly. The HMAC signature on /jobs is the only
+#     auth — keep the port off the internet.
+#
+# We DO NOT register a `url` in the service entry: that would make
+# JupyterHub proxy /services/env-builder/* through itself with
+# Hub-token auth, which the storelyAI service doesn't have. Direct
+# Railway-internal HTTP is simpler and matches the dispatcher's
+# HMAC-only contract.
+#
+# Required env vars (must be set on the Node Railway service):
+#   · ENV_BUILDER_SHARED_SECRET   — same value as on storelyAI side
+#   · SUPABASE_URL                — already required by Hub itself
+#   · SUPABASE_SERVICE_ROLE_KEY   — already required by Hub itself
+# Optional knobs (Phase 2/7.2/7.3) all read from os.environ by
+# env-builder's config.py — we don't need to enumerate them here;
+# the subprocess inherits the parent process env.
+#
+# If ENV_BUILDER_SHARED_SECRET is missing the env-builder won't
+# boot (its config.py raises on missing required vars). Rather than
+# crash the whole Hub, we skip registration and log — same defensive
+# pattern as storely-platform's _platform_token check.
+
+_env_builder_secret = os.environ.get("ENV_BUILDER_SHARED_SECRET")
+_env_builder_internal_port = int(
+    os.environ.get("ENV_BUILDER_INTERNAL_PORT", "8081"),
+)
+if _env_builder_secret:
+    c.JupyterHub.services.append({
+        "name": "env-builder",
+        "command": [
+            sys.executable,
+            "-m", "uvicorn",
+            "src.main:app",
+            "--host", "0.0.0.0",
+            "--port", str(_env_builder_internal_port),
+            "--app-dir", "/srv/env-builder",
+        ],
+        # JupyterHub merges this dict on top of os.environ for the
+        # subprocess, so all the SUPABASE_* / ENV_BUILDER_* vars set
+        # on the Railway service flow through automatically. We only
+        # set the ones that need to be different from the parent.
+        "environment": {
+            # env-builder's config.py reads ENV_BUILDER_WORKSPACE_VOLUME_ROOT
+            # for the volume root. Default /workspace already matches
+            # the JupyterHub mount, but we set it explicitly so a stray
+            # parent override (e.g. from local docker testing) doesn't
+            # leak into the subprocess.
+            "ENV_BUILDER_WORKSPACE_VOLUME_ROOT":
+                os.environ.get("ENV_BUILDER_WORKSPACE_VOLUME_ROOT", "/workspace"),
+        },
+    })
+else:
+    print(
+        "[jupyterhub_config] env-builder NOT registered: "
+        "ENV_BUILDER_SHARED_SECRET is missing. Notebook environment "
+        "builds will sit at status='queued' until configured.",
+        file=sys.stderr,
+    )
 
 
 # ──────────────────────────────────────────────────────────────────
