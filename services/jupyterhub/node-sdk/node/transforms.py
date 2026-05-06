@@ -24,8 +24,10 @@ retries (idempotent GET only — no automatic retry of writes).
 """
 from __future__ import annotations
 
+import atexit
 import os
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -85,6 +87,102 @@ class Column:
     name: str
     type: ColumnType
     nullable: bool
+
+
+# ─────────────────────────────────────────────────────────────────
+# Wire-shape parsing helpers (Frente D del hardening plan)
+# ─────────────────────────────────────────────────────────────────
+#
+# Defensive parsers for server response bodies. Replace ad-hoc
+# `body.get("field", default)` patterns so a renamed/dropped field
+# fails fast with a clear ``WIRE_SHAPE_INVALID`` error instead of
+# silently returning 0/None and producing surprising downstream
+# behavior (e.g. row_count=0 after a successful write because the
+# server renamed `rowCount` → `total_rows`).
+#
+# Lenient on optionals (missing → None / 0 / ""). Strict on required
+# fields (missing → NodeError). Validates types at parse time.
+#
+# Forward-compat: server adding a new optional field is a no-op
+# (we just don't read it). Forward-incompat: rename/remove of any
+# field these helpers mark as required surfaces immediately.
+
+
+def _require_dict(body: Any, endpoint: str) -> dict[str, Any]:
+    """Coerce a network response body to a dict or raise WIRE_SHAPE_INVALID."""
+    if not isinstance(body, dict):
+        raise NodeError(
+            f"server returned non-dict body for {endpoint}: "
+            f"got {type(body).__name__}",
+            code="WIRE_SHAPE_INVALID",
+        )
+    return body
+
+
+def _wire_str(
+    body: dict[str, Any],
+    key: str,
+    *,
+    required: bool = True,
+) -> str:
+    v = body.get(key)
+    if v is None:
+        if required:
+            raise NodeError(
+                f"missing required field '{key}' in server response",
+                code="WIRE_SHAPE_INVALID",
+            )
+        return ""
+    return str(v)
+
+
+def _wire_optional_str(body: dict[str, Any], key: str) -> Optional[str]:
+    v = body.get(key)
+    if v is None or v == "":
+        return None
+    return str(v)
+
+
+def _wire_int(
+    body: dict[str, Any],
+    key: str,
+    *,
+    default: int = 0,
+) -> int:
+    v = body.get(key)
+    if v is None:
+        return default
+    try:
+        return int(v)
+    except (TypeError, ValueError) as e:
+        raise NodeError(
+            f"field '{key}' has wrong type in server response (expected int): {e}",
+            code="WIRE_SHAPE_INVALID",
+        ) from e
+
+
+def _wire_bool(
+    body: dict[str, Any],
+    key: str,
+    *,
+    default: bool = False,
+) -> bool:
+    v = body.get(key)
+    if v is None:
+        return default
+    return bool(v)
+
+
+def _wire_list(body: dict[str, Any], key: str) -> list[Any]:
+    v = body.get(key)
+    if v is None:
+        return []
+    if not isinstance(v, list):
+        raise NodeError(
+            f"field '{key}' has wrong type in server response (expected list)",
+            code="WIRE_SHAPE_INVALID",
+        )
+    return v
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -188,6 +286,35 @@ class NodeNetworkError(NodeError):
     exhausted. Wraps the underlying ``httpx`` exception in ``__cause__``."""
 
 
+class NodeDeploymentError(NodeError):
+    """Raised by the kernel-side pre-flight check
+    (``_ensure_deployment_ready``) when the platform is missing
+    components the SDK depends on — a column, an RPC, a Storage
+    bucket, or carrying a legacy FK that breaks SDK writes.
+
+    Surfaced once per kernel session, BEFORE the user's actual
+    operation. The intent is fail-fast with an actionable message
+    listing the missing components, instead of letting the user wade
+    through cryptic 500s when a migration didn't apply.
+
+    Attributes:
+        missing: list of component names from the healthz response
+                 that returned ``ok=false``. Suitable for direct
+                 print() in a notebook cell to triage the deployment.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: Optional[str] = None,
+        status_code: Optional[int] = None,
+        missing: Optional[list[str]] = None,
+    ) -> None:
+        super().__init__(message, code=code, status_code=status_code)
+        self.missing: list[str] = missing or []
+
+
 # ─────────────────────────────────────────────────────────────────
 # Internal HTTP layer
 # ─────────────────────────────────────────────────────────────────
@@ -286,6 +413,118 @@ _MAX_GET_ATTEMPTS = 3
 _INITIAL_BACKOFF_S = 0.2
 
 
+# ─────────────────────────────────────────────────────────────────
+# Pre-flight self-check (Frente A del hardening plan)
+# ─────────────────────────────────────────────────────────────────
+#
+# Before the first real SDK operation in a kernel session, we hit
+# /api/sdk/v1/healthz/strict to verify the platform's deployment is
+# self-consistent: required columns, RPCs, Storage buckets, absence
+# of legacy FKs. If anything's missing, raise NodeDeploymentError
+# with the exact list — much friendlier than the user discovering
+# the gap via a series of cryptic 500s during write_table.
+#
+# Cached after the first successful pass; re-runs are no-ops. A
+# transient network blip (NodeNetworkError) doesn't latch the cache
+# closed — the next call retries naturally.
+#
+# To avoid recursion, _request itself skips the check when the path
+# starts with /api/sdk/v1/healthz/.
+
+_DEPLOYMENT_CHECKED: bool = False
+_HEALTHZ_PATH_PREFIX = "/api/sdk/v1/healthz/"
+
+
+def _ensure_deployment_ready() -> None:
+    """Run the strict healthz once per kernel session, cache success.
+
+    On first failure → NodeDeploymentError with the missing components.
+    On network failure → silently skip (the actual operation that
+    follows will surface its own error).
+    """
+    global _DEPLOYMENT_CHECKED
+    if _DEPLOYMENT_CHECKED:
+        return
+    try:
+        body = _request_once(
+            "GET", "/api/sdk/v1/healthz/strict",
+        )
+    except NodeNetworkError:
+        # Don't latch closed on a transient blip; let the upcoming
+        # operation try its luck and report its own error.
+        return
+    except NodeError:
+        # 4xx-ish from the healthz itself (auth, permissions). Same
+        # rationale: the upcoming operation's error path is more
+        # informative than a generic "healthz failed".
+        return
+
+    if isinstance(body, dict) and not _wire_bool(body, "ok", default=True):
+        raw_missing = _wire_list(body, "missing")
+        missing_strs: list[str] = [str(m) for m in raw_missing if m]
+        raise NodeDeploymentError(
+            "Deployment incomplete — the Node platform is missing or "
+            "misconfigured the following components: "
+            + (", ".join(missing_strs) if missing_strs else "(unknown)")
+            + ". Apply pending migrations or contact your platform admin.",
+            missing=missing_strs,
+            status_code=503,
+        )
+
+    _DEPLOYMENT_CHECKED = True
+
+
+# ─────────────────────────────────────────────────────────────────
+# HTTP session pool (Frente E del hardening plan)
+# ─────────────────────────────────────────────────────────────────
+#
+# Every SDK call used to open + close its own httpx.Client. For
+# upload_directory("/dir") with 50 files that meant 50 fresh TLS
+# handshakes. We now keep a module-level singleton with built-in
+# connection pooling. Per-request timeouts override the client's
+# default (60s) so writes/uploads can claim a longer ceiling without
+# affecting reads.
+#
+# Thread-safe by construction: httpx.Client.request() is reentrant
+# and the client manages its own connection pool. The double-checked
+# lock guards initialization only.
+#
+# Cleanup on interpreter exit via atexit. Kernel restart → module
+# reloaded → fresh session. Old session's atexit fires at teardown.
+
+_HTTP_SESSION: Any = None  # set to httpx.Client lazily
+_HTTP_SESSION_LOCK = threading.Lock()
+
+
+def _get_http_session() -> Any:
+    global _HTTP_SESSION
+    if _HTTP_SESSION is not None:
+        return _HTTP_SESSION
+    with _HTTP_SESSION_LOCK:
+        if _HTTP_SESSION is not None:
+            return _HTTP_SESSION
+        try:
+            import httpx
+        except ImportError as e:  # pragma: no cover — install metadata covers this
+            raise NodeError(
+                "node-sdk requires httpx. Reinstall with `pip install node-sdk`."
+            ) from e
+        _HTTP_SESSION = httpx.Client(timeout=httpx.Timeout(60.0))
+        atexit.register(_close_http_session)
+    return _HTTP_SESSION
+
+
+def _close_http_session() -> None:
+    global _HTTP_SESSION
+    if _HTTP_SESSION is None:
+        return
+    try:
+        _HTTP_SESSION.close()
+    except Exception:
+        pass
+    _HTTP_SESSION = None
+
+
 def _request_once(
     method: str,
     path: str,
@@ -295,8 +534,7 @@ def _request_once(
 ) -> Any:
     """Single-shot HTTP call. Internal — callers should use ``_request``."""
     try:
-        import httpx  # local import: clearer error if the kernel image
-                      # somehow shipped without it
+        import httpx  # local import: needed for HTTPError exception type
     except ImportError as e:  # pragma: no cover — install metadata covers this
         raise NodeError(
             "node-sdk requires httpx. Reinstall with `pip install node-sdk`."
@@ -306,16 +544,17 @@ def _request_once(
     headers = {"Authorization": f"Bearer {_api_token()}"}
 
     # 60s default — write commits over millions of rows can exceed the
-    # 30s read default once the server-side swap kicks in.
+    # 30s read default once the server-side swap kicks in. The session
+    # carries this default; this call inherits it.
     try:
-        with httpx.Client(timeout=60.0) as client:
-            r = client.request(
-                method,
-                url,
-                params=params,
-                json=json,
-                headers=headers,
-            )
+        client = _get_http_session()
+        r = client.request(
+            method,
+            url,
+            params=params,
+            json=json,
+            headers=headers,
+        )
     except httpx.HTTPError as e:
         raise NodeNetworkError(f"{method} {path} failed: {e}") from e
 
@@ -348,6 +587,9 @@ def _request_multipart(
         {"file": (name, b"bytes", mime)} — in-memory bytes
     ``data`` is sent as additional form fields (e.g. {"filename": "..."}).
     """
+    if not path.startswith(_HEALTHZ_PATH_PREFIX):
+        _ensure_deployment_ready()
+
     try:
         import httpx
     except ImportError as e:  # pragma: no cover — install metadata covers this
@@ -358,9 +600,17 @@ def _request_multipart(
     url = f"{_api_base()}{path}"
     headers = {"Authorization": f"Bearer {_api_token()}"}
 
+    # Uploads override the session default (60s) with 300s — a 100MB
+    # file over a saturated link can legitimately need that.
     try:
-        with httpx.Client(timeout=300.0) as client:
-            r = client.post(url, files=files, data=data, headers=headers)
+        client = _get_http_session()
+        r = client.post(
+            url,
+            files=files,
+            data=data,
+            headers=headers,
+            timeout=300.0,
+        )
     except httpx.HTTPError as e:
         raise NodeNetworkError(f"POST {path} failed: {e}") from e
 
@@ -403,7 +653,14 @@ def _request(
 
     Errors raise the appropriate ``NodeError`` subclass; the caller
     never sees an httpx response object.
+
+    Before the first real call in a kernel session, this also fires
+    the deployment self-check (Frente A). The check skips itself for
+    healthz paths to avoid recursion.
     """
+    if not path.startswith(_HEALTHZ_PATH_PREFIX):
+        _ensure_deployment_ready()
+
     is_idempotent = method.upper() == "GET"
     if not is_idempotent:
         return _request_once(method, path, params=params, json=json)
@@ -637,6 +894,11 @@ class Transaction:
         self._mode = mode
         self._validation = validation
         self._is_open = True
+        # Captured from the commit response so a Dataset that owns
+        # this transaction can absorb post-commit fields (totalRows,
+        # committedAt, etc.) without an extra round-trip. None until
+        # commit() succeeds; stays None on abort.
+        self._commit_result: Optional[dict[str, Any]] = None
 
     @property
     def id(self) -> str:
@@ -687,14 +949,18 @@ class Transaction:
         appended to this transaction. Returns the transaction id.
 
         After commit, further operations on this Transaction raise
-        ``TransactionConflictError``.
+        ``TransactionConflictError``. The full commit response body
+        is cached on ``self._commit_result`` so the owning Dataset
+        can absorb post-commit fields without an extra round-trip.
         """
         if not self._is_open:
             raise TransactionConflictError(
                 f"Transaction {self._id} is already closed."
             )
         try:
-            _request("POST", self._path("/commit"))
+            result = _request("POST", self._path("/commit"))
+            if isinstance(result, dict):
+                self._commit_result = result
         finally:
             # Whether the commit succeeds or raises, the txn is no
             # longer usable for new appends. The server's state will
@@ -781,8 +1047,19 @@ class Files:
     not silently degrade to "empty manifest".
     """
 
-    def __init__(self, *, dataset_ref: str) -> None:
+    def __init__(
+        self,
+        *,
+        dataset_ref: str,
+        dataset: Optional["Dataset"] = None,
+    ) -> None:
         self._ref = dataset_ref
+        # Optional back-reference so manifest reads/writes can keep
+        # the parent Dataset's cached row_count in sync without a
+        # separate /schema round-trip. Constructed via Dataset.files()
+        # the back-ref is set; constructed directly (advanced use), it
+        # may be None — the manifest still works, just no auto-sync.
+        self._dataset = dataset
 
     def list(self) -> "list[FileEntry]":
         """Return manifest entries without downloading bytes.
@@ -790,25 +1067,34 @@ class Files:
         Each call mints fresh signed URLs server-side; do not cache
         the returned ``FileEntry`` instances across long delays.
         """
-        body = _request(
-            "GET",
-            f"/api/sdk/v1/datasets/{quote(self._ref, safe='')}/files",
+        body = _require_dict(
+            _request(
+                "GET",
+                f"/api/sdk/v1/datasets/{quote(self._ref, safe='')}/files",
+            ),
+            "/api/sdk/v1/datasets/{ref}/files",
         )
         out: list[FileEntry] = []
-        for f in body.get("files", []):
+        for f in _wire_list(body, "files"):
             if not isinstance(f, dict):
                 continue
-            mime = f.get("mimeType")
             out.append(
                 FileEntry(
-                    filename=str(f.get("filename", "")),
-                    size_bytes=int(f.get("sizeBytes", 0) or 0),
-                    mime_type=str(mime) if isinstance(mime, str) and mime else None,
-                    download_url=str(f.get("downloadUrl", "")),
-                    expires_in=int(f.get("expiresIn", 0) or 0),
-                    uploaded_at=str(f.get("uploadedAt", "")),
+                    filename=_wire_str(f, "filename"),
+                    size_bytes=_wire_int(f, "sizeBytes", default=0),
+                    mime_type=_wire_optional_str(f, "mimeType"),
+                    download_url=_wire_str(f, "downloadUrl"),
+                    expires_in=_wire_int(f, "expiresIn", default=0),
+                    uploaded_at=_wire_str(f, "uploadedAt", required=False),
                 )
             )
+        # Sync the parent Dataset's row_count if we know who owns us.
+        # The manifest length is the authoritative file count; the
+        # /files endpoint is reachable only on content_type='file'
+        # datasets so it's also a strong hint that the dataset is a
+        # files-dataset (relevant after a pristine-table conversion).
+        if self._dataset is not None:
+            self._dataset._row_count = len(out)
         return out
 
     def download(
@@ -850,24 +1136,30 @@ class Files:
 
         # Sequential downloads — the v1 cap is 1 file per upload, so
         # parallelism would just add complexity. Streamed in 64 KB
-        # chunks so a 100 MB file doesn't balloon RAM.
-        with httpx.Client(timeout=300.0, follow_redirects=True) as client:
-            for entry in entries:
-                local = dest_dir / entry.filename
-                try:
-                    with client.stream("GET", entry.download_url) as r:
-                        if r.status_code != 200:
-                            raise NodeNetworkError(
-                                f"download {entry.filename!r} failed: HTTP {r.status_code}",
-                            )
-                        with open(local, "wb") as fh:
-                            for chunk in r.iter_bytes(chunk_size=64 * 1024):
-                                fh.write(chunk)
-                except httpx.HTTPError as e:
-                    raise NodeNetworkError(
-                        f"download {entry.filename!r} failed: {e}",
-                    ) from e
-                out.append(local)
+        # chunks so a 100 MB file doesn't balloon RAM. The shared
+        # session keeps the TLS handshake amortized across N files.
+        client = _get_http_session()
+        for entry in entries:
+            local = dest_dir / entry.filename
+            try:
+                with client.stream(
+                    "GET",
+                    entry.download_url,
+                    timeout=300.0,
+                    follow_redirects=True,
+                ) as r:
+                    if r.status_code != 200:
+                        raise NodeNetworkError(
+                            f"download {entry.filename!r} failed: HTTP {r.status_code}",
+                        )
+                    with open(local, "wb") as fh:
+                        for chunk in r.iter_bytes(chunk_size=64 * 1024):
+                            fh.write(chunk)
+            except httpx.HTTPError as e:
+                raise NodeNetworkError(
+                    f"download {entry.filename!r} failed: {e}",
+                ) from e
+            out.append(local)
         return out
 
     def upload(
@@ -1023,24 +1315,69 @@ class Dataset:
 
     # ── Internal hydration ──────────────────────────────────────────
 
-    def _hydrate_from_schema(self) -> None:
+    def _hydrate_from_schema(self, *, force: bool = False) -> None:
         """Fetch the schema endpoint and populate cached metadata.
 
-        Idempotent — does nothing if already hydrated. Triggered
-        lazily by property access and by ``schema()``.
+        Idempotent — bails out fast if already hydrated, unless ``force``
+        is set. ``force=True`` is how ``Dataset.refresh()`` and the
+        post-write absorbers reach in to invalidate stale state after a
+        server-side mutation that the local handle wouldn't otherwise
+        observe (e.g. a write_table that bumped the row count, an
+        upload_directory that flipped content_type from 'table' to
+        'file', a concurrent commit from another kernel).
         """
-        if self._id is not None and self._schema_cache is not None:
+        if not force and self._id is not None and self._schema_cache is not None:
             return
-        body = _request("GET", f"/api/sdk/v1/datasets/{quote(self._ref, safe='')}/schema")
-        self._id = str(body["id"])
-        self._name = str(body["name"])
-        self._workspace_id = str(body["workspaceId"])
-        self._row_count = int(body.get("rowCount", 0) or 0)
-        self._schema_cache = _columns_from_wire(body.get("columns", []))
-        ctid = body.get("currentTransactionId")
-        self._current_transaction_id = str(ctid) if ctid else None
-        lca = body.get("lastCommittedAt")
-        self._last_committed_at = str(lca) if lca else None
+        body = _require_dict(
+            _request("GET", f"/api/sdk/v1/datasets/{quote(self._ref, safe='')}/schema"),
+            "/api/sdk/v1/datasets/{ref}/schema",
+        )
+        self._id                     = _wire_str(body, "id")
+        self._name                   = _wire_str(body, "name")
+        self._workspace_id           = _wire_str(body, "workspaceId")
+        self._row_count              = _wire_int(body, "rowCount", default=0)
+        self._schema_cache           = _columns_from_wire(_wire_list(body, "columns"))
+        self._current_transaction_id = _wire_optional_str(body, "currentTransactionId")
+        self._last_committed_at      = _wire_optional_str(body, "lastCommittedAt")
+
+    def refresh(self) -> "Dataset":
+        """Re-fetch ``/schema`` and overwrite every cached field on
+        this handle. Useful when the dataset was mutated by another
+        actor (a different kernel, a polling sync, the UI) and you
+        want this Python handle to reflect the latest state without
+        constructing a new ``Dataset.get(...)`` instance.
+
+        Writes initiated through this handle (``write_table``,
+        ``upload_directory``, ``read_table``) already refresh
+        themselves automatically; you only need ``refresh()`` for
+        external mutations.
+
+        Returns ``self`` so calls can chain: ``ds.refresh().row_count``.
+        """
+        self._hydrate_from_schema(force=True)
+        return self
+
+    def _absorb_commit_response(self, body: dict[str, Any]) -> None:
+        """Internal — pulls post-commit fields from a commit response
+        body into the local cache. Called by ``write_table`` after the
+        transaction context exits cleanly."""
+        if not isinstance(body, dict):
+            return
+        # Use lenient parsing here (default-on-missing) — the commit
+        # already happened server-side, refusing to absorb because
+        # one field is malformed would punish the caller for a wire
+        # quirk. The schema endpoint will reconcile on next refresh.
+        if "totalRows" in body:
+            try:
+                self._row_count = _wire_int(body, "totalRows", default=self._row_count or 0)
+            except NodeError:
+                pass
+        ctid = _wire_optional_str(body, "transactionId")
+        if ctid:
+            self._current_transaction_id = ctid
+        committed_at = _wire_optional_str(body, "committedAt")
+        if committed_at:
+            self._last_committed_at = committed_at
 
     # ── Cheap-ish properties ────────────────────────────────────────
 
@@ -1107,25 +1444,26 @@ class Dataset:
         """Yield decoded ``/rows`` response bodies, one per page."""
         offset = 0
         while True:
-            body = _request(
-                "GET",
-                f"/api/sdk/v1/datasets/{quote(self._ref, safe='')}/rows",
-                params={"limit": _PAGE_SIZE, "offset": offset},
+            body = _require_dict(
+                _request(
+                    "GET",
+                    f"/api/sdk/v1/datasets/{quote(self._ref, safe='')}/rows",
+                    params={"limit": _PAGE_SIZE, "offset": offset},
+                ),
+                "/api/sdk/v1/datasets/{ref}/rows",
             )
             # Cache identity from the first page so subsequent property
             # access doesn't trigger another schema call.
             if self._id is None:
-                self._id = str(body["id"])
-                self._name = str(body["name"])
-                self._schema_cache = _columns_from_wire(body.get("schema", []))
+                self._id           = _wire_str(body, "id")
+                self._name         = _wire_str(body, "name")
+                self._schema_cache = _columns_from_wire(_wire_list(body, "schema"))
             # /rows response carries the dataset's authoritative row
             # count — refresh it on every page so `row_count` stays
             # accurate after a write_table that bumped the total.
-            rc = body.get("rowCount")
-            if isinstance(rc, (int, float)):
-                self._row_count = int(rc)
+            self._row_count = _wire_int(body, "rowCount", default=self._row_count or 0)
             yield body
-            if not body.get("hasMore"):
+            if not _wire_bool(body, "hasMore", default=False):
                 return
             offset += _PAGE_SIZE
 
@@ -1233,7 +1571,13 @@ class Dataset:
         """
         with self.transaction(validation=validation) as tx:
             tx.append(df)
-        # tx.id is just a string; remains accessible after close.
+        # Absorb the commit response so subsequent property reads
+        # (row_count, current_transaction_id, last_committed_at)
+        # reflect the post-commit state without forcing a /schema
+        # round-trip. tx.id is just a string; stays accessible after
+        # close.
+        if tx._commit_result is not None:
+            self._absorb_commit_response(tx._commit_result)
         return tx.id
 
     def transaction(
@@ -1288,7 +1632,7 @@ class Dataset:
         on the first network call (``list()`` / ``download()``).
         Construction itself is local — no HTTP yet.
         """
-        return Files(dataset_ref=self._ref)
+        return Files(dataset_ref=self._ref, dataset=self)
 
     def upload_directory(
         self,
