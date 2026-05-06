@@ -4,7 +4,7 @@
 // paradigm. Owns the HMAC-signed POST that hands off a build to
 // the env-builder microservice.
 //
-// Contract (mirrors services/env-builder/src/auth.py):
+// Contract (mirrors services/jupyterhub/env-builder/src/auth.py):
 //
 //   sig = hex(hmac.sha256(ENV_BUILDER_SHARED_SECRET, raw_body))
 //   header: X-Node-Signature: <sig>

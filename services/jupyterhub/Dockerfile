@@ -13,12 +13,12 @@
 # a separate Railway service (Railway volumes can't be mounted on more
 # than one service).
 #
-# Build context: REPO ROOT. The Dockerfile path is
-# `services/jupyterhub/Dockerfile` and COPY paths are repo-root-
-# relative so we can pull in services/env-builder/src/ as well as the
-# JupyterHub-specific files. In Railway, set the service's "Root
-# Directory" to empty (= repo root) and "Dockerfile Path" to
-# `services/jupyterhub/Dockerfile`.
+# Build context: services/jupyterhub/ (the dir this Dockerfile lives in).
+# The env-builder code lives at services/jupyterhub/env-builder/src/ so
+# Docker COPY can reach it without escaping the build context. This
+# keeps Railway's per-service Root Directory unchanged from the pre-
+# Phase-7 setup — the storelyAI service (which shares the same repo)
+# is unaffected.
 
 FROM quay.io/jupyterhub/jupyterhub:5
 
@@ -64,8 +64,8 @@ RUN curl -L "https://micro.mamba.pm/api/micromamba/linux-64/2.0.5" \
 # Install our Python deps into the base image's existing /srv/venv
 # (PATH already prepends /srv/venv/bin, so `pip` is the venv pip).
 # This now covers env-builder's deps too (fastapi, uvicorn, pydantic,
-# structlog) — see services/jupyterhub/requirements.txt.
-COPY services/jupyterhub/requirements.txt /tmp/requirements.txt
+# structlog) — see requirements.txt.
+COPY requirements.txt /tmp/requirements.txt
 RUN pip install --upgrade pip \
  && pip install -r /tmp/requirements.txt \
  && rm /tmp/requirements.txt
@@ -84,7 +84,7 @@ RUN python -m ipykernel install --sys-prefix \
 # docstring in storely_jupyter_theme_bridge/__init__.py for the protocol.
 # Local path install (PEP 660 editable not used so the wheel/share-data
 # is materialised properly in /srv/venv).
-COPY services/jupyterhub/extensions/theme-bridge /tmp/theme-bridge
+COPY extensions/theme-bridge /tmp/theme-bridge
 RUN pip install /tmp/theme-bridge \
  && rm -rf /tmp/theme-bridge
 
@@ -92,7 +92,7 @@ RUN pip install /tmp/theme-bridge \
 # the side-panel pickers and inserts/runs them in the targeted notebook
 # tab via JupyterLab commands. Same shape as the theme bridge: monkey-
 # patched LabHandler, postMessage handler, public Lab commands only.
-COPY services/jupyterhub/extensions/snippet-bridge /tmp/snippet-bridge
+COPY extensions/snippet-bridge /tmp/snippet-bridge
 RUN pip install /tmp/snippet-bridge \
  && rm -rf /tmp/snippet-bridge
 
@@ -106,7 +106,7 @@ RUN pip install /tmp/snippet-bridge \
 # pandas + polars come from requirements.txt above (the data-science
 # stack), so node-sdk's optional extras stay un-requested here.
 # httpx is also already in requirements.txt; pyjwt is a tiny pull.
-COPY services/jupyterhub/node-sdk /tmp/node-sdk
+COPY node-sdk /tmp/node-sdk
 RUN pip install /tmp/node-sdk \
  && rm -rf /tmp/node-sdk \
  && python -c "from node.transforms import Dataset; assert hasattr(Dataset, 'get'), 'node.transforms.Dataset.get missing'; print('node-sdk smoke test ok')"
@@ -114,12 +114,12 @@ RUN pip install /tmp/node-sdk \
 # Hub config + custom Authenticator
 WORKDIR /srv/jupyterhub
 
-COPY services/jupyterhub/jupyterhub_config.py /srv/jupyterhub/jupyterhub_config.py
-COPY services/jupyterhub/clerk_authenticator.py /srv/jupyterhub/clerk_authenticator.py
+COPY jupyterhub_config.py /srv/jupyterhub/jupyterhub_config.py
+COPY clerk_authenticator.py /srv/jupyterhub/clerk_authenticator.py
 # Managed service that handles per-artifact workspace-dir cleanup on
 # hard-delete. The Hub launches it as a subprocess and proxies
 # /services/storely-platform/* to it (see jupyterhub_config.py).
-COPY services/jupyterhub/storely_fs_service.py /srv/jupyterhub/storely_fs_service.py
+COPY storely_fs_service.py /srv/jupyterhub/storely_fs_service.py
 
 # ── env-builder source (Phase 7 sidecar) ─────────────────────────
 # Shipped at /srv/env-builder/src/. JupyterHub's managed-services
@@ -127,7 +127,14 @@ COPY services/jupyterhub/storely_fs_service.py /srv/jupyterhub/storely_fs_servic
 #   uvicorn src.main:app --app-dir /srv/env-builder --port 8081
 # from this dir. Same Python + venv as the Hub, same /workspace
 # volume — no inter-container coordination needed.
-COPY services/env-builder/src /srv/env-builder/src
+#
+# The source lives at services/jupyterhub/env-builder/src/ in the
+# repo (colocated with the consumer service so a single Railway
+# build context picks it up). The other files in env-builder/
+# (Dockerfile, requirements.txt, railway.json) are kept as
+# historical reference for the standalone-service layout we'd
+# revert to if Railway ever supports multi-mount volumes.
+COPY env-builder/src /srv/env-builder/src
 
 # Workspace volume mount point. Per-workspace notebook dirs are created
 # on first spawn (see pre_spawn_hook in jupyterhub_config.py). Same
