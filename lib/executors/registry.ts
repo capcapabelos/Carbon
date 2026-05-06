@@ -108,6 +108,28 @@ import { httpRequestExecutor } from './services/httpRequest.executor';
 import { setExecutor } from './services/set.executor';
 import { codeExecutor } from './services/code.executor';
 
+// ── Core Utility Nodes (no credentials required) ─────────────────────────
+// Flow-Control
+import { ifExecutor } from './services/if.executor';
+import { stopAndErrorExecutor } from './services/stopAndError.executor';
+import { splitInBatchesExecutor } from './services/splitInBatches.executor';
+import { intervalExecutor } from './services/interval.executor';
+// Transform
+import { sortExecutor } from './services/sort.executor';
+import { limitExecutor } from './services/limit.executor';
+import { aggregateExecutor } from './services/aggregate.executor';
+import { summarizeExecutor } from './services/summarize.executor';
+import { compareDatasetsExecutor } from './services/compareDatasets.executor';
+// Format / Conversion
+import { xmlExecutor } from './services/xml.executor';
+import { markdownExecutor } from './services/markdown.executor';
+import { htmlExecutor } from './services/html.executor';
+import { readPdfExecutor } from './services/readPdf.executor';
+// Utility
+import { simulateExecutor } from './services/simulate.executor';
+import { graphqlExecutor } from './services/graphql.executor';
+import { readWriteFileExecutor } from './services/readWriteFile.executor';
+
 // In-Suite (StorelyAI platform automation)
 import { insuiteExecutor } from './services/insuite.executor';
 import { actionTypeWrapperExecutor } from './actiontype';
@@ -293,6 +315,34 @@ const executorMap = new Map<string, ServiceExecutor>([
   ['set', setExecutor],
   ['editfields', setExecutor],                              // alias
   ['code', codeExecutor],
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // CORE UTILITY NODES — no credentials, in-memory processing
+  // ═══════════════════════════════════════════════════════════════════════════
+  // Flow-Control
+  ['if', ifExecutor],
+  ['stopanderror', stopAndErrorExecutor],
+  ['stop', stopAndErrorExecutor],                           // alias
+  ['splitinbatches', splitInBatchesExecutor],
+  ['interval', intervalExecutor],
+  ['intervaltrigger', intervalExecutor],                    // trigger alias
+  // Transform
+  ['sort', sortExecutor],
+  ['limit', limitExecutor],
+  ['aggregate', aggregateExecutor],
+  ['summarize', summarizeExecutor],
+  ['comparedatasets', compareDatasetsExecutor],
+  // Format / Conversion
+  ['xml', xmlExecutor],
+  ['markdown', markdownExecutor],
+  ['html', htmlExecutor],
+  ['htmlextract', htmlExecutor],                            // alias
+  ['readpdf', readPdfExecutor],
+  // Utility
+  ['simulate', simulateExecutor],
+  ['graphql', graphqlExecutor],
+  ['readwritefile', readWriteFileExecutor],
+  ['files', readWriteFileExecutor],                         // alias
 
   // ═══════════════════════════════════════════════════════════════════════════
   // IN-SUITE (StorelyAI platform nodes)
