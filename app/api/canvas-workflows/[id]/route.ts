@@ -137,7 +137,25 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     if (body.pinData !== undefined) updateData.pin_data = body.pinData;
     if (body.meta !== undefined) updateData.meta = body.meta;
     if (body.tags !== undefined) updateData.tags = body.tags;
-    if (body.isActive !== undefined) updateData.is_active = body.isActive;
+    // ⛔ SAFETY GUARD: is_active MUST go through the dedicated activation endpoints:
+    //   - Activate:   POST   /api/canvas-workflows/[id]/activate
+    //   - Deactivate: DELETE /api/canvas-workflows/[id]/activate
+    //
+    // Bypassing this causes "ghost active" workflows: is_active=true in DB but no
+    // trigger (schedule job / webhook / polling) is actually registered — silent failure.
+    if (body.isActive !== undefined) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            'Cannot set is_active via PATCH. ' +
+            'Use POST /api/canvas-workflows/[id]/activate to activate, ' +
+            'or DELETE /api/canvas-workflows/[id]/activate to deactivate.',
+          code: 'USE_ACTIVATE_ENDPOINT',
+        },
+        { status: 400 },
+      );
+    }
     if (body.isArchived !== undefined) updateData.is_archived = body.isArchived;
 
     const { data: updatedWorkflow, error: updateError } = await supabaseRLS

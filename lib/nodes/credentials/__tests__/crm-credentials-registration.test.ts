@@ -168,10 +168,12 @@ for (const chain of EXECUTOR_CHAIN) {
   if (mapping) {
     // 4b. Credential type matches what's registered
     const credType = mapping.credentialType;
-    const registeredCred = CredentialRegistry.getByName(credType);
+    // Guard: credType must be a non-empty string to pass to getByName()
+    const credTypeStr = typeof credType === 'string' && credType.length > 0 ? credType : '';
+    const registeredCred = credTypeStr ? CredentialRegistry.getByName(credTypeStr) : undefined;
     assert(
       registeredCred !== undefined,
-      `credentialMap type '${credType}' exists in CredentialRegistry`,
+      `credentialMap type '${credTypeStr}' exists in CredentialRegistry`,
     );
 
     // 4c. Service type is set
