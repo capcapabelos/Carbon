@@ -793,6 +793,15 @@ if _allowed_ancestors:
         "    'xsrf_cookie_kwargs': {'samesite': 'None', 'secure': True},\n"
         "}\n"
         "c.LabApp.expose_app_in_browser = True\n"
+        # Phase 5 — expose dot-prefixed dirs (.env-meta/) via the\n"
+        # contents API. Default Jupyter behavior treats them as hidden\n"
+        # and returns 404 when JupyterLab tries to docmanager:open\n"
+        # `.env-meta/manifest.yaml`. allow_hidden is the global toggle;\n"
+        # FileContentsManager.allow_hidden propagates it for the actual\n"
+        # contents handler. Both needed across Jupyter Server versions.\n"
+        "c.ServerApp.allow_hidden = True\n"
+        "c.ContentsManager.allow_hidden = True\n"
+        "c.FileContentsManager.allow_hidden = True\n"
         f"os.environ['STORELY_THEME_BRIDGE_ORIGINS'] = {','.join(_allowed_ancestors)!r}\n"
         f"os.environ['STORELY_SNIPPET_BRIDGE_ORIGINS'] = {','.join(_allowed_ancestors)!r}\n",
         encoding="utf-8",
