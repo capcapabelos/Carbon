@@ -58,7 +58,7 @@ RUN echo 'root ALL=(ALL) NOPASSWD: /usr/sbin/useradd, /usr/sbin/userdel, /usr/sb
 # built against so behavior is identical between the old separate-
 # service deployment and this sidecar layout.
 RUN curl -L "https://micro.mamba.pm/api/micromamba/linux-64/2.0.5" \
-    | tar -xj -C /usr/local --strip-components=1 bin/micromamba \
+    | tar -xj -C /usr/local bin/micromamba \
  && /usr/local/bin/micromamba --version
 
 # Install our Python deps into the base image's existing /srv/venv
