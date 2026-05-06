@@ -19,6 +19,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import styles from './actions.module.css';
 import RawPreviewModal from './RawPreviewModal';
 import SchemaTableView from './SchemaTableView';
+import DatasetImpactPanel from './DatasetImpactPanel';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
 
 // ============================================================================
@@ -91,7 +92,7 @@ interface DatasetDetailViewProps {
   onBack: () => void;
 }
 
-type DsTab = 'preview' | 'history' | 'details';
+type DsTab = 'preview' | 'history' | 'details' | 'impact';
 type SidebarTab = 'about' | 'columns' | 'schedules';
 type DetailSection = 'about' | 'schema' | 'files' | 'sync-status';
 
@@ -415,6 +416,7 @@ export default function DatasetDetailView({
     { id: 'preview', label: 'Preview' },
     { id: 'history', label: 'History' },
     { id: 'details', label: 'Details' },
+    { id: 'impact', label: 'Impact' },
   ];
 
   return (
@@ -952,6 +954,11 @@ export default function DatasetDetailView({
               )}
             </div>
           </>
+        )}
+
+        {/* ══════════ IMPACT TAB — Phase 3 schema dependency report ══════════ */}
+        {activeTab === 'impact' && dsRecord?.id && (
+          <DatasetImpactPanel datasetId={dsRecord.id} />
         )}
       </div>
 

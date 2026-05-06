@@ -117,6 +117,66 @@ export interface DatasetRowsResponse {
 }
 
 // ─────────────────────────────────────────────────────────────────
+// Datasets — non-tabular files
+// ─────────────────────────────────────────────────────────────────
+
+/** One entry of a non-tabular (`content_type='file'`) dataset's
+ *  manifest. Each uploaded file is one row in `dataset_rows` with
+ *  this shape; the kernel reads it via `Dataset.files().list()` and
+ *  downloads the bytes via the signed URL. */
+export interface DatasetFileEntry {
+  filename: string;
+  sizeBytes: number;
+  mimeType: string | null;
+  /** Short-lived signed URL (~10 min) the kernel can GET to fetch
+   *  the bytes. Re-issued on every call to /files; the kernel never
+   *  caches it across calls. */
+  downloadUrl: string;
+  /** Seconds until the signed URL stops working. */
+  expiresIn: number;
+  uploadedAt: string;
+}
+
+/** Response of GET /api/sdk/v1/datasets/{nameOrId}/files. Only valid
+ *  for datasets with `content_type='file'`; others return 400
+ *  NOT_A_FILE_DATASET. */
+export interface DatasetFilesResponse {
+  id: string;
+  name: string;
+  files: DatasetFileEntry[];
+}
+
+/** Response of POST /api/sdk/v1/datasets/{nameOrId}/files/upload.
+ *
+ *  The endpoint handles three cases:
+ *    a) content_type='file'   → append/replace the file in the
+ *                                manifest (idempotent on filename).
+ *    b) content_type='table' + row_count=0 → convert the dataset to
+ *                                'file' (seed manifest schema, emit
+ *                                a new schema version with origin='sdk'),
+ *                                then store the file.
+ *    c) content_type='table' + row_count>0 → 400 NOT_A_FILE_DATASET
+ *                                (would discard tabular rows).
+ *
+ *  `converted` is true on path (b); the SDK can surface a one-time
+ *  notice to the user. `replaced` is true if the filename already
+ *  existed in the manifest and we overwrote it.
+ */
+export interface FileUploadResponse {
+  file: {
+    filename: string;
+    sizeBytes: number;
+    mimeType: string | null;
+    storagePath: string;
+    uploadedAt: string;
+  };
+  totalFiles: number;
+  totalSizeBytes: number;
+  converted: boolean;
+  replaced: boolean;
+}
+
+// ─────────────────────────────────────────────────────────────────
 // Datasets — version history
 // ─────────────────────────────────────────────────────────────────
 
@@ -153,15 +213,55 @@ export interface DatasetVersionsResponse {
 /** Reserved enum — v1 only accepts 'replace'. 'append' rejects 400. */
 export type SdkTransactionMode = 'replace' | 'append';
 
+/**
+ * Per-transaction schema policy. Phase 4 of schema enforcement.
+ *
+ *   'strict'  — commit fails with SCHEMA_MISMATCH if the staged
+ *               rows' inferred column shape doesn't fit
+ *               `datasets.schema` (within compatGroup tolerance).
+ *               Empty/null declared schema is the bootstrap case:
+ *               the first write seeds it from inference.
+ *   'evolve'  — commit accepts whatever shape the staged rows
+ *               infer to, advances `datasets.schema` accordingly,
+ *               and emits a new dataset_schema_versions row with
+ *               origin='sdk'. Consumers may be flagged as breaking
+ *               by Phase 3e.
+ *
+ * Default is 'strict' — the safe posture for shared workspaces.
+ */
+export type SdkValidationMode = 'strict' | 'evolve';
+
 /** Body of POST /api/sdk/v1/datasets/{nameOrId}/transactions. */
 export interface OpenTransactionRequest {
   mode: SdkTransactionMode;
+  /** Optional. Defaults to 'strict' server-side. */
+  validation?: SdkValidationMode;
 }
 
 export interface OpenTransactionResponse {
   transactionId: string;
   createdAt: string; // ISO 8601
   mode: SdkTransactionMode;
+  validation: SdkValidationMode;
+}
+
+/**
+ * Detail payload that accompanies a SCHEMA_MISMATCH commit response.
+ * The shapes are exposed verbatim so the Python SDK can surface
+ * specific column-level errors instead of a vague "schema didn't
+ * match".
+ */
+export interface SchemaMismatchDetails {
+  /** Columns present in the staged rows that aren't declared. */
+  extraColumns: string[];
+  /** Columns declared as non-nullable that the staged rows omit. */
+  missingRequired: string[];
+  /** Columns whose inferred type crosses compatGroups vs declared. */
+  typeMismatches: Array<{
+    column: string;
+    declared: string;
+    received: string;
+  }>;
 }
 
 /** Body of POST .../transactions/{txnId}/rows. */
@@ -216,6 +316,7 @@ export type SdkErrorCode =
   | 'INVALID_INPUT'
   | 'SCHEMA_MISMATCH'
   | 'TRANSACTION_CLOSED'
+  | 'NOT_A_FILE_DATASET'
   // Server-side
   | 'INTERNAL_ERROR';
 
@@ -237,5 +338,6 @@ export const SDK_ERROR_STATUS: Record<SdkErrorCode, number> = {
   INVALID_INPUT: 400,
   SCHEMA_MISMATCH: 409,
   TRANSACTION_CLOSED: 409,
+  NOT_A_FILE_DATASET: 400,
   INTERNAL_ERROR: 500,
 };

@@ -14,6 +14,7 @@ import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getMLTrainingQueue } from '@/lib/queues/definitions';
 import { queueLogger } from '@/lib/logger';
+import { registerSchemaDependency } from '@/lib/datasets/schemaDependencies';
 import type { TrainingRunConfig, TrainingRun, RunStatus } from '../types';
 import { findOrCreateSnapshot } from './snapshots';
 
@@ -140,6 +141,33 @@ export async function createTrainingRun(
 
   // Stamp the run with its BullMQ job_id for traceability.
   await db.from('ml_training_runs').update({ bullmq_job_id: jobId }).eq('id', inserted.id);
+
+  // Phase 3: register the run's schema dependency on the source
+  // dataset. column_refs = feature_columns + target. follow_mode is
+  // 'auto_head' because ML runs intentionally consume live data —
+  // breaking schema changes mean retraining, not auto-rebinding.
+  // Snapshot isolation gives us safety while the run is alive; the
+  // dependency tells the impact panel WHICH runs need attention
+  // when the dataset's schema moves.
+  const features = (input.config.feature_columns ?? []).filter(
+    (c): c is string => typeof c === 'string' && c.length > 0,
+  );
+  const target =
+    typeof input.config.target_column === 'string' && input.config.target_column.length > 0
+      ? [input.config.target_column]
+      : [];
+  await registerSchemaDependency({
+    workspaceId: input.workspaceId,
+    consumerKind: 'ml_training_run',
+    consumerId: inserted.id,
+    datasetId: input.datasetId,
+    columnRefs: [...features, ...target],
+    followMode: 'auto_head',
+    metadata: {
+      snapshotId: snapshot.id,
+      target: input.config.target_column ?? null,
+    },
+  });
 
   queueLogger.info({
     runId: inserted.id,

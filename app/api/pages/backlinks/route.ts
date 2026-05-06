@@ -23,49 +23,84 @@ export async function GET(request: NextRequest) {
   const pageId = url.searchParams.get('pageId');
 
   // Case 1: Inbound links (Who links to this resource?)
+  //
+  // Manual 2-step join — instead of relying on PostgREST's embed
+  // syntax (`project_files!inner(...)`), which intermittently fails
+  // with PGRST200 when the schema cache loses sight of the
+  // page_backlinks → project_files FK. Both queries hit indexed
+  // columns and RLS scopes each one independently, so tenancy
+  // semantics + ordering are unchanged from the original embed.
   if (resourceId) {
-    let query = supabaseRLS
+    let backlinksQuery = supabaseRLS
       .from('page_backlinks')
-      .select(`
-        id,
-        resource_id,
-        resource_type,
-        resource_name,
-        block_id,
-        block_type,
-        created_at,
-        project_files!inner (
-          id,
-          name,
-          updated_at,
-          project_id
-        )
-      `)
+      .select(
+        'id, page_file_id, resource_id, resource_type, resource_name, block_id, block_type, created_at',
+      )
       .eq('resource_id', resourceId)
       .order('created_at', { ascending: false });
 
     if (resourceType) {
-      query = query.eq('resource_type', resourceType);
+      backlinksQuery = backlinksQuery.eq('resource_type', resourceType);
     }
 
-    const { data, error } = await query;
-
-    if (error) {
-      console.error('[Backlinks API] Error fetching inbound links:', error);
-      return NextResponse.json({ error: error.message }, { status: 500 });
+    const { data: rawBacklinks, error: blErr } = await backlinksQuery;
+    if (blErr) {
+      console.error('[Backlinks API] Error fetching inbound links:', blErr);
+      return NextResponse.json({ error: blErr.message }, { status: 500 });
     }
 
-    // Format the response
-    const backlinks = (data || []).map((row: any) => ({
-      id: row.id,
-      block_id: row.block_id,
-      block_type: row.block_type,
-      created_at: row.created_at,
-      pageId: row.project_files.id,
-      pageName: row.project_files.name,
-      projectId: row.project_files.project_id,
-      updatedAt: row.project_files.updated_at,
-    }));
+    const rows = rawBacklinks ?? [];
+    if (rows.length === 0) {
+      return NextResponse.json({ backlinks: [] });
+    }
+
+    const pageFileIds = Array.from(
+      new Set(
+        rows
+          .map((r: any) => r.page_file_id)
+          .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0),
+      ),
+    );
+
+    let pageFiles: Array<{
+      id: string;
+      name: string;
+      updated_at: string | null;
+      project_id: string | null;
+    }> = [];
+    if (pageFileIds.length > 0) {
+      const { data: pfData, error: pfErr } = await supabaseRLS
+        .from('project_files')
+        .select('id, name, updated_at, project_id')
+        .in('id', pageFileIds);
+      if (pfErr) {
+        console.error('[Backlinks API] Error fetching project_files:', pfErr);
+        return NextResponse.json({ error: pfErr.message }, { status: 500 });
+      }
+      pageFiles = (pfData ?? []) as typeof pageFiles;
+    }
+
+    const fileMap = new Map(pageFiles.map((f) => [f.id, f]));
+
+    // Drop rows whose page_file is missing — mirrors `!inner` semantics
+    // (RLS may also hide files the caller can't read, in which case the
+    // backlink reference is meaningless to surface).
+    const backlinks = rows
+      .map((row: any) => {
+        const file = fileMap.get(row.page_file_id);
+        if (!file) return null;
+        return {
+          id: row.id,
+          block_id: row.block_id,
+          block_type: row.block_type,
+          created_at: row.created_at,
+          pageId: file.id,
+          pageName: file.name,
+          projectId: file.project_id,
+          updatedAt: file.updated_at,
+        };
+      })
+      .filter((x: any) => x !== null);
 
     return NextResponse.json({ backlinks });
   }

@@ -1,0 +1,77 @@
+// app/api/sdk/v1/healthz/strict/route.ts
+//
+// GET /api/sdk/v1/healthz/strict
+// Auth: Authorization: Bearer <kernel JWT>
+// → 200 { ok: true,  checks: [...] }    todo OK
+// → 503 { ok: false, checks: [...] }    al menos un componente falla
+//
+// Pre-flight self-check del Frente A. La SDK Python lo invoca una
+// vez por sesión de kernel antes de la primera operación real. Si
+// devuelve 503, la SDK aborta con NodeDeploymentError listando los
+// componentes que faltan, en vez de dejar al usuario chocarse con
+// 500s opacos cuando una migración no se aplicó.
+//
+// Componentes verificados (ver sdk_healthz_strict() en
+// 20260635_sdk_healthz_strict_function.sql):
+//   · Columnas críticas de sdk_dataset_transactions y datasets.
+//   · RPCs SDK presentes (commit/append/abort + record_schema_version).
+//   · Bucket dataset-files.
+//   · FK legacy de dataset_rows.transaction_id NO presente.
+//
+// Auth: kernel JWT (mismo gating que el resto de /api/sdk/v1/*).
+// Que un kernel pueda saber el estado de su propia infraestructura
+// es el contrato del paradigma — no es info filtrable.
+
+import { NextRequest, NextResponse } from 'next/server';
+
+import supabaseAdmin from '@/lib/db/client';
+import { authenticateSdkRequest } from '@/lib/sdk/auth';
+import { sdkError } from '@/lib/sdk/error';
+
+interface HealthCheck {
+  component: string;
+  ok: boolean;
+  detail: string;
+}
+
+interface HealthzResponse {
+  ok: boolean;
+  checks: HealthCheck[];
+  /** When ok=false, the names of the components that failed. The
+   *  Python SDK uses this directly in the NodeDeploymentError
+   *  exception's `missing` attribute. */
+  missing: string[];
+}
+
+export async function GET(req: NextRequest) {
+  const auth = await authenticateSdkRequest(req);
+  if (!auth.ok) return auth.response;
+
+  const { data, error } = await supabaseAdmin.rpc('sdk_healthz_strict');
+  if (error) {
+    return sdkError(
+      'INTERNAL_ERROR',
+      `healthz check failed to execute: ${error.message}`,
+    );
+  }
+
+  const checks = ((data ?? []) as HealthCheck[]).map((c) => ({
+    component: String(c.component ?? ''),
+    ok: !!c.ok,
+    detail: String(c.detail ?? ''),
+  }));
+
+  const missing = checks.filter((c) => !c.ok).map((c) => c.component);
+  const allOk = missing.length === 0;
+
+  const body: HealthzResponse = {
+    ok: allOk,
+    checks,
+    missing,
+  };
+
+  return NextResponse.json(body, {
+    status: allOk ? 200 : 503,
+    headers: { 'Cache-Control': 'no-store, max-age=0' },
+  });
+}

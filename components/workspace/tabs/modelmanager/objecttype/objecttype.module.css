@@ -139,6 +139,13 @@
   background: rgba(207, 34, 46, 0.08);
 }
 
+/* Advisory variant — amber (deprecated property bindings).
+   Used when there is no missing PK/title (which would be critical),
+   only Phase 5 reconciler-stamped properties to surface. */
+.otSchemaWarnIconAdvisory:hover {
+  background: rgba(217, 130, 43, 0.1);
+}
+
 .otSchemaTooltip {
   position: fixed;
   z-index: 10001;
@@ -170,6 +177,15 @@
 @keyframes otSchemaTooltipIn {
   from { opacity: 0; transform: translateX(-50%) translateY(2px); }
   to   { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+/* Advisory tooltip variant for the amber sidebar icon. */
+.otSchemaTooltipAdvisory {
+  background: #d9822b;
+  box-shadow: 0 4px 16px rgba(217, 130, 43, 0.35);
+}
+.otSchemaTooltipArrowAdvisory {
+  border-bottom-color: #d9822b;
 }
 
 .otSidebarInfo {
@@ -317,6 +333,26 @@
 }
 .otSchemaBannerAction:hover {
   background: rgba(207, 34, 46, 0.12);
+}
+
+/* Advisory banner variant — amber palette mirroring DeprecationBadge.
+   Same layout as the critical banner; only colors swap so the user can
+   distinguish "blocked" (red) from "stale binding, still indexable"
+   (amber) at a glance. */
+.otSchemaBannerAdvisory {
+  background: rgba(217, 130, 43, 0.06);
+  border-color: rgba(217, 130, 43, 0.2);
+}
+.otSchemaBannerAdvisory .otSchemaBannerText {
+  color: #8b5a14;
+}
+.otSchemaBannerAdvisory .otSchemaBannerAction {
+  color: #8b5a14;
+  background: rgba(217, 130, 43, 0.08);
+  border-color: rgba(217, 130, 43, 0.28);
+}
+.otSchemaBannerAdvisory .otSchemaBannerAction:hover {
+  background: rgba(217, 130, 43, 0.16);
 }
 
 .otContentInner {

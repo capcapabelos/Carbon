@@ -2,15 +2,21 @@
 //
 // POST /api/sdk/v1/datasets/{nameOrId}/transactions
 // Auth: Authorization: Bearer <kernel JWT>
-// Body: { mode: "replace" }
+// Body: { mode: "replace", validation?: "strict" | "evolve" }
 // → 200 OpenTransactionResponse
 //
 // First step of an SDK write. Allocates a transaction row in
-// dataset_transactions; the txn id flows back to the kernel and is
-// the path-segment for subsequent /rows /commit /abort calls.
+// sdk_dataset_transactions; the txn id flows back to the kernel
+// and is the path-segment for subsequent /rows /commit /abort calls.
 //
 // v1 only accepts `mode: "replace"`. Future modes ("append",
 // "incremental") would relax the commit-side DELETE; reserved.
+//
+// `validation` selects the schema policy at commit (Phase 4):
+//   · 'strict' (default) — staged shape must match datasets.schema
+//                          within compatGroup tolerance.
+//   · 'evolve'           — staged shape advances datasets.schema and
+//                          emits a new schema version.
 
 import { NextRequest, NextResponse } from 'next/server';
 
@@ -51,6 +57,14 @@ export async function POST(
     );
   }
 
+  const validation = body?.validation ?? 'strict';
+  if (validation !== 'strict' && validation !== 'evolve') {
+    return sdkError(
+      'INVALID_INPUT',
+      `validation must be "strict" or "evolve" (got ${JSON.stringify(validation)}).`,
+    );
+  }
+
   const resolved = await resolveDatasetForKernel(ref, auth.claims.ws);
   if (resolved.kind === 'not_found') {
     return sdkError(
@@ -72,10 +86,11 @@ export async function POST(
       dataset_id: ds.id,
       workspace_id: ds.workspaceId,
       mode,
+      validation_mode: validation,
       status: 'open',
       created_by: auth.claims.sub,
     })
-    .select('id, mode, created_at')
+    .select('id, mode, validation_mode, created_at')
     .single();
 
   if (error || !data) {
@@ -89,6 +104,7 @@ export async function POST(
     transactionId: String(data.id),
     createdAt: String(data.created_at),
     mode: data.mode as 'replace',
+    validation: data.validation_mode as 'strict' | 'evolve',
   };
   return NextResponse.json(res, {
     headers: { 'Cache-Control': 'no-store, max-age=0' },

@@ -32,6 +32,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { enrichDatasetsWithOrphanFlag } from '@/lib/datasets/orphan-rebirth';
 import { requirePermission } from '@/lib/graphs/auth';
+import {
+  syncDashboardSchemaDependencies,
+  dropDashboardSchemaDependencies,
+} from '@/lib/datasets/dashboardDependencies';
 
 // ── Enrich object_type / object files with icon & color from object_types ──
 async function enrichObjectFiles(files: any[]) {
@@ -943,6 +947,20 @@ async function handlePUT(request: NextRequest) {
       .eq('file_id', id);
   }
 
+  // Phase 3b: when a dashboard's metadata.widgets[] changes, sync
+  // the schema_dependencies for each widget. Idempotent — runs even
+  // when widgets weren't touched. Best-effort: errors don't block
+  // the PUT response.
+  if (
+    type === 'file' &&
+    data &&
+    (data as { type?: string }).type === 'dashboard' &&
+    safeFields.metadata !== undefined
+  ) {
+    const widgets = (safeFields.metadata as { widgets?: unknown })?.widgets;
+    await syncDashboardSchemaDependencies(String(data.id), workspaceId, widgets);
+  }
+
   return NextResponse.json({ [type === 'project' ? 'project' : 'file']: data });
 }
 
@@ -1009,6 +1027,17 @@ async function handleDELETE(request: NextRequest) {
 
   if (permanent) {
     // Hard delete — permanently remove + cascade to datasets
+    // Phase 3b: capture file type FIRST so we can scrub schema
+    // dependencies for dashboards before the row vanishes.
+    const { data: fileBeforeDelete } = await supabaseRLS
+      .from('project_files')
+      .select('id, type')
+      .eq('id', id)
+      .maybeSingle();
+    if (fileBeforeDelete?.type === 'dashboard') {
+      await dropDashboardSchemaDependencies(String(fileBeforeDelete.id), workspaceId);
+    }
+
     // 1. Delete associated dataset_rows and datasets if this is a dataset file
     const { data: linkedDatasets } = await supabaseRLS
       .from('datasets')

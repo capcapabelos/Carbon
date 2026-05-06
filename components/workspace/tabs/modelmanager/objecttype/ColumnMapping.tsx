@@ -11,6 +11,7 @@ import { renderDataTypeIcon } from './IconColorPicker';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import PropertySidebar from './PropertySidebar';
 import { PkBadge, TitleBadge, RoleTooltip, formatTypeLabel } from './PropertyRoleBadges';
+import DeprecationBadge from './schema-resolution/DeprecationBadge';
 
 interface Props {
   objectType: ObjectTypeData;
@@ -324,6 +325,60 @@ export default function ColumnMapping({ objectType, properties, userId, onProper
                 <span style={{ flex: 1, fontSize: 13, fontWeight: 600, color: 'var(--ws-text, #24292f)' }}>
                   {ds.dataset_name || 'Dataset'}
                 </span>
+                {/* Phase D — pending deprecation count for this dataset's
+                    mapped properties. Renders as a tiny amber pill when
+                    any of the columns this dataset backs are stamped
+                    deprecated_at, so the user can spot which dataset
+                    needs attention without expanding it. */}
+                {(() => {
+                  const dsDeprecated = properties.filter(
+                    (p) =>
+                      !!p.deprecated_at &&
+                      (p.source_dataset_id === ds.dataset_id ||
+                        (!p.source_dataset_id &&
+                          p.source !== 'enrichment' &&
+                          p.source !== 'manual' &&
+                          p.source !== 'computed')),
+                  ).length;
+                  if (dsDeprecated === 0) return null;
+                  return (
+                    <span
+                      title={`${dsDeprecated} deprecated binding${dsDeprecated === 1 ? '' : 's'}`}
+                      style={{
+                        flexShrink: 0,
+                        padding: '2px 7px',
+                        fontSize: 10,
+                        fontWeight: 700,
+                        letterSpacing: '0.04em',
+                        textTransform: 'uppercase',
+                        background: 'rgba(217,130,43,0.12)',
+                        border: '1px solid rgba(217,130,43,0.26)',
+                        color: '#d9822b',
+                        borderRadius: 3,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 3,
+                      }}
+                    >
+                      <svg
+                        width="9"
+                        height="9"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden
+                      >
+                        <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                        <line x1="12" y1="9" x2="12" y2="13" />
+                        <line x1="12" y1="17" x2="12.01" y2="17" />
+                      </svg>
+                      {dsDeprecated} deprecated
+                    </span>
+                  );
+                })()}
                 {/* Three-dot menu */}
                 <button
                   ref={el => { if (el) menuBtnRefs.current.set(ds.dataset_id, el); }}
@@ -401,6 +456,13 @@ export default function ColumnMapping({ objectType, properties, userId, onProper
                             <span style={{ fontSize: 13, color: 'var(--ws-text, #24292f)', fontWeight: 500 }}>{mappedProp.display_name}</span>
                             {objectType.primary_key_column === mappedProp.column_name && <PkBadge />}
                             {objectType.title_column === mappedProp.column_name && <TitleBadge />}
+                            {mappedProp.deprecated_at && (
+                              <DeprecationBadge
+                                property={mappedProp}
+                                variant="compact"
+                                onOpenProperty={(propId) => setSelectedPropId(propId)}
+                              />
+                            )}
                             {mappedProp.searchable && (
                               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#1a7f37" strokeWidth="2" strokeLinecap="round" style={{ flexShrink: 0 }}>
                                 <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />

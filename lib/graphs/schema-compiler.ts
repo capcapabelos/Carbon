@@ -7,6 +7,10 @@
  */
 
 import workerDb from '@/lib/db/worker-pool';
+import {
+  registerSchemaDependency,
+  unregisterSchemaDependency,
+} from '@/lib/datasets/schemaDependencies';
 import type {
   SchemaExtractionResult,
   Diagnostic,
@@ -277,6 +281,43 @@ export async function compileSchema(
   if (status === 'valid') {
     await manageIndexes(result.catalogId, extraction);
   }
+
+  // ── Phase 3 of schema-enforcement: declare dataset dependencies.
+  // Aggregate every column the catalog reads, grouped by dataset_id.
+  // Drop the old set first (the recompile may have changed which
+  // datasets are referenced) and re-register the current truth.
+  // Both valid and invalid catalogs participate — knowing what an
+  // invalid catalog WANTED is itself useful debugging info.
+  await unregisterSchemaDependency('graph_catalog', result.catalogId);
+  const refsByDataset = new Map<string, Set<string>>();
+  for (const node of result.nodeLabels) {
+    if (!node.datasetId) continue;
+    const refs = refsByDataset.get(node.datasetId) ?? new Set<string>();
+    for (const c of node.idColumns) refs.add(c);
+    for (const p of node.properties) refs.add(p.column);
+    refsByDataset.set(node.datasetId, refs);
+  }
+  for (const edge of result.edgeLabels) {
+    if (!edge.datasetId) continue;
+    const refs = refsByDataset.get(edge.datasetId) ?? new Set<string>();
+    if (edge.fromColumn) refs.add(edge.fromColumn);
+    if (edge.toColumn) refs.add(edge.toColumn);
+    for (const p of edge.properties) refs.add(p.column);
+    refsByDataset.set(edge.datasetId, refs);
+  }
+  await Promise.all(
+    Array.from(refsByDataset.entries()).map(([datasetId, refs]) =>
+      registerSchemaDependency({
+        workspaceId,
+        consumerKind: 'graph_catalog',
+        consumerId: result.catalogId,
+        datasetId,
+        columnRefs: Array.from(refs),
+        followMode: 'auto_compatible',
+        metadata: { graphId, status },
+      }),
+    ),
+  );
 
   return {
     id: result.catalogId,

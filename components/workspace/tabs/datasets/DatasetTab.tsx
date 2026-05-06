@@ -30,6 +30,7 @@ import CreateDatasetModal from './CreateDatasetModal';
 import ImportDropZone from './ImportDropZone';
 import RowContextMenu from './RowContextMenu';
 import RowEditPanel from './RowEditPanel';
+import ColumnEditPanel from './ColumnEditPanel';
 import DatasetContextMenu from './DatasetContextMenu';
 import DropConfirmDialog from './DropConfirmDialog';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
@@ -223,11 +224,11 @@ type ViewTab = 'data' | 'schema' | 'api';
 
 interface SqlResult { columns: string[]; rows: Record<string, any>[]; time: number; error?: string }
 
-function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRows, columns, onPageChange, onRefresh, onImported, onSelectRow, onEditRow, onDeleteRow, selectedRow, userId, darkMode, allDatasets, readOnly, insertRef, filterSearch, onFilterChange }: {
+function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRows, columns, onPageChange, onRefresh, onImported, onSelectRow, onEditRow, onEditColumn, onDeleteRow, selectedRow, userId, darkMode, allDatasets, readOnly, insertRef, filterSearch, onFilterChange }: {
   dataset: DatasetRecord; rows: DatasetRow[]; totalRows: number; page: number; pageSize: number;
   hasMore: boolean; loadingRows: boolean; columns: SchemaColumn[];
   onPageChange: (p: number) => void; onRefresh: () => void; onImported: () => void;
-  onSelectRow: (row: Record<string, any> | null) => void; onEditRow: (row: Record<string, any>) => void; onDeleteRow: (row: Record<string, any>) => void; selectedRow: Record<string, any> | null;
+  onSelectRow: (row: Record<string, any> | null) => void; onEditRow: (row: Record<string, any>) => void; onEditColumn?: (colName: string) => void; onDeleteRow: (row: Record<string, any>) => void; selectedRow: Record<string, any> | null;
   userId: string; darkMode: boolean; allDatasets: DatasetRecord[]; readOnly: boolean;
   insertRef?: React.MutableRefObject<(text: string) => void>;
   filterSearch: string;
@@ -615,6 +616,24 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
                              sortCol === col.name && sortDir === 'desc' ? <ArrowDown size={11} style={{ color: '#2D8659' }} /> :
                              <ArrowUpDown size={11} />}
                           </span>
+                          {/* Per-column edit affordance — only on non-synced
+                              datasets. Hidden by default; revealed on the
+                              header's hover via the s.thEditBtn rule. Click
+                              stops propagation so it doesn't trigger sort. */}
+                          {!readOnly && onEditColumn && (
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); onEditColumn(col.name); }}
+                              className={s.thEditBtn}
+                              title={`Edit "${col.name}"`}
+                              aria-label={`Edit column ${col.name}`}
+                            >
+                              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
+                                <path d="M18.5 2.5a2.121 2.121 0 113 3L12 15l-4 1 1-4 9.5-9.5z" />
+                              </svg>
+                            </button>
+                          )}
                         </div>
                       </th>
                     ))}
@@ -840,6 +859,11 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [cloneSource, setCloneSource] = useState<DatasetRecord | null>(null);
   const [editingRow, setEditingRow] = useState<Record<string, any> | null>(null);
+  // Column-edit overlay state. Stores the column NAME (not the
+  // SchemaColumn) so the panel always reads from the live `columns`
+  // array — that way a successful save's refetch flushes the latest
+  // shape into the panel without staleness.
+  const [editingColumnName, setEditingColumnName] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DatasetRecord | null>(null);
 
   const dataset = datasets.find(d => d.id === selectedId) || null;
@@ -983,7 +1007,7 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
       <Sidebar datasets={datasets} selected={selectedId} search={sidebarSearch} loading={loadingList} onSelect={handleSelectDataset} onSearchChange={setSidebarSearch} onInsertName={(t) => insertRef.current(t)} onCreateNew={() => setShowCreateModal(true)} onDeleteDataset={(ds) => setDropTarget(ds)} onCloneDataset={(ds) => { setCloneSource(ds); setShowCreateModal(true); }} />
       {dataset ? (
         <>
-          <DataGrid dataset={dataset} rows={rows} totalRows={totalRows} page={page} pageSize={PAGE_SIZE} hasMore={hasMore} loadingRows={loadingRows} columns={columns} onPageChange={handlePageChange} onRefresh={fetchRows} onImported={() => { fetchDatasets(dataset.id); fetchRows(); }} onSelectRow={setSelectedRow} onEditRow={setEditingRow} onDeleteRow={handleDeleteRow} selectedRow={selectedRow} userId={userId} darkMode={darkMode} allDatasets={datasets} readOnly={dataset.sync_active} insertRef={insertRef} filterSearch={filterSearch} onFilterChange={setFilterSearch} />
+          <DataGrid dataset={dataset} rows={rows} totalRows={totalRows} page={page} pageSize={PAGE_SIZE} hasMore={hasMore} loadingRows={loadingRows} columns={columns} onPageChange={handlePageChange} onRefresh={fetchRows} onImported={() => { fetchDatasets(dataset.id); fetchRows(); }} onSelectRow={setSelectedRow} onEditRow={setEditingRow} onEditColumn={setEditingColumnName} onDeleteRow={handleDeleteRow} selectedRow={selectedRow} userId={userId} darkMode={darkMode} allDatasets={datasets} readOnly={dataset.sync_active} insertRef={insertRef} filterSearch={filterSearch} onFilterChange={setFilterSearch} />
           {selectedRow && <RowInspector row={selectedRow} columns={columns} onClose={() => setSelectedRow(null)} />}
         </>
       ) : (
@@ -1009,6 +1033,33 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
         </div>,
         document.body,
       )}
+
+      {/* Column edit panel — only on editable datasets. The trigger
+          in DataGrid header hides on synced datasets, but we belt-
+          and-suspenders gate the mount too. Successful save refetches
+          the dataset (so columns shape refreshes) AND the rows page
+          (so cells render with the new types). */}
+      {editingColumnName && dataset && !dataset.sync_active && typeof document !== 'undefined' && (() => {
+        const target = columns.find(c => c.name === editingColumnName);
+        if (!target) return null;
+        return createPortal(
+          <div className={s.editOverlay} onClick={e => { if (e.target === e.currentTarget) setEditingColumnName(null); }}>
+            <ColumnEditPanel
+              column={target}
+              allColumns={columns}
+              datasetName={dataset.display_name || dataset.name}
+              datasetId={dataset.id}
+              onSaved={() => {
+                setEditingColumnName(null);
+                fetchDatasets(dataset.id);
+                fetchRows();
+              }}
+              onClose={() => setEditingColumnName(null)}
+            />
+          </div>,
+          document.body,
+        );
+      })()}
 
       {showCreateModal && (
         <CreateDatasetModal

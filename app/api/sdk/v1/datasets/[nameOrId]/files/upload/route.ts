@@ -1,0 +1,321 @@
+// app/api/sdk/v1/datasets/[nameOrId]/files/upload/route.ts
+//
+// POST /api/sdk/v1/datasets/{nameOrId}/files/upload  (multipart/form-data)
+//   fields: file (single binary, ≤100 MB)
+//           filename (optional override; defaults to file.name)
+// Auth: Authorization: Bearer <kernel JWT>
+// → 200 FileUploadResponse
+//
+// The kernel-side counterpart of the user-driven "From computer"
+// upload. Backs `Dataset.upload_directory(path)` in the Python SDK,
+// which iterates a local directory and POSTs each file here in turn.
+//
+// Three accepted dataset states:
+//   a) content_type='file'   →  append/replace by filename. Storage
+//                                upload uses upsert=true; the manifest
+//                                row is UPSERTed on filename match.
+//                                Idempotent on rerun.
+//   b) content_type='table' + row_count=0  →  promote pristine
+//                                tabular dataset to 'file': seed the
+//                                manifest schema (filename, size_bytes,
+//                                mime_type, storage_path, uploaded_at),
+//                                flip storage_backend, emit
+//                                origin='sdk' schema version. The
+//                                response carries `converted: true` so
+//                                the SDK can log a one-time notice.
+//   c) content_type='table' + row_count>0  →  400 NOT_A_FILE_DATASET.
+//                                Tabular rows would be discarded by
+//                                the schema flip; refuse and tell the
+//                                user to start a fresh dataset for
+//                                files.
+//
+// Tenancy: kernel JWT's `ws` claim is the only workspace this
+// endpoint can reach; resolveDatasetForKernel rejects cross-workspace
+// UUIDs with WORKSPACE_MISMATCH (403).
+
+import { NextRequest, NextResponse } from 'next/server';
+
+import supabaseAdmin from '@/lib/db/client';
+import { authenticateSdkRequest } from '@/lib/sdk/auth';
+import { sdkError } from '@/lib/sdk/error';
+import { resolveDatasetForKernel } from '@/lib/sdk/resolveDatasetForKernel';
+import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
+import type { FileUploadResponse } from '@/lib/sdk/types';
+
+const STORAGE_BUCKET = 'dataset-files';
+const MAX_FILE_BYTES = 100 * 1024 * 1024;
+
+const MANIFEST_SCHEMA = [
+  { name: 'filename',     type: 'String',    nullable: false },
+  { name: 'size_bytes',   type: 'Long',      nullable: false },
+  { name: 'mime_type',    type: 'String',    nullable: true  },
+  { name: 'storage_path', type: 'String',    nullable: false },
+  { name: 'uploaded_at',  type: 'Timestamp', nullable: false },
+];
+
+interface ManifestRow {
+  id: string;
+  row_index: number;
+  data: {
+    filename?: unknown;
+    size_bytes?: unknown;
+    [k: string]: unknown;
+  } | null;
+}
+
+function safeFilename(raw: string): string {
+  const base = raw.split(/[\\/]/).pop() ?? raw;
+  return base.replace(/[\x00-\x1f<>:"|?*]/g, '_').slice(0, 240);
+}
+
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ nameOrId: string }> },
+) {
+  const auth = await authenticateSdkRequest(req);
+  if (!auth.ok) return auth.response;
+
+  const { nameOrId } = await params;
+  const ref = nameOrId.trim();
+  if (!ref) return sdkError('INVALID_INPUT', 'nameOrId is required');
+
+  const resolved = await resolveDatasetForKernel(ref, auth.claims.ws);
+  if (resolved.kind === 'not_found') {
+    return sdkError(
+      'DATASET_NOT_FOUND',
+      `No dataset matching "${ref}" in this workspace`,
+    );
+  }
+  if (resolved.kind === 'workspace_mismatch') {
+    return sdkError(
+      'WORKSPACE_MISMATCH',
+      "Dataset is not in the kernel's workspace",
+    );
+  }
+  const ds = resolved.dataset;
+
+  // ── Decide whether this dataset can accept files.
+  const isFileDataset = ds.contentType === 'file';
+  const isPristine = (ds.rowCount ?? 0) === 0;
+
+  if (!isFileDataset && !isPristine) {
+    return sdkError(
+      'NOT_A_FILE_DATASET',
+      `Dataset "${ds.name}" holds ${ds.rowCount} tabular row(s). ` +
+        `upload_directory would discard them; create a fresh dataset ` +
+        `for files instead.`,
+    );
+  }
+
+  let formData: FormData;
+  try {
+    formData = await req.formData();
+  } catch {
+    return sdkError('INVALID_INPUT', 'invalid multipart body');
+  }
+
+  const fileEntry = formData.get('file');
+  if (!(fileEntry instanceof File)) {
+    return sdkError('INVALID_INPUT', 'No file received');
+  }
+
+  const explicit = formData.get('filename');
+  const filename = safeFilename(
+    typeof explicit === 'string' && explicit.trim()
+      ? explicit.trim()
+      : fileEntry.name,
+  );
+
+  if (fileEntry.size > MAX_FILE_BYTES) {
+    return sdkError(
+      'INVALID_INPUT',
+      `File exceeds 100 MB cap (got ${(fileEntry.size / 1024 / 1024).toFixed(1)} MB).`,
+    );
+  }
+  if (fileEntry.size === 0) {
+    return sdkError('INVALID_INPUT', 'File is empty.');
+  }
+
+  const storagePath = `${ds.workspaceId}/${ds.id}/${filename}`;
+  const uploadedAt = new Date().toISOString();
+  const mimeType = fileEntry.type || null;
+
+  // ── Storage upload. Upsert so re-running the same upload_directory
+  //    overwrites the bytes cleanly instead of erroring.
+  const buffer = await fileEntry.arrayBuffer();
+  const { error: upErr } = await supabaseAdmin.storage
+    .from(STORAGE_BUCKET)
+    .upload(storagePath, buffer, {
+      contentType: mimeType ?? 'application/octet-stream',
+      upsert: true,
+    });
+
+  if (upErr) {
+    return sdkError(
+      'INTERNAL_ERROR',
+      `storage upload failed: ${upErr.message}`,
+    );
+  }
+
+  // ── Manifest UPSERT keyed by filename. We don't have a unique
+  //    constraint on (dataset_id, data->>filename) so we look up
+  //    explicitly and either UPDATE or INSERT.
+  const { data: existing, error: lookupErr } = await supabaseAdmin
+    .from('dataset_rows')
+    .select('id, row_index, data')
+    .eq('dataset_id', ds.id)
+    .filter('data->>filename', 'eq', filename)
+    .limit(1)
+    .maybeSingle<ManifestRow>();
+
+  if (lookupErr) {
+    return sdkError(
+      'INTERNAL_ERROR',
+      `manifest lookup failed: ${lookupErr.message}`,
+    );
+  }
+
+  const manifestPayload = {
+    filename,
+    size_bytes: fileEntry.size,
+    mime_type: mimeType,
+    storage_path: storagePath,
+    uploaded_at: uploadedAt,
+  };
+
+  let replaced = false;
+
+  if (existing) {
+    const { error: updErr } = await supabaseAdmin
+      .from('dataset_rows')
+      .update({ data: manifestPayload })
+      .eq('id', existing.id);
+    if (updErr) {
+      return sdkError(
+        'INTERNAL_ERROR',
+        `manifest update failed: ${updErr.message}`,
+      );
+    }
+    replaced = true;
+  } else {
+    // Compute next row_index for this dataset.
+    const { data: maxRow, error: maxErr } = await supabaseAdmin
+      .from('dataset_rows')
+      .select('row_index')
+      .eq('dataset_id', ds.id)
+      .order('row_index', { ascending: false })
+      .limit(1)
+      .maybeSingle<{ row_index: number }>();
+    if (maxErr) {
+      return sdkError(
+        'INTERNAL_ERROR',
+        `manifest scan failed: ${maxErr.message}`,
+      );
+    }
+    const nextIndex = (maxRow?.row_index ?? -1) + 1;
+
+    // The legacy FK on dataset_rows.transaction_id was dropped in
+    // 20260633; any UUID is accepted. We mint one per upload so each
+    // file's append is traceable in audit queries (group by it).
+    const txnId = crypto.randomUUID();
+
+    const { error: insErr } = await supabaseAdmin
+      .from('dataset_rows')
+      .insert({
+        dataset_id: ds.id,
+        transaction_id: txnId,
+        row_index: nextIndex,
+        data: manifestPayload,
+      });
+    if (insErr) {
+      // Roll back the storage upload so we don't leave bytes without
+      // a manifest entry.
+      await supabaseAdmin.storage.from(STORAGE_BUCKET).remove([storagePath]);
+      return sdkError(
+        'INTERNAL_ERROR',
+        `manifest insert failed: ${insErr.message}`,
+      );
+    }
+  }
+
+  // ── Recompute totals from the manifest (cheap; non-tabular
+  //    datasets are typically O(N)<100 entries).
+  const { data: allRows } = await supabaseAdmin
+    .from('dataset_rows')
+    .select('data')
+    .eq('dataset_id', ds.id);
+
+  const totalFiles = allRows?.length ?? 0;
+  const totalBytes = (allRows ?? []).reduce((sum, r) => {
+    const cell = (r as { data: ManifestRow['data'] }).data;
+    const v = cell && typeof cell === 'object' ? cell.size_bytes : null;
+    return sum + (typeof v === 'number' ? v : 0);
+  }, 0);
+
+  // ── Update datasets row. If we converted a pristine tabular dataset
+  //    to file, also flip content_type, storage_backend and seed the
+  //    manifest schema.
+  const converted = !isFileDataset;
+
+  const updates: Record<string, unknown> = {
+    row_count:     totalFiles,
+    size_bytes:    totalBytes,
+    last_sync_at:  uploadedAt,
+  };
+
+  if (converted) {
+    updates.content_type     = 'file';
+    updates.storage_backend  = 'supabase_storage';
+    updates.schema           = MANIFEST_SCHEMA;
+    updates.column_count     = MANIFEST_SCHEMA.length;
+  }
+
+  const { error: dsUpdErr } = await supabaseAdmin
+    .from('datasets')
+    .update(updates)
+    .eq('id', ds.id);
+  if (dsUpdErr) {
+    // Don't fail the whole upload — the bytes + manifest are durable;
+    // only the dataset's denormalized counters drift. Warn server-side
+    // so we notice if it's systemic.
+    console.warn(
+      '[sdk-upload] datasets row update failed for',
+      ds.id,
+      dsUpdErr.message,
+    );
+  }
+
+  if (converted) {
+    // Emit the schema-version event so downstream consumers see the
+    // table→file conversion. Best-effort: the SDK call succeeded
+    // even if the version registry write fails.
+    try {
+      await recordSchemaVersion({
+        datasetId:   ds.id,
+        workspaceId: ds.workspaceId,
+        columns:     MANIFEST_SCHEMA,
+        origin:      'sdk',
+        createdBy:   auth.claims.sub,
+      });
+    } catch (err) {
+      console.warn('[sdk-upload] recordSchemaVersion failed:', err);
+    }
+  }
+
+  const res: FileUploadResponse = {
+    file: {
+      filename,
+      sizeBytes:   fileEntry.size,
+      mimeType,
+      storagePath,
+      uploadedAt,
+    },
+    totalFiles,
+    totalSizeBytes: totalBytes,
+    converted,
+    replaced,
+  };
+  return NextResponse.json(res, {
+    headers: { 'Cache-Control': 'no-store, max-age=0' },
+  });
+}

@@ -33,6 +33,10 @@
 // start pinning to versions.
 
 import supabaseAdmin from '@/lib/db/client';
+import {
+  reconcileSchemaImpact,
+  summarizeReconcile,
+} from './reconcileSchemaImpact';
 
 export type SchemaVersionOrigin =
   | 'sync'
@@ -95,9 +99,40 @@ export async function recordSchemaVersion(
   const row = Array.isArray(data) ? data[0] : data;
   if (!row || !row.version_id) return null;
 
-  return {
+  const result: RecordSchemaVersionResult = {
     versionId: String(row.version_id),
     versionNumber: Number(row.version_number ?? 0),
     isNew: Boolean(row.is_new),
   };
+
+  // Phase 5: when a NEW version lands, run reconciliation. The
+  // orchestrator computes impact per consumer, persists health
+  // status onto schema_dependencies, and applies Tier 1 auto-fixes
+  // where wired (object_type properties get `deprecated_at` stamped
+  // when their source column is dropped or cross-compatGroup
+  // changed). Best-effort + fire-and-forget — a reconciliation
+  // failure doesn't roll back the version commit.
+  if (result.isNew) {
+    void runReconciliation(datasetId, origin, result.versionId).catch((err) => {
+      console.error('[recordSchemaVersion] reconcile failed:', err);
+    });
+  }
+
+  return result;
+}
+
+async function runReconciliation(
+  datasetId: string,
+  origin: SchemaVersionOrigin,
+  newVersionId: string,
+): Promise<void> {
+  const summary = await reconcileSchemaImpact(datasetId, newVersionId);
+  if (summary.evaluated === 0) return;
+
+  const headline = summarizeReconcile(summary);
+  if (summary.broken > 0) {
+    console.warn(`[schema-impact] origin=${origin} ${headline}`);
+  } else if (summary.degraded > 0 || summary.autoFixed > 0) {
+    console.info(`[schema-impact] origin=${origin} ${headline}`);
+  }
 }
