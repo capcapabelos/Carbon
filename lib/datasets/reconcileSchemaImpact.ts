@@ -31,17 +31,20 @@ import { reconcileObjectType } from './reconcilers/objectType';
 import { reconcileDashboardWidget } from './reconcilers/dashboardWidget';
 import { reconcileGraphCatalog } from './reconcilers/graphCatalog';
 import { reconcileMlTrainingRun } from './reconcilers/mlTrainingRun';
+import { reconcileLinkType } from './reconcilers/linkType';
 import { reconcileDefaultPlaceholder } from './reconcilers/defaultPlaceholder';
 
-// link_type isn't in the schema_dependencies CHECK vocabulary (yet) —
-// when its registration ships in a follow-up, add it here alongside
-// the others. The reconcileLinkType implementation already exists in
-// reconcilers/linkType.ts ready for wiring.
+// Phase E wired link_type into the dispatcher. Source dataset's FK
+// column gets tracked in schema_dependencies.column_refs; the
+// reconciler flips health + logs an event when the column drops or
+// retypes. The link_type detail view consumes that health to show
+// the resolution banner.
 const RECONCILER_BY_KIND: Record<ConsumerKind, Reconciler> = {
   object_type: reconcileObjectType,
   dashboard_widget: reconcileDashboardWidget,
   graph_catalog: reconcileGraphCatalog,
   ml_training_run: reconcileMlTrainingRun,
+  link_type: reconcileLinkType,
   // No-op-on-consumer placeholders until their wiring phases land.
   // Health is still tracked correctly; only the Tier 1 mutation is
   // deferred per consumer kind.

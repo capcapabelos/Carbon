@@ -71,7 +71,7 @@ export const reconcileObjectType: Reconciler = async (
       .eq('object_type_id', dependency.consumerId)
       .in('column_name', columnsToDeprecate)
       .is('deprecated_at', null)
-      .select('id');
+      .select('id, column_name, data_type');
 
     deprecatedCount = (updatedRows ?? []).length;
 
@@ -84,6 +84,51 @@ export const reconcileObjectType: Reconciler = async (
       .not('deprecated_at', 'is', null);
 
     autoFixed = deprecatedCount > 0;
+
+    // Phase C — append a forensic event per newly-deprecated property
+    // so the BindingTimeline UI can show "deprecated at vN because the
+    // source column was dropped/retyped". Best-effort: a failed insert
+    // doesn't undo the deprecation stamp itself.
+    if (updatedRows && updatedRows.length > 0) {
+      const incompatChangeMap = new Map(
+        impact.changedColumns
+          .filter((c) => !c.sameCompatGroup)
+          .map((c) => [c.name, c]),
+      );
+      const eventRows = (updatedRows as Array<{
+        id: string;
+        column_name: string;
+        data_type: string;
+      }>).map((row) => {
+        const change = incompatChangeMap.get(row.column_name);
+        return {
+          workspace_id: dependency.workspaceId,
+          object_type_id: dependency.consumerId,
+          property_id: row.id,
+          dependency_id: dependency.id,
+          schema_version_id: newVersionId,
+          kind: 'deprecated' as const,
+          by_user_id: null,
+          payload: {
+            columnName: row.column_name,
+            dataType: row.data_type,
+            reason,
+            kindOfBreak: change ? 'cross-compat-retype' : 'column-dropped',
+            retypedFrom: change?.from ?? null,
+            retypedTo: change?.to ?? null,
+          },
+        };
+      });
+      const { error: evtErr } = await supabaseAdmin
+        .from('property_resolution_events')
+        .insert(eventRows);
+      if (evtErr) {
+        console.error(
+          '[reconcileObjectType] event log insert failed:',
+          evtErr.message,
+        );
+      }
+    }
   }
 
   return {

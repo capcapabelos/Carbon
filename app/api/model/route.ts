@@ -35,6 +35,8 @@ import {
   registerSchemaDependency,
   unregisterSchemaDependency,
 } from '@/lib/datasets/schemaDependencies';
+import { refreshObjectTypeDependencies } from '@/lib/datasets/refreshObjectTypeDependencies';
+import { refreshLinkTypeDependencies } from '@/lib/datasets/refreshLinkTypeDependencies';
 
 // ─── Background dataset → objects sync ──────────────────────────────
 //
@@ -358,57 +360,9 @@ async function createDefaultActions(objectTypeId: string) {
 // gets one row per binding. Re-runs are idempotent (upsert on the
 // unique constraint).
 //
-// This function reads the OT's CURRENT canonical state (PK column,
-// title column, properties, bindings) instead of trusting the
-// caller's input body, so the same call works for create, batch
-// create, property updates, and dataset-binding changes.
-async function refreshObjectTypeDependencies(
-  objectTypeId: string,
-  workspaceId: string,
-): Promise<void> {
-  const [{ data: ot }, { data: props }, { data: bindings }] = await Promise.all([
-    supabaseRLS
-      .from('object_types')
-      .select('primary_key_column, title_column')
-      .eq('id', objectTypeId)
-      .maybeSingle(),
-    supabaseRLS
-      .from('object_type_properties')
-      .select('column_name')
-      .eq('object_type_id', objectTypeId),
-    supabaseRLS
-      .from('object_type_datasets')
-      .select('dataset_id')
-      .eq('object_type_id', objectTypeId),
-  ]);
-
-  if (!ot) return;
-  const datasetIds = (bindings ?? [])
-    .map((b: { dataset_id: string | null }) => b.dataset_id)
-    .filter((id): id is string => typeof id === 'string' && id.length > 0);
-  if (datasetIds.length === 0) return;
-
-  const refs = new Set<string>();
-  if (ot.primary_key_column) refs.add(String(ot.primary_key_column));
-  if (ot.title_column) refs.add(String(ot.title_column));
-  for (const p of (props ?? []) as Array<{ column_name: string | null }>) {
-    if (p.column_name) refs.add(String(p.column_name));
-  }
-  const columnRefs = Array.from(refs);
-
-  await Promise.all(
-    datasetIds.map((datasetId) =>
-      registerSchemaDependency({
-        workspaceId,
-        consumerKind: 'object_type',
-        consumerId: objectTypeId,
-        datasetId,
-        columnRefs,
-        followMode: 'auto_compatible',
-      }),
-    ),
-  );
-}
+// Canonical refresh moved to lib/datasets/refreshObjectTypeDependencies
+// so /api/object-type-properties/[id]/rebind can hit the same path.
+// Imported above; no local copy needed.
 
 async function handleCreateObjectType(body: any, userId: string, workspaceId: string) {
   const { projectId, name, pluralName, description, color, icon, sourceId, sourceService, datasetId, datasetName, primaryKeyColumn, titleColumn, properties, actions, saveLocation } = body;
@@ -852,6 +806,20 @@ async function handleCreateLink(body: any, userId: string, workspaceId: string) 
     linkCount = count || 0;
   }
 
+  // Phase E — register the schema dependency for the new link so the
+  // reconciler picks it up on the next dataset schema commit.
+  // Reverse links (when the user opted into bidirectional creation)
+  // typically don't carry their own foreign_key_column — the refresh
+  // helper short-circuits cleanly in that case.
+  try {
+    await refreshLinkTypeDependencies(String(data.id), workspaceId);
+    if (reverseData?.id) {
+      await refreshLinkTypeDependencies(String(reverseData.id), workspaceId);
+    }
+  } catch (e) {
+    console.error('[handleCreateLink] register deps failed:', e instanceof Error ? e.message : e);
+  }
+
   // If a backing OT was created, return it with full properties
   let fullBackingOt = createdBackingOt;
   if (createdBackingOt) {
@@ -925,6 +893,15 @@ export async function PUT(request: NextRequest) {
       safe.updated_at = new Date().toISOString();
       const { data, error } = await supabaseRLS.from('link_types').update(safe).eq('id', id).select().single();
       if (error) throw error;
+      // Phase E — re-assert the link's schema dependency. FK / source-
+      // type / join-method changes all shift which dataset+columns the
+      // link reaches into. Best-effort: a refresh failure doesn't roll
+      // back the link update.
+      try {
+        await refreshLinkTypeDependencies(id, workspaceId);
+      } catch (e) {
+        console.error('[link_type update] refresh deps failed:', e instanceof Error ? e.message : e);
+      }
       return NextResponse.json({ linkType: data });
     }
 
@@ -1253,6 +1230,18 @@ export async function DELETE(request: NextRequest) {
     // Step 5: Delete the link type itself
     const { error } = await supabaseRLS.from('link_types').delete().eq('id', id);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+    // Phase E — schema_dependencies for link_types use consumer_id as
+    // a polymorphic uuid (no FK), so deletes don't cascade. Drop the
+    // dep rows for both the forward link and any reverse explicitly.
+    try {
+      await unregisterSchemaDependency('link_type', id);
+      if (reverseId) {
+        await unregisterSchemaDependency('link_type', String(reverseId));
+      }
+    } catch (e) {
+      console.error('[link_type delete] unregister deps failed:', e instanceof Error ? e.message : e);
+    }
 
     return NextResponse.json({ success: true, deleted: id });
   }

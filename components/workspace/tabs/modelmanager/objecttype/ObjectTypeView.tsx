@@ -61,6 +61,14 @@ export interface PropertyData {
   source?: string;
   source_dataset_id?: string;
   source_column?: string;
+  /**
+   * Phase 5 schema-enforcement metadata. Stamped by
+   * lib/datasets/reconcilers/objectType.ts when the property's source
+   * column is dropped or cross-compatGroup retyped. Both columns flow
+   * through `select('*')` in /api/model unchanged.
+   */
+  deprecated_at?: string | null;
+  deprecation_reason?: string | null;
 }
 
 export interface LinkTypeData {
@@ -120,6 +128,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
   const [objectType, setObjectType] = useState<ObjectTypeData | null>(null);
   const [properties, setProperties] = useState<PropertyData[]>([]);
   const [linkTypes, setLinkTypes] = useState<LinkTypeData[]>([]);
+  const [backingDatasets, setBackingDatasets] = useState<Array<{ datasetId: string; datasetName: string | null }>>([]);
   const [objectCount, setObjectCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -161,9 +170,23 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
   }, [properties]);
 
   // ── Schema warnings ──
+  // Two severity tiers:
+  //   critical (red)  — PK/title missing. Object type cannot index.
+  //   advisory (amber) — properties stamped `deprecated_at` by the
+  //                      Phase 5 reconciler. Indexable but stale.
+  // When both apply, critical wins on the banner; the tooltip lists
+  // every issue regardless.
   const missingPK = !objectType?.primary_key_column;
   const missingTitle = !objectType?.title_column;
-  const hasSchemaWarnings = missingPK || missingTitle;
+  const deprecatedCount = useMemo(
+    () => properties.reduce((n, p) => n + (p.deprecated_at ? 1 : 0), 0),
+    [properties],
+  );
+  const hasCritical = missingPK || missingTitle;
+  const hasAdvisory = deprecatedCount > 0;
+  const hasSchemaWarnings = hasCritical || hasAdvisory;
+  const warnTone: 'critical' | 'advisory' = hasCritical ? 'critical' : 'advisory';
+  const WARN_COLOR = warnTone === 'critical' ? '#cf222e' : '#d9822b';
 
   // ── Sync to Twin (native Supabase — no Neo4j) ──
   // Twin data is served directly from Supabase tables. The "sync" action
@@ -218,6 +241,20 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
       setObjectType(otData.objectType || otData);
       setProperties(otData.properties || []);
       const rawLinks = otData.links || otData.linkTypes || [];
+      // Phase D — surface backing datasets to BulkResolutionPanel.
+      // Same data the ColumnMapping subtab uses; capturing here avoids
+      // a second round-trip when the bulk panel needs candidate
+      // columns to compute suggestions across all bindings.
+      setBackingDatasets(
+        Array.isArray(otData.datasets)
+          ? otData.datasets
+              .filter((d: any) => !!d.dataset_id)
+              .map((d: any) => ({
+                datasetId: String(d.dataset_id),
+                datasetName: d.dataset_name ?? null,
+              }))
+          : [],
+      );
       setLinkTypes(rawLinks.map((l: any) => ({
         ...l,
         source_type_name: l.source_type?.name || l.source_type_name || '',
@@ -379,14 +416,14 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
             </div>
             {hasSchemaWarnings && (
               <span
-                className={styles.otSchemaWarnIcon}
+                className={`${styles.otSchemaWarnIcon} ${warnTone === 'advisory' ? styles.otSchemaWarnIconAdvisory : ''}`}
                 onMouseEnter={e => {
                   const r = e.currentTarget.getBoundingClientRect();
                   setSchemaTooltip({ top: r.bottom + 6, left: r.left + r.width / 2 });
                 }}
                 onMouseLeave={() => setSchemaTooltip(null)}
               >
-                {renderIconByName('high-priority', 14, '#cf222e')}
+                {renderIconByName('high-priority', 14, WARN_COLOR)}
               </span>
             )}
           </div>
@@ -415,9 +452,9 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
           <div className={styles.otContentInner}>
             {/* Schema warnings */}
             {hasSchemaWarnings && (
-              <div className={styles.otSchemaBanner}>
+              <div className={`${styles.otSchemaBanner} ${warnTone === 'advisory' ? styles.otSchemaBannerAdvisory : ''}`}>
                 <div className={styles.otSchemaBannerIcon}>
-                  {renderIconByName('high-priority', 16, '#cf222e')}
+                  {renderIconByName('high-priority', 16, WARN_COLOR)}
                 </div>
                 <div className={styles.otSchemaBannerBody}>
                   <span className={styles.otSchemaBannerText}>
@@ -425,7 +462,11 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
                       ? 'This object type has no primary key or title configured. All properties must be mapped to a column of a correct type before the object type can be indexed.'
                       : missingPK
                       ? 'No primary key configured. A primary key is required to uniquely identify objects across backing datasets.'
-                      : 'No title property configured. A title property defines the display name for each object.'
+                      : missingTitle
+                      ? 'No title property configured. A title property defines the display name for each object.'
+                      : deprecatedCount === 1
+                      ? '1 property has a deprecated source binding. The object type still indexes, but the underlying column changed — review and re-bind from the Properties tab.'
+                      : `${deprecatedCount} properties have deprecated source bindings. The object type still indexes, but the underlying columns changed — review and re-bind from the Properties tab.`
                     }
                   </span>
                 </div>
@@ -479,7 +520,15 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
             )}
 
             {activeTab === 'properties' && (
-              <ObjectTypeProperties properties={properties} objectType={objectType} userId={userId} onPropertiesChanged={loadData} onSidebarToggle={setPropSidebarOpen} focusedPropertyId={focusedPropertyId} />
+              <ObjectTypeProperties
+                properties={properties}
+                objectType={objectType}
+                userId={userId}
+                onPropertiesChanged={loadData}
+                onSidebarToggle={setPropSidebarOpen}
+                focusedPropertyId={focusedPropertyId}
+                backingDatasets={backingDatasets}
+              />
             )}
 
             {activeTab === 'datasources' && (
@@ -532,10 +581,20 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
 
       {/* Schema warning tooltip (portal) */}
       {schemaTooltip && hasSchemaWarnings && createPortal(
-        <div className={styles.otSchemaTooltip} style={{ top: schemaTooltip.top, left: schemaTooltip.left }}>
-          <div className={styles.otSchemaTooltipArrow} />
+        <div
+          className={`${styles.otSchemaTooltip} ${warnTone === 'advisory' ? styles.otSchemaTooltipAdvisory : ''}`}
+          style={{ top: schemaTooltip.top, left: schemaTooltip.left }}
+        >
+          <div className={`${styles.otSchemaTooltipArrow} ${warnTone === 'advisory' ? styles.otSchemaTooltipArrowAdvisory : ''}`} />
           {missingPK && <div>No primary key configured</div>}
           {missingTitle && <div>No title property configured</div>}
+          {deprecatedCount > 0 && (
+            <div>
+              {deprecatedCount === 1
+                ? '1 deprecated property binding'
+                : `${deprecatedCount} deprecated property bindings`}
+            </div>
+          )}
         </div>,
         document.body
       )}

@@ -1050,8 +1050,39 @@
   width: 100%;
   border: 1px solid var(--ws-border);
   border-radius: 4px;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  max-height: 360px;
   margin-bottom: 20px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  transition: scrollbar-color 0.2s ease;
+}
+
+.propsTable:hover {
+  scrollbar-color: rgba(140, 149, 159, 0.45) transparent;
+}
+
+.propsTable::-webkit-scrollbar {
+  width: 6px;
+}
+
+.propsTable::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.propsTable::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 3px;
+  transition: background 0.2s ease;
+}
+
+.propsTable:hover::-webkit-scrollbar-thumb {
+  background: rgba(140, 149, 159, 0.45);
+}
+
+.propsTable::-webkit-scrollbar-thumb:hover {
+  background: rgba(140, 149, 159, 0.7);
 }
 
 .propsHead {
@@ -1065,6 +1096,9 @@
   letter-spacing: 0.04em;
   background: var(--ws-bg-subtle);
   border-bottom: 1px solid var(--ws-border);
+  position: sticky;
+  top: 0;
+  z-index: 1;
 }
 
 .propsRow {

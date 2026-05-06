@@ -19,7 +19,8 @@ export type ConsumerKind =
   | 'graph_catalog'
   | 'ml_training_run'
   | 'action_type_binding'
-  | 'notebook_pin';
+  | 'notebook_pin'
+  | 'link_type';
 
 export type FollowMode = 'pinned' | 'auto_compatible' | 'auto_head';
 
@@ -150,6 +151,33 @@ export async function listDatasetDependencies(
     .eq('dataset_id', datasetId);
   if (error) {
     console.error('[schema_dependencies] list failed:', datasetId, error.message);
+    return [];
+  }
+  return (data ?? []).map(rowToDependency);
+}
+
+/**
+ * Inverse lookup: every dependency a single consumer has registered.
+ * Used by the per-consumer refresh helpers (refreshLinkTypeDependencies)
+ * so they can prune stale dataset bindings on shape changes
+ * (join_method swap, FK loss, etc).
+ */
+export async function listConsumerDependencies(
+  consumerKind: ConsumerKind,
+  consumerId: string,
+): Promise<DependencyRow[]> {
+  const { data, error } = await supabaseAdmin
+    .from('schema_dependencies')
+    .select('*')
+    .eq('consumer_kind', consumerKind)
+    .eq('consumer_id', consumerId);
+  if (error) {
+    console.error(
+      '[schema_dependencies] list-consumer failed:',
+      consumerKind,
+      consumerId,
+      error.message,
+    );
     return [];
   }
   return (data ?? []).map(rowToDependency);
