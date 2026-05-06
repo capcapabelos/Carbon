@@ -106,9 +106,16 @@ RUN pip install /tmp/snippet-bridge \
 # pandas + polars come from requirements.txt above (the data-science
 # stack), so node-sdk's optional extras stay un-requested here.
 # httpx is also already in requirements.txt; pyjwt is a tiny pull.
-COPY node-sdk /tmp/node-sdk
-RUN pip install /tmp/node-sdk \
- && rm -rf /tmp/node-sdk \
+#
+# We COPY into /srv/node-sdk (NOT /tmp) and don't delete the source
+# after install: jupyterhub_config.py syncs /srv/node-sdk →
+# /workspace/.node-sdk-source on every Hub boot, so per-notebook envs
+# can pip install the SDK from that path. Without the source dir
+# persisted in the image the bridge logs a warning and the env-
+# builder's manifest installs fail trying to fetch a non-existent
+# `file:///workspace/.node-sdk-source`.
+COPY node-sdk /srv/node-sdk
+RUN pip install /srv/node-sdk \
  && python -c "from node.transforms import Dataset; assert hasattr(Dataset, 'get'), 'node.transforms.Dataset.get missing'; print('node-sdk smoke test ok')"
 
 # Hub config + custom Authenticator

@@ -570,6 +570,27 @@ _env_builder_internal_port = int(
     os.environ.get("ENV_BUILDER_INTERNAL_PORT", "8081"),
 )
 if _env_builder_secret:
+    # JupyterHub's managed-services subprocess env is built from
+    # JupyterHub's own defaults (JUPYTERHUB_API_TOKEN etc) + whatever
+    # this dict contains — it does NOT auto-inherit os.environ.
+    # Without an explicit allowlist pass-through, the env-builder
+    # subprocess boots WITHOUT SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY
+    # / ENV_BUILDER_* knobs and crashes at config load time
+    # (RuntimeError: required env var 'SUPABASE_URL' is missing).
+    _env_builder_env: dict[str, str] = {
+        # Pin volume root in case a local docker run injects something
+        # weird as the default.
+        "ENV_BUILDER_WORKSPACE_VOLUME_ROOT":
+            os.environ.get("ENV_BUILDER_WORKSPACE_VOLUME_ROOT", "/workspace"),
+    }
+    for _k, _v in os.environ.items():
+        if (
+            _k.startswith("ENV_BUILDER_")
+            or _k.startswith("SUPABASE_")
+            or _k in ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TZ")
+        ):
+            _env_builder_env[_k] = _v
+
     c.JupyterHub.services.append({
         "name": "env-builder",
         "command": [
@@ -580,19 +601,7 @@ if _env_builder_secret:
             "--port", str(_env_builder_internal_port),
             "--app-dir", "/srv/env-builder",
         ],
-        # JupyterHub merges this dict on top of os.environ for the
-        # subprocess, so all the SUPABASE_* / ENV_BUILDER_* vars set
-        # on the Railway service flow through automatically. We only
-        # set the ones that need to be different from the parent.
-        "environment": {
-            # env-builder's config.py reads ENV_BUILDER_WORKSPACE_VOLUME_ROOT
-            # for the volume root. Default /workspace already matches
-            # the JupyterHub mount, but we set it explicitly so a stray
-            # parent override (e.g. from local docker testing) doesn't
-            # leak into the subprocess.
-            "ENV_BUILDER_WORKSPACE_VOLUME_ROOT":
-                os.environ.get("ENV_BUILDER_WORKSPACE_VOLUME_ROOT", "/workspace"),
-        },
+        "environment": _env_builder_env,
     })
 else:
     print(
