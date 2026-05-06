@@ -180,6 +180,36 @@ import { MongoDb } from './mongodb/MongoDb.credentials';
 // 🔥 Cortex
 import { CortexApi } from './cortex/CortexApi.credentials';
 
+// =========================================================================
+// CRM SERVICES
+// =========================================================================
+
+// ActiveCampaign
+import { ActiveCampaignApi } from './activeCampaign/ActiveCampaignApi.credentials';
+
+// Affinity
+import { AffinityApi } from './affinity/AffinityApi.credentials';
+
+// AgileCRM
+import { AgileCrmApi } from './agileCrm/AgileCrmApi.credentials';
+
+// Copper
+import { CopperApi } from './copper/CopperApi.credentials';
+
+// Freshdesk
+import { FreshdeskApi } from './freshdesk/FreshdeskApi.credentials';
+
+// Monday.com (2 tipos: API Key + OAuth2)
+import { MondayComApi } from './mondayCom/MondayComApi.credentials';
+import { MondayComOAuth2Api } from './mondayCom/MondayComOAuth2Api.credentials';
+
+// Salesmate
+import { SalesmateApi } from './salesmate/SalesmateApi.credentials';
+
+// Zendesk (2 tipos: API Token + OAuth2)
+import { ZendeskApi } from './zendesk/ZendeskApi.credentials';
+import { ZendeskOAuth2Api } from './zendesk/ZendeskOAuth2Api.credentials';
+
 // ============================================================================
 // REGISTRO AUTOMÁTICO
 // ============================================================================
@@ -358,6 +388,36 @@ const ALL_CREDENTIALS: ICredentialType[] = [
 
   // 🔥 Cortex
   new CortexApi(),
+
+  // =========================================================================
+  // CRM SERVICES
+  // =========================================================================
+
+  // ActiveCampaign (1 tipo — API Key)
+  new ActiveCampaignApi(),
+
+  // Affinity (1 tipo — API Key)
+  new AffinityApi(),
+
+  // AgileCRM (1 tipo — API Key + Email)
+  new AgileCrmApi(),
+
+  // Copper (1 tipo — API Key + Email)
+  new CopperApi(),
+
+  // Freshdesk (1 tipo — API Key)
+  new FreshdeskApi(),
+
+  // Monday.com (2 tipos — API Key + OAuth2)
+  new MondayComApi(),
+  new MondayComOAuth2Api(),
+
+  // Salesmate (1 tipo — Session Token)
+  new SalesmateApi(),
+
+  // Zendesk (2 tipos — API Token + OAuth2)
+  new ZendeskApi(),
+  new ZendeskOAuth2Api(),
 
 ];
 
