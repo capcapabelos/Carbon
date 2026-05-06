@@ -566,8 +566,13 @@ if _platform_token:
 # pattern as storely-platform's _platform_token check.
 
 _env_builder_secret = os.environ.get("ENV_BUILDER_SHARED_SECRET")
+# Default 8082 — JupyterHub's Hub API is on 8081 by default
+# (c.JupyterHub.hub_port), so anything else binding 8081 hits
+# `[Errno 98] address already in use` immediately. 8082 is the next
+# free port in the standard JupyterHub layout (8000=public,
+# 8001=configproxy API, 8080=alt-public, 8081=hub API).
 _env_builder_internal_port = int(
-    os.environ.get("ENV_BUILDER_INTERNAL_PORT", "8081"),
+    os.environ.get("ENV_BUILDER_INTERNAL_PORT", "8082"),
 )
 if _env_builder_secret:
     # JupyterHub's managed-services subprocess env is built from
