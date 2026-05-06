@@ -1,5 +1,5 @@
 -- ═══════════════════════════════════════════════════════════════════
--- 20260621_dataset_schema_versions.sql
+-- 20260621_dataset_schema_versions.sql.
 --
 -- Phase 2 of the global schema-enforcement paradigm.
 --
