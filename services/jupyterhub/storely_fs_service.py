@@ -130,6 +130,44 @@ class HealthHandler(RequestHandler):
         self.write({"status": "ok"})
 
 
+BASELINE_LIBRARIES_PATH = Path("/srv/baseline-libraries.json")
+
+
+class BaselineLibrariesHandler(RequestHandler):
+    """GET /baseline-libraries → contents of /srv/baseline-libraries.json
+
+    The file is generated at JupyterHub Docker build time via
+    `pip list --format=json`. It's the manifest of every Python
+    package available in /srv/venv — i.e. what the kernel sees as
+    importable when a notebook has no per-notebook env yet.
+
+    No auth: only package names + versions, no sensitive data.
+    Cache for 1 hour at the proxy/CDN — the contents are immutable
+    until the next Hub redeploy.
+
+    404 if the file is missing (e.g. local docker run on an older
+    image). Vercel handles the 404 gracefully — the panel just
+    falls back to its empty-state.
+    """
+
+    SUPPORTED_METHODS = ("GET",)  # type: ignore[assignment]
+
+    def get(self) -> None:
+        if not BASELINE_LIBRARIES_PATH.exists():
+            raise HTTPError(
+                404,
+                "baseline-libraries.json not generated — "
+                "Hub image was built before the Phase 5 rebuild",
+            )
+        try:
+            data = BASELINE_LIBRARIES_PATH.read_bytes()
+        except OSError as err:
+            raise HTTPError(500, f"failed to read baseline manifest: {err}") from err
+        self.set_header("Content-Type", "application/json; charset=utf-8")
+        self.set_header("Cache-Control", "public, max-age=3600")
+        self.write(data)
+
+
 def make_app() -> Application:
     """Tornado app for the storely-platform managed service.
 
@@ -149,6 +187,7 @@ def make_app() -> Application:
     routes = [
         (r"/health", HealthHandler),
         (r"/workspace/([^/]+)/([^/]+)", WorkspaceDirHandler),
+        (r"/baseline-libraries", BaselineLibrariesHandler),
     ]
     prefixed = [
         (rf"/services/storely-platform{pattern}", handler)

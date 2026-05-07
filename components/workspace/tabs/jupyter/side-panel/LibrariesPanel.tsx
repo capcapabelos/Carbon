@@ -21,6 +21,7 @@ import { Search, Package, Check, RotateCcw, AlertTriangle, History, Download } f
 import sp from './sidePanel.module.css';
 import type { RailPanelBodyProps } from './panels';
 import { useEnvironment } from './environment/useEnvironment';
+import { useBaselineLibraries } from './environment/useBaselineLibraries';
 import HistoryPopover from './environment/HistoryPopover';
 import { parseLock, type Library, type LibrarySource } from '@/lib/notebooks/environments/parseLock';
 import { IN_FLIGHT_STATUSES } from '@/lib/notebooks/environments/types';
@@ -35,6 +36,7 @@ const LOCKFILE_PATH = 'lock.yaml';
 
 export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
   const { environment, error: envError, reload } = useEnvironment(notebookId);
+  const baseline = useBaselineLibraries();
 
   const [source, setSource] = useState<LibrarySource>('conda');
   const [query, setQuery] = useState('');
@@ -42,12 +44,21 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
   // to Refresh; the popover does its own click-out + ESC handling.
   const [historyOpen, setHistoryOpen] = useState(false);
 
-  // Parse the lock once per environment update. parseLock is pure,
-  // useMemo keeps it cheap on every keystroke in the search box.
-  const libraries = useMemo<Library[]>(
-    () => parseLock(environment?.lockYaml ?? null),
-    [environment?.lockYaml],
-  );
+  // Resolve the library list:
+  //   · If the notebook has a per-notebook lock, parse it (the
+  //     authoritative `.env/` content).
+  //   · Otherwise fall back to the Hub baseline image manifest —
+  //     these are the packages the kernel can actually `import`
+  //     today (pre-Build), surfaced as a `pypi`-tagged list.
+  // parseLock is pure; useMemo keeps it cheap on every search-box
+  // keystroke. The same goes for the baseline branch.
+  const isBaseline = !environment?.lockYaml;
+  const libraries = useMemo<Library[]>(() => {
+    if (environment?.lockYaml) {
+      return parseLock(environment.lockYaml);
+    }
+    return baseline.libraries;
+  }, [environment?.lockYaml, baseline.libraries]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -137,6 +148,20 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
               title={environment?.buildError ?? 'Build failed'}
             >
               <AlertTriangle size={11} /> failed
+            </span>
+          ) : isBaseline && libraries.length > 0 ? (
+            <span
+              className={sp.libHeaderCount}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                fontStyle: 'italic',
+                opacity: 0.85,
+              }}
+              title="These libraries come from the Hub baseline image (pre-installed, available to every notebook). Run a Build to customize this notebook's environment."
+            >
+              Baseline · {total}
             </span>
           ) : (
             <span className={sp.libHeaderCount}>{total}</span>
@@ -246,12 +271,22 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
           </span>
           <p className={sp.emptyText}>
             {libraries.length === 0
-              ? 'No libraries yet'
+              ? isBaseline && baseline.loading
+                ? 'Loading…'
+                : isBaseline
+                  ? 'No baseline libraries'
+                  : 'No libraries yet'
               : 'No libraries match'}
           </p>
           <p className={sp.emptyHint}>
             {libraries.length === 0 ? (
-              <>Run a build to populate this list.</>
+              isBaseline && baseline.loading ? (
+                <>Fetching baseline image manifest…</>
+              ) : isBaseline ? (
+                <>The Hub image manifest is empty. Run a Build to install your stack.</>
+              ) : (
+                <>Run a build to populate this list.</>
+              )
             ) : (
               <>
                 Try a different query or switch to the{' '}

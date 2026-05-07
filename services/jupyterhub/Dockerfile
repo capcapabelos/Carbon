@@ -118,6 +118,19 @@ COPY node-sdk /srv/node-sdk
 RUN pip install /srv/node-sdk \
  && python -c "from node.transforms import Dataset; assert hasattr(Dataset, 'get'), 'node.transforms.Dataset.get missing'; print('node-sdk smoke test ok')"
 
+# ── Baseline libraries manifest (Phase 5 rebuild) ────────────────
+# Capture the post-install pip list as a JSON manifest. The
+# LibrariesPanel falls back to this list when a notebook has no
+# lock_yaml yet (= no Build run), so the user sees the actual
+# pre-installed packages instead of "No libraries yet".
+#
+# Generated last so it includes EVERY pip install above (data-
+# science stack, env-builder deps, theme/snippet bridges, node-sdk).
+# The storely-fs service serves this file as-is at
+# `/services/storely-platform/baseline-libraries`.
+RUN pip list --format=json > /srv/baseline-libraries.json \
+ && python -c "import json; print(f'baseline-libraries.json: {len(json.load(open(\"/srv/baseline-libraries.json\")))} packages')"
+
 # Hub config + custom Authenticator
 WORKDIR /srv/jupyterhub
 

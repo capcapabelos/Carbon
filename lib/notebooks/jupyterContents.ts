@@ -353,6 +353,57 @@ export interface DeleteNotebookWorkspaceDirInput {
   notebookId: string;
 }
 
+/** Phase 5 rebuild — single entry from `pip list --format=json`. */
+export interface BaselineLibrary {
+  /** Package name (canonical, lowercase usually). */
+  name: string;
+  /** Resolved version string. */
+  version: string;
+}
+
+/**
+ * Fetch the baseline libraries manifest from the Hub. The file is
+ * generated at JupyterHub Docker build time (`pip list --format=json
+ * > /srv/baseline-libraries.json`) and served by the storely-platform
+ * managed service. Used by the LibrariesPanel as the fallback list
+ * shown when a notebook has no per-notebook lock yet.
+ *
+ * Returns an empty array on any failure (404 = pre-rebuild image
+ * still running, network / auth errors). The panel handles empty
+ * arrays gracefully — there is no value in surfacing this as a
+ * 5xx since the pre-installed packages can be discovered another
+ * way (just `import` them in a cell). Failing soft keeps the UI
+ * usable.
+ */
+export async function fetchBaselineLibraries(): Promise<BaselineLibrary[]> {
+  let res: Response;
+  try {
+    res = await hubFetch('/services/storely-platform/baseline-libraries', {
+      method: 'GET',
+      timeoutMs: 10_000,
+    });
+  } catch {
+    return [];
+  }
+  if (!res.ok) return [];
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(body)) return [];
+  const out: BaselineLibrary[] = [];
+  for (const row of body) {
+    if (!row || typeof row !== 'object') continue;
+    const r = row as Record<string, unknown>;
+    if (typeof r.name === 'string' && typeof r.version === 'string') {
+      out.push({ name: r.name, version: r.version });
+    }
+  }
+  return out;
+}
+
 /**
  * Remove the per-artifact filesystem directory after the named
  * server has been stopped. Calls the storely-platform managed
