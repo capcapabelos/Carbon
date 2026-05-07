@@ -130,65 +130,6 @@ class HealthHandler(RequestHandler):
         self.write({"status": "ok"})
 
 
-BASELINE_LIBRARIES_PATH = Path("/srv/baseline-libraries.json")
-
-
-class BaselineLibrariesHandler(RequestHandler):
-    """GET /baseline-libraries → contents of /srv/baseline-libraries.json
-
-    The file is generated at JupyterHub Docker build time via
-    `pip list --format=json`. It's the manifest of every Python
-    package available in /srv/venv — i.e. what the kernel sees as
-    importable when a notebook has no per-notebook env yet.
-
-    Contents are public (package names + versions only, no sensitive
-    data) so we expose CORS wide-open: the parent Next.js app fetches
-    this directly from the browser, bypassing the Vercel→Hub server-
-    side proxy. That eliminates the dependency on
-    NEXT_PUBLIC_JUPYTER_HOST / JUPYTERHUB_INTERNAL_URL being present
-    in the Vercel server runtime — the same env vars that are baked
-    into the client bundle for the iframe URL also work for a direct
-    fetch from JS.
-
-    Cache 1h at the edge — the file is immutable until the next Hub
-    redeploy.
-
-    404 if the file is missing (e.g. local docker run on a pre-Phase-5
-    image). The frontend handles the 404 gracefully (empty state).
-    """
-
-    SUPPORTED_METHODS = ("GET", "OPTIONS")  # type: ignore[assignment]
-
-    def set_default_headers(self) -> None:
-        # Wide-open CORS — public data, no credentials needed.
-        self.set_header("Access-Control-Allow-Origin", "*")
-        self.set_header("Access-Control-Allow-Methods", "GET, OPTIONS")
-        self.set_header("Access-Control-Allow-Headers", "Content-Type")
-        self.set_header("Access-Control-Max-Age", "3600")
-
-    def options(self, *args, **kwargs) -> None:
-        # Preflight: empty 204 response with the headers from
-        # set_default_headers. Some browsers issue a preflight before
-        # the actual GET when the request adds non-simple headers.
-        self.set_status(204)
-        self.finish()
-
-    def get(self) -> None:
-        if not BASELINE_LIBRARIES_PATH.exists():
-            raise HTTPError(
-                404,
-                "baseline-libraries.json not generated — "
-                "Hub image was built before the Phase 5 rebuild",
-            )
-        try:
-            data = BASELINE_LIBRARIES_PATH.read_bytes()
-        except OSError as err:
-            raise HTTPError(500, f"failed to read baseline manifest: {err}") from err
-        self.set_header("Content-Type", "application/json; charset=utf-8")
-        self.set_header("Cache-Control", "public, max-age=3600")
-        self.write(data)
-
-
 def make_app() -> Application:
     """Tornado app for the storely-platform managed service.
 
@@ -208,7 +149,6 @@ def make_app() -> Application:
     routes = [
         (r"/health", HealthHandler),
         (r"/workspace/([^/]+)/([^/]+)", WorkspaceDirHandler),
-        (r"/baseline-libraries", BaselineLibrariesHandler),
     ]
     prefixed = [
         (rf"/services/storely-platform{pattern}", handler)

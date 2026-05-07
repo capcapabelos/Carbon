@@ -21,7 +21,6 @@ import { Search, Package, Check, RotateCcw, AlertTriangle, History, Download } f
 import sp from './sidePanel.module.css';
 import type { RailPanelBodyProps } from './panels';
 import { useEnvironment } from './environment/useEnvironment';
-import { useBaselineLibraries } from './environment/useBaselineLibraries';
 import HistoryPopover from './environment/HistoryPopover';
 import { parseLock, type Library, type LibrarySource } from '@/lib/notebooks/environments/parseLock';
 import { IN_FLIGHT_STATUSES } from '@/lib/notebooks/environments/types';
@@ -36,41 +35,28 @@ const LOCKFILE_PATH = 'lock.yaml';
 
 export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
   const { environment, error: envError, reload } = useEnvironment(notebookId);
-  const baseline = useBaselineLibraries();
 
-  // Default tab = pypi. In baseline mode that's where every library
-  // lives (pip-installed at Docker build time). In post-Build mode
-  // it's still meaningful (any pip: section in the manifest lands
-  // here) and the user can click Conda when they want the conda-forge
-  // view. Reverses the previous "Conda RECOMMENDED" default which
-  // showed empty on every fresh notebook.
-  const [source, setSource] = useState<LibrarySource>('pypi');
+  const [source, setSource] = useState<LibrarySource>('conda');
   const [query, setQuery] = useState('');
   // Phase 6 — history popover state. Open from a small icon next
   // to Refresh; the popover does its own click-out + ESC handling.
   const [historyOpen, setHistoryOpen] = useState(false);
 
-  // Resolve the library list:
-  //   · If the notebook has a per-notebook lock, parse it (the
-  //     authoritative `.env/` content).
-  //   · Otherwise fall back to the Hub baseline image manifest —
-  //     these are the packages the kernel can actually `import`
-  //     today (pre-Build), surfaced as a `pypi`-tagged list.
-  // parseLock is pure; useMemo keeps it cheap on every search-box
-  // keystroke. The same goes for the baseline branch.
-  const isBaseline = !environment?.lockYaml;
-  const libraries = useMemo<Library[]>(() => {
-    if (environment?.lockYaml) {
-      return parseLock(environment.lockYaml);
-    }
-    return baseline.libraries;
-  }, [environment?.lockYaml, baseline.libraries]);
+  // Parse the lock once per environment update. parseLock is pure,
+  // useMemo keeps it cheap on every keystroke in the search box.
+  // Returns [] when lock_yaml is null (no build has run yet) — the
+  // panel renders the empty state. The fallback to a "baseline"
+  // image manifest was tried in earlier iterations and removed:
+  // every approach (Vercel server-side proxy, browser-direct fetch
+  // via storely-platform, Hub extra_handlers) hit a different layer
+  // of CHP / OAuth / CORS friction. Will rebuild from scratch with
+  // a different mechanism (snapshot at Vercel build time, kernel-
+  // side pip list pulled through a notebook session, or similar).
+  const libraries = useMemo<Library[]>(
+    () => parseLock(environment?.lockYaml ?? null),
+    [environment?.lockYaml],
+  );
 
-  // Source filter is always active. Baseline libraries are all
-  // tagged 'pypi' (pip-installed at Docker build time), so the
-  // PyPi tab shows every baseline package and the Conda tab shows
-  // empty + an educational hint. Post-Build the lockfile carries
-  // real conda/pypi labels and both tabs populate from the lock.
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return libraries.filter((l) => {
@@ -162,20 +148,6 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
               title={environment?.buildError ?? 'Build failed'}
             >
               <AlertTriangle size={11} /> failed
-            </span>
-          ) : isBaseline && libraries.length > 0 ? (
-            <span
-              className={sp.libHeaderCount}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                fontStyle: 'italic',
-                opacity: 0.85,
-              }}
-              title="These libraries come from the Hub baseline image (pre-installed, available to every notebook). Run a Build to customize this notebook's environment."
-            >
-              Baseline · {total}
             </span>
           ) : (
             <span className={sp.libHeaderCount}>{total}</span>
@@ -284,45 +256,17 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
             <Package size={26} />
           </span>
           <p className={sp.emptyText}>
-            {(() => {
-              // Loading (initial baseline fetch)
-              if (libraries.length === 0 && isBaseline && baseline.loading) {
-                return 'Loading…';
-              }
-              // Search miss (libraries exist, just not matching the query)
-              if (libraries.length > 0 && query.trim()) {
-                return 'No libraries match';
-              }
-              // Baseline + Conda tab — empty by design (everything is PyPi)
-              if (isBaseline && source === 'conda') {
-                return 'No conda packages yet';
-              }
-              // Baseline + PyPi but empty fetch
-              if (isBaseline && libraries.length === 0) {
-                return 'No baseline libraries';
-              }
-              // Post-build + no lock entries for this tab
-              return 'No libraries yet';
-            })()}
+            {libraries.length === 0 ? 'No libraries yet' : 'No libraries match'}
           </p>
           <p className={sp.emptyHint}>
-            {(() => {
-              if (libraries.length === 0 && isBaseline && baseline.loading) {
-                return 'Fetching baseline image manifest…';
-              }
-              if (libraries.length > 0 && query.trim()) {
-                return isBaseline
-                  ? 'Try a different query.'
-                  : `Try a different query or switch to the ${source === 'conda' ? 'PyPi' : 'Conda'} source.`;
-              }
-              if (isBaseline && source === 'conda') {
-                return 'Conda-forge packages will appear here after your first Build.';
-              }
-              if (isBaseline && libraries.length === 0) {
-                return 'Could not load baseline image manifest. Hub may still be deploying.';
-              }
-              return 'Run a build to populate this list.';
-            })()}
+            {libraries.length === 0 ? (
+              <>Run a build to populate this list.</>
+            ) : (
+              <>
+                Try a different query or switch to the{' '}
+                {source === 'conda' ? 'PyPi' : 'Conda'} source.
+              </>
+            )}
           </p>
         </div>
       ) : (
