@@ -52,11 +52,28 @@ async function loadBaselineLibraries(): Promise<Library[]> {
       // /srv/venv at Docker build time, so we tag every entry as
       // 'pypi'. Once a Build runs, parseLock() returns mixed
       // conda + pip entries with accurate sources from the lockfile.
-      const out: Library[] = raw.map((p) => ({
-        name: String(p.name),
-        version: String(p.version),
-        source: 'pypi' as const,
-      }));
+      //
+      // Dedup by lowercase name. importlib.metadata (the Hub-side
+      // enumerator) yields one entry per .dist-info directory — when
+      // a package was installed twice (pip + editable, mixed wheel
+      // sources, namespace overlap) we get back duplicate names.
+      // The panel keys rows by source:name so duplicates throw a
+      // React "two children with the same key" error and the renderer
+      // drops one. Deduping here keeps the data shape clean for any
+      // downstream consumer.
+      const out: Library[] = [];
+      const seen = new Set<string>();
+      for (const p of raw) {
+        const name = String(p.name);
+        const key = name.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          name,
+          version: String(p.version),
+          source: 'pypi' as const,
+        });
+      }
       // Only cache non-empty results — empty caches mask later
       // successful fetches (the bug we just lived through).
       if (out.length > 0) {
