@@ -1,8 +1,10 @@
 // lib/nodes/index.ts
-// v18.0: Unified registry — 85 external + 8 in-suite = 93 nodes
+// v18.0: Unified registry — 97 external + 8 in-suite = 105 nodes
 // 🔥 +Merge, +Switch, +Wait, +HTML, +AI Transform
 // 🔥 +HTTP Request, +AWS Lambda, +AWS SNS, +AWS SNS Trigger, +AWS Certificate Manager,
 //    +AWS Cognito, +AWS Comprehend, +AWS ELB, +AWS IAM, +AWS Rekognition, +AWS S3, +AWS SES, +AWS SQS
+// 🆕 +ActiveCampaign, +Affinity, +AffinityTrigger, +AgileCRM, +Copper, +CopperTrigger,
+//    +Freshdesk, +MondayCom, +Salesmate, +Zendesk, +ZendeskTrigger
 
 import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
@@ -84,6 +86,16 @@ export { quickBooksNode } from './quickbooks';
 export { cortexNode } from './cortex';
 export { mongoDbNode } from './mongodb';
 export { stripeNode } from './stripe';
+
+// 🆕 CRM Services
+export { activeCampaignNode, activeCampaignTriggerNode } from './activeCampaign';
+export { affinityNode, affinityTriggerNode } from './affinity';
+export { agileCrmNode } from './agileCrm';
+export { copperNode, copperTriggerNode } from './copper';
+export { freshdeskNode } from './freshdesk';
+export { mondayComNode } from './mondayCom';
+export { salesmateNode } from './salesmate';
+export { zendeskNode, zendeskTriggerNode } from './zendesk';
 
 // 🔥 NEW: HTTP Request
 export { httpRequestNode } from './http/HttpRequest.node';
@@ -181,6 +193,16 @@ import { cortexNode } from './cortex';
 import { mongoDbNode } from './mongodb';
 import { stripeNode } from './stripe';
 
+// 🆕 CRM Services imports
+import { activeCampaignNode, activeCampaignTriggerNode } from './activeCampaign';
+import { affinityNode, affinityTriggerNode } from './affinity';
+import { agileCrmNode } from './agileCrm';
+import { copperNode, copperTriggerNode } from './copper';
+import { freshdeskNode } from './freshdesk';
+import { mondayComNode } from './mondayCom';
+import { salesmateNode } from './salesmate';
+import { zendeskNode, zendeskTriggerNode } from './zendesk';
+
 // 🔥 NEW imports
 import { httpRequestNode } from './http/HttpRequest.node';
 import { awsLambdaNode } from './aws/lambda/AwsLambda.node';
@@ -196,7 +218,7 @@ import { awsS3Node } from './aws/s3/AwsS3.node';
 import { awsSesNode } from './aws/ses/AwsSes.node';
 import { awsSqsNode } from './aws/sqs/AwsSqs.node';
 
-/** External app nodes (85) */
+/** External app nodes (97) */
 export const appNodes: INodeTypeDescription[] = [
   discordNode,
   telegramNode, telegramTriggerNode,
@@ -254,9 +276,18 @@ export const appNodes: INodeTypeDescription[] = [
   awsS3Node,
   awsSesNode,
   awsSqsNode,
+  // 🆕 CRM Services (11)
+  activeCampaignNode, activeCampaignTriggerNode,
+  affinityNode, affinityTriggerNode,
+  agileCrmNode,
+  copperNode, copperTriggerNode,
+  freshdeskNode,
+  mondayComNode,
+  salesmateNode,
+  zendeskNode, zendeskTriggerNode,
 ];
 
-/** ALL nodes — external + in-suite (93) */
+/** ALL nodes — external + in-suite (105) */
 export const allNodes: INodeTypeDescription[] = [...appNodes, ...inSuiteNodes];
 
 /** Lookup maps */

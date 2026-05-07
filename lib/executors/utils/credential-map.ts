@@ -456,6 +456,77 @@ hubspottrigger: {
     credentialType: 'httpBasicAuth',
     alternativeTypes: ['httpHeaderAuth', 'jwtAuth'],
   },
+
+  // =========================================================================
+  // CRM SERVICES (new)
+  // =========================================================================
+
+  // ── ActiveCampaign ── (registry: ActiveCampaignApi)
+  activecampaign: {
+    serviceType: 'activecampaign',
+    credentialType: 'activeCampaignApi',
+  },
+  activecampaigntrigger: {
+    serviceType: 'activecampaign',
+    credentialType: 'activeCampaignApi',
+  },
+
+  // ── Affinity ── (registry: AffinityApi)
+  affinity: {
+    serviceType: 'affinity',
+    credentialType: 'affinityApi',
+  },
+  affinitytrigger: {
+    serviceType: 'affinity',
+    credentialType: 'affinityApi',
+  },
+
+  // ── AgileCRM ── (registry: AgileCrmApi)
+  agilecrm: {
+    serviceType: 'agilecrm',
+    credentialType: 'agileCrmApi',
+  },
+
+  // ── Copper ── (registry: CopperApi)
+  copper: {
+    serviceType: 'copper',
+    credentialType: 'copperApi',
+  },
+  coppertrigger: {
+    serviceType: 'copper',
+    credentialType: 'copperApi',
+  },
+
+  // ── Freshdesk ── (registry: FreshdeskApi)
+  freshdesk: {
+    serviceType: 'freshdesk',
+    credentialType: 'freshdeskApi',
+  },
+
+  // ── Monday.com ── (registry: MondayComApi, MondayComOAuth2Api)
+  mondaycom: {
+    serviceType: 'mondaycom',
+    credentialType: 'mondayComApi',
+    alternativeTypes: ['mondayComOAuth2Api'],
+  },
+
+  // ── Salesmate ── (registry: SalesmateApi)
+  salesmate: {
+    serviceType: 'salesmate',
+    credentialType: 'salesmateApi',
+  },
+
+  // ── Zendesk ── (registry: ZendeskApi, ZendeskOAuth2Api)
+  zendesk: {
+    serviceType: 'zendesk',
+    credentialType: 'zendeskApi',
+    alternativeTypes: ['zendeskOAuth2Api'],
+  },
+  zendesktrigger: {
+    serviceType: 'zendesk',
+    credentialType: 'zendeskApi',
+    alternativeTypes: ['zendeskOAuth2Api'],
+  },
 };
 
 /**

@@ -703,3 +703,85 @@ export {
   type CortexCredentialType
 } from './cortex';
 
+// ============================================================================
+// 🆕 ACTIVECAMPAIGN
+// ============================================================================
+export { ActiveCampaignApi, activeCampaignApiCredentials } from './activeCampaign/ActiveCampaignApi.credentials';
+export {
+  activeCampaignCredentials,
+  activeCampaignAuthValueMap,
+  type ActiveCampaignCredentialType
+} from './activeCampaign';
+
+// ============================================================================
+// 🆕 AFFINITY
+// ============================================================================
+export { AffinityApi, affinityApiCredentials } from './affinity/AffinityApi.credentials';
+export {
+  affinityCredentials,
+  affinityAuthValueMap,
+  type AffinityCredentialType
+} from './affinity';
+
+// ============================================================================
+// 🆕 AGILE CRM
+// ============================================================================
+export { AgileCrmApi, agileCrmApiCredentials } from './agileCrm/AgileCrmApi.credentials';
+export {
+  agileCrmCredentials,
+  agileCrmAuthValueMap,
+  type AgileCrmCredentialType
+} from './agileCrm';
+
+// ============================================================================
+// 🆕 COPPER
+// ============================================================================
+export { CopperApi, copperApiCredentials } from './copper/CopperApi.credentials';
+export {
+  copperCredentials,
+  copperAuthValueMap,
+  type CopperCredentialType
+} from './copper';
+
+// ============================================================================
+// 🆕 FRESHDESK
+// ============================================================================
+export { FreshdeskApi, freshdeskApiCredentials } from './freshdesk/FreshdeskApi.credentials';
+export {
+  freshdeskCredentials,
+  freshdeskAuthValueMap,
+  type FreshdeskCredentialType
+} from './freshdesk';
+
+// ============================================================================
+// 🆕 MONDAY.COM
+// ============================================================================
+export { MondayComApi, mondayComApiCredentials } from './mondayCom/MondayComApi.credentials';
+export { MondayComOAuth2Api, mondayComOAuth2ApiCredentials } from './mondayCom/MondayComOAuth2Api.credentials';
+export {
+  mondayComCredentials,
+  mondayComAuthValueMap,
+  type MondayComCredentialType
+} from './mondayCom';
+
+// ============================================================================
+// 🆕 SALESMATE
+// ============================================================================
+export { SalesmateApi, salesmateApiCredentials } from './salesmate/SalesmateApi.credentials';
+export {
+  salesmateCredentials,
+  salesmateAuthValueMap,
+  type SalesmateCredentialType
+} from './salesmate';
+
+// ============================================================================
+// 🆕 ZENDESK
+// ============================================================================
+export { ZendeskApi, zendeskApiCredentials } from './zendesk/ZendeskApi.credentials';
+export { ZendeskOAuth2Api, zendeskOAuth2ApiCredentials } from './zendesk/ZendeskOAuth2Api.credentials';
+export {
+  zendeskCredentials,
+  zendeskAuthValueMap,
+  type ZendeskCredentialType
+} from './zendesk';
+
