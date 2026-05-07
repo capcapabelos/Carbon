@@ -23,14 +23,20 @@ interface BaselineLibrariesState {
 }
 
 async function loadBaselineLibraries(): Promise<Library[]> {
-  if (_cache) return _cache;
+  // Only return the cache when it has content. Empty arrays are
+  // treated as "transient miss" (Hub published-window race, network
+  // blip, pre-publish state) — a fresh mount will retry instead of
+  // returning the stale empty.
+  if (_cache && _cache.length > 0) return _cache;
   if (_inflight) return _inflight;
 
   _inflight = (async () => {
     try {
-      const res = await fetch('/api/notebooks/baseline-libraries', {
-        cache: 'force-cache',
-      });
+      // No force-cache: let the HTTP Cache-Control headers govern.
+      // The API route returns max-age=60 + s-maxage=300, so repeat
+      // fetches still get sub-50ms hot responses while letting empty
+      // results from a brief pre-publish window self-correct.
+      const res = await fetch('/api/notebooks/baseline-libraries');
       if (!res.ok) {
         // eslint-disable-next-line no-console
         console.error(
@@ -51,7 +57,11 @@ async function loadBaselineLibraries(): Promise<Library[]> {
         version: String(p.version),
         source: 'pypi' as const,
       }));
-      _cache = out;
+      // Only cache non-empty results — empty caches mask later
+      // successful fetches (the bug we just lived through).
+      if (out.length > 0) {
+        _cache = out;
+      }
       return out;
     } catch (err) {
       // eslint-disable-next-line no-console
