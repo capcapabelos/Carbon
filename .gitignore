@@ -47,6 +47,11 @@ original_raw.txt
 *.tsbuildinfo
 next-env.d.ts
 
+# python (env-builder + jupyterhub services)
+__pycache__/
+*.pyc
+*.pyo
+
 # clerk configuration (can include secrets)
 /.clerk/
 

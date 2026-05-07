@@ -2,10 +2,23 @@
 #
 # Single-stage build over the official JupyterHub image. The base image
 # ships a virtualenv at /srv/venv (with PATH pre-pointed at it), so
-# `pip install` lands deps in the right place automatically. We tried a
-# multi-stage layout first but the COPY paths broke against the venv
-# layout — single-stage is simpler, image size diff is negligible
-# (~200 MB), and Railway's disk doesn't care.
+# `pip install` lands deps in the right place automatically.
+#
+# Phase 7 sidecar layout: this image now also packages the env-builder
+# microservice. JupyterHub runs it as a managed service (declared in
+# jupyterhub_config.py via c.JupyterHub.services), so the Hub spawns,
+# monitors, and restarts uvicorn the same way it does for storely-fs
+# and idle-culler. The two share /workspace + /srv/venv, which is the
+# whole reason we collapsed env-builder into this container instead of
+# a separate Railway service (Railway volumes can't be mounted on more
+# than one service).
+#
+# Build context: services/jupyterhub/ (the dir this Dockerfile lives in).
+# The env-builder code lives at services/jupyterhub/env-builder/src/ so
+# Docker COPY can reach it without escaping the build context. This
+# keeps Railway's per-service Root Directory unchanged from the pre-
+# Phase-7 setup — the storelyAI service (which shares the same repo)
+# is unaffected.
 
 FROM quay.io/jupyterhub/jupyterhub:5
 
@@ -16,13 +29,16 @@ ENV PYTHONUNBUFFERED=1 \
     PORT=8000
 
 # System tools:
-#   - curl   → Railway/Docker healthcheck
-#   - sudo   → LocalAuthenticator.create_system_users runs useradd/userdel
-#              via sudo without password (allowed below)
+#   - curl    → Railway/Docker healthcheck + micromamba install
+#   - sudo    → LocalAuthenticator.create_system_users runs useradd/userdel
+#               via sudo without password (allowed below)
+#   - bzip2   → micromamba tarball is bz2-compressed; the slim base image
+#               ships gunzip but not bunzip2 by default
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
     curl \
     sudo \
+    bzip2 \
  && rm -rf /var/lib/apt/lists/*
 
 # Allow the Hub (running as root in this container) to provision Linux
@@ -32,8 +48,23 @@ RUN echo 'root ALL=(ALL) NOPASSWD: /usr/sbin/useradd, /usr/sbin/userdel, /usr/sb
     > /etc/sudoers.d/jupyterhub \
  && chmod 0440 /etc/sudoers.d/jupyterhub
 
+# ── micromamba binary (Phase 2-7 sidecar) ────────────────────────
+# env-builder shells out to `micromamba` to resolve manifests and
+# install per-notebook envs into /workspace. We pull the standalone
+# binary (no conda installation needed) — this is exactly how the
+# mambaorg/micromamba base image gets it.
+#
+# Pinned to the same version the standalone env-builder image was
+# built against so behavior is identical between the old separate-
+# service deployment and this sidecar layout.
+RUN curl -L "https://micro.mamba.pm/api/micromamba/linux-64/2.0.5" \
+    | tar -xj -C /usr/local bin/micromamba \
+ && /usr/local/bin/micromamba --version
+
 # Install our Python deps into the base image's existing /srv/venv
 # (PATH already prepends /srv/venv/bin, so `pip` is the venv pip).
+# This now covers env-builder's deps too (fastapi, uvicorn, pydantic,
+# structlog) — see requirements.txt.
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --upgrade pip \
  && pip install -r /tmp/requirements.txt \
@@ -75,9 +106,16 @@ RUN pip install /tmp/snippet-bridge \
 # pandas + polars come from requirements.txt above (the data-science
 # stack), so node-sdk's optional extras stay un-requested here.
 # httpx is also already in requirements.txt; pyjwt is a tiny pull.
-COPY node-sdk /tmp/node-sdk
-RUN pip install /tmp/node-sdk \
- && rm -rf /tmp/node-sdk \
+#
+# We COPY into /srv/node-sdk (NOT /tmp) and don't delete the source
+# after install: jupyterhub_config.py syncs /srv/node-sdk →
+# /workspace/.node-sdk-source on every Hub boot, so per-notebook envs
+# can pip install the SDK from that path. Without the source dir
+# persisted in the image the bridge logs a warning and the env-
+# builder's manifest installs fail trying to fetch a non-existent
+# `file:///workspace/.node-sdk-source`.
+COPY node-sdk /srv/node-sdk
+RUN pip install /srv/node-sdk \
  && python -c "from node.transforms import Dataset; assert hasattr(Dataset, 'get'), 'node.transforms.Dataset.get missing'; print('node-sdk smoke test ok')"
 
 # Hub config + custom Authenticator
@@ -90,8 +128,24 @@ COPY clerk_authenticator.py /srv/jupyterhub/clerk_authenticator.py
 # /services/storely-platform/* to it (see jupyterhub_config.py).
 COPY storely_fs_service.py /srv/jupyterhub/storely_fs_service.py
 
+# ── env-builder source (Phase 7 sidecar) ─────────────────────────
+# Shipped at /srv/env-builder/src/. JupyterHub's managed-services
+# spec in jupyterhub_config.py runs:
+#   uvicorn src.main:app --app-dir /srv/env-builder --port 8081
+# from this dir. Same Python + venv as the Hub, same /workspace
+# volume — no inter-container coordination needed.
+#
+# The source lives at services/jupyterhub/env-builder/src/ in the
+# repo (colocated with the consumer service so a single Railway
+# build context picks it up). The other files in env-builder/
+# (Dockerfile, requirements.txt, railway.json) are kept as
+# historical reference for the standalone-service layout we'd
+# revert to if Railway ever supports multi-mount volumes.
+COPY env-builder/src /srv/env-builder/src
+
 # Workspace volume mount point. Per-workspace notebook dirs are created
-# on first spawn (see pre_spawn_hook in jupyterhub_config.py).
+# on first spawn (see pre_spawn_hook in jupyterhub_config.py). Same
+# /workspace mount the env-builder writes into for per-notebook envs.
 RUN mkdir -p /workspace && chmod 0755 /workspace
 
 # State directory (Hub's SQLite, cookies, etc.) — persists on volume.

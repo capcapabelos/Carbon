@@ -33,6 +33,7 @@ import {
 import type { NotebookState } from '@/lib/notebooks';
 import { provisionNotebookServer } from '@/lib/notebooks/jupyterContents';
 import { HubError } from '@/lib/notebooks/jupyterContents.errors';
+import { seedDefaultEnvironment } from '@/lib/notebooks/environments/queries';
 
 export async function GET(request: NextRequest) {
   return withRLSContext(async () => {
@@ -159,6 +160,38 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(
           { error: 'no_clerk_token', message: 'Could not obtain a session JWT to spawn Jupyter on the user\'s behalf.' },
           { status: 401 },
+        );
+      }
+
+      // ── Step 4: seed the per-notebook environment ──
+      // Phase 1 of the per-notebook conda env paradigm (see
+      // docs/notebook-envs-phase-0-decisions.md). The default
+      // manifest is identical to what the backfill in
+      // 20260630_notebook_environments.sql writes for existing
+      // notebooks. status='idle' — the actual env on disk doesn't
+      // exist yet; first kernel spawn falls back to baseline until
+      // the user clicks Build (Phase 2 wires the real builder).
+      //
+      // Best-effort: if this fails we don't roll back the notebook.
+      // The next GET /environment lazy-seeds via the same helper.
+      try {
+        const seeded = await seedDefaultEnvironment({
+          notebookId: notebook.id,
+          workspaceId: ctx.workspaceId,
+        });
+        if (!seeded) {
+          console.warn(
+            '[notebooks] seedDefaultEnvironment returned null for',
+            notebook.id,
+            '— GET /environment will lazy-seed.',
+          );
+        }
+      } catch (seedErr) {
+        console.error(
+          '[notebooks] seedDefaultEnvironment threw for',
+          notebook.id,
+          ':',
+          seedErr instanceof Error ? seedErr.message : seedErr,
         );
       }
 

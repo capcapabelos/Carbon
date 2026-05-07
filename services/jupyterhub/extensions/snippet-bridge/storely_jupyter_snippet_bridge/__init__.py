@@ -1,6 +1,7 @@
 """Snippet bridge: parent-app side-panel → JupyterLab.
 
-Two message types over the same postMessage channel:
+Inbound message types (parent → iframe), all over the same
+postMessage channel:
 
   1. `snippet.insertAndRun` — drops a code snippet into a specific
      open notebook tab and runs it. Used by the dataset card's
@@ -31,6 +32,18 @@ Two message types over the same postMessage channel:
          { ns: 'node',
            type: 'doc.reload',
            target: { path: <ipynb path> },
+           requestId: <uuid> }
+
+  4. `file.open` — Phase 5 of the per-notebook env paradigm.
+     Asks JupyterLab to open the file at `target.path` in a new
+     editor tab via the `docmanager:open` command. Used by the
+     Libraries panel's Manifest / Lockfile buttons so the user
+     edits `.env-meta/manifest.yaml` and views `.env-meta/lock.yaml`
+     directly inside Lab.
+
+         { ns: 'node',
+           type: 'file.open',
+           target: { path: <relative to notebook_dir> },
            requestId: <uuid> }
 
 Both reply on the same channel:
@@ -67,6 +80,14 @@ Outbound push events (iframe → parent, unsolicited — no requestId):
 
          { ns: 'node', type: 'tabs.added',  tab: <tab> }
          { ns: 'node', type: 'tabs.removed', sessionId: <string> }
+
+  • `file.saved` — Phase 5 of the per-notebook env paradigm.
+    Pushed every time JupyterLab fires a content `save` event,
+    regardless of which file. Subscribers in the parent (Libraries
+    panel) filter by path themselves — that way the iframe stays
+    generic, no env-specific knowledge inside the bridge.
+
+         { ns: 'node', type: 'file.saved', path: <string> }
 
 The targetOrigin on postMessage from the parent is the iframe's exact
 origin (no wildcards). The iframe-side validates `event.origin`
@@ -210,12 +231,16 @@ _BRIDGE_JS = r"""
     return false;
   }
 
-  function reply(parentWindow, requestId, ok, error) {
+  function reply(parentWindow, requestId, ok, error, replyType) {
     if (!parentWindow) return;
+    // Phase 5 generalised this to take an explicit reply type. The
+    // parent's matcher uses `endsWith(':reply')` so a missing arg
+    // falls back to the legacy hardcoded value for backwards compat.
+    var typeName = replyType || 'snippet.insertAndRun:reply';
     try {
       parentWindow.postMessage({
         ns: 'node',
-        type: 'snippet.insertAndRun:reply',
+        type: typeName,
         requestId: requestId,
         ok: !!ok,
         error: error || null
@@ -345,6 +370,34 @@ _BRIDGE_JS = r"""
     tryRun();
   }
 
+  function openFileInLab(target, requestId, parentWindow) {
+    var attempts = 0;
+    function tryRun() {
+      attempts += 1;
+      var app = window.jupyterapp;
+      if (!app || !app.commands || typeof app.commands.execute !== 'function') {
+        if (attempts < 50) return setTimeout(tryRun, 200);
+        log('warn', 'window.jupyterapp never ready — file.open dropped');
+        return reply(parentWindow, requestId, false, 'jupyterapp_not_ready', 'file.open:reply');
+      }
+
+      // docmanager:open is the public Lab command for opening any
+      // file by path. JupyterLab handles unknown paths by surfacing
+      // a "file not found" error in the UI; we still reply ok here
+      // because the request reached Lab — the user sees the error.
+      Promise.resolve()
+        .then(function () {
+          return app.commands.execute('docmanager:open', { path: target.path });
+        })
+        .then(function () { reply(parentWindow, requestId, true, null, 'file.open:reply'); })
+        .catch(function (err) {
+          log('error', 'docmanager:open failed:', err);
+          reply(parentWindow, requestId, false, (err && err.message) || 'open_failed', 'file.open:reply');
+        });
+    }
+    tryRun();
+  }
+
   window.addEventListener('message', function (event) {
     var data = event.data;
     if (!data || data.ns !== 'node') return;
@@ -376,6 +429,12 @@ _BRIDGE_JS = r"""
     if (data.type === 'doc.reload') {
       if (!data.target || typeof data.target.path !== 'string') return;
       reloadDoc(data.target, data.requestId, event.source);
+      return;
+    }
+
+    if (data.type === 'file.open') {
+      if (!data.target || typeof data.target.path !== 'string') return;
+      openFileInLab(data.target, data.requestId, event.source);
       return;
     }
   });
@@ -491,6 +550,59 @@ _BRIDGE_JS = r"""
   }
 
   startTabsEventStream();
+
+  // ── File-saved event publisher (Phase 5) ───────────────────────
+  //
+  // JupyterLab's contents service emits `fileChanged` for save /
+  // rename / new / delete. Phase 5 needs only saves — when the
+  // user hits Cmd+S on `.env-meta/manifest.yaml`, the parent's
+  // LibrariesPanel auto-triggers a build. The bridge stays generic:
+  // emit every save, let the parent filter by path.
+
+  function startFileSavedEventStream() {
+    var parentWindow = (window.parent && window.parent !== window) ? window.parent : null;
+    if (!parentWindow) return;
+
+    var attempts = 0;
+    function tryStart() {
+      attempts += 1;
+      var app = window.jupyterapp;
+      var contents = app && app.serviceManager && app.serviceManager.contents;
+      if (
+        !contents ||
+        !contents.fileChanged ||
+        typeof contents.fileChanged.connect !== 'function'
+      ) {
+        if (attempts < 50) return setTimeout(tryStart, 200);
+        log('warn', 'serviceManager.contents never ready — file.saved events disabled');
+        return;
+      }
+
+      // Idempotency guard for hot-reload / double inject.
+      if (contents.__storelyFileSavedWired) return;
+      contents.__storelyFileSavedWired = true;
+
+      contents.fileChanged.connect(function (_sender, args) {
+        if (!args || args.type !== 'save') return;
+        var newValue = args.newValue;
+        var path = newValue && newValue.path;
+        if (typeof path !== 'string' || !path) return;
+
+        try {
+          parentWindow.postMessage(
+            { ns: 'node', type: 'file.saved', path: path },
+            '*',
+          );
+          log('info', 'file.saved posted', { path: path });
+        } catch (err) { /* sandboxed parent — silently ignore */ }
+      });
+
+      log('info', 'file.saved publisher wired');
+    }
+    tryStart();
+  }
+
+  startFileSavedEventStream();
 })();
 """
 

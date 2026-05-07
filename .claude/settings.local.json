@@ -334,7 +334,19 @@
       "Bash(python -c \"import ast; ast.parse\\(open\\('c:/storelyAI/services/jupyterhub/node-sdk/node/transforms.py', encoding='utf-8'\\).read\\(\\)\\); print\\('Python OK'\\)\")",
       "Bash(grep -n \"</div>\\\\s*$\\\\|tab === 'overview'\" c:/storelyAI/components/workspace/tabs/modelmanager/linktypes/LinkTypeDetailView.tsx)",
       "Bash(grep -nA3 \"user_workspace_ids\" c:/storelyAI/supabase/migrations/20260622_schema_dependencies.sql)",
-      "Bash(Get-ChildItem \"c:\\\\storelyAI\" -Recurse -Filter \"route.ts\" -Path \"*api/datasets*\")"
+      "Bash(Get-ChildItem \"c:\\\\storelyAI\" -Recurse -Filter \"route.ts\" -Path \"*api/datasets*\")",
+      "Bash(Get-ChildItem -Path \"c:\\\\storelyAI\" -Recurse -Name)",
+      "Bash(grep -nA15 \"async function hubFetch\\\\|function hubFetch\" c:/storelyAI/lib/notebooks/jupyterContents.ts)",
+      "Bash(python -m py_compile services/env-builder/src/janitor.py services/env-builder/src/jobs.py services/env-builder/src/main.py services/env-builder/src/config.py services/env-builder/src/routes.py services/env-builder/src/events.py)",
+      "Bash(python -m py_compile services/env-builder/src/gc.py services/env-builder/src/main.py services/env-builder/src/routes.py services/env-builder/src/config.py services/env-builder/src/jobs.py services/env-builder/src/janitor.py services/env-builder/src/events.py)",
+      "Bash(python -m py_compile services/env-builder/src/fsutil.py services/env-builder/src/gc.py services/env-builder/src/solver.py services/env-builder/src/db.py services/env-builder/src/jobs.py services/env-builder/src/main.py services/env-builder/src/routes.py services/env-builder/src/janitor.py services/env-builder/src/events.py services/env-builder/src/config.py)",
+      "Bash(python -m py_compile services/jupyterhub/jupyterhub_config.py)",
+      "Bash(git restore *)",
+      "Bash(python -m py_compile services/jupyterhub/env-builder/src/main.py services/jupyterhub/env-builder/src/jobs.py services/jupyterhub/env-builder/src/gc.py services/jupyterhub/env-builder/src/janitor.py services/jupyterhub/env-builder/src/config.py services/jupyterhub/env-builder/src/db.py services/jupyterhub/env-builder/src/events.py services/jupyterhub/env-builder/src/fsutil.py services/jupyterhub/env-builder/src/solver.py services/jupyterhub/env-builder/src/routes.py services/jupyterhub/env-builder/src/auth.py services/jupyterhub/env-builder/src/models.py services/jupyterhub/jupyterhub_config.py)",
+      "Bash(python -m py_compile services/jupyterhub/storely_fs_service.py)",
+      "Bash(rm app/api/notebooks/\\\\[id\\\\]/environment/ensure-files/route.ts)",
+      "Bash(rmdir app/api/notebooks/\\\\[id\\\\]/environment/ensure-files)",
+      "Bash(python -m py_compile services/jupyterhub/jupyterhub_config.py services/jupyterhub/env-builder/src/solver.py)"
     ],
     "additionalDirectories": [
       "C:\\storelyAI\\app\\api\\integrations\\gmail",

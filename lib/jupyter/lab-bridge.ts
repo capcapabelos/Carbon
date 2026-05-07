@@ -51,6 +51,12 @@ let registered: JupyterIframeRegistration | null = null;
 let snippetBridgeReady = false;
 const pendingReplies = new Map<string, ReturnType<typeof setTimeout>>();
 
+// Phase 5 — env-bridge subscribers. Notified when the iframe pushes
+// a `file.saved` event for any path under `.env-meta/`. The
+// LibrariesPanel uses this to trigger a build the moment the user
+// hits Save on the manifest, mirroring Foundry's auto-build UX.
+const fileSavedSubscribers = new Set<(payload: { path: string }) => void>();
+
 // Live tabs cache (Fase 3). `null` until the first event from the
 // iframe — distinguishes "bridge silent" from "list legitimately
 // empty". Cleared whenever the iframe unregisters so a stale
@@ -230,6 +236,28 @@ function installBridgeListeners(): void {
       if (data.type === 'tabs.snapshot') applyTabsSnapshot(data.tabs);
       else if (data.type === 'tabs.added')   applyTabsAdded(data.tab);
       else if (data.type === 'tabs.removed') applyTabsRemoved(data.sessionId);
+      return;
+    }
+
+    // Phase 5 — env-bridge: file save notifications from the iframe.
+    // The snippet-bridge extension watches the active doc registry
+    // for saves on `.env-meta/manifest.yaml` and pushes a
+    // `file.saved` event so the parent can trigger a build without
+    // forcing the user to click a button.
+    if (
+      data.type === 'file.saved' &&
+      typeof (data as any).path === 'string'
+    ) {
+      const path = (data as any).path as string;
+      // eslint-disable-next-line no-console
+      console.info('[lab-bridge] ← file.saved', { path, origin: event.origin });
+      fileSavedSubscribers.forEach((fn) => {
+        try {
+          fn({ path });
+        } catch {
+          // Subscriber threw — never let one bad listener kill the rest.
+        }
+      });
       return;
     }
   });
@@ -670,4 +698,79 @@ export function openTerminalAndRun(opts: { command: string }): SendSnippetResult
     reg.origin,
   );
   return { delivered: true };
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Phase 5 — env-bridge: open files in JupyterLab, listen for saves
+// ─────────────────────────────────────────────────────────────────
+//
+// The Libraries panel uses these to wire the Manifest / Lockfile
+// buttons into the iframe (parent → iframe `file.open`) and to
+// trigger a build the moment the user saves the manifest in Lab
+// (iframe → parent `file.saved`).
+//
+// Wire-protocol contract (must stay in sync with
+// services/jupyterhub/extensions/snippet-bridge):
+//
+//   parent → iframe : { ns:'node', type:'file.open',
+//                       target:{ path }, requestId }
+//   iframe → parent : { ns:'node', type:'file.open:reply',
+//                       requestId, ok, error }
+//   iframe → parent : { ns:'node', type:'file.saved', path }   (push)
+
+
+/**
+ * Ask JupyterLab to open the file at `path` in a new tab. The path
+ * is relative to the user's notebook_dir on the named server (i.e.
+ * `/workspace/<workspace_id>/<notebook_id>/`), so callers pass a
+ * path like `.env-meta/manifest.yaml` — NOT an absolute filesystem
+ * path. Best-effort like the rest of the bridge: returns
+ * `{ delivered: false }` when no iframe is registered.
+ */
+export function openFileInLab(opts: { path: string }): SendSnippetResult {
+  const reg = getRegisteredJupyterIframe();
+  if (!reg) {
+    // eslint-disable-next-line no-console
+    console.warn('[lab-bridge] openFileInLab: no iframe registered yet — message dropped');
+    return { delivered: false };
+  }
+  const requestId = newRequestId();
+  // eslint-disable-next-line no-console
+  console.info('[lab-bridge] → file.open', {
+    targetOrigin: reg.origin,
+    path: opts.path,
+    requestId,
+  });
+  trackReply(requestId, 'file.open');
+  reg.window.postMessage(
+    {
+      ns: 'node',
+      type: 'file.open',
+      target: { path: opts.path },
+      requestId,
+    },
+    reg.origin,
+  );
+  return { delivered: true };
+}
+
+
+/**
+ * Subscribe to file-save events emitted by the iframe-side
+ * extension. The iframe posts a `file.saved` message every time
+ * any file is saved in Lab; subscribers filter by path themselves
+ * (the bridge stays generic — Phase 5's LibrariesPanel listens
+ * for `.env-meta/manifest.yaml` saves to auto-trigger a build,
+ * but future callers can listen on different paths).
+ *
+ * Returns an unsubscribe function. Safe to call before the iframe
+ * mounts; the subscriber simply waits for events to arrive.
+ */
+export function subscribeFileSaved(
+  handler: (payload: { path: string }) => void,
+): () => void {
+  fileSavedSubscribers.add(handler);
+  return () => {
+    fileSavedSubscribers.delete(handler);
+  };
 }

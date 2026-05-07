@@ -110,6 +110,18 @@ function getPillPresentation(status: LifecycleStatus): PillPresentation {
         isLocked: true,
       };
   }
+  // Defensive fallback. The switch above is exhaustive over
+  // LifecycleStatus, but a stale Fast Refresh state or a backend drift
+  // can land an unexpected string here at runtime — without a default
+  // the function returns `undefined` and crashes the component on
+  // `pill.label`. Treat unknowns as `checking`-equivalent: locked
+  // controls, neutral spinner, generic label.
+  return {
+    className: styles.statusBtnChecking,
+    icon: <span className={styles.statusBtnSpinner} />,
+    label: 'Checking…',
+    isLocked: true,
+  };
 }
 
 
