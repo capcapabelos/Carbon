@@ -61,6 +61,16 @@ import { jiraExecutor } from './services/jira.executor';
 import { salesforceExecutor } from './services/salesforce.executor';
 import { linearExecutor } from './services/linear.executor';
 
+// CRM Services (new)
+import { activeCampaignExecutor } from './services/activecampaign.executor';
+import { affinityExecutor } from './services/affinity.executor';
+import { agileCrmExecutor } from './services/agilecrm.executor';
+import { copperExecutor } from './services/copper.executor';
+import { freshdeskExecutor } from './services/freshdesk.executor';
+import { mondayComExecutor } from './services/mondaycom.executor';
+import { salesmateExecutor } from './services/salesmate.executor';
+import { zendeskExecutor } from './services/zendesk.executor';
+
 // Video
 import { youtubeExecutor } from './services/youtube.executor';
 
@@ -97,6 +107,28 @@ import { cortexExecutor } from './services/cortex.executor';
 import { httpRequestExecutor } from './services/httpRequest.executor';
 import { setExecutor } from './services/set.executor';
 import { codeExecutor } from './services/code.executor';
+
+// ── Core Utility Nodes (no credentials required) ─────────────────────────
+// Flow-Control
+import { ifExecutor } from './services/if.executor';
+import { stopAndErrorExecutor } from './services/stopAndError.executor';
+import { splitInBatchesExecutor } from './services/splitInBatches.executor';
+import { intervalExecutor } from './services/interval.executor';
+// Transform
+import { sortExecutor } from './services/sort.executor';
+import { limitExecutor } from './services/limit.executor';
+import { aggregateExecutor } from './services/aggregate.executor';
+import { summarizeExecutor } from './services/summarize.executor';
+import { compareDatasetsExecutor } from './services/compareDatasets.executor';
+// Format / Conversion
+import { xmlExecutor } from './services/xml.executor';
+import { markdownExecutor } from './services/markdown.executor';
+import { htmlExecutor } from './services/html.executor';
+import { readPdfExecutor } from './services/readPdf.executor';
+// Utility
+import { simulateExecutor } from './services/simulate.executor';
+import { graphqlExecutor } from './services/graphql.executor';
+import { readWriteFileExecutor } from './services/readWriteFile.executor';
 
 // In-Suite (StorelyAI platform automation)
 import { insuiteExecutor } from './services/insuite.executor';
@@ -207,6 +239,22 @@ const executorMap = new Map<string, ServiceExecutor>([
   ['lineartrigger', linearExecutor],                      // trigger uses same executor
 
   // ═══════════════════════════════════════════════════════════════════════════
+  // CRM SERVICES (new)
+  // ═══════════════════════════════════════════════════════════════════════════
+  ['activecampaign', activeCampaignExecutor],
+  ['activecampaigntrigger', activeCampaignExecutor],      // trigger uses same executor
+  ['affinity', affinityExecutor],
+  ['affinitytrigger', affinityExecutor],                  // trigger uses same executor
+  ['agilecrm', agileCrmExecutor],
+  ['copper', copperExecutor],
+  ['coppertrigger', copperExecutor],                      // trigger uses same executor
+  ['freshdesk', freshdeskExecutor],
+  ['mondaycom', mondayComExecutor],
+  ['salesmate', salesmateExecutor],
+  ['zendesk', zendeskExecutor],
+  ['zendesktrigger', zendeskExecutor],                    // trigger uses same executor
+
+  // ═══════════════════════════════════════════════════════════════════════════
   // VIDEO
   // ═══════════════════════════════════════════════════════════════════════════
   ['youtube', youtubeExecutor],
@@ -267,6 +315,34 @@ const executorMap = new Map<string, ServiceExecutor>([
   ['set', setExecutor],
   ['editfields', setExecutor],                              // alias
   ['code', codeExecutor],
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // CORE UTILITY NODES — no credentials, in-memory processing
+  // ═══════════════════════════════════════════════════════════════════════════
+  // Flow-Control
+  ['if', ifExecutor],
+  ['stopanderror', stopAndErrorExecutor],
+  ['stop', stopAndErrorExecutor],                           // alias
+  ['splitinbatches', splitInBatchesExecutor],
+  ['interval', intervalExecutor],
+  ['intervaltrigger', intervalExecutor],                    // trigger alias
+  // Transform
+  ['sort', sortExecutor],
+  ['limit', limitExecutor],
+  ['aggregate', aggregateExecutor],
+  ['summarize', summarizeExecutor],
+  ['comparedatasets', compareDatasetsExecutor],
+  // Format / Conversion
+  ['xml', xmlExecutor],
+  ['markdown', markdownExecutor],
+  ['html', htmlExecutor],
+  ['htmlextract', htmlExecutor],                            // alias
+  ['readpdf', readPdfExecutor],
+  // Utility
+  ['simulate', simulateExecutor],
+  ['graphql', graphqlExecutor],
+  ['readwritefile', readWriteFileExecutor],
+  ['files', readWriteFileExecutor],                         // alias
 
   // ═══════════════════════════════════════════════════════════════════════════
   // IN-SUITE (StorelyAI platform nodes)

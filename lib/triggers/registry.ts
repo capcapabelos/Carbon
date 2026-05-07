@@ -19,6 +19,12 @@ import { woocommerceTriggerAdapter } from './adapters/woocommerce.adapter';
 import { whatsappTriggerAdapter } from './adapters/whatsapp.adapter';
 import { teamsTriggerAdapter } from './adapters/teams.adapter';
 
+// CRM Webhook adapters
+import { activeCampaignTriggerAdapter } from './adapters/activecampaign.adapter';
+import { affinityTriggerAdapter } from './adapters/affinity.adapter';
+import { copperTriggerAdapter } from './adapters/copper.adapter';
+import { zendeskTriggerAdapter } from './adapters/zendesk.adapter';
+
 // Polling adapters
 import { googleSheetsTriggerAdapter } from './adapters/googlesheets.adapter';
 import { airtableTriggerAdapter } from './adapters/airtable.adapter';
@@ -47,6 +53,14 @@ const adapterMap = new Map<string, TriggerAdapter>([
   ['whatsapptrigger', whatsappTriggerAdapter],
   ['teamstrigger', teamsTriggerAdapter],
   ['microsoftteamstrigger', teamsTriggerAdapter],
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // CRM WEBHOOK TRIGGERS
+  // ═══════════════════════════════════════════════════════════════════════════
+  ['activecampaigntrigger', activeCampaignTriggerAdapter],
+  ['affinitytrigger', affinityTriggerAdapter],
+  ['coppertrigger', copperTriggerAdapter],
+  ['zendesktrigger', zendeskTriggerAdapter],
 
   // ═══════════════════════════════════════════════════════════════════════════
   // POLLING-BASED TRIGGERS
