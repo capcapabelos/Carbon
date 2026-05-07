@@ -578,6 +578,82 @@ c.Spawner.pre_spawn_hook = pre_spawn_hook
 
 
 # ──────────────────────────────────────────────────────────────────
+# Public Hub-side handler: baseline libraries
+# ──────────────────────────────────────────────────────────────────
+#
+# Phase 5 rebuild: the LibrariesPanel needs the post-pip-install
+# manifest of /srv/venv to display "what's available pre-Build".
+# Generated at Docker build time (`pip list --format=json` →
+# /srv/baseline-libraries.json).
+#
+# Why served as a JupyterHub extra_handler (not via the
+# storely-platform managed service):
+#   · The /services/<name>/* path goes through CHP, which enforces
+#     Hub auth on services that have an `oauth_client_id`. Cross-
+#     origin fetches from the parent Vercel app land without the
+#     Hub session cookie and get 302'd to /hub/login → fetch fails.
+#   · extra_handlers are registered directly on the Hub's main
+#     Tornado app at `${hub.base_url}<path>` (= /hub/<path>). Vanilla
+#     RequestHandler subclasses bypass JupyterHub's auth middleware
+#     entirely.
+#   · CORS open: contents are public name+version pairs, no risk.
+#
+# URL the frontend hits: https://<hub>/hub/baseline-libraries
+
+from tornado.web import RequestHandler as _TornadoRequestHandler
+
+_BASELINE_LIBRARIES_PATH = Path("/srv/baseline-libraries.json")
+
+
+class _BaselineLibrariesHandler(_TornadoRequestHandler):
+    """GET /hub/baseline-libraries → /srv/baseline-libraries.json
+
+    Public, no auth, CORS open. Cache 1h at the edge — contents
+    only rotate on the next Hub Docker redeploy.
+    """
+
+    def set_default_headers(self) -> None:
+        self.set_header("Access-Control-Allow-Origin", "*")
+        self.set_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+        self.set_header("Access-Control-Allow-Headers", "Content-Type")
+        self.set_header("Access-Control-Max-Age", "3600")
+
+    # `data_received` is required by the abstract base in Tornado >= 6
+    # for handlers that might receive a body. We don't, but Pyright
+    # complains otherwise.
+    def data_received(self, chunk: bytes) -> None:  # pragma: no cover
+        pass
+
+    def options(self, *args, **kwargs) -> None:
+        self.set_status(204)
+        self.finish()
+
+    def get(self) -> None:
+        if not _BASELINE_LIBRARIES_PATH.exists():
+            self.set_status(404)
+            self.set_header("Content-Type", "application/json; charset=utf-8")
+            self.write({"error": "baseline-libraries.json not generated"})
+            return
+        try:
+            data = _BASELINE_LIBRARIES_PATH.read_bytes()
+        except OSError as err:
+            self.set_status(500)
+            self.set_header("Content-Type", "application/json; charset=utf-8")
+            self.write({"error": f"failed to read manifest: {err}"})
+            return
+        self.set_header("Content-Type", "application/json; charset=utf-8")
+        self.set_header("Cache-Control", "public, max-age=3600")
+        self.write(data)
+
+
+# Register at /hub/baseline-libraries (extra_handlers are mounted
+# under hub.base_url which defaults to /hub/).
+c.JupyterHub.extra_handlers = [
+    (r"/baseline-libraries", _BaselineLibrariesHandler),
+]
+
+
+# ──────────────────────────────────────────────────────────────────
 # Idle culler — kill kernels after N seconds of inactivity
 # ──────────────────────────────────────────────────────────────────
 

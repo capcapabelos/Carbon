@@ -42,16 +42,22 @@ async function loadBaselineLibraries(): Promise<Library[]> {
   if (_cache) return _cache;
   if (_inflight) return _inflight;
 
-  // Fetch directly from the Hub with CORS — avoids the Vercel
-  // server-side proxy roundtrip (which would need NEXT_PUBLIC_JUPYTER_HOST
-  // in the SERVER runtime, not just the client bundle). The Hub's
-  // BaselineLibrariesHandler returns Access-Control-Allow-Origin: *
-  // because the contents are public name+version pairs.
+  // Fetch directly from the Hub at /hub/baseline-libraries — the
+  // handler is registered via c.JupyterHub.extra_handlers so it's
+  // served by the Hub's main Tornado app, NOT via CHP's
+  // /services/<name>/* proxy. This bypasses the Hub auth middleware
+  // (which would 302 to /hub/login when the request lacks a session
+  // cookie) AND keeps the CORS headers we set (the services proxy
+  // sometimes strips them).
   const hubBase = getHubBaseFromBundle();
   if (!hubBase) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      '[useBaselineLibraries] NEXT_PUBLIC_JUPYTER_HOST is not set — cannot fetch baseline manifest',
+    );
     return [];
   }
-  const url = `${hubBase}/services/storely-platform/baseline-libraries`;
+  const url = `${hubBase}/hub/baseline-libraries`;
 
   _inflight = (async () => {
     try {
@@ -61,9 +67,21 @@ async function loadBaselineLibraries(): Promise<Library[]> {
         // force the Hub auth path which we don't need here.
         credentials: 'omit',
       });
-      if (!res.ok) return [];
+      if (!res.ok) {
+        // eslint-disable-next-line no-console
+        console.error(
+          `[useBaselineLibraries] HTTP ${res.status} from ${url}`,
+        );
+        return [];
+      }
       const raw = (await res.json()) as Array<{ name?: unknown; version?: unknown }>;
-      if (!Array.isArray(raw)) return [];
+      if (!Array.isArray(raw)) {
+        // eslint-disable-next-line no-console
+        console.error(
+          '[useBaselineLibraries] response was not an array',
+        );
+        return [];
+      }
       // Everything in the baseline image was pip-installed at Docker
       // build time, so we label every entry as 'pypi'. Once a Build
       // runs, `parseLock()` returns mixed conda + pip entries with
@@ -80,7 +98,9 @@ async function loadBaselineLibraries(): Promise<Library[]> {
       }
       _cache = out;
       return out;
-    } catch {
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('[useBaselineLibraries] fetch failed:', err);
       return [];
     } finally {
       _inflight = null;
