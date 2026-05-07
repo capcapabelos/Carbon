@@ -464,7 +464,30 @@ async def _materialize_env_files(
     lock_yaml = row.get("lock_yaml") if isinstance(row, dict) else None
 
     manifest_path = notebook_dir / "manifest.yaml"
-    lock_path = notebook_dir / "lock.yaml"
+    # Lockfile lives at `environment.lock` (NOT `lock.yaml`): the
+    # post-Build content is micromamba's @EXPLICIT format — comments +
+    # a directive + URLs — which isn't valid YAML. `.lock` is the
+    # convention across the conda/mamba/Poetry/Pipenv ecosystem.
+    lock_path = notebook_dir / "environment.lock"
+
+    # ── One-shot cleanup of legacy lock.yaml ──
+    # Pre-rename code wrote to <notebook_dir>/lock.yaml. After the
+    # rename to environment.lock, any leftover `lock.yaml` is
+    # confusing (two files, one stale). Remove it on every spawn —
+    # idempotent, cheap, self-deactivating once all notebooks have
+    # been respawned at least once post-deploy.
+    legacy_lock_path = notebook_dir / "lock.yaml"
+    if legacy_lock_path.exists():
+        try:
+            legacy_lock_path.unlink()
+            spawner.log.info(
+                "manifest sync: removed legacy %s", legacy_lock_path,
+            )
+        except OSError as err:
+            spawner.log.warning(
+                "manifest sync: failed to remove legacy %s: %s",
+                legacy_lock_path, err,
+            )
 
     # ── manifest.yaml — write only if missing ──
     if isinstance(manifest_yaml, str) and manifest_yaml and not manifest_path.exists():
