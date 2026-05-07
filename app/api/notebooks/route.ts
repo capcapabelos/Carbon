@@ -33,7 +33,15 @@ import {
 import type { NotebookState } from '@/lib/notebooks';
 import { provisionNotebookServer } from '@/lib/notebooks/jupyterContents';
 import { HubError } from '@/lib/notebooks/jupyterContents.errors';
-import { seedDefaultEnvironment } from '@/lib/notebooks/environments/queries';
+import {
+  enqueueBuild,
+  seedDefaultEnvironment,
+} from '@/lib/notebooks/environments/queries';
+import {
+  dispatchBuildToEnvBuilder,
+  isEnvBuilderConfigured,
+} from '@/lib/notebooks/environments/dispatcher';
+import { checkBuildQuotas } from '@/lib/notebooks/environments/quotas';
 
 export async function GET(request: NextRequest) {
   return withRLSContext(async () => {
@@ -216,6 +224,66 @@ export async function POST(request: NextRequest) {
             message: provErr instanceof Error ? provErr.message : 'unknown',
           },
           { status: 502 },
+        );
+      }
+
+      // ── Step 5: auto-build the per-notebook environment ──
+      // Foundry-style: notebook creation triggers the first build
+      // automatically. By the time the user opens the notebook the
+      // env is either ready or mid-build (panel shows "Building…").
+      // No "click Build to start" friction, no extra UI — save-as-
+      // apply on manifest.yaml covers every subsequent rebuild,
+      // and this initial dispatch covers the first one.
+      //
+      // Best-effort: if dispatch fails (env-builder down, quota
+      // exceeded, network blip), the notebook is still fully usable
+      // on the baseline image. Recovery paths:
+      //   · User saves manifest in JupyterLab → save-as-apply
+      //     re-dispatches.
+      //   · Periodic janitor (Phase 7.2) reconciles stuck rows.
+      //
+      // We do NOT block the response on the dispatch ack because
+      // env-builder's /jobs returns immediately after enqueueing —
+      // total added latency is ~100-300ms, well within the
+      // notebook-creation budget.
+      try {
+        const quota = await checkBuildQuotas({ workspaceId: ctx.workspaceId });
+        if (!quota.ok) {
+          console.info(
+            '[notebooks] auto-build skipped (quota exceeded) for',
+            notebook.id, ':', quota.violation,
+          );
+        } else if (!isEnvBuilderConfigured()) {
+          console.info(
+            '[notebooks] auto-build skipped (env-builder not configured) for',
+            notebook.id,
+          );
+        } else {
+          const buildResult = await enqueueBuild({
+            notebookId: notebook.id,
+            workspaceId: ctx.workspaceId,
+            triggeredBy: ctx.userId,
+          });
+          if (buildResult && !buildResult.alreadyInFlight) {
+            const dispatch = await dispatchBuildToEnvBuilder({
+              notebookId: notebook.id,
+              workspaceId: ctx.workspaceId,
+              manifestYaml: buildResult.env.manifestYaml,
+              triggeredBy: ctx.userId ?? null,
+            });
+            if (!dispatch.ok) {
+              console.warn(
+                '[notebooks] auto-build dispatch failed for',
+                notebook.id, ':', dispatch.reason, dispatch.detail,
+              );
+            }
+          }
+        }
+      } catch (autoBuildErr) {
+        console.warn(
+          '[notebooks] auto-build threw for',
+          notebook.id, ':',
+          autoBuildErr instanceof Error ? autoBuildErr.message : autoBuildErr,
         );
       }
 
