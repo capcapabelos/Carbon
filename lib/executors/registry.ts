@@ -129,6 +129,11 @@ import { readPdfExecutor } from './services/readPdf.executor';
 import { simulateExecutor } from './services/simulate.executor';
 import { graphqlExecutor } from './services/graphql.executor';
 import { readWriteFileExecutor } from './services/readWriteFile.executor';
+// Flow-Control / Transform (PR #8 node-defs paired with executors here)
+import { switchExecutor } from './services/switch.executor';
+import { mergeExecutor } from './services/merge.executor';
+import { waitExecutor } from './services/wait.executor';
+import { aiTransformExecutor } from './services/aiTransform.executor';
 
 // In-Suite (StorelyAI platform automation)
 import { insuiteExecutor } from './services/insuite.executor';
@@ -321,6 +326,9 @@ const executorMap = new Map<string, ServiceExecutor>([
   // ═══════════════════════════════════════════════════════════════════════════
   // Flow-Control
   ['if', ifExecutor],
+  ['switch', switchExecutor],
+  ['merge', mergeExecutor],
+  ['wait', waitExecutor],
   ['stopanderror', stopAndErrorExecutor],
   ['stop', stopAndErrorExecutor],                           // alias
   ['splitinbatches', splitInBatchesExecutor],
@@ -332,6 +340,7 @@ const executorMap = new Map<string, ServiceExecutor>([
   ['aggregate', aggregateExecutor],
   ['summarize', summarizeExecutor],
   ['comparedatasets', compareDatasetsExecutor],
+  ['aitransform', aiTransformExecutor],
   // Format / Conversion
   ['xml', xmlExecutor],
   ['markdown', markdownExecutor],
