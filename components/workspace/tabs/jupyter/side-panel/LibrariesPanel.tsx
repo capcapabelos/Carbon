@@ -38,7 +38,13 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
   const { environment, error: envError, reload } = useEnvironment(notebookId);
   const baseline = useBaselineLibraries();
 
-  const [source, setSource] = useState<LibrarySource>('conda');
+  // Default tab = pypi. In baseline mode that's where every library
+  // lives (pip-installed at Docker build time). In post-Build mode
+  // it's still meaningful (any pip: section in the manifest lands
+  // here) and the user can click Conda when they want the conda-forge
+  // view. Reverses the previous "Conda RECOMMENDED" default which
+  // showed empty on every fresh notebook.
+  const [source, setSource] = useState<LibrarySource>('pypi');
   const [query, setQuery] = useState('');
   // Phase 6 — history popover state. Open from a small icon next
   // to Refresh; the popover does its own click-out + ESC handling.
@@ -60,26 +66,23 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
     return baseline.libraries;
   }, [environment?.lockYaml, baseline.libraries]);
 
-  // Source filtering only matters AFTER a Build, where the lockfile
-  // carries a real conda-vs-pypi distinction. Pre-Build (baseline
-  // mode) every library came from the same `pip install` at Docker
-  // build time — splitting them across Conda/PyPi tabs would either
-  // double-count or hide them entirely depending on which tab the
-  // user happens to land on. Skip the source filter in baseline.
+  // Source filter is always active. Baseline libraries are all
+  // tagged 'pypi' (pip-installed at Docker build time), so the
+  // PyPi tab shows every baseline package and the Conda tab shows
+  // empty + an educational hint. Post-Build the lockfile carries
+  // real conda/pypi labels and both tabs populate from the lock.
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return libraries.filter((l) => {
-      if (!isBaseline && l.source !== source) return false;
+      if (l.source !== source) return false;
       if (!q) return true;
       return l.name.toLowerCase().includes(q);
     });
-  }, [libraries, source, query, isBaseline]);
+  }, [libraries, source, query]);
 
   const total = useMemo(
-    () => isBaseline
-      ? libraries.length
-      : libraries.filter((l) => l.source === source).length,
-    [libraries, source, isBaseline],
+    () => libraries.filter((l) => l.source === source).length,
+    [libraries, source],
   );
 
   const inFlight = !!environment && IN_FLIGHT_STATUSES.has(environment.buildStatus);
@@ -107,28 +110,27 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
 
   return (
     <div className={sp.tabRoot}>
-      {/* Source tabs only in post-Build mode. In baseline the
-          Conda/PyPi distinction is artificial (everything came from
-          a single pip install) and the tabs would just hide content. */}
-      {!isBaseline && (
-        <div className={sp.libSourceTabs}>
-          <button
-            type="button"
-            className={source === 'conda' ? sp.libSourceTabActive : sp.libSourceTab}
-            onClick={() => setSource('conda')}
-          >
-            <span>Conda</span>
-            <span className={sp.libRecommendedBadge}>Recommended</span>
-          </button>
-          <button
-            type="button"
-            className={source === 'pypi' ? sp.libSourceTabActive : sp.libSourceTab}
-            onClick={() => setSource('pypi')}
-          >
-            PyPi
-          </button>
-        </div>
-      )}
+      {/* Source tabs always visible. In baseline mode the Conda
+          tab will be empty (educational hint guides the user); the
+          PyPi tab shows every baseline library. Post-Build both
+          tabs populate from the lockfile. */}
+      <div className={sp.libSourceTabs}>
+        <button
+          type="button"
+          className={source === 'conda' ? sp.libSourceTabActive : sp.libSourceTab}
+          onClick={() => setSource('conda')}
+        >
+          <span>Conda</span>
+          <span className={sp.libRecommendedBadge}>Recommended</span>
+        </button>
+        <button
+          type="button"
+          className={source === 'pypi' ? sp.libSourceTabActive : sp.libSourceTab}
+          onClick={() => setSource('pypi')}
+        >
+          PyPi
+        </button>
+      </div>
 
       {/* Search */}
       <div className={sp.toolbar}>
@@ -138,7 +140,7 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
           </span>
           <input
             className={sp.searchInput}
-            placeholder="Search libraries to install…"
+            placeholder="Search installed libraries…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -282,31 +284,45 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
             <Package size={26} />
           </span>
           <p className={sp.emptyText}>
-            {libraries.length === 0
-              ? isBaseline && baseline.loading
-                ? 'Loading…'
-                : isBaseline
-                  ? 'No baseline libraries'
-                  : 'No libraries yet'
-              : 'No libraries match'}
+            {(() => {
+              // Loading (initial baseline fetch)
+              if (libraries.length === 0 && isBaseline && baseline.loading) {
+                return 'Loading…';
+              }
+              // Search miss (libraries exist, just not matching the query)
+              if (libraries.length > 0 && query.trim()) {
+                return 'No libraries match';
+              }
+              // Baseline + Conda tab — empty by design (everything is PyPi)
+              if (isBaseline && source === 'conda') {
+                return 'No conda packages yet';
+              }
+              // Baseline + PyPi but empty fetch
+              if (isBaseline && libraries.length === 0) {
+                return 'No baseline libraries';
+              }
+              // Post-build + no lock entries for this tab
+              return 'No libraries yet';
+            })()}
           </p>
           <p className={sp.emptyHint}>
-            {libraries.length === 0 ? (
-              isBaseline && baseline.loading ? (
-                <>Fetching baseline image manifest…</>
-              ) : isBaseline ? (
-                <>The Hub image manifest is empty. Run a Build to install your stack.</>
-              ) : (
-                <>Run a build to populate this list.</>
-              )
-            ) : isBaseline ? (
-              <>Try a different query.</>
-            ) : (
-              <>
-                Try a different query or switch to the{' '}
-                {source === 'conda' ? 'PyPi' : 'Conda'} source.
-              </>
-            )}
+            {(() => {
+              if (libraries.length === 0 && isBaseline && baseline.loading) {
+                return 'Fetching baseline image manifest…';
+              }
+              if (libraries.length > 0 && query.trim()) {
+                return isBaseline
+                  ? 'Try a different query.'
+                  : `Try a different query or switch to the ${source === 'conda' ? 'PyPi' : 'Conda'} source.`;
+              }
+              if (isBaseline && source === 'conda') {
+                return 'Conda-forge packages will appear here after your first Build.';
+              }
+              if (isBaseline && libraries.length === 0) {
+                return 'Could not load baseline image manifest. Hub may still be deploying.';
+              }
+              return 'Run a build to populate this list.';
+            })()}
           </p>
         </div>
       ) : (

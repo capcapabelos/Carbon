@@ -30,29 +30,54 @@ interface BaselineLibrariesState {
   loading: boolean;
 }
 
+function getHubBaseFromBundle(): string | null {
+  const host = process.env.NEXT_PUBLIC_JUPYTER_HOST?.trim();
+  if (!host) return null;
+  return /^https?:\/\//i.test(host)
+    ? host.replace(/\/+$/, '')
+    : `https://${host}`;
+}
+
 async function loadBaselineLibraries(): Promise<Library[]> {
   if (_cache) return _cache;
   if (_inflight) return _inflight;
 
+  // Fetch directly from the Hub with CORS — avoids the Vercel
+  // server-side proxy roundtrip (which would need NEXT_PUBLIC_JUPYTER_HOST
+  // in the SERVER runtime, not just the client bundle). The Hub's
+  // BaselineLibrariesHandler returns Access-Control-Allow-Origin: *
+  // because the contents are public name+version pairs.
+  const hubBase = getHubBaseFromBundle();
+  if (!hubBase) {
+    return [];
+  }
+  const url = `${hubBase}/services/storely-platform/baseline-libraries`;
+
   _inflight = (async () => {
     try {
-      const res = await fetch('/api/notebooks/baseline-libraries', {
+      const res = await fetch(url, {
         cache: 'force-cache',
+        // No credentials — endpoint is public; sending cookies would
+        // force the Hub auth path which we don't need here.
+        credentials: 'omit',
       });
       if (!res.ok) return [];
-      const body = (await res.json()) as {
-        libraries?: Array<{ name: string; version: string }>;
-      };
-      const raw = Array.isArray(body.libraries) ? body.libraries : [];
+      const raw = (await res.json()) as Array<{ name?: unknown; version?: unknown }>;
+      if (!Array.isArray(raw)) return [];
       // Everything in the baseline image was pip-installed at Docker
       // build time, so we label every entry as 'pypi'. Once a Build
       // runs, `parseLock()` returns mixed conda + pip entries with
       // accurate sources from the lockfile.
-      const out: Library[] = raw.map((p) => ({
-        name: String(p.name),
-        version: String(p.version),
-        source: 'pypi' as const,
-      }));
+      const out: Library[] = [];
+      for (const row of raw) {
+        if (!row || typeof row !== 'object') continue;
+        if (typeof row.name !== 'string' || typeof row.version !== 'string') continue;
+        out.push({
+          name: row.name,
+          version: row.version,
+          source: 'pypi' as const,
+        });
+      }
       _cache = out;
       return out;
     } catch {
