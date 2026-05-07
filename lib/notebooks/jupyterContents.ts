@@ -633,6 +633,70 @@ export interface AppendedCell {
   totalCells: number;
 }
 
+/**
+ * Read a text file from the user-server's contents API. Used by the
+ * environment apply flow: when the user saves manifest.yaml in
+ * JupyterLab, Vercel needs the post-save bytes to persist them to
+ * the DB and trigger a build. The user's browser can't read the
+ * file directly (cross-origin friction with JupyterHub's session
+ * cookie), but Vercel can — the platform service token has
+ * `access:servers` scope which lets the Hub proxy this call into
+ * the user's named server.
+ *
+ * Returns the file body as a string (UTF-8). The contents API
+ * supports both binary and text; for our use case (YAML, JSON,
+ * .ipynb sources) we always want text.
+ */
+export async function readUserNotebookFile(input: {
+  clerkUserId: string;
+  notebookId: string;
+  /** Path relative to the named server's notebook_dir. */
+  path: string;
+}): Promise<string> {
+  const username = clerkIdToHubUsername(input.clerkUserId);
+  const encodedPath = input.path
+    .split('/')
+    .filter((s) => s.length > 0)
+    .map(encodeURIComponent)
+    .join('/');
+  const url =
+    `/user/${encodeURIComponent(username)}` +
+    `/${encodeURIComponent(input.notebookId)}` +
+    `/api/contents/${encodedPath}?content=1`;
+
+  const res = await hubFetch(url, { timeoutMs: 15_000 });
+  if (res.status === 404) {
+    throw new HubNotFoundError(
+      `File ${input.path} not found in ${username}/${input.notebookId}`,
+    );
+  }
+  if (!res.ok) {
+    throw new HubError(
+      'HUB_USER_CONTENTS_FAILED',
+      `GET ${url} returned ${res.status}: ${await res.text().catch(() => '')}`,
+    );
+  }
+
+  const body = (await res.json()) as {
+    type?: string;
+    content?: unknown;
+  };
+  if (body.type === 'directory') {
+    throw new HubError(
+      'HUB_USER_CONTENTS_FAILED',
+      `Path ${input.path} is a directory, not a file`,
+    );
+  }
+  if (typeof body.content !== 'string') {
+    throw new HubError(
+      'HUB_USER_CONTENTS_FAILED',
+      `Path ${input.path} content is not a string (type=${body.type})`,
+    );
+  }
+  return body.content;
+}
+
+
 export async function appendCellToNotebook(input: {
   clerkUserId: string;
   notebookId: string;

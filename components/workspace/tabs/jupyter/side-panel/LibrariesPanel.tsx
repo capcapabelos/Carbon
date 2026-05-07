@@ -16,7 +16,7 @@
 
 'use client';
 
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Search, Package, Check, RotateCcw, AlertTriangle, History, Download } from 'lucide-react';
 import sp from './sidePanel.module.css';
 import type { RailPanelBodyProps } from './panels';
@@ -25,7 +25,7 @@ import { useBaselineLibraries } from './environment/useBaselineLibraries';
 import HistoryPopover from './environment/HistoryPopover';
 import { parseLock, type Library, type LibrarySource } from '@/lib/notebooks/environments/parseLock';
 import { IN_FLIGHT_STATUSES } from '@/lib/notebooks/environments/types';
-import { openFileInLab } from '@/lib/jupyter/lab-bridge';
+import { openFileInLab, subscribeFileSaved } from '@/lib/jupyter/lab-bridge';
 
 // Files materialized by jupyterhub_config.py:_materialize_env_files
 // at every named-server spawn. Paths are RELATIVE to the user's
@@ -50,6 +50,12 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
   // Phase 6 — history popover state. Open from a small icon next
   // to Refresh; the popover does its own click-out + ESC handling.
   const [historyOpen, setHistoryOpen] = useState(false);
+  // Save-as-Apply state. `applying` covers the brief window between
+  // the user hitting Cmd+S in JupyterLab and the env-builder picking
+  // up the dispatched job (after which `inFlight` from the build
+  // status takes over the visual indicator).
+  const [applying, setApplying] = useState(false);
+  const [applyError, setApplyError] = useState<string | null>(null);
 
   // When the notebook has a per-notebook lock, that's the truth.
   // Otherwise fall back to the Hub's published baseline list — the
@@ -109,6 +115,82 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
     openFileInLab({ path: LOCKFILE_PATH });
   }, [notebookId]);
 
+  // ── Save-as-Apply ──
+  // When the user hits Cmd+S on manifest.yaml in JupyterLab, the
+  // iframe extension emits `file.saved`. We POST to /apply which
+  // server-side reads the fresh content via the contents API,
+  // validates, persists to DB, and dispatches a build.
+  //
+  // Debounced: rapid sequences (Cmd+S Cmd+S) collapse into a single
+  // request after 500ms of silence. The env-builder also dedups by
+  // manifest_hash, so duplicate content is cheap; debounce just
+  // saves a roundtrip.
+  const applyManifest = useCallback(async () => {
+    if (!notebookId) return;
+    setApplying(true);
+    setApplyError(null);
+    try {
+      const res = await fetch(
+        `/api/notebooks/${encodeURIComponent(notebookId)}/environment/apply`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' },
+      );
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        // 409 (build_already_in_flight) is benign here — the manifest
+        // PUT already landed; the in-flight build will pick up the
+        // new content if it hasn't started solving yet, or the next
+        // build will. Surface as a soft warning, not a hard error.
+        if (res.status === 409) {
+          setApplyError(
+            'A build is already running. Your changes will apply on the next build.',
+          );
+        } else if (res.status === 400 && body?.error === 'invalid_manifest') {
+          const issues = Array.isArray(body.validationIssues)
+            ? body.validationIssues
+                .filter((i: { severity?: string }) => i?.severity === 'error')
+                .map((i: { message?: string }) => i?.message)
+                .filter(Boolean)
+                .join('; ')
+            : '';
+          setApplyError(`Manifest invalid: ${issues || 'unknown error'}`);
+        } else if (res.status === 429 && body?.error === 'quota_exceeded') {
+          setApplyError(`Quota exceeded: ${body.quota?.kind ?? 'unknown'}`);
+        } else {
+          throw new Error(body?.message || body?.error || `HTTP ${res.status}`);
+        }
+      }
+      void reload();
+    } catch (err) {
+      setApplyError(err instanceof Error ? err.message : 'Apply failed');
+    } finally {
+      setApplying(false);
+    }
+  }, [notebookId, reload]);
+
+  const applyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (!notebookId) return;
+    const unsubscribe = subscribeFileSaved(({ path }) => {
+      // The bridge reports paths relative to the notebook_dir. Match
+      // tail-suffix to be tolerant of leading slashes some Lab
+      // versions add.
+      if (!path.endsWith(MANIFEST_PATH)) return;
+      // Debounce: clear any pending apply, schedule a fresh one.
+      if (applyTimerRef.current) clearTimeout(applyTimerRef.current);
+      applyTimerRef.current = setTimeout(() => {
+        applyTimerRef.current = null;
+        void applyManifest();
+      }, 500);
+    });
+    return () => {
+      unsubscribe();
+      if (applyTimerRef.current) {
+        clearTimeout(applyTimerRef.current);
+        applyTimerRef.current = null;
+      }
+    };
+  }, [notebookId, applyManifest]);
+
   return (
     <div className={sp.tabRoot}>
       {/* Source tabs always visible. In baseline mode the Conda
@@ -152,7 +234,14 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
       <div className={sp.libHeaderRow} style={{ position: 'relative' }}>
         <div className={sp.libHeaderTitle}>
           <span className={sp.libHeaderLabel}>Installed libraries</span>
-          {inFlight ? (
+          {applying ? (
+            <span
+              className={sp.libHeaderCount}
+              title="Reading manifest from Lab, persisting to DB, dispatching to env-builder…"
+            >
+              Applying…
+            </span>
+          ) : inFlight ? (
             <span className={sp.libHeaderCount} title={`status: ${environment!.buildStatus}`}>
               Building…
             </span>
@@ -253,9 +342,10 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
         )}
       </div>
 
-      {/* Env fetch errors only — manifest-edit error path will
-          come back when we wire the new flow. */}
-      {envError && (
+      {/* Env fetch + apply errors. Apply errors (validation,
+          quota, network) take priority — the user just hit Cmd+S
+          and needs immediate feedback. envError is older state. */}
+      {(applyError || envError) && (
         <div
           style={{
             margin: '0 12px 8px',
@@ -267,7 +357,7 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
             borderRadius: 4,
           }}
         >
-          {envError}
+          {applyError || envError}
         </div>
       )}
 
