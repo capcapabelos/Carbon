@@ -90,75 +90,79 @@ except Exception as _err:  # noqa: BLE001 — never let bootstrap kill the Hub
 # ──────────────────────────────────────────────────────────────────
 # Baseline libraries → Supabase
 # ──────────────────────────────────────────────────────────────────
-# Captures `pip list --format=json` from /srv/venv at Hub boot and
-# upserts into the singleton row of `node_baseline_libraries`. The
-# LibrariesPanel reads from this row when a notebook has no per-
-# notebook lock yet.
+# Enumerates installed Python packages from /srv/venv at Hub boot
+# and upserts into the singleton row of `node_baseline_libraries`.
+# The LibrariesPanel reads from this row when a notebook has no
+# per-notebook lock yet.
 #
-# Why publish here and not via a Hub HTTP endpoint:
-#   · Earlier iterations tried browser-direct fetch via /services/*
-#     (CHP enforces auth) and via /hub/extra_handlers (CORS issues).
-#     Routing the data through Supabase eliminates the cross-origin
-#     surface entirely — the Hub already speaks PostgREST with the
-#     same service-role key it uses for everything else.
-#
-# Best-effort: a network blip or missing env var logs a warning but
-# does not block the Hub boot. The row stays as-is (or empty) and
-# the panel renders "No libraries yet" — no worse than current state.
+# Implementation notes:
+#   · Uses `importlib.metadata` instead of `subprocess.run(['pip',...])`
+#     because `pip` may not be on PATH at module-load time depending
+#     on how Tornado/JupyterHub bootstraps its env. importlib is
+#     stdlib and pulls package metadata directly from /srv/venv's
+#     site-packages — same data, zero PATH dependency, zero subprocess
+#     overhead.
+#   · Verbose prints at every step so missing data is diagnosable
+#     from a single Railway log read.
+#   · Outer try/except wraps the whole thing — even an unexpected
+#     bug must NEVER block the Hub boot.
 
 def _publish_baseline_libraries() -> None:
-    import json
-    import subprocess
+    print("[baseline-libs] start", flush=True)
+
+    try:
+        import importlib.metadata as _md
+    except ImportError as err:
+        print(f"[baseline-libs] importlib.metadata import failed: {err}", flush=True)
+        return
+
     try:
         import httpx as _httpx
-    except ImportError:
-        print("[baseline-libs] httpx not available; skipping publish", flush=True)
+    except ImportError as err:
+        print(f"[baseline-libs] httpx import failed: {err}", flush=True)
         return
 
     supabase_url = os.environ.get("SUPABASE_URL", "").rstrip("/")
     supabase_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
-    if not supabase_url or not supabase_key:
-        print(
-            "[baseline-libs] SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY missing; "
-            "skipping publish",
-            flush=True,
-        )
+    if not supabase_url:
+        print("[baseline-libs] SUPABASE_URL not set", flush=True)
         return
+    if not supabase_key:
+        print("[baseline-libs] SUPABASE_SERVICE_ROLE_KEY not set", flush=True)
+        return
+    print(f"[baseline-libs] supabase_url={supabase_url}", flush=True)
 
-    # Capture pip list. Subprocess timeout is generous because some
-    # pip configs touch the network on first invocation; we don't
-    # actually need network for `list`, but better safe than hung.
-    try:
-        result = subprocess.run(
-            ["pip", "list", "--format=json", "--disable-pip-version-check"],
-            capture_output=True, text=True, check=True, timeout=60,
-        )
-        libraries = json.loads(result.stdout)
-        if not isinstance(libraries, list):
-            print(
-                f"[baseline-libs] pip list returned non-list: {type(libraries).__name__}",
-                flush=True,
-            )
-            return
-    except (subprocess.SubprocessError, json.JSONDecodeError) as err:
-        print(f"[baseline-libs] pip list failed: {err}", flush=True)
+    libraries: list[dict[str, str]] = []
+    for dist in _md.distributions():
+        try:
+            metadata = dist.metadata
+            name = metadata["Name"] if metadata else None
+            version = dist.version
+        except Exception:  # noqa: BLE001 — bad packages exist; skip silently
+            continue
+        if isinstance(name, str) and name and isinstance(version, str) and version:
+            libraries.append({"name": name, "version": version})
+
+    print(f"[baseline-libs] enumerated {len(libraries)} packages", flush=True)
+    if not libraries:
+        print("[baseline-libs] no packages found, aborting", flush=True)
         return
 
     payload = {
         "id": 1,
         "libraries": libraries,
-        "hub_image": os.environ.get("RAILWAY_DEPLOYMENT_ID")
-                     or os.environ.get("HOSTNAME")
-                     or None,
+        "hub_image": (
+            os.environ.get("RAILWAY_DEPLOYMENT_ID")
+            or os.environ.get("HOSTNAME")
+            or None
+        ),
     }
 
-    # Upsert via PostgREST. The `Prefer: resolution=merge-duplicates`
-    # tells PostgREST to UPDATE on conflict instead of error. The
-    # `?on_conflict=id` query param tells it which column is the key.
+    url = f"{supabase_url}/rest/v1/node_baseline_libraries"
     try:
         with _httpx.Client(timeout=15.0) as client:
             resp = client.post(
-                f"{supabase_url}/rest/v1/node_baseline_libraries",
+                url,
                 params={"on_conflict": "id"},
                 json=payload,
                 headers={
@@ -168,24 +172,28 @@ def _publish_baseline_libraries() -> None:
                     "Prefer": "resolution=merge-duplicates,return=minimal",
                 },
             )
-        if resp.status_code >= 400:
-            print(
-                f"[baseline-libs] upsert failed ({resp.status_code}): "
-                f"{resp.text[:300]}",
-                flush=True,
-            )
-            return
     except Exception as err:  # noqa: BLE001
-        print(f"[baseline-libs] upsert exception: {err}", flush=True)
+        print(f"[baseline-libs] POST exception: {err!r}", flush=True)
+        return
+
+    print(f"[baseline-libs] POST status={resp.status_code}", flush=True)
+    if resp.status_code >= 400:
+        print(f"[baseline-libs] body: {resp.text[:500]}", flush=True)
         return
 
     print(
-        f"[baseline-libs] published {len(libraries)} packages to Supabase",
+        f"[baseline-libs] published {len(libraries)} packages to Supabase OK",
         flush=True,
     )
 
 
-_publish_baseline_libraries()
+# Outer guard: this MUST NEVER crash the Hub. Any unexpected
+# exception here would otherwise abort the JupyterHub config load
+# and prevent the Hub from starting at all.
+try:
+    _publish_baseline_libraries()
+except Exception as _err:  # noqa: BLE001
+    print(f"[baseline-libs] unhandled error: {_err!r}", flush=True)
 
 
 # ──────────────────────────────────────────────────────────────────
