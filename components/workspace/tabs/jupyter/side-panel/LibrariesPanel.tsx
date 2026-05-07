@@ -60,18 +60,26 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
     return baseline.libraries;
   }, [environment?.lockYaml, baseline.libraries]);
 
+  // Source filtering only matters AFTER a Build, where the lockfile
+  // carries a real conda-vs-pypi distinction. Pre-Build (baseline
+  // mode) every library came from the same `pip install` at Docker
+  // build time — splitting them across Conda/PyPi tabs would either
+  // double-count or hide them entirely depending on which tab the
+  // user happens to land on. Skip the source filter in baseline.
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return libraries.filter((l) => {
-      if (l.source !== source) return false;
+      if (!isBaseline && l.source !== source) return false;
       if (!q) return true;
       return l.name.toLowerCase().includes(q);
     });
-  }, [libraries, source, query]);
+  }, [libraries, source, query, isBaseline]);
 
   const total = useMemo(
-    () => libraries.filter((l) => l.source === source).length,
-    [libraries, source],
+    () => isBaseline
+      ? libraries.length
+      : libraries.filter((l) => l.source === source).length,
+    [libraries, source, isBaseline],
   );
 
   const inFlight = !!environment && IN_FLIGHT_STATUSES.has(environment.buildStatus);
@@ -99,24 +107,28 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
 
   return (
     <div className={sp.tabRoot}>
-      {/* Source tabs (Conda / PyPi) */}
-      <div className={sp.libSourceTabs}>
-        <button
-          type="button"
-          className={source === 'conda' ? sp.libSourceTabActive : sp.libSourceTab}
-          onClick={() => setSource('conda')}
-        >
-          <span>Conda</span>
-          <span className={sp.libRecommendedBadge}>Recommended</span>
-        </button>
-        <button
-          type="button"
-          className={source === 'pypi' ? sp.libSourceTabActive : sp.libSourceTab}
-          onClick={() => setSource('pypi')}
-        >
-          PyPi
-        </button>
-      </div>
+      {/* Source tabs only in post-Build mode. In baseline the
+          Conda/PyPi distinction is artificial (everything came from
+          a single pip install) and the tabs would just hide content. */}
+      {!isBaseline && (
+        <div className={sp.libSourceTabs}>
+          <button
+            type="button"
+            className={source === 'conda' ? sp.libSourceTabActive : sp.libSourceTab}
+            onClick={() => setSource('conda')}
+          >
+            <span>Conda</span>
+            <span className={sp.libRecommendedBadge}>Recommended</span>
+          </button>
+          <button
+            type="button"
+            className={source === 'pypi' ? sp.libSourceTabActive : sp.libSourceTab}
+            onClick={() => setSource('pypi')}
+          >
+            PyPi
+          </button>
+        </div>
+      )}
 
       {/* Search */}
       <div className={sp.toolbar}>
@@ -287,6 +299,8 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
               ) : (
                 <>Run a build to populate this list.</>
               )
+            ) : isBaseline ? (
+              <>Try a different query.</>
             ) : (
               <>
                 Try a different query or switch to the{' '}
