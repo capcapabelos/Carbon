@@ -88,6 +88,107 @@ except Exception as _err:  # noqa: BLE001 — never let bootstrap kill the Hub
 
 
 # ──────────────────────────────────────────────────────────────────
+# Baseline libraries → Supabase
+# ──────────────────────────────────────────────────────────────────
+# Captures `pip list --format=json` from /srv/venv at Hub boot and
+# upserts into the singleton row of `node_baseline_libraries`. The
+# LibrariesPanel reads from this row when a notebook has no per-
+# notebook lock yet.
+#
+# Why publish here and not via a Hub HTTP endpoint:
+#   · Earlier iterations tried browser-direct fetch via /services/*
+#     (CHP enforces auth) and via /hub/extra_handlers (CORS issues).
+#     Routing the data through Supabase eliminates the cross-origin
+#     surface entirely — the Hub already speaks PostgREST with the
+#     same service-role key it uses for everything else.
+#
+# Best-effort: a network blip or missing env var logs a warning but
+# does not block the Hub boot. The row stays as-is (or empty) and
+# the panel renders "No libraries yet" — no worse than current state.
+
+def _publish_baseline_libraries() -> None:
+    import json
+    import subprocess
+    try:
+        import httpx as _httpx
+    except ImportError:
+        print("[baseline-libs] httpx not available; skipping publish", flush=True)
+        return
+
+    supabase_url = os.environ.get("SUPABASE_URL", "").rstrip("/")
+    supabase_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not supabase_url or not supabase_key:
+        print(
+            "[baseline-libs] SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY missing; "
+            "skipping publish",
+            flush=True,
+        )
+        return
+
+    # Capture pip list. Subprocess timeout is generous because some
+    # pip configs touch the network on first invocation; we don't
+    # actually need network for `list`, but better safe than hung.
+    try:
+        result = subprocess.run(
+            ["pip", "list", "--format=json", "--disable-pip-version-check"],
+            capture_output=True, text=True, check=True, timeout=60,
+        )
+        libraries = json.loads(result.stdout)
+        if not isinstance(libraries, list):
+            print(
+                f"[baseline-libs] pip list returned non-list: {type(libraries).__name__}",
+                flush=True,
+            )
+            return
+    except (subprocess.SubprocessError, json.JSONDecodeError) as err:
+        print(f"[baseline-libs] pip list failed: {err}", flush=True)
+        return
+
+    payload = {
+        "id": 1,
+        "libraries": libraries,
+        "hub_image": os.environ.get("RAILWAY_DEPLOYMENT_ID")
+                     or os.environ.get("HOSTNAME")
+                     or None,
+    }
+
+    # Upsert via PostgREST. The `Prefer: resolution=merge-duplicates`
+    # tells PostgREST to UPDATE on conflict instead of error. The
+    # `?on_conflict=id` query param tells it which column is the key.
+    try:
+        with _httpx.Client(timeout=15.0) as client:
+            resp = client.post(
+                f"{supabase_url}/rest/v1/node_baseline_libraries",
+                params={"on_conflict": "id"},
+                json=payload,
+                headers={
+                    "apikey": supabase_key,
+                    "Authorization": f"Bearer {supabase_key}",
+                    "Content-Type": "application/json",
+                    "Prefer": "resolution=merge-duplicates,return=minimal",
+                },
+            )
+        if resp.status_code >= 400:
+            print(
+                f"[baseline-libs] upsert failed ({resp.status_code}): "
+                f"{resp.text[:300]}",
+                flush=True,
+            )
+            return
+    except Exception as err:  # noqa: BLE001
+        print(f"[baseline-libs] upsert exception: {err}", flush=True)
+        return
+
+    print(
+        f"[baseline-libs] published {len(libraries)} packages to Supabase",
+        flush=True,
+    )
+
+
+_publish_baseline_libraries()
+
+
+# ──────────────────────────────────────────────────────────────────
 # Network / bind
 # ──────────────────────────────────────────────────────────────────
 

@@ -21,6 +21,7 @@ import { Search, Package, Check, RotateCcw, AlertTriangle, History, Download } f
 import sp from './sidePanel.module.css';
 import type { RailPanelBodyProps } from './panels';
 import { useEnvironment } from './environment/useEnvironment';
+import { useBaselineLibraries } from './environment/useBaselineLibraries';
 import HistoryPopover from './environment/HistoryPopover';
 import { parseLock, type Library, type LibrarySource } from '@/lib/notebooks/environments/parseLock';
 import { IN_FLIGHT_STATUSES } from '@/lib/notebooks/environments/types';
@@ -35,27 +36,32 @@ const LOCKFILE_PATH = 'lock.yaml';
 
 export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
   const { environment, error: envError, reload } = useEnvironment(notebookId);
+  const baseline = useBaselineLibraries();
 
-  const [source, setSource] = useState<LibrarySource>('conda');
+  // Default to PyPi tab — every baseline library is pip-installed,
+  // so that's where they all live until the user runs a Build with
+  // conda packages in the manifest.
+  const [source, setSource] = useState<LibrarySource>('pypi');
   const [query, setQuery] = useState('');
   // Phase 6 — history popover state. Open from a small icon next
   // to Refresh; the popover does its own click-out + ESC handling.
   const [historyOpen, setHistoryOpen] = useState(false);
 
-  // Parse the lock once per environment update. parseLock is pure,
-  // useMemo keeps it cheap on every keystroke in the search box.
-  // Returns [] when lock_yaml is null (no build has run yet) — the
-  // panel renders the empty state. The fallback to a "baseline"
-  // image manifest was tried in earlier iterations and removed:
-  // every approach (Vercel server-side proxy, browser-direct fetch
-  // via storely-platform, Hub extra_handlers) hit a different layer
-  // of CHP / OAuth / CORS friction. Will rebuild from scratch with
-  // a different mechanism (snapshot at Vercel build time, kernel-
-  // side pip list pulled through a notebook session, or similar).
-  const libraries = useMemo<Library[]>(
-    () => parseLock(environment?.lockYaml ?? null),
-    [environment?.lockYaml],
-  );
+  // When the notebook has a per-notebook lock, that's the truth.
+  // Otherwise fall back to the Hub's published baseline list — the
+  // packages that any kernel using the baseline image (= every
+  // notebook without a Build yet) can `import` right now.
+  //
+  // Source of baseline data: Supabase singleton row populated by
+  // jupyterhub_config.py at Hub boot. Same-origin fetch via
+  // /api/notebooks/baseline-libraries; no CORS, no Hub auth.
+  const isBaseline = !environment?.lockYaml;
+  const libraries = useMemo<Library[]>(() => {
+    if (environment?.lockYaml) {
+      return parseLock(environment.lockYaml);
+    }
+    return baseline.libraries;
+  }, [environment?.lockYaml, baseline.libraries]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -148,6 +154,14 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
               title={environment?.buildError ?? 'Build failed'}
             >
               <AlertTriangle size={11} /> failed
+            </span>
+          ) : isBaseline && libraries.length > 0 ? (
+            <span
+              className={sp.libHeaderCount}
+              style={{ fontStyle: 'italic', opacity: 0.85 }}
+              title="Pre-installed in the Hub baseline image. Run a Build to customize this notebook's environment."
+            >
+              Baseline · {total}
             </span>
           ) : (
             <span className={sp.libHeaderCount}>{total}</span>
@@ -256,17 +270,40 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
             <Package size={26} />
           </span>
           <p className={sp.emptyText}>
-            {libraries.length === 0 ? 'No libraries yet' : 'No libraries match'}
+            {(() => {
+              if (libraries.length === 0 && isBaseline && baseline.loading) {
+                return 'Loading…';
+              }
+              if (libraries.length > 0 && query.trim()) {
+                return 'No libraries match';
+              }
+              if (isBaseline && source === 'conda' && libraries.length > 0) {
+                return 'No conda packages yet';
+              }
+              if (isBaseline && libraries.length === 0) {
+                return 'Baseline manifest unavailable';
+              }
+              return 'No libraries yet';
+            })()}
           </p>
           <p className={sp.emptyHint}>
-            {libraries.length === 0 ? (
-              <>Run a build to populate this list.</>
-            ) : (
-              <>
-                Try a different query or switch to the{' '}
-                {source === 'conda' ? 'PyPi' : 'Conda'} source.
-              </>
-            )}
+            {(() => {
+              if (libraries.length === 0 && isBaseline && baseline.loading) {
+                return 'Fetching baseline image manifest…';
+              }
+              if (libraries.length > 0 && query.trim()) {
+                return isBaseline
+                  ? 'Try a different query.'
+                  : `Try a different query or switch to the ${source === 'conda' ? 'PyPi' : 'Conda'} source.`;
+              }
+              if (isBaseline && source === 'conda' && libraries.length > 0) {
+                return 'Conda-forge packages will appear here after your first Build.';
+              }
+              if (isBaseline && libraries.length === 0) {
+                return 'The Hub may still be deploying. Refresh in a minute.';
+              }
+              return 'Run a build to populate this list.';
+            })()}
           </p>
         </div>
       ) : (
