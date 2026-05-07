@@ -95,10 +95,15 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
     openFileInLab({ path: MANIFEST_PATH });
   }, [notebookId]);
 
+  // Lockfile button is enabled regardless of `environment.lockYaml`.
+  // The pre_spawn_hook materializes <notebook_dir>/lock.yaml from
+  // either (a) the real lock in the DB, or (b) a synthetic baseline
+  // snapshot from `node_baseline_libraries` when there's no Build
+  // yet. Either way the file exists post-spawn.
   const openLockfileInLab = useCallback(() => {
-    if (!notebookId || !environment?.lockYaml) return;
+    if (!notebookId) return;
     openFileInLab({ path: LOCKFILE_PATH });
-  }, [notebookId, environment?.lockYaml]);
+  }, [notebookId]);
 
   return (
     <div className={sp.tabRoot}>
@@ -180,11 +185,10 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
             type="button"
             className={sp.libHeaderBtn}
             onClick={openLockfileInLab}
-            disabled={!environment?.lockYaml}
             title={
               environment?.lockYaml
-                ? 'Open lock.yaml in JupyterLab'
-                : 'No lockfile yet — run a build first'
+                ? 'Open lock.yaml — reproducible micromamba lockfile'
+                : 'Open lock.yaml — current baseline image snapshot (read-only)'
             }
           >
             Lockfile

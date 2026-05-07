@@ -288,6 +288,109 @@ _NAMED_SERVER_UUID_RE = re.compile(
 )
 
 
+async def _build_synthetic_lock_from_baseline(
+    spawner,
+    supabase_url: str,
+    supabase_key: str,
+) -> str | None:
+    """Format the singleton row of `node_baseline_libraries` as a
+    YAML lock-style file, used as the fallback content of
+    <notebook_dir>/lock.yaml when a notebook has no per-notebook
+    Build yet.
+
+    The output is intentionally NOT in micromamba's @EXPLICIT
+    format — that would imply the file is reinstallable byte-for-
+    byte, which it isn't (we only have name+version pairs from
+    `pip list`, no URLs or hashes). A clear human-readable YAML
+    with a `baseline_snapshot: true` marker tells the user exactly
+    what they're looking at.
+
+    Returns the YAML text, or None if the table is empty / fetch
+    failed (caller falls back to the legacy "remove stale lock"
+    path).
+    """
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                f"{supabase_url}/rest/v1/node_baseline_libraries",
+                params={"id": "eq.1", "select": "libraries,updated_at"},
+                headers={
+                    "apikey": supabase_key,
+                    "Authorization": f"Bearer {supabase_key}",
+                    "Accept": "application/json",
+                },
+            )
+    except Exception as err:  # noqa: BLE001
+        spawner.log.warning("synthetic lock: baseline fetch failed: %s", err)
+        return None
+
+    if resp.status_code >= 400:
+        spawner.log.warning(
+            "synthetic lock: baseline fetch returned %s", resp.status_code,
+        )
+        return None
+
+    rows = resp.json() if resp.content else []
+    if not isinstance(rows, list) or not rows:
+        return None
+
+    row = rows[0]
+    if not isinstance(row, dict):
+        return None
+    libraries = row.get("libraries")
+    if not isinstance(libraries, list) or not libraries:
+        return None
+
+    captured_at = row.get("updated_at")
+
+    # Sort alphabetically + dedup by lowercase name (baseline can have
+    # multiple .dist-info paths for the same package — same dedup the
+    # frontend hook does).
+    seen: set[str] = set()
+    pkgs: list[tuple[str, str]] = []
+    for lib in libraries:
+        if not isinstance(lib, dict):
+            continue
+        name = lib.get("name")
+        version = lib.get("version")
+        if not isinstance(name, str) or not isinstance(version, str):
+            continue
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        pkgs.append((name, version))
+    pkgs.sort(key=lambda p: p[0].lower())
+
+    if not pkgs:
+        return None
+
+    lines = [
+        "# Hub baseline image snapshot — READ ONLY",
+        "#",
+        "# These are the packages pre-installed in /srv/venv that any kernel",
+        "# can `import` right now, before any per-notebook Build runs.",
+        "#",
+        "# To customize this notebook's environment:",
+        "#   1. Edit manifest.yaml (next to this file)",
+        "#   2. Click Build in the Libraries panel",
+        "#   3. After a successful build, this file is replaced by a",
+        "#      reproducible lock.yaml emitted by micromamba.",
+        "",
+        "baseline_snapshot: true",
+        f"captured_at: {captured_at or 'unknown'}",
+        f"package_count: {len(pkgs)}",
+        "",
+        "packages:",
+    ]
+    for name, version in pkgs:
+        lines.append(f"  - {name}=={version}")
+
+    return "\n".join(lines) + "\n"
+
+
 async def _materialize_env_files(
     spawner,
     workspace_id: str,
@@ -380,26 +483,52 @@ async def _materialize_env_files(
                 "manifest sync: failed to write %s: %s", manifest_path, err,
             )
 
-    # ── lock.yaml — overwrite if present in DB, remove if not ──
+    # ── lock.yaml ──
+    # Two write paths share the same destination on disk:
+    #   · Real lock from DB (post-Build) → write as-is. micromamba
+    #     @EXPLICIT format with URLs and hashes; reproducible.
+    #   · No real lock yet → synthesize from `node_baseline_libraries`
+    #     so the Lockfile button has SOMETHING to open. The synthetic
+    #     content is clearly marked `baseline_snapshot: true` so the
+    #     user knows it's a snapshot of the Hub image's /srv/venv
+    #     (read-only, NOT reinstallable byte-for-byte).
+    # Either way the file always exists post-spawn — the panel can
+    # leave the button enabled instead of gating on `lockYaml`.
+    lock_content: str | None = None
+    lock_kind: str = "absent"
     if isinstance(lock_yaml, str) and lock_yaml:
+        lock_content = lock_yaml
+        lock_kind = "real"
+    else:
+        synthetic = await _build_synthetic_lock_from_baseline(
+            spawner, supabase_url, supabase_key,
+        )
+        if synthetic:
+            lock_content = synthetic
+            lock_kind = "synthetic"
+
+    if lock_content:
         try:
             tmp = lock_path.with_suffix(lock_path.suffix + ".tmp")
-            tmp.write_text(lock_yaml, encoding="utf-8")
+            tmp.write_text(lock_content, encoding="utf-8")
             os.chmod(tmp, 0o644)
             os.replace(tmp, lock_path)
             try:
                 shutil.chown(lock_path, user=spawner.user.name)
             except (LookupError, PermissionError):
                 pass
-            spawner.log.info("manifest sync: refreshed %s", lock_path)
+            spawner.log.info(
+                "manifest sync: refreshed %s (kind=%s)", lock_path, lock_kind,
+            )
         except OSError as err:
             spawner.log.warning(
                 "manifest sync: failed to write %s: %s", lock_path, err,
             )
     else:
-        # No lock in DB → make sure stale on-disk lock from a previous
-        # build that's since been wiped (rollback chain, manual DB
-        # edit) doesn't mislead the user.
+        # Neither a real lock nor a baseline snapshot is available
+        # (Hub baseline table empty + no Build yet). Remove any stale
+        # file from a previous spawn so the user doesn't see misleading
+        # data.
         if lock_path.exists():
             try:
                 lock_path.unlink()
