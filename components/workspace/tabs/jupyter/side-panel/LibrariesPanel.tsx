@@ -32,7 +32,11 @@ import { openFileInLab } from '@/lib/jupyter/lab-bridge';
 // notebook_dir on the user-server (= /workspace/<ws>/<nb>/), which
 // is what JupyterLab's docmanager:open expects.
 const MANIFEST_PATH = 'manifest.yaml';
-const LOCKFILE_PATH = 'lock.yaml';
+// `environment.lock` (not `lock.yaml`): the post-Build content is
+// micromamba's @EXPLICIT format — comments + a directive + URLs —
+// which isn't valid YAML. `.lock` is the conda/mamba/Poetry/Pipenv
+// convention. Stays in sync with the Hub-side path.
+const LOCKFILE_PATH = 'environment.lock';
 
 export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
   const { environment, error: envError, reload } = useEnvironment(notebookId);
@@ -87,7 +91,7 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
   // time the panel is rendered the files exist on disk — clicking
   // is a single postMessage to the iframe, no bootstrap, no fetch.
   //
-  // Lockfile is gated by environment.lockYaml because lock.yaml only
+  // Lockfile is gated by environment.lockYaml because environment.lock only
   // exists on disk after the first successful build (no build →
   // lock_yaml NULL in DB → pre_spawn_hook removes any stale file).
   const openManifestInLab = useCallback(() => {
@@ -96,7 +100,7 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
   }, [notebookId]);
 
   // Lockfile button is enabled regardless of `environment.lockYaml`.
-  // The pre_spawn_hook materializes <notebook_dir>/lock.yaml from
+  // The pre_spawn_hook materializes <notebook_dir>/environment.lock from
   // either (a) the real lock in the DB, or (b) a synthetic baseline
   // snapshot from `node_baseline_libraries` when there's no Build
   // yet. Either way the file exists post-spawn.
@@ -187,8 +191,8 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
             onClick={openLockfileInLab}
             title={
               environment?.lockYaml
-                ? 'Open lock.yaml — reproducible micromamba lockfile'
-                : 'Open lock.yaml — current baseline image snapshot (read-only)'
+                ? 'Open environment.lock — reproducible micromamba lockfile'
+                : 'Open environment.lock — current baseline image snapshot (read-only)'
             }
           >
             Lockfile

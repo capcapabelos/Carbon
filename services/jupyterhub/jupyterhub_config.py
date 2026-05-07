@@ -464,7 +464,11 @@ async def _materialize_env_files(
     lock_yaml = row.get("lock_yaml") if isinstance(row, dict) else None
 
     manifest_path = notebook_dir / "manifest.yaml"
-    lock_path = notebook_dir / "lock.yaml"
+    # Lockfile lives at `environment.lock` (NOT `lock.yaml`): the
+    # post-Build content is micromamba's @EXPLICIT format — comments +
+    # a directive + URLs — which isn't valid YAML. `.lock` is the
+    # convention across the conda/mamba/Poetry/Pipenv ecosystem.
+    lock_path = notebook_dir / "environment.lock"
 
     # ── manifest.yaml — write only if missing ──
     if isinstance(manifest_yaml, str) and manifest_yaml and not manifest_path.exists():

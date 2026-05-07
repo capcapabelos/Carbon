@@ -197,7 +197,10 @@ def _write_meta_files(
     _ensure_dir(meta_dir)
     for filename, content in [
         ("manifest.yaml", manifest_yaml),
-        ("lock.yaml", lock_yaml),
+        # `.lock`, not `.yaml`: the @EXPLICIT format isn't valid YAML
+        # (comments + directive + URLs). Matches the user-facing
+        # path written in <notebook_dir>/environment.lock.
+        ("environment.lock", lock_yaml),
         ("build.log", full_log),
     ]:
         path = os.path.join(meta_dir, filename)
@@ -420,19 +423,22 @@ async def solve_and_install_manifest(
                 error=str(e),
             )
 
-        # ── Step 5b — refresh user-facing lock.yaml in notebook_dir ──
-        # The Hub's pre_spawn_hook seeds <notebook_dir>/lock.yaml from
-        # DB at spawn time. If the user already has a kernel running
+        # ── Step 5b — refresh user-facing environment.lock in notebook_dir ──
+        # The Hub's pre_spawn_hook seeds <notebook_dir>/environment.lock
+        # from DB at spawn time. If the user already has a kernel running
         # when this build finishes, that on-disk file is now stale
         # (the DB has a fresher lock that the env-builder is about to
         # write back). We mirror the same path here so the LibrariesPanel
         # Lockfile button shows the just-built lock without forcing
         # the user to respawn the kernel.
         #
+        # Naming: `environment.lock` (NOT `lock.yaml`) — the @EXPLICIT
+        # format isn't valid YAML; `.lock` is the conda/mamba convention.
+        #
         # Best-effort: a failure here doesn't void the build — DB
         # write is the source of truth, and the file will be regenerated
         # on the next respawn anyway.
-        user_lock_path = os.path.join(notebook_dir, "lock.yaml")
+        user_lock_path = os.path.join(notebook_dir, "environment.lock")
         try:
             tmp_user_lock = user_lock_path + ".tmp"
             with open(tmp_user_lock, "w", encoding="utf-8") as f:
