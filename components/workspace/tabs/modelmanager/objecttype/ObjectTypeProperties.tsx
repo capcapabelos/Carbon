@@ -6,7 +6,11 @@ import styles from './objecttype.module.css';
 import type { ObjectTypeData, PropertyData } from './ObjectTypeView';
 import { renderDataTypeIcon, renderIconByName } from './IconColorPicker';
 import ColumnMapping from './ColumnMapping';
+import PropertySidebar from './PropertySidebar';
 import { PkBadge, TitleBadge, RoleTooltip, formatTypeLabel } from './PropertyRoleBadges';
+import DeprecationBadge from './schema-resolution/DeprecationBadge';
+import BulkResolutionPanel from './schema-resolution/BulkResolutionPanel';
+import type { RebindDatasetMeta } from './schema-resolution/useRebindCandidates';
 
 type SubTab = 'properties' | 'column_mapping';
 
@@ -33,15 +37,33 @@ interface Props {
    * flashes once — used after deep-link navigation from the Overview.
    */
   focusedPropertyId?: string | null;
+  /**
+   * Phase D — datasets backing the OT, threaded down so the bulk
+   * resolution panel can compute candidates without an extra fetch.
+   * Empty when the parent hasn't loaded the OT yet.
+   */
+  backingDatasets?: RebindDatasetMeta[];
 }
 
 export default function ObjectTypeProperties({
   properties, objectType, userId, onPropertiesChanged, onSidebarToggle,
-  compact, onSelectProperty, focusedPropertyId,
+  compact, onSelectProperty, focusedPropertyId, backingDatasets,
 }: Props) {
   const [subTab, setSubTab] = useState<SubTab>('properties');
   const rowRefs = useRef<Record<string, HTMLElement | null>>({});
   const [flashId, setFlashId] = useState<string | null>(null);
+  // Rich-table → sidebar link. Lives here (not at the parent) so the
+  // tab-internal click flow doesn't have to round-trip through
+  // ObjectTypeView. The DeprecationPopover routes its "Resolve in
+  // sidebar" action through onSelectProperty too — in the
+  // properties-tab context we point that prop at this state.
+  const [richTableSelectedId, setRichTableSelectedId] = useState<string | null>(null);
+  // Notify the parent so its content area can give the sidebar room
+  // (otContentSidebarOpen pushes the main column).
+  useEffect(() => {
+    if (compact) return;
+    onSidebarToggle?.(!!richTableSelectedId);
+  }, [richTableSelectedId, onSidebarToggle, compact]);
 
   // Only show column mapping sub-tab if we have objectType + userId (full context)
   // and we're NOT in compact mode (Overview summary).
@@ -61,8 +83,27 @@ export default function ObjectTypeProperties({
     return () => clearTimeout(t);
   }, [focusedPropertyId, compact]);
 
+  // Phase D — bulk resolution surface. Only when on the dedicated
+  // Properties tab (not the Overview compact summary), and only when
+  // at least one property is currently deprecated. The panel itself
+  // returns null when rows.length === 0, so this guard is a render
+  // optimization, not a correctness gate.
+  const showBulkPanel =
+    !compact &&
+    !!objectType &&
+    !!backingDatasets &&
+    properties.some((p) => !!p.deprecated_at);
+
   return (
     <div className={styles.section}>
+      {showBulkPanel && objectType && backingDatasets && (
+        <BulkResolutionPanel
+          objectTypeId={objectType.id}
+          properties={properties}
+          backingDatasets={backingDatasets}
+          onResolved={() => onPropertiesChanged?.()}
+        />
+      )}
       {/* Header with sub-tabs */}
       <div className={styles.sectionHeader}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 0 }}>
@@ -159,6 +200,13 @@ export default function ObjectTypeProperties({
                     </span>
                     {isPk    && <PkBadge />}
                     {isTitle && <TitleBadge />}
+                    {p.deprecated_at && (
+                      <DeprecationBadge
+                        property={p}
+                        variant="compact"
+                        onOpenProperty={onSelectProperty}
+                      />
+                    )}
                     {clickable && (
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-quaternary, #b1bac4)" strokeWidth="2" strokeLinecap="round" style={{ flexShrink: 0 }}>
                         <polyline points="9 18 15 12 9 6" />
@@ -183,19 +231,33 @@ export default function ObjectTypeProperties({
               </thead>
               <tbody>
                 {properties.map(p => {
+                  const isDeprecated = !!p.deprecated_at;
                   const status = p.enabled
                     ? { label: 'Active',   color: '#1a7f37', bg: 'rgba(26,127,55,0.1)' }
                     : { label: 'Disabled', color: '#8a9ba8', bg: 'rgba(139,148,158,0.12)' };
                   const isPk    = objectType?.primary_key_column === p.column_name;
                   const isTitle = objectType?.title_column === p.column_name;
                   const isFlashing = flashId === p.id;
+                  const isSelected = richTableSelectedId === p.id;
                   return (
                     <tr
                       key={p.id}
                       ref={el => { rowRefs.current[p.id] = el; }}
+                      onClick={() => setRichTableSelectedId(p.id)}
+                      onMouseEnter={(e) => {
+                        if (!isFlashing && !isSelected) e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.025))';
+                      }}
+                      onMouseLeave={(e) => {
+                        if (!isFlashing && !isSelected) e.currentTarget.style.background = '';
+                      }}
                       style={{
                         transition: 'background 0.18s ease',
-                        background: isFlashing ? 'rgba(45,114,210,0.12)' : undefined,
+                        cursor: 'pointer',
+                        background: isSelected
+                          ? 'rgba(45,114,210,0.08)'
+                          : isFlashing
+                            ? 'rgba(45,114,210,0.12)'
+                            : undefined,
                       }}
                     >
                       <td>
@@ -219,12 +281,22 @@ export default function ObjectTypeProperties({
                         </span>
                       </td>
                       <td>
-                        <span style={{
-                          fontSize: 10, fontWeight: 600, padding: '1px 6px', borderRadius: 3,
-                          background: status.bg, color: status.color,
-                          textTransform: 'uppercase', letterSpacing: '0.03em',
-                        }}>
-                          {status.label}
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          {isDeprecated ? (
+                            <DeprecationBadge
+                              property={p}
+                              variant="full"
+                              onOpenProperty={(propId) => setRichTableSelectedId(propId)}
+                            />
+                          ) : (
+                            <span style={{
+                              fontSize: 10, fontWeight: 600, padding: '1px 6px', borderRadius: 3,
+                              background: status.bg, color: status.color,
+                              textTransform: 'uppercase', letterSpacing: '0.03em',
+                            }}>
+                              {status.label}
+                            </span>
+                          )}
                         </span>
                       </td>
                       <td>
@@ -255,6 +327,29 @@ export default function ObjectTypeProperties({
           onSidebarToggle={onSidebarToggle}
         />
       )}
+
+      {/* Rich-table → sidebar. ColumnMapping owns its own sidebar
+          state for the column_mapping subtab; this one opens from
+          rich-table row clicks (or DeprecationPopover "Resolve in
+          sidebar" actions) so the resolution flow works without
+          forcing the user into the column-mapping subtab. */}
+      {subTab === 'properties' && !compact && richTableSelectedId && objectType && userId && (() => {
+        const selected = properties.find(p => p.id === richTableSelectedId);
+        if (!selected) return null;
+        return (
+          <PropertySidebar
+            property={selected}
+            properties={properties}
+            objectTypeId={objectType.id}
+            userId={userId}
+            primaryKeyColumn={objectType.primary_key_column}
+            titleColumn={objectType.title_column}
+            onClose={() => setRichTableSelectedId(null)}
+            onUpdated={() => onPropertiesChanged?.()}
+            onDeleted={() => { setRichTableSelectedId(null); onPropertiesChanged?.(); }}
+          />
+        );
+      })()}
     </div>
   );
 }

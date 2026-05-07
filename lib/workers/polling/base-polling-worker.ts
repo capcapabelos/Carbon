@@ -58,6 +58,7 @@ import { getRedisConnection } from '@/lib/queues/redis';
 import { DatasetWriter, ColumnSchema } from '@/lib/workers/polling/dataset-writer';
 import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
+import { normalizeDbType } from '@/lib/types/base-types';
 import crypto from 'crypto';
 
 // ============================================================================
@@ -879,19 +880,23 @@ export abstract class BasePollingWorker {
   // ============================================================================
 
   protected columnsToSchema(columns: TableSchema['columns']): ColumnSchema[] {
+    // Canonicalize at the writer boundary so `datasets.schema[].type`
+    // is ALWAYS one of the 27 BASE_TYPES values (see lib/types/base-
+    // types.ts). Adapters keep emitting whatever native string they
+    // discover (`postgres:int8`, `mysql:datetime`, etc.); the writer
+    // normalizes once here and downstream consumers can trust the
+    // shape. The JIT calls to normalizeDbType in graphs/dashboards/
+    // type-badges/etc become defense-in-depth instead of a hard
+    // requirement. Falls back to 'String' on missing / unknown types
+    // — the backfill script flags those for alias-map extension.
     return columns.map(c => ({
       name: c.name,
-      type: c.type,
+      type: c.type ? normalizeDbType(c.type) : 'String',
       nullable: c.nullable,
       // Forward PK info to the persisted schema so downstream consumers
       // (graph schema generator, catalog validator's NOT NULL checks,
       // anything that needs to know "what identifies a row in this
       // table") can read it without re-introspecting the source.
-      // Previously this was stripped here — the adapter computed it,
-      // stored it on TableSchema.columns, and it vanished at the
-      // writer boundary. The cost of forwarding is ~1 byte per column
-      // in the JSONB; the value unlocks the "Generate from schema"
-      // feature producing graphs that pass validation on first click.
       isPrimaryKey: c.isPrimaryKey,
     }));
   }

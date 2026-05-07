@@ -9,6 +9,10 @@ import type { PropertyData } from './ObjectTypeView';
 import { renderDataTypeIcon, BASE_TYPES, getCompatGroup } from './IconColorPicker';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import { PkBadge, TitleBadge, RoleTooltip, formatTypeLabel } from './PropertyRoleBadges';
+import DeprecationBadge from './schema-resolution/DeprecationBadge';
+import ResolutionPanel from './schema-resolution/ResolutionPanel';
+import type { RebindDatasetMeta } from './schema-resolution/useRebindCandidates';
+import PropertyTimelineSection, { type PropertyTimelineSectionHandle } from './schema-resolution/PropertyTimelineSection';
 
 // Types that CANNOT be used as primary key
 const DISALLOWED_PK_TYPES = new Set(['Object', 'Array', 'Vector', 'Binary', 'Media', 'Attachment', 'TimeSeries', 'Geometry']);
@@ -110,6 +114,24 @@ export default function PropertySidebar({
   }, [property.id, property.display_name, property.data_type]);
 
   const sourceGroup = useMemo(() => getCompatGroup(property.data_type), [property.data_type]);
+
+  // Activity timeline ref — lets the ResolutionPanel "Show activity"
+  // button expand the collapsed section without lifting state up.
+  const timelineRef = useRef<PropertyTimelineSectionHandle | null>(null);
+
+  // Distilled view of linkedDatasets for ResolutionPanel — keeps the
+  // schema-resolution module decoupled from this file's full schema
+  // shape (only datasetId + datasetName matter for candidate fetch).
+  const resolutionDatasets: RebindDatasetMeta[] = useMemo(
+    () =>
+      linkedDatasets
+        .filter((d) => !!d.dataset_id)
+        .map((d) => ({
+          datasetId: d.dataset_id,
+          datasetName: d.dataset_name ?? null,
+        })),
+    [linkedDatasets],
+  );
 
   const hasTextChanges = name !== property.display_name || dataType !== property.data_type || description !== (property.description || '');
 
@@ -263,6 +285,7 @@ export default function PropertySidebar({
           <span className={styles.propSidebarTitle}>{name || property.column_name}</span>
           {isPK    && <PkBadge />}
           {isTitle && <TitleBadge />}
+          {property.deprecated_at && <DeprecationBadge property={property} variant="compact" />}
         </div>
         {!confirmDelete ? (
           <button className={styles.propSidebarDeleteBtn} onClick={() => setConfirmDelete(true)} title="Delete property">
@@ -394,6 +417,22 @@ export default function PropertySidebar({
         {/* Divider */}
         <div className={styles.propSidebarDivider} />
 
+        {/* Phase B resolution panel — only renders when the reconciler
+            stamped this property. Shows reason + smart suggestions +
+            "Browse all" picker; one-click same-compat rebind, cross-
+            compat rebind goes through RebindPicker for impact preview.
+            "Show activity" expands the timeline below. */}
+        <ResolutionPanel
+          property={property}
+          siblings={properties}
+          backingDatasets={resolutionDatasets}
+          onRebound={() => {
+            onUpdated();
+            timelineRef.current?.reload();
+          }}
+          onShowActivity={() => timelineRef.current?.expand()}
+        />
+
         {/* Configuration */}
         <div className={styles.propSidebarSectionTitle}>Configuration</div>
 
@@ -456,6 +495,15 @@ export default function PropertySidebar({
             <div className={styles.propSidebarToggleThumb} />
           </button>
         </div>
+
+        {/* Phase C — collapsible activity timeline. Lazy-loads on
+            first expand. Auto-opens for deprecated properties so the
+            user lands on the forensic context immediately. */}
+        <PropertyTimelineSection
+          ref={timelineRef}
+          propertyId={property.id}
+          defaultOpen={!!property.deprecated_at}
+        />
       </div>
 
       {/* Footer — save */}

@@ -27,6 +27,14 @@
 // "back-from-the-night" case where the page was hidden long enough
 // for the Hub idle culler to stop the server.
 //
+// Auto-resume on entry: when refresh() discovers `paused` AND the
+// caller signalled `autoResumeIfPaused: true` (mount + visibility
+// crossings), the hook issues `resume()` immediately so the user
+// never has to click the Resume button after the idle culler
+// reaped the kernel. The flag is NOT passed by polling/Retry/
+// mutation paths, so a manual pause-and-stay flow is respected
+// (the polling tick that re-discovers paused doesn't unpause it).
+//
 // Mutations (resume / pause / restart) optimistically set a
 // transitioning state, then issue the request; the server returns
 // the fresh status so we apply it without an extra GET. Failures
@@ -53,12 +61,20 @@ interface LifecycleState {
   error: string | null;
 }
 
+export interface RefreshOptions {
+  /** When true and the discovered status is 'paused', the hook
+   *  immediately issues a resume() before returning. Caller-driven
+   *  so polling cadence (which would unpause a manually-paused
+   *  notebook) stays opted-out by default. */
+  autoResumeIfPaused?: boolean;
+}
+
 export interface UseNotebookServerLifecycle {
   status: LifecycleStatus;
   error: string | null;
   /** Re-issue a status check without changing the local state first.
    *  Used by the UI's "Retry" button after errors. */
-  refresh: () => Promise<void>;
+  refresh: (opts?: RefreshOptions) => Promise<void>;
   /** Resume / spawn. Idempotent on the server side. */
   resume: () => Promise<void>;
   /** Pause without removing the Hub record (preserves notebook_dir). */
@@ -91,6 +107,12 @@ export function useNotebookServerLifecycle(
   const mountedRef = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Cooldown guard for auto-resume: when mount + visibilitychange
+  // race on first paint, both can land a refresh that returns
+  // 'paused' before either's setState propagates. The ref dedupes
+  // so we don't issue two POSTs back-to-back. Cleared when status
+  // leaves 'paused' (the resume succeeded, or user paused again).
+  const autoResumeInflightRef = useRef(false);
 
   // Track the latest notebookId so a stale in-flight response from a
   // previous notebook can't bleed into the new one's state.
@@ -123,13 +145,41 @@ export function useNotebookServerLifecycle(
     return body as NamedServerInfo;
   }, []);
 
-  const refresh = useCallback(async (): Promise<void> => {
+  // Forward-declared via ref so refresh() can trigger auto-resume
+  // without depending on `resume`'s identity (which is itself a
+  // useCallback declared later, closing over callMutation). The ref
+  // is populated after resume() is defined; on first paint that's
+  // by the very next render, before any refresh call lands.
+  const resumeFnRef = useRef<(() => Promise<void>) | null>(null);
+
+  const refresh = useCallback(async (opts?: RefreshOptions): Promise<void> => {
     const id = activeNotebookIdRef.current;
     if (!id) return;
     try {
       const info = await fetchStatus(id);
       if (!mountedRef.current || activeNotebookIdRef.current !== id) return;
       setState({ status: info.status, error: null });
+
+      // Auto-resume on entry: when this refresh was driven by user
+      // intent (mount or visibility crossing) and the server is down,
+      // unpause it without making the user click. Polling/Retry never
+      // pass the flag, so a deliberate pause-and-stay is respected.
+      if (
+        info.status === 'paused' &&
+        opts?.autoResumeIfPaused === true &&
+        !autoResumeInflightRef.current &&
+        resumeFnRef.current
+      ) {
+        autoResumeInflightRef.current = true;
+        // Fire-and-forget; resumeFnRef.current handles its own
+        // optimistic state + error path.
+        void resumeFnRef.current();
+      } else if (info.status !== 'paused') {
+        // Status drifted off 'paused' (resume succeeded, manual
+        // restart, etc) — clear the cooldown so a future idle-cull
+        // cycle can auto-resume again.
+        autoResumeInflightRef.current = false;
+      }
     } catch (err: any) {
       if (err?.name === 'AbortError') return;
       if (!mountedRef.current || activeNotebookIdRef.current !== id) return;
@@ -141,13 +191,18 @@ export function useNotebookServerLifecycle(
   }, [fetchStatus]);
 
   // ── Mount + notebookId change: kick off initial check ────
+  // The user just navigated into this notebook, so a 'paused' result
+  // here should auto-resume — they're entering with intent to use,
+  // not to inspect. The polling cadence later, by contrast, won't
+  // pass the flag and will respect any manual pause.
   useEffect(() => {
     if (!notebookId) {
       setState({ status: 'checking', error: null });
       return;
     }
     setState({ status: 'checking', error: null });
-    refresh();
+    autoResumeInflightRef.current = false;
+    refresh({ autoResumeIfPaused: true });
     // refresh closes over activeNotebookIdRef which we just updated above
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notebookId]);
@@ -180,11 +235,14 @@ export function useNotebookServerLifecycle(
   // Catches the "tab hidden overnight, idle culler killed the
   // server" case: the moment the user comes back to the tab we
   // verify the status before they realise the iframe is broken.
+  // Auto-resume the server if we find it paused — same intent
+  // signal as initial mount: the user just turned attention back
+  // to this tab, so they want it usable.
   useEffect(() => {
     if (!notebookId) return;
     const onVis = () => {
       if (document.visibilityState === 'visible') {
-        refresh();
+        refresh({ autoResumeIfPaused: true });
       }
     };
     document.addEventListener('visibilitychange', onVis);
@@ -230,6 +288,13 @@ export function useNotebookServerLifecycle(
   const resume  = useCallback(() => callMutation('POST',   '',         'resuming'), [callMutation]);
   const pause   = useCallback(() => callMutation('DELETE', '',         'pausing'),  [callMutation]);
   const restart = useCallback(() => callMutation('POST',   '/restart', 'resuming'), [callMutation]);
+
+  // Wire resume into the ref so refresh()'s auto-resume branch can
+  // call it without a deps cycle. Updates whenever resume's identity
+  // changes (currently only when callMutation does, which is never).
+  useEffect(() => {
+    resumeFnRef.current = resume;
+  }, [resume]);
 
   return {
     status: state.status,

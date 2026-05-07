@@ -131,11 +131,31 @@ class HealthHandler(RequestHandler):
 
 
 def make_app() -> Application:
+    """Tornado app for the storely-platform managed service.
+
+    Routing tolerance: JupyterHub's ConfigurableHTTPProxy forwards
+    /services/storely-platform/X to this service WITHOUT stripping
+    the /services/storely-platform/ prefix from the path. So we
+    register every route TWICE — once at the bare path (in case a
+    future JupyterHub or alternate proxy strips the prefix) and once
+    with the explicit /services/storely-platform/ prefix that we see
+    in production today. Whichever the proxy hands us, one matches.
+
+    Without this, every Vercel-side call to the storely-fs service
+    (manifest bootstrap, hard-delete workspace cleanup, etc) returns
+    Tornado's default 404 HTML, even though the Hub-level routing
+    succeeded.
+    """
+    routes = [
+        (r"/health", HealthHandler),
+        (r"/workspace/([^/]+)/([^/]+)", WorkspaceDirHandler),
+    ]
+    prefixed = [
+        (rf"/services/storely-platform{pattern}", handler)
+        for pattern, handler in routes
+    ]
     return Application(
-        [
-            (r"/health", HealthHandler),
-            (r"/workspace/([^/]+)/([^/]+)", WorkspaceDirHandler),
-        ],
+        routes + prefixed,
         # Don't try to be clever about errors — let HTTPError propagate
         # with the body Tornado writes by default.
         compress_response=False,

@@ -14,17 +14,17 @@ import { createPortal } from 'react-dom';
 import {
   Plus, Search, Database, FolderOpen, Upload, X as XIcon,
   ChevronDown, ChevronUp, MoreHorizontal, Play, Copy,
-  Table2, Check, FileText, FileCode2,
+  Table2, Check, FileText, FileCode2, ArrowLeft, FilePlus2,
 } from 'lucide-react';
 import { useUser } from '@clerk/nextjs';
 import FileBrowserModal, {
   type BrowsedItem,
 } from '@/components/workspace/tabs/modelmanager/FileBrowserModal';
+import CreateDatasetModal from '@/components/workspace/tabs/datasets/CreateDatasetModal';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import Tooltip from '@/components/ui/Tooltip';
 import {
   useOpenNotebookTabs,
-  openTerminalAndRun,
   sendSnippetToTab,
   type OpenNotebookTab,
 } from '@/lib/jupyter/lab-bridge';
@@ -45,6 +45,7 @@ interface NotebookDatasetItem {
     rowCount: number | null;
     sizeBytes: number | null;
     status: string | null;
+    contentType: string | null;
   } | null;
 }
 
@@ -202,14 +203,14 @@ function NotebookTabsMenu({
 
 
 // ─────────────────────────────────────────────────────────────────
-// ExpandedItemView — visual scaffold for the per-dataset config card.
+// ExpandedItemView — per-dataset config card.
 //   • Title bar with sourceName + alias chips and a ⋯ button.
-//   • "Dataset format" section with a (decorative) dropdown.
-//   • "Install <pkg>" section with action icons + shell command.
-//   • Read / Write tabs that swap a Python snippet.
+//   • "Dataset format" / "Dataset type" dropdown (context-aware
+//     for the active tab).
+//   • Read / Write tabs that swap the snippet body.
 //   • "Collapse" footer.
-// All interactive controls except the tab switch and the collapse
-// footer are intentionally inert — the hub-bridge phase wires them.
+// pandas + polars ship pre-installed in the Hub kernel image (see
+// services/jupyterhub/requirements.txt) — no install hint needed.
 // ─────────────────────────────────────────────────────────────────
 
 type DatasetFormat = 'pandas' | 'polars';
@@ -248,9 +249,85 @@ function buildWriteSnippet(opts: {
   ].join('\n');
 }
 
-const READ_FORMAT_OPTIONS: { value: DatasetFormat; label: string; pkg: string }[] = [
-  { value: 'pandas', label: 'pandas DataFrame', pkg: 'pandas' },
-  { value: 'polars', label: 'polars DataFrame', pkg: 'polars' },
+function buildFilesReadSnippet(opts: {
+  alias: string;
+  varName: string;
+}): string {
+  return [
+    'from node.transforms import Dataset',
+    '',
+    `${opts.varName} = Dataset.get("${opts.alias}")`,
+    `${opts.varName}_files = ${opts.varName}.files().download()`,
+  ].join('\n');
+}
+
+// User-created datasets (uploaded from computer or empty datasets
+// created via "Write to dataset") render a writer-only card whose
+// snippet adapts to the chosen Dataset type. Tabular → write_table
+// with a python variable; non-tabular → upload_directory with a
+// local path.
+function buildUserDatasetWriterSnippet(opts: {
+  alias: string;
+  varName: string;
+  type: 'tabular' | 'non-tabular';
+  pythonVar: string;
+  filePath: string;
+}): string {
+  const arg =
+    opts.type === 'tabular'
+      ? (opts.pythonVar.trim() || 'python_variable')
+      : `"${opts.filePath.trim() || 'local_dir_or_file_path'}"`;
+  const method = opts.type === 'tabular' ? 'write_table' : 'upload_directory';
+  return [
+    'from node.transforms import Dataset',
+    '',
+    `${opts.varName} = Dataset.get("${opts.alias}")`,
+    `${opts.varName}.${method}(${arg})`,
+  ].join('\n');
+}
+
+const USER_DATASET_TYPE_OPTIONS: { value: 'tabular' | 'non-tabular'; label: string; hint: string }[] = [
+  { value: 'tabular',     label: 'Tabular dataset',     hint: 'Write dataframes' },
+  { value: 'non-tabular', label: 'Non-tabular dataset', hint: 'Write files' },
+];
+
+function isUserCreatedDataset(svc: string | null | undefined): boolean {
+  // 'upload'   → uploaded from the user's computer (content_type='file')
+  // 'postgres' → created via the in-app "Write to dataset" modal
+  // Everything else (polling connectors, parsed files, etc.) keeps
+  // the read/write tabbed view.
+  return svc === 'upload' || svc === 'postgres';
+}
+
+// Permissive — symmetric with the server whitelist in
+// app/api/notebooks/[id]/datasets/upload/route.ts. Anything
+// outside this set is rejected by both layers.
+const UPLOAD_ALLOWED_EXTENSIONS = [
+  'txt', 'md', 'csv', 'json', 'jsonl', 'pdf', 'docx', 'doc', 'rtf',
+  'html', 'htm', 'log', 'xml', 'yaml', 'yml', 'tsv',
+] as const;
+
+const UPLOAD_ACCEPT_ATTR = UPLOAD_ALLOWED_EXTENSIONS.map((e) => `.${e}`).join(',');
+const UPLOAD_MAX_BYTES = 100 * 1024 * 1024;
+
+function extensionOf(filename: string): string {
+  const dot = filename.lastIndexOf('.');
+  if (dot < 0 || dot === filename.length - 1) return '';
+  return filename.slice(dot + 1).toLowerCase();
+}
+
+function deriveAlias(filename: string): string {
+  const base = filename.replace(/\.[^.]+$/, '');
+  const cleaned = base
+    .replace(/[^A-Za-z0-9_.\-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned || 'dataset';
+}
+
+const READ_FORMAT_OPTIONS: { value: DatasetFormat; label: string }[] = [
+  { value: 'pandas', label: 'pandas DataFrame' },
+  { value: 'polars', label: 'polars DataFrame' },
 ];
 
 const WRITE_TYPE_OPTIONS: { value: DatasetWriteType; label: string }[] = [
@@ -271,7 +348,6 @@ function ExpandedItemView({
   const [pythonVar, setPythonVar] = useState('');
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
   const [cellMenuOpen, setCellMenuOpen] = useState(false);
-  const [installState, setInstallState] = useState<'idle' | 'done'>('idle');
   const formatWrapRef = useRef<HTMLDivElement | null>(null);
   const runBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -303,12 +379,6 @@ function ExpandedItemView({
   useEffect(() => {
     setFormatMenuOpen(false);
   }, [tab]);
-
-  // Picking a different read format means a different package — the
-  // previous tick on the install button no longer applies.
-  useEffect(() => {
-    setInstallState('idle');
-  }, [readFormat]);
 
   return (
     <div className={sp.itemExpanded}>
@@ -402,48 +472,6 @@ function ExpandedItemView({
           )}
         </div>
       </div>
-
-      {/* — Install (read-only — install applies to the chosen read format) — */}
-      {isRead && (
-        <div className={sp.expSection}>
-          <div className={sp.expCodeRow}>
-            <span className={sp.expCodeRowLabel}>
-              Install <span className={sp.codeChip}>{activeReadOption.pkg}</span>
-            </span>
-            <span className={sp.expCodeRowActions}>
-              <Tooltip
-                content={installState === 'done' ? 'Installed' : 'Run in a new terminal'}
-              >
-                <button
-                  type="button"
-                  className={sp.expCodeIconBtn}
-                  aria-label={installState === 'done' ? 'Installed' : 'Run in a new terminal'}
-                  onClick={() => {
-                    const result = openTerminalAndRun({
-                      command: `pip install ${activeReadOption.pkg}`,
-                    });
-                    if (result.delivered) setInstallState('done');
-                  }}
-                >
-                  {installState === 'done'
-                    ? <Check size={12} />
-                    : <Play size={12} />}
-                </button>
-              </Tooltip>
-              <Tooltip content="Copy">
-                <button type="button" className={sp.expCodeIconBtn} disabled aria-label="Copy">
-                  <Copy size={12} />
-                </button>
-              </Tooltip>
-            </span>
-          </div>
-          <pre className={sp.expCodeBlock}><code>pip install {activeReadOption.pkg}</code></pre>
-          <span className={sp.expSectionDesc}>
-            Installing <span className={sp.codeChip}>{activeReadOption.pkg}</span> is required
-            to read this dataset into a {activeReadOption.label}.
-          </span>
-        </div>
-      )}
 
       {/* — Tabs — */}
       <div className={sp.expTabs}>
@@ -655,6 +683,828 @@ function ExpandedItemView({
   );
 }
 
+// ─────────────────────────────────────────────────────────────────
+// WriterOnlyExpandedView — expanded card for user-created datasets
+// (uploaded from computer or created via "Write to dataset"). These
+// datasets are pristine writer endpoints; the only sensible verb is
+// write/upload, so we drop the Read/Write tabs and surface a single
+// "Dataset type" selector that flips the snippet between
+// `write_table(df)` (tabular) and `upload_directory("path")`
+// (non-tabular). Default selection follows the dataset's existing
+// content_type.
+// ─────────────────────────────────────────────────────────────────
+
+function WriterOnlyExpandedView({
+  item,
+  onCollapse,
+}: {
+  item: NotebookDatasetItem;
+  onCollapse: () => void;
+}) {
+  const sourceName = item.dataset?.displayName || item.dataset?.name || item.sourceName;
+  const varName = pythonSafeName(sourceName);
+
+  const initialType: 'tabular' | 'non-tabular' =
+    item.dataset?.contentType === 'file' ? 'non-tabular' : 'tabular';
+
+  const [datasetType, setDatasetType] = useState<'tabular' | 'non-tabular'>(initialType);
+  const [pythonVar, setPythonVar] = useState('');
+  const [filePath, setFilePath] = useState('');
+  const [typeMenuOpen, setTypeMenuOpen] = useState(false);
+  const [cellMenuOpen, setCellMenuOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const typeWrapRef = useRef<HTMLDivElement | null>(null);
+  const runBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const isTabular = datasetType === 'tabular';
+  const activeOption =
+    USER_DATASET_TYPE_OPTIONS.find((o) => o.value === datasetType) ?? USER_DATASET_TYPE_OPTIONS[0];
+
+  const snippet = buildUserDatasetWriterSnippet({
+    alias: sourceName,
+    varName,
+    type: datasetType,
+    pythonVar,
+    filePath,
+  });
+
+  // Close the type dropdown on outside click.
+  useEffect(() => {
+    if (!typeMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      const wrap = typeWrapRef.current;
+      if (wrap && !wrap.contains(e.target as Node)) {
+        setTypeMenuOpen(false);
+      }
+    };
+    const t = setTimeout(() => document.addEventListener('mousedown', onDocClick), 0);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener('mousedown', onDocClick);
+    };
+  }, [typeMenuOpen]);
+
+  const handleCopy = useCallback(() => {
+    void navigator.clipboard?.writeText(snippet)
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1400);
+      })
+      .catch(() => {});
+  }, [snippet]);
+
+  const handleRunInCell = useCallback(async (tab: OpenNotebookTab) => {
+    // eslint-disable-next-line no-console
+    console.info('%c[drop-snippet] → START', 'color:#3b82f6;font-weight:bold', {
+      notebookId: item.notebookId, tabPath: tab.path, tabName: tab.name,
+      codeLen: snippet.length, codePreview: snippet.slice(0, 60),
+    });
+    sendSnippetToTab({ tabPath: tab.path, code: snippet });
+    try {
+      const res = await fetch(`/api/notebooks/${item.notebookId}/lab/insert-cell`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tabPath: tab.path, code: snippet }),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.ok) {
+        // eslint-disable-next-line no-console
+        console.info('%c[insert-cell] ✓ SUCCESS', 'color:#22c55e;font-weight:bold', {
+          status: res.status, ...body,
+        });
+      } else {
+        // eslint-disable-next-line no-console
+        console.error('%c[insert-cell] ✗ HTTP ERROR', 'color:#ef4444;font-weight:bold', {
+          status: res.status, body,
+        });
+      }
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('%c[insert-cell] ✗ EXCEPTION', 'color:#ef4444;font-weight:bold', err);
+    }
+  }, [item.notebookId, snippet]);
+
+  return (
+    <div className={sp.itemExpanded}>
+      {/* — Title bar — */}
+      <div className={sp.expandedHeader}>
+        <span className={sp.expandedTitle}>
+          <span className={sp.codeChip}>{sourceName}</span>
+          <span className={sp.expandedAs}>as</span>
+          <span className={sp.codeChipAccent}>{varName}</span>
+        </span>
+        <Tooltip content="More actions" placement="bottom">
+          <button
+            type="button"
+            className={sp.dotsBtn}
+            aria-label="More actions"
+            disabled
+          >
+            <MoreHorizontal size={14} />
+          </button>
+        </Tooltip>
+      </div>
+
+      {/* — Dataset type selector — */}
+      <div className={sp.expSection}>
+        <span className={sp.expSectionLabel}>Dataset type</span>
+        <div className={sp.expDropdownWrap} ref={typeWrapRef}>
+          <button
+            type="button"
+            className={sp.expDropdown}
+            aria-haspopup="menu"
+            aria-expanded={typeMenuOpen}
+            onClick={() => setTypeMenuOpen((v) => !v)}
+          >
+            <span className={sp.expDropdownIcon}>
+              {isTabular ? <Table2 size={14} /> : <FileText size={14} />}
+            </span>
+            <span className={sp.expDropdownLabel}>{activeOption.label}</span>
+            <span className={sp.expDropdownIcon}><ChevronDown size={14} /></span>
+          </button>
+          {typeMenuOpen && (
+            <div className={sp.expDropdownMenu} role="menu">
+              {USER_DATASET_TYPE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="menuitem"
+                  className={sp.expDropdownMenuItem}
+                  onClick={() => {
+                    setDatasetType(opt.value);
+                    setTypeMenuOpen(false);
+                  }}
+                >
+                  <span className={sp.expDropdownMenuCheck}>
+                    {datasetType === opt.value ? <Check size={12} /> : null}
+                  </span>
+                  <span className={sp.expDropdownMenuIcon}>
+                    {opt.value === 'tabular' ? <Table2 size={14} /> : <FileText size={14} />}
+                  </span>
+                  <span>{opt.label} <span style={{ color: 'var(--ws-text-tertiary)', marginLeft: 6 }}>{opt.hint}</span></span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* — Per-type input — */}
+      <div className={sp.expSection}>
+        {isTabular ? (
+          <>
+            <span className={sp.expSectionLabel}>Python variable</span>
+            <input
+              type="text"
+              className={sp.expVarInput}
+              value={pythonVar}
+              onChange={(e) => setPythonVar(e.target.value)}
+              placeholder="python_variable"
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+            />
+            <span className={sp.expSectionDesc}>
+              The pandas DataFrame, polars DataFrame or pyarrow Table to write back as a
+              tabular dataset.
+            </span>
+          </>
+        ) : (
+          <>
+            <input
+              type="text"
+              className={sp.expVarInput}
+              value={filePath}
+              onChange={(e) => setFilePath(e.target.value)}
+              placeholder="local_dir_or_file_path"
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+            />
+            <span className={sp.expSectionDesc}>
+              The Jupyter folder or file to upload to the output dataset.
+            </span>
+          </>
+        )}
+      </div>
+
+      {/* — Code snippet block — */}
+      <div className={sp.expSection}>
+        <div className={sp.expCodeRow}>
+          <span className={sp.expCodeRowLabel}>Write to dataset</span>
+          <span className={sp.expCodeRowActions}>
+            <Tooltip content="Run snippet in a cell" enabled={!cellMenuOpen}>
+              <button
+                ref={runBtnRef}
+                type="button"
+                className={sp.expCodeIconBtn}
+                aria-label="Run snippet in a cell"
+                aria-haspopup="menu"
+                aria-expanded={cellMenuOpen}
+                onClick={() => setCellMenuOpen((v) => !v)}
+              >
+                <Play size={12} />
+              </button>
+            </Tooltip>
+            <Tooltip content={copied ? 'Copied' : 'Copy snippet'}>
+              <button
+                type="button"
+                className={sp.expCodeIconBtn}
+                onClick={handleCopy}
+                aria-label="Copy snippet"
+              >
+                {copied ? <Check size={12} /> : <Copy size={12} />}
+              </button>
+            </Tooltip>
+          </span>
+        </div>
+        {cellMenuOpen && (
+          <NotebookTabsMenu
+            notebookId={item.notebookId}
+            anchorRef={runBtnRef}
+            onClose={() => setCellMenuOpen(false)}
+            onSelect={handleRunInCell}
+          />
+        )}
+        <pre className={sp.expCodeBlock}>
+          <code>
+            <span className={sp.tokKeyword}>from</span>{' '}
+            <span className={sp.tokIdent}>node.transforms</span>{' '}
+            <span className={sp.tokKeyword}>import</span>{' '}
+            <span className={sp.tokIdent}>Dataset</span>
+            {'\n\n'}
+            <span className={sp.tokIdent}>{varName}</span>
+            <span className={sp.tokSymbol}> = </span>
+            <span className={sp.tokIdent}>Dataset</span>
+            <span className={sp.tokSymbol}>.</span>
+            <span className={sp.tokIdent}>get</span>
+            <span className={sp.tokSymbol}>(</span>
+            <span className={sp.tokString}>&quot;{sourceName}&quot;</span>
+            <span className={sp.tokSymbol}>)</span>
+            {'\n'}
+            <span className={sp.tokIdent}>{varName}</span>
+            <span className={sp.tokSymbol}>.</span>
+            <span className={sp.tokIdent}>{isTabular ? 'write_table' : 'upload_directory'}</span>
+            <span className={sp.tokSymbol}>(</span>
+            {isTabular ? (
+              <span className={sp.tokIdent}>{pythonVar.trim() || 'python_variable'}</span>
+            ) : (
+              <span className={sp.tokString}>&quot;{filePath.trim() || 'local_dir_or_file_path'}&quot;</span>
+            )}
+            <span className={sp.tokSymbol}>)</span>
+          </code>
+        </pre>
+      </div>
+
+      {/* — Collapse — */}
+      <button type="button" className={sp.expFooter} onClick={onCollapse}>
+        Collapse <ChevronUp size={14} />
+      </button>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────
+// ImportDatasetView — "From computer" two-step flow.
+//   • Step 1: alias input + Add-dataset button (uploads to the
+//     /api/notebooks/[id]/datasets/upload endpoint).
+//   • Step 2: read snippet for `s.files().download()`, with copy +
+//     run-in-cell buttons (run pushes via sendSnippetToTab, same
+//     plumbing as ExpandedItemView).
+//   • Done dismisses the view; the new binding is already in the
+//     parent's items list courtesy of onComplete.
+// ─────────────────────────────────────────────────────────────────
+
+function ImportDatasetView({
+  file,
+  notebookId,
+  onCancel,
+  onComplete,
+}: {
+  file: File;
+  notebookId: string;
+  onCancel: () => void;
+  onComplete: (item: NotebookDatasetItem) => void;
+}) {
+  const [alias, setAlias] = useState(deriveAlias(file.name));
+  const [phase, setPhase] = useState<'aliasing' | 'uploading' | 'imported'>('aliasing');
+  const [error, setError] = useState<string | null>(null);
+  const [importedItem, setImportedItem] = useState<NotebookDatasetItem | null>(null);
+  const [cellMenuOpen, setCellMenuOpen] = useState(false);
+  const runBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const isImported = phase === 'imported';
+  const isUploading = phase === 'uploading';
+
+  const aliasShape = /^[A-Za-z0-9_.\-]{1,80}$/.test(alias);
+  const sizeOk = file.size > 0 && file.size <= UPLOAD_MAX_BYTES;
+  const canSubmit = aliasShape && sizeOk && !isUploading && !isImported;
+
+  const finalAlias = importedItem?.dataset?.name ?? importedItem?.dataset?.displayName ?? alias;
+  const varName = pythonSafeName(finalAlias);
+  const snippet = buildFilesReadSnippet({ alias: finalAlias, varName });
+
+  async function handleAdd() {
+    setPhase('uploading');
+    setError(null);
+
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('alias', alias);
+
+    try {
+      const res = await fetch(
+        `/api/notebooks/${notebookId}/datasets/upload`,
+        { method: 'POST', body: fd },
+      );
+      if (!res.ok) {
+        const body = await res.json().catch(() => null) as { error?: string; message?: string } | null;
+        throw new Error(body?.message || body?.error || `HTTP ${res.status}`);
+      }
+      const { item } = (await res.json()) as { item: NotebookDatasetItem };
+      setImportedItem(item);
+      setPhase('imported');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Upload failed');
+      setPhase('aliasing');
+    }
+  }
+
+  const [copied, setCopied] = useState(false);
+  const handleCopy = useCallback(() => {
+    void navigator.clipboard?.writeText(snippet)
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1400);
+      })
+      .catch(() => {});
+  }, [snippet]);
+
+  const handleRunInCell = useCallback(async (tab: OpenNotebookTab) => {
+    // eslint-disable-next-line no-console
+    console.info('%c[drop-snippet] → START', 'color:#3b82f6;font-weight:bold', {
+      notebookId,
+      tabPath: tab.path,
+      tabName: tab.name,
+      codeLen: snippet.length,
+      codePreview: snippet.slice(0, 60),
+    });
+
+    // Path A — live YDoc insert via the iframe-side bridge. When the
+    // extension is alive the cell appears + auto-runs without reload.
+    sendSnippetToTab({ tabPath: tab.path, code: snippet });
+
+    // Path B — server-side append to the .ipynb on disk. Safety net
+    // if the bridge is missing; harmlessly overwritten by the next
+    // YDoc save when the bridge IS healthy.
+    try {
+      const res = await fetch(
+        `/api/notebooks/${notebookId}/lab/insert-cell`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tabPath: tab.path, code: snippet }),
+        },
+      );
+      const body = await res.json().catch(() => null);
+      if (res.ok) {
+        // eslint-disable-next-line no-console
+        console.info('%c[insert-cell] ✓ SUCCESS', 'color:#22c55e;font-weight:bold', {
+          status: res.status, ...body,
+        });
+      } else {
+        // eslint-disable-next-line no-console
+        console.error('%c[insert-cell] ✗ HTTP ERROR', 'color:#ef4444;font-weight:bold', {
+          status: res.status, body,
+        });
+      }
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('%c[insert-cell] ✗ EXCEPTION', 'color:#ef4444;font-weight:bold', err);
+    }
+  }, [notebookId, snippet]);
+
+  function handleDone() {
+    if (importedItem) onComplete(importedItem);
+    else onCancel();
+  }
+
+  return (
+    <div className={sp.importRoot}>
+      <button
+        type="button"
+        className={sp.importBackBar}
+        onClick={() => (importedItem ? onComplete(importedItem) : onCancel())}
+        aria-label="Back to datasets"
+      >
+        <ArrowLeft size={14} /> Back
+      </button>
+
+      <div className={sp.importTitleRow}>
+        <h3 className={sp.importTitle}>Import dataset</h3>
+      </div>
+
+      <div className={sp.importBody}>
+        {/* — Step 1 — */}
+        <section className={sp.importStep}>
+          <h4 className={sp.importStepTitle}>Step 1: Add the dataset to the workspace</h4>
+
+          <span className={sp.importLabel}>Dataset alias</span>
+          <input
+            className={sp.importInput}
+            value={alias}
+            onChange={(e) => setAlias(e.target.value)}
+            disabled={isUploading || isImported}
+            spellCheck={false}
+            autoFocus
+          />
+          <p className={sp.importHelp}>
+            After running the snippet in your notebook, this is the alias
+            referenced by <span className={sp.codeChip}>Dataset.get(&quot;…&quot;)</span>.
+          </p>
+
+          {!aliasShape && alias.length > 0 && (
+            <p className={sp.importError}>
+              Alias must be 1–80 chars: letters, digits, _ - .
+            </p>
+          )}
+          {!sizeOk && (
+            <p className={sp.importError}>
+              File must be between 1 byte and 100 MB
+              (got {(file.size / 1024 / 1024).toFixed(1)} MB).
+            </p>
+          )}
+          {error && <p className={sp.importError}>{error}</p>}
+
+          {!isImported ? (
+            <button
+              type="button"
+              className={sp.importPrimaryBtn}
+              onClick={handleAdd}
+              disabled={!canSubmit}
+            >
+              {isUploading ? 'Uploading…' : 'Add dataset'}
+            </button>
+          ) : (
+            <span className={sp.importAddedBtn}>
+              <Check size={13} /> Added dataset
+            </span>
+          )}
+        </section>
+
+        {/* — Step 2 — */}
+        <section className={`${sp.importStep} ${isImported ? '' : sp.importStepDisabled}`}>
+          <h4 className={sp.importStepTitle}>Step 2: Copy the code snippet into Jupyter</h4>
+
+          <div className={sp.expCodeRow}>
+            <span className={sp.expCodeRowLabel}>
+              <FileText size={13} /> Read dataset
+            </span>
+            <span className={sp.expCodeRowActions}>
+              <Tooltip content="Run snippet in a cell" enabled={!cellMenuOpen}>
+                <button
+                  ref={runBtnRef}
+                  type="button"
+                  className={sp.expCodeIconBtn}
+                  onClick={() => setCellMenuOpen((v) => !v)}
+                  disabled={!isImported}
+                  aria-label="Run snippet in a cell"
+                  aria-haspopup="menu"
+                  aria-expanded={cellMenuOpen}
+                >
+                  <Play size={13} />
+                </button>
+              </Tooltip>
+              <Tooltip content={copied ? 'Copied' : 'Copy snippet'}>
+                <button
+                  type="button"
+                  className={sp.expCodeIconBtn}
+                  onClick={handleCopy}
+                  disabled={!isImported}
+                  aria-label="Copy snippet"
+                >
+                  {copied ? <Check size={13} /> : <Copy size={13} />}
+                </button>
+              </Tooltip>
+            </span>
+          </div>
+
+          <pre className={sp.expCodeBlock}>
+            <code>
+              <span className={sp.tokKeyword}>from</span>{' '}
+              <span className={sp.tokIdent}>node.transforms</span>{' '}
+              <span className={sp.tokKeyword}>import</span>{' '}
+              <span className={sp.tokIdent}>Dataset</span>
+              {'\n\n'}
+              <span className={sp.tokIdent}>{varName}</span>
+              <span className={sp.tokSymbol}> = </span>
+              <span className={sp.tokIdent}>Dataset</span>
+              <span className={sp.tokSymbol}>.</span>
+              <span className={sp.tokIdent}>get</span>
+              <span className={sp.tokSymbol}>(</span>
+              <span className={sp.tokString}>&quot;{finalAlias}&quot;</span>
+              <span className={sp.tokSymbol}>)</span>
+              {'\n'}
+              <span className={sp.tokIdent}>{varName}_files</span>
+              <span className={sp.tokSymbol}> = </span>
+              <span className={sp.tokIdent}>{varName}</span>
+              <span className={sp.tokSymbol}>.</span>
+              <span className={sp.tokIdent}>files</span>
+              <span className={sp.tokSymbol}>().</span>
+              <span className={sp.tokIdent}>download</span>
+              <span className={sp.tokSymbol}>()</span>
+            </code>
+          </pre>
+
+          {cellMenuOpen && isImported && (
+            <NotebookTabsMenu
+              notebookId={notebookId}
+              anchorRef={runBtnRef}
+              onClose={() => setCellMenuOpen(false)}
+              onSelect={handleRunInCell}
+            />
+          )}
+        </section>
+      </div>
+
+      <div className={sp.importDoneBar}>
+        <button
+          type="button"
+          className={sp.importDoneBtn}
+          onClick={handleDone}
+          disabled={isUploading}
+        >
+          Done
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────
+// WriteToDatasetView — "Write to dataset" two-step flow.
+//   The dataset already exists (created by CreateDatasetModal) when
+//   we mount; Step 1 is "bind it to this notebook" via the existing
+//   pull endpoint. Step 2 unlocks once bound and surfaces the
+//   write_table snippet + python-variable input + run/done.
+// ─────────────────────────────────────────────────────────────────
+
+function WriteToDatasetView({
+  notebookId,
+  datasetId,
+  datasetName,
+  onCancel,
+  onComplete,
+}: {
+  notebookId: string;
+  datasetId: string;
+  datasetName: string;
+  onCancel: () => void;
+  onComplete: (item: NotebookDatasetItem) => void;
+}) {
+  const [phase, setPhase] = useState<'idle' | 'binding' | 'bound'>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const [boundItem, setBoundItem] = useState<NotebookDatasetItem | null>(null);
+  const [pythonVar, setPythonVar] = useState('');
+  const [cellMenuOpen, setCellMenuOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const runBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const isBound = phase === 'bound';
+  const isBinding = phase === 'binding';
+
+  const alias = datasetName;
+  const varName = pythonSafeName(alias);
+  const snippetArg = pythonVar.trim() || 'python_variable';
+  const snippet = buildWriteSnippet({
+    sourceName: alias,
+    varName,
+    type: 'tabular',
+    pythonVar: snippetArg,
+  });
+
+  async function handleAdd() {
+    setPhase('binding');
+    setError(null);
+
+    try {
+      const res = await fetch(`/api/notebooks/${notebookId}/datasets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ datasetId }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null) as { error?: string; message?: string } | null;
+        throw new Error(body?.message || body?.error || `HTTP ${res.status}`);
+      }
+      const { item } = (await res.json()) as { item: NotebookDatasetItem };
+      setBoundItem(item);
+      setPhase('bound');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Bind failed');
+      setPhase('idle');
+    }
+  }
+
+  const handleCopy = useCallback(() => {
+    void navigator.clipboard?.writeText(snippet)
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1400);
+      })
+      .catch(() => {});
+  }, [snippet]);
+
+  const handleRunInCell = useCallback(async (tab: OpenNotebookTab) => {
+    // eslint-disable-next-line no-console
+    console.info('%c[drop-snippet] → START', 'color:#3b82f6;font-weight:bold', {
+      notebookId, tabPath: tab.path, tabName: tab.name,
+      codeLen: snippet.length, codePreview: snippet.slice(0, 60),
+    });
+
+    sendSnippetToTab({ tabPath: tab.path, code: snippet });
+
+    try {
+      const res = await fetch(`/api/notebooks/${notebookId}/lab/insert-cell`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tabPath: tab.path, code: snippet }),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.ok) {
+        // eslint-disable-next-line no-console
+        console.info('%c[insert-cell] ✓ SUCCESS', 'color:#22c55e;font-weight:bold', {
+          status: res.status, ...body,
+        });
+      } else {
+        // eslint-disable-next-line no-console
+        console.error('%c[insert-cell] ✗ HTTP ERROR', 'color:#ef4444;font-weight:bold', {
+          status: res.status, body,
+        });
+      }
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('%c[insert-cell] ✗ EXCEPTION', 'color:#ef4444;font-weight:bold', err);
+    }
+  }, [notebookId, snippet]);
+
+  function handleDone() {
+    if (boundItem) onComplete(boundItem);
+    else onCancel();
+  }
+
+  return (
+    <div className={sp.importRoot}>
+      <button
+        type="button"
+        className={sp.importBackBar}
+        onClick={() => (boundItem ? onComplete(boundItem) : onCancel())}
+        aria-label="Back to datasets"
+      >
+        <ArrowLeft size={14} /> Back
+      </button>
+
+      <div className={sp.importTitleRow}>
+        <h3 className={sp.importTitle}>Write to new dataset</h3>
+      </div>
+
+      <div className={sp.importBody}>
+        {/* — Step 1 — */}
+        <section className={sp.importStep}>
+          <h4 className={sp.importStepTitle}>Step 1: Add the dataset to the workspace</h4>
+
+          <span className={sp.importLabel}>Dataset alias</span>
+          <input
+            className={sp.importInput}
+            value={alias}
+            disabled
+            spellCheck={false}
+          />
+          <p className={sp.importHelp}>
+            After pasting the code snippet into the workspace, this is the
+            alias that will be assigned to the dataset and referenced in the
+            code.
+          </p>
+
+          {error && <p className={sp.importError}>{error}</p>}
+
+          {!isBound ? (
+            <button
+              type="button"
+              className={sp.importPrimaryBtn}
+              onClick={handleAdd}
+              disabled={isBinding}
+            >
+              <Plus size={13} /> {isBinding ? 'Adding…' : 'Add dataset'}
+            </button>
+          ) : (
+            <span className={sp.importAddedBtn}>
+              <Check size={13} /> Added dataset
+            </span>
+          )}
+        </section>
+
+        {/* — Step 2 — appears once Step 1 completes — */}
+        {isBound && (
+          <section className={sp.importStep}>
+            <h4 className={sp.importStepTitle}>Step 2: Copy the code snippet into Jupyter</h4>
+
+            <span className={sp.importLabel}>Python variable</span>
+            <input
+              className={sp.importInput}
+              value={pythonVar}
+              onChange={(e) => setPythonVar(e.target.value)}
+              placeholder="python_variable"
+              spellCheck={false}
+              autoFocus
+            />
+            <p className={sp.importHelp}>
+              The pandas DataFrame, polars DataFrame or pyarrow Table to
+              write back as a tabular dataset.
+            </p>
+
+            <div className={sp.expCodeRow}>
+              <span className={sp.expCodeRowLabel}>
+                <FileText size={13} /> Write to dataset
+              </span>
+              <span className={sp.expCodeRowActions}>
+                <Tooltip content="Run snippet in a cell" enabled={!cellMenuOpen}>
+                  <button
+                    ref={runBtnRef}
+                    type="button"
+                    className={sp.expCodeIconBtn}
+                    onClick={() => setCellMenuOpen((v) => !v)}
+                    aria-label="Run snippet in a cell"
+                    aria-haspopup="menu"
+                    aria-expanded={cellMenuOpen}
+                  >
+                    <Play size={13} />
+                  </button>
+                </Tooltip>
+                <Tooltip content={copied ? 'Copied' : 'Copy snippet'}>
+                  <button
+                    type="button"
+                    className={sp.expCodeIconBtn}
+                    onClick={handleCopy}
+                    aria-label="Copy snippet"
+                  >
+                    {copied ? <Check size={13} /> : <Copy size={13} />}
+                  </button>
+                </Tooltip>
+              </span>
+            </div>
+
+            <pre className={sp.expCodeBlock}>
+              <code>
+                <span className={sp.tokKeyword}>from</span>{' '}
+                <span className={sp.tokIdent}>node.transforms</span>{' '}
+                <span className={sp.tokKeyword}>import</span>{' '}
+                <span className={sp.tokIdent}>Dataset</span>
+                {'\n\n'}
+                <span className={sp.tokIdent}>{varName}</span>
+                <span className={sp.tokSymbol}> = </span>
+                <span className={sp.tokIdent}>Dataset</span>
+                <span className={sp.tokSymbol}>.</span>
+                <span className={sp.tokIdent}>get</span>
+                <span className={sp.tokSymbol}>(</span>
+                <span className={sp.tokString}>&quot;{alias}&quot;</span>
+                <span className={sp.tokSymbol}>)</span>
+                {'\n'}
+                <span className={sp.tokIdent}>{varName}</span>
+                <span className={sp.tokSymbol}>.</span>
+                <span className={sp.tokIdent}>write_table</span>
+                <span className={sp.tokSymbol}>(</span>
+                <span className={sp.tokIdent}>{snippetArg}</span>
+                <span className={sp.tokSymbol}>)</span>
+              </code>
+            </pre>
+
+            {cellMenuOpen && (
+              <NotebookTabsMenu
+                notebookId={notebookId}
+                anchorRef={runBtnRef}
+                onClose={() => setCellMenuOpen(false)}
+                onSelect={handleRunInCell}
+              />
+            )}
+          </section>
+        )}
+      </div>
+
+      <div className={sp.importDoneBar}>
+        <button
+          type="button"
+          className={sp.importDoneBtn}
+          onClick={handleDone}
+          disabled={isBinding}
+        >
+          Done
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function DatasetsPanel({ notebookId }: RailPanelBodyProps) {
   const { user } = useUser();
   const userId = user?.id ?? '';
@@ -668,6 +1518,12 @@ export default function DatasetsPanel({ notebookId }: RailPanelBodyProps) {
   const [error, setError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [importingFile, setImportingFile] = useState<File | null>(null);
+  const [creatingDataset, setCreatingDataset] = useState(false);
+  const [writingToDataset, setWritingToDataset] = useState<{
+    datasetId: string;
+    datasetName: string;
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const addMenuWrapRef = useRef<HTMLDivElement | null>(null);
@@ -721,17 +1577,63 @@ export default function DatasetsPanel({ notebookId }: RailPanelBodyProps) {
 
   function handleFromComputer() {
     setAddMenuOpen(false);
-    // Native file picker. The actual upload pipeline lands in the
-    // next iteration; we just open the dialog so the flow shape is
-    // visible.
     fileInputRef.current?.click();
   }
 
-  function handleFilesSelected(_e: React.ChangeEvent<HTMLInputElement>) {
-    // Placeholder — next iteration: stage files for upload to the
-    // notebook's filesystem (or to the dataset ingest pipeline).
+  function handleFilesSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const picked = e.target.files?.[0] ?? null;
     if (fileInputRef.current) fileInputRef.current.value = '';
+    if (!picked) return;
+
+    const ext = extensionOf(picked.name);
+    if (!UPLOAD_ALLOWED_EXTENSIONS.includes(ext as (typeof UPLOAD_ALLOWED_EXTENSIONS)[number])) {
+      setError(`Extension ".${ext}" is not supported.`);
+      return;
+    }
+    if (picked.size > UPLOAD_MAX_BYTES) {
+      setError(`File exceeds 100 MB cap (${(picked.size / 1024 / 1024).toFixed(1)} MB).`);
+      return;
+    }
+    setError(null);
+    setImportingFile(picked);
   }
+
+  const handleImportComplete = useCallback((item: NotebookDatasetItem) => {
+    setItems((prev) => {
+      const without = prev.filter((p) => p.id !== item.id);
+      return [...without, item];
+    });
+    setImportingFile(null);
+  }, []);
+
+  const handleImportCancel = useCallback(() => {
+    setImportingFile(null);
+  }, []);
+
+  function handleWriteToDataset() {
+    setAddMenuOpen(false);
+    setCreatingDataset(true);
+  }
+
+  const handleDatasetCreated = useCallback(
+    ({ id, name }: { id: string; name: string; fileId: string }) => {
+      setCreatingDataset(false);
+      setWritingToDataset({ datasetId: id, datasetName: name });
+    },
+    [],
+  );
+
+  const handleWriteComplete = useCallback((item: NotebookDatasetItem) => {
+    setItems((prev) => {
+      const without = prev.filter((p) => p.id !== item.id);
+      return [...without, item];
+    });
+    setWritingToDataset(null);
+  }, []);
+
+  const handleWriteCancel = useCallback(() => {
+    setWritingToDataset(null);
+  }, []);
 
   const handleWorkspacePicked = useCallback(async (picked: BrowsedItem[]) => {
     setPickerOpen(false);
@@ -795,6 +1697,29 @@ export default function DatasetsPanel({ notebookId }: RailPanelBodyProps) {
     const dsName = (it.dataset?.displayName || it.dataset?.name || '').toLowerCase();
     return name.includes(q) || dsName.includes(q);
   });
+
+  if (writingToDataset && notebookId) {
+    return (
+      <WriteToDatasetView
+        notebookId={notebookId}
+        datasetId={writingToDataset.datasetId}
+        datasetName={writingToDataset.datasetName}
+        onCancel={handleWriteCancel}
+        onComplete={handleWriteComplete}
+      />
+    );
+  }
+
+  if (importingFile && notebookId) {
+    return (
+      <ImportDatasetView
+        file={importingFile}
+        notebookId={notebookId}
+        onCancel={handleImportCancel}
+        onComplete={handleImportComplete}
+      />
+    );
+  }
 
   return (
     <div className={sp.tabRoot}>
@@ -860,6 +1785,23 @@ export default function DatasetsPanel({ notebookId }: RailPanelBodyProps) {
                   </span>
                 </span>
               </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                className={sp.addMenuItem}
+                onClick={handleWriteToDataset}
+              >
+                <span className={sp.addMenuIcon}>
+                  <FilePlus2 size={16} />
+                </span>
+                <span className={sp.addMenuText}>
+                  <span className={sp.addMenuLabel}>Write to dataset</span>
+                  <span className={sp.addMenuHint}>
+                    Create a new dataset to write into from this notebook
+                  </span>
+                </span>
+              </button>
             </div>
           )}
         </div>
@@ -890,7 +1832,14 @@ export default function DatasetsPanel({ notebookId }: RailPanelBodyProps) {
           {filtered.map((it) => {
             const isExpanded = expandedId === it.id;
             if (isExpanded) {
-              return (
+              const userCreated = isUserCreatedDataset(it.dataset?.service);
+              return userCreated ? (
+                <WriterOnlyExpandedView
+                  key={it.id}
+                  item={it}
+                  onCollapse={() => setExpandedId(null)}
+                />
+              ) : (
                 <ExpandedItemView
                   key={it.id}
                   item={it}
@@ -938,7 +1887,7 @@ export default function DatasetsPanel({ notebookId }: RailPanelBodyProps) {
       <input
         ref={fileInputRef}
         type="file"
-        multiple
+        accept={UPLOAD_ACCEPT_ATTR}
         hidden
         onChange={handleFilesSelected}
       />
@@ -953,6 +1902,15 @@ export default function DatasetsPanel({ notebookId }: RailPanelBodyProps) {
           selectableTypes={['dataset']}
           onConfirm={handleWorkspacePicked}
           onClose={() => setPickerOpen(false)}
+        />
+      )}
+
+      {/* New-dataset modal — recycled from the Datasets tab. */}
+      {creatingDataset && userId && (
+        <CreateDatasetModal
+          userId={userId}
+          onCreated={handleDatasetCreated}
+          onClose={() => setCreatingDataset(false)}
         />
       )}
     </div>

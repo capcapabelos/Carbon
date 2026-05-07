@@ -10,6 +10,9 @@ import s from './linktypes.module.css';
 import { renderIconByName, renderDataTypeIcon } from '../objecttype/IconColorPicker';
 import type { LinkTypeRecord } from './types';
 import SwitchToDatasetModal from './SwitchToDatasetModal';
+import LinkSchemaHealthBanner from './schema-resolution/LinkSchemaHealthBanner';
+import BindingTimeline from '../objecttype/schema-resolution/BindingTimeline';
+import { useBindingHistory } from '../objecttype/schema-resolution/useBindingHistory';
 
 interface Props {
   linkType: LinkTypeRecord;
@@ -785,6 +788,21 @@ export default function LinkTypeDetailView({ linkType: lt, userId, onBack, onUpd
               <div className={s.detailHeaderSub}>{cardinalityText(lt.cardinality)} link type</div>
             </div>
 
+            {/* Phase E — schema-health banner. Renders nothing while
+                healthy; surfaces a tone-coded resolution affordance
+                (rebind FK / open backing OT / open junction dataset)
+                + acknowledge when the link's dependency is degraded
+                or broken. Auto-dispatches by join_method.
+                onLinkUpdated bubbles back so the surrounding info
+                card re-fetches the link_type row after a rebind —
+                without it, foreign_key_column shown elsewhere stays
+                stale until the user navigates away. */}
+            <LinkSchemaHealthBanner
+              linkTypeId={lt.id}
+              onLinkUpdated={() => onUpdated?.()}
+            />
+
+
             {/* ── Two-column: main + side ── */}
             <div className={s.detailColumns}>
               {/* Main column */}
@@ -1271,7 +1289,13 @@ export default function LinkTypeDetailView({ linkType: lt, userId, onBack, onUpd
           </div>
         )}
 
-        {tab !== 'overview' && (
+        {tab === 'history' && (
+          <div style={{ padding: '20px 24px', maxWidth: 760 }}>
+            <LinkHistoryTab linkTypeId={lt.id} />
+          </div>
+        )}
+
+        {(tab === 'datasources' || tab === 'usage') && (
           <div className={s.listEmpty} style={{ height: '100%' }}>
             <div style={{ opacity: 0.3 }}>{renderIconByName(navItems.find(n => n.id === tab)?.bpIcon || 'time', 36, 'var(--ws-text-quaternary)')}</div>
             <span style={{ fontSize: 14, color: 'var(--ws-text-tertiary)' }}>
@@ -1317,5 +1341,57 @@ export default function LinkTypeDetailView({ linkType: lt, userId, onBack, onUpd
         />
       )}
     </div>
+  );
+}
+
+// ──────────────────────────────────────────────────────────────────
+// History tab — shared BindingTimeline rendering link events.
+// The /api/link-types/{id}/history endpoint returns the same
+// envelope shape as /api/object-type-properties/{id}/history with
+// link payloads pre-normalized; the timeline component is reused
+// as-is. Compare-with-source isn't wired here because the modal's
+// diff is property-shaped — link-specific compare is a follow-up.
+// ──────────────────────────────────────────────────────────────────
+function LinkHistoryTab({ linkTypeId }: { linkTypeId: string }) {
+  const { data, loading, error } = useBindingHistory({
+    kind: 'link',
+    id: linkTypeId,
+  });
+
+  if (loading && !data) {
+    return (
+      <div style={{ padding: '24px 8px', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)', textAlign: 'center' }}>
+        Loading history…
+      </div>
+    );
+  }
+  if (error && !data) {
+    return (
+      <div
+        style={{
+          padding: '10px 12px',
+          fontSize: 12,
+          color: '#cf222e',
+          background: 'rgba(207,34,46,0.05)',
+          border: '1px solid rgba(207,34,46,0.18)',
+          borderRadius: 6,
+        }}
+      >
+        Failed to load activity: {error}
+      </div>
+    );
+  }
+  if (!data) return null;
+
+  return (
+    <BindingTimeline
+      history={data}
+      emptyHint={
+        <>
+          No recorded events yet for this link. Future schema changes,
+          deprecations, and FK re-bindings will appear here.
+        </>
+      }
+    />
   );
 }

@@ -256,6 +256,24 @@
 .thSort { margin-left: auto; opacity: 0.3; transition: opacity 0.15s; }
 .thSortActive { opacity: 1; }
 
+/* Per-column edit affordance — hidden by default, surfaces on the
+   header's hover. Only renders for non-synced datasets (the JSX
+   gates on readOnly). Click stops propagation so it doesn't fire
+   the parent's handleSort. */
+.thEditBtn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px;
+  margin-left: 2px;
+  padding: 0; border: none; background: transparent;
+  color: var(--text-color-secondary, #57606a);
+  border-radius: 3px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, background 0.15s, color 0.15s;
+}
+.th:hover .thEditBtn { opacity: 0.7; }
+.thEditBtn:hover { opacity: 1; background: rgba(var(--border-color-rgb), 0.12); color: var(--text-color-primary); }
+
 .thRownum, .tdRownum {
   position: sticky; left: 0; z-index: 2; width: 48px; min-width: 48px; max-width: 48px;
   padding: 0 12px; text-align: center;
