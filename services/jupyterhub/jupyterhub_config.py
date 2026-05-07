@@ -179,6 +179,128 @@ _NAMED_SERVER_UUID_RE = re.compile(
 )
 
 
+async def _materialize_env_files(
+    spawner,
+    workspace_id: str,
+    server_name: str,
+    notebook_dir: Path,
+) -> None:
+    """Read manifest_yaml + lock_yaml from Supabase for this notebook
+    and seed the corresponding files in the user's notebook_dir.
+
+    Best-effort throughout:
+      · No SUPABASE_* env → log + return (kernel still works).
+      · HTTP error / timeout → log + return.
+      · No row found → log + return (notebook hasn't been seeded yet;
+        the API will lazy-seed it on the next environment GET).
+
+    Write semantics:
+      · manifest.yaml: written only if the file is absent. Once on
+        disk, user edits win until the next Apply path PUTs them
+        back to DB. Subsequent respawns do not clobber.
+      · lock.yaml: idempotent overwrite. If DB has a lock, we write
+        it. If DB has lock_yaml=NULL (no build yet), we remove any
+        stale file on disk so the LibrariesPanel's `disabled when
+        no lockYaml` check stays in sync with what the user sees.
+    """
+    import httpx  # local import — only spawn time, keeps boot fast
+
+    supabase_url = os.environ.get("SUPABASE_URL", "").rstrip("/")
+    supabase_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not supabase_url or not supabase_key:
+        spawner.log.info(
+            "manifest sync skipped: SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY missing",
+        )
+        return
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                f"{supabase_url}/rest/v1/notebook_environments",
+                params={
+                    "notebook_id": f"eq.{server_name}",
+                    "workspace_id": f"eq.{workspace_id}",
+                    "select": "manifest_yaml,lock_yaml",
+                },
+                headers={
+                    "apikey": supabase_key,
+                    "Authorization": f"Bearer {supabase_key}",
+                    "Accept": "application/json",
+                },
+            )
+    except Exception as err:  # noqa: BLE001
+        spawner.log.warning("manifest sync: Supabase fetch failed: %s", err)
+        return
+
+    if resp.status_code >= 400:
+        spawner.log.warning(
+            "manifest sync: Supabase returned %s: %s",
+            resp.status_code, resp.text[:300],
+        )
+        return
+
+    rows = resp.json() if resp.content else []
+    if not isinstance(rows, list) or not rows:
+        spawner.log.info(
+            "manifest sync: no notebook_environments row for %s/%s yet",
+            workspace_id, server_name,
+        )
+        return
+
+    row = rows[0]
+    manifest_yaml = row.get("manifest_yaml") if isinstance(row, dict) else None
+    lock_yaml = row.get("lock_yaml") if isinstance(row, dict) else None
+
+    manifest_path = notebook_dir / "manifest.yaml"
+    lock_path = notebook_dir / "lock.yaml"
+
+    # ── manifest.yaml — write only if missing ──
+    if isinstance(manifest_yaml, str) and manifest_yaml and not manifest_path.exists():
+        try:
+            tmp = manifest_path.with_suffix(manifest_path.suffix + ".tmp")
+            tmp.write_text(manifest_yaml, encoding="utf-8")
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, manifest_path)
+            try:
+                shutil.chown(manifest_path, user=spawner.user.name)
+            except (LookupError, PermissionError):
+                pass
+            spawner.log.info("manifest sync: seeded %s", manifest_path)
+        except OSError as err:
+            spawner.log.warning(
+                "manifest sync: failed to write %s: %s", manifest_path, err,
+            )
+
+    # ── lock.yaml — overwrite if present in DB, remove if not ──
+    if isinstance(lock_yaml, str) and lock_yaml:
+        try:
+            tmp = lock_path.with_suffix(lock_path.suffix + ".tmp")
+            tmp.write_text(lock_yaml, encoding="utf-8")
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, lock_path)
+            try:
+                shutil.chown(lock_path, user=spawner.user.name)
+            except (LookupError, PermissionError):
+                pass
+            spawner.log.info("manifest sync: refreshed %s", lock_path)
+        except OSError as err:
+            spawner.log.warning(
+                "manifest sync: failed to write %s: %s", lock_path, err,
+            )
+    else:
+        # No lock in DB → make sure stale on-disk lock from a previous
+        # build that's since been wiped (rollback chain, manual DB
+        # edit) doesn't mislead the user.
+        if lock_path.exists():
+            try:
+                lock_path.unlink()
+                spawner.log.info("manifest sync: removed stale %s", lock_path)
+            except OSError as err:
+                spawner.log.warning(
+                    "manifest sync: failed to remove stale %s: %s", lock_path, err,
+                )
+
+
 async def pre_spawn_hook(spawner) -> None:
     """Mount the per-artifact notebook directory + propagate identity.
 
@@ -245,6 +367,33 @@ async def pre_spawn_hook(spawner) -> None:
     spawner.environment["STORELY_USER_TOKEN"] = token or ""
     if server_name:
         spawner.environment["STORELY_NOTEBOOK_ID"] = server_name
+
+    # ── Materialize manifest.yaml + lock.yaml in the notebook_dir ──
+    # Phase 5 rebuild: the LibrariesPanel's Manifest / Lockfile
+    # buttons send a `file.open` postMessage to JupyterLab with the
+    # relative path. For Lab to actually open something, the file
+    # has to exist on disk first. We seed it here from the canonical
+    # source (the notebook_environments row in Supabase) so the user
+    # never lands on a 404.
+    #
+    # Why pre_spawn_hook (and not on-demand at click time):
+    #   · Single source of truth, no race conditions, no Tornado
+    #     handler bouncing the file in mid-air.
+    #   · Best-effort: a Supabase blip logs a warning but doesn't
+    #     block the spawn — the user just gets the buttons disabled
+    #     until the next respawn.
+    #
+    # Manifest write rule: only if the file doesn't exist. Once on
+    # disk, the user owns the working copy — subsequent respawns do
+    # NOT clobber unsaved edits. The DB only re-seeds the file on
+    # the very first spawn (when the user has nothing to lose).
+    #
+    # Lock write rule: always overwrite. Lock is the authoritative
+    # generated artifact; if the user edits it locally we want the
+    # next respawn to restore the truth from DB. NULL lock_yaml
+    # (notebook never built) → file is removed from disk if present.
+    if server_name:
+        await _materialize_env_files(spawner, workspace_id, server_name, notebook_dir)
 
     # Phase 4: per-notebook env spawner override.
     # Gated by NODE_PER_NOTEBOOK_ENV + workspace allowlist. When

@@ -420,6 +420,32 @@ async def solve_and_install_manifest(
                 error=str(e),
             )
 
+        # ── Step 5b — refresh user-facing lock.yaml in notebook_dir ──
+        # The Hub's pre_spawn_hook seeds <notebook_dir>/lock.yaml from
+        # DB at spawn time. If the user already has a kernel running
+        # when this build finishes, that on-disk file is now stale
+        # (the DB has a fresher lock that the env-builder is about to
+        # write back). We mirror the same path here so the LibrariesPanel
+        # Lockfile button shows the just-built lock without forcing
+        # the user to respawn the kernel.
+        #
+        # Best-effort: a failure here doesn't void the build — DB
+        # write is the source of truth, and the file will be regenerated
+        # on the next respawn anyway.
+        user_lock_path = os.path.join(notebook_dir, "lock.yaml")
+        try:
+            tmp_user_lock = user_lock_path + ".tmp"
+            with open(tmp_user_lock, "w", encoding="utf-8") as f:
+                f.write(final_lock_yaml)
+            os.chmod(tmp_user_lock, 0o644)
+            os.replace(tmp_user_lock, user_lock_path)
+        except OSError as e:
+            log.warning(
+                "solver.user_lock_write.failed",
+                notebook_id=notebook_id,
+                error=str(e),
+            )
+
         # ── Step 6 — measure env size for quota accounting ──
         # Done after meta writes so the .env-meta/ files aren't part
         # of the count (they're a fixed ~10s of KB and not what disk-

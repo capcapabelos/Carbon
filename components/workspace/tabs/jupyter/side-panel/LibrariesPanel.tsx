@@ -16,7 +16,7 @@
 
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Search, Package, Check, RotateCcw, AlertTriangle, History, Download } from 'lucide-react';
 import sp from './sidePanel.module.css';
 import type { RailPanelBodyProps } from './panels';
@@ -24,6 +24,14 @@ import { useEnvironment } from './environment/useEnvironment';
 import HistoryPopover from './environment/HistoryPopover';
 import { parseLock, type Library, type LibrarySource } from '@/lib/notebooks/environments/parseLock';
 import { IN_FLIGHT_STATUSES } from '@/lib/notebooks/environments/types';
+import { openFileInLab } from '@/lib/jupyter/lab-bridge';
+
+// Files materialized by jupyterhub_config.py:_materialize_env_files
+// at every named-server spawn. Paths are RELATIVE to the user's
+// notebook_dir on the user-server (= /workspace/<ws>/<nb>/), which
+// is what JupyterLab's docmanager:open expects.
+const MANIFEST_PATH = 'manifest.yaml';
+const LOCKFILE_PATH = 'lock.yaml';
 
 export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
   const { environment, error: envError, reload } = useEnvironment(notebookId);
@@ -58,11 +66,25 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
   const inFlight = !!environment && IN_FLIGHT_STATUSES.has(environment.buildStatus);
   const failed = environment?.buildStatus === 'failed';
 
-  // No-op carcass handlers. The new manifest-edit flow will replace
-  // these once we agree on the UX (likely an in-panel editor instead
-  // of round-tripping through JupyterLab + the contents API).
-  const openManifestInLab = () => {};
-  const openLockfileInLab = () => {};
+  // ── Manifest / Lockfile open handlers ──
+  // Both files are materialized at spawn time by the Hub's
+  // pre_spawn_hook (jupyterhub_config.py:_materialize_env_files),
+  // which seeds them from notebook_environments in Supabase. By the
+  // time the panel is rendered the files exist on disk — clicking
+  // is a single postMessage to the iframe, no bootstrap, no fetch.
+  //
+  // Lockfile is gated by environment.lockYaml because lock.yaml only
+  // exists on disk after the first successful build (no build →
+  // lock_yaml NULL in DB → pre_spawn_hook removes any stale file).
+  const openManifestInLab = useCallback(() => {
+    if (!notebookId) return;
+    openFileInLab({ path: MANIFEST_PATH });
+  }, [notebookId]);
+
+  const openLockfileInLab = useCallback(() => {
+    if (!notebookId || !environment?.lockYaml) return;
+    openFileInLab({ path: LOCKFILE_PATH });
+  }, [notebookId, environment?.lockYaml]);
 
   return (
     <div className={sp.tabRoot}>
@@ -125,7 +147,7 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
             type="button"
             className={sp.libHeaderBtn}
             onClick={openManifestInLab}
-            title="Manifest editor coming soon"
+            title="Open manifest.yaml in JupyterLab"
           >
             Manifest
           </button>
@@ -133,7 +155,12 @@ export default function LibrariesPanel({ notebookId }: RailPanelBodyProps) {
             type="button"
             className={sp.libHeaderBtn}
             onClick={openLockfileInLab}
-            title="Lockfile viewer coming soon"
+            disabled={!environment?.lockYaml}
+            title={
+              environment?.lockYaml
+                ? 'Open lock.yaml in JupyterLab'
+                : 'No lockfile yet — run a build first'
+            }
           >
             Lockfile
           </button>
