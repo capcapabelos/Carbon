@@ -2,7 +2,7 @@
 // lib/transformations/monaco-jsonata.ts
 //
 // Fase 5.7 — Registra el lenguaje JSONata en Monaco (tokenizer +
-// completion provider) y define los 2 temas storely que extienden
+// completion provider) y define los 2 temas node que extienden
 // los ya existentes (SqlEditorTab.tsx) para que el editor de
 // expressions encaje visualmente con el resto del IDE.
 //
@@ -190,8 +190,8 @@ export function registerJsonataLanguage(monaco: Monaco): void {
     ],
   });
 
-  // ── Token colors (extend storely-dark / storely-light) ───────────
-  extendStorelyThemes(monaco);
+  // ── Token colors (extend node-dark / node-light) ───────────
+  extendNodeThemes(monaco);
 }
 
 // ── Per-editor completion registration ─────────────────────────────
@@ -285,13 +285,13 @@ export function registerJsonataCompletionProvider(
 
 let themesExtended = false;
 
-function extendStorelyThemes(monaco: Monaco): void {
+function extendNodeThemes(monaco: Monaco): void {
   if (themesExtended) return;
   themesExtended = true;
 
   // Añadimos reglas JSONata sin romper los temas existentes:
-  // definimos temas dedicados que HEREDAN de storely-dark/light.
-  monaco.editor.defineTheme('storely-jsonata-dark', {
+  // definimos temas dedicados que HEREDAN de node-dark/light.
+  monaco.editor.defineTheme('node-jsonata-dark', {
     base: 'vs-dark',
     inherit: true,
     rules: [
@@ -322,7 +322,7 @@ function extendStorelyThemes(monaco: Monaco): void {
     },
   });
 
-  monaco.editor.defineTheme('storely-jsonata-light', {
+  monaco.editor.defineTheme('node-jsonata-light', {
     base: 'vs',
     inherit: true,
     rules: [

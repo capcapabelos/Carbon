@@ -13,20 +13,26 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { authenticateSdkRequest } from '@/lib/sdk/auth';
+import { withSdkInstrumentation, setSdkRequestScope } from '@/lib/sdk/instrumentation';
 import type { WhoamiResponse } from '@/lib/sdk/types';
 
-export async function GET(req: NextRequest) {
-  const auth = await authenticateSdkRequest(req);
-  if (!auth.ok) return auth.response;
+export const GET = withSdkInstrumentation(
+  'GET /whoami',
+  async (req: NextRequest) => {
+    const auth = await authenticateSdkRequest(req);
+    if (!auth.ok) return auth.response;
 
-  const { ws, nb, sub, exp } = auth.claims;
-  const res: WhoamiResponse = {
-    workspaceId: ws,
-    notebookId: nb,
-    userId: sub,
-    expiresAt: new Date(exp * 1000).toISOString(),
-  };
-  return NextResponse.json(res, {
-    headers: { 'Cache-Control': 'no-store, max-age=0' },
-  });
-}
+    const { ws, nb, sub, exp } = auth.claims;
+    setSdkRequestScope({ workspaceId: ws });
+
+    const res: WhoamiResponse = {
+      workspaceId: ws,
+      notebookId: nb,
+      userId: sub,
+      expiresAt: new Date(exp * 1000).toISOString(),
+    };
+    return NextResponse.json(res, {
+      headers: { 'Cache-Control': 'no-store, max-age=0' },
+    });
+  },
+);

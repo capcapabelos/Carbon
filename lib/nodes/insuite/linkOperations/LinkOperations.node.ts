@@ -2,7 +2,7 @@ import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const linkOperationsNode: INodeTypeDescription = {
   displayName: 'Link Operations',
-  name: 'storely-insuite.linkOperations',
+  name: 'node-insuite.linkOperations',
   icon: 'fa:link',
   iconColor: '#007AFF',
   group: ['transform'],
@@ -38,7 +38,7 @@ export const linkOperationsNode: INodeTypeDescription = {
     { displayName: 'Object Type ID', name: 'objectTypeId', type: 'string', default: '', displayOptions: { show: { operation: ['getPending'] } } },
   ],
   codex: {
-    categories: ['StorelyAI', 'In-Suite'],
+    categories: ['Node', 'In-Suite'],
     alias: ['link', 'relationship', 'connection', 'edge', 'graph'],
   },
 };

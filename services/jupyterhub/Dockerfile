@@ -7,7 +7,7 @@
 # Phase 7 sidecar layout: this image now also packages the env-builder
 # microservice. JupyterHub runs it as a managed service (declared in
 # jupyterhub_config.py via c.JupyterHub.services), so the Hub spawns,
-# monitors, and restarts uvicorn the same way it does for storely-fs
+# monitors, and restarts uvicorn the same way it does for node-fs
 # and idle-culler. The two share /workspace + /srv/venv, which is the
 # whole reason we collapsed env-builder into this container instead of
 # a separate Railway service (Railway volumes can't be mounted on more
@@ -17,7 +17,7 @@
 # The env-builder code lives at services/jupyterhub/env-builder/src/ so
 # Docker COPY can reach it without escaping the build context. This
 # keeps Railway's per-service Root Directory unchanged from the pre-
-# Phase-7 setup — the storelyAI service (which shares the same repo)
+# Phase-7 setup — the Node service (which shares the same repo)
 # is unaffected.
 
 FROM quay.io/jupyterhub/jupyterhub:5
@@ -81,7 +81,7 @@ RUN python -m ipykernel install --sys-prefix \
 
 # Theme bridge — server extension that pipes the parent app's dark-mode
 # toggle into JupyterLab's IThemeManager via postMessage. See the module
-# docstring in storely_jupyter_theme_bridge/__init__.py for the protocol.
+# docstring in node_jupyter_theme_bridge/__init__.py for the protocol.
 # Local path install (PEP 660 editable not used so the wheel/share-data
 # is materialised properly in /srv/venv).
 COPY extensions/theme-bridge /tmp/theme-bridge
@@ -125,8 +125,8 @@ COPY jupyterhub_config.py /srv/jupyterhub/jupyterhub_config.py
 COPY clerk_authenticator.py /srv/jupyterhub/clerk_authenticator.py
 # Managed service that handles per-artifact workspace-dir cleanup on
 # hard-delete. The Hub launches it as a subprocess and proxies
-# /services/storely-platform/* to it (see jupyterhub_config.py).
-COPY storely_fs_service.py /srv/jupyterhub/storely_fs_service.py
+# /services/node-platform/* to it (see jupyterhub_config.py).
+COPY node_fs_service.py /srv/jupyterhub/node_fs_service.py
 
 # ── env-builder source (Phase 7 sidecar) ─────────────────────────
 # Shipped at /srv/env-builder/src/. JupyterHub's managed-services

@@ -2,7 +2,7 @@ import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const alertReportNode: INodeTypeDescription = {
   displayName: 'Alert & Report',
-  name: 'storely-insuite.alertReport',
+  name: 'node-insuite.alertReport',
   icon: 'fa:bell',
   iconColor: '#f59e0b',
   group: ['output'],
@@ -78,7 +78,7 @@ export const alertReportNode: INodeTypeDescription = {
     { displayName: 'Source ID', name: 'sourceId', type: 'string', default: '', displayOptions: { show: { resource: ['dashboardQuery'] } } },
   ],
   codex: {
-    categories: ['StorelyAI', 'In-Suite'],
+    categories: ['Node', 'In-Suite'],
     alias: ['alert', 'notification', 'report', 'event', 'log', 'dashboard'],
   },
 };

@@ -27,6 +27,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { authenticateSdkRequest } from '@/lib/sdk/auth';
 import { sdkError } from '@/lib/sdk/error';
+import { withSdkInstrumentation, setSdkRequestScope } from '@/lib/sdk/instrumentation';
 
 interface HealthCheck {
   component: string;
@@ -43,35 +44,39 @@ interface HealthzResponse {
   missing: string[];
 }
 
-export async function GET(req: NextRequest) {
-  const auth = await authenticateSdkRequest(req);
-  if (!auth.ok) return auth.response;
+export const GET = withSdkInstrumentation(
+  'GET /healthz/strict',
+  async (req: NextRequest) => {
+    const auth = await authenticateSdkRequest(req);
+    if (!auth.ok) return auth.response;
+    setSdkRequestScope({ workspaceId: auth.claims.ws });
 
-  const { data, error } = await supabaseAdmin.rpc('sdk_healthz_strict');
-  if (error) {
-    return sdkError(
-      'INTERNAL_ERROR',
-      `healthz check failed to execute: ${error.message}`,
-    );
-  }
+    const { data, error } = await supabaseAdmin.rpc('sdk_healthz_strict');
+    if (error) {
+      return sdkError(
+        'INTERNAL_ERROR',
+        `healthz check failed to execute: ${error.message}`,
+      );
+    }
 
-  const checks = ((data ?? []) as HealthCheck[]).map((c) => ({
-    component: String(c.component ?? ''),
-    ok: !!c.ok,
-    detail: String(c.detail ?? ''),
-  }));
+    const checks = ((data ?? []) as HealthCheck[]).map((c) => ({
+      component: String(c.component ?? ''),
+      ok: !!c.ok,
+      detail: String(c.detail ?? ''),
+    }));
 
-  const missing = checks.filter((c) => !c.ok).map((c) => c.component);
-  const allOk = missing.length === 0;
+    const missing = checks.filter((c) => !c.ok).map((c) => c.component);
+    const allOk = missing.length === 0;
 
-  const body: HealthzResponse = {
-    ok: allOk,
-    checks,
-    missing,
-  };
+    const body: HealthzResponse = {
+      ok: allOk,
+      checks,
+      missing,
+    };
 
-  return NextResponse.json(body, {
-    status: allOk ? 200 : 503,
-    headers: { 'Cache-Control': 'no-store, max-age=0' },
-  });
-}
+    return NextResponse.json(body, {
+      status: allOk ? 200 : 503,
+      headers: { 'Cache-Control': 'no-store, max-age=0' },
+    });
+  },
+);

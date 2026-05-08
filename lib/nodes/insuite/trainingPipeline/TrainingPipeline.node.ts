@@ -2,7 +2,7 @@ import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const trainingPipelineNode: INodeTypeDescription = {
   displayName: 'Training Pipeline',
-  name: 'storely-insuite.trainingPipeline',
+  name: 'node-insuite.trainingPipeline',
   icon: 'fa:brain',
   iconColor: '#8B5CF6',
   group: ['transform'],
@@ -36,7 +36,7 @@ export const trainingPipelineNode: INodeTypeDescription = {
     { displayName: 'Prompt', name: 'prompt', type: 'string', default: '', typeOptions: { rows: 3 }, displayOptions: { show: { operation: ['playground'] } }, description: 'Test prompt to send to the model' },
   ],
   codex: {
-    categories: ['StorelyAI', 'In-Suite'],
+    categories: ['Node', 'In-Suite'],
     alias: ['training', 'ML', 'fine-tune', 'model', 'AI', 'studio'],
   },
 };

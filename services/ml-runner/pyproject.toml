@@ -1,7 +1,7 @@
 [project]
 name = "ml-runner"
 version = "0.1.0"
-description = "Storely ML runner — materialization, training and prediction service."
+description = "Node ML runner — materialization, training and prediction service."
 requires-python = ">=3.12"
 
 [tool.ruff]

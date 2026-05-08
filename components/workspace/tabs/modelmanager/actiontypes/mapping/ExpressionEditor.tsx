@@ -231,7 +231,7 @@ export default function ExpressionEditor({
           <Editor
             height={height}
             language={JSONATA_LANGUAGE_ID}
-            theme={darkMode ? 'storely-jsonata-dark' : 'storely-jsonata-light'}
+            theme={darkMode ? 'node-jsonata-dark' : 'node-jsonata-light'}
             value={value}
             onChange={(v) => {
               const next = v ?? '';

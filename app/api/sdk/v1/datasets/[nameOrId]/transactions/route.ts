@@ -2,7 +2,11 @@
 //
 // POST /api/sdk/v1/datasets/{nameOrId}/transactions
 // Auth: Authorization: Bearer <kernel JWT>
-// Body: { mode: "replace", validation?: "strict" | "evolve" }
+// Body: {
+//   mode: "replace",
+//   validation?: "strict" | "evolve",
+//   expectedCurrentTransactionId?: string | null
+// }
 // → 200 OpenTransactionResponse
 //
 // First step of an SDK write. Allocates a transaction row in
@@ -17,96 +21,136 @@
 //                          within compatGroup tolerance.
 //   · 'evolve'           — staged shape advances datasets.schema and
 //                          emits a new schema version.
+//
+// `expectedCurrentTransactionId` (Phase 1.2 hardening) is the
+// optimistic-lock pin: when set, the commit RPC refuses to swap if
+// the dataset's `current_transaction_id` no longer equals it. Stored
+// on the txn row so the kernel doesn't need to re-supply at commit
+// time. ``null`` / omitted → legacy "clobber whatever's there".
 
 import { NextRequest, NextResponse } from 'next/server';
 
 import supabaseAdmin from '@/lib/db/client';
 import { authenticateSdkRequest } from '@/lib/sdk/auth';
 import { sdkError } from '@/lib/sdk/error';
+import { withSdkInstrumentation, setSdkRequestScope } from '@/lib/sdk/instrumentation';
 import { resolveDatasetForKernel } from '@/lib/sdk/resolveDatasetForKernel';
 import type {
   OpenTransactionRequest,
   OpenTransactionResponse,
 } from '@/lib/sdk/types';
 
-export async function POST(
-  req: NextRequest,
-  { params }: { params: Promise<{ nameOrId: string }> },
-) {
-  const auth = await authenticateSdkRequest(req);
-  if (!auth.ok) return auth.response;
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-  const { nameOrId } = await params;
-  const ref = nameOrId.trim();
-  if (!ref) {
-    return sdkError('INVALID_INPUT', 'nameOrId is required');
-  }
+export const POST = withSdkInstrumentation(
+  'POST /datasets/:ref/transactions',
+  async (
+    req: NextRequest,
+    { params }: { params: Promise<{ nameOrId: string }> },
+  ) => {
+    const auth = await authenticateSdkRequest(req);
+    if (!auth.ok) return auth.response;
+    setSdkRequestScope({ workspaceId: auth.claims.ws });
 
-  let body: OpenTransactionRequest;
-  try {
-    body = (await req.json()) as OpenTransactionRequest;
-  } catch {
-    return sdkError('INVALID_INPUT', 'Body is not valid JSON');
-  }
+    const { nameOrId } = await params;
+    const ref = nameOrId.trim();
+    if (!ref) {
+      return sdkError('INVALID_INPUT', 'nameOrId is required');
+    }
 
-  const mode = body?.mode;
-  if (mode !== 'replace') {
-    return sdkError(
-      'INVALID_INPUT',
-      `mode must be "replace" (got ${JSON.stringify(mode)}). "append" is reserved for a future release.`,
-    );
-  }
+    let body: OpenTransactionRequest;
+    try {
+      body = (await req.json()) as OpenTransactionRequest;
+    } catch {
+      return sdkError('INVALID_INPUT', 'Body is not valid JSON');
+    }
 
-  const validation = body?.validation ?? 'strict';
-  if (validation !== 'strict' && validation !== 'evolve') {
-    return sdkError(
-      'INVALID_INPUT',
-      `validation must be "strict" or "evolve" (got ${JSON.stringify(validation)}).`,
-    );
-  }
+    const mode = body?.mode;
+    if (mode !== 'replace') {
+      return sdkError(
+        'INVALID_INPUT',
+        `mode must be "replace" (got ${JSON.stringify(mode)}). "append" is reserved for a future release.`,
+      );
+    }
 
-  const resolved = await resolveDatasetForKernel(ref, auth.claims.ws);
-  if (resolved.kind === 'not_found') {
-    return sdkError(
-      'DATASET_NOT_FOUND',
-      `No dataset matching "${ref}" in this workspace`,
-    );
-  }
-  if (resolved.kind === 'workspace_mismatch') {
-    return sdkError(
-      'WORKSPACE_MISMATCH',
-      "Dataset is not in the kernel's workspace",
-    );
-  }
-  const ds = resolved.dataset;
+    const validation = body?.validation ?? 'strict';
+    if (
+      validation !== 'strict' &&
+      validation !== 'strict-full' &&
+      validation !== 'evolve'
+    ) {
+      return sdkError(
+        'INVALID_INPUT',
+        `validation must be "strict", "strict-full", or "evolve" (got ${JSON.stringify(validation)}).`,
+      );
+    }
 
-  const { data, error } = await supabaseAdmin
-    .from('sdk_dataset_transactions')
-    .insert({
-      dataset_id: ds.id,
-      workspace_id: ds.workspaceId,
-      mode,
-      validation_mode: validation,
-      status: 'open',
-      created_by: auth.claims.sub,
-    })
-    .select('id, mode, validation_mode, created_at')
-    .single();
+    // Optimistic-lock pin. Accept null/undefined as "no expectation",
+    // a UUID as "must equal this", and reject anything else as
+    // INVALID_INPUT — we don't want to silently degrade by storing
+    // garbage in the column.
+    const rawExpected = body?.expectedCurrentTransactionId;
+    let expectedCurrentTxnId: string | null = null;
+    if (rawExpected !== undefined && rawExpected !== null && rawExpected !== '') {
+      if (typeof rawExpected !== 'string' || !UUID_RE.test(rawExpected)) {
+        return sdkError(
+          'INVALID_INPUT',
+          'expectedCurrentTransactionId must be a UUID, null, or omitted.',
+        );
+      }
+      expectedCurrentTxnId = rawExpected;
+    }
 
-  if (error || !data) {
-    return sdkError(
-      'INTERNAL_ERROR',
-      `Failed to open transaction: ${error?.message ?? 'unknown error'}`,
-    );
-  }
+    const resolved = await resolveDatasetForKernel(ref, auth.claims.ws);
+    if (resolved.kind === 'not_found') {
+      return sdkError(
+        'DATASET_NOT_FOUND',
+        `No dataset matching "${ref}" in this workspace`,
+      );
+    }
+    if (resolved.kind === 'workspace_mismatch') {
+      return sdkError(
+        'WORKSPACE_MISMATCH',
+        "Dataset is not in the kernel's workspace",
+      );
+    }
+    const ds = resolved.dataset;
+    setSdkRequestScope({ datasetId: ds.id });
 
-  const res: OpenTransactionResponse = {
-    transactionId: String(data.id),
-    createdAt: String(data.created_at),
-    mode: data.mode as 'replace',
-    validation: data.validation_mode as 'strict' | 'evolve',
-  };
-  return NextResponse.json(res, {
-    headers: { 'Cache-Control': 'no-store, max-age=0' },
-  });
-}
+    const { data, error } = await supabaseAdmin
+      .from('sdk_dataset_transactions')
+      .insert({
+        dataset_id: ds.id,
+        workspace_id: ds.workspaceId,
+        mode,
+        validation_mode: validation,
+        status: 'open',
+        created_by: auth.claims.sub,
+        expected_current_txn_id: expectedCurrentTxnId,
+      })
+      .select('id, mode, validation_mode, created_at, expected_current_txn_id')
+      .single();
+
+    if (error || !data) {
+      return sdkError(
+        'INTERNAL_ERROR',
+        `Failed to open transaction: ${error?.message ?? 'unknown error'}`,
+      );
+    }
+
+    const res: OpenTransactionResponse = {
+      transactionId: String(data.id),
+      createdAt: String(data.created_at),
+      mode: data.mode as 'replace',
+      validation: data.validation_mode as 'strict' | 'strict-full' | 'evolve',
+      expectedCurrentTransactionId:
+        data.expected_current_txn_id != null
+          ? String(data.expected_current_txn_id)
+          : null,
+    };
+    return NextResponse.json(res, {
+      headers: { 'Cache-Control': 'no-store, max-age=0' },
+    });
+  },
+);

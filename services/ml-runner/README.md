@@ -1,6 +1,6 @@
 # ml-runner
 
-Storely's classical-ML data plane. Runs the heavy lifting (snapshot
+Node's classical-ML data plane. Runs the heavy lifting (snapshot
 materialization, model training, prediction, drift detection) on behalf
 of the Node workers.
 

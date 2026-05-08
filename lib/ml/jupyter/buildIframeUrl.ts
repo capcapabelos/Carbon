@@ -33,7 +33,7 @@ export interface BuildJupyterIframeUrlInput {
   /** Clerk session JWT obtained via `await session.getToken()`. */
   clerkToken: string;
   /** Optional JupyterHub named-server name (= the notebook artifact's
-   *  UUID in the storelyAI Foundry-style model). When provided, the
+   *  UUID in the Node Foundry-style model). When provided, the
    *  iframe lands on /user-redirect/<serverName>/lab/ — the full Lab
    *  UI scoped to that named server's per-artifact filesystem.
    *  /user-redirect resolves to the spawning user without us needing
@@ -103,10 +103,10 @@ export function jupyterDefaultLandingPath(): string {
 /**
  * Hub path that opens a specific named server's JupyterLab. Uses the
  * `/user-redirect/` shortcut so the frontend never has to know the
- * Hub username (storelyAI sanitises the Clerk user_id into the Hub
+ * Hub username (Node sanitises the Clerk user_id into the Hub
  * username; that mapping is owned by clerk_authenticator.py).
  *
- * The `serverName` is the storelyAI notebook UUID — each artifact
+ * The `serverName` is the Node notebook UUID — each artifact
  * gets its own JupyterHub named server with a per-artifact dir
  * mounted by pre_spawn_hook (see services/jupyterhub/jupyterhub_config.py).
  *

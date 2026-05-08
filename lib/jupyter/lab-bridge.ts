@@ -576,7 +576,7 @@ function trackReply(requestId: string, kind: string, timeoutMs = 5000): void {
         {
           requestId,
           likelyCauses: [
-            'origin not in iframe allowlist (STORELY_SNIPPET_BRIDGE_ORIGINS) — most common when the parent runs on localhost but the deployed Hub only allows the prod URL',
+            'origin not in iframe allowlist (NODE_SNIPPET_BRIDGE_ORIGINS) — most common when the parent runs on localhost but the deployed Hub only allows the prod URL',
             'extension not installed in the running Hub container',
             'targetOrigin mismatches the iframe origin (postMessage dropped by browser)',
           ],

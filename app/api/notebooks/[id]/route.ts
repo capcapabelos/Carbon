@@ -116,7 +116,7 @@ export async function DELETE(
       // Hub cleanup runs in two best-effort passes:
       //   1. Stop+remove the named server (frees memory + Hub record).
       //   2. rm -rf the per-artifact /workspace/<ws>/<id>/ dir via
-      //      the storely-platform managed service.
+      //      the node-platform managed service.
       // Both are best-effort — we already deleted the DB row, so the
       // user shouldn't see a failure on a successful delete. Hub
       // misconfiguration is logged louder because it would silently

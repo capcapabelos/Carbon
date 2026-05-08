@@ -60,6 +60,16 @@ export interface Notebook {
   tags: string[];
   metadata: Record<string, unknown>;
 
+  /**
+   * Branch the notebook is currently checked out on. Always set
+   * (NOT NULL since migration 20260653) — defaults to the
+   * workspace's `main` branch. Changes via the checkout endpoint
+   * (POST /api/notebooks/:id/branches/:branchId/checkout), which
+   * also stops the named server so the next spawn mints a fresh
+   * kernel JWT pinned to the new branch.
+   */
+  currentBranchId: string;
+
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;

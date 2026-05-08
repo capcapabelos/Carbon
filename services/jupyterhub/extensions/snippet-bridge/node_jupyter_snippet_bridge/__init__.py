@@ -103,8 +103,8 @@ Iframe-side (this module):
     page-level <script>.
   - We monkey-patch `LabHandler.write` to inject a small inline
     <script> immediately before </body> on the lab page. The script
-    validates `event.origin` against `window.__storelyAllowedOrigins`
-    (populated at single-user start from `STORELY_SNIPPET_BRIDGE_ORIGINS`),
+    validates `event.origin` against `window.__nodeAllowedOrigins`
+    (populated at single-user start from `NODE_SNIPPET_BRIDGE_ORIGINS`),
     then dispatches inbound messages by `data.type` to either:
       • Walk `app.shell.widgets('main')` for the NotebookPanel whose
         `context.path` matches → activate, `notebook:insert-cell-below`,
@@ -125,7 +125,7 @@ Why a server extension (and not a federated labextension):
   is much cheaper to maintain.
 
 Origin allowlist resolution:
-  `STORELY_SNIPPET_BRIDGE_ORIGINS`, comma-separated. Set by the
+  `NODE_SNIPPET_BRIDGE_ORIGINS`, comma-separated. Set by the
   wrapping jupyter_server_config.py from the same `NEXT_PUBLIC_APP_URL`
   that drives `frame-ancestors` and the theme bridge's allowlist.
   Empty / unset → extension still loads cleanly and silently rejects
@@ -144,7 +144,7 @@ from typing import Any
 # ──────────────────────────────────────────────────────────────────────
 #
 # Notes for the reader:
-#   - IIFE + idempotency guard (`__storelySnippetBridge`) so multiple
+#   - IIFE + idempotency guard (`__nodeSnippetBridge`) so multiple
 #     injections (hot-reload, double-write race) are safe.
 #   - `window.jupyterapp` appears AFTER scripts in <body> finish, so the
 #     handler waits-and-retries on first message until it's defined.
@@ -152,16 +152,16 @@ from typing import Any
 #     APIs) so future Lab updates don't silently break the bridge.
 _BRIDGE_JS = r"""
 (function () {
-  if (window.__storelySnippetBridge) return;
-  window.__storelySnippetBridge = true;
+  if (window.__nodeSnippetBridge) return;
+  window.__nodeSnippetBridge = true;
 
-  var ALLOWED = window.__storelyAllowedOrigins || [];
+  var ALLOWED = window.__nodeAllowedOrigins || [];
 
   function log(level, msg, extra) {
     if (!window.console) return;
     var fn = window.console[level] || window.console.log;
-    if (extra !== undefined) fn.call(window.console, '[storely-snippet-bridge] ' + msg, extra);
-    else fn.call(window.console, '[storely-snippet-bridge] ' + msg);
+    if (extra !== undefined) fn.call(window.console, '[node-snippet-bridge] ' + msg, extra);
+    else fn.call(window.console, '[node-snippet-bridge] ' + msg);
   }
 
   // Walk all main-area widgets looking for a NotebookPanel whose
@@ -535,8 +535,8 @@ _BRIDGE_JS = r"""
 
       // Idempotent: prevent double-subscribe if the script is
       // re-injected (hot reload, double LabHandler write, etc.).
-      if (sessions.__storelyTabsEventsWired) return;
-      sessions.__storelyTabsEventsWired = true;
+      if (sessions.__nodeTabsEventsWired) return;
+      sessions.__nodeTabsEventsWired = true;
 
       sessions.runningChanged.connect(function () {
         postTabsSnapshot(sessions, parentWindow);
@@ -579,8 +579,8 @@ _BRIDGE_JS = r"""
       }
 
       // Idempotency guard for hot-reload / double inject.
-      if (contents.__storelyFileSavedWired) return;
-      contents.__storelyFileSavedWired = true;
+      if (contents.__nodeFileSavedWired) return;
+      contents.__nodeFileSavedWired = true;
 
       contents.fileChanged.connect(function (_sender, args) {
         if (!args || args.type !== 'save') return;
@@ -616,7 +616,7 @@ def _build_inline_script(allowed_origins: list[str]) -> str:
     origins_literal = json.dumps(allowed_origins)
     return (
         "<script>"
-        f"window.__storelyAllowedOrigins = (window.__storelyAllowedOrigins || []).concat({origins_literal});"
+        f"window.__nodeAllowedOrigins = (window.__nodeAllowedOrigins || []).concat({origins_literal});"
         f"{_BRIDGE_JS}"
         "</script>"
     )
@@ -657,12 +657,12 @@ def _resolve_lab_handler(log: Any) -> tuple[Any, str | None]:
             attempts.append(f"{module_path}: module imported but '{attr}' not found")
             continue
         log.info(
-            "storely-snippet-bridge: resolved LabHandler at %s.%s",
+            "node-snippet-bridge: resolved LabHandler at %s.%s",
             module_path, attr,
         )
         return cls, f"{module_path}.{attr}"
     log.error(
-        "storely-snippet-bridge: LabHandler not found. Attempts:\n  - %s",
+        "node-snippet-bridge: LabHandler not found. Attempts:\n  - %s",
         "\n  - ".join(attempts),
     )
     return None, None
@@ -671,7 +671,7 @@ def _resolve_lab_handler(log: Any) -> tuple[Any, str | None]:
 def _patch_lab_handler(allowed_origins: list[str], log: Any) -> None:
     """Wrap LabHandler.write so every lab page gets the bridge script.
 
-    Idempotent — the `_storely_snippet_bridge_patched` sentinel guards
+    Idempotent — the `_node_snippet_bridge_patched` sentinel guards
     against double-patching when the extension reloads. The theme
     bridge guards on its own sentinel, so the two coexist on the same
     LabHandler without stomping each other.
@@ -680,8 +680,8 @@ def _patch_lab_handler(allowed_origins: list[str], log: Any) -> None:
     if LabHandler is None:
         return
 
-    if getattr(LabHandler, "_storely_snippet_bridge_patched", False):
-        log.info("storely-snippet-bridge: LabHandler already patched (idempotent skip)")
+    if getattr(LabHandler, "_node_snippet_bridge_patched", False):
+        log.info("node-snippet-bridge: LabHandler already patched (idempotent skip)")
         return
 
     inline_script = _build_inline_script(allowed_origins)
@@ -703,9 +703,9 @@ def _patch_lab_handler(allowed_origins: list[str], log: Any) -> None:
         return original_write(self, chunk)
 
     LabHandler.write = patched_write
-    LabHandler._storely_snippet_bridge_patched = True
+    LabHandler._node_snippet_bridge_patched = True
     log.info(
-        "storely-snippet-bridge: LabHandler patched (allowed origins=%s)",
+        "node-snippet-bridge: LabHandler patched (allowed origins=%s)",
         allowed_origins,
     )
 
@@ -716,14 +716,20 @@ def _patch_lab_handler(allowed_origins: list[str], log: Any) -> None:
 
 
 def _resolve_allowed_origins() -> list[str]:
-    """Parse + sanitise STORELY_SNIPPET_BRIDGE_ORIGINS.
+    """Parse + sanitise NODE_SNIPPET_BRIDGE_ORIGINS.
 
-    Same shape as the theme bridge's `STORELY_THEME_BRIDGE_ORIGINS`:
+    Same shape as the theme bridge's `NODE_THEME_BRIDGE_ORIGINS`:
     comma-separated, trailing slash stripped, only kept if it carries
     a recognised protocol. Both env vars are derived from
     NEXT_PUBLIC_APP_URL by jupyterhub_config.py.
     """
-    raw = os.environ.get("STORELY_SNIPPET_BRIDGE_ORIGINS", "")
+    # Phase 6 dual-emit: prefer NODE_*, fall back to legacy STORELY_*.
+    # Drop the fallback once every Hub deployment emits NODE_* exclusively.
+    raw = (
+        os.environ.get("NODE_SNIPPET_BRIDGE_ORIGINS")
+        or os.environ.get("STORELY_SNIPPET_BRIDGE_ORIGINS")
+        or ""
+    )
     candidates = [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
     return [
         o for o in candidates
@@ -733,22 +739,22 @@ def _resolve_allowed_origins() -> list[str]:
 
 def _load_jupyter_server_extension(serverapp: Any) -> None:
     log = serverapp.log
-    log.info("storely-snippet-bridge: extension load entry called")
+    log.info("node-snippet-bridge: extension load entry called")
     origins = _resolve_allowed_origins()
     if not origins:
         log.warning(
-            "storely-snippet-bridge: STORELY_SNIPPET_BRIDGE_ORIGINS is empty — "
+            "node-snippet-bridge: NODE_SNIPPET_BRIDGE_ORIGINS is empty — "
             "extension loaded but every postMessage will be rejected. Set "
             "NEXT_PUBLIC_APP_URL on the Hub deployment to enable.",
         )
     else:
-        log.info("storely-snippet-bridge: allowed origins = %s", origins)
+        log.info("node-snippet-bridge: allowed origins = %s", origins)
     _patch_lab_handler(origins, log)
-    log.info("storely-snippet-bridge: extension load complete")
+    log.info("node-snippet-bridge: extension load complete")
 
 
 def _jupyter_server_extension_points() -> list[dict[str, str]]:
-    return [{"module": "storely_jupyter_snippet_bridge"}]
+    return [{"module": "node_jupyter_snippet_bridge"}]
 
 
 # Backwards-compat alias for jupyter_server <2.

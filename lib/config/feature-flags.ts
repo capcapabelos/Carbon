@@ -13,7 +13,7 @@
 //
 // Resolución (orden de precedencia)
 // ─────────────────────────────────
-// 1. Override Redis           `storely:flags:{flag}` (TTL indefinido).
+// 1. Override Redis           `node:flags:{flag}` (TTL indefinido).
 // 2. Env var                  `FEATURE_{FLAG}` ("true"/"false").
 // 3. Default                  hardcoded en FLAG_DEFINITIONS.
 //
@@ -91,7 +91,7 @@ export interface FlagState {
 
 // ── Redis key layout ─────────────────────────────────────────────────
 
-const REDIS_PREFIX = 'storely:flags:';
+const REDIS_PREFIX = 'node:flags:';
 const redisKey = (flag: FlagKey): string => `${REDIS_PREFIX}${flag}`;
 
 // ── Redis connection (lazy, isolated) ────────────────────────────────

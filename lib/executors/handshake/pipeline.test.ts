@@ -75,14 +75,14 @@ describe('resolveOutbound', () => {
     const bindings = [
       ob('name', { kind: 'property', otProperty: 'name' }),
       ob('email', { kind: 'property', otProperty: 'email' }),
-      ob('source', { kind: 'static', value: 'storely', literalType: 'String' }),
+      ob('source', { kind: 'static', value: 'node', literalType: 'String' }),
       ob('userId', { kind: 'contextual', token: 'user.id' }),
     ];
     const out = await resolveOutbound(bindings, ctx());
     expect(out).toEqual({
       name: 'Alice',
       email: 'ALICE@example.com',
-      source: 'storely',
+      source: 'node',
       userId: 'user_1',
     });
   });

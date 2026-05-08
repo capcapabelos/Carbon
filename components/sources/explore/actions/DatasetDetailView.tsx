@@ -343,7 +343,7 @@ export default function DatasetDetailView({
   }, [userId, resolvedDatasetId, page, cursors]);
 
   // ── Cross-tab refresh on rebirth ──
-  // SourceDetailView dispatches `storely:dataset-rebirth` after a successful
+  // SourceDetailView dispatches `node:dataset-rebirth` after a successful
   // sync run that refreshed an orphaned dataset. We re-trigger the fetch by
   // bumping a counter that the page-fetch effect depends on. The result:
   // the orphan badge in the title clears in real-time without needing the
@@ -351,8 +351,8 @@ export default function DatasetDetailView({
   const [rebirthTick, setRebirthTick] = useState(0);
   useEffect(() => {
     const handler = () => setRebirthTick(t => t + 1);
-    window.addEventListener('storely:dataset-rebirth', handler);
-    return () => window.removeEventListener('storely:dataset-rebirth', handler);
+    window.addEventListener('node:dataset-rebirth', handler);
+    return () => window.removeEventListener('node:dataset-rebirth', handler);
   }, []);
   useEffect(() => {
     if (rebirthTick === 0 || !resolvedDatasetId) return;

@@ -20,6 +20,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { authenticateSdkRequest } from '@/lib/sdk/auth';
 import { sdkError } from '@/lib/sdk/error';
+import { withSdkInstrumentation, setSdkRequestScope } from '@/lib/sdk/instrumentation';
 import { resolveDatasetForKernel } from '@/lib/sdk/resolveDatasetForKernel';
 import type { DatasetFileEntry, DatasetFilesResponse } from '@/lib/sdk/types';
 
@@ -34,12 +35,15 @@ interface ManifestRowData {
   uploaded_at?: unknown;
 }
 
-export async function GET(
-  req: NextRequest,
-  { params }: { params: Promise<{ nameOrId: string }> },
-) {
+export const GET = withSdkInstrumentation(
+  'GET /datasets/:ref/files',
+  async (
+    req: NextRequest,
+    { params }: { params: Promise<{ nameOrId: string }> },
+  ) => {
   const auth = await authenticateSdkRequest(req);
   if (!auth.ok) return auth.response;
+  setSdkRequestScope({ workspaceId: auth.claims.ws });
 
   const { nameOrId } = await params;
   const ref = nameOrId.trim();
@@ -61,6 +65,7 @@ export async function GET(
     );
   }
   const ds = resolved.dataset;
+  setSdkRequestScope({ datasetId: ds.id });
 
   if (ds.contentType !== 'file') {
     return sdkError(
@@ -126,4 +131,5 @@ export async function GET(
   return NextResponse.json(res, {
     headers: { 'Cache-Control': 'no-store, max-age=0' },
   });
-}
+  },
+);

@@ -12,7 +12,7 @@
 // And even for kind='connector', it's keyed by (service, workspaceId)
 // — too coarse to detect "user X is hammering action_type Y".
 //
-// This wrapper-level limiter protects STORELY itself:
+// This wrapper-level limiter protects NODE itself:
 //   · Catches spam against ontology mutations (kind=link/object)
 //     which would otherwise burn DB connections + audit row inserts
 //   · Catches spam against connectors that bypass adapter rate limits

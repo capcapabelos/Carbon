@@ -279,7 +279,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
   useEffect(() => { loadData(true); }, [loadData]);
 
   // ── Cross-tab refetch on dataset rebirth ──
-  // SourceDetailView dispatches `storely:dataset-rebirth` after a successful
+  // SourceDetailView dispatches `node:dataset-rebirth` after a successful
   // sync run that refreshed an orphaned dataset. We pull a fresh copy of
   // the object type so the linked dataset rows + the primary source dataset
   // both shed their orphan badge in real-time, without forcing the user to
@@ -287,8 +287,8 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
   // so the badge state is always coherent across tabs.
   useEffect(() => {
     const handler = () => { loadData(false); };
-    window.addEventListener('storely:dataset-rebirth', handler);
-    return () => window.removeEventListener('storely:dataset-rebirth', handler);
+    window.addEventListener('node:dataset-rebirth', handler);
+    return () => window.removeEventListener('node:dataset-rebirth', handler);
   }, [loadData]);
 
   const refreshObjectCount = useCallback(async () => {

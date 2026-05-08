@@ -22,7 +22,7 @@ export type OntologyEventType =
 
 /**
  * Shape canónica del evento que XADD publica al stream
- * `storely:ontology:{workspaceId}`.
+ * `node:ontology:{workspaceId}`.
  *
  * Se serializa como único campo `data` (JSON.stringify) en el stream
  * entry — simplifica parsing downstream (XREADGROUP devuelve array plano

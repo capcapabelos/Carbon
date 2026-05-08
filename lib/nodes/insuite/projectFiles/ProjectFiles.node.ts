@@ -2,7 +2,7 @@ import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const projectFilesNode: INodeTypeDescription = {
   displayName: 'Project Files',
-  name: 'storely-insuite.projectFiles',
+  name: 'node-insuite.projectFiles',
   icon: 'fa:folder-open',
   iconColor: '#4FC3F7',
   group: ['transform'],
@@ -49,7 +49,7 @@ export const projectFilesNode: INodeTypeDescription = {
     { displayName: 'Metadata', name: 'metadata', type: 'json', default: '{}', displayOptions: { show: { operation: ['create', 'update'] } }, description: 'Additional metadata as JSON' },
   ],
   codex: {
-    categories: ['StorelyAI', 'In-Suite'],
+    categories: ['Node', 'In-Suite'],
     alias: ['project', 'file', 'folder', 'page', 'folio', 'document'],
   },
 };

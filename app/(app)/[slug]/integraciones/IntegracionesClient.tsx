@@ -160,8 +160,8 @@ export default function IntegracionesClient({
       refetchSyncCounts();
       statusData.refetch();
     };
-    window.addEventListener('storely:source-files-changed', onSourceFilesChanged);
-    return () => window.removeEventListener('storely:source-files-changed', onSourceFilesChanged);
+    window.addEventListener('node:source-files-changed', onSourceFilesChanged);
+    return () => window.removeEventListener('node:source-files-changed', onSourceFilesChanged);
   }, [refetchTrashedSourceCredentials, refetchSyncCounts, statusData]);
 
   // ============================================================================
@@ -383,7 +383,7 @@ export default function IntegracionesClient({
     // open Project & Files tab) also picks it up.
     refetchTrashedSourceCredentials();
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('storely:source-files-changed'));
+      window.dispatchEvent(new CustomEvent('node:source-files-changed'));
     }
   }, [userId, refetchTrashedSourceCredentials]);
 

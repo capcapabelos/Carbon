@@ -1,10 +1,10 @@
 # Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
 
 client_id = "a0f3598698f796710ae6252e2417b103"
-name = "StorelyAI"
-application_url = "https://www.storely.ai/"
+name = "Node"
+application_url = "https://www.node.ai/"
 embedded = false
-handle = "storelyai"
+handle = "nodeworkspace"
 
 [webhooks]
 api_version = "2025-04"
@@ -23,6 +23,6 @@ use_legacy_install_flow = false
 [auth]
 redirect_urls = [
   "http://localhost:3000/api/integrations/shopify/callback",
-  "https://storely.ai/api/integrations/shopify/callback",
-  "https://storelyai.vercel.app/api/integrations/shopify/callback"
+  "https://node.ai/api/integrations/shopify/callback",
+  "https://nodeworkspace.vercel.app/api/integrations/shopify/callback"
 ]

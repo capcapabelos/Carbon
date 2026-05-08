@@ -73,7 +73,7 @@ function ensureThemes(monaco: Monaco) {
   if (themesRegistered) return;
   themesRegistered = true;
 
-  monaco.editor.defineTheme('storely-dark', {
+  monaco.editor.defineTheme('node-dark', {
     base: 'vs-dark', inherit: true,
     rules: [
       { token: 'keyword', foreground: 'cba6f7', fontStyle: 'bold' },
@@ -92,7 +92,7 @@ function ensureThemes(monaco: Monaco) {
     },
   });
 
-  monaco.editor.defineTheme('storely-light', {
+  monaco.editor.defineTheme('node-light', {
     base: 'vs', inherit: true,
     rules: [
       { token: 'keyword', foreground: '7c3aed', fontStyle: 'bold' },
@@ -361,7 +361,7 @@ export default function DatasetEditorPanel({
     editorRef.current = editor;
     monacoRef.current = monaco;
     ensureThemes(monaco);
-    monaco.editor.setTheme(darkMode ? 'storely-dark' : 'storely-light');
+    monaco.editor.setTheme(darkMode ? 'node-dark' : 'node-light');
 
     editor.addAction({
       id: 'run-query', label: 'Run Query',
@@ -373,7 +373,7 @@ export default function DatasetEditorPanel({
   }, [darkMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (monacoRef.current) monacoRef.current.editor.setTheme(darkMode ? 'storely-dark' : 'storely-light');
+    if (monacoRef.current) monacoRef.current.editor.setTheme(darkMode ? 'node-dark' : 'node-light');
   }, [darkMode]);
 
   // ── Cancel running query ──
@@ -660,7 +660,7 @@ export default function DatasetEditorPanel({
         <Editor
           height="100%"
           language="pgsql"
-          theme={darkMode ? 'storely-dark' : 'storely-light'}
+          theme={darkMode ? 'node-dark' : 'node-light'}
           value={query}
           onChange={v => setQuery(v || '')}
           onMount={handleEditorMount}

@@ -85,7 +85,7 @@ export const woocommerceTriggerAdapter: TriggerAdapter = {
     }
 
     const body: Record<string, unknown> = {
-      name: `StorelyAI ${requestedTopic}`,
+      name: `Node ${requestedTopic}`,
       topic: requestedTopic,
       delivery_url: webhookUrl,
       status: 'active',

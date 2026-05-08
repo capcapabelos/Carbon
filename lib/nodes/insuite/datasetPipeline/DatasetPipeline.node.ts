@@ -2,7 +2,7 @@ import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const datasetPipelineNode: INodeTypeDescription = {
   displayName: 'Dataset Pipeline',
-  name: 'storely-insuite.datasetPipeline',
+  name: 'node-insuite.datasetPipeline',
   icon: 'fa:database',
   iconColor: '#2D8659',
   group: ['transform'],
@@ -39,7 +39,7 @@ export const datasetPipelineNode: INodeTypeDescription = {
     { displayName: 'Project ID', name: 'projectId', type: 'string', default: '', displayOptions: { show: { operation: ['list'] } } },
   ],
   codex: {
-    categories: ['StorelyAI', 'In-Suite'],
+    categories: ['Node', 'In-Suite'],
     alias: ['dataset', 'data', 'ingest', 'CSV', 'rows', 'catalog'],
   },
 };

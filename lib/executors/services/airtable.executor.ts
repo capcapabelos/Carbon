@@ -23,7 +23,7 @@ export const airtableExecutor: ServiceExecutor = {
 
   // Fase 8.8 — Airtable es el caso pivote del paradigma: una tabla
   // Airtable es un OT visual. Cliente típico — PyME con CRM/inventory
-  // legacy en Airtable que migra a Storely manteniendo Airtable como
+  // legacy en Airtable que migra a Node manteniendo Airtable como
   // UI del equipo. Los 4 contratos ontológicos tienen caso real.
   // governed se mantiene como opción para quien solo quiera trazabilidad.
   supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],

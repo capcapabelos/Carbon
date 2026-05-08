@@ -214,28 +214,50 @@ export interface DatasetVersionsResponse {
 export type SdkTransactionMode = 'replace' | 'append';
 
 /**
- * Per-transaction schema policy. Phase 4 of schema enforcement.
+ * Per-transaction schema policy. Phase 4 of schema enforcement +
+ * Phase 3.1 hardening (strict-full).
  *
- *   'strict'  — commit fails with SCHEMA_MISMATCH if the staged
- *               rows' inferred column shape doesn't fit
- *               `datasets.schema` (within compatGroup tolerance).
- *               Empty/null declared schema is the bootstrap case:
- *               the first write seeds it from inference.
- *   'evolve'  — commit accepts whatever shape the staged rows
- *               infer to, advances `datasets.schema` accordingly,
- *               and emits a new dataset_schema_versions row with
- *               origin='sdk'. Consumers may be flagged as breaking
- *               by Phase 3e.
+ *   'strict'      — commit fails with SCHEMA_MISMATCH if the staged
+ *                   rows' inferred column shape (sampled from the
+ *                   first 200 rows) doesn't fit `datasets.schema`
+ *                   (within compatGroup tolerance). Fast; default.
+ *
+ *   'strict-full' — same as 'strict' AND additionally every staged
+ *                   row is verified server-side against the inferred
+ *                   shape via sdk_validate_staged_full. Catches
+ *                   mid-write type drift the 200-row sample misses.
+ *                   Slower but exhaustive — opt in for high-stakes
+ *                   pipelines.
+ *
+ *   'evolve'      — commit accepts whatever shape the staged rows
+ *                   infer to, advances `datasets.schema` accordingly,
+ *                   and emits a new dataset_schema_versions row with
+ *                   origin='sdk'. Consumers may be flagged as
+ *                   breaking by Phase 3e.
  *
  * Default is 'strict' — the safe posture for shared workspaces.
  */
-export type SdkValidationMode = 'strict' | 'evolve';
+export type SdkValidationMode = 'strict' | 'strict-full' | 'evolve';
 
 /** Body of POST /api/sdk/v1/datasets/{nameOrId}/transactions. */
 export interface OpenTransactionRequest {
   mode: SdkTransactionMode;
   /** Optional. Defaults to 'strict' server-side. */
   validation?: SdkValidationMode;
+  /**
+   * Optimistic-lock pin. When set, the server stores it on the txn
+   * row and the commit RPC refuses to swap if the dataset's
+   * `current_transaction_id` no longer equals this value (another
+   * commit slipped in between this kernel's read and write).
+   *
+   * Use ``null`` or omit for "I don't care, clobber whatever's there"
+   * — the legacy (and default) behaviour.
+   *
+   * Use the empty string ``""`` to pin "the dataset must still be
+   * never-committed" (server stores NULL but rejects any non-null
+   * observed value). Reserved; SDK does not emit this today.
+   */
+  expectedCurrentTransactionId?: string | null;
 }
 
 export interface OpenTransactionResponse {
@@ -243,6 +265,9 @@ export interface OpenTransactionResponse {
   createdAt: string; // ISO 8601
   mode: SdkTransactionMode;
   validation: SdkValidationMode;
+  /** Echo of the optimistic-lock value the txn was opened with.
+   *  ``null`` when the kernel didn't pin a base. */
+  expectedCurrentTransactionId: string | null;
 }
 
 /**
@@ -283,6 +308,20 @@ export interface CommitTransactionResponse {
   totalRows: number;
   /** Previous current-transaction-id, useful for rollback diagnostics. */
   previousTransactionId: string | null;
+  /** ID of the dataset_schema_versions row this commit produced, if
+   *  any. ``null`` for steady-state strict commits that don't advance
+   *  the schema; populated on bootstrap (first write to a dataset)
+   *  and on evolve-mode commits whose inferred shape diverges from
+   *  the current head. */
+  schemaVersionId: string | null;
+  /** Monotonic version counter on the dataset's schema lineage.
+   *  Mirrors ``dataset_schema_versions.version_number``. */
+  schemaVersionNumber: number | null;
+  /** ``true`` iff this commit emitted a NEW schema version (i.e. the
+   *  inferred shape differed from the current head). ``false`` when
+   *  ``record_dataset_schema_version`` short-circuited because the
+   *  shape was identical, or when no schema advance was attempted. */
+  schemaVersionIsNew: boolean;
 }
 
 /** Response of POST .../transactions/{txnId}/abort. */
@@ -317,6 +356,22 @@ export type SdkErrorCode =
   | 'SCHEMA_MISMATCH'
   | 'TRANSACTION_CLOSED'
   | 'NOT_A_FILE_DATASET'
+  /** Optimistic-lock failure on commit. The kernel pinned an
+   *  expected base via ``expectedCurrentTransactionId`` at open time
+   *  and another commit moved the dataset since. The txn stays open
+   *  — the SDK can either ``abort()`` and retry against the new base,
+   *  or surface the conflict to the user. */
+  | 'STALE_BASE'
+  /** Same Idempotency-Key was used with a different request body.
+   *  The cached response cannot be safely replayed for a request
+   *  that doesn't match. Caller bug — fix the key or the body. */
+  | 'IDEMPOTENCY_CONFLICT'
+  /** SDK version below the server-side minimum. Returned alongside
+   *  HTTP 426. The client must upgrade before the request can be
+   *  served. Versions above MIN but below the deprecation floor
+   *  receive a warning header (X-Node-SDK-Status: deprecated) but
+   *  the request still succeeds. */
+  | 'UPGRADE_REQUIRED'
   // Server-side
   | 'INTERNAL_ERROR';
 
@@ -338,6 +393,124 @@ export const SDK_ERROR_STATUS: Record<SdkErrorCode, number> = {
   INVALID_INPUT: 400,
   SCHEMA_MISMATCH: 409,
   TRANSACTION_CLOSED: 409,
+  STALE_BASE: 409,
+  IDEMPOTENCY_CONFLICT: 409,
+  UPGRADE_REQUIRED: 426,
   NOT_A_FILE_DATASET: 400,
   INTERNAL_ERROR: 500,
 };
+
+
+// ─────────────────────────────────────────────────────────────────
+// Datasets — file batches (Phase 2.2 cross-file atomicity)
+// ─────────────────────────────────────────────────────────────────
+
+/** Body of POST /api/sdk/v1/datasets/{nameOrId}/files/batches. */
+export interface OpenFileBatchRequest {
+  /** When ``true``, committing a batch over a pristine tabular
+   *  dataset (content_type='table', row_count=0) flips it to
+   *  ``'file'`` and seeds the manifest schema. Mirrors the legacy
+   *  /files/upload pristine-conversion path; opt-in here so the
+   *  caller declares its intent up-front (and a typo on the dataset
+   *  ref doesn't silently rewrite the wrong dataset).
+   *
+   *  Defaults to ``false`` — the batch will reject with
+   *  NOT_A_FILE_DATASET on commit if the dataset isn't already
+   *  ``content_type='file'``. */
+  intentConvertPristine?: boolean;
+}
+
+export interface OpenFileBatchResponse {
+  batchId: string;
+  createdAt: string;
+  intentConvertPristine: boolean;
+}
+
+/** Response of POST /files/batches/{id}/upload (multipart). Echoes
+ *  the same per-file metadata the legacy single-file upload returns,
+ *  plus the running batch totals so the SDK can show progress. */
+export interface FileBatchUploadResponse {
+  batchId: string;
+  file: {
+    filename: string;
+    sizeBytes: number;
+    mimeType: string | null;
+    storagePath: string;
+    uploadedAt: string;
+  };
+  /** ``true`` if this filename was added to the batch staging for
+   *  the first time, ``false`` if the upload overwrote a previously
+   *  staged file with the same name. */
+  isNewInBatch: boolean;
+  totalFilesInBatch: number;
+  totalBytesInBatch: number;
+}
+
+/** Response of POST /files/batches/{id}/commit. Atomic across all
+ *  staged files; either every manifest entry lands or none do (and
+ *  on rejection the batch stays ``open`` for abort + cleanup). */
+export interface CommitFileBatchResponse {
+  batchId: string;
+  committedAt: string;
+  /** Total files in the dataset's manifest after commit (not just
+   *  those added by this batch — the legacy single-file path may
+   *  have added others between batch open and commit). */
+  totalFiles: number;
+  totalSizeBytes: number;
+  /** ``true`` when this commit promoted a pristine tabular dataset
+   *  to ``content_type='file'``. */
+  converted: boolean;
+  /** Populated when the commit emitted a new schema version (always
+   *  on conversion; otherwise null). */
+  schemaVersionId: string | null;
+  schemaVersionIsNew: boolean;
+}
+
+export interface AbortFileBatchResponse {
+  aborted: true;
+  /** Storage paths the batch had staged. The handler attempts to
+   *  delete them best-effort before responding; this list is
+   *  informational so the SDK can log what was discarded. */
+  storagePathsDiscarded: string[];
+}
+
+
+// ─────────────────────────────────────────────────────────────────
+// Healthz — workspace-scoped (Phase 2.4)
+// ─────────────────────────────────────────────────────────────────
+
+export interface WorkspaceHealthCheck {
+  check: string;
+  ok: boolean;
+  detail: string;
+  count: number;
+}
+
+/** Response of GET /api/sdk/v1/healthz/workspace. Same shape as the
+ *  /healthz/strict response so the SDK can use the same parser
+ *  (NodeWorkspaceHealthError carries the failed checks list). */
+export interface WorkspaceHealthResponse {
+  ok: boolean;
+  workspaceId: string;
+  checks: WorkspaceHealthCheck[];
+  failed: string[];
+}
+
+
+// ─────────────────────────────────────────────────────────────────
+// Wire identity / versioning constants (Phase 2.3)
+// ─────────────────────────────────────────────────────────────────
+//
+// Headers + status values that flow on every /api/sdk/* request.
+// Re-exported from instrumentation so handlers and the version
+// checker share one source of truth.
+
+export const SDK_HEADER_REQUEST_ID  = 'x-request-id';
+export const SDK_HEADER_SDK_VERSION = 'x-node-sdk';
+export const SDK_HEADER_API_VERSION = 'x-node-api';
+export const SDK_HEADER_SDK_STATUS  = 'x-node-sdk-status';
+export const SDK_HEADER_IDEMPOTENCY_KEY    = 'idempotency-key';
+export const SDK_HEADER_IDEMPOTENCY_STATUS = 'idempotency-key-status';
+
+export type SdkVersionStatus = 'ok' | 'deprecated' | 'blocked';
+export type IdempotencyStatus = 'stored' | 'replayed' | 'conflict';

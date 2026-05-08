@@ -9,7 +9,7 @@
 -- Why a Supabase table (instead of fetching the Hub directly):
 --   · Earlier iterations tried Vercel→Hub server-side proxy (failed
 --     because the Hub URL env var wasn't in the Vercel runtime),
---     browser-direct fetch via /services/storely-platform/* (failed
+--     browser-direct fetch via /services/node-platform/* (failed
 --     because CHP enforces auth on services with OAuth clients), and
 --     a custom Hub extra_handlers route (failed at CORS).
 --   · Both ends of this paradigm (Hub & Vercel) ALREADY talk to

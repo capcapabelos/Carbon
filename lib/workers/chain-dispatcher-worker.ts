@@ -6,7 +6,7 @@
 // Responsabilidad
 // ───────────────
 // 1. Descubre workspaces con triggers activos.
-// 2. Por workspace: crea un consumer de `storely:ontology:{ws}`
+// 2. Por workspace: crea un consumer de `node:ontology:{ws}`
 //    (grupo `chain-dispatcher`).
 // 3. Loop de `consume → per evento: matchEvent → per match: loop-guard
 //    → enqueue CHAIN_DISPATCH → ack`.

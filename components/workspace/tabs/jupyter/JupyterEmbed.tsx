@@ -67,7 +67,7 @@ export default function JupyterEmbed({
   const sendThemeToIframe = (dark: boolean) => {
     const iframe = iframeRef.current;
     if (!iframe || !iframe.contentWindow || !hubUrl) return;
-    iframe.contentWindow.postMessage({ type: 'storely:theme', dark }, hubUrl);
+    iframe.contentWindow.postMessage({ type: 'node:theme', dark }, hubUrl);
   };
 
   // Listen for the bridge's "ready" announcement so the FIRST theme
@@ -77,7 +77,7 @@ export default function JupyterEmbed({
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== hubUrl) return;
       const data = event.data as { type?: string } | null;
-      if (data?.type !== 'storely:theme-bridge-ready') return;
+      if (data?.type !== 'node:theme-bridge-ready') return;
       bridgeReadyRef.current = true;
       sendThemeToIframe(darkModeRef.current);
     };

@@ -1,6 +1,6 @@
 """Custom JupyterHub Authenticator that bridges to Clerk + Supabase.
 
-PR-J3.1 — token-based auth so the parent app (storelyAI) can embed the
+PR-J3.1 — token-based auth so the parent app (Node) can embed the
 Hub via iframe with single-sign-on.
 
 Auth flow (described in detail in the architecture doc — short version):
@@ -16,7 +16,7 @@ Auth flow (described in detail in the architecture doc — short version):
      write-tier matches the existing RBAC matrix from PR5)
   6. Returns ``{name, auth_state}``; the auth_state carries workspace_id,
      role and the original token forwarded into each spawned kernel via
-     environment variables (so the storely-sdk can call platform APIs
+     environment variables (so the node-sdk can call platform APIs
      scoped to the same identity)
 
 Caching:

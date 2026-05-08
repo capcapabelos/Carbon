@@ -7,6 +7,14 @@ Public surface:
         NodeError, NodeAuthError, NodeWorkspaceError,
         DatasetNotFoundError, SchemaMismatchError,
         TransactionConflictError, NodeNetworkError,
+        NodeStaleBaseError,
+        NodeIdempotencyConflictError, NodeUpgradeRequiredError,
+        NodeWorkspaceHealthError,
+    )
+    from node.transforms import (
+        FileBatch,
+        WorkspaceHealthReport, WorkspaceHealthCheck,
+        workspace_health,
     )
 
 The SDK reads its connection params from the kernel's environment:
@@ -19,8 +27,7 @@ These are injected by services/jupyterhub's pre_spawn_hook. User
 code does not configure them — by design, the SDK should "just work"
 inside any kernel spawned from a Node artifact.
 
-Phase 0: package shape only — no implementation. See
-docs/sdk-v1-contract.md for the full design.
+See docs/sdk-v1-contract.md for the full design.
 """
 
 # Public exports re-emitted at the top level so the user can do
@@ -32,32 +39,48 @@ from node.transforms import (
     Column,
     Dataset,
     DatasetNotFoundError,
+    FileBatch,
     FileEntry,
     Files,
     NodeAuthError,
     NodeDeploymentError,
     NodeError,
+    NodeIdempotencyConflictError,
     NodeNetworkError,
+    NodeStaleBaseError,
+    NodeUpgradeRequiredError,
     NodeWorkspaceError,
+    NodeWorkspaceHealthError,
     NotAFileDatasetError,
     SchemaMismatchError,
     TransactionConflictError,
+    WorkspaceHealthCheck,
+    WorkspaceHealthReport,
+    workspace_health,
 )
 
 __all__ = [
     "Column",
     "Dataset",
     "DatasetNotFoundError",
+    "FileBatch",
     "FileEntry",
     "Files",
     "NodeAuthError",
     "NodeDeploymentError",
     "NodeError",
+    "NodeIdempotencyConflictError",
     "NodeNetworkError",
+    "NodeStaleBaseError",
+    "NodeUpgradeRequiredError",
     "NodeWorkspaceError",
+    "NodeWorkspaceHealthError",
     "NotAFileDatasetError",
     "SchemaMismatchError",
     "TransactionConflictError",
+    "WorkspaceHealthCheck",
+    "WorkspaceHealthReport",
+    "workspace_health",
 ]
 
-__version__ = "0.1.0"
+__version__ = "0.5.0"

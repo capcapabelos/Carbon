@@ -25,7 +25,7 @@ export default function TrustpilotWidget() {
       data-theme="light"
     >
       <a
-        href="https://www.trustpilot.com/review/storelyai.com"
+        href="https://www.trustpilot.com/review/nodeworkspace.com"
         target="_blank"
         rel="noopener"
       >

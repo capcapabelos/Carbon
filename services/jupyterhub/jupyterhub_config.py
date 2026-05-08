@@ -1,4 +1,4 @@
-"""JupyterHub config for storelyAI — PR-J3.1.
+"""JupyterHub config for Node — PR-J3.1.
 
 Architecture:
   - LocalProcessSpawner: each user gets a subprocess inside this container.
@@ -266,9 +266,13 @@ c.Spawner.cpu_limit = float(os.environ.get("JUPYTER_CPU_LIMIT", "1.0"))
 # Default landing in JupyterLab (vs the legacy classic notebook).
 c.Spawner.default_url = "/lab"
 
-# Env propagated into every spawned kernel. STORELY_WORKSPACE_ID /
-# STORELY_USER_ROLE / STORELY_USER_TOKEN are injected separately in
+# Env propagated into every spawned kernel. NODE_WORKSPACE_ID /
+# NODE_USER_ROLE / NODE_USER_TOKEN are injected separately in
 # pre_spawn_hook (per-request, from auth_state) — not via env_keep.
+# Phase 6: legacy STORELY_* aliases are emitted alongside the canonical
+# NODE_* names for one deploy cycle so user notebooks that still
+# reference the old names keep working. Drop the aliases in a
+# follow-up.
 c.Spawner.env_keep = [
     "PATH",
     "PYTHONPATH",
@@ -277,7 +281,7 @@ c.Spawner.env_keep = [
 ]
 
 
-# Named-server names are the storelyAI notebook UUIDs (validated at
+# Named-server names are the Node notebook UUIDs (validated at
 # the Next/API layer). We re-validate here as defense in depth: any
 # name that does not match the canonical UUID-v4 shape is rejected
 # before it can be path-joined into a filesystem location, blocking
@@ -618,15 +622,26 @@ async def pre_spawn_hook(spawner) -> None:
 
     spawner.notebook_dir = str(notebook_dir)
 
-    # Identity flowing into the kernel — read by storely-sdk to scope
+    # Identity flowing into the kernel — read by node-sdk to scope
     # all platform calls. The token has the same scope as the parent
-    # app session so RLS policies apply naturally. STORELY_NOTEBOOK_ID
+    # app session so RLS policies apply naturally. NODE_NOTEBOOK_ID
     # is set only for named servers — kernel-side code can use it to
     # tie outputs back to the originating artifact.
-    spawner.environment["STORELY_WORKSPACE_ID"] = workspace_id
-    spawner.environment["STORELY_USER_ROLE"] = role or ""
-    spawner.environment["STORELY_USER_TOKEN"] = token or ""
+    #
+    # Phase 6 dual-emit: every var is emitted as both NODE_* (canonical)
+    # and STORELY_* (legacy alias) so user notebooks that still
+    # reference the old names keep working through one deploy cycle.
+    # Drop the STORELY_* lines in a follow-up after telemetry confirms
+    # no in-flight code references them.
+    for canonical, legacy, value in (
+        ("NODE_WORKSPACE_ID", "STORELY_WORKSPACE_ID", workspace_id),
+        ("NODE_USER_ROLE",    "STORELY_USER_ROLE",    role or ""),
+        ("NODE_USER_TOKEN",   "STORELY_USER_TOKEN",   token or ""),
+    ):
+        spawner.environment[canonical] = value
+        spawner.environment[legacy] = value
     if server_name:
+        spawner.environment["NODE_NOTEBOOK_ID"] = server_name
         spawner.environment["STORELY_NOTEBOOK_ID"] = server_name
 
     # ── Materialize manifest.yaml + lock.yaml in the notebook_dir ──
@@ -894,26 +909,33 @@ c.JupyterHub.load_roles = [
 # step will fail loudly the first time it's invoked, instead of
 # failing silently with a confusing 401.
 _platform_token = os.environ.get("JUPYTERHUB_PLATFORM_TOKEN")
-_storely_fs_port = int(os.environ.get("STORELY_FS_PORT", "9080"))
+_node_fs_port = int(
+    os.environ.get("NODE_FS_PORT")
+    or os.environ.get("STORELY_FS_PORT")  # legacy alias; drop after one deploy cycle
+    or "9080"
+)
 if _platform_token:
-    # Phase 3.5: storely-platform is now a *managed* service, not a
-    # bare api_token. The Hub spawns the storely_fs_service.py
+    # Phase 3.5: node-platform is now a *managed* service, not a
+    # bare api_token. The Hub spawns the node_fs_service.py
     # subprocess (same container, same /workspace volume mount) and
-    # proxies /services/storely-platform/* to it. That's how the Next
+    # proxies /services/node-platform/* to it. That's how the Next
     # backend reaches a privileged FS handler that can rm -rf an
     # artifact's per-named-server directory after stop+remove. The
     # service still uses the same api_token for outbound /hub/api
     # calls (none today, but the door is open).
     c.JupyterHub.services.append({
-        "name": "storely-platform",
+        "name": "node-platform",
         "api_token": _platform_token,
         "command": [
             sys.executable,
-            "/srv/jupyterhub/storely_fs_service.py",
+            "/srv/jupyterhub/node_fs_service.py",
         ],
-        "url": f"http://127.0.0.1:{_storely_fs_port}",
+        "url": f"http://127.0.0.1:{_node_fs_port}",
         "environment": {
-            "STORELY_FS_PORT": str(_storely_fs_port),
+            # Phase 6 dual-emit: pass both names so a node_fs_service
+            # binary that's lagging behind the Hub still finds the port.
+            "NODE_FS_PORT": str(_node_fs_port),
+            "STORELY_FS_PORT": str(_node_fs_port),
             "JUPYTERHUB_PLATFORM_TOKEN": _platform_token,
         },
     })
@@ -923,20 +945,20 @@ if _platform_token:
     #   servers                                → POST /servers/<name> (spawn).
     #   read:servers                           → poll spawn status.
     #   access:servers                         → proxy /user/<u>/<name>/* (Lab).
-    #   access:services!service=storely-platform → let the platform call
-    #         /services/storely-platform/* (i.e. our own FS service)
+    #   access:services!service=node-platform → let the platform call
+    #         /services/node-platform/* (i.e. our own FS service)
     #         using the same api_token. Without this scope the Hub
     #         403s the proxy on Phase-3.5 hard-deletes.
     c.JupyterHub.load_roles.append({
-        "name": "storely-platform-role",
-        "services": ["storely-platform"],
+        "name": "node-platform-role",
+        "services": ["node-platform"],
         "scopes": [
             "admin:users",
             "read:users",
             "servers",
             "read:servers",
             "access:servers",
-            "access:services!service=storely-platform",
+            "access:services!service=node-platform",
         ],
     })
 
@@ -951,19 +973,19 @@ if _platform_token:
 # FastAPI app listens on ENV_BUILDER_INTERNAL_PORT (default 8081).
 #
 # Reachability:
-#   · From the Next.js Hub (storelyAI service) — Railway private
+#   · From the Next.js Hub (Node service) — Railway private
 #     networking: http://node.railway.internal:8081/jobs.
 #   · NOT exposed publicly. The HMAC signature on /jobs is the only
 #     auth — keep the port off the internet.
 #
 # We DO NOT register a `url` in the service entry: that would make
 # JupyterHub proxy /services/env-builder/* through itself with
-# Hub-token auth, which the storelyAI service doesn't have. Direct
+# Hub-token auth, which the Node service doesn't have. Direct
 # Railway-internal HTTP is simpler and matches the dispatcher's
 # HMAC-only contract.
 #
 # Required env vars (must be set on the Node Railway service):
-#   · ENV_BUILDER_SHARED_SECRET   — same value as on storelyAI side
+#   · ENV_BUILDER_SHARED_SECRET   — same value as on Node side
 #   · SUPABASE_URL                — already required by Hub itself
 #   · SUPABASE_SERVICE_ROLE_KEY   — already required by Hub itself
 # Optional knobs (Phase 2/7.2/7.3) all read from os.environ by
@@ -973,7 +995,7 @@ if _platform_token:
 # If ENV_BUILDER_SHARED_SECRET is missing the env-builder won't
 # boot (its config.py raises on missing required vars). Rather than
 # crash the whole Hub, we skip registration and log — same defensive
-# pattern as storely-platform's _platform_token check.
+# pattern as node-platform's _platform_token check.
 
 _env_builder_secret = os.environ.get("ENV_BUILDER_SHARED_SECRET")
 # Default 8082 — JupyterHub's Hub API is on 8081 by default
@@ -1085,7 +1107,7 @@ c.JupyterHub.cookie_secret_file = "/srv/jupyterhub/state/jupyterhub_cookie_secre
 # blocked.
 #
 # The list of allowed origins is read from NEXT_PUBLIC_APP_URL — the
-# canonical env var used everywhere in the storelyAI service. It accepts
+# canonical env var used everywhere in the Node service. It accepts
 # a single origin OR a comma-separated list so the same Hub deployment
 # works for prod + staging + local dev simultaneously:
 #
@@ -1123,7 +1145,7 @@ if _allowed_ancestors:
 # ──────────────────────────────────────────────────────────────────
 #
 # When the Hub is embedded as an iframe inside another origin (the
-# storelyAI app), modern browsers (Chrome, Safari) treat its cookies
+# Node app), modern browsers (Chrome, Safari) treat its cookies
 # as third-party. The defaults (`SameSite=Lax`) are NOT sent in
 # cross-site iframe requests → the user logs in successfully but the
 # very next request (e.g. to /hub/spawn) goes without the session
@@ -1187,7 +1209,7 @@ if _allowed_ancestors:
     _singleuser_csp = "frame-ancestors 'self' " + " ".join(_allowed_ancestors)
     _singleuser_config_path = Path("/srv/jupyterhub/state/jupyter_server_config.py")
     _singleuser_config_path.parent.mkdir(parents=True, exist_ok=True)
-    # The single-user config below also activates the storely theme
+    # The single-user config below also activates the node theme
     # bridge: `expose_app_in_browser=True` is required so the inline
     # script can reach `window.jupyterapp`, and the env var carries
     # the same origin allowlist that the bridge JS uses to validate
@@ -1212,7 +1234,13 @@ if _allowed_ancestors:
         "c.ServerApp.allow_hidden = True\n"
         "c.ContentsManager.allow_hidden = True\n"
         "c.FileContentsManager.allow_hidden = True\n"
+        # Phase 6 dual-emit: bridge extensions read NODE_* primarily but
+        # accept STORELY_* as fallback. Drop the legacy lines after the
+        # Hub image rebuild propagates and no in-flight binary depends
+        # on the old name.
+        f"os.environ['NODE_THEME_BRIDGE_ORIGINS'] = {','.join(_allowed_ancestors)!r}\n"
         f"os.environ['STORELY_THEME_BRIDGE_ORIGINS'] = {','.join(_allowed_ancestors)!r}\n"
+        f"os.environ['NODE_SNIPPET_BRIDGE_ORIGINS'] = {','.join(_allowed_ancestors)!r}\n"
         f"os.environ['STORELY_SNIPPET_BRIDGE_ORIGINS'] = {','.join(_allowed_ancestors)!r}\n",
         encoding="utf-8",
     )

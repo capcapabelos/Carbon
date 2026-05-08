@@ -657,7 +657,7 @@ export const actionTypeWrapperExecutor: ServiceExecutor = {
     //
     // The per-service limiter inside delegate.ts only protects external
     // APIs and never fires for kind=link/object (which short-circuit
-    // before delegate). This wrapper-level check protects Storely
+    // before delegate). This wrapper-level check protects Node
     // itself: per (workspace, action_type, user) granularity catches
     // spam against ontology mutations before they burn DB connections,
     // audit row inserts, and trigger fan-out.

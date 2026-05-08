@@ -593,7 +593,7 @@ const styles: Record<string, React.CSSProperties> = {
     height:       6,
     borderRadius: '50%',
     background:   '#166a2d',
-    animation:    'storelyPulse 1.5s ease-in-out infinite',
+    animation:    'nodePulse 1.5s ease-in-out infinite',
   },
   killToast: {
     display:      'inline-flex',

@@ -1,0 +1,1414 @@
+openapi: 3.1.0
+info:
+  title: Node SDK API
+  version: v1.0.0
+  summary: Wire contract for `node.transforms` Python SDK ↔ Node platform.
+  description: |
+    Source of truth for the HTTP surface that the kernel-side
+    `node.transforms` Python SDK speaks against the Node platform.
+    Every type defined here has matching declarations in:
+
+      • `lib/sdk/types.ts`     — Next.js handlers (server)
+      • `services/jupyterhub/node-sdk/node/transforms.py` — kernel client
+
+    Drift between this spec and either side is a bug. The
+    `scripts/check-sdk-spec.ts` validator catches the most common
+    drift patterns automatically.
+
+    ## Versioning
+
+    Adding a new field, error code, or endpoint = MINOR bump (the
+    SDK's `X-Node-SDK` header lets the server log adoption).
+    Removing or renaming any of those = MAJOR bump.
+
+    ## Phase tags
+
+    Each schema notes the hardening phase that introduced it (P0–P7).
+    See `docs/sdk-v1-contract.md` for the full hardening narrative.
+
+  contact:
+    name: Node platform team
+  license:
+    name: Proprietary
+
+servers:
+  - url: https://www.nodeworkspace.com/api/sdk
+    description: Production
+  - url: http://localhost:3000/api/sdk
+    description: Local development
+
+# ────────────────────────────────────────────────────────────────
+# Tags
+# ────────────────────────────────────────────────────────────────
+tags:
+  - name: identity
+    description: Whoami + token minting.
+  - name: healthz
+    description: Deployment + workspace self-checks (Phase 0 / 2.4).
+  - name: dataset-read
+    description: Schema + rows + history.
+  - name: dataset-write
+    description: Transactional row writes (Phase 1 atomic commit + 1.2 optimistic-lock + 3.1 strict-full).
+  - name: dataset-files
+    description: Non-tabular file manifest (Phase 2.2 cross-file batch).
+
+# ────────────────────────────────────────────────────────────────
+# Paths — 17 endpoints
+# ────────────────────────────────────────────────────────────────
+paths:
+
+  /internal/mint-kernel-token:
+    post:
+      tags: [identity]
+      summary: Mint a kernel-scoped JWT.
+      description: |
+        Internal endpoint — only the JupyterHub spawner is expected
+        to call this. Gated by `JUPYTERHUB_PLATFORM_TOKEN`.
+      operationId: mintKernelToken
+      security:
+        - PlatformToken: []
+      parameters:
+        - $ref: '#/components/parameters/XNodeSDK'
+        - $ref: '#/components/parameters/XRequestID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MintKernelTokenRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/MintKernelTokenOK'
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/whoami:
+    get:
+      tags: [identity]
+      summary: Identity probe — confirms the kernel JWT is valid.
+      operationId: whoami
+      security:
+        - KernelJWT: []
+      parameters:
+        - $ref: '#/components/parameters/XNodeSDK'
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: Token is valid; returns the bound scope.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+            X-Node-SDK-Status: { $ref: '#/components/headers/XNodeSDKStatus' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WhoamiResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+
+  /v1/healthz/strict:
+    get:
+      tags: [healthz]
+      summary: Deployment-level self-check (Phase 0).
+      description: |
+        Verifies the SDK's required server-side components — columns,
+        RPCs, tables, buckets, FK absence — are present. Returns 503
+        when anything is missing so the SDK aborts with a clear
+        message instead of letting users hit cryptic 500s downstream.
+      operationId: healthzStrict
+      security:
+        - KernelJWT: []
+      parameters:
+        - $ref: '#/components/parameters/XNodeSDK'
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: Every component present.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthzStrictResponse'
+        '503':
+          description: At least one component missing or misconfigured.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthzStrictResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+
+  /v1/healthz/workspace:
+    get:
+      tags: [healthz]
+      summary: Workspace-scoped self-check (Phase 2.4).
+      description: |
+        Probes invariants specific to the kernel's workspace — orphan
+        SDK txns / file batches older than 24h, schema-pointer
+        consistency, recent error rate. Returns 503 if any check
+        fails. Companion to `/healthz/strict`.
+      operationId: healthzWorkspace
+      security:
+        - KernelJWT: []
+      parameters:
+        - $ref: '#/components/parameters/XNodeSDK'
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: Workspace-scoped invariants all pass.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceHealthResponse'
+        '503':
+          description: One or more workspace checks failing.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceHealthResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+
+  /v1/datasets/{nameOrId}/schema:
+    get:
+      tags: [dataset-read]
+      summary: Column metadata + row count for a dataset.
+      operationId: getDatasetSchema
+      security:
+        - KernelJWT: []
+      parameters:
+        - $ref: '#/components/parameters/NameOrId'
+        - $ref: '#/components/parameters/XNodeSDK'
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: Schema + post-commit pointers.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetSchemaResponse'
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/WorkspaceMismatch' }
+        '404': { $ref: '#/components/responses/DatasetNotFound' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+
+  /v1/datasets/{nameOrId}/rows:
+    get:
+      tags: [dataset-read]
+      summary: Read dataset rows (paginated JSON or NDJSON stream).
+      description: |
+        Two materialisation paths share this URL:
+
+          • Default — paginated JSON. Memory bounded by `limit`
+            (max 100k); kernel iterates pages until `hasMore=false`.
+
+          • Phase 3.2 — NDJSON streaming. Sent when the kernel
+            requests `Accept: application/x-ndjson`. The server
+            streams every row of the dataset as one JSON object per
+            line via chunked transfer encoding. Pagination params
+            (`limit`/`offset`) are ignored. Memory peak on the
+            kernel is bounded by chunk size, not dataset size.
+      operationId: getDatasetRows
+      security:
+        - KernelJWT: []
+      parameters:
+        - $ref: '#/components/parameters/NameOrId'
+        - in: query
+          name: limit
+          description: Page size (JSON path only). Max 100000.
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100000
+            default: 10000
+        - in: query
+          name: offset
+          description: Page offset (JSON path only).
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - in: header
+          name: Accept
+          description: |
+            `application/json` (default) → paginated JSON.
+            `application/x-ndjson` → streaming NDJSON.
+          required: false
+          schema:
+            type: string
+            enum:
+              - application/json
+              - application/x-ndjson
+        - $ref: '#/components/parameters/XNodeSDK'
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: |
+            Rows materialised. Body shape depends on `Accept`.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+            X-Node-Schema:
+              description: |
+                NDJSON only — base64-encoded JSON of `SdkColumn[]`
+                so the kernel can typecast without an extra round-trip.
+              schema: { type: string }
+            X-Node-Row-Count:
+              description: NDJSON only — declared row count of the dataset.
+              schema: { type: integer }
+            X-Node-Transaction-Id:
+              description: NDJSON only — current_transaction_id at stream start.
+              schema: { type: string, format: uuid }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetRowsResponse'
+            application/x-ndjson:
+              schema:
+                description: One `DatasetRow` JSON object per line.
+                $ref: '#/components/schemas/DatasetRow'
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/WorkspaceMismatch' }
+        '404': { $ref: '#/components/responses/DatasetNotFound' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+
+  /v1/datasets/{nameOrId}/versions:
+    get:
+      tags: [dataset-read]
+      summary: List committed transactions, newest first.
+      operationId: listDatasetVersions
+      security:
+        - KernelJWT: []
+      parameters:
+        - $ref: '#/components/parameters/NameOrId'
+        - in: query
+          name: limit
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+        - in: query
+          name: offset
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+        - $ref: '#/components/parameters/XNodeSDK'
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: Page of committed transactions.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetVersionsResponse'
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/WorkspaceMismatch' }
+        '404': { $ref: '#/components/responses/DatasetNotFound' }
+
+  /v1/datasets/{nameOrId}/transactions:
+    post:
+      tags: [dataset-write]
+      summary: Open a write transaction.
+      description: |
+        Allocates a row in `sdk_dataset_transactions`. The returned
+        `transactionId` is the path segment for subsequent /rows /commit
+        /abort calls. Pass `expectedCurrentTransactionId` (Phase 1.2)
+        to pin an optimistic-lock base; commit refuses to swap if the
+        dataset moved since.
+      operationId: openTransaction
+      security:
+        - KernelJWT: []
+      parameters:
+        - $ref: '#/components/parameters/NameOrId'
+        - $ref: '#/components/parameters/XNodeSDK'
+        - $ref: '#/components/parameters/XRequestID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenTransactionRequest'
+      responses:
+        '200':
+          description: Transaction opened.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenTransactionResponse'
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/WorkspaceMismatch' }
+        '404': { $ref: '#/components/responses/DatasetNotFound' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/datasets/{nameOrId}/transactions/{txnId}/rows:
+    post:
+      tags: [dataset-write]
+      summary: Append a batch of rows to an open transaction.
+      description: |
+        Buffers rows server-side under the transaction. Indexes are
+        assigned by the `sdk_append_dataset_rows` RPC; clients never
+        pick them.
+
+        Phase 2.1 idempotency: pass `Idempotency-Key` to make the
+        write retry-safe. Server caches by (txn, key, sha256(body))
+        for 24h; replays return the cached response.
+      operationId: appendTransactionRows
+      security:
+        - KernelJWT: []
+      parameters:
+        - $ref: '#/components/parameters/NameOrId'
+        - $ref: '#/components/parameters/TxnId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XNodeSDK'
+        - $ref: '#/components/parameters/XRequestID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppendRowsRequest'
+      responses:
+        '200':
+          description: Rows staged.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+            Idempotency-Key-Status: { $ref: '#/components/headers/IdempotencyKeyStatus' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppendRowsResponse'
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/WorkspaceMismatch' }
+        '404':
+          description: Transaction not found in this workspace, or path/dataset mismatch.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+        '409':
+          description: |
+            `TRANSACTION_CLOSED` (txn already committed/aborted) or
+            `IDEMPOTENCY_CONFLICT` (key reused with different body).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+
+  /v1/datasets/{nameOrId}/transactions/{txnId}/commit:
+    post:
+      tags: [dataset-write]
+      summary: Atomically commit the transaction (fused RPC v2).
+      description: |
+        Phase 1.1 fused commit: row swap + datasets.schema update +
+        dataset_schema_versions emit, all in one SQL transaction.
+
+        Phase 1.2 optimistic-lock: returns 409 STALE_BASE without
+        swapping if the txn was opened with `expectedCurrentTransactionId`
+        and the dataset moved since.
+
+        Phase 3.1 strict-full validation: when the txn was opened
+        with `validation: 'strict-full'`, the server runs
+        `sdk_validate_staged_full` over every staged row before
+        commit; mismatches surface as 409 SCHEMA_MISMATCH with
+        column-level + row-level details.
+      operationId: commitTransaction
+      security:
+        - KernelJWT: []
+      parameters:
+        - $ref: '#/components/parameters/NameOrId'
+        - $ref: '#/components/parameters/TxnId'
+        - $ref: '#/components/parameters/XNodeSDK'
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: Transaction committed.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommitTransactionResponse'
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/WorkspaceMismatch' }
+        '404':
+          description: Dataset or transaction not found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+        '409':
+          description: |
+            Conflict: `TRANSACTION_CLOSED`, `SCHEMA_MISMATCH`
+            (with `details`), or `STALE_BASE` (with
+            `details.observedCurrentTransactionId`).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SdkErrorResponse'
+                  - type: object
+                    properties:
+                      details:
+                        oneOf:
+                          - $ref: '#/components/schemas/SchemaMismatchDetails'
+                          - type: object
+                            properties:
+                              observedCurrentTransactionId:
+                                type: string
+                                format: uuid
+                                nullable: true
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/datasets/{nameOrId}/transactions/{txnId}/abort:
+    post:
+      tags: [dataset-write]
+      summary: Abort an open transaction.
+      description: |
+        Idempotent — aborting a closed transaction returns
+        `rowsDiscarded: 0` without error. Aborting a committed
+        transaction returns 409 TRANSACTION_CLOSED.
+      operationId: abortTransaction
+      security:
+        - KernelJWT: []
+      parameters:
+        - $ref: '#/components/parameters/NameOrId'
+        - $ref: '#/components/parameters/TxnId'
+        - $ref: '#/components/parameters/XNodeSDK'
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: Transaction aborted.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AbortTransactionResponse'
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/WorkspaceMismatch' }
+        '404':
+          description: Transaction not found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+        '409':
+          description: TRANSACTION_CLOSED — abort rejected, txn already committed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+
+  /v1/datasets/{nameOrId}/files:
+    get:
+      tags: [dataset-files]
+      summary: Manifest of a non-tabular dataset.
+      operationId: listDatasetFiles
+      security:
+        - KernelJWT: []
+      parameters:
+        - $ref: '#/components/parameters/NameOrId'
+        - $ref: '#/components/parameters/XNodeSDK'
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: Manifest with per-call signed URLs.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetFilesResponse'
+        '400':
+          description: NOT_A_FILE_DATASET — dataset is tabular.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/WorkspaceMismatch' }
+        '404': { $ref: '#/components/responses/DatasetNotFound' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+
+  /v1/datasets/{nameOrId}/files/upload:
+    post:
+      tags: [dataset-files]
+      summary: Upload a single file (legacy, non-atomic).
+      description: |
+        Per-file upload + manifest UPSERT in one call. Idempotent on
+        filename. For multi-file atomic uploads use the batch
+        endpoints below (Phase 2.2).
+      operationId: uploadDatasetFile
+      security:
+        - KernelJWT: []
+      parameters:
+        - $ref: '#/components/parameters/NameOrId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XNodeSDK'
+        - $ref: '#/components/parameters/XRequestID'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: File content; max 100 MB.
+                filename:
+                  type: string
+                  description: Optional override of the file's basename.
+      responses:
+        '200':
+          description: File uploaded; manifest updated.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+            Idempotency-Key-Status: { $ref: '#/components/headers/IdempotencyKeyStatus' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileUploadResponse'
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/WorkspaceMismatch' }
+        '404': { $ref: '#/components/responses/DatasetNotFound' }
+        '409':
+          description: IDEMPOTENCY_CONFLICT — same key, different body.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/datasets/{nameOrId}/files/batches:
+    post:
+      tags: [dataset-files]
+      summary: Open a cross-file atomic upload batch (Phase 2.2).
+      operationId: openFileBatch
+      security:
+        - KernelJWT: []
+      parameters:
+        - $ref: '#/components/parameters/NameOrId'
+        - $ref: '#/components/parameters/XNodeSDK'
+        - $ref: '#/components/parameters/XRequestID'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenFileBatchRequest'
+      responses:
+        '200':
+          description: Batch opened.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenFileBatchResponse'
+        '400':
+          description: |
+            INVALID_INPUT — bad payload, or NOT_A_FILE_DATASET — the
+            dataset can't accept files (not file-typed and pristine
+            conversion not requested / not eligible).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/WorkspaceMismatch' }
+        '404': { $ref: '#/components/responses/DatasetNotFound' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/datasets/{nameOrId}/files/batches/{batchId}/upload:
+    post:
+      tags: [dataset-files]
+      summary: Stage a single file under an open batch.
+      operationId: uploadFileToBatch
+      security:
+        - KernelJWT: []
+      parameters:
+        - $ref: '#/components/parameters/NameOrId'
+        - $ref: '#/components/parameters/BatchId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/XNodeSDK'
+        - $ref: '#/components/parameters/XRequestID'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                filename: { type: string }
+      responses:
+        '200':
+          description: File staged.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+            Idempotency-Key-Status: { $ref: '#/components/headers/IdempotencyKeyStatus' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileBatchUploadResponse'
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/WorkspaceMismatch' }
+        '404':
+          description: Dataset or batch not found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+        '409':
+          description: TRANSACTION_CLOSED or IDEMPOTENCY_CONFLICT.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+
+  /v1/datasets/{nameOrId}/files/batches/{batchId}/commit:
+    post:
+      tags: [dataset-files]
+      summary: Atomically promote every staged file into the manifest.
+      operationId: commitFileBatch
+      security:
+        - KernelJWT: []
+      parameters:
+        - $ref: '#/components/parameters/NameOrId'
+        - $ref: '#/components/parameters/BatchId'
+        - $ref: '#/components/parameters/XNodeSDK'
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: Batch committed.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommitFileBatchResponse'
+        '400':
+          description: NOT_A_FILE_DATASET — batch can't be promoted; abort + retry.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/WorkspaceMismatch' }
+        '404':
+          description: Batch not found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /v1/datasets/{nameOrId}/files/batches/{batchId}/abort:
+    post:
+      tags: [dataset-files]
+      summary: Discard a staged batch (server deletes staged blobs).
+      operationId: abortFileBatch
+      security:
+        - KernelJWT: []
+      parameters:
+        - $ref: '#/components/parameters/NameOrId'
+        - $ref: '#/components/parameters/BatchId'
+        - $ref: '#/components/parameters/XNodeSDK'
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: Batch aborted; staged storage objects deleted best-effort.
+          headers:
+            X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+            X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AbortFileBatchResponse'
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/WorkspaceMismatch' }
+        '404':
+          description: Batch not found.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+        '426': { $ref: '#/components/responses/UpgradeRequired' }
+
+# ────────────────────────────────────────────────────────────────
+# Components
+# ────────────────────────────────────────────────────────────────
+components:
+
+  securitySchemes:
+    KernelJWT:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        HS256-signed kernel JWT minted by the Hub at named-server
+        spawn. Carries claims `{sub, ws, nb, iat, exp, iss=node-platform,
+        aud=node-sdk}`. TTL 24h max.
+
+    PlatformToken:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: |
+        `Authorization: token <JUPYTERHUB_PLATFORM_TOKEN>` — shared
+        secret between the Hub and the Next deployment. Only the
+        Hub's pre_spawn_hook should hold this token. `Bearer` is
+        also accepted for resilience.
+
+  # ─── Reusable parameters ────────────────────────────────────────
+  parameters:
+    NameOrId:
+      in: path
+      name: nameOrId
+      required: true
+      description: Dataset name or UUID. Resolved against the kernel's workspace.
+      schema:
+        type: string
+        minLength: 1
+
+    TxnId:
+      in: path
+      name: txnId
+      required: true
+      schema: { type: string, format: uuid }
+
+    BatchId:
+      in: path
+      name: batchId
+      required: true
+      schema: { type: string, format: uuid }
+
+    XNodeSDK:
+      in: header
+      name: X-Node-SDK
+      required: false
+      description: |
+        Phase 2.3 — SDK version. Telemetry + deprecation gating.
+        Below `MIN_SUPPORTED_VERSION` returns 426; below
+        `DEPRECATED_BELOW` returns the response with
+        `X-Node-SDK-Status: deprecated`.
+      schema:
+        type: string
+        pattern: '^\d{1,4}\.\d{1,4}\.\d{1,4}(?:[-+].+)?$'
+        example: 0.5.0
+
+    XRequestID:
+      in: header
+      name: X-Request-ID
+      required: false
+      description: |
+        Phase 0 — caller-supplied trace identifier. Server echoes
+        it back; mints a UUID4 if missing. Stored in
+        `sdk_request_metrics.request_id`.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{8,64}$'
+
+    IdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: false
+      description: |
+        Phase 2.1 — opaque dedup key. Server caches by
+        (scope, scope_id, key, sha256(body)) for 24h. Replay
+        returns the cached response with status `replayed`.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_.-]{8,128}$'
+
+  # ─── Reusable response headers ─────────────────────────────────
+  headers:
+    XNodeAPI:
+      description: API version this server speaks. Always `v1` today.
+      schema: { type: string, enum: [v1] }
+    XRequestIDResponse:
+      description: Echo of the inbound `X-Request-ID` (or server-minted UUID).
+      schema: { type: string }
+    XNodeSDKStatus:
+      description: SDK version verdict (Phase 2.3).
+      schema:
+        type: string
+        enum: [ok, deprecated, blocked]
+    IdempotencyKeyStatus:
+      description: |
+        Outcome of the idempotency lookup. `stored` = first time the
+        key was seen, response cached; `replayed` = matching cached
+        response returned, handler did NOT run; `conflict` = key
+        reused with a different body (also accompanied by 409).
+      schema:
+        type: string
+        enum: [stored, replayed, conflict]
+
+  # ─── Reusable error responses ──────────────────────────────────
+  responses:
+    Unauthorized:
+      description: |
+        AUTH_TOKEN_MISSING / AUTH_TOKEN_INVALID / AUTH_TOKEN_EXPIRED /
+        PLATFORM_TOKEN_INVALID.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+
+    WorkspaceMismatch:
+      description: WORKSPACE_MISMATCH — kernel can't reach this dataset.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+
+    DatasetNotFound:
+      description: DATASET_NOT_FOUND — name/UUID does not resolve.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+
+    InvalidInput:
+      description: INVALID_INPUT — body or query params malformed.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+
+    UpgradeRequired:
+      description: |
+        UPGRADE_REQUIRED — `X-Node-SDK` is below the server's
+        minimum-supported floor. The kernel must respawn with a
+        newer SDK before any request succeeds.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+
+    InternalError:
+      description: INTERNAL_ERROR — unexpected server-side failure.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SdkErrorResponse' }
+
+    MintKernelTokenOK:
+      description: Token minted.
+      headers:
+        X-Node-API: { $ref: '#/components/headers/XNodeAPI' }
+        X-Request-ID: { $ref: '#/components/headers/XRequestIDResponse' }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MintKernelTokenResponse'
+
+  # ─── Schemas ───────────────────────────────────────────────────
+  schemas:
+
+    SdkColumnType:
+      type: string
+      enum: [text, number, integer, boolean, timestamp, json]
+      description: Canonical wire type. SDK maps to pandas/polars dtypes.
+
+    SdkColumn:
+      type: object
+      required: [name, type, nullable]
+      properties:
+        name: { type: string }
+        type: { $ref: '#/components/schemas/SdkColumnType' }
+        nullable: { type: boolean }
+
+    SdkValidationMode:
+      type: string
+      enum: [strict, strict-full, evolve]
+      description: |
+        Per-transaction schema policy.
+
+        - `strict` (default) — sample 200 rows, infer shape, validate
+          against `datasets.schema` within compatGroup tolerance.
+        - `strict-full` — same as strict + server-side scan over all
+          staged rows to catch mid-write type drift the sample misses (P3.1).
+        - `evolve` — accept the inferred shape; emit a new schema version.
+
+    SdkTransactionMode:
+      type: string
+      enum: [replace]
+      description: |
+        v1 only supports `replace`. `append`/`incremental` are
+        reserved for a future release.
+
+    SdkErrorCode:
+      type: string
+      enum:
+        - AUTH_TOKEN_MISSING
+        - AUTH_TOKEN_INVALID
+        - AUTH_TOKEN_EXPIRED
+        - PLATFORM_TOKEN_INVALID
+        - WORKSPACE_MISMATCH
+        - ROLE_FORBIDDEN
+        - DATASET_NOT_FOUND
+        - TRANSACTION_NOT_FOUND
+        - INVALID_INPUT
+        - SCHEMA_MISMATCH
+        - TRANSACTION_CLOSED
+        - STALE_BASE
+        - IDEMPOTENCY_CONFLICT
+        - UPGRADE_REQUIRED
+        - NOT_A_FILE_DATASET
+        - INTERNAL_ERROR
+      description: |
+        Stable machine-readable error code. Adding a new value =
+        MINOR; renaming/removing = MAJOR. The Python SDK matches on
+        this and raises a typed exception subclass.
+
+    SdkErrorResponse:
+      type: object
+      required: [error, message]
+      properties:
+        error: { $ref: '#/components/schemas/SdkErrorCode' }
+        message:
+          type: string
+          description: Human-readable explanation. Not part of the contract.
+        details:
+          description: Endpoint-specific structured details (see error variants).
+          type: object
+          additionalProperties: true
+
+    SchemaMismatchDetails:
+      type: object
+      description: |
+        Accompanies SCHEMA_MISMATCH on commit — column-level diagnostic.
+      properties:
+        validation:
+          type: string
+          enum: [strict, strict-full]
+        extraColumns:
+          type: array
+          items: { type: string }
+          description: Staged columns not in declared schema.
+        missingRequired:
+          type: array
+          items: { type: string }
+          description: Declared non-nullable columns the staging omits.
+        typeMismatches:
+          type: array
+          description: Per-column type drift.
+          items:
+            type: object
+            properties:
+              column: { type: string }
+              declared: { type: string }
+              received: { type: string }
+              sampleRowIndex:
+                type: integer
+                description: |
+                  Row index of the first violating sample (P3.1
+                  strict-full only).
+              sampleValue:
+                description: |
+                  The actual value that violated (P3.1 strict-full only).
+        scannedRows:
+          type: integer
+          description: Total rows scanned (P3.1 strict-full only).
+        inferred:
+          type: array
+          items: { $ref: '#/components/schemas/SdkColumn' }
+        declared:
+          type: array
+          items: { $ref: '#/components/schemas/SdkColumn' }
+
+    KernelTokenClaims:
+      type: object
+      required: [sub, ws, nb, iat, exp, iss, aud]
+      properties:
+        sub: { type: string, description: Clerk user_id of the artifact owner. }
+        ws:  { type: string, format: uuid, description: Workspace this kernel is bound to. }
+        nb:  { type: string, format: uuid, description: Notebook artifact UUID (= named server name). }
+        iat: { type: integer, description: Issued-at, seconds since epoch. }
+        exp: { type: integer, description: Expires-at, seconds since epoch. }
+        iss: { type: string, enum: [node-platform] }
+        aud: { type: string, enum: [node-sdk] }
+
+    MintKernelTokenRequest:
+      type: object
+      required: [workspaceId, notebookId, userId]
+      properties:
+        workspaceId: { type: string, format: uuid }
+        notebookId:  { type: string, format: uuid }
+        userId:      { type: string }
+        ttlSec:
+          type: integer
+          minimum: 60
+          maximum: 86400
+          description: Optional, defaults to 86400 (24h). Server clamps to [60, 86400].
+
+    MintKernelTokenResponse:
+      type: object
+      required: [token, expiresAt]
+      properties:
+        token: { type: string, description: Signed HS256 JWT. }
+        expiresAt: { type: string, format: date-time }
+
+    WhoamiResponse:
+      type: object
+      required: [workspaceId, notebookId, userId, expiresAt]
+      properties:
+        workspaceId: { type: string, format: uuid }
+        notebookId:  { type: string, format: uuid }
+        userId:      { type: string }
+        expiresAt:   { type: string, format: date-time }
+
+    DatasetSchemaResponse:
+      type: object
+      required: [id, name, workspaceId, columns, rowCount, currentTransactionId, lastCommittedAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        workspaceId: { type: string, format: uuid }
+        columns:
+          type: array
+          items: { $ref: '#/components/schemas/SdkColumn' }
+        rowCount: { type: integer, minimum: 0 }
+        currentTransactionId:
+          type: string
+          format: uuid
+          nullable: true
+          description: '`null` for never-written datasets.'
+        lastCommittedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    DatasetRow:
+      type: object
+      additionalProperties: true
+      description: A row of the dataset, keyed by column name.
+
+    DatasetRowsResponse:
+      type: object
+      required: [id, name, schema, rows, rowCount, hasMore, transactionId, pagination]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        schema:
+          type: array
+          items: { $ref: '#/components/schemas/SdkColumn' }
+        rows:
+          type: array
+          items: { $ref: '#/components/schemas/DatasetRow' }
+        rowCount: { type: integer }
+        hasMore: { type: boolean }
+        transactionId: { type: string }
+        pagination:
+          type: object
+          required: [limit, offset]
+          properties:
+            limit: { type: integer }
+            offset: { type: integer }
+
+    OpenTransactionRequest:
+      type: object
+      required: [mode]
+      properties:
+        mode: { $ref: '#/components/schemas/SdkTransactionMode' }
+        validation:
+          $ref: '#/components/schemas/SdkValidationMode'
+          description: Defaults to `strict` server-side.
+        expectedCurrentTransactionId:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            Phase 1.2 — optimistic-lock pin. When set, commit refuses
+            (with 409 STALE_BASE) if the dataset's
+            `current_transaction_id` no longer equals this value.
+
+    OpenTransactionResponse:
+      type: object
+      required: [transactionId, createdAt, mode, validation, expectedCurrentTransactionId]
+      properties:
+        transactionId: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        mode: { $ref: '#/components/schemas/SdkTransactionMode' }
+        validation: { $ref: '#/components/schemas/SdkValidationMode' }
+        expectedCurrentTransactionId:
+          type: string
+          format: uuid
+          nullable: true
+
+    AppendRowsRequest:
+      type: object
+      required: [rows]
+      properties:
+        rows:
+          type: array
+          maxItems: 100000
+          items: { $ref: '#/components/schemas/DatasetRow' }
+
+    AppendRowsResponse:
+      type: object
+      required: [transactionId, rowsWritten, totalSoFar]
+      properties:
+        transactionId: { type: string, format: uuid }
+        rowsWritten: { type: integer }
+        totalSoFar: { type: integer }
+
+    CommitTransactionResponse:
+      type: object
+      required: [transactionId, committedAt, totalRows, previousTransactionId, schemaVersionId, schemaVersionNumber, schemaVersionIsNew]
+      properties:
+        transactionId: { type: string, format: uuid }
+        committedAt: { type: string, format: date-time }
+        totalRows: { type: integer }
+        previousTransactionId:
+          type: string
+          format: uuid
+          nullable: true
+        schemaVersionId:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            Set on bootstrap (first write to a dataset) and on
+            evolve-mode commits whose inferred shape diverges.
+        schemaVersionNumber:
+          type: integer
+          nullable: true
+        schemaVersionIsNew:
+          type: boolean
+          description: |
+            `true` iff this commit emitted a new
+            `dataset_schema_versions` row.
+
+    AbortTransactionResponse:
+      type: object
+      required: [aborted, rowsDiscarded]
+      properties:
+        aborted: { type: boolean, enum: [true] }
+        rowsDiscarded: { type: integer }
+
+    DatasetVersion:
+      type: object
+      required: [transactionId, createdAt, committedAt, createdBy, rowCount, mode]
+      properties:
+        transactionId: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        committedAt: { type: string, format: date-time }
+        createdBy: { type: string, nullable: true }
+        rowCount: { type: integer }
+        mode: { $ref: '#/components/schemas/SdkTransactionMode' }
+
+    DatasetVersionsResponse:
+      type: object
+      required: [versions, hasMore, pagination]
+      properties:
+        versions:
+          type: array
+          items: { $ref: '#/components/schemas/DatasetVersion' }
+        hasMore: { type: boolean }
+        pagination:
+          type: object
+          required: [limit, offset]
+          properties:
+            limit: { type: integer }
+            offset: { type: integer }
+
+    DatasetFileEntry:
+      type: object
+      required: [filename, sizeBytes, mimeType, downloadUrl, expiresIn, uploadedAt]
+      properties:
+        filename: { type: string }
+        sizeBytes: { type: integer, minimum: 0 }
+        mimeType: { type: string, nullable: true }
+        downloadUrl:
+          type: string
+          format: uri
+          description: Short-lived signed URL (~10 min). Re-issued every call.
+        expiresIn: { type: integer }
+        uploadedAt: { type: string, format: date-time }
+
+    DatasetFilesResponse:
+      type: object
+      required: [id, name, files]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        files:
+          type: array
+          items: { $ref: '#/components/schemas/DatasetFileEntry' }
+
+    FileUploadResponse:
+      type: object
+      required: [file, totalFiles, totalSizeBytes, converted, replaced]
+      properties:
+        file:
+          type: object
+          required: [filename, sizeBytes, mimeType, storagePath, uploadedAt]
+          properties:
+            filename: { type: string }
+            sizeBytes: { type: integer }
+            mimeType: { type: string, nullable: true }
+            storagePath: { type: string }
+            uploadedAt: { type: string, format: date-time }
+        totalFiles: { type: integer }
+        totalSizeBytes: { type: integer }
+        converted:
+          type: boolean
+          description: |
+            `true` when this upload promoted a pristine tabular
+            dataset to `content_type='file'`.
+        replaced:
+          type: boolean
+          description: '`true` when the upload overwrote an existing manifest row.'
+
+    OpenFileBatchRequest:
+      type: object
+      properties:
+        intentConvertPristine:
+          type: boolean
+          default: false
+          description: |
+            When `true`, committing the batch over a pristine tabular
+            dataset (table + row_count=0) flips it to `'file'` and
+            seeds the manifest schema. Opt-in; safe default is `false`.
+
+    OpenFileBatchResponse:
+      type: object
+      required: [batchId, createdAt, intentConvertPristine]
+      properties:
+        batchId: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        intentConvertPristine: { type: boolean }
+
+    FileBatchUploadResponse:
+      type: object
+      required: [batchId, file, isNewInBatch, totalFilesInBatch, totalBytesInBatch]
+      properties:
+        batchId: { type: string, format: uuid }
+        file:
+          type: object
+          required: [filename, sizeBytes, mimeType, storagePath, uploadedAt]
+          properties:
+            filename: { type: string }
+            sizeBytes: { type: integer }
+            mimeType: { type: string, nullable: true }
+            storagePath: { type: string }
+            uploadedAt: { type: string, format: date-time }
+        isNewInBatch: { type: boolean }
+        totalFilesInBatch: { type: integer }
+        totalBytesInBatch: { type: integer }
+
+    CommitFileBatchResponse:
+      type: object
+      required: [batchId, committedAt, totalFiles, totalSizeBytes, converted, schemaVersionId, schemaVersionIsNew]
+      properties:
+        batchId: { type: string, format: uuid }
+        committedAt: { type: string, format: date-time }
+        totalFiles: { type: integer }
+        totalSizeBytes: { type: integer }
+        converted: { type: boolean }
+        schemaVersionId:
+          type: string
+          format: uuid
+          nullable: true
+        schemaVersionIsNew: { type: boolean }
+
+    AbortFileBatchResponse:
+      type: object
+      required: [aborted, storagePathsDiscarded]
+      properties:
+        aborted: { type: boolean, enum: [true] }
+        storagePathsDiscarded:
+          type: array
+          items: { type: string }
+          description: |
+            Storage paths the server attempted to delete. Informational —
+            the cleanup is best-effort; the orphan-batch reaper sweeps
+            anything that didn't make it.
+
+    HealthzStrictCheck:
+      type: object
+      required: [component, ok, detail]
+      properties:
+        component:
+          type: string
+          description: |
+            Canonical component label, e.g.
+            `column:sdk_dataset_transactions.expected_current_txn_id`,
+            `rpc:sdk_commit_dataset_transaction_v2`,
+            `table:sdk_request_metrics`.
+        ok: { type: boolean }
+        detail: { type: string, description: '"present" or "missing or misconfigured".' }
+
+    HealthzStrictResponse:
+      type: object
+      required: [ok, checks, missing]
+      properties:
+        ok: { type: boolean }
+        checks:
+          type: array
+          items: { $ref: '#/components/schemas/HealthzStrictCheck' }
+        missing:
+          type: array
+          items: { type: string }
+          description: Component labels that returned `ok=false`.
+
+    WorkspaceHealthCheck:
+      type: object
+      required: [check, ok, detail, count]
+      properties:
+        check:
+          type: string
+          description: |
+            Check name. Today: `orphan-txns`, `orphan-staging-rows`,
+            `orphan-file-batches`, `schema-pointer-consistency`,
+            `recent-error-rate`.
+        ok: { type: boolean }
+        detail: { type: string }
+        count: { type: integer }
+
+    WorkspaceHealthResponse:
+      type: object
+      required: [ok, workspaceId, checks, failed]
+      properties:
+        ok: { type: boolean }
+        workspaceId: { type: string, format: uuid }
+        checks:
+          type: array
+          items: { $ref: '#/components/schemas/WorkspaceHealthCheck' }
+        failed:
+          type: array
+          items: { type: string }
+          description: Names of failing checks.

@@ -15,7 +15,7 @@
 //
 // Stream naming
 // ─────────────
-// `storely:ontology:{workspaceId}` — tenant isolation estructural.
+// `node:ontology:{workspaceId}` — tenant isolation estructural.
 // MAXLEN ~ 10K events por stream (~10MB avg por workspace).
 //
 // Consumer group
@@ -48,7 +48,7 @@ export const DEFAULT_CLAIM_IDLE_MS = 30_000;
 // ── Stream naming ───────────────────────────────────────────────────
 
 export function streamKey(workspaceId: string): string {
-  return `storely:ontology:${workspaceId}`;
+  return `node:ontology:${workspaceId}`;
 }
 
 // ────────────────────────────────────────────────────────────────────

@@ -16,8 +16,8 @@ import {
 const NOTEBOOK_COLS = `
   id, workspace_id, project_id, file_id, name, description, path,
   kernel_spec, state, last_opened_at, last_executed_at, cell_count,
-  size_bytes, fingerprint, tags, metadata, created_by, created_at,
-  updated_at
+  size_bytes, fingerprint, tags, metadata, current_branch_id,
+  created_by, created_at, updated_at
 `.replace(/\s+/g, ' ').trim();
 
 interface NotebookRow {
@@ -39,6 +39,8 @@ interface NotebookRow {
   last_opened_at: string | null;
   tags: string[] | null;
   metadata: Record<string, unknown> | null;
+  // Branches paradigm (migration 20260653) — NOT NULL after backfill.
+  current_branch_id: string;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -62,6 +64,7 @@ function rowToNotebook(row: NotebookRow): Notebook {
     fingerprint: row.fingerprint,
     tags: row.tags ?? [],
     metadata: row.metadata ?? {},
+    currentBranchId: row.current_branch_id,
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,

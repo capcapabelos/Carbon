@@ -1,7 +1,40 @@
 # `node.transforms` SDK — v1 contract
 
-**Status**: Phases 1–5 shipped. SDK is pre-installed in the Hub image (services/jupyterhub/Dockerfile pip-installs from services/jupyterhub/node-sdk/ during the build).
+**Status**: Phases 1–5 shipped + Hardening P0–P3 + P5–P8 done. SDK is pre-installed in the Hub image (services/jupyterhub/Dockerfile pip-installs from services/jupyterhub/node-sdk/ during the build). Current SDK version: **0.5.0**.
+
 **Owners**: platform/jupyter integration.
+
+---
+
+## 0. Where the truth lives
+
+> **The wire contract is defined in [`docs/sdk-v1.openapi.yaml`](./sdk-v1.openapi.yaml).**
+
+That OpenAPI 3.1 document is the source of truth for every endpoint,
+schema, header, and error code the SDK speaks. This narrative doc
+explains the *why* behind the design (architecture, hardening
+phases, design decisions); the YAML is what TS handlers and the
+Python kernel client must agree with on the wire.
+
+Drift between the YAML, [`lib/sdk/types.ts`](../lib/sdk/types.ts),
+and [`services/jupyterhub/node-sdk/node/transforms.py`](../services/jupyterhub/node-sdk/node/transforms.py)
+is caught automatically by:
+
+```bash
+npx tsx scripts/check-sdk-spec.ts
+# or
+npm run check:sdk-spec
+```
+
+The validator covers four drift modes:
+
+1. **Error codes** — `SdkErrorCode` enum in spec ↔ `SDK_ERROR_STATUS` map in TS.
+2. **TS headers** — every `SDK_HEADER_*` constant in TS appears in the spec.
+3. **Python headers** — every `_HEADER_*` constant in the kernel client appears in the spec.
+4. **Routes** — every `app/api/sdk/**/route.ts` on disk has a matching spec path, and vice versa.
+
+Run the validator before any wire-level change lands. Adding a new
+endpoint or error code without updating the YAML fails CI.
 
 ---
 
@@ -72,7 +105,7 @@ End-to-end role:
 Hub spawn (pre_spawn_hook in jupyterhub_config.py):
   1. Reads auth_state populated by ClerkAuthenticator:
      { workspace_id, user_id, role, clerk_token }
-  2. notebook_id = named server name (= storelyAI artifact UUID)
+  2. notebook_id = named server name (= Node artifact UUID)
   3. POST {NODE_API_BASE}/api/sdk/internal/mint-kernel-token
        Authorization: token <JUPYTERHUB_PLATFORM_TOKEN>
        Body: { workspaceId, notebookId, userId, ttlSec: 86400 }

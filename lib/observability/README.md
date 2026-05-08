@@ -427,7 +427,7 @@ GROUP BY 1 ORDER BY 2 DESC LIMIT 10;
 
 ### UI entregada
 
-- **ExpressionEditor** (Monaco-based, lazy chunk): tokenizer JSONata + 2 temas `storely-jsonata-dark/light` + completion provider (40+ built-ins + namespaces + fields) + validación live debounced via `compile()` client-side + status bar `inferred / target / N nodes` + warnings list.
+- **ExpressionEditor** (Monaco-based, lazy chunk): tokenizer JSONata + 2 temas `node-jsonata-dark/light` + completion provider (40+ built-ins + namespaces + fields) + validación live debounced via `compile()` client-side + status bar `inferred / target / N nodes` + warnings list.
 - **`computed` strategy expuesta en `ConnectorMapping`** — tercera opción junto a `OT Property` y `Static value`. Submenu de 460px renderiza el editor cuando se elige.
 - **ExpressionHealthBanner** en `ActionTypeDetailView` — condicional, red palette, lista top 5 broken con CTA "Fix in mapping/submission".
 - **KPI "Expressions"** condicional en History strip — grid dinámico 4↔5↔6 cols según haya denied / expressions. Tooltip con breakdown success/error/timeout.

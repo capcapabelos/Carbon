@@ -15,7 +15,7 @@
 //                                         will be in 2.2 reconciliation)
 //
 // All Hub-API requests authenticate with `JUPYTERHUB_PLATFORM_TOKEN`
-// issued to the `storely-platform` service in the Hub config. /hub/login
+// issued to the `node-platform` service in the Hub config. /hub/login
 // uses the user's own Clerk JWT — that's the only call where we need
 // per-user auth, because it triggers the authenticator and persists
 // auth_state for the spawn that follows.
@@ -131,7 +131,7 @@ async function hubFetch(path: string, opts: HubFetchOpts = {}): Promise<Response
     throw new HubAuthError(
       `Hub rejected the platform service token (${res.status}). ` +
       'Check JUPYTERHUB_PLATFORM_TOKEN matches on both sides and that ' +
-      "the storely-platform service has scopes admin:users + servers + " +
+      "the node-platform service has scopes admin:users + servers + " +
       'access:servers.',
     );
   }
@@ -355,9 +355,9 @@ export interface DeleteNotebookWorkspaceDirInput {
 
 /**
  * Remove the per-artifact filesystem directory after the named
- * server has been stopped. Calls the storely-platform managed
+ * server has been stopped. Calls the node-platform managed
  * service running inside the Hub container at
- * `/services/storely-platform/workspace/<ws>/<notebookId>`. The
+ * `/services/node-platform/workspace/<ws>/<notebookId>`. The
  * service path-validates both segments, resolves the target, and
  * `rmtree`s only if it lives under `/workspace/`.
  *
@@ -376,7 +376,7 @@ export async function deleteNotebookWorkspaceDir(
     );
   }
   const path = (
-    `/services/storely-platform/workspace/${encodeURIComponent(input.workspaceId)}` +
+    `/services/node-platform/workspace/${encodeURIComponent(input.workspaceId)}` +
     `/${encodeURIComponent(input.notebookId)}`
   );
   const res = await hubFetch(path, { method: 'DELETE', timeoutMs: 30_000 });
@@ -483,7 +483,7 @@ export interface StopNotebookServerInput {
  * Hub is unreachable, the caller logs and continues — reconciliation
  * sweeps stragglers. Cleaning the per-artifact directory on disk is
  * a separate call (`deleteNotebookWorkspaceDir`) routed through the
- * storely-platform managed service.
+ * node-platform managed service.
  */
 export async function stopNotebookServer(
   input: StopNotebookServerInput,
@@ -807,9 +807,9 @@ export async function appendCellToNotebook(input: {
 //
 // Fetches the user-server's `/lab` page so callers can grep its HTML
 // for the sentinels that our injected extensions plant:
-//   • `__storelyThemeBridge`    — theme bridge IIFE wired up
-//   • `__storelySnippetBridge`  — snippet bridge IIFE wired up
-//   • `__storelyAllowedOrigins` — allowlist injected
+//   • `__nodeThemeBridge`    — theme bridge IIFE wired up
+//   • `__nodeSnippetBridge`  — snippet bridge IIFE wired up
+//   • `__nodeAllowedOrigins` — allowlist injected
 // Used by /api/notebooks/:id/lab/_diagnose to answer the recurring
 // question "is the extension actually present in the running
 // container?" without round-tripping through DevTools.

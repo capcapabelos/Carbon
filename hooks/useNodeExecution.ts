@@ -189,7 +189,7 @@ export function useNodeExecution(): UseNodeExecutionReturn {
 
       // Some nodes don't use resource/operation (HTTP Request, Set/Edit Fields)
       const lowerType = nodeType.toLowerCase();
-      const isInSuiteNode = lowerType.includes('storely-insuite.');
+      const isInSuiteNode = lowerType.includes('node-insuite.');
       const isGenericNode = lowerType.includes('httprequest') ||
         lowerType === 'http' ||
         lowerType.includes('.set') ||

@@ -1,6 +1,6 @@
 // lib/executors/services/insuite.executor.ts
 // ============================================================================
-// In-Suite Executor — routes operations to StorelyAI internal APIs
+// In-Suite Executor — routes operations to Node internal APIs
 // Handles all 8 in-suite nodes via a single executor
 // ============================================================================
 
@@ -55,7 +55,7 @@ async function internalFetch(
 // ============================================================================
 
 export const insuiteExecutor: ServiceExecutor = {
-  name: 'StorelyAI In-Suite',
+  name: 'Node In-Suite',
 
   supportedOperations: [
     // Ontology Manager

@@ -120,7 +120,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(
-    title="Storely ML Runner",
+    title="Node ML Runner",
     version=__version__,
     lifespan=lifespan,
 )

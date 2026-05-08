@@ -7,7 +7,7 @@
 
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
-/** Canonical dataset color — matches storely-insuite.datasetPipeline */
+/** Canonical dataset color — matches node-insuite.datasetPipeline */
 export const DATASET_COLOR = '#2D8659';
 
 /** Blueprint icon name for datasets */

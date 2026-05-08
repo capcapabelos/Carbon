@@ -65,7 +65,7 @@ interface ExternalConnection {
 // ============================================================================
 
 function defineThemes(monaco: Monaco) {
-  monaco.editor.defineTheme('storely-dark', {
+  monaco.editor.defineTheme('node-dark', {
     base: 'vs-dark',
     inherit: true,
     rules: [
@@ -116,7 +116,7 @@ function defineThemes(monaco: Monaco) {
     },
   });
 
-  monaco.editor.defineTheme('storely-light', {
+  monaco.editor.defineTheme('node-light', {
     base: 'vs',
     inherit: true,
     rules: [
@@ -363,7 +363,7 @@ export default function SqlEditorTab() {
   // Switch Monaco theme when dark mode changes
   useEffect(() => {
     if (monacoRef.current) {
-      monacoRef.current.editor.setTheme(darkMode ? 'storely-dark' : 'storely-light');
+      monacoRef.current.editor.setTheme(darkMode ? 'node-dark' : 'node-light');
     }
   }, [darkMode]);
 
@@ -377,7 +377,7 @@ export default function SqlEditorTab() {
 
     // Define both themes
     defineThemes(monaco);
-    monaco.editor.setTheme(darkMode ? 'storely-dark' : 'storely-light');
+    monaco.editor.setTheme(darkMode ? 'node-dark' : 'node-light');
 
     // Register Cypher language
     registerCypherLanguage(monaco);
@@ -798,7 +798,7 @@ export default function SqlEditorTab() {
             </div>
             <div className={styles.seEditorBody}>
               <Editor
-                theme={darkMode ? 'storely-dark' : 'storely-light'}
+                theme={darkMode ? 'node-dark' : 'node-light'}
                 defaultLanguage={mode === 'cypher' ? 'cypher' : 'pgsql'}
                 defaultValue={placeholder}
                 onChange={(value) => setQuery(value || '')}

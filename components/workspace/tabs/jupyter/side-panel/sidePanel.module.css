@@ -1,8 +1,8 @@
 /* ═══════════════════════════════════════════════════════════════════
    side-panel/sidePanel.module.css
    Styles for the notebook side-panel — shared by SidePanel chrome and
-   the per-tab body components (DatasetsPanel, LibrariesPanel,
-   DashboardsPanel). Microsoft 11 / Fluent flavour:
+   the per-tab body components (DatasetsPanel, LibrariesPanel).
+   Microsoft 11 / Fluent flavour:
      • 8px hit-area radii, 6px on smaller chips
      • 1px subtle borders, no heavy shadows
      • Cubic ease-out for the slide-in (matches the iframe reflow)
@@ -1395,4 +1395,20 @@
   background: rgba(52, 211, 153, 0.10);
   border: 1px solid rgba(52, 211, 153, 0.22);
   flex-shrink: 0;
+}
+
+
+/* ── Amber spinner — used by SdkPanel during mock generation ───── */
+
+.spinnerAmber {
+  width: 28px;
+  height: 28px;
+  border: 3px solid var(--ws-border-light);
+  border-top-color: var(--ws-icon-object-type);
+  border-radius: 50%;
+  animation: spSpin 0.7s linear infinite;
+}
+
+@keyframes spSpin {
+  to { transform: rotate(360deg); }
 }

@@ -35,9 +35,19 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
+import { createHash } from 'node:crypto';
+
 import supabaseAdmin from '@/lib/db/client';
 import { authenticateSdkRequest } from '@/lib/sdk/auth';
 import { sdkError } from '@/lib/sdk/error';
+import {
+  HEADER_IDEMPOTENCY_KEY,
+  isValidIdempotencyKey,
+  lookupIdempotency,
+  recordIdempotencyResponse,
+  tagIdempotencyStatus,
+} from '@/lib/sdk/idempotency';
+import { withSdkInstrumentation, setSdkRequestScope } from '@/lib/sdk/instrumentation';
 import { resolveDatasetForKernel } from '@/lib/sdk/resolveDatasetForKernel';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
 import type { FileUploadResponse } from '@/lib/sdk/types';
@@ -68,12 +78,15 @@ function safeFilename(raw: string): string {
   return base.replace(/[\x00-\x1f<>:"|?*]/g, '_').slice(0, 240);
 }
 
-export async function POST(
-  req: NextRequest,
-  { params }: { params: Promise<{ nameOrId: string }> },
-) {
+export const POST = withSdkInstrumentation(
+  'POST /datasets/:ref/files/upload',
+  async (
+    req: NextRequest,
+    { params }: { params: Promise<{ nameOrId: string }> },
+  ) => {
   const auth = await authenticateSdkRequest(req);
   if (!auth.ok) return auth.response;
+  setSdkRequestScope({ workspaceId: auth.claims.ws });
 
   const { nameOrId } = await params;
   const ref = nameOrId.trim();
@@ -93,6 +106,7 @@ export async function POST(
     );
   }
   const ds = resolved.dataset;
+  setSdkRequestScope({ datasetId: ds.id });
 
   // ── Decide whether this dataset can accept files.
   const isFileDataset = ds.contentType === 'file';
@@ -143,6 +157,59 @@ export async function POST(
   // ── Storage upload. Upsert so re-running the same upload_directory
   //    overwrites the bytes cleanly instead of erroring.
   const buffer = await fileEntry.arrayBuffer();
+
+  // ── Idempotency lookup (Phase 2.1) ───────────────────────────
+  // Fingerprint covers everything that semantically defines the
+  // upload: dataset target, filename, byte content, declared mime.
+  // A retried upload with identical parameters returns the cached
+  // response; storage and manifest don't double-write.
+  const idempotencyKey = req.headers.get(HEADER_IDEMPOTENCY_KEY);
+  let fingerprint: string | null = null;
+  if (idempotencyKey) {
+    if (!isValidIdempotencyKey(idempotencyKey)) {
+      return sdkError(
+        'INVALID_INPUT',
+        'Idempotency-Key must be 8-128 chars of [A-Za-z0-9_.-]',
+      );
+    }
+    fingerprint = createHash('sha256')
+      .update(filename)
+      .update('|')
+      .update(String(fileEntry.size))
+      .update('|')
+      .update(mimeType ?? '')
+      .update('|')
+      .update(new Uint8Array(buffer))
+      .digest('hex');
+
+    const lookup = await lookupIdempotency({
+      scope: 'upload',
+      scopeId: ds.id,
+      key: idempotencyKey,
+      fingerprint,
+      workspaceId: auth.claims.ws,
+    });
+    if (lookup.outcome === 'conflict') {
+      return tagIdempotencyStatus(
+        sdkError(
+          'IDEMPOTENCY_CONFLICT',
+          'Idempotency-Key reused with a different file payload. ' +
+            'Use a fresh key for the new upload.',
+        ),
+        'conflict',
+      );
+    }
+    if (lookup.outcome === 'hit' && lookup.cachedResponse) {
+      return tagIdempotencyStatus(
+        NextResponse.json(lookup.cachedResponse.body, {
+          status: lookup.cachedResponse.statusCode,
+          headers: { 'Cache-Control': 'no-store, max-age=0' },
+        }),
+        'replayed',
+      );
+    }
+  }
+
   const { error: upErr } = await supabaseAdmin.storage
     .from(STORAGE_BUCKET)
     .upload(storagePath, buffer, {
@@ -315,7 +382,22 @@ export async function POST(
     converted,
     replaced,
   };
-  return NextResponse.json(res, {
+  const response = NextResponse.json(res, {
     headers: { 'Cache-Control': 'no-store, max-age=0' },
   });
-}
+
+  if (idempotencyKey && fingerprint) {
+    void recordIdempotencyResponse({
+      scope: 'upload',
+      scopeId: ds.id,
+      key: idempotencyKey,
+      fingerprint,
+      workspaceId: auth.claims.ws,
+      statusCode: 200,
+      body: res as unknown as Record<string, unknown>,
+    });
+    return tagIdempotencyStatus(response, 'stored');
+  }
+  return response;
+  },
+);

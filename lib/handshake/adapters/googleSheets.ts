@@ -6,7 +6,7 @@
 // Cuarto servicio del paradigma handshake. Sheets es la "DB visual de
 // pobre" de millones de SMBs — penetración real más alta que cualquier
 // otro servicio bridge-able. Caso pivote canónico: SMB con Sheets como
-// CRM o tracking master, Storely sincroniza con su ontology/automation.
+// CRM o tracking master, Node sincroniza con su ontology/automation.
 //
 // Diferencias estructurales con los 3 servicios previos
 // ─────────────────────────────────────────────────────

@@ -135,7 +135,7 @@ import { mergeExecutor } from './services/merge.executor';
 import { waitExecutor } from './services/wait.executor';
 import { aiTransformExecutor } from './services/aiTransform.executor';
 
-// In-Suite (StorelyAI platform automation)
+// In-Suite (Node platform automation)
 import { insuiteExecutor } from './services/insuite.executor';
 import { actionTypeWrapperExecutor } from './actiontype';
 
@@ -354,7 +354,7 @@ const executorMap = new Map<string, ServiceExecutor>([
   ['files', readWriteFileExecutor],                         // alias
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // IN-SUITE (StorelyAI platform nodes)
+  // IN-SUITE (Node platform nodes)
   // ═══════════════════════════════════════════════════════════════════════════
   ['ontologymanager', insuiteExecutor],
   ['objectoperations', insuiteExecutor],

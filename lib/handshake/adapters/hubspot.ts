@@ -6,7 +6,7 @@
 // Quinto servicio del paradigma handshake. Mayor superficie hasta ahora:
 // 23 ops handshake-driven sobre 6 resources (contact, company, deal,
 // ticket, engagement, form). Pivote canónico: SaaS multi-tenant CRM en
-// portales HubSpot — Storely sincroniza ontology + workflow output con
+// portales HubSpot — Node sincroniza ontology + workflow output con
 // el modelo CRM del cliente.
 //
 // Diseño multi-resource consolidado

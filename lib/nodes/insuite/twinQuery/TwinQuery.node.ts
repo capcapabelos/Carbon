@@ -2,7 +2,7 @@ import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const twinQueryNode: INodeTypeDescription = {
   displayName: 'Twin Query',
-  name: 'storely-insuite.twinQuery',
+  name: 'node-insuite.twinQuery',
   icon: 'fa:project-diagram',
   iconColor: '#2d72d2',
   group: ['transform'],
@@ -34,7 +34,7 @@ export const twinQueryNode: INodeTypeDescription = {
     { displayName: 'Project ID', name: 'projectId', type: 'string', default: '', displayOptions: { show: { operation: ['scaffold'] } } },
   ],
   codex: {
-    categories: ['StorelyAI', 'In-Suite'],
+    categories: ['Node', 'In-Suite'],
     alias: ['twin', 'cypher', 'neo4j', 'graph', 'knowledge', 'network'],
   },
 };

@@ -38,7 +38,7 @@ literal `ƒ(${expr})`.
 | `compiler.ts`           | `compile()` — parse + validate + cache. Never throws. Cap `MAX_COMPLEXITY=500`. |
 | `engine.ts`             | `evaluate()` — orquesta sandbox + JSONata. Classifica en success/error/timeout. |
 | `validate-config.ts`    | `validateActionTypeExpressions()` — bulk validator usado en save. |
-| `monaco-jsonata.ts`     | Registración del lenguaje en Monaco + completion provider + temas storely. |
+| `monaco-jsonata.ts`     | Registración del lenguaje en Monaco + completion provider + temas node. |
 
 Barrel: `@/lib/transformations` exporta todo lo público.
 

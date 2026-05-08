@@ -51,7 +51,7 @@ import { Parser } from 'node-sql-parser';
 export type SqlDialect = 'mssql' | 'mysql' | 'postgres';
 
 /**
- * Translate Storely's dialect names to node-sql-parser keys.
+ * Translate Node's dialect names to node-sql-parser keys.
  * Mssql → 'transactsql', MySQL → 'mysql', Postgres → 'postgresql'.
  * Oracle deliberately omitted — not supported by node-sql-parser v5.
  */

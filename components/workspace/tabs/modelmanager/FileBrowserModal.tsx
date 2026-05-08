@@ -150,7 +150,7 @@ export default function FileBrowserModal({
   //   • Search results, browse rows, and selection pills all share the
   //     same set so the OrphanIndicator never disagrees across surfaces.
   //   • Cross-tab refresh: a successful sync rebirth dispatches
-  //     `storely:dataset-rebirth` and the set rebuilds, instantly
+  //     `node:dataset-rebirth` and the set rebuilds, instantly
   //     clearing badges on every row + pill in the open modal.
   // ════════════════════════════════════════════════════════════════════
   const [orphanedFileIds, setOrphanedFileIds] = useState<Set<string>>(new Set());
@@ -190,7 +190,7 @@ export default function FileBrowserModal({
     [orphanedFileIds],
   );
 
-  // The cross-tab `storely:dataset-rebirth` listener lives further down in
+  // The cross-tab `node:dataset-rebirth` listener lives further down in
   // the file body — it depends on fetchFiles / fetchProjects / doSearch
   // which are declared after this section. Keeping the listener after them
   // avoids temporal-dead-zone references in the dependency array.
@@ -250,7 +250,7 @@ export default function FileBrowserModal({
   }, [searchQuery, doSearch]);
 
   // ── Cross-tab refresh on dataset rebirth ──
-  // When SourceDetailView dispatches `storely:dataset-rebirth` after a
+  // When SourceDetailView dispatches `node:dataset-rebirth` after a
   // successful sync that re-parented an orphaned dataset, we refresh
   // BOTH the centralised orphan set AND whichever browse/search view
   // is currently loaded. The combined refresh ensures `metadata.orphaned`
@@ -270,8 +270,8 @@ export default function FileBrowserModal({
         fetchProjects();
       }
     };
-    window.addEventListener('storely:dataset-rebirth', handler);
-    return () => window.removeEventListener('storely:dataset-rebirth', handler);
+    window.addEventListener('node:dataset-rebirth', handler);
+    return () => window.removeEventListener('node:dataset-rebirth', handler);
   }, [refreshOrphanFlags, isInSearch, searchQuery, navProjectId, folderStack, fetchFiles, fetchProjects, doSearch]);
 
   // ── Navigation ──

@@ -903,15 +903,15 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
   useEffect(() => { fetchDatasets(); }, [fetchDatasets]);
 
   // ── Cross-tab refetch on dataset rebirth ──
-  // SourceDetailView dispatches `storely:dataset-rebirth` after a successful
+  // SourceDetailView dispatches `node:dataset-rebirth` after a successful
   // sync run that refreshed an orphaned dataset. We refresh the sidebar
   // list so the orphan badge disappears in real-time without requiring
   // a manual reload. The /api/datasets endpoint runs the canonical orphan
   // enricher, so the new state is always coherent.
   useEffect(() => {
     const handler = () => { fetchDatasets(); };
-    window.addEventListener('storely:dataset-rebirth', handler);
-    return () => window.removeEventListener('storely:dataset-rebirth', handler);
+    window.addEventListener('node:dataset-rebirth', handler);
+    return () => window.removeEventListener('node:dataset-rebirth', handler);
   }, [fetchDatasets]);
 
   const fetchRows = useCallback(async () => {

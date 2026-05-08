@@ -28,6 +28,13 @@ import {
   sendSnippetToTab,
   type OpenNotebookTab,
 } from '@/lib/jupyter/lab-bridge';
+import {
+  buildDatasetReadSnippet,
+  buildDatasetWriteSnippet,
+  buildFilesDownloadSnippet,
+  type SnippetDatasetFormat,
+  type SnippetWriteKind,
+} from '@/lib/sdk/snippets';
 import sp from './sidePanel.module.css';
 import type { RailPanelBodyProps } from './panels';
 
@@ -213,78 +220,19 @@ function NotebookTabsMenu({
 // services/jupyterhub/requirements.txt) — no install hint needed.
 // ─────────────────────────────────────────────────────────────────
 
-type DatasetFormat = 'pandas' | 'polars';
-type DatasetWriteType = 'tabular' | 'non-tabular';
+// Phase 5 hardening: snippet builders moved to the canonical
+// lib/sdk/snippets module. UI-side identifier sanitisation, Python
+// string-literal escaping, and SDK-policy defaults all live there;
+// this component just wires inputs to the typed builder API.
+//
+// Convenience aliases so the existing JSX keeps reading naturally.
+type DatasetFormat = SnippetDatasetFormat;
+type DatasetWriteType = SnippetWriteKind;
 
-// Plain-text snippet builders. Kept separate from the JSX render
-// (which decorates each token with a span for syntax coloring) so
-// the version sent to the iframe is the canonical one. If the JSX
-// drifts, only its preview is wrong — the executed code stays right.
-
-function buildReadSnippet(opts: {
-  sourceName: string;
-  varName: string;
-  format: DatasetFormat;
-}): string {
-  return [
-    'from node.transforms import Dataset',
-    '',
-    `${opts.varName} = Dataset.get("${opts.sourceName}").read_table(format="${opts.format}")`,
-  ].join('\n');
-}
-
-function buildWriteSnippet(opts: {
-  sourceName: string;
-  varName: string;
-  type: DatasetWriteType;
-  pythonVar: string;
-}): string {
-  const method = opts.type === 'tabular' ? 'write_table' : 'write_files';
-  const arg = opts.pythonVar || 'python_variable';
-  return [
-    'from node.transforms import Dataset',
-    '',
-    `${opts.varName} = Dataset.get("${opts.sourceName}")`,
-    `${opts.varName}.${method}(${arg})`,
-  ].join('\n');
-}
-
-function buildFilesReadSnippet(opts: {
-  alias: string;
-  varName: string;
-}): string {
-  return [
-    'from node.transforms import Dataset',
-    '',
-    `${opts.varName} = Dataset.get("${opts.alias}")`,
-    `${opts.varName}_files = ${opts.varName}.files().download()`,
-  ].join('\n');
-}
-
-// User-created datasets (uploaded from computer or empty datasets
-// created via "Write to dataset") render a writer-only card whose
-// snippet adapts to the chosen Dataset type. Tabular → write_table
-// with a python variable; non-tabular → upload_directory with a
-// local path.
-function buildUserDatasetWriterSnippet(opts: {
-  alias: string;
-  varName: string;
-  type: 'tabular' | 'non-tabular';
-  pythonVar: string;
-  filePath: string;
-}): string {
-  const arg =
-    opts.type === 'tabular'
-      ? (opts.pythonVar.trim() || 'python_variable')
-      : `"${opts.filePath.trim() || 'local_dir_or_file_path'}"`;
-  const method = opts.type === 'tabular' ? 'write_table' : 'upload_directory';
-  return [
-    'from node.transforms import Dataset',
-    '',
-    `${opts.varName} = Dataset.get("${opts.alias}")`,
-    `${opts.varName}.${method}(${arg})`,
-  ].join('\n');
-}
+// `write_files` is a tabbed-view-only label retained for the JSX
+// (the user sees "write_files" in the highlighted preview when the
+// dataset is non-tabular). The executed snippet lands as
+// `upload_directory(...)` per the canonical builder.
 
 const USER_DATASET_TYPE_OPTIONS: { value: 'tabular' | 'non-tabular'; label: string; hint: string }[] = [
   { value: 'tabular',     label: 'Tabular dataset',     hint: 'Write dataframes' },
@@ -560,8 +508,17 @@ function ExpandedItemView({
             onClose={() => setCellMenuOpen(false)}
             onSelect={async (tab) => {
               const code = isRead
-                ? buildReadSnippet({ sourceName, varName, format: readFormat })
-                : buildWriteSnippet({ sourceName, varName, type: writeType, pythonVar });
+                ? buildDatasetReadSnippet({
+                    datasetName: sourceName,
+                    varName,
+                    format: readFormat,
+                  })
+                : buildDatasetWriteSnippet({
+                    datasetName: sourceName,
+                    varName,
+                    kind: writeType,
+                    source: pythonVar,
+                  });
 
               // eslint-disable-next-line no-console
               console.info('%c[drop-snippet] → START', 'color:#3b82f6;font-weight:bold', {
@@ -720,12 +677,14 @@ function WriterOnlyExpandedView({
   const activeOption =
     USER_DATASET_TYPE_OPTIONS.find((o) => o.value === datasetType) ?? USER_DATASET_TYPE_OPTIONS[0];
 
-  const snippet = buildUserDatasetWriterSnippet({
-    alias: sourceName,
+  const snippet = buildDatasetWriteSnippet({
+    datasetName: sourceName,
     varName,
-    type: datasetType,
-    pythonVar,
-    filePath,
+    kind: datasetType,
+    // Tabular datasets emit a python variable; non-tabular ones
+    // emit a path string. The canonical builder discriminates on
+    // ``kind`` and routes the value accordingly.
+    source: datasetType === 'tabular' ? pythonVar : filePath,
   });
 
   // Close the type dropdown on outside click.
@@ -1002,7 +961,10 @@ function ImportDatasetView({
 
   const finalAlias = importedItem?.dataset?.name ?? importedItem?.dataset?.displayName ?? alias;
   const varName = pythonSafeName(finalAlias);
-  const snippet = buildFilesReadSnippet({ alias: finalAlias, varName });
+  const snippet = buildFilesDownloadSnippet({
+    datasetName: finalAlias,
+    varName,
+  });
 
   async function handleAdd() {
     setPhase('uploading');
@@ -1275,12 +1237,16 @@ function WriteToDatasetView({
 
   const alias = datasetName;
   const varName = pythonSafeName(alias);
+  // Display-only value for the syntax-highlighted preview. The
+  // canonical builder applies its own ``sanitizePythonIdentifier``
+  // before emitting the executed snippet, so an invalid pythonVar
+  // here just means the preview shows the placeholder.
   const snippetArg = pythonVar.trim() || 'python_variable';
-  const snippet = buildWriteSnippet({
-    sourceName: alias,
+  const snippet = buildDatasetWriteSnippet({
+    datasetName: alias,
     varName,
-    type: 'tabular',
-    pythonVar: snippetArg,
+    kind: 'tabular',
+    source: pythonVar,
   });
 
   async function handleAdd() {

@@ -705,8 +705,8 @@ export default function SourceDetailView({
 
   useEffect(() => {
     const handler = () => { refreshDatasetOrphanFlags(); refreshSyncFiles(); };
-    window.addEventListener('storely:dataset-rebirth', handler);
-    return () => window.removeEventListener('storely:dataset-rebirth', handler);
+    window.addEventListener('node:dataset-rebirth', handler);
+    return () => window.removeEventListener('node:dataset-rebirth', handler);
   }, [refreshDatasetOrphanFlags, refreshSyncFiles]);
 
   // ============================================================================
@@ -964,7 +964,7 @@ export default function SourceDetailView({
       // badge clears in place when a sync rebirths an orphaned dataset.
       // Listening side is decoupled — each view subscribes individually.
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('storely:dataset-rebirth'));
+        window.dispatchEvent(new CustomEvent('node:dataset-rebirth'));
       }
     }
   }, [onSyncComplete]);

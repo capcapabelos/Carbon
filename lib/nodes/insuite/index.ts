@@ -1,5 +1,5 @@
 // lib/nodes/insuite/index.ts
-// In-Suite Nodes — automate StorelyAI platform features from Canvas Workflows
+// In-Suite Nodes — automate Node platform features from Canvas Workflows
 
 import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 

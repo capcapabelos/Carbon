@@ -2,7 +2,7 @@ import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const objectOperationsNode: INodeTypeDescription = {
   displayName: 'Object Operations',
-  name: 'storely-insuite.objectOperations',
+  name: 'node-insuite.objectOperations',
   icon: 'fa:cube',
   iconColor: '#E07B39',
   group: ['transform'],
@@ -42,7 +42,7 @@ export const objectOperationsNode: INodeTypeDescription = {
     { displayName: 'Object IDs', name: 'objectIds', type: 'string', default: '', displayOptions: { show: { operation: ['delete'] } }, description: 'Comma-separated IDs to delete' },
   ],
   codex: {
-    categories: ['StorelyAI', 'In-Suite'],
+    categories: ['Node', 'In-Suite'],
     alias: ['object', 'entity', 'instance', 'CRUD', 'knowledge graph'],
   },
 };

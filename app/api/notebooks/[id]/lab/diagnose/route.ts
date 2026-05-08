@@ -4,7 +4,7 @@
 //
 // Diagnostic endpoint that fetches the user-server's lab page HTML
 // (server-side, with the platform token) and looks for the sentinel
-// markers each Storely-injected extension plants. Designed to answer
+// markers each Node-injected extension plants. Designed to answer
 // "is the snippet-bridge actually present in the iframe HTML?"
 // without making the operator switch to the iframe DevTools console.
 //
@@ -29,7 +29,7 @@
 //       isn't applying (JupyterLab API breakage).
 //
 //   allowlistInjected=true with empty allowlist value
-//     → Extensions loaded but STORELY_BRIDGE_ORIGINS env var is
+//     → Extensions loaded but NODE_BRIDGE_ORIGINS env var is
 //       empty. NEXT_PUBLIC_APP_URL on the Hub deployment is missing
 //       or doesn't match where the parent runs.
 
@@ -41,11 +41,11 @@ import { fetchLabPage } from '@/lib/notebooks/jupyterContents';
 import { HubError } from '@/lib/notebooks/jupyterContents.errors';
 
 function extractAllowlist(html: string): string | null {
-  // The injected JS sets either `window.__storelyAllowedOrigins = [...]`
-  // or `window.__storelyAllowedOrigins = (window.__storelyAllowedOrigins || []).concat([...])`.
+  // The injected JS sets either `window.__nodeAllowedOrigins = [...]`
+  // or `window.__nodeAllowedOrigins = (window.__nodeAllowedOrigins || []).concat([...])`.
   // Match the JSON array literal — the array body is what tells us
   // whether NEXT_PUBLIC_APP_URL propagated.
-  const m = html.match(/__storelyAllowedOrigins[^[]*(\[[^\]]*\])/);
+  const m = html.match(/__nodeAllowedOrigins[^[]*(\[[^\]]*\])/);
   return m ? m[1] : null;
 }
 
@@ -103,10 +103,10 @@ export async function GET(
           // First 400 chars so we can tell at a glance whether this
           // is the real lab page, a Hub login redirect, or an error.
           headPreview: html.slice(0, 400),
-          themeBridgeInjected: html.includes('__storelyThemeBridge'),
-          snippetBridgeInjected: html.includes('__storelySnippetBridge'),
-          tabsEventsHookInjected: html.includes('__storelyTabsEventsWired'),
-          allowlistInjected: html.includes('__storelyAllowedOrigins'),
+          themeBridgeInjected: html.includes('__nodeThemeBridge'),
+          snippetBridgeInjected: html.includes('__nodeSnippetBridge'),
+          tabsEventsHookInjected: html.includes('__nodeTabsEventsWired'),
+          allowlistInjected: html.includes('__nodeAllowedOrigins'),
           allowlistValue: extractAllowlist(html),
           error: p.error,
         };
@@ -175,7 +175,7 @@ function deriveVerdict(
     return 'NO_LAB_PAGE_REACHED — none of the probed variants returned a real-sized lab HTML. Either the named server is paused, the platform token lacks access:servers scope, or JupyterHub is rerouting our request to a login/error page. Inspect each probedVariants entry: status, contentType, title and headPreview tell us which page we are actually getting.';
   }
   if (!theme && !snippet) {
-    return 'BOTH_EXTENSIONS_MISSING — got the lab page but neither extension patched LabHandler. Check Hub startup logs for `storely-*-bridge: LabHandler patched` (presence) or `LabHandler import failed` warnings.';
+    return 'BOTH_EXTENSIONS_MISSING — got the lab page but neither extension patched LabHandler. Check Hub startup logs for `node-*-bridge: LabHandler patched` (presence) or `LabHandler import failed` warnings.';
   }
   if (theme && !snippet) {
     return 'SNIPPET_BRIDGE_ONLY_MISSING — theme-bridge patches LabHandler but snippet-bridge does not. The pip install of services/jupyterhub/extensions/snippet-bridge failed in the Hub image, OR _load_jupyter_server_extension raised an import error specific to snippet-bridge. Check Hub startup logs for the warning line.';
@@ -186,7 +186,7 @@ function deriveVerdict(
   // Both present.
   const allowlistEmpty = !allowlist || allowlist === '[]' || allowlist.trim() === '[]';
   if (allowlistEmpty) {
-    return 'EXTENSIONS_PRESENT_BUT_ALLOWLIST_EMPTY — STORELY_SNIPPET_BRIDGE_ORIGINS resolved to empty. Set NEXT_PUBLIC_APP_URL on the Hub deployment to the parent app URL(s).';
+    return 'EXTENSIONS_PRESENT_BUT_ALLOWLIST_EMPTY — NODE_SNIPPET_BRIDGE_ORIGINS resolved to empty. Set NEXT_PUBLIC_APP_URL on the Hub deployment to the parent app URL(s).';
   }
-  return 'EXTENSIONS_PRESENT — bridge JS should be running. If the picker still does not auto-insert, the bug is at runtime: open the iframe console and look for [storely-snippet-bridge] warnings, or check if the parent origin matches the allowlist.';
+  return 'EXTENSIONS_PRESENT — bridge JS should be running. If the picker still does not auto-insert, the bug is at runtime: open the iframe console and look for [node-snippet-bridge] warnings, or check if the parent origin matches the allowlist.';
 }

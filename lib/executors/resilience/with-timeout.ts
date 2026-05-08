@@ -19,7 +19,7 @@
 //
 // Por qué no AbortSignal.any()
 // ───────────────────────────
-// Node 19.7+ sólo. storelyAI corre en Node 18 en Vercel y workers;
+// Node 19.7+ sólo. Node corre en Node 18 en Vercel y workers;
 // implementamos chain manual con addEventListener.
 // ═══════════════════════════════════════════════════════════════════
 

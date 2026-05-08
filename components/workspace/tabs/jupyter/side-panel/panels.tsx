@@ -6,13 +6,13 @@
 // is the contract — UI labels and icons can change without rippling.
 
 import type React from 'react';
-import { Database, LayoutGrid, Package } from 'lucide-react';
 
-import DashboardsPanel from './DashboardsPanel';
+import { renderIconByName } from '../../modelmanager/objecttype/IconColorPicker';
 import DatasetsPanel from './DatasetsPanel';
 import LibrariesPanel from './LibrariesPanel';
+import SdkPanel from './SdkPanel';
 
-export type RailPanelId = 'datasets' | 'libraries' | 'dashboards';
+export type RailPanelId = 'datasets' | 'libraries' | 'sdk';
 
 export interface RailPanelBodyProps {
   notebookId: string;
@@ -25,10 +25,15 @@ export interface RailPanel {
   Body: React.ComponentType<RailPanelBodyProps>;
 }
 
+const DatabaseIcon = ({ size }: { size?: number }) => renderIconByName('database', size);
+const BoxIcon = ({ size }: { size?: number }) => renderIconByName('box', size);
+// Amber matches WorkspaceShell's model/cube colour (C.model)
+const CubeIcon = ({ size }: { size?: number }) => renderIconByName('cube', size, '#E07B39');
+
 export const RAIL_PANELS: readonly RailPanel[] = [
-  { id: 'datasets',   label: 'Datasets',   icon: Database,   Body: DatasetsPanel },
-  { id: 'libraries',  label: 'Libraries',  icon: Package,    Body: LibrariesPanel },
-  { id: 'dashboards', label: 'Dashboards', icon: LayoutGrid, Body: DashboardsPanel },
+  { id: 'datasets',  label: 'Datasets',  icon: DatabaseIcon, Body: DatasetsPanel },
+  { id: 'libraries', label: 'Libraries', icon: BoxIcon,      Body: LibrariesPanel },
+  { id: 'sdk',       label: 'SDK',       icon: CubeIcon,     Body: SdkPanel },
 ] as const;
 
 export function getRailPanel(id: RailPanelId | null): RailPanel | null {

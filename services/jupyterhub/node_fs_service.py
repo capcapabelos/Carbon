@@ -1,5 +1,5 @@
-"""storely_fs_service.py — JupyterHub managed service that handles
-filesystem-level cleanup for storelyAI artifacts.
+"""node_fs_service.py — JupyterHub managed service that handles
+filesystem-level cleanup for Node artifacts.
 
 The Hub-API alone does not let us remove a per-artifact workspace
 directory (`/workspace/<workspace_id>/<server_name>/`). The Hub stops
@@ -7,14 +7,14 @@ the named server but the directory persists on the volume. To close
 the loop we run a tiny Tornado service inside the same container
 (same volume mount) and let the Next backend hit:
 
-    DELETE /services/storely-platform/workspace/<workspace_id>/<server_name>
+    DELETE /services/node-platform/workspace/<workspace_id>/<server_name>
 
 …which the Hub proxies to this service at /workspace/<ws>/<sn>.
 
 Auth: header `Authorization: token <X>` where X must equal the
 JUPYTERHUB_PLATFORM_TOKEN env var (the same token Next uses to call
 the Hub API). The Hub validates the caller's scope
-(`access:services!service=storely-platform`) before proxying.
+(`access:services!service=node-platform`) before proxying.
 
 Path safety: both segments are validated — the workspace_id against
 [A-Za-z0-9_-]+ and the server name against the canonical UUID-v4
@@ -41,7 +41,13 @@ logger = logging.getLogger(__name__)
 
 PLATFORM_TOKEN = (os.environ.get("JUPYTERHUB_PLATFORM_TOKEN", "") or "").strip()
 WORKSPACE_ROOT = Path("/workspace")
-SERVICE_PORT = int(os.environ.get("STORELY_FS_PORT", "9080"))
+# Phase 6 dual-emit: prefer NODE_FS_PORT, fall back to legacy STORELY_FS_PORT.
+# Drop the fallback once every Hub deployment emits NODE_* exclusively.
+SERVICE_PORT = int(
+    os.environ.get("NODE_FS_PORT")
+    or os.environ.get("STORELY_FS_PORT")
+    or "9080"
+)
 
 UUID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -131,17 +137,17 @@ class HealthHandler(RequestHandler):
 
 
 def make_app() -> Application:
-    """Tornado app for the storely-platform managed service.
+    """Tornado app for the node-platform managed service.
 
     Routing tolerance: JupyterHub's ConfigurableHTTPProxy forwards
-    /services/storely-platform/X to this service WITHOUT stripping
-    the /services/storely-platform/ prefix from the path. So we
+    /services/node-platform/X to this service WITHOUT stripping
+    the /services/node-platform/ prefix from the path. So we
     register every route TWICE — once at the bare path (in case a
     future JupyterHub or alternate proxy strips the prefix) and once
-    with the explicit /services/storely-platform/ prefix that we see
+    with the explicit /services/node-platform/ prefix that we see
     in production today. Whichever the proxy hands us, one matches.
 
-    Without this, every Vercel-side call to the storely-fs service
+    Without this, every Vercel-side call to the node-fs service
     (manifest bootstrap, hard-delete workspace cleanup, etc) returns
     Tornado's default 404 HTML, even though the Hub-level routing
     succeeded.
@@ -151,7 +157,7 @@ def make_app() -> Application:
         (r"/workspace/([^/]+)/([^/]+)", WorkspaceDirHandler),
     ]
     prefixed = [
-        (rf"/services/storely-platform{pattern}", handler)
+        (rf"/services/node-platform{pattern}", handler)
         for pattern, handler in routes
     ]
     return Application(
@@ -164,8 +170,12 @@ def make_app() -> Application:
 
 def main() -> None:
     logging.basicConfig(
-        level=os.environ.get("STORELY_FS_LOG_LEVEL", "INFO"),
-        format="[%(levelname)s %(asctime)s storely-fs] %(message)s",
+        level=(
+            os.environ.get("NODE_FS_LOG_LEVEL")
+            or os.environ.get("STORELY_FS_LOG_LEVEL")
+            or "INFO"
+        ),
+        format="[%(levelname)s %(asctime)s node-fs] %(message)s",
     )
 
     if not PLATFORM_TOKEN:
@@ -173,7 +183,7 @@ def main() -> None:
         # _is_authorized would 401 every call anyway, but failing here
         # is louder than a 401 wall.
         raise SystemExit(
-            "JUPYTERHUB_PLATFORM_TOKEN is required for storely_fs_service. "
+            "JUPYTERHUB_PLATFORM_TOKEN is required for node_fs_service. "
             "Set it on both the Hub deployment AND the Next deployment "
             "(same value), then restart the Hub.",
         )
@@ -181,9 +191,9 @@ def main() -> None:
     app = make_app()
     # Bind to localhost only — only the Hub (in the same container) is
     # supposed to talk to this service. External traffic flows through
-    # /services/storely-platform/* on the Hub which the Hub proxies.
+    # /services/node-platform/* on the Hub which the Hub proxies.
     app.listen(SERVICE_PORT, address="127.0.0.1")
-    logger.info("storely-fs listening on http://127.0.0.1:%d", SERVICE_PORT)
+    logger.info("node-fs listening on http://127.0.0.1:%d", SERVICE_PORT)
     IOLoop.current().start()
 
 

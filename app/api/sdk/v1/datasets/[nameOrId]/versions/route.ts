@@ -20,6 +20,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { authenticateSdkRequest } from '@/lib/sdk/auth';
 import { sdkError } from '@/lib/sdk/error';
+import { withSdkInstrumentation, setSdkRequestScope } from '@/lib/sdk/instrumentation';
 import { resolveDatasetForKernel } from '@/lib/sdk/resolveDatasetForKernel';
 import type {
   DatasetVersion,
@@ -30,12 +31,15 @@ import type {
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 500;
 
-export async function GET(
-  req: NextRequest,
-  { params }: { params: Promise<{ nameOrId: string }> },
-) {
+export const GET = withSdkInstrumentation(
+  'GET /datasets/:ref/versions',
+  async (
+    req: NextRequest,
+    { params }: { params: Promise<{ nameOrId: string }> },
+  ) => {
   const auth = await authenticateSdkRequest(req);
   if (!auth.ok) return auth.response;
+  setSdkRequestScope({ workspaceId: auth.claims.ws });
 
   const { nameOrId } = await params;
   const ref = nameOrId.trim();
@@ -69,6 +73,8 @@ export async function GET(
       "Dataset is not in the kernel's workspace",
     );
   }
+
+  setSdkRequestScope({ datasetId: resolved.dataset.id });
 
   // Fetch one extra row beyond the requested limit so we can report
   // hasMore without a separate COUNT round-trip.
@@ -108,4 +114,5 @@ export async function GET(
   return NextResponse.json(res, {
     headers: { 'Cache-Control': 'no-store, max-age=0' },
   });
-}
+  },
+);

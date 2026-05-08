@@ -24,7 +24,7 @@ export const jiraTriggerAdapter: TriggerAdapter = {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        name: 'StorelyAI',
+        name: 'Node',
         url: webhookUrl,
         events: nodeParams.events || ['jira:issue_created'],
         excludeBody: false,

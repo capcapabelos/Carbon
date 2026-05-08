@@ -805,7 +805,7 @@ export default function ProjectDetailView({
       // file may have changed state. Cheap to dispatch unconditionally —
       // listeners only refetch when they need to.
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('storely:source-files-changed'));
+        window.dispatchEvent(new CustomEvent('node:source-files-changed'));
       }
     } catch { toast.error('Failed to restore'); }
   }, [userId, fetchSection, fetchFiles, currentParentId]);
@@ -1412,7 +1412,7 @@ export default function ProjectDetailView({
               // disconnected source disappears from the connected list
               // immediately, without waiting for a manual refresh.
               if (typeof window !== 'undefined') {
-                window.dispatchEvent(new CustomEvent('storely:source-files-changed'));
+                window.dispatchEvent(new CustomEvent('node:source-files-changed'));
               }
               setSourceDeleteTarget(null);
             }}

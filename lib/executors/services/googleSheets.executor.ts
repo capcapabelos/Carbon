@@ -36,7 +36,7 @@ export const googleSheetsExecutor: ServiceExecutor = {
   // Más penetración real que Airtable (gratuito + Google Workspace).
   // Caso pivote: startups pre-seed/seed con Sheets como CRM, ops teams
   // con tracking que escapa al ERP, local businesses, marketing agencies.
-  // Pattern canónico: Sheets como source of truth + Storely automation.
+  // Pattern canónico: Sheets como source of truth + Node automation.
   // Cada sheet = OT efectivo, cada row = entidad de negocio modelable.
   supportedContracts: ['governed', 'reciprocal', 'inbound', 'outbound'],
 

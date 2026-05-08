@@ -31,7 +31,13 @@ import ServerStatus from './ServerStatus';
 import SidePanel from './side-panel/SidePanel';
 import { RAIL_PANELS, type RailPanelId } from './side-panel/panels';
 import { useNotebookServerLifecycle } from './useNotebookServerLifecycle';
+import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
+import BranchesView from './BranchesView';
+import PullRequestsView from './PullRequestsView';
 import styles from './jupyter.module.css';
+
+const GitBranchIcon = ({ size }: { size?: number }) => renderIconByName('git-branch', size);
+const GitPullIcon = ({ size }: { size?: number }) => renderIconByName('git-pull', size);
 
 
 // ─────────────────────────────────────────────────────────────────
@@ -81,6 +87,8 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
 
   const [selected, setSelected] = useState<Notebook | null>(null);
   const [activePanel, setActivePanel] = useState<RailPanelId | null>(null);
+  const [branchesOpen, setBranchesOpen] = useState(false);
+  const [pullRequestsOpen, setPullRequestsOpen] = useState(false);
 
   // Real lifecycle: GET /api/notebooks/:id/server with adaptive
   // polling + visibility-based check. Drives the iframe overlay +
@@ -111,6 +119,8 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
   const handleBack = useCallback(() => {
     setSelected(null);
     closePanel();
+    setBranchesOpen(false);
+    setPullRequestsOpen(false);
   }, [closePanel]);
 
   // ── Loading: Clerk hydration ──
@@ -183,28 +193,38 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
         }
       >
         <div className={styles.embedBody}>
-          <EmbedLeftRail
-            activePanel={activePanel}
-            onTogglePanel={togglePanel}
-          />
-          <SidePanel
-            activePanel={activePanel}
-            notebookId={selected.id}
-            onClose={closePanel}
-          />
-          <div className={styles.embedFrame}>
-            <div className={styles.embedFrameInner}>
-              <JupyterEmbed
-                hubUrl={hubUrl}
-                serverName={selected.id}
-                embedKey={selected.id}
-                lifecycleStatus={lifecycle.status}
-                lifecycleError={lifecycle.error}
-                onResume={lifecycle.resume}
-                onRetry={lifecycle.refresh}
+          {branchesOpen ? (
+            <BranchesView onBack={() => setBranchesOpen(false)} />
+          ) : pullRequestsOpen ? (
+            <PullRequestsView onBack={() => setPullRequestsOpen(false)} />
+          ) : (
+            <>
+              <EmbedLeftRail
+                activePanel={activePanel}
+                onTogglePanel={togglePanel}
+                onOpenBranches={() => setBranchesOpen(true)}
+                onOpenPullRequests={() => setPullRequestsOpen(true)}
               />
-            </div>
-          </div>
+              <SidePanel
+                activePanel={activePanel}
+                notebookId={selected.id}
+                onClose={closePanel}
+              />
+              <div className={styles.embedFrame}>
+                <div className={styles.embedFrameInner}>
+                  <JupyterEmbed
+                    hubUrl={hubUrl}
+                    serverName={selected.id}
+                    embedKey={selected.id}
+                    lifecycleStatus={lifecycle.status}
+                    lifecycleError={lifecycle.error}
+                    onResume={lifecycle.resume}
+                    onRetry={lifecycle.refresh}
+                  />
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </Shell>
     );
@@ -263,9 +283,13 @@ function Shell({
 function EmbedLeftRail({
   activePanel,
   onTogglePanel,
+  onOpenBranches,
+  onOpenPullRequests,
 }: {
   activePanel: RailPanelId | null;
   onTogglePanel: (id: RailPanelId) => void;
+  onOpenBranches: () => void;
+  onOpenPullRequests: () => void;
 }) {
   return (
     <nav className={styles.leftRail} aria-label="Notebook tools">
@@ -279,6 +303,8 @@ function EmbedLeftRail({
             onClick={() => onTogglePanel(p.id)}
           />
         ))}
+        <RailItem icon={GitBranchIcon} label="Branches" onClick={onOpenBranches} />
+        <RailItem icon={GitPullIcon} label="Pull requests" onClick={onOpenPullRequests} />
       </div>
       <div className={styles.railGroupBottom}>
         <RailItem icon={Settings} label="Notebook settings" disabled />

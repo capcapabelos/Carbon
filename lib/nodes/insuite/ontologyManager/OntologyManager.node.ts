@@ -2,7 +2,7 @@ import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const ontologyManagerNode: INodeTypeDescription = {
   displayName: 'Model Manager',
-  name: 'storely-insuite.ontologyManager',
+  name: 'node-insuite.ontologyManager',
   icon: 'fa:cube',
   iconColor: '#E07B39',
   group: ['transform'],
@@ -84,7 +84,7 @@ export const ontologyManagerNode: INodeTypeDescription = {
     { displayName: 'Dataset ID', name: 'datasetId', type: 'string', default: '', displayOptions: { show: { operation: ['autoDetect'] } }, description: 'Dataset to analyze for auto-detection' },
   ],
   codex: {
-    categories: ['StorelyAI', 'In-Suite'],
+    categories: ['Node', 'In-Suite'],
     alias: ['ontology', 'model', 'object type', 'schema', 'property', 'link type'],
   },
 };
