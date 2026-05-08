@@ -4,7 +4,7 @@
 --
 -- Two background functions + one defensive pg_cron schedule block:
 --
---   reap_archived_branch_overlays(threshold)
+--   reap_archived_branch_overlays(threshold).
 --     Sweeps dataset_branch_rows belonging to workspace_branches in
 --     terminal state (archived | merged) older than `threshold`.
 --     Frees the storage that the coarse-grained COW model accrues.
