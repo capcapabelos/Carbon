@@ -34,6 +34,7 @@ import { useNotebookServerLifecycle } from './useNotebookServerLifecycle';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import BranchesView from './BranchesView';
 import PullRequestsView from './PullRequestsView';
+import BranchSelector from './BranchSelector';
 import styles from './jupyter.module.css';
 
 const GitBranchIcon = ({ size }: { size?: number }) => renderIconByName('git-branch', size);
@@ -179,6 +180,7 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
             </button>
             <span className={styles.breadcrumbSep}>/</span>
             <span className={styles.breadcrumbCurrent} title={selected.name}>{selected.name}</span>
+            <BranchSelector notebookId={selected.id} />
           </>
         }
         actions={
@@ -194,9 +196,9 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
       >
         <div className={styles.embedBody}>
           {branchesOpen ? (
-            <BranchesView onBack={() => setBranchesOpen(false)} />
+            <BranchesView notebookId={selected.id} onBack={() => setBranchesOpen(false)} />
           ) : pullRequestsOpen ? (
-            <PullRequestsView onBack={() => setPullRequestsOpen(false)} />
+            <PullRequestsView notebookId={selected.id} onBack={() => setPullRequestsOpen(false)} />
           ) : (
             <>
               <EmbedLeftRail

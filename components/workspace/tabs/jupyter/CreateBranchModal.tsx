@@ -15,11 +15,13 @@ import { useUser } from '@clerk/nextjs';
 import { X } from 'lucide-react';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 
+import type { WorkspaceBranchDTO } from '@/lib/branches/types';
+
 interface Props {
-  baseBranches: string[];
-  defaultBase?: string;
+  branches: WorkspaceBranchDTO[];
+  defaultBaseId?: string;
   onClose: () => void;
-  onCreate: (params: { base: string; name: string }) => void;
+  onCreate: (params: { parentBranchId: string | null; name: string }) => void;
 }
 
 function isoStamp(): string {
@@ -32,19 +34,22 @@ function isoStamp(): string {
 }
 
 export default function CreateBranchModal({
-  baseBranches,
-  defaultBase,
+  branches,
+  defaultBaseId,
   onClose,
   onCreate,
 }: Props) {
   const { user } = useUser();
   const email = user?.primaryEmailAddress?.emailAddress ?? 'user@unknown';
 
-  const [base, setBase] = useState<string>(
-    defaultBase ?? baseBranches[0] ?? 'master',
-  );
+  const defaultBranch = branches.find((b) => b.isDefault);
+  const fallbackId = defaultBaseId || defaultBranch?.id || branches[0]?.id || null;
+
+  const [baseId, setBaseId] = useState<string | null>(fallbackId);
   const [name, setName] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
+
+  const selectedBranch = branches.find((b) => b.id === baseId);
 
   // Stable across the modal's lifetime — recomputing on every render
   // would tick the seconds field as the user types.
@@ -159,7 +164,9 @@ export default function CreateBranchModal({
                   </span>
                   Branch
                 </span>
-                <span style={{ flex: 1, textAlign: 'left', color: '#111827' }}>{base}</span>
+                <span style={{ flex: 1, textAlign: 'left', color: '#111827' }}>
+                  {selectedBranch?.name || 'main'}
+                </span>
                 <span style={{ color: '#6b7280', fontSize: 10 }}>▾</span>
               </button>
               {dropdownOpen && (
@@ -178,12 +185,12 @@ export default function CreateBranchModal({
                     overflow: 'hidden',
                   }}
                 >
-                  {baseBranches.map((b) => (
+                  {branches.map((b) => (
                     <button
-                      key={b}
+                      key={b.id}
                       type="button"
                       onClick={() => {
-                        setBase(b);
+                        setBaseId(b.id);
                         setDropdownOpen(false);
                       }}
                       style={{
@@ -193,16 +200,16 @@ export default function CreateBranchModal({
                         padding: '6px 10px',
                         fontSize: 13,
                         color: '#111827',
-                        background: b === base ? '#f3f4f6' : 'transparent',
+                        background: b.id === baseId ? '#f3f4f6' : 'transparent',
                         border: 'none',
                         cursor: 'pointer',
                       }}
                       onMouseEnter={(e) => (e.currentTarget.style.background = '#f3f4f6')}
                       onMouseLeave={(e) =>
-                        (e.currentTarget.style.background = b === base ? '#f3f4f6' : 'transparent')
+                        (e.currentTarget.style.background = b.id === baseId ? '#f3f4f6' : 'transparent')
                       }
                     >
-                      {b}
+                      {b.name}
                     </button>
                   ))}
                 </div>
@@ -289,7 +296,7 @@ export default function CreateBranchModal({
             </button>
             <button
               type="button"
-              onClick={() => onCreate({ base, name: finalName })}
+              onClick={() => onCreate({ parentBranchId: baseId, name: finalName })}
               style={{
                 padding: '6px 14px',
                 fontSize: 13,
