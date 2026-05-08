@@ -15,7 +15,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { GitBranch, Plus, Search, Trash2, GitMerge } from 'lucide-react';
-import type { WorkspaceBranch } from '@/lib/branches/types';
+import type { WorkspaceBranchDTO } from '@/lib/branches/types';
 import CreateBranchModal from './CreateBranchModal';
 import styles from './branches.module.css';
 
@@ -24,7 +24,7 @@ interface BranchesViewProps {
 }
 
 export default function BranchesView({ notebookId }: BranchesViewProps) {
-  const [branches, setBranches]           = useState<WorkspaceBranch[]>([]);
+  const [branches, setBranches]           = useState<WorkspaceBranchDTO[]>([]);
   const [currentBranchId, setCurrentBranchId] = useState<string | null>(null);
   const [loading, setLoading]             = useState(true);
   const [error, setError]                 = useState<string | null>(null);
@@ -44,7 +44,7 @@ export default function BranchesView({ notebookId }: BranchesViewProps) {
       );
       const body = await res.json().catch(() => ({} as Record<string, unknown>));
       if (!res.ok) throw new Error(String(body?.message ?? body?.error ?? `HTTP ${res.status}`));
-      setBranches(Array.isArray(body?.branches) ? (body.branches as WorkspaceBranch[]) : []);
+      setBranches(Array.isArray(body?.branches) ? (body.branches as WorkspaceBranchDTO[]) : []);
       setCurrentBranchId((body?.currentBranchId as string | null) ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load branches');
@@ -87,7 +87,7 @@ export default function BranchesView({ notebookId }: BranchesViewProps) {
   }
 
   // ── Archive ──────────────────────────────────────────────────────
-  async function handleArchive(branch: WorkspaceBranch) {
+  async function handleArchive(branch: WorkspaceBranchDTO) {
     const confirmed = window.confirm(
       `Archive branch "${branch.name}"? It will no longer be available for checkout.`,
     );
@@ -197,7 +197,7 @@ export default function BranchesView({ notebookId }: BranchesViewProps) {
 // ─────────────────────────────────────────────────────────────────
 
 interface BranchRowProps {
-  branch: WorkspaceBranch;
+  branch: WorkspaceBranchDTO;
   isActive: boolean;
   isCheckingOut: boolean;
   isArchiving: boolean;

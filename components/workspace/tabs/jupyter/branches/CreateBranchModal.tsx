@@ -12,7 +12,7 @@
 //   Other errors               → shown in a banner
 
 import React, { useEffect, useRef, useState } from 'react';
-import type { WorkspaceBranch } from '@/lib/branches/types';
+import type { WorkspaceBranchDTO } from '@/lib/branches/types';
 import styles from './branches.module.css';
 
 interface CreateBranchModalProps {
@@ -20,9 +20,9 @@ interface CreateBranchModalProps {
   /** Currently active branch — used as default fork-from option. */
   currentBranchId: string | null;
   /** All active branches — populates the "Fork from" dropdown. */
-  branches: WorkspaceBranch[];
+  branches: WorkspaceBranchDTO[];
   onClose: () => void;
-  onCreated: (branch: WorkspaceBranch) => void;
+  onCreated: (branch: WorkspaceBranchDTO) => void;
 }
 
 export default function CreateBranchModal({
@@ -85,7 +85,7 @@ export default function CreateBranchModal({
         return;
       }
 
-      onCreated(body.branch as WorkspaceBranch);
+      onCreated(body.branch as WorkspaceBranchDTO);
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : 'Unknown error');
     } finally {

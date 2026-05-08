@@ -11,7 +11,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, GitBranch } from 'lucide-react';
-import type { WorkspaceBranch } from '@/lib/branches/types';
+import type { WorkspaceBranchDTO } from '@/lib/branches/types';
 import styles from './branches.module.css';
 
 interface BranchSelectorProps {
@@ -19,7 +19,7 @@ interface BranchSelectorProps {
 }
 
 export default function BranchSelector({ notebookId }: BranchSelectorProps) {
-  const [branches, setBranches]           = useState<WorkspaceBranch[]>([]);
+  const [branches, setBranches]           = useState<WorkspaceBranchDTO[]>([]);
   const [currentBranchId, setCurrentBranchId] = useState<string | null>(null);
   const [loading, setLoading]             = useState(true);
   const [open, setOpen]                   = useState(false);
@@ -36,7 +36,7 @@ export default function BranchSelector({ notebookId }: BranchSelectorProps) {
       );
       const body = await res.json().catch(() => ({} as Record<string, unknown>));
       if (!res.ok) return;
-      setBranches(Array.isArray(body?.branches) ? (body.branches as WorkspaceBranch[]) : []);
+      setBranches(Array.isArray(body?.branches) ? (body.branches as WorkspaceBranchDTO[]) : []);
       setCurrentBranchId((body?.currentBranchId as string | null) ?? null);
     } finally {
       setLoading(false);
