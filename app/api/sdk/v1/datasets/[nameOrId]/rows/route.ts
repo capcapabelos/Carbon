@@ -84,6 +84,8 @@ export const GET = withSdkInstrumentation(
     // inheritance from main).
     const branchId = auth.claims.br;
     let useOverlay = false;
+    let rowCount = ds.rowCount;
+    let currentTransactionId = ds.currentTransactionId;
 
     if (branchId) {
       // Validate branch is still active — 409 if archived.
@@ -104,15 +106,26 @@ export const GET = withSdkInstrumentation(
         // Check if this branch has an override for this dataset (any committed transaction).
         // We cannot just check if dataset_branch_rows > 0 because an empty overlay (0 rows)
         // is a valid override (e.g. user cleared the dataset on this branch).
-        const { count: txn_count } = await supabaseAdmin
+        const { data: latestTxns } = await supabaseAdmin
           .from('sdk_dataset_transactions')
-          .select('*', { count: 'exact', head: true })
+          .select('id')
           .eq('branch_id', branchId)
           .eq('dataset_id', ds.id)
-          .eq('status', 'committed');
+          .eq('status', 'committed')
+          .order('committed_at', { ascending: false })
+          .limit(1);
 
-        if (txn_count != null && txn_count > 0) {
+        if (latestTxns && latestTxns.length > 0) {
           useOverlay = true;
+          currentTransactionId = latestTxns[0].id;
+
+          const { count: overlayCount } = await supabaseAdmin
+            .from('dataset_branch_rows')
+            .select('*', { count: 'exact', head: true })
+            .eq('branch_id', branchId)
+            .eq('dataset_id', ds.id);
+          
+          rowCount = overlayCount ?? 0;
         }
       }
     }
@@ -121,7 +134,12 @@ export const GET = withSdkInstrumentation(
     // for it; everyone else gets the legacy paginated JSON.
     const accept = (req.headers.get('accept') || '').toLowerCase();
     if (accept.includes('application/x-ndjson')) {
-      return streamNdjson(ds, useOverlay ? branchId : undefined);
+      return streamNdjson(
+        ds,
+        useOverlay ? branchId : undefined,
+        rowCount,
+        currentTransactionId
+      );
     }
 
     // ── Legacy paginated JSON path ────────────────────────────────
@@ -179,7 +197,7 @@ export const GET = withSdkInstrumentation(
       name: ds.name,
       schema: normalizeColumns(ds.schema),
       rows,
-      rowCount: ds.rowCount,
+      rowCount,
       hasMore,
       transactionId,
       pagination: { limit, offset },
@@ -217,7 +235,12 @@ export const GET = withSdkInstrumentation(
 // and enqueues one batch of NDJSON lines. Memory bounded by
 // STREAM_CHUNK_ROWS at any moment.
 
-function streamNdjson(ds: ResolvedDataset, overlayBranchId?: string): NextResponse {
+function streamNdjson(
+  ds: ResolvedDataset,
+  overlayBranchId?: string,
+  rowCount?: number,
+  currentTransactionId?: string | null
+): NextResponse {
   const schemaJson = JSON.stringify(normalizeColumns(ds.schema));
   const schemaB64 = Buffer.from(schemaJson, 'utf-8').toString('base64');
 
@@ -307,11 +330,11 @@ function streamNdjson(ds: ResolvedDataset, overlayBranchId?: string): NextRespon
       'Content-Type': 'application/x-ndjson; charset=utf-8',
       'Cache-Control': 'no-store, max-age=0',
       'X-Node-Schema': schemaB64,
-      'X-Node-Row-Count': String(ds.rowCount),
+      'X-Node-Row-Count': String(rowCount ?? ds.rowCount),
       // Initial transaction id from the dataset pointer; the actual
       // tx of the rows on the wire is updated as we stream and
       // surfaces on the last row's metadata if the kernel cares.
-      'X-Node-Transaction-Id': ds.currentTransactionId ?? lastTxnId,
+      'X-Node-Transaction-Id': currentTransactionId ?? ds.currentTransactionId ?? lastTxnId,
     },
   });
 }
