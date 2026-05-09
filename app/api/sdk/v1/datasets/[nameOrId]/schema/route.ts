@@ -80,14 +80,25 @@ export const GET = withSdkInstrumentation(
       }
 
       if (branchRow && branchRow.is_default === false) {
-        // Check overlay row count for this branch + dataset.
-        const { count } = await supabaseAdmin
-          .from('dataset_branch_rows')
+        // Check if this branch has an override for this dataset (any committed transaction).
+        // We cannot just check if dataset_branch_rows > 0 because an empty overlay (0 rows)
+        // is a valid override (e.g. user cleared the dataset on this branch).
+        const { count: txn_count } = await supabaseAdmin
+          .from('sdk_dataset_transactions')
           .select('*', { count: 'exact', head: true })
           .eq('branch_id', branchId)
-          .eq('dataset_id', ds.id);
-        if (count != null && count > 0) {
-          rowCount = count;
+          .eq('dataset_id', ds.id)
+          .eq('status', 'committed');
+
+        if (txn_count != null && txn_count > 0) {
+          // It has an overlay. Read the actual row count from dataset_branch_rows.
+          const { count: overlayCount } = await supabaseAdmin
+            .from('dataset_branch_rows')
+            .select('*', { count: 'exact', head: true })
+            .eq('branch_id', branchId)
+            .eq('dataset_id', ds.id);
+          
+          rowCount = overlayCount ?? 0;
         }
         // else: no overlay → inherit main's rowCount (ds.rowCount).
       }

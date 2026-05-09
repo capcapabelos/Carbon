@@ -178,10 +178,10 @@ WHERE t.branch_id IS NOT NULL
 -- spawned kernel would have received (indicates stale JWT)
 SELECT n.id AS notebook_id,
        n.current_branch_id,
-       n.last_spawned_at
+       n.last_opened_at
 FROM notebooks n
 WHERE n.current_branch_id IS NOT NULL
-  AND n.last_spawned_at < n.updated_at;
+  AND n.last_opened_at < n.updated_at;
 ```
 
 ---
