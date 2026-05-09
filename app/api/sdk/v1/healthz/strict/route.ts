@@ -66,7 +66,47 @@ export const GET = withSdkInstrumentation(
     }));
 
     const missing = checks.filter((c) => !c.ok).map((c) => c.component);
-    const allOk = missing.length === 0;
+
+    // M5.2: Inline branch paradigm checks
+    try {
+      // 1. Check for orphan branch_ids in transactions (should be 0 because it's NOT NULL now, but we verify)
+      const { count: orphanTxnCount } = await supabaseAdmin
+        .from('sdk_dataset_transactions')
+        .select('*', { count: 'exact', head: true })
+        .is('branch_id', null);
+
+      checks.push({
+        component: 'branch_paradigm_txn_branch_id',
+        ok: orphanTxnCount === 0,
+        detail: `Found ${orphanTxnCount ?? 'unknown'} transactions with null branch_id`,
+      });
+
+      // 2. Check for terminal PRs without closed_at timestamps
+      const { count: invalidPrCount } = await supabaseAdmin
+        .from('workspace_pull_requests')
+        .select('*', { count: 'exact', head: true })
+        .in('state', ['merged', 'closed'])
+        .is('closed_at', null);
+
+      checks.push({
+        component: 'branch_paradigm_pr_timestamps',
+        ok: invalidPrCount === 0,
+        detail: `Found ${invalidPrCount ?? 'unknown'} terminal PRs with missing closed_at`,
+      });
+
+    } catch (err) {
+      checks.push({
+        component: 'branch_paradigm_inline_checks',
+        ok: false,
+        detail: `Failed to execute inline branch checks: ${err}`,
+      });
+    }
+
+    const allOk = checks.every((c) => c.ok);
+    if (!allOk) {
+      // Update missing list if inline checks failed
+      missing.push(...checks.filter((c) => !c.ok && !missing.includes(c.component)).map((c) => c.component));
+    }
 
     const body: HealthzResponse = {
       ok: allOk,
