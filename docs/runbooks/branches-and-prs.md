@@ -129,7 +129,7 @@ source branch has state `archived`.
 ```sql
 SELECT pr.id, pr.title, pr.state AS pr_state,
        b.name AS branch_name, b.state AS branch_state
-FROM workspace_pull_requests pr
+FROM pull_requests pr
 JOIN workspace_branches b ON b.id = pr.source_branch_id
 WHERE pr.state = 'open'
   AND b.state != 'active';
@@ -137,7 +137,7 @@ WHERE pr.state = 'open'
 
 **Fix:** Close the PR manually:
 ```sql
-UPDATE workspace_pull_requests
+UPDATE pull_requests
 SET state = 'closed', closed_at = now()
 WHERE id = '<pr-uuid>';
 ```

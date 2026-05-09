@@ -83,7 +83,7 @@ export const GET = withSdkInstrumentation(
 
       // 2. Check for terminal PRs without closed_at timestamps
       const { count: invalidPrCount } = await supabaseAdmin
-        .from('workspace_pull_requests')
+        .from('pull_requests')
         .select('*', { count: 'exact', head: true })
         .in('state', ['merged', 'closed'])
         .is('closed_at', null);
