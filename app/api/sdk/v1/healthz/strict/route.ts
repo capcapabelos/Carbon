@@ -94,6 +94,24 @@ export const GET = withSdkInstrumentation(
         detail: `Found ${invalidPrCount ?? 'unknown'} terminal PRs with missing closed_at`,
       });
 
+      // 3. Check for notebooks pointing to non-active branches
+      // Using an inner join to fetch the branch state.
+      const { data: notebooksWithBranch } = await supabaseAdmin
+        .from('notebooks')
+        .select('id, current_branch_id, workspace_branches!inner(state)')
+        .not('current_branch_id', 'is', null);
+
+      // We have to filter in memory since we can't easily filter on the joined table's column in a count query.
+      const invalidNotebookCount = (notebooksWithBranch || []).filter(
+        (nb: any) => nb.workspace_branches?.state !== 'active'
+      ).length;
+
+      checks.push({
+        component: 'branch_paradigm_notebook_active_branch',
+        ok: invalidNotebookCount === 0,
+        detail: `Found ${invalidNotebookCount} notebooks pointing to non-active branches`,
+      });
+
     } catch (err) {
       checks.push({
         component: 'branch_paradigm_inline_checks',
