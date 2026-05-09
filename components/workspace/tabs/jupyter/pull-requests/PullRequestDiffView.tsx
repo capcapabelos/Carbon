@@ -12,6 +12,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { GitMerge } from 'lucide-react';
 import styles from './pull-requests.module.css';
 import type { DatasetDiffDTO, PullRequestDiffResponse } from '@/lib/branches/types';
 
@@ -67,7 +68,7 @@ export default function PullRequestDiffView({ notebookId, prNumber }: Props) {
   if (diff.length === 0) {
     return (
       <div className={styles.diffEmpty}>
-        <span style={{ fontSize: 32 }}>📊</span>
+        <GitMerge size={28} style={{ opacity: 0.3 }} />
         <span style={{ fontWeight: 600 }}>No changes between branches yet</span>
         <span style={{ fontSize: 12, color: '#9ca3af' }}>
           The head branch has no committed dataset overrides. This is a valid PR — it can
@@ -132,7 +133,7 @@ function DiffCard({ dataset: d }: { dataset: DatasetDiffDTO }) {
             <span className={styles.diffSideSuffix}>rows</span>
           </div>
           {d.headHasOverride ? (
-            <span className={styles.overrideBadge}>✎ Override</span>
+            <span className={styles.overrideBadge}>Override</span>
           ) : (
             <span className={styles.inheritsBadge}>Inherits main</span>
           )}
@@ -148,7 +149,7 @@ function DiffCard({ dataset: d }: { dataset: DatasetDiffDTO }) {
             <span className={styles.diffSideSuffix}>rows</span>
           </div>
           {d.baseHasOverride ? (
-            <span className={styles.overrideBadge}>✎ Override</span>
+            <span className={styles.overrideBadge}>Override</span>
           ) : (
             <span className={styles.inheritsBadge}>Inherits main</span>
           )}

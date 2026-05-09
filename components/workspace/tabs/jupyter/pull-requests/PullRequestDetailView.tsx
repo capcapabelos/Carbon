@@ -16,7 +16,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, GitMerge, MessageSquare } from 'lucide-react';
 import { renderIconByName } from '../../modelmanager/objecttype/IconColorPicker';
 import PullRequestDiffView from './PullRequestDiffView';
 import PullRequestCommentThread from './PullRequestCommentThread';
@@ -205,7 +205,7 @@ export default function PullRequestDetailView({
           {/* Merge blocked banner */}
           {!pr.mergeable && pr.mergeBlockedReason && isOpen && (
             <div className={styles.mergeBlockedBanner}>
-              <span>⚠️</span>
+              <AlertTriangle size={14} style={{ flexShrink: 0 }} />
               <span>{pr.mergeBlockedReason}</span>
             </div>
           )}
@@ -226,7 +226,8 @@ export default function PullRequestDetailView({
                 marginBottom: 16,
               }}
             >
-              ✅ {mergeResult}
+              <CheckCircle2 size={14} style={{ flexShrink: 0 }} />
+              {mergeResult}
             </div>
           )}
 
@@ -246,7 +247,8 @@ export default function PullRequestDetailView({
                 title={!pr.mergeable ? (pr.mergeBlockedReason ?? 'Cannot merge') : 'Merge this PR'}
                 className={styles.primaryBtn}
               >
-                {merging ? 'Merging…' : '⇨ Merge pull request'}
+                <GitMerge size={14} />
+                {merging ? 'Merging…' : 'Merge pull request'}
               </button>
 
               {/* Close */}
@@ -284,14 +286,15 @@ export default function PullRequestDetailView({
             onClick={() => setActiveTab('diff')}
             className={`${styles.detailTab} ${activeTab === 'diff' ? styles.detailTabActive : ''}`}
           >
-            📊 Dataset diff
+            Dataset diff
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('comments')}
             className={`${styles.detailTab} ${activeTab === 'comments' ? styles.detailTabActive : ''}`}
           >
-            💬 Comments
+            <MessageSquare size={13} style={{ flexShrink: 0 }} />
+            Comments
           </button>
         </div>
 
@@ -381,7 +384,7 @@ function MergeModal({
             disabled={loading}
             className={styles.primaryBtn}
           >
-            {loading ? 'Merging…' : '⇨ Confirm merge'}
+            {loading ? 'Merging…' : 'Confirm merge'}
           </button>
         </div>
       </div>
