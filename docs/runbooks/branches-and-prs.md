@@ -130,7 +130,7 @@ source branch has state `archived`.
 SELECT pr.id, pr.title, pr.state AS pr_state,
        b.name AS branch_name, b.state AS branch_state
 FROM pull_requests pr
-JOIN workspace_branches b ON b.id = pr.source_branch_id
+JOIN workspace_branches b ON b.id = pr.head_branch_id
 WHERE pr.state = 'open'
   AND b.state != 'active';
 ```

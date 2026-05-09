@@ -81,17 +81,16 @@ export const GET = withSdkInstrumentation(
         detail: `Found ${orphanTxnCount ?? 'unknown'} transactions with null branch_id`,
       });
 
-      // 2. Check for terminal PRs without closed_at timestamps
+      // 2. Check for terminal PRs with incoherent timestamps (merged without merged_at OR closed without closed_at)
       const { count: invalidPrCount } = await supabaseAdmin
         .from('pull_requests')
         .select('*', { count: 'exact', head: true })
-        .in('state', ['merged', 'closed'])
-        .is('closed_at', null);
+        .or('and(state.eq.merged,merged_at.is.null),and(state.eq.closed,closed_at.is.null)');
 
       checks.push({
         component: 'branch_paradigm_pr_timestamps',
         ok: invalidPrCount === 0,
-        detail: `Found ${invalidPrCount ?? 'unknown'} terminal PRs with missing closed_at`,
+        detail: `Found ${invalidPrCount ?? 'unknown'} terminal PRs with incoherent timestamps`,
       });
 
       // 3. Check for notebooks pointing to non-active branches
