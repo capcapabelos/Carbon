@@ -782,7 +782,27 @@ async def _mint_node_sdk_token(
     notebook_id: str,
     clerk_user_id: str,
 ) -> None:
-    """Best-effort POST to Vercel's mint-kernel-token endpoint."""
+    """Best-effort POST to Vercel's mint-kernel-token endpoint.
+
+    Phase 7 (branch-aware plumbing):
+      Before minting, we query Supabase for the notebook's
+      ``current_branch_id`` — the branch the user last checked out
+      in the UI.  This value is:
+        · included in the mint payload as ``branchId`` so the JWT
+          carries a ``br`` claim;
+        · injected into ``spawner.environment`` as NODE_BRANCH_ID
+          (+ STORELY_BRANCH_ID legacy alias) so the Python SDK can
+          read it without parsing the JWT.
+
+      Why NOT auth_state?  auth_state is populated at *login* time.
+      If the user logs in, then checks out a new branch in the UI,
+      then restarts the kernel, auth_state still has the old branch.
+      A fresh Supabase query guarantees we read the current value.
+
+      Best-effort throughout: a Supabase blip skips the branch
+      enrichment but does NOT block the mint — the kernel falls back
+      to branchless (default-branch) mode.
+    """
     api_base = os.environ.get("NODE_API_BASE", "").strip().rstrip("/")
     platform_token = os.environ.get("JUPYTERHUB_PLATFORM_TOKEN", "").strip()
     if not api_base or not platform_token:
@@ -798,13 +818,72 @@ async def _mint_node_sdk_token(
         spawner.log.warning("node-sdk: httpx unavailable for mint call: %s", err)
         return
 
+    # ── Phase 7: resolve current_branch_id from Supabase ─────────
+    # Uses the same O(1) HTTP pattern as _materialize_env_files
+    # (Supabase REST → notebooks row → single column). Best-effort:
+    # failure logs a warning and proceeds with branch_id = None
+    # (the minted token will be branchless / legacy).
+    branch_id: str | None = None
+    supabase_url = os.environ.get("SUPABASE_URL", "").rstrip("/")
+    supabase_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if supabase_url and supabase_key:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                branch_resp = await client.get(
+                    f"{supabase_url}/rest/v1/notebooks",
+                    params={
+                        "id": f"eq.{notebook_id}",
+                        "workspace_id": f"eq.{workspace_id}",
+                        "select": "current_branch_id",
+                    },
+                    headers={
+                        "apikey": supabase_key,
+                        "Authorization": f"Bearer {supabase_key}",
+                        "Accept": "application/json",
+                    },
+                )
+            if branch_resp.status_code < 400:
+                rows = branch_resp.json() if branch_resp.content else []
+                if isinstance(rows, list) and rows:
+                    raw = rows[0].get("current_branch_id") if isinstance(rows[0], dict) else None
+                    if isinstance(raw, str) and raw:
+                        branch_id = raw
+                        spawner.log.info(
+                            "node-sdk: resolved branch_id=%s for %s/%s",
+                            branch_id, workspace_id, notebook_id,
+                        )
+                    else:
+                        spawner.log.info(
+                            "node-sdk: notebook %s/%s has no current_branch_id "
+                            "(new notebook or branch never checked out)",
+                            workspace_id, notebook_id,
+                        )
+            else:
+                spawner.log.warning(
+                    "node-sdk: branch lookup returned %s for %s/%s",
+                    branch_resp.status_code, workspace_id, notebook_id,
+                )
+        except Exception as err:  # noqa: BLE001
+            spawner.log.warning(
+                "node-sdk: branch lookup failed for %s/%s — %s",
+                workspace_id, notebook_id, err,
+            )
+    else:
+        spawner.log.info(
+            "node-sdk: branch lookup skipped — SUPABASE_URL or "
+            "SUPABASE_SERVICE_ROLE_KEY not set",
+        )
+
+    # ── Mint the kernel JWT ──────────────────────────────────────
     url = f"{api_base}/api/sdk/internal/mint-kernel-token"
-    payload = {
+    payload: dict = {
         "workspaceId": workspace_id,
         "notebookId": notebook_id,
         "userId": clerk_user_id,
         "ttlSec": 86_400,
     }
+    if branch_id:
+        payload["branchId"] = branch_id
     headers = {
         "Authorization": f"token {platform_token}",
         "Content-Type": "application/json",
@@ -844,9 +923,18 @@ async def _mint_node_sdk_token(
     spawner.environment["NODE_API_TOKEN"] = token
     if expires_at:
         spawner.environment["NODE_TOKEN_EXPIRES_AT"] = expires_at
+
+    # Phase 7: inject branch context into spawned kernel env.
+    # Dual-emit (NODE_* + STORELY_*) for one deploy cycle so any
+    # user code or SDK version that reads the old name keeps working.
+    if branch_id:
+        spawner.environment["NODE_BRANCH_ID"] = branch_id
+        spawner.environment["STORELY_BRANCH_ID"] = branch_id
+
     spawner.log.info(
-        "node-sdk: minted kernel token for %s/%s (expires %s)",
+        "node-sdk: minted kernel token for %s/%s (expires %s, branch=%s)",
         spawner.user.name, notebook_id, expires_at or "(unknown)",
+        branch_id or "(default)",
     )
 
 

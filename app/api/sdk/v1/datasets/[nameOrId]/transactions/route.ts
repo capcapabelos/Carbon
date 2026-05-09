@@ -118,6 +118,70 @@ export const POST = withSdkInstrumentation(
     const ds = resolved.dataset;
     setSdkRequestScope({ datasetId: ds.id });
 
+    // ── Branch-aware routing (Phase 7) ───────────────────────────
+    // When the kernel JWT carries a `br` claim, route through the
+    // branch-aware RPC that validates branch state and tags the
+    // transaction with the correct branch_id. When `br` is absent
+    // (legacy token), fall back to the direct insert (unchanged).
+    const branchId = auth.claims.br;
+
+    if (branchId) {
+      // ── Branch path: call sdk_open_branch_transaction RPC ──────
+      const { data: rpcData, error: rpcError } = await supabaseAdmin.rpc(
+        'sdk_open_branch_transaction',
+        {
+          p_dataset_ref: ref,
+          p_branch_id: branchId,
+          p_workspace_id: auth.claims.ws,
+          p_validation_mode: validation,
+          p_expected_current_txn_id: expectedCurrentTxnId,
+          p_actor: auth.claims.sub,
+        },
+      );
+
+      if (rpcError) {
+        // Map RPC error messages to SDK error codes.
+        const msg = rpcError.message ?? '';
+        if (msg.includes('DATASET_NOT_FOUND')) {
+          return sdkError('DATASET_NOT_FOUND', `No dataset matching "${ref}" in this workspace`);
+        }
+        if (msg.includes('BRANCH_NOT_FOUND')) {
+          return sdkError('BRANCH_NOT_FOUND', `Branch ${branchId} not found`);
+        }
+        if (msg.includes('WORKSPACE_MISMATCH')) {
+          return sdkError('WORKSPACE_MISMATCH', 'Branch belongs to a different workspace');
+        }
+        if (msg.includes('BRANCH_NOT_ACTIVE')) {
+          return sdkError('BRANCH_NOT_ACTIVE', `Branch is not active — cannot open transaction`);
+        }
+        return sdkError(
+          'INTERNAL_ERROR',
+          `Failed to open branch transaction: ${msg || 'unknown error'}`,
+        );
+      }
+
+      // The RPC returns a sdk_dataset_transactions row directly.
+      const txn = rpcData;
+      if (!txn) {
+        return sdkError('INTERNAL_ERROR', 'sdk_open_branch_transaction returned no row');
+      }
+
+      const res: OpenTransactionResponse = {
+        transactionId: String(txn.id),
+        createdAt: String(txn.created_at),
+        mode: txn.mode as 'replace',
+        validation: txn.validation_mode as 'strict' | 'strict-full' | 'evolve',
+        expectedCurrentTransactionId:
+          txn.expected_current_txn_id != null
+            ? String(txn.expected_current_txn_id)
+            : null,
+      };
+      return NextResponse.json(res, {
+        headers: { 'Cache-Control': 'no-store, max-age=0' },
+      });
+    }
+
+    // ── Legacy path: direct insert (no branch context) ───────────
     const { data, error } = await supabaseAdmin
       .from('sdk_dataset_transactions')
       .insert({

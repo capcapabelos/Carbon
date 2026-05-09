@@ -44,6 +44,10 @@ export const POST = withSdkInstrumentation(
     const notebookId = typeof body?.notebookId === 'string' ? body.notebookId.trim() : '';
     const userId = typeof body?.userId === 'string' ? body.userId.trim() : '';
     const ttlSec = typeof body?.ttlSec === 'number' ? body.ttlSec : undefined;
+    // branchId is optional — when the Hub's pre_spawn_hook resolves
+    // a current_branch_id from Supabase, it passes it here so the
+    // minted JWT carries a `br` claim. Absent = legacy branchless token.
+    const branchId = typeof body?.branchId === 'string' ? body.branchId.trim() || undefined : undefined;
 
     if (!workspaceId) return sdkError('INVALID_INPUT', 'workspaceId is required');
     if (!notebookId) return sdkError('INVALID_INPUT', 'notebookId is required');
@@ -60,6 +64,7 @@ export const POST = withSdkInstrumentation(
         notebookId,
         userId,
         ttlSec,
+        branchId,
       });
       const res: MintKernelTokenResponse = { token, expiresAt };
       return NextResponse.json(res, {

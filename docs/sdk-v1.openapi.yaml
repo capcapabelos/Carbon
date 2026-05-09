@@ -784,8 +784,9 @@ components:
       bearerFormat: JWT
       description: |
         HS256-signed kernel JWT minted by the Hub at named-server
-        spawn. Carries claims `{sub, ws, nb, iat, exp, iss=node-platform,
-        aud=node-sdk}`. TTL 24h max.
+        spawn. Carries claims `{sub, ws, nb, br?, iat, exp,
+        iss=node-platform, aud=node-sdk}`. The optional `br` claim
+        (Phase 7) identifies the active branch at spawn time. TTL 24h max.
 
     PlatformToken:
       type: apiKey
@@ -980,6 +981,8 @@ components:
         - ROLE_FORBIDDEN
         - DATASET_NOT_FOUND
         - TRANSACTION_NOT_FOUND
+        - BRANCH_NOT_FOUND
+        - BRANCH_NOT_ACTIVE
         - INVALID_INPUT
         - SCHEMA_MISMATCH
         - TRANSACTION_CLOSED
@@ -992,6 +995,8 @@ components:
         Stable machine-readable error code. Adding a new value =
         MINOR; renaming/removing = MAJOR. The Python SDK matches on
         this and raises a typed exception subclass.
+        Phase 7 additions: BRANCH_NOT_FOUND (404) and
+        BRANCH_NOT_ACTIVE (409).
 
     SdkErrorResponse:
       type: object
@@ -1056,6 +1061,14 @@ components:
         sub: { type: string, description: Clerk user_id of the artifact owner. }
         ws:  { type: string, format: uuid, description: Workspace this kernel is bound to. }
         nb:  { type: string, format: uuid, description: Notebook artifact UUID (= named server name). }
+        br:
+          type: string
+          format: uuid
+          description: |
+            Phase 7 — active branch UUID at the time the kernel was
+            spawned. Optional; absent for legacy tokens (pre-branch
+            era). When missing, SDK handlers fall back to the
+            workspace's default branch (main).
         iat: { type: integer, description: Issued-at, seconds since epoch. }
         exp: { type: integer, description: Expires-at, seconds since epoch. }
         iss: { type: string, enum: [node-platform] }
@@ -1073,6 +1086,14 @@ components:
           minimum: 60
           maximum: 86400
           description: Optional, defaults to 86400 (24h). Server clamps to [60, 86400].
+        branchId:
+          type: string
+          format: uuid
+          description: |
+            Phase 7 — active branch UUID from
+            notebooks.current_branch_id. When provided, the minted
+            JWT carries a `br` claim. When absent, the token is
+            branchless (legacy mode, falls back to default branch).
 
     MintKernelTokenResponse:
       type: object
@@ -1083,12 +1104,20 @@ components:
 
     WhoamiResponse:
       type: object
-      required: [workspaceId, notebookId, userId, expiresAt]
+      required: [workspaceId, notebookId, userId, expiresAt, branchId]
       properties:
         workspaceId: { type: string, format: uuid }
         notebookId:  { type: string, format: uuid }
         userId:      { type: string }
         expiresAt:   { type: string, format: date-time }
+        branchId:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            Phase 7 — active branch UUID from the kernel JWT's `br`
+            claim. `null` when the token was minted without a branch
+            context (legacy kernel or workspace without branches).
 
     DatasetSchemaResponse:
       type: object

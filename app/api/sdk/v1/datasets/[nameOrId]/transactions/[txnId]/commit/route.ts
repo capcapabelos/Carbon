@@ -112,7 +112,7 @@ export const POST = withSdkInstrumentation(
 
     const { data: txn, error: txnErr } = await supabaseAdmin
       .from('sdk_dataset_transactions')
-      .select('id, dataset_id, workspace_id, status, validation_mode')
+      .select('id, dataset_id, workspace_id, status, validation_mode, branch_id')
       .eq('id', txnId)
       .maybeSingle();
     if (txnErr) {
@@ -242,36 +242,80 @@ export const POST = withSdkInstrumentation(
 
     const canonicalSchema = toCanonicalSchema(inferredShape);
 
-    // ── Fused commit RPC ─────────────────────────────────────────
-    // sdk_commit_dataset_transaction_v2 does, in a single SQL
-    // transaction: optimistic-lock check → row swap → schema advance
-    // (if requested) → version-record emit → pointer updates.
+    // ── Branch-aware commit routing (Phase 7) ────────────────────
+    // Determine whether this transaction's branch is the workspace's
+    // default. Read from the txn row's branch_id (set at open-time,
+    // more robust than JWT — see implementation plan Q: "Why read
+    // from txn row, not JWT?").
     //
+    // Default branch → sdk_commit_dataset_transaction_v2 (canonical rows)
+    // Non-default    → sdk_commit_branch_transaction (overlay rows)
+    const txnBranchId = txn.branch_id as string | null;
+    let useBranchCommit = false;
+
+    if (txnBranchId) {
+      const { data: branchRow } = await supabaseAdmin
+        .from('workspace_branches')
+        .select('is_default')
+        .eq('id', txnBranchId)
+        .maybeSingle();
+      if (branchRow && branchRow.is_default === false) {
+        useBranchCommit = true;
+      }
+    }
+
     // strict-full collapses to 'strict' for the RPC's bookkeeping
     // (p_validation_mode is informational; the v2 contract from
     // 20260641 enumerates 'strict'|'evolve' only). The full-scan
     // verifier ran above; by the time we reach commit RPC the
     // validation work is complete regardless.
     const rpcValidationMode = validationMode === 'strict-full' ? 'strict' : validationMode;
-    const { data: rpcData, error: rpcError } = await supabaseAdmin.rpc(
-      'sdk_commit_dataset_transaction_v2',
-      {
-        p_txn_id: txnId,
-        p_workspace_id: auth.claims.ws,
-        p_inferred_columns: advanceSchema ? canonicalSchema : null,
-        p_advance_schema: advanceSchema,
-        p_validation_mode: rpcValidationMode,
-        p_actor: auth.claims.sub ?? null,
-      },
-    );
 
-    if (rpcError) return sdkRpcError(rpcError);
+    let rpcData: unknown;
+    let rpcError: { message?: string } | null = null;
+
+    if (useBranchCommit) {
+      // ── Non-default branch: overlay commit ──────────────────────
+      // sdk_commit_branch_transaction routes rows to
+      // dataset_branch_rows and does NOT advance the dataset's
+      // canonical schema (non-default branches inherit schema from
+      // main until per-branch schema lands in H1+H2).
+      const result = await supabaseAdmin.rpc(
+        'sdk_commit_branch_transaction',
+        {
+          p_txn_id: txnId,
+          p_inferred_columns: advanceSchema ? canonicalSchema : null,
+          p_advance_schema: advanceSchema,
+          p_validation_mode: rpcValidationMode,
+          p_actor: auth.claims.sub ?? null,
+        },
+      );
+      rpcData = result.data;
+      rpcError = result.error;
+    } else {
+      // ── Default branch (or branchless legacy): canonical commit ─
+      const result = await supabaseAdmin.rpc(
+        'sdk_commit_dataset_transaction_v2',
+        {
+          p_txn_id: txnId,
+          p_workspace_id: auth.claims.ws,
+          p_inferred_columns: advanceSchema ? canonicalSchema : null,
+          p_advance_schema: advanceSchema,
+          p_validation_mode: rpcValidationMode,
+          p_actor: auth.claims.sub ?? null,
+        },
+      );
+      rpcData = result.data;
+      rpcError = result.error;
+    }
+
+    if (rpcError) return sdkRpcError(rpcError as Parameters<typeof sdkRpcError>[0]);
 
     const rpcRow = Array.isArray(rpcData) ? rpcData[0] : rpcData;
     if (!rpcRow) {
       return sdkError(
         'INTERNAL_ERROR',
-        'sdk_commit_dataset_transaction_v2 returned no row',
+        `${useBranchCommit ? 'sdk_commit_branch_transaction' : 'sdk_commit_dataset_transaction_v2'} returned no row`,
       );
     }
 

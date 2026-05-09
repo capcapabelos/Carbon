@@ -89,6 +89,12 @@ export async function authenticateSdkRequest(req: NextRequest): Promise<SdkAuthR
     const nb = typeof (payload as { nb?: unknown }).nb === 'string'
       ? (payload as { nb: string }).nb
       : null;
+    // Branch claim is optional — legacy tokens (pre-branch era) don't
+    // carry it. Handlers fall back to the workspace's default branch
+    // when `br` is undefined.
+    const br = typeof (payload as { br?: unknown }).br === 'string'
+      ? (payload as { br: string }).br
+      : undefined;
     if (
       !sub ||
       !ws ||
@@ -108,6 +114,7 @@ export async function authenticateSdkRequest(req: NextRequest): Promise<SdkAuthR
       ok: true,
       claims: {
         sub, ws, nb,
+        ...(br ? { br } : {}),
         iat: payload.iat,
         exp: payload.exp,
         iss: ISSUER,

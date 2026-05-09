@@ -15,6 +15,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
+import supabaseAdmin from '@/lib/db/client';
 import { authenticateSdkRequest } from '@/lib/sdk/auth';
 import { normalizeColumns } from '@/lib/sdk/columnTypes';
 import { sdkError } from '@/lib/sdk/error';
@@ -54,12 +55,50 @@ export const GET = withSdkInstrumentation(
 
     const ds = result.dataset;
     setSdkRequestScope({ datasetId: ds.id });
+
+    // ── Branch-aware rowCount adjustment (Phase 7) ───────────────
+    // Schema (columns) is shared across branches — no per-branch
+    // schema yet (H1+H2 horizon). However, `rowCount` must reflect
+    // the branch's data: overlay count if branch has overrides, else
+    // main's count (transparent inheritance).
+    const branchId = auth.claims.br;
+    let rowCount = ds.rowCount;
+
+    if (branchId) {
+      // Validate branch is still active — 409 if archived.
+      const { data: branchRow } = await supabaseAdmin
+        .from('workspace_branches')
+        .select('is_default, state')
+        .eq('id', branchId)
+        .maybeSingle();
+
+      if (branchRow && branchRow.state !== 'active') {
+        return sdkError(
+          'BRANCH_NOT_ACTIVE',
+          `Branch is ${branchRow.state} — cannot read schema from an inactive branch`,
+        );
+      }
+
+      if (branchRow && branchRow.is_default === false) {
+        // Check overlay row count for this branch + dataset.
+        const { count } = await supabaseAdmin
+          .from('dataset_branch_rows')
+          .select('*', { count: 'exact', head: true })
+          .eq('branch_id', branchId)
+          .eq('dataset_id', ds.id);
+        if (count != null && count > 0) {
+          rowCount = count;
+        }
+        // else: no overlay → inherit main's rowCount (ds.rowCount).
+      }
+    }
+
     const res: DatasetSchemaResponse = {
       id: ds.id,
       name: ds.name,
       workspaceId: ds.workspaceId,
       columns: normalizeColumns(ds.schema),
-      rowCount: ds.rowCount,
+      rowCount,
       currentTransactionId: ds.currentTransactionId,
       lastCommittedAt: ds.lastCommittedAt,
     };

@@ -30,6 +30,7 @@ export const GET = withSdkInstrumentation(
       notebookId: nb,
       userId: sub,
       expiresAt: new Date(exp * 1000).toISOString(),
+      branchId: auth.claims.br ?? null,
     };
     return NextResponse.json(res, {
       headers: { 'Cache-Control': 'no-store, max-age=0' },
