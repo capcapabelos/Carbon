@@ -18,7 +18,6 @@ import type {
   ObjectTypeDTO,
   ObjectTypeStatus,
   ObjectStatus,
-  ObjectStatus,
   UpsertObjectsBatchItemResult,
 } from './types';
 
@@ -258,8 +257,6 @@ export interface ObjectTypePropertyRow {
   data_type: string;
   role: string | null;
   enabled: boolean;
-  // Fallback: some schema variants might call it is_required
-  is_required?: boolean;
 }
 
 /** Fetch schema properties for a given object type. Used for validation in handlers. */

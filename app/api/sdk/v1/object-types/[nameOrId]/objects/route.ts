@@ -22,7 +22,7 @@ function validateProperties(props: unknown, schema: ObjectTypePropertyRow[]) {
     const val = properties[field.column_name];
     
     // Required check
-    if (field.role === 'required' || field.is_required) {
+    if (field.role === 'required') {
       if (val === undefined || val === null || val === '') {
         errors[field.column_name] = 'Property is required';
         continue;
@@ -43,7 +43,7 @@ function validateProperties(props: unknown, schema: ObjectTypePropertyRow[]) {
   }
 
   if (Object.keys(errors).length > 0) {
-    throw new OntologyError('INVALID_PROPERTIES', 'Property validation failed', { cause: errors });
+    throw new OntologyError('INVALID_PROPERTIES', 'Property validation failed', { details: errors });
   }
 }
 
