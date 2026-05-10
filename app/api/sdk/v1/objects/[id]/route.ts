@@ -29,8 +29,10 @@ export const GET = withSdkInstrumentation(
       if (!UUID_RE.test(id)) {
         return ontologyErrorResponse(new OntologyError('INVALID_INPUT', 'id must be a valid UUID'));
       }
+      const url = new URL(req.url);
+      const useRaw = url.searchParams.get('raw') === 'true';
       const sdkCtx: OntologyContext = { userId: auth.claims.sub, workspaceId: auth.claims.ws };
-      const obj = await resolveObjectInWorkspace(supabaseAdmin, id, sdkCtx);
+      const obj = await resolveObjectInWorkspace(supabaseAdmin, id, sdkCtx, useRaw);
 
       return NextResponse.json({ object: obj }, {
         headers: { 'Cache-Control': 'no-store, max-age=0' },

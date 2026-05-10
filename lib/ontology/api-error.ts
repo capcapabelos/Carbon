@@ -14,6 +14,8 @@ import type { OntologyErrorCode } from './types';
 const STATUS_BY_CODE: Record<OntologyErrorCode, number> = {
   // Input
   INVALID_INPUT:               400,
+  INVALID_PROPERTIES:          400,
+  PROPERTY_DEPRECATED:         400,
 
   // Resources
   OBJECT_TYPE_NOT_FOUND:       404,

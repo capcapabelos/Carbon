@@ -6,9 +6,46 @@ import { withSdkInstrumentation, setSdkRequestScope } from '@/lib/sdk/instrument
 
 import { ontologyErrorResponse } from '@/lib/ontology/api-error';
 import { OntologyError } from '@/lib/ontology/errors';
-import { listObjects, upsertObject } from '@/lib/ontology/queries';
+import { listObjects, upsertObject, getObjectTypeWithProperties } from '@/lib/ontology/queries';
+import type { ObjectTypePropertyRow } from '@/lib/ontology/queries';
 import { resolveObjectTypeNameOrId } from '@/lib/ontology/resolveContext';
 import type { ObjectStatus } from '@/lib/ontology/types';
+
+function validateProperties(props: unknown, schema: ObjectTypePropertyRow[]) {
+  if (props && typeof props !== 'object') {
+    throw new OntologyError('INVALID_PROPERTIES', 'properties must be an object');
+  }
+  const properties = (props as Record<string, unknown>) || {};
+  const errors: Record<string, string> = {};
+
+  for (const field of schema) {
+    const val = properties[field.column_name];
+    
+    // Required check
+    if (field.role === 'required' || field.is_required) {
+      if (val === undefined || val === null || val === '') {
+        errors[field.column_name] = 'Property is required';
+        continue;
+      }
+    }
+    
+    // Type validation
+    if (val !== undefined && val !== null) {
+      const type = typeof val;
+      if (field.data_type === 'number' && type !== 'number') {
+        errors[field.column_name] = `Expected number, got ${type}`;
+      } else if (field.data_type === 'boolean' && type !== 'boolean') {
+        errors[field.column_name] = `Expected boolean, got ${type}`;
+      } else if (field.data_type === 'text' && type !== 'string') {
+        errors[field.column_name] = `Expected string, got ${type}`;
+      }
+    }
+  }
+
+  if (Object.keys(errors).length > 0) {
+    throw new OntologyError('INVALID_PROPERTIES', 'Property validation failed', { cause: errors });
+  }
+}
 
 const VALID_OBJECT_STATUSES: ReadonlySet<string> = new Set(['active', 'archived']);
 
@@ -42,6 +79,7 @@ export const GET = withSdkInstrumentation(
         objectTypeId: ot.id,
         status: parseObjectStatus(url.searchParams.get('status')),
         search: url.searchParams.get('search') ?? undefined,
+        useRaw: url.searchParams.get('raw') === 'true',
         limit,
         offset,
       });
@@ -65,7 +103,7 @@ export const GET = withSdkInstrumentation(
 async function parseJsonBody(req: NextRequest): Promise<Record<string, unknown>> {
   try {
     const body = await req.json();
-    return typeof body === 'object' && body !== null ? body : {};
+    return typeof body === 'object' && body !== null && !Array.isArray(body) ? body : {};
   } catch {
     throw new OntologyError('INVALID_INPUT', 'Request body must be valid JSON');
   }
@@ -91,6 +129,12 @@ export const POST = withSdkInstrumentation(
           new OntologyError('INVALID_INPUT', 'primaryKey and name are required'),
         );
       }
+
+      // 1. Fetch schema
+      const schema = await getObjectTypeWithProperties(supabaseAdmin, ot.id);
+      
+      // 2. Validate properties
+      validateProperties(body.properties, schema);
 
       const result = await upsertObject(supabaseAdmin, {
         workspaceId: auth.claims.ws,

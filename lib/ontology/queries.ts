@@ -5,10 +5,9 @@
 // the SELECT path + the snake_case → DTO transformation so every
 // handler returns the same canonical shape.
 //
-// The queries here use the RLS client (`supabaseRLS`) when available
-// — object_types, objects, object_links all have SELECT policies
-// gated on user_workspace_ids() so reads only return rows the
-// caller can see.
+// The queries here generally use the service role client (`supabaseAdmin`)
+// so we must enforce workspace boundaries explicitly via `.eq('workspace_id', ...)`
+// checks. Read operations hit the resolved views by default unless `useRaw` is set.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -19,8 +18,7 @@ import type {
   ObjectTypeDTO,
   ObjectTypeStatus,
   ObjectStatus,
-  LinkTypeCardinality,
-  LinkTypeStatus,
+  ObjectStatus,
   UpsertObjectsBatchItemResult,
 } from './types';
 
@@ -254,13 +252,45 @@ export async function listObjectTypes(
 // Object single-row + list queries
 // ─────────────────────────────────────────────────────────────────
 
-/** Fetch one object by id. Returns null when RLS hides it. */
+export interface ObjectTypePropertyRow {
+  id: string;
+  column_name: string;
+  data_type: string;
+  role: string | null;
+  enabled: boolean;
+  // Fallback: some schema variants might call it is_required
+  is_required?: boolean;
+}
+
+/** Fetch schema properties for a given object type. Used for validation in handlers. */
+export async function getObjectTypeWithProperties(
+  db: SupabaseClient,
+  objectTypeId: string,
+): Promise<ObjectTypePropertyRow[]> {
+  const { data, error } = await db
+    .from('object_type_properties')
+    .select('id, column_name, data_type, role, enabled')
+    .eq('object_type_id', objectTypeId)
+    .eq('enabled', true);
+
+  if (error) {
+    throw new OntologyError(
+      'INTERNAL_ERROR',
+      `object_type_properties lookup failed: ${error.message}`,
+      { cause: error },
+    );
+  }
+  return data ?? [];
+}
+
 export async function getObjectById(
   db: SupabaseClient,
   id: string,
+  useRaw?: boolean,
 ): Promise<ObjectDTO | null> {
+  const table = useRaw ? 'objects' : 'objects_resolved';
   const { data, error } = await db
-    .from('objects')
+    .from(table)
     .select(OBJECT_COLS)
     .eq('id', id)
     .maybeSingle<ObjectRow>();
@@ -282,6 +312,7 @@ export interface ListObjectsInput {
   search?: string;
   limit?: number;
   offset?: number;
+  useRaw?: boolean;
 }
 
 export interface ListObjectsPage {
@@ -298,9 +329,10 @@ export async function listObjects(
 ): Promise<ListObjectsPage> {
   const limit = clampLimit(input.limit ?? 50);
   const offset = Math.max(input.offset ?? 0, 0);
+  const table = input.useRaw ? 'objects' : 'objects_resolved';
 
   let q = db
-    .from('objects')
+    .from(table)
     .select(OBJECT_COLS)
     .eq('workspace_id', input.workspaceId)
     .order('name', { ascending: true })
@@ -472,6 +504,13 @@ export async function upsertObject(
     p_idempotency_key:     input.idempotencyKey ?? null,
     p_confidence:          input.confidence ?? 1.0,
     p_actor:               input.actor ?? null,
+    p_metadata: {
+      external_source: {
+        source: 'sdk',
+        actor: input.actor,
+        synced_at: new Date().toISOString()
+      }
+    }
   });
 
   if (error) throw translateRpcError(error);
@@ -551,6 +590,13 @@ export async function upsertObjectsBatch(
     p_object_type_id:  input.objectTypeId,
     p_items:           items,
     p_actor:           input.actor ?? null,
+    p_metadata: {
+      external_source: {
+        source: 'sdk',
+        actor: input.actor,
+        synced_at: new Date().toISOString()
+      }
+    }
   });
 
   if (error) throw translateRpcError(error);

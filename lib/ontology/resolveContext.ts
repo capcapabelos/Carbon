@@ -104,34 +104,6 @@ export async function resolveObjectTypeNameOrId(
   return ot;
 }
 
-/**
- * Look up an object type by id and verify the caller can address it.
- *
- * Throws OntologyError with one of:
- *   · OBJECT_TYPE_NOT_FOUND   (RLS hides it / id doesn't exist)
- *   · WORKSPACE_MISMATCH      (object type in a different workspace)
- *   · INTERNAL_ERROR          (DB lookup failed)
- */
-export async function resolveObjectTypeInWorkspace(
-  db: SupabaseClient,
-  objectTypeId: string,
-  ctx: OntologyContext,
-): Promise<ObjectTypeDTO> {
-  const ot = await getObjectTypeById(db, objectTypeId);
-  if (!ot) {
-    throw new OntologyError(
-      'OBJECT_TYPE_NOT_FOUND',
-      `object type ${objectTypeId} not found`,
-    );
-  }
-  if (ot.workspaceId !== ctx.workspaceId) {
-    throw new OntologyError(
-      'WORKSPACE_MISMATCH',
-      'object type does not belong to the caller\'s workspace',
-    );
-  }
-  return ot;
-}
 
 /**
  * Look up an object by id and verify the caller can address it.
@@ -145,8 +117,9 @@ export async function resolveObjectInWorkspace(
   db: SupabaseClient,
   objectId: string,
   ctx: OntologyContext,
+  useRaw?: boolean,
 ): Promise<ObjectDTO> {
-  const obj = await getObjectById(db, objectId);
+  const obj = await getObjectById(db, objectId, useRaw);
   if (!obj) {
     throw new OntologyError(
       'OBJECT_NOT_FOUND',

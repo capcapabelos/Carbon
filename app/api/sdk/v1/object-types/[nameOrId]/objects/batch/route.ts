@@ -6,8 +6,45 @@ import { withSdkInstrumentation, setSdkRequestScope } from '@/lib/sdk/instrument
 
 import { ontologyErrorResponse } from '@/lib/ontology/api-error';
 import { OntologyError } from '@/lib/ontology/errors';
-import { upsertObjectsBatch } from '@/lib/ontology/queries';
+import { upsertObjectsBatch, getObjectTypeWithProperties } from '@/lib/ontology/queries';
+import type { ObjectTypePropertyRow } from '@/lib/ontology/queries';
 import { resolveObjectTypeNameOrId } from '@/lib/ontology/resolveContext';
+
+function validateProperties(props: unknown, schema: ObjectTypePropertyRow[]) {
+  if (props && typeof props !== 'object') {
+    throw new OntologyError('INVALID_PROPERTIES', 'properties must be an object');
+  }
+  const properties = (props as Record<string, unknown>) || {};
+  const errors: Record<string, string> = {};
+
+  for (const field of schema) {
+    const val = properties[field.column_name];
+    
+    // Required check
+    if (field.role === 'required' || field.is_required) {
+      if (val === undefined || val === null || val === '') {
+        errors[field.column_name] = 'Property is required';
+        continue;
+      }
+    }
+    
+    // Type validation
+    if (val !== undefined && val !== null) {
+      const type = typeof val;
+      if (field.data_type === 'number' && type !== 'number') {
+        errors[field.column_name] = `Expected number, got ${type}`;
+      } else if (field.data_type === 'boolean' && type !== 'boolean') {
+        errors[field.column_name] = `Expected boolean, got ${type}`;
+      } else if (field.data_type === 'text' && type !== 'string') {
+        errors[field.column_name] = `Expected string, got ${type}`;
+      }
+    }
+  }
+
+  if (Object.keys(errors).length > 0) {
+    throw new OntologyError('INVALID_PROPERTIES', 'Property validation failed', { cause: errors });
+  }
+}
 
 // ─────────────────────────────────────────────────────────────────
 // POST /object-types/:nameOrId/objects/batch
@@ -47,14 +84,21 @@ export const POST = withSdkInstrumentation(
         );
       }
 
+      // Fetch schema ONCE for the batch optimization
+      const schema = await getObjectTypeWithProperties(supabaseAdmin, ot.id);
+
       const validItems = body.items.map((rawItem: unknown, index: number) => {
-        if (typeof rawItem !== 'object' || rawItem === null) {
+        if (typeof rawItem !== 'object' || rawItem === null || Array.isArray(rawItem)) {
           throw new OntologyError('INVALID_INPUT', `item at index ${index} must be an object`);
         }
         const item = rawItem as Record<string, unknown>;
         if (!item.primaryKey || !item.name) {
           throw new OntologyError('INVALID_INPUT', `item at index ${index} must have a primaryKey and name`);
         }
+        
+        // Validate properties against schema
+        validateProperties(item.properties, schema);
+
         return {
           primaryKey: String(item.primaryKey),
           name: String(item.name),

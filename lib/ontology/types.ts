@@ -267,6 +267,8 @@ export interface DeleteLinkResponse {
 export type OntologyErrorCode =
   // Input
   | 'INVALID_INPUT'
+  | 'INVALID_PROPERTIES'
+  | 'PROPERTY_DEPRECATED'
   // Resources
   | 'OBJECT_TYPE_NOT_FOUND'
   | 'OBJECT_TYPE_NOT_ACTIVE'
