@@ -45,7 +45,7 @@ export interface UseOntologyOTsResult {
 
 // ── Hook ──────────────────────────────────────────────────────────
 
-export function useOntologyOTs(workspaceId: string, includeArchived?: boolean): UseOntologyOTsResult {
+export function useOntologyOTs(includeArchived?: boolean): UseOntologyOTsResult {
   const [items, setItems] = useState<OntologyObjectType[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

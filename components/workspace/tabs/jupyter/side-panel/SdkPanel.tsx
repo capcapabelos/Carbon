@@ -80,7 +80,7 @@ export default function SdkPanel({ notebookId }: RailPanelBodyProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
 
-  const { items, loading, error } = useOntologyOTs(notebookId, showArchived);
+  const { items, loading, error } = useOntologyOTs(showArchived);
 
   const toggleExpand = useCallback((id: string) => {
     setExpandedId((prev) => (prev === id ? null : id));
