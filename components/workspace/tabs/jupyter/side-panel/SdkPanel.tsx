@@ -229,7 +229,7 @@ function ExpandedItemView({
       return;
     }
 
-    setSendingTab({ sessionId: activeTab.sessionId, path: activeTab.path, name: activeTab.name, kernelStatus: activeTab.kernelStatus });
+    setSendingTab(activeTab);
     setSendStatus('sending');
 
     // Path A — live YDoc insert via the iframe-side bridge.

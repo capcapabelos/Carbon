@@ -40,6 +40,8 @@ export const POST = withSdkInstrumentation(
             'linkTypeId, sourceObjectId, and targetObjectId are required',
           ),
         );
+      }
+
       // We don't need to resolve entities individually here. 
       // The RPC `sdk_create_link` natively enforces tenant isolation, cardinality rules, 
       // and existence of link type & objects server-side.
