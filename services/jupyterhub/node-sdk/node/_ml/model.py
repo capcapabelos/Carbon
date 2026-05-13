@@ -149,23 +149,29 @@ class Model:
         idempotency_key: str | None = None,
     ) -> ModelVersion:
         """Register a new version for an existing model (multipart upload)."""
-        fields: dict[str, str] = {
+        import json
+
+        meta: dict[str, Any] = {
             "adapterClass": adapter_class,
         }
         if artifact_checksum:
-            fields["checksumSha256"] = artifact_checksum
+            meta["artifactChecksum"] = artifact_checksum
         if description:
-            fields["description"] = description
+            meta["description"] = description
         if framework_hint:
-            fields["frameworkHint"] = framework_hint
+            meta["frameworkHint"] = framework_hint
         if schema_input:
-            import json
-            fields["schemaInput"] = json.dumps(schema_input)
+            meta["schemaInput"] = schema_input
         if schema_output:
-            import json
-            fields["schemaOutput"] = json.dumps(schema_output)
+            meta["schemaOutput"] = schema_output
         if run_id:
-            fields["runId"] = run_id
+            meta["runId"] = run_id
+        if metadata:
+            meta["metadata"] = metadata
+
+        fields: dict[str, str] = {
+            "metadata": json.dumps(meta),
+        }
 
         files: dict[str, Any] = {
             "artifact": ("model.pkl", artifact, "application/octet-stream"),

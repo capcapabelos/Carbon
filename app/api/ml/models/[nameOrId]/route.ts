@@ -25,7 +25,7 @@ export async function GET(
     if (!ctx.ok) return ctx.response;
 
     const { nameOrId } = await params;
-    if (!name) return NextResponse.json({ error: 'name_required' }, { status: 400 });
+    if (!nameOrId) return NextResponse.json({ error: 'name_required' }, { status: 400 });
 
     const limitParam = request.nextUrl.searchParams.get('versionsLimit');
     const versionsLimit = limitParam

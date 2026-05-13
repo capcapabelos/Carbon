@@ -65,7 +65,7 @@ class ArtifactTooLargeError(NodeMLError):
 
 
 class ChecksumMismatchError(NodeMLError):
-    code = "CHECKSUM_MISMATCH"
+    code = "ARTIFACT_CHECKSUM_MISMATCH"
 
 
 class ArtifactUploadFailedError(NodeMLError):
@@ -96,7 +96,7 @@ _ERROR_MAP: dict[str, type[NodeMLError]] = {
     "DATASET_NOT_FOUND": DatasetNotFoundError,
     "BRANCH_NOT_FOUND": BranchNotFoundError,
     "ARTIFACT_TOO_LARGE": ArtifactTooLargeError,
-    "CHECKSUM_MISMATCH": ChecksumMismatchError,
+    "ARTIFACT_CHECKSUM_MISMATCH": ChecksumMismatchError,
     "ARTIFACT_UPLOAD_FAILED": ArtifactUploadFailedError,
     "WORKSPACE_MISMATCH": WorkspaceMismatchError,
     "INTERNAL_ERROR": InternalError,
