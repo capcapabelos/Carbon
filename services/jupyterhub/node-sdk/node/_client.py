@@ -41,7 +41,6 @@ class _NodeClient:
         *,
         params: Optional[dict[str, Any]] = None,
         json: Optional[Any] = None,
-        headers: Optional[dict[str, str]] = None,
     ) -> Any:
         if not _HAS_HTTPX:
             raise RuntimeError(
@@ -49,13 +48,11 @@ class _NodeClient:
             )
 
         url = f"{_api_base()}{path}"
-        base_headers, request_id = _build_request_headers()
-        if headers:
-            base_headers = {**base_headers, **headers}
+        headers, request_id = _build_request_headers()
 
         try:
             http = _get_http_session()
-            r = http.request(method, url, params=params, json=json, headers=base_headers)
+            r = http.request(method, url, params=params, json=json, headers=headers)
         except _httpx.HTTPError as exc:
             raise NodeNetworkError(
                 f"{method} {path} failed: {exc}",
@@ -69,49 +66,6 @@ class _NodeClient:
 
         if r.status_code != 200:
             _raise_for_status(method, path, r.status_code, body, request_id)
-
-        return body
-
-    def request_multipart(
-        self,
-        path: str,
-        *,
-        fields: dict[str, str],
-        files: dict[str, tuple[str, bytes, str]],
-        headers: Optional[dict[str, str]] = None,
-    ) -> Any:
-        if not _HAS_HTTPX:
-            raise RuntimeError(
-                "node-sdk requires httpx. Reinstall with `pip install node-sdk`."
-            )
-
-        url = f"{_api_base()}{path}"
-        base_headers, request_id = _build_request_headers()
-        # Remove Content-Type so httpx can set multipart boundary automatically
-        base_headers.pop("Content-Type", None)
-        if headers:
-            base_headers = {**base_headers, **headers}
-
-        # Build multipart data: text fields + binary files
-        multipart_data = {k: (None, v, "text/plain") for k, v in fields.items()}
-        multipart_data.update(files)  # type: ignore[arg-type]
-
-        try:
-            http = _get_http_session()
-            r = http.post(url, files=multipart_data, headers=base_headers)
-        except _httpx.HTTPError as exc:
-            raise NodeNetworkError(
-                f"POST {path} (multipart) failed: {exc}",
-                request_id=request_id,
-            ) from exc
-
-        try:
-            body = r.json()
-        except ValueError:
-            body = {"message": r.text}
-
-        if r.status_code not in (200, 201):
-            _raise_for_status("POST", path, r.status_code, body, request_id)
 
         return body
 
