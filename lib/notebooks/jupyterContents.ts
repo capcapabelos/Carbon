@@ -697,6 +697,91 @@ export async function readUserNotebookFile(input: {
 }
 
 
+/**
+ * Write (create or overwrite) a text file in the user's named server
+ * filesystem via the Jupyter Contents API.
+ *
+ * Used by the ML Wizard Step 2 to create the adapter scaffold file
+ * directly in the user's JupyterLab workspace, then open it in a tab.
+ *
+ * The Jupyter Contents API uses PUT semantics — it creates the file if
+ * it does not exist and overwrites it if it does. Parent directories
+ * must already exist (the wizard defaults to the notebook root where
+ * the user always has write access).
+ */
+export async function writeUserNotebookFile(input: {
+  clerkUserId: string;
+  notebookId: string;
+  /** Path relative to the named server's notebook_dir. */
+  path: string;
+  /** UTF-8 content to write. */
+  content: string;
+}): Promise<void> {
+  const username = clerkIdToHubUsername(input.clerkUserId);
+  const encodedPath = input.path
+    .split('/')
+    .filter((s) => s.length > 0)
+    .map(encodeURIComponent)
+    .join('/');
+  const url =
+    `/user/${encodeURIComponent(username)}` +
+    `/${encodeURIComponent(input.notebookId)}` +
+    `/api/contents/${encodedPath}`;
+
+  const res = await hubFetch(url, {
+    method: 'PUT',
+    timeoutMs: 20_000,
+    body: {
+      type: 'file',
+      format: 'text',
+      content: input.content,
+    },
+  });
+
+  if (!res.ok) {
+    throw new HubError(
+      'HUB_USER_CONTENTS_FAILED',
+      `PUT ${url} returned ${res.status}: ${await res.text().catch(() => '')}`,
+    );
+  }
+}
+
+/**
+ * Check whether a file exists in the user's named server filesystem.
+ *
+ * Used by the ML Wizard Step 2 to ask for confirmation before
+ * overwriting an existing adapter file.
+ *
+ * Returns false (not throws) on 404 — that is the expected "does not
+ * exist" path. All other non-2xx statuses propagate as HubError.
+ */
+export async function fileExistsInNotebook(input: {
+  clerkUserId: string;
+  notebookId: string;
+  path: string;
+}): Promise<boolean> {
+  const username = clerkIdToHubUsername(input.clerkUserId);
+  const encodedPath = input.path
+    .split('/')
+    .filter((s) => s.length > 0)
+    .map(encodeURIComponent)
+    .join('/');
+  const url =
+    `/user/${encodeURIComponent(username)}` +
+    `/${encodeURIComponent(input.notebookId)}` +
+    `/api/contents/${encodedPath}?content=0`;
+
+  const res = await hubFetch(url, { timeoutMs: 10_000 });
+  if (res.status === 404) return false;
+  if (!res.ok) {
+    throw new HubError(
+      'HUB_USER_CONTENTS_FAILED',
+      `HEAD ${url} returned ${res.status}: ${await res.text().catch(() => '')}`,
+    );
+  }
+  return true;
+}
+
 export async function appendCellToNotebook(input: {
   clerkUserId: string;
   notebookId: string;

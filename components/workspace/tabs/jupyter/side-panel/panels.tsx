@@ -11,8 +11,9 @@ import { renderIconByName } from "../../modelmanager/objecttype/IconColorPicker"
 import DatasetsPanel from "./DatasetsPanel";
 import LibrariesPanel from "./LibrariesPanel";
 import SdkPanel from "./SdkPanel";
+import MLPanel from "./MLPanel";
 
-export type RailPanelId = "datasets" | "libraries" | "sdk";
+export type RailPanelId = "datasets" | "libraries" | "sdk" | "ml";
 
 export interface RailPanelBodyProps {
   notebookId: string;
@@ -31,6 +32,9 @@ const BoxIcon = ({ size }: { size?: number }) => renderIconByName("box", size);
 // Amber matches WorkspaceShell's model/cube colour (C.model)
 const CubeIcon = ({ size }: { size?: number }) =>
   renderIconByName("cube", size, "#E07B39");
+// Violet-blue for ML — distinct from the amber model cube
+const BrainIcon = ({ size }: { size?: number }) =>
+  renderIconByName("brain", size, "#7C6FF7");
 
 export const RAIL_PANELS: readonly RailPanel[] = [
   {
@@ -41,6 +45,7 @@ export const RAIL_PANELS: readonly RailPanel[] = [
   },
   { id: "libraries", label: "Libraries", icon: BoxIcon, Body: LibrariesPanel },
   { id: "sdk", label: "SDK Test", icon: CubeIcon, Body: SdkPanel },
+  { id: "ml", label: "ML", icon: BrainIcon, Body: MLPanel },
 ] as const;
 
 export function getRailPanel(id: RailPanelId | null): RailPanel | null {

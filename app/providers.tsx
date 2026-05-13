@@ -1,9 +1,43 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { ClerkProvider } from '@clerk/nextjs';
 import { dark } from '@clerk/themes';
 import { DarkModeProvider, useDarkMode } from '@/context/DarkModeContext';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
+
+// ─────────────────────────────────────────────────────────────────
+// React Query — global defaults
+// ─────────────────────────────────────────────────────────────────
+//
+// Factory lives outside the component so the defaults are defined
+// once and read-only.  The QueryClient instance itself is created
+// inside Providers via useState(() => …) to guarantee exactly one
+// instance per browser tab (safe for React 18 strict-mode double-
+// mount).
+
+function makeQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        // Data is considered fresh for 5 s.  Within this window
+        // React Query serves the cache without re-fetching.
+        staleTime: 5_000,
+        // Retry once on transient failure (network blip).
+        retry: 1,
+        // Disable — the notebook iframe frequently steals/returns
+        // focus, which would cause unnecessary refetches.
+        refetchOnWindowFocus: false,
+      },
+      mutations: {
+        // Mutations are NOT retried — they may cause side-effects
+        // (create model, publish version) that must not repeat.
+        retry: 0,
+      },
+    },
+  });
+}
 
 function BodyThemeManager({ children }: { children: React.ReactNode }) {
   const { darkMode } = useDarkMode();
@@ -22,6 +56,10 @@ function BodyThemeManager({ children }: { children: React.ReactNode }) {
 }
 
 export function Providers({ children }: { children: React.ReactNode }) {
+  // useState ensures the QueryClient is created ONCE per tab and
+  // never re-created on re-render.
+  const [queryClient] = useState(() => makeQueryClient());
+
   return (
     <ClerkProvider
       appearance={{
@@ -136,9 +174,13 @@ export function Providers({ children }: { children: React.ReactNode }) {
     >
       <DarkModeProvider>
         <BodyThemeManager>
-          {children}
+          <QueryClientProvider client={queryClient}>
+            {children}
+            <ReactQueryDevtools initialIsOpen={false} />
+          </QueryClientProvider>
         </BodyThemeManager>
       </DarkModeProvider>
     </ClerkProvider>
   );
 }
+
