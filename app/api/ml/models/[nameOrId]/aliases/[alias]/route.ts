@@ -28,15 +28,15 @@ import {
 
 export async function GET(
   _request: NextRequest,
-  { params }: { params: Promise<{ name: string; alias: string }> },
+  { params }: { params: Promise<{ nameOrId: string; alias: string }> },
 ) {
   return withRLSContext(async () => {
     const ctx = await requirePermission('view');
     if (!ctx.ok) return ctx.response;
 
-    const { name, alias } = await params;
+    const { nameOrId, alias } = await params;
     try {
-      const model = await getModelByName(supabaseRLS, ctx.workspaceId, name);
+      const model = await getModelByName(supabaseRLS, ctx.workspaceId, nameOrId);
       const aliasRow = await resolveAlias(supabaseRLS, { modelId: model.id, alias });
       const version = await getVersionById(supabaseRLS, aliasRow.versionId);
       return NextResponse.json({ alias: aliasRow, version });
@@ -48,14 +48,14 @@ export async function GET(
 
 export async function PUT(
   request: NextRequest,
-  { params }: { params: Promise<{ name: string; alias: string }> },
+  { params }: { params: Promise<{ nameOrId: string; alias: string }> },
 ) {
   return withRLSContext(async () => {
     // Service-layer RBAC decides if the role can mutate this alias.
     const ctx = await requirePermission('view');
     if (!ctx.ok) return ctx.response;
 
-    const { name, alias } = await params;
+    const { nameOrId, alias } = await params;
 
     let body: any;
     try { body = await request.json(); } catch {
@@ -71,7 +71,7 @@ export async function PUT(
     }
 
     try {
-      const model = await getModelByName(supabaseRLS, ctx.workspaceId, name);
+      const model = await getModelByName(supabaseRLS, ctx.workspaceId, nameOrId);
       const versionRow = await getVersionByNumber(supabaseRLS, model.id, versionNum);
       const aliasRow = await setAlias(supabaseRLS, {
         modelId: model.id,
@@ -89,15 +89,15 @@ export async function PUT(
 
 export async function DELETE(
   _request: NextRequest,
-  { params }: { params: Promise<{ name: string; alias: string }> },
+  { params }: { params: Promise<{ nameOrId: string; alias: string }> },
 ) {
   return withRLSContext(async () => {
     const ctx = await requirePermission('view');
     if (!ctx.ok) return ctx.response;
 
-    const { name, alias } = await params;
+    const { nameOrId, alias } = await params;
     try {
-      const model = await getModelByName(supabaseRLS, ctx.workspaceId, name);
+      const model = await getModelByName(supabaseRLS, ctx.workspaceId, nameOrId);
       await deleteAlias(supabaseRLS, {
         modelId: model.id,
         alias,

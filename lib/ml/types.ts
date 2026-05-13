@@ -54,7 +54,7 @@ export interface TrainingRun {
   workspaceId: string;
   name: string;
   description: string | null;
-  datasetSnapshotId: string;
+  datasetSnapshotId: string | null;
   config: TrainingRunConfig;
   status: RunStatus;
   error: string | null;

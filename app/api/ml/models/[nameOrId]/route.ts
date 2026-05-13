@@ -18,13 +18,13 @@ import {
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: Promise<{ name: string }> },
+  { params }: { params: Promise<{ nameOrId: string }> },
 ) {
   return withRLSContext(async () => {
     const ctx = await requirePermission('view');
     if (!ctx.ok) return ctx.response;
 
-    const { name } = await params;
+    const { nameOrId } = await params;
     if (!name) return NextResponse.json({ error: 'name_required' }, { status: 400 });
 
     const limitParam = request.nextUrl.searchParams.get('versionsLimit');
@@ -33,7 +33,7 @@ export async function GET(
       : 20;
 
     try {
-      const model = await getModelByName(supabaseRLS, ctx.workspaceId, name);
+      const model = await getModelByName(supabaseRLS, ctx.workspaceId, nameOrId);
       const [versions, aliases] = await Promise.all([
         listVersions(supabaseRLS, { modelId: model.id, limit: versionsLimit }),
         listAliases(supabaseRLS, { modelId: model.id }),

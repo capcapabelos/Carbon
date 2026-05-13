@@ -78,7 +78,7 @@ interface RunRow {
   workspace_id: string;
   name: string;
   description: string | null;
-  dataset_snapshot_id: string;
+  dataset_snapshot_id: string | null;
   config: Record<string, unknown>;
   status: RunStatus;
   error: string | null;
@@ -458,7 +458,7 @@ export async function startRun(
       workspace_id: input.workspaceId,
       name: input.name || `run-${Date.now()}`,
       description: input.description ?? null,
-      dataset_snapshot_id: null as unknown as string,  // SDK runs may not have a snapshot
+      dataset_snapshot_id: null,
       config: {},
       status: 'running' as RunStatus,
       initiated_by: input.actor,

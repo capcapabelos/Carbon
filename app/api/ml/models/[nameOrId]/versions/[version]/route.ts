@@ -17,13 +17,13 @@ import {
 
 export async function GET(
   _request: NextRequest,
-  { params }: { params: Promise<{ name: string; version: string }> },
+  { params }: { params: Promise<{ nameOrId: string; version: string }> },
 ) {
   return withRLSContext(async () => {
     const ctx = await requirePermission('view');
     if (!ctx.ok) return ctx.response;
 
-    const { name, version } = await params;
+    const { nameOrId, version } = await params;
     const versionNum = Number(version);
     if (!Number.isInteger(versionNum) || versionNum < 1) {
       return NextResponse.json(
@@ -33,7 +33,7 @@ export async function GET(
     }
 
     try {
-      const model = await getModelByName(supabaseRLS, ctx.workspaceId, name);
+      const model = await getModelByName(supabaseRLS, ctx.workspaceId, nameOrId);
       const v = await getVersionByNumber(supabaseRLS, model.id, versionNum);
       const transitions = await listTransitions(supabaseRLS, { versionId: v.id });
       return NextResponse.json({ version: v, transitions });

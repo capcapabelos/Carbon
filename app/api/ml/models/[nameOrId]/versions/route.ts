@@ -22,13 +22,13 @@ import {
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: Promise<{ name: string }> },
+  { params }: { params: Promise<{ nameOrId: string }> },
 ) {
   return withRLSContext(async () => {
     const ctx = await requirePermission('view');
     if (!ctx.ok) return ctx.response;
 
-    const { name } = await params;
+    const { nameOrId } = await params;
     const stageParam = request.nextUrl.searchParams.get('stage');
     const stage = stageParam && (MODEL_STAGES as readonly string[]).includes(stageParam)
       ? (stageParam as ModelStage)
@@ -37,7 +37,7 @@ export async function GET(
     const limit = limitParam ? Math.min(Math.max(Number(limitParam), 1), 500) : undefined;
 
     try {
-      const model = await getModelByName(supabaseRLS, ctx.workspaceId, name);
+      const model = await getModelByName(supabaseRLS, ctx.workspaceId, nameOrId);
       const versions = await listVersions(supabaseRLS, {
         modelId: model.id,
         stage,
@@ -52,13 +52,13 @@ export async function GET(
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: Promise<{ name: string }> },
+  { params }: { params: Promise<{ nameOrId: string }> },
 ) {
   return withRLSContext(async () => {
     const ctx = await requirePermission('write');
     if (!ctx.ok) return ctx.response;
 
-    const { name } = await params;
+    const { nameOrId } = await params;
 
     let body: any;
     try { body = await request.json(); } catch {
@@ -70,7 +70,7 @@ export async function POST(
     const description = typeof body?.description === 'string' ? body.description : undefined;
 
     try {
-      const model = await getModelByName(supabaseRLS, ctx.workspaceId, name);
+      const model = await getModelByName(supabaseRLS, ctx.workspaceId, nameOrId);
       const version = await registerVersionFromRun(
         { db: supabaseRLS },
         {

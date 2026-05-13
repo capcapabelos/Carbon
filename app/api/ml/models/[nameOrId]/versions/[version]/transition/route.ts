@@ -22,7 +22,7 @@ import {
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: Promise<{ name: string; version: string }> },
+  { params }: { params: Promise<{ nameOrId: string; version: string }> },
 ) {
   return withRLSContext(async () => {
     // Caller needs at least 'view' to read; the service throws
@@ -31,7 +31,7 @@ export async function POST(
     const ctx = await requirePermission('view');
     if (!ctx.ok) return ctx.response;
 
-    const { name, version } = await params;
+    const { nameOrId, version } = await params;
     const versionNum = Number(version);
     if (!Number.isInteger(versionNum) || versionNum < 1) {
       return NextResponse.json(
@@ -58,7 +58,7 @@ export async function POST(
     const comment = typeof body?.comment === 'string' ? body.comment : undefined;
 
     try {
-      const model = await getModelByName(supabaseRLS, ctx.workspaceId, name);
+      const model = await getModelByName(supabaseRLS, ctx.workspaceId, nameOrId);
       const versionRow = await getVersionByNumber(supabaseRLS, model.id, versionNum);
 
       const result = await transitionStage(supabaseRLS, {
