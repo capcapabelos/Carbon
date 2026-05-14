@@ -185,13 +185,18 @@ export const splitArtifact: ArtifactDescriptor<SplitPairRow> = {
   },
 
   toNode(row, ctx) {
-    const source = findSourceDatasetNode(ctx.nodes, row.sourceDatasetId);
-    const anchor = source
-      ? { x: source.position.x + HORIZONTAL_OFFSET, y: source.position.y }
-      : FALLBACK_POSITION;
-    // Collision-aware placement so multiple splits off the same
-    // source don't pile on top of each other.
-    const position = findFreePosition(anchor, ctx.nodes);
+    let position: { x: number; y: number };
+    if (ctx.savedPosition) {
+      // User-dragged position from a previous session — honour it
+      // verbatim so the layout survives refresh.
+      position = ctx.savedPosition;
+    } else {
+      const source = findSourceDatasetNode(ctx.nodes, row.sourceDatasetId);
+      const anchor = source
+        ? { x: source.position.x + HORIZONTAL_OFFSET, y: source.position.y }
+        : FALLBACK_POSITION;
+      position = findFreePosition(anchor, ctx.nodes);
+    }
     return makeSplitNode(pairToNodeData(row), position);
   },
 

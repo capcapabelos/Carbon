@@ -6,7 +6,7 @@
 // share this component, discriminated by `data.kind`:
 //
 //   dataset       → "New dataset <when>"       — green BP `th-add` icon
-//   object_type   → "New object type"          — amber BP `cube` icon
+//   object_type   → "New object type"          — amber BP `cube-add` icon
 //   time_series   → "New time series sync …"   — red BP `timeline-line-chart` icon
 //
 // Outputs are what eventually gets DEPLOYED — they're the terminal
@@ -59,8 +59,9 @@ interface KindMeta {
 // output reads as "this becomes an X" at a glance:
 //   dataset     → green  #2D8659 + `th-add`              (matches Datasets tab
 //                  chip + PipelineDatasetNode iconBox)
-//   object_type → amber  #E07B39 + `cube`                (matches Model Manager +
-//                  the global cube refs in WorkspaceShell)
+//   object_type → amber  #E07B39 + `cube-add`            ("create a new object
+//                  type" — parallels the `-add` suffix in th-add for new
+//                  dataset, so the three sink kinds share the "new X" pattern)
 //   time_series → red    #dc2626 + `timeline-line-chart` (line-over-time is the
 //                  most universally recognized "time series" glyph in the BP
 //                  catalog — keeps the family pattern with the other two)
@@ -71,7 +72,7 @@ const KIND_META: Record<PipelineOutputKind, KindMeta> = {
     tint:  'rgba(45, 134, 89, 0.10)',
   },
   object_type: {
-    icon:  renderIconByName('cube', 18, '#E07B39'),
+    icon:  renderIconByName('cube-add', 18, '#E07B39'),
     color: '#E07B39',
     tint:  'rgba(224, 123, 57, 0.10)',
   },
@@ -118,6 +119,7 @@ function PipelineOutputNodeImpl({ id, data, selected }: NodeProps<PipelineOutput
     <div className={styles.tpNodeWrapper}>
       <ArtifactCard
         selected={selected}
+        compact
         icon={meta.icon}
         iconTint={meta.tint}
         iconColor={meta.color}

@@ -64,4 +64,12 @@ export interface ArtifactContext {
    *  precomputed by the hook so descriptors don't have to recompute
    *  it inside `toEdges`. */
   nodeId: string;
+  /** Optional persisted position from a previous session (lifted out
+   *  of `spec.nodes` for this artifact id). When present, the
+   *  descriptor MUST honour it verbatim instead of recomputing an
+   *  anchor — this is what makes a user-dragged artifact stay put
+   *  across a page refresh. Falls back to the descriptor's anchor +
+   *  collision-aware placement when undefined (first time the
+   *  artifact appears on the canvas). */
+  savedPosition?: { x: number; y: number };
 }

@@ -765,12 +765,12 @@
   display: flex;
   align-items: stretch;
   gap: 2px;
-  padding: 0 10px;
-  height: 36px;
+  padding: 0 12px;
+  height: 42px;
   flex-shrink: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ws-text-secondary);
-  border-bottom: 1px solid var(--ws-border-subtle);
+  border-bottom: 1.5px solid var(--ws-border-subtle);
 }
 
 /* Drag handle at the very top of the bottom bar — lets the user resize
@@ -855,38 +855,47 @@
  * border. Hover paints a subtle bg; active adds a faint blue tint
  * on top of that + bumps weight + paints the underline. The pill
  * shape gives each tab a clear "hit target" silhouette so the strip
- * stops reading as a loose list of links. */
+ * stops reading as a loose list of links.
+ *
+ * Sized for presence — secondary text colour + weight 500 by default
+ * (vs. the workspace's "tertiary, regular" pattern) because this
+ * strip is the primary navigation between pipeline panels; it has
+ * to read at a glance even when the user is looking at the canvas. */
 .bottomTab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   background: none;
   border: none;
   cursor: pointer;
-  padding: 0 10px;
+  padding: 0 14px;
   height: 100%;
   border-radius: 4px 4px 0 0;
   position: relative;
-  color: var(--ws-text-tertiary);
+  color: var(--ws-text-secondary);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
   white-space: nowrap;
   transition: background 0.12s, color 0.12s;
 }
 
 /* Bottom accent is a pseudo-element so the rounded top corners stay
  * intact while the underline reaches edge-to-edge across the tab's
- * full pill width. Lives 1px below the bar's own border so the two
- * align visually. */
+ * full pill width. Sits 1.5px below the bar's own bottom border so
+ * the two land on top of each other when the tab is active. Thicker
+ * (3px) than a typical tab strip to match the heavier bar geometry —
+ * a 2px underline looked anaemic against the new 42px-tall bar. */
 .bottomTab::after {
   content: '';
   position: absolute;
   left: 4px;
   right: 4px;
-  bottom: -1px;
-  height: 2px;
+  bottom: -1.5px;
+  height: 3px;
   background: transparent;
-  border-radius: 1px;
+  border-radius: 1.5px;
   transition: background 0.12s;
 }
 
@@ -899,7 +908,7 @@
 
 .bottomTabActive {
   color: var(--ws-text);
-  font-weight: 500;
+  font-weight: 600;
   background: rgba(59, 130, 246, 0.08);
 }
 .bottomTabActive::after { background: #3b82f6; }
@@ -927,10 +936,10 @@
   position: absolute;
   left: 4px;
   right: 4px;
-  bottom: -1px;
-  height: 2px;
+  bottom: -1.5px;
+  height: 3px;
   background: transparent;
-  border-radius: 1px;
+  border-radius: 1.5px;
   transition: background 0.12s;
 }
 
@@ -948,12 +957,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   border: none;
   background: transparent;
-  border-radius: 3px;
-  color: var(--ws-text-quaternary);
+  border-radius: 4px;
+  color: var(--ws-text-tertiary);
   cursor: pointer;
   padding: 0;
   flex-shrink: 0;
@@ -966,11 +975,11 @@
  * from the pinned-tab list. Only rendered when at least one pinned
  * tab exists so the bar stays clean otherwise. */
 .bottomTabDivider {
-  width: 1px;
-  height: 18px;
+  width: 1.5px;
+  height: 22px;
   background: var(--ws-border-strong);
   align-self: center;
-  margin: 0 6px;
+  margin: 0 8px;
   flex-shrink: 0;
 }
 
@@ -981,12 +990,12 @@
   align-items: center;
   justify-content: center;
   align-self: center;
-  width: 24px;
-  height: 22px;
+  width: 30px;
+  height: 26px;
   border: none;
   background: transparent;
-  border-radius: 4px;
-  color: var(--ws-text-tertiary);
+  border-radius: 5px;
+  color: var(--ws-text-secondary);
   cursor: pointer;
 }
 .bottomCollapse:hover { background: var(--ws-bg-hover); color: var(--ws-text); }

@@ -90,23 +90,25 @@ export const transformPathArtifact: ArtifactDescriptor<TransformPathRow> = {
 
   toNode(row, ctx) {
     if (isJoinRow(row)) {
-      // Anchor the join node midway between its two sources when both
-      // are on the canvas; otherwise fall back to the same horizontal-
-      // offset rule as single-source transforms.
-      const left  = findSourceDatasetNode(ctx.nodes, row.source_dataset_id);
-      const right = findSourceDatasetNode(ctx.nodes, row.source_dataset_right!);
-      const anchorY = left && right
-        ? (left.position.y + right.position.y) / 2
-        : (left?.position.y ?? right?.position.y ?? FALLBACK_POSITION.y);
-      const anchorX = left
-        ? left.position.x + HORIZONTAL_OFFSET
-        : right
-          ? right.position.x + HORIZONTAL_OFFSET
-          : FALLBACK_POSITION.x;
-      // Collision-aware placement: walk vertically away from the
-      // computed anchor until the join doesn't pile onto an existing
-      // node (very common when multiple joins share an input).
-      const joinPos = findFreePosition({ x: anchorX, y: anchorY }, ctx.nodes);
+      // savedPosition wins outright: a user-dragged node must land
+      // exactly where they left it across refresh. Only when nothing
+      // is persisted do we anchor relative to the two sources.
+      let joinPos: { x: number; y: number };
+      if (ctx.savedPosition) {
+        joinPos = ctx.savedPosition;
+      } else {
+        const left  = findSourceDatasetNode(ctx.nodes, row.source_dataset_id);
+        const right = findSourceDatasetNode(ctx.nodes, row.source_dataset_right!);
+        const anchorY = left && right
+          ? (left.position.y + right.position.y) / 2
+          : (left?.position.y ?? right?.position.y ?? FALLBACK_POSITION.y);
+        const anchorX = left
+          ? left.position.x + HORIZONTAL_OFFSET
+          : right
+            ? right.position.x + HORIZONTAL_OFFSET
+            : FALLBACK_POSITION.x;
+        joinPos = findFreePosition({ x: anchorX, y: anchorY }, ctx.nodes);
+      }
       return makeJoinNode(
         {
           id: row.id,
@@ -123,11 +125,16 @@ export const transformPathArtifact: ArtifactDescriptor<TransformPathRow> = {
       );
     }
 
-    const source = findSourceDatasetNode(ctx.nodes, row.source_dataset_id);
-    const anchor = source
-      ? { x: source.position.x + HORIZONTAL_OFFSET, y: source.position.y }
-      : FALLBACK_POSITION;
-    const position = findFreePosition(anchor, ctx.nodes);
+    let position: { x: number; y: number };
+    if (ctx.savedPosition) {
+      position = ctx.savedPosition;
+    } else {
+      const source = findSourceDatasetNode(ctx.nodes, row.source_dataset_id);
+      const anchor = source
+        ? { x: source.position.x + HORIZONTAL_OFFSET, y: source.position.y }
+        : FALLBACK_POSITION;
+      position = findFreePosition(anchor, ctx.nodes);
+    }
     return makeTransformPathNode(row, position);
   },
 

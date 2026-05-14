@@ -115,6 +115,13 @@
 .cardStatic { cursor: default; }
 .cardInteractive { cursor: pointer; }
 
+/* Compact variant — used by artifacts whose footer carries a short
+ * status payload only (e.g. outputs: "Not yet deployed"). Tightens
+ * the meta band so the card reads slimmer without changing the
+ * header geometry (which stays consistent across all 8 artifacts to
+ * keep the icon row aligned canvas-wide). */
+.cardCompact { --ac-footer-pad-y: 4px; }
+
 /* ─────────────────────────────────────────────────────────── Header
  *
  * Identical thickness across all artifacts. The iconBox fills the
@@ -259,15 +266,23 @@
 
 /* ─────────────────────────────────────────── Floating status badge
  *
- * Top-right of the card, half-overlapping the border. Background
- * matches the card surface so the badge reads as "punched out". */
+ * Top-right of the card, half-overlapping the border. The base class
+ * sets the slot AND a card-bg circular disc that doubles as a halo —
+ * it punches out the artifact's border passing behind the badge so
+ * the mark reads as a separate object on the canvas, not a sticker
+ * pasted on the card edge.
+ *
+ * The slot is 20px (a hair bigger than the 18px glyph inside) which
+ * gives a 1px halo of card-bg around the glyph circle. Enough to
+ * cover the 2px artifact perimeter that crosses behind the badge at
+ * the top-right corner, without growing visually. */
 
 .badge {
   position: absolute;
-  top: -8px;
-  right: -8px;
-  width: 18px;
-  height: 18px;
+  top: -10px;
+  right: -10px;
+  width: 20px;
+  height: 20px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -277,11 +292,18 @@
   pointer-events: auto;
 }
 
+/* Error: bare slot. The Blueprint `error` glyph is a filled red disc
+ * with an evenodd-cutout exclamation, so it's self-sufficient — the
+ * base halo around it covers the artifact border behind without
+ * adding visual chrome. The cutout shows the badge's card-bg disc
+ * through, which keeps the mark theme-aware automatically. */
 .badgeError {
-  color: #ef4444;
-  border: 1.5px solid #ef4444;
+  /* (intentionally bare — relies on the base .badge halo + BP glyph) */
 }
 
+/* Running: thin amber ring around the outline spinner. Loader2 is an
+ * outline glyph, so we keep the explicit border on top of the base
+ * halo to give the spinner a defined boundary. */
 .badgeRunning {
   color: #f59e0b;
   border: 1.5px solid #f59e0b;

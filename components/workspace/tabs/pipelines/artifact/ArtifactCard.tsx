@@ -33,7 +33,8 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import React from 'react';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
+import { renderIconByName } from '../../modelmanager/objecttype/IconColorPicker';
 import styles from './artifactCard.module.css';
 
 export type ArtifactCardState =
@@ -82,6 +83,11 @@ export interface ArtifactCardProps {
   onDoubleClick?: (e: React.MouseEvent<HTMLDivElement>) => void;
   /** Cursor hint. Defaults to 'pointer' when any handler is supplied. */
   interactive?: boolean;
+  /** Slimmer footer padding for artifacts whose meta line is a short
+   *  status (e.g. outputs: "Not yet deployed"). Header geometry stays
+   *  unchanged so the icon row aligns with every other artifact on
+   *  the canvas. */
+  compact?: boolean;
 
   /** Optional ReactFlow <Handle/>s — rendered as direct children of
    *  the card so they anchor to its bounding box. Kept opaque
@@ -105,12 +111,19 @@ function footerClassForState(state: ArtifactCardState): string {
 function defaultBadgeForState(state: ArtifactCardState): React.ReactNode | null {
   switch (state) {
     case 'error':
+      // Blueprint `error` is a filled-disc glyph with the exclamation
+      // as an evenodd cutout: painted red, it reads as a self-contained
+      // error indicator without the badge needing its own ring or
+      // background. Sized to fill the 18px slot edge-to-edge so the
+      // mark looks deliberate, not stamped over the artifact.
       return (
         <span className={`${styles.badge} ${styles.badgeError}`}>
-          <AlertCircle size={11} />
+          {renderIconByName('error', 18, '#ef4444')}
         </span>
       );
     case 'running':
+      // Loader2 is an outline glyph — keep the ringed white badge so
+      // the spinner stays legible above the canvas background.
       return (
         <span className={`${styles.badge} ${styles.badgeRunning}`}>
           <Loader2 size={11} className={styles.badgeSpinner} />
@@ -137,6 +150,7 @@ export function ArtifactCard({
   onClick,
   onDoubleClick,
   interactive,
+  compact,
   handles,
 }: ArtifactCardProps) {
   const isInteractive = interactive ?? (!!onClick || !!onDoubleClick);
@@ -149,6 +163,7 @@ export function ArtifactCard({
     styles.card,
     hasIcon ? '' : styles.cardNoIcon,
     headerOnly ? styles.cardHeaderOnly : '',
+    compact ? styles.cardCompact : '',
     selected ? styles.stateSelected : '',
     state === 'error' ? styles.stateError : '',
     state === 'running' ? styles.stateRunning : '',

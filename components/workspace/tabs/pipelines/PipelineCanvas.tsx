@@ -298,49 +298,24 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
   const userId = user?.id ?? '';
   const { darkMode } = useDarkMode();
 
-  // Strip artifact-derived nodes/edges from the persisted spec on
-  // load. The artifact descriptors (`useArtifactSync` below) are the
-  // sole source of truth for these — they re-hydrate from the DB
-  // every mount with the canonical node id for the row's current
-  // shape. Keeping the saved entries would duplicate a node whenever
-  // its descriptor's `nodeId` format changes (e.g. joins moved from
-  // `transform_path_*` to `pipeline_join_*` when they got their own
-  // visual), since `findIndex` lookups would miss the legacy id and
-  // append a second node alongside the legacy one.
-  // Trade-off: positions of artifact-derived nodes reset to the
-  // descriptor's anchored default on the first load after a format
-  // change. Subsequent saves catch up and the new positions stick.
+  // Artifact node types are still excluded from `initialNodesSanitised`
+  // because the descriptors below are the source of truth for their
+  // `data` (status, counts, errors, etc — those come from the DB row,
+  // not the spec). But we DO lift their positions out of the spec
+  // into `savedArtifactPositions` so a user-dragged layout survives
+  // refresh. Same idea for edges: filter only stale artifact refs (ids
+  // no longer canonical), preserving anything that points at a
+  // currently-live artifact id — that's how the Split branch swap,
+  // and any other user-edited artifact edge, persists.
   const ARTIFACT_NODE_TYPES = new Set([
     'transform_path', 'pipeline_join', 'pipeline_split',
   ]);
-  const initialNodesSanitised = (initialSpec.nodes ?? []).filter(
-    (n) => !ARTIFACT_NODE_TYPES.has(n.type as string),
-  );
-  const initialEdgesSanitised = (initialSpec.edges ?? [])
-    .filter((e) => {
-      // Drop edges that point at an artifact node id — the descriptor's
-      // `toEdges` re-emits them with the canonical target id.
-      const isArtifactRef = (id: string | undefined) =>
-        !!id && (
-          id.startsWith('transform_path_') ||
-          id.startsWith('pipeline_join_') ||
-          id.startsWith('pipeline_split_')
-        );
-      return !isArtifactRef(e.source) && !isArtifactRef(e.target);
-    })
-    .map((e) => ({ ...e, type: 'pipelineEdge' }));
 
-  // Pre-hydrate artifact nodes/edges inline from the rows the list
-  // endpoint shipped alongside the pipeline. Doing this BEFORE
-  // `useNodesState` means transform_path / pipeline_join / pipeline_split
-  // nodes appear on first paint — same UX as dataset/source nodes that
-  // live in `spec.nodes`. `useArtifactSync` below sees the same rows
-  // via `options.initialRows` and skips its async mount fetch.
-  //
-  // Split rows arrive in pairs (matched + unmatched share widget_snapshot)
-  // and are rendered by a separate artifact descriptor that groups them
-  // by (pipeline, source). Filter them out of the per-row transform_path
-  // loop here, then run splitArtifact on the grouped pairs.
+  // Compute the rows + pairs first so we can derive the canonical
+  // artifact ids the descriptors will emit on this mount. The filter
+  // below needs that set to distinguish "stale ref to a removed
+  // artifact" (drop) from "live ref to a currently-rendered artifact"
+  // (keep).
   const initialAllRows = (pipeline.transformPaths ?? []) as unknown as TransformPathRow[];
   const initialTransformPathRows = initialAllRows.filter((r) => !r.output_branch);
   const initialSplitPairRows: SplitPairRow[] = (() => {
@@ -364,9 +339,6 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
         key,
         pipelineId: pipeline.id,
         sourceDatasetId: slot.matched.source_dataset_id,
-        // Strip the ` — matched` suffix that the row carries to
-        // satisfy the (pipeline_id, name) UNIQUE constraint — the
-        // chip should read "Split (N)", not "Split (N) — matched".
         name: slot.matched.name.replace(/ — matched$/, ''),
         status,
         columnCount: slot.matched.column_count,
@@ -377,21 +349,94 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
     }
     return out;
   })();
+
+  const currentArtifactNodeIds = new Set<string>();
+  for (const row of initialTransformPathRows) {
+    currentArtifactNodeIds.add(transformPathArtifact.nodeId(row));
+  }
+  for (const pair of initialSplitPairRows) {
+    currentArtifactNodeIds.add(splitArtifact.nodeId(pair));
+  }
+
+  // Persisted positions for artifact nodes, keyed by their canonical
+  // id from spec.nodes. Empty on first ever load (no spec yet);
+  // populated thereafter every time the user drags an artifact and
+  // the auto-save fires.
+  const savedArtifactPositions = new Map<string, { x: number; y: number }>();
+  for (const n of initialSpec.nodes ?? []) {
+    if (ARTIFACT_NODE_TYPES.has(n.type as string) && n.position) {
+      savedArtifactPositions.set(n.id, n.position);
+    }
+  }
+
+  const initialNodesSanitised = (initialSpec.nodes ?? []).filter(
+    (n) => !ARTIFACT_NODE_TYPES.has(n.type as string),
+  );
+
+  const initialEdgesSanitised = (initialSpec.edges ?? [])
+    .filter((e) => {
+      // Refs to artifact-prefixed ids are kept ONLY when that id is
+      // still canonical for one of the live artifacts on this mount.
+      // Legacy/stale ids (e.g. an artifact whose row was deleted, or a
+      // join id format that migrated) get dropped so they don't leave
+      // dangling visuals.
+      const refsArtifactPrefix = (id: string | undefined) =>
+        !!id && (
+          id.startsWith('transform_path_') ||
+          id.startsWith('pipeline_join_') ||
+          id.startsWith('pipeline_split_')
+        );
+      if (refsArtifactPrefix(e.source) && !currentArtifactNodeIds.has(e.source as string)) {
+        return false;
+      }
+      if (refsArtifactPrefix(e.target) && !currentArtifactNodeIds.has(e.target as string)) {
+        return false;
+      }
+      return true;
+    })
+    .map((e) => ({ ...e, type: 'pipelineEdge' }));
+
+  // Shape key for de-dup against descriptor-emitted edges. Two edges
+  // with the same (source, sourceHandle, target, targetHandle) are
+  // semantically equivalent regardless of edge id — that's how a
+  // user-created edge persisted in spec.edges wins over the
+  // descriptor's auto-synthesised one for the same connection.
+  const edgeShapeKey = (e: { source?: string | null; sourceHandle?: string | null; target?: string | null; targetHandle?: string | null }) =>
+    `${e.source ?? ''}|${e.sourceHandle ?? ''}|${e.target ?? ''}|${e.targetHandle ?? ''}`;
+  const persistedEdgeShapes = new Set<string>(
+    initialEdgesSanitised.map((e) => edgeShapeKey(e)),
+  );
+
+  // Pre-hydrate artifact nodes/edges inline so they appear on first
+  // paint (same UX as spec.nodes entries). Each ctx carries the
+  // saved position (when persisted) so the descriptor can honour it
+  // verbatim; and we skip any descriptor-emitted edge whose shape
+  // already exists in the persisted set.
   const initialArtifactNodes: FlowNode[] = [];
   const initialArtifactEdges: FlowEdge[] = [];
   for (const row of initialTransformPathRows) {
     const nodeId = transformPathArtifact.nodeId(row);
-    const ctx = { nodes: initialNodesSanitised, nodeId };
+    const ctx = {
+      nodes: initialNodesSanitised,
+      nodeId,
+      savedPosition: savedArtifactPositions.get(nodeId),
+    };
     initialArtifactNodes.push(transformPathArtifact.toNode(row, ctx));
     for (const edge of transformPathArtifact.toEdges(row, ctx)) {
+      if (persistedEdgeShapes.has(edgeShapeKey(edge as any))) continue;
       initialArtifactEdges.push(edge);
     }
   }
   for (const pair of initialSplitPairRows) {
     const nodeId = splitArtifact.nodeId(pair);
-    const ctx = { nodes: initialNodesSanitised, nodeId };
+    const ctx = {
+      nodes: initialNodesSanitised,
+      nodeId,
+      savedPosition: savedArtifactPositions.get(nodeId),
+    };
     initialArtifactNodes.push(splitArtifact.toNode(pair, ctx));
     for (const edge of splitArtifact.toEdges(pair, ctx)) {
+      if (persistedEdgeShapes.has(edgeShapeKey(edge as any))) continue;
       initialArtifactEdges.push(edge);
     }
   }
@@ -1661,7 +1706,29 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
   }, [setNodes]);
 
   const onConnect = useCallback(
-    (params: Connection) => setEdges((es) => addEdge({ ...params, animated: false }, es)),
+    (params: Connection) => {
+      setEdges((es) => {
+        // Split branch swap: a Split node exposes two source handles
+        // (`matched` / `unmatched`). The DAG convention is that any
+        // downstream node consumes EXACTLY ONE branch — feeding both
+        // branches into the same target would be a semantic dupe. So
+        // when the user drags the other handle into a target that's
+        // already wired from this same Split, treat the drag as a
+        // branch switch: drop the old edge, keep the new one. The
+        // drag IS the affirmative choice — no modal, no prompt.
+        const isSplitSource = params.source?.startsWith('pipeline_split_');
+        const next = isSplitSource && params.source && params.target
+          ? es.filter(
+              (e) => !(
+                e.source === params.source &&
+                e.target === params.target &&
+                e.sourceHandle !== params.sourceHandle
+              ),
+            )
+          : es;
+        return addEdge({ ...params, animated: false }, next);
+      });
+    },
     [setEdges],
   );
 
@@ -2624,10 +2691,10 @@ const BOTTOM_PANEL_MAX_VH_RATIO = 0.75;
 
 function tabIconForVariant(variant: PinnedTab['variant']): React.ReactNode {
   switch (variant) {
-    case 'dataset':   return renderIconByName('th', 12, '#3b82f6');
-    case 'split':     return renderIconByName('split-columns', 12, '#166534');
-    case 'transform': return renderIconByName('path', 12, '#7C3AED');
-    case 'join':      return renderIconByName('join-table', 12, '#14B8A6');
+    case 'dataset':   return renderIconByName('th', 14, '#3b82f6');
+    case 'split':     return renderIconByName('split-columns', 14, '#166534');
+    case 'transform': return renderIconByName('path', 14, '#7C3AED');
+    case 'join':      return renderIconByName('join-table', 14, '#14B8A6');
   }
 }
 
@@ -2723,7 +2790,7 @@ function BottomBar({
           className={`${styles.bottomTab} ${activeTab.kind === 'selection' ? styles.bottomTabActive : ''}`}
           onClick={() => onChangeTab({ kind: 'selection' })}
         >
-          {renderIconByName('th', 12, '#3b82f6')}
+          {renderIconByName('th', 14, '#3b82f6')}
           <span>Selection preview</span>
         </button>
 
@@ -2737,7 +2804,7 @@ function BottomBar({
           disabled={!transient || transientAlreadyPinned}
           title={!transient ? 'Select a node first' : (transientAlreadyPinned ? 'Already pinned' : 'Pin this preview')}
         >
-          <PlusCircle size={12} color="#3b82f6" />
+          <PlusCircle size={14} color="#3b82f6" />
           <span>Preview</span>
         </button>
 
@@ -2763,7 +2830,7 @@ function BottomBar({
           className={`${styles.bottomTab} ${activeTab.kind === 'suggestions' ? styles.bottomTabActive : ''}`}
           onClick={() => onChangeTab({ kind: 'suggestions' })}
         >
-          <Sparkles size={12} />
+          <Sparkles size={14} />
           <span>Suggestions</span>
         </button>
 
@@ -2777,7 +2844,7 @@ function BottomBar({
             onClick={() => onChangeTab({ kind: 'errors' })}
             title={`${pipelineErrors.length} ${pipelineErrors.length === 1 ? 'error' : 'errors'} on the canvas`}
           >
-            <AlertOctagon size={12} color="#dc2626" />
+            <AlertOctagon size={14} color="#dc2626" />
             <span>Pipeline errors</span>
           </button>
         )}
@@ -2812,7 +2879,7 @@ function BottomBar({
                 aria-label={`Close ${p.label}`}
                 title="Close"
               >
-                <X size={11} />
+                <X size={13} />
               </button>
             </div>
           );
@@ -2826,7 +2893,7 @@ function BottomBar({
           aria-label={expanded ? 'Collapse panel' : 'Expand panel'}
           aria-expanded={expanded}
         >
-          {expanded ? <ChevronsDown size={13} /> : <ChevronsUp size={13} />}
+          {expanded ? <ChevronsDown size={16} /> : <ChevronsUp size={16} />}
         </button>
       </div>
 
