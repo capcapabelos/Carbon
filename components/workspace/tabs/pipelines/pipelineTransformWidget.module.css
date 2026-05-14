@@ -1,0 +1,1300 @@
+/* components/workspace/tabs/pipelines/pipelineTransformWidget.module.css */
+/* Transform path widget container — global view that opens when the
+ * user picks a transform from the catalog. Holds a stack of widget
+ * instances (one per chosen transform type). Each widget is a card
+ * with its own header, body and Apply/Cancel footer. */
+
+.root {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ws-bg);
+  z-index: 25;
+}
+
+/* ─────────────────────────────────────────────────── TOP BAR */
+
+.topBar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 48px;
+  padding: 0 14px;
+  background: var(--ws-bg-elevated);
+  border-bottom: 1px solid var(--ws-border-strong);
+  flex-shrink: 0;
+}
+
+.topBarLeft { display: flex; align-items: center; gap: 2px; }
+
+.titleChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ws-text);
+  background: var(--ws-bg-elevated);
+  margin-right: 8px;
+}
+.titleChipIcon { display: inline-flex; align-items: center; flex-shrink: 0; }
+
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--ws-text-secondary);
+  font-family: inherit;
+  transition: background 0.12s, color 0.12s;
+}
+.iconBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+.topBarSep { width: 6px; }
+
+.topBarRight {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Phase H.1 — editable output dataset name. Sits between the
+ * icon-tool cluster and the Apply all button. */
+.outputNameChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  height: 28px;
+  margin-right: 4px;
+}
+
+.outputNameLabel {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ws-text-tertiary);
+}
+
+.outputNameInput {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--ws-text);
+  outline: none;
+  min-width: 100px;
+}
+.outputNameInput:focus {
+  color: #1d4ed8;
+}
+.outputNameInput:disabled {
+  color: var(--ws-text-tertiary);
+  cursor: not-allowed;
+}
+
+.btnExpandAll {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+}
+.btnExpandAll:hover { background: var(--ws-bg-subtle); }
+
+/* Apply all button — schema-status driven. Blue (default) when the
+ * stack compiles cleanly; amber when chainCompileErrors surfaces
+ * missing params, schema drift, or type mismatches. Same shape, only
+ * the border + bg + hover diverge so the Apply-all interaction stays
+ * predictable. Disabled keeps the active variant's colour, opacity
+ * drops via the `:disabled` rule. */
+.btnApplyAll,
+.btnApplyAllWarn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.btnApplyAll {
+  border: 1px solid #2563eb;
+  background: #3b82f6;
+  color: #fff;
+}
+.btnApplyAll:hover { background: #2563eb; }
+.btnApplyAll:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  background: #3b82f6;
+}
+
+.btnApplyAllWarn {
+  border: 1px solid #d97706;
+  background: #f59e0b;
+  color: #1f2937;
+}
+.btnApplyAllWarn:hover { background: #fbbf24; }
+.btnApplyAllWarn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  background: #f59e0b;
+}
+
+.btnClose {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+}
+.btnClose:hover { background: var(--ws-bg-subtle); }
+
+/* ─────────────────────────────────────────────────── BODY */
+
+.body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 28px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.datasetChipRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  max-width: 940px;
+  justify-content: center;
+}
+
+.datasetChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  font-size: 12px;
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+  font-weight: 500;
+  color: var(--ws-text);
+}
+.datasetChipIcon { display: inline-flex; align-items: center; flex-shrink: 0; }
+.columnCount { font-size: 12px; color: var(--ws-text-secondary); }
+
+/* ─────────────────────────────────────────────────── WIDGET STACK */
+
+.stack {
+  width: 100%;
+  max-width: 940px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.widget {
+  background: var(--ws-bg-elevated);
+  border: 1px solid #93c5fd;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px var(--ws-shadow);
+}
+
+.widgetHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 8px 14px;
+  background: var(--ws-bg-subtle);
+  border-bottom: 1px solid var(--ws-border-strong);
+}
+
+.widgetTitle {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ws-text);
+}
+
+.widgetTitleIcon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--ws-text-tertiary);
+}
+
+.widgetSpacer { flex: 1; }
+
+.widgetTools {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+}
+
+.widgetToolBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--ws-text-secondary);
+  font-size: 12px;
+  font-family: inherit;
+  transition: background 0.12s, color 0.12s;
+}
+.widgetToolBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+.widgetToolBtnActive {
+  background: rgba(139, 92, 246, 0.12);
+  color: #7c3aed;
+}
+.widgetToolBtnActive:hover {
+  background: rgba(139, 92, 246, 0.2);
+  color: #6d28d9;
+}
+
+.widgetBody {
+  padding: 14px 16px 16px;
+}
+
+.widgetFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--ws-border-subtle);
+  background: var(--ws-bg-subtle);
+}
+
+.btnWidgetApply {
+  padding: 5px 18px;
+  background: #3b82f6;
+  color: #fff;
+  border: 1px solid #2563eb;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+.btnWidgetApply:hover { background: #2563eb; }
+
+.btnWidgetCancel {
+  padding: 5px 14px;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.btnWidgetCancel:hover { background: var(--ws-bg-subtle); }
+
+/* ──────────────────────────────────────────────── FIELD CONTROLS */
+
+/* Failure path — set when handleApply caught a compile / preview /
+ * commit error. Red border + tinted background so the stack reads
+ * "this widget ran and failed" without needing to expand. There is
+ * no success variant: `applied` is not a quality signal (a widget
+ * can be applied AND broken), so the visual state stays neutral. */
+.widgetErrored {
+  border-color: #dc2626;
+  background: rgba(239, 68, 68, 0.04);
+}
+
+/* Aggregated error indicator in the widget header. Mirrors Foundry's
+ * compact "⚠ N" pattern — visible in both expanded and collapsed
+ * states. Hover surfaces the full multi-line list via title attr. */
+.widgetErrorIndicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0.95;
+  transition: opacity 0.12s, transform 0.12s;
+  animation: widgetErrorIndicatorPulse 0.3s ease-out;
+}
+.widgetErrorIndicator:hover {
+  opacity: 1;
+  transform: scale(1.08);
+}
+
+@keyframes widgetErrorIndicatorPulse {
+  0%   { transform: scale(0.6); opacity: 0; }
+  100% { transform: scale(1);   opacity: 0.95; }
+}
+
+.fieldList {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fieldRow {
+  display: grid;
+  grid-template-columns: 130px 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.fieldLabel {
+  padding-top: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ws-text);
+}
+
+.fieldRequired { color: #dc2626; margin-left: 1px; }
+
+.fieldControl { min-width: 0; }
+
+.fieldHelper {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--ws-text-tertiary);
+}
+
+/* Phase H.2 — inline validation. The field row gets a red label;
+ * the underlying control gets a red border via `controlInvalid`. */
+.fieldRowError .fieldLabel { color: #b91c1c; }
+
+.fieldErrorMsg {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #b91c1c;
+}
+
+.controlInvalid {
+  border-color: #fca5a5 !important;
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.25) !important;
+}
+.controlInvalid:focus,
+.controlInvalid:focus-within {
+  border-color: #ef4444 !important;
+  box-shadow: 0 0 0 1px #ef4444 !important;
+}
+
+/* ── select / input / textarea — shared base ────────────────────── */
+
+.select,
+.input {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  font-size: 12.5px;
+  color: var(--ws-text);
+  font-family: inherit;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+.select:focus,
+.input:focus {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 1px #3b82f6;
+}
+.select:disabled,
+.input:disabled {
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text-tertiary);
+  cursor: not-allowed;
+}
+
+.expression {
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 10px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--ws-text);
+  resize: vertical;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+.expression:focus {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 1px #3b82f6;
+}
+.expression:disabled { background: var(--ws-bg-subtle); color: var(--ws-text-tertiary); cursor: not-allowed; }
+
+/* ── PatternInput (Phase C.3) ─────────────────────────────────── */
+
+.patternInput {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.patternSelect {
+  flex: 0 0 auto;
+  min-width: 180px;
+  max-width: 240px;
+  padding: 6px 8px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  font-size: 12px;
+  color: var(--ws-text);
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+.patternSelect:focus {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 1px #3b82f6;
+}
+.patternSelect:disabled {
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text-tertiary);
+  cursor: not-allowed;
+}
+
+/* The text input next to the dropdown reuses the shared `.input`
+ * styles — it inherits monospace font for pattern strings. */
+.patternInput .input {
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+}
+
+/* ── ColumnOrLiteralInput (Phase 6) ─────────────────────────────── */
+/* Toggle between Column-mode (dropdown picker) and Literal-mode
+ * (text input + auto-detected type badge). Layout mirrors patternInput
+ * — segmented control on the left, value editor on the right. */
+
+.colLitInput {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+}
+
+.colLitToggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--ws-bg-elevated);
+}
+
+.colLitToggleBtn {
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.1s, color 0.1s;
+}
+.colLitToggleBtn:hover { background: var(--ws-bg-hover); }
+.colLitToggleBtnActive {
+  background: #3b82f6;
+  color: white;
+}
+.colLitToggleBtnActive:hover { background: #2563eb; }
+
+.colLitValue {
+  flex: 1 1 auto;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.colLitValue > input,
+.colLitValue > select {
+  width: 100%;
+}
+
+.colLitTypeBadge {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.10);
+  color: #1e40af;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+/* ── ColumnsPicker (multi) ──────────────────────────────────────── */
+
+.colsPicker { position: relative; }
+
+.colsPickerChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 6px;
+  min-height: 32px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  align-items: center;
+}
+
+.colChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  background: rgba(59, 130, 246, 0.1);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  border-radius: 3px;
+  font-size: 11.5px;
+  color: #1d4ed8;
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+}
+
+.colChipRemove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: none;
+  background: transparent;
+  border-radius: 3px;
+  color: #1d4ed8;
+  cursor: pointer;
+}
+.colChipRemove:hover { background: rgba(59, 130, 246, 0.18); }
+
+.colsPickerAdd {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px dashed var(--ws-border-strong);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ws-text-secondary);
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.colsPickerAdd:hover {
+  background: var(--ws-bg-subtle);
+  border-color: var(--ws-text-quaternary);
+  color: var(--ws-text);
+}
+
+.colsDropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  box-shadow: 0 8px 22px var(--ws-shadow-heavy);
+  padding: 4px;
+}
+
+.colsDropdownItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  background: transparent;
+  border-radius: 3px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--ws-text);
+  text-align: left;
+  transition: background 0.1s;
+}
+.colsDropdownItem:hover { background: var(--ws-bg-hover); }
+.colsDropdownItemActive { background: rgba(59, 130, 246, 0.08); }
+
+.colsDropdownItem input[type="checkbox"] {
+  width: 13px;
+  height: 13px;
+  accent-color: #3b82f6;
+  margin: 0;
+}
+
+.colsDropdownName {
+  flex: 1;
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.colsDropdownType {
+  font-size: 11px;
+  color: var(--ws-text-tertiary);
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+}
+
+.colsDropdownEmpty {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--ws-text-tertiary);
+  text-align: center;
+}
+
+/* Disabled Apply state */
+.btnWidgetApply:disabled {
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text-quaternary);
+  border-color: var(--ws-border-strong);
+  cursor: not-allowed;
+}
+
+/* ── Generate AI panel (Phase H.3) ──────────────────────────────── */
+
+.generatePanel {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid rgba(139, 92, 246, 0.35);
+  background: rgba(139, 92, 246, 0.06);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.generatePanelHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #6d28d9;
+  font-weight: 500;
+}
+
+.generatePanelRow {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.generateInput {
+  flex: 1;
+  padding: 6px 10px;
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  font-size: 12.5px;
+  color: var(--ws-text);
+  font-family: inherit;
+  outline: none;
+}
+.generateInput:focus {
+  border-color: #7c3aed;
+  box-shadow: 0 0 0 1px #7c3aed;
+}
+
+.btnGenerateGo {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 12px;
+  border-radius: 4px;
+  border: 1px solid #7c3aed;
+  background: #7c3aed;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  height: 30px;
+}
+.btnGenerateGo:hover:not(:disabled) {
+  background: #6d28d9;
+  border-color: #6d28d9;
+}
+.btnGenerateGo:disabled {
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text-quaternary);
+  border-color: var(--ws-border-strong);
+  cursor: not-allowed;
+}
+
+.btnGenerateCancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.btnGenerateCancel:hover:not(:disabled) {
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text);
+}
+.btnGenerateCancel:disabled { cursor: not-allowed; opacity: 0.5; }
+
+.generatePanelError {
+  font-size: 11.5px;
+  color: #b91c1c;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 4px;
+  padding: 6px 10px;
+}
+
+/* ── Per-widget preview (Phase G) ───────────────────────────────── */
+
+.previewError {
+  margin-top: 14px;
+  padding: 8px 12px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* Phase C.4 Part 1 — amber badge surfacing cast-error counts under
+ * the lenient-cast widgets. Not red (the run didn't fail), not
+ * green (some rows hit the fallback) — amber is the right register. */
+.castErrorBadge {
+  margin-top: 14px;
+  padding: 8px 12px;
+  border: 1px solid #fcd34d;
+  background: #fffbeb;
+  color: #92400e;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.castErrorBadgeHint {
+  color: #b45309;
+  font-style: italic;
+}
+
+.preview {
+  margin-top: 14px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--ws-bg-elevated);
+}
+
+.previewHeader {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--ws-text-secondary);
+  background: var(--ws-bg-subtle);
+  border-bottom: 1px solid var(--ws-border-strong);
+}
+
+.previewTableWrap {
+  max-height: 260px;
+  overflow: auto;
+}
+
+.previewTable {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+  background: var(--ws-bg-elevated);
+}
+
+.previewTh {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--ws-bg);
+  border-bottom: 1px solid var(--ws-border-strong);
+  border-right: 1px solid var(--ws-border-subtle);
+  text-align: left;
+  padding: 6px 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.previewThName {
+  display: inline-block;
+  font-size: 12px;
+  color: var(--ws-text);
+}
+
+.previewThType {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 10.5px;
+  color: var(--ws-text-tertiary);
+  font-weight: 400;
+  text-transform: lowercase;
+}
+
+.previewTrStripe { background: var(--ws-bg-subtle); }
+
+.previewTd {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--ws-border-subtle);
+  border-right: 1px solid var(--ws-border-subtle);
+  color: var(--ws-text);
+  white-space: nowrap;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.previewEmpty {
+  text-align: center;
+  padding: 18px;
+  color: var(--ws-text-tertiary);
+  font-style: italic;
+}
+
+.widgetToolBtn:disabled {
+  color: var(--ws-text-quaternary);
+  cursor: not-allowed;
+}
+.widgetToolBtn:disabled:hover {
+  background: transparent;
+  color: var(--ws-text-quaternary);
+}
+
+/* ── Generic placeholder body — used until each widget gets its
+ *    real form implementation. */
+.placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 26px 16px;
+  border: 1px dashed var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text-tertiary);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.placeholderHint {
+  font-size: 11px;
+  color: var(--ws-text-quaternary);
+}
+
+/* ── Add another widget at the end of the stack ─────────────────── */
+
+.addRow {
+  width: 100%;
+  max-width: 940px;
+  display: flex;
+  justify-content: center;
+  margin-top: 4px;
+}
+
+.addBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px dashed var(--ws-border-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ws-text-secondary);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.addBtn:hover {
+  background: var(--ws-bg-subtle);
+  border-color: var(--ws-text-quaternary);
+  color: var(--ws-text);
+}
+.addBtnIcon { display: inline-flex; align-items: center; flex-shrink: 0; }
+
+/* ── Loading / error ─────────────────────────────────────────────── */
+
+.fullState {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--ws-text-tertiary);
+  font-size: 12.5px;
+}
+
+.spinner { animation: spin 0.9s linear infinite; color: var(--ws-text-quaternary); }
+
+.loadingSpinner { animation: spin 0.9s linear infinite; color: #3b82f6; }
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+/* ── Apply-all run feedback ─────────────────────────────────────── */
+
+/* Inline error banner — shows above the widget stack when the run
+ * endpoint returns an error. */
+.runError {
+  width: 100%;
+  max-width: 940px;
+  padding: 10px 14px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+  border-radius: 6px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+/* Fullscreen-ish overlay covering the body while a run is in flight.
+ * Sits below the top bar so the user can still hit Close to escape;
+ * blocks clicks on the body. */
+.runOverlay {
+  position: absolute;
+  top: 48px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(0, 0, 0, 0.05);
+  backdrop-filter: blur(2px);
+  z-index: 30;
+}
+
+.runOverlayTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.runOverlayHint {
+  font-size: 12px;
+  color: var(--ws-text-secondary);
+}
+
+/* ── AggregationListInput (Q.Aggregate Phase D) ────────────────── */
+
+.aggList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.aggListEmpty {
+  padding: 10px 12px;
+  border: 1px dashed var(--ws-border);
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--ws-text-tertiary);
+  text-align: center;
+}
+
+.aggRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--ws-border);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+}
+
+.aggRowHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.aggRowIndex {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ws-text-tertiary);
+  text-transform: uppercase;
+}
+
+.aggRowRemove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  transition: all 0.12s;
+}
+.aggRowRemove:hover {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #b91c1c;
+}
+
+.aggRowFields {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(140px, 1.5fr) minmax(140px, 1fr);
+  gap: 8px;
+  align-items: end;
+}
+
+.aggField {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.aggFieldGrow {
+  grid-column: 2 / span 2;
+}
+
+.aggFieldLabel {
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--ws-text-tertiary);
+  text-transform: uppercase;
+}
+
+.aggListAdd {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 1px dashed var(--ws-border-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ws-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.12s;
+  align-self: flex-start;
+}
+.aggListAdd:hover {
+  border-color: #3b82f6;
+  color: #3b82f6;
+  background: rgba(59, 130, 246, 0.04);
+}
+
+.aggPercentileRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 2px;
+}
+
+.aggPercentileChips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.aggPercentileChip {
+  padding: 3px 8px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 3px;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+.aggPercentileChip:hover:not(:disabled) {
+  border-color: #3b82f6;
+  color: #3b82f6;
+}
+.aggPercentileChipActive {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: #3b82f6;
+  color: #1d4ed8;
+}
+.aggPercentileChip:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.aggPercentileCustom {
+  width: 80px;
+  padding: 4px 8px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 3px;
+  background: var(--ws-bg-elevated);
+  font-size: 11.5px;
+  color: var(--ws-text);
+  font-family: inherit;
+}
+.aggPercentileCustom:focus {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 1px #3b82f6;
+}
+
+/* ── WidgetInsertionSearch — between-widget quick picker ───────── */
+/* Two states:
+ *   - Collapsed: just .insertionSearchBar (slim row).
+ *   - Expanded: .insertionSearchBody appears above the bar with the
+ *     full TransformPickerBody (column chips + sidebar + list). */
+
+.insertionSearch {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  margin: 4px 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--ws-bg-subtle);
+  transition: border-color 0.12s, box-shadow 0.12s, background 0.12s;
+}
+.insertionSearch:focus-within,
+.insertionSearchExpanded {
+  background: var(--ws-bg-elevated);
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 1px #3b82f6;
+}
+
+/* Body wraps the shared TransformPickerBody; padding mirrors the
+ * cardBody from PipelineTransformView so chips/sidebar/list look
+ * native, not crammed. The border-top separates it visually from the
+ * search bar above. */
+.insertionSearchBody {
+  padding: 12px 14px 8px 14px;
+  border-top: 1px solid var(--ws-border);
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+/* Slim search row — always visible, drives the picker's filter. */
+.insertionSearchBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+}
+
+.insertionSearchIcon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ws-text-tertiary);
+}
+
+.insertionSearchInput {
+  flex: 1;
+  border: none;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--ws-text);
+  font-family: inherit;
+  outline: none;
+  padding: 2px 0;
+  min-width: 0;
+}
+.insertionSearchInput::placeholder {
+  color: var(--ws-text-tertiary);
+}
+
+.insertionSearchClose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+}
+.insertionSearchClose:hover {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #b91c1c;
+}
+
+.insertionSearchKbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 3px;
+  background: var(--ws-bg-elevated);
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--ws-text-tertiary);
+}

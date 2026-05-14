@@ -1,0 +1,1546 @@
+/* components/workspace/tabs/pipelines/pipelineCanvas.module.css */
+/* Pipeline Builder canvas — Foundry-style editor shell over ReactFlow.
+ * Surfaces, borders and text use the workspace `--ws-*` tokens so the
+ * whole canvas flips with DarkModeContext. Brand colours (Pipelines blue,
+ * status pills, save state pills) stay hardcoded — they're semantic. */
+
+.canvasShell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  background: var(--ws-bg);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: var(--ws-text);
+  overflow: hidden;
+}
+
+.canvasShell *:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* ───────────────────────────────────────────────────────── TOP BAR */
+
+.topBar {
+  display: flex;
+  flex-direction: column;
+  background: var(--ws-bg-elevated);
+  border-bottom: 1px solid var(--ws-border-strong);
+  flex-shrink: 0;
+  z-index: 10;
+}
+
+.topBarRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  height: 38px;
+}
+
+.topBarRow2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px 6px;
+  height: 26px;
+  font-size: 12.5px;
+  color: var(--ws-text-secondary);
+}
+
+.topBarRight {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.topBarDivider {
+  width: 1px;
+  height: 18px;
+  background: var(--ws-border-strong);
+  margin: 0 2px;
+}
+
+.crumbIcon {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+}
+
+.crumb {
+  background: none;
+  border: none;
+  font-size: 13px;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  padding: 4px 4px;
+  border-radius: 4px;
+  font-family: inherit;
+}
+.crumb:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+.crumbActive {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text);
+  padding: 4px 4px;
+  white-space: nowrap;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.crumbSep {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ws-text-quaternary);
+}
+
+.menuBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-size: 12.5px;
+  color: var(--ws-text-secondary);
+  font-family: inherit;
+}
+.menuBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+.row2Branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ws-text-secondary);
+  padding: 1px 6px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-subtle);
+}
+
+.kindTag {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ws-text-secondary);
+  background: var(--ws-bg-hover);
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.iconBtn,
+.iconBtnSm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--ws-text-secondary);
+  transition: background 0.12s, color 0.12s;
+}
+.iconBtnSm { width: 20px; height: 20px; }
+.iconBtn:hover,
+.iconBtnSm:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+.tabNav {
+  display: inline-flex;
+  align-items: center;
+  gap: 18px;
+  margin: 0 8px;
+}
+
+.tabBtn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ws-text-tertiary);
+  padding: 7px 0;
+  border-bottom: 2px solid transparent;
+  font-family: inherit;
+}
+
+.tabBtn:hover { color: var(--ws-text); }
+
+.tabBtnActive {
+  color: var(--ws-text);
+  font-weight: 500;
+  border-bottom-color: #3b82f6;
+}
+
+.branchBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  border-radius: 5px;
+  font-size: 12.5px;
+  color: var(--ws-text);
+  cursor: pointer;
+  font-family: inherit;
+}
+.branchBtn:hover { background: var(--ws-bg-subtle); }
+
+.btnSave,
+.btnGhost,
+.btnDeploy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.btnSave {
+  border: 1px solid #15803d;
+  background: var(--ws-bg-elevated);
+  color: #15803d;
+}
+.btnSave:hover { background: rgba(21, 128, 61, 0.08); }
+
+.btnGhost {
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
+}
+.btnGhost:hover:not(:disabled) { background: var(--ws-bg-subtle); color: var(--ws-text); }
+.btnGhost:disabled { color: var(--ws-text-quaternary); cursor: not-allowed; }
+
+.btnDeploy {
+  border: 1px solid #2563eb;
+  background: #2563eb;
+  color: #fff;
+  padding-right: 4px;
+}
+.btnDeploy:hover { background: #1d4ed8; border-color: #1d4ed8; }
+
+.deployIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.checksPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 5px;
+  border: 1px solid #d1fae5;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.checksDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10b981;
+  display: inline-block;
+}
+
+.savePill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+  margin-right: 4px;
+}
+
+.save_pending  { color: #92400e; background: #fef3c7; border-color: #fde68a; }
+.save_saving   { color: #1d4ed8; background: #dbeafe; border-color: #bfdbfe; }
+.save_saved    { color: #047857; background: #d1fae5; border-color: #a7f3d0; }
+.save_error    { color: #b91c1c; background: #fee2e2; border-color: #fecaca; }
+.save_idle     { display: none; }
+
+/* ───────────────────────────────────────────────────────── ACTION BAR */
+/* Floating chip toolbar — same paradigm as the graph editor in the Node
+ * tab. No surrounding bar: each control is an independent chip+label
+ * pair, the row floats over the top of the canvas. */
+
+.actionBar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  z-index: 10;
+}
+
+.actionBtn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  width: 46px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 9.5px;
+  font-weight: 500;
+  color: var(--ws-text-secondary);
+  font-family: inherit;
+  white-space: nowrap;
+  transition: color 0.12s;
+}
+
+.actionBtn:hover { color: var(--ws-text); }
+
+.actionBtn:hover .actionBtnChip {
+  background: var(--ws-bg-hover);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.actionBtn:active .actionBtnChip {
+  transform: scale(0.94);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.1);
+}
+
+.actionBtnChip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 36px;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  color: var(--ws-text-secondary);
+  transition: background 0.12s, transform 0.08s, box-shadow 0.12s, border-color 0.12s;
+}
+
+.actionBtn:hover .actionBtnChip { color: var(--ws-text); }
+
+.actionBtnLabel {
+  font-size: 9.5px;
+  line-height: 1;
+  letter-spacing: 0.1px;
+}
+
+.actionBtnActive { color: #3b82f6; }
+.actionBtnActive .actionBtnChip {
+  background: rgba(59, 130, 246, 0.1);
+  border-color: rgba(59, 130, 246, 0.35);
+  color: #3b82f6;
+}
+
+/* Disabled state — used by the dataset-scoped operation chips when no
+ * dataset is selected. Suppresses the hover lift so the button reads
+ * inert. */
+.actionBtn:disabled { cursor: not-allowed; opacity: 0.45; }
+.actionBtn:disabled:hover { color: var(--ws-text-secondary); }
+.actionBtn:disabled:hover .actionBtnChip {
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
+  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+
+/* Wider chip variant for buttons with text + dropdown caret. */
+.actionBtnWide { width: auto; }
+.actionBtnWide .actionBtnChip {
+  width: auto;
+  padding: 0 10px;
+  gap: 6px;
+}
+
+.actionBtnChipText {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ws-text);
+}
+
+.actionDot {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+
+.actionLayoutDots {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  background-image:
+    radial-gradient(circle, currentColor 1px, transparent 1.4px),
+    radial-gradient(circle, currentColor 1px, transparent 1.4px),
+    radial-gradient(circle, currentColor 1px, transparent 1.4px),
+    radial-gradient(circle, currentColor 1px, transparent 1.4px);
+  background-size: 4px 4px;
+  background-position: 0 0, 7px 0, 0 7px, 7px 7px;
+  background-repeat: no-repeat;
+}
+
+.addDataAnchor {
+  position: relative;
+}
+
+.addDataMenu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 200;
+  width: 320px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 8px;
+  box-shadow: 0 12px 28px var(--ws-shadow-heavy), 0 0 0 1px var(--ws-shadow);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  animation: addDataMenuIn 0.12s ease-out;
+}
+
+@keyframes addDataMenuIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.addDataMenuItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: none;
+  background: transparent;
+  border-radius: 5px;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  transition: background 0.1s;
+}
+
+.addDataMenuItem:hover { background: var(--ws-bg-hover); }
+
+.addDataMenuIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  color: var(--ws-text);
+  margin-top: 1px;
+}
+
+.addDataMenuText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.addDataMenuTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ws-text);
+  letter-spacing: -0.005em;
+}
+
+.addDataMenuDesc {
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary);
+  line-height: 1.45;
+}
+
+/* ───────────────────────────────────────────────────────── BODY + VIEWPORT */
+
+.canvasBody {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.canvasViewport {
+  flex: 1;
+  position: relative;
+  background: var(--ws-bg);
+  overflow: hidden;
+}
+
+/* ─────────────────────────────────────── FOCUS MODE (selection fades others)
+ * Calque del paradigma LineageGraph: cuando hay UNO o más nodos
+ * seleccionados, todo lo no-seleccionado baja de opacidad para que
+ * la intención del usuario se vea inmediatamente. Pure CSS via the
+ * `:has()` ancestor selector — no JS state derivation needed for
+ * nodes. Edge fading is handled in JS (PipelineCanvas's
+ * `edgesWithFocus` memo) because CSS can't traverse "edge whose
+ * source/target matches a selected node" relationships. */
+.canvasViewport :global(.react-flow:has(.react-flow__node.selected) .react-flow__node) {
+  transition: opacity 0.16s ease;
+}
+.canvasViewport :global(.react-flow:has(.react-flow__node.selected) .react-flow__node:not(.selected)) {
+  opacity: 0.6;
+}
+.canvasViewport :global(.react-flow__edge-path) {
+  transition: opacity 0.16s ease;
+}
+
+/* ─────────────────────────────────────────── EDGE STROKES (theme-aware)
+ * React Flow ships a fixed `#b1b1b7` stroke for `.react-flow__edge-path`
+ * that reads poorly against our dark background (#28282a) and slightly
+ * muddy against the light one (#f3f3f5). We override both the resting
+ * stroke and the in-progress connection stroke to a token that flips
+ * with DarkModeContext. `!important` is needed because React Flow sets
+ * the stroke inline on the path element. Scoped under `.canvasViewport`
+ * so the override doesn't leak into other ReactFlow surfaces (twin
+ * canvas, dashboards graph viz, etc.) which may want their own look. */
+.canvasViewport :global(.react-flow__edge-path) {
+  stroke: var(--ws-text-tertiary) !important;
+  stroke-width: 1.5 !important;
+  transition: stroke 0.12s;
+}
+.canvasViewport :global(.react-flow__edge:hover .react-flow__edge-path) {
+  stroke: var(--ws-text-secondary) !important;
+}
+.canvasViewport :global(.react-flow__edge.selected .react-flow__edge-path) {
+  stroke: #3b82f6 !important;
+  stroke-width: 2 !important;
+}
+.canvasViewport :global(.react-flow__connection-path) {
+  stroke: var(--ws-text-secondary) !important;
+  stroke-width: 1.5 !important;
+}
+/* Arrowheads inherit the path stroke colour via `currentColor` when
+ * the marker is authored that way; React Flow's built-in marker uses
+ * the path's stroke attr directly, so the overrides above already
+ * carry through. No extra rule needed here. */
+
+/* ───────────────────────────────────────────────────────── RIGHT RAIL */
+
+.rightRail {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 8px;
+  box-shadow: 0 1px 3px var(--ws-shadow);
+  z-index: 5;
+}
+
+.railSpacer { height: 4px; }
+
+.railBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  background: transparent;
+  border-radius: 5px;
+  cursor: pointer;
+  color: var(--ws-text-tertiary);
+}
+
+.railBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+/* ───────────────────────────────────────────────────────── ZOOM */
+
+.zoomCluster {
+  position: absolute;
+  bottom: 16px;
+  left: 12px;
+  display: flex;
+  flex-direction: column;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  overflow: hidden;
+  z-index: 5;
+  box-shadow: 0 1px 3px var(--ws-shadow);
+}
+
+.zoomBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--ws-text-secondary);
+  border-bottom: 1px solid var(--ws-border-strong);
+}
+
+.zoomBtn:last-child { border-bottom: none; }
+.zoomBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+/* ───────────────────────────────────────────────────────── WELCOME CARD */
+
+.welcomeWrap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.welcomeCard {
+  pointer-events: auto;
+  width: 480px;
+  max-width: calc(100% - 48px);
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--ws-shadow-heavy);
+  overflow: hidden;
+}
+
+.welcomeHeader {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 22px 22px 18px;
+}
+
+.welcomeHeaderText {
+  flex: 1;
+  min-width: 0;
+}
+
+.welcomeTitle {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ws-text);
+  letter-spacing: -0.01em;
+}
+
+.welcomeSubtitle {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ws-text-secondary);
+}
+
+.tourBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #1d4ed8;
+  font-family: inherit;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.tourBtn:hover {
+  background: rgba(59, 130, 246, 0.08);
+  border-color: #93c5fd;
+}
+
+.welcomeIllustration {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.welcomeOptions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--ws-border-strong);
+}
+
+.welcomeOptions li + li {
+  border-top: 1px solid var(--ws-border-strong);
+}
+
+.welcomeOption {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 22px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  transition: background 0.12s;
+}
+
+.welcomeOption:hover {
+  background: var(--ws-bg-subtle);
+}
+
+.welcomeOptionIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  color: var(--ws-text);
+}
+
+.welcomeOptionText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.welcomeOptionTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ws-text);
+  letter-spacing: -0.005em;
+}
+
+.welcomeOptionDesc {
+  font-size: 12px;
+  color: var(--ws-text-tertiary);
+  line-height: 1.45;
+}
+
+/* ───────────────────────────────────────────────────────── BOTTOM BAR */
+
+/* Root wraps the always-visible tab strip + the collapsible panel below.
+ * Collapsing animates the panel's height; the strip stays fixed at 32px. */
+.bottomBarRoot {
+  display: flex;
+  flex-direction: column;
+  background: var(--ws-bg-elevated);
+  border-top: 1px solid var(--ws-border-strong);
+  flex-shrink: 0;
+  z-index: 6;
+}
+
+.bottomBar {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 10px;
+  height: 36px;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--ws-text-secondary);
+  border-bottom: 1px solid var(--ws-border-subtle);
+}
+
+/* Drag handle at the very top of the bottom bar — lets the user resize
+ * the panel by dragging vertically. Sits flush with the canvas above. */
+.bottomResizer {
+  height: 5px;
+  flex-shrink: 0;
+  cursor: ns-resize;
+  background: transparent;
+  position: relative;
+}
+
+.bottomResizer::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-top: 1px solid var(--ws-border-strong);
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.bottomResizer:hover::before {
+  border-top-color: #3b82f6;
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.bottomResizerActive::before {
+  border-top-color: #2563eb;
+  background: rgba(59, 130, 246, 0.16);
+}
+
+/* Collapsible panel below the strip. Always rendered (so the height
+ * transition animates in both directions); height is driven by inline
+ * style so the user can drag-resize it. */
+.bottomPanel {
+  height: 0;
+  overflow: hidden;
+  background: var(--ws-bg-subtle);
+  transition: height 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* The bar's own `border-bottom` now serves as the separator between
+ * the tab strip and the panel body; the panel doesn't need a second
+ * border on top. Keeping the class so layouts that toggle on
+ * `bottomPanelOpen` (animation gating, etc.) still match. */
+.bottomPanelOpen {}
+
+/* Disable the height transition while the user is actively dragging the
+ * resizer — otherwise mousemove updates fight against the easing. */
+.bottomPanelResizing {
+  transition: none;
+}
+
+.bottomPanelEmpty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: var(--ws-text-tertiary);
+  padding: 16px;
+}
+
+.bottomPanelEmptyIcon {
+  width: 56px;
+  height: 56px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ws-bg-hover);
+  border-radius: 10px;
+  color: var(--ws-text-quaternary);
+}
+
+.bottomPanelEmptyText {
+  font-size: 13px;
+  color: var(--ws-text-tertiary);
+}
+
+/* Each tab is a top-rounded pill: square bottom corners keep the
+ * underline accent (active state) clean against the bar's bottom
+ * border. Hover paints a subtle bg; active adds a faint blue tint
+ * on top of that + bumps weight + paints the underline. The pill
+ * shape gives each tab a clear "hit target" silhouette so the strip
+ * stops reading as a loose list of links. */
+.bottomTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0 10px;
+  height: 100%;
+  border-radius: 4px 4px 0 0;
+  position: relative;
+  color: var(--ws-text-tertiary);
+  font-family: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s;
+}
+
+/* Bottom accent is a pseudo-element so the rounded top corners stay
+ * intact while the underline reaches edge-to-edge across the tab's
+ * full pill width. Lives 1px below the bar's own border so the two
+ * align visually. */
+.bottomTab::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: -1px;
+  height: 2px;
+  background: transparent;
+  border-radius: 1px;
+  transition: background 0.12s;
+}
+
+.bottomTab:hover:not(:disabled) {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+}
+
+.bottomTab:disabled { cursor: default; opacity: 0.4; }
+
+.bottomTabActive {
+  color: var(--ws-text);
+  font-weight: 500;
+  background: rgba(59, 130, 246, 0.08);
+}
+.bottomTabActive::after { background: #3b82f6; }
+
+/* Transient tab — italic to communicate ephemeral status (will be
+ * replaced on next selection / discarded on canvas click). */
+.bottomTabTransient { font-style: italic; }
+
+/* Pinned tab wrapper — pill that hosts the label-click target + an
+ * inline close (×) button. The wrapper owns the shared bg + accent
+ * so both children sit inside one cohesive surface. */
+.bottomTabPinned {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 2px 0 0;
+  border-radius: 4px 4px 0 0;
+  position: relative;
+  transition: background 0.12s;
+}
+.bottomTabPinned:hover { background: var(--ws-bg-hover); }
+
+.bottomTabPinned::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: -1px;
+  height: 2px;
+  background: transparent;
+  border-radius: 1px;
+  transition: background 0.12s;
+}
+
+.bottomTabPinnedActive { background: rgba(59, 130, 246, 0.08); }
+.bottomTabPinnedActive::after { background: #3b82f6; }
+
+/* Inside a pinned wrapper the inner `.bottomTab` button drops its
+ * own bg/hover so the wrapper owns the pill surface — otherwise
+ * stacking two backgrounds reads as a chip-inside-a-chip. */
+.bottomTabPinned .bottomTab { background: transparent !important; }
+.bottomTabPinned .bottomTab::after { display: none; }
+.bottomTabPinned .bottomTab:hover { background: transparent; }
+
+.bottomTabClose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  border-radius: 3px;
+  color: var(--ws-text-quaternary);
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background 0.12s, color 0.12s;
+}
+.bottomTabClose:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+/* Thin vertical separator that splits the static tab group (Selection
+ * preview / + Preview / transient / Suggestions / Pipeline errors)
+ * from the pinned-tab list. Only rendered when at least one pinned
+ * tab exists so the bar stays clean otherwise. */
+.bottomTabDivider {
+  width: 1px;
+  height: 18px;
+  background: var(--ws-border-strong);
+  align-self: center;
+  margin: 0 6px;
+  flex-shrink: 0;
+}
+
+.bottomSpacer { flex: 1; }
+
+.bottomCollapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  width: 24px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+}
+.bottomCollapse:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+/* ───────────────────────────────────────────────────────── DATASET NODE */
+
+.dsNodeWrapper {
+  position: relative;
+  display: inline-block;
+}
+
+.dsNode {
+  position: relative;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  min-width: 220px;
+  max-width: 320px;
+  box-shadow: 0 1px 3px var(--ws-shadow);
+  font-family: inherit;
+  display: flex;
+  overflow: hidden;
+}
+
+.dsNodeSelected {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.18), 0 1px 3px var(--ws-shadow);
+}
+
+/* Left icon compartment — green-tinted thumbnail that spans the
+ * full height of the card. Matches the Datasets tab chip in the
+ * workspace shell (#2D8659) so the artifact reads as "this is a
+ * dataset" at a glance. The vertical separator on the right
+ * delimits it from the body content. */
+.dsNodeIconBox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  flex-shrink: 0;
+  background: rgba(45, 134, 89, 0.1);
+  border-right: 1px solid var(--ws-border-subtle);
+  color: #2D8659;
+}
+
+.dsNodeBody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.dsNodeRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.dsNodeIcon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.dsNodeLabel {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dsNodeMeta {
+  padding: 6px 12px;
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary);
+  border-top: 1px solid var(--ws-border-subtle);
+  background: var(--ws-bg-subtle);
+}
+
+/* ───────────────────────────────────────────────── TRANSFORM PATH NODE */
+/* Phase C — same shape vocabulary as dsNode (.tpNode mirrors .dsNode)
+ * with extra variants for status. .tpNodeError swaps the border to red
+ * and pairs with .tpNodeMetaError below. The status dots float above
+ * the node card via absolute positioning. */
+
+.tpNodeWrapper {
+  position: relative;
+  display: inline-block;
+}
+
+/* Small unfilled circle that precedes the "Not yet deployed" status
+ * line on output artifacts (PipelineOutputNode). Sits inline with
+ * the meta text so the dot + label read as a single status pill. */
+.outputStatusDot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: 1.25px solid var(--ws-text-quaternary);
+  background: transparent;
+  margin-right: 6px;
+  vertical-align: -1px;
+  flex-shrink: 0;
+}
+
+.tpNode {
+  position: relative;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  min-width: 220px;
+  max-width: 320px;
+  box-shadow: 0 1px 3px var(--ws-shadow);
+  font-family: inherit;
+}
+
+.tpNodeSelected {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.18), 0 1px 3px var(--ws-shadow);
+}
+
+.tpNodeError {
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
+.tpNodeRunning {
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
+.tpNodeRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+}
+
+.tpNodeIcon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.tpNodeLabel {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tpNodeMeta {
+  padding: 6px 14px;
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary);
+  border-top: 1px solid var(--ws-border-subtle);
+  background: var(--ws-bg-subtle);
+  border-bottom-left-radius: 5px;
+  border-bottom-right-radius: 5px;
+}
+
+.tpNodeMetaError {
+  color: #b91c1c;
+  background: rgba(239, 68, 68, 0.06);
+}
+
+/* Status dot — absolutely positioned in the top-right of the node so
+ * it floats above the card border (matches the screenshot). The dot
+ * itself uses a white fill + coloured border so it reads on either
+ * light or dark canvas backgrounds. */
+.tpNodeStatusDot,
+.tpNodeStatusDotRunning {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ws-bg-elevated);
+  border-radius: 999px;
+  z-index: 1;
+}
+
+.tpNodeStatusDot {
+  color: #ef4444;
+  border: 1px solid #ef4444;
+}
+
+.tpNodeStatusDotRunning {
+  color: #f59e0b;
+  border: 1px solid #f59e0b;
+}
+
+.tpNodeRunningSpinner {
+  animation: tpNodeSpin 1.2s linear infinite;
+}
+
+@keyframes tpNodeSpin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+/* ─────────────────────────────────────────────── JOIN NODE
+ * Visual mirror of `.tpNode` — neutral card surface, same border /
+ * shadow / radii vocabulary. The join-specific structure (header +
+ * status row + two labelled handle rows) lives inside the same card
+ * with subtle row separators. */
+
+.joinNode {
+  position: relative;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  min-width: 220px;
+  max-width: 260px;
+  box-shadow: 0 1px 3px var(--ws-shadow);
+  font-family: inherit;
+  /* No `overflow: hidden` — ReactFlow Handles sit half-outside the
+   * node's bounding box (anchored to the left / right edge at fixed
+   * pixel offsets), so clipping would hide the connection circles
+   * entirely. Header / status row backgrounds inherit the same
+   * `--ws-bg-elevated` as the card so the rounded corners stay
+   * clean without overflow clipping. */
+}
+
+.joinNodeSelected {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.18), 0 1px 3px var(--ws-shadow);
+}
+
+.joinNodeError {
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
+.joinNodeRunning {
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
+.joinNodeHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+}
+
+.joinNodeHeaderIcon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: #0891b2;
+}
+
+.joinNodeHeaderLabel {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.joinNodeStatus {
+  padding: 6px 14px;
+  font-size: 11.5px;
+  color: var(--ws-text-tertiary);
+  border-top: 1px solid var(--ws-border-subtle);
+  background: var(--ws-bg-subtle);
+}
+
+.joinNodeStatusError    { color: #b91c1c; font-weight: 500; background: rgba(239, 68, 68, 0.06); }
+.joinNodeStatusSuccess  { color: #15803d; font-weight: 500; }
+.joinNodeStatusRunning  { color: #b45309; font-weight: 500; }
+
+.joinNodeHandleRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  font-size: 11.5px;
+  color: var(--ws-text-secondary);
+  border-top: 1px solid var(--ws-border-subtle);
+}
+
+.joinNodeHandleDot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ws-text-tertiary);
+  flex-shrink: 0;
+}
+
+/* Split node output rows — same row chrome as `.joinNodeHandleRow`
+ * but right-aligned so the label sits next to its corresponding
+ * source handle (which lives at the right edge of the node). */
+.splitNodeOutRow {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 7px 14px;
+  font-size: 11.5px;
+  color: var(--ws-text-secondary);
+  border-top: 1px solid var(--ws-border-subtle);
+}
+
+/* ReactFlow Handle wrappers — same neutral treatment for target +
+ * source. The node itself is the affordance; the port stays quiet.
+ * Vertical position comes from each Handle's inline `style.top`. */
+.joinHandle,
+.joinHandleSource {
+  width: 11px !important;
+  height: 11px !important;
+  background: var(--ws-bg-elevated) !important;
+  border: 2px solid var(--ws-text-secondary, #475569) !important;
+  border-radius: 999px !important;
+}
+
+/* ───────────────────────────────── EDGE INSERT (+) AFFORDANCE
+ * Centred on every PipelineEdge. Inert until `data.onInsert` is
+ * supplied (then it acts as the "insert a node between these two"
+ * trigger). Background uses the canvas bg so the bezier line looks
+ * "cut" by the chip — matches the Foundry-style splice affordance. */
+
+.edgeInsertWrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.edgeInsertBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1.25px solid var(--ws-text-tertiary);
+  background: var(--ws-bg);
+  color: var(--ws-text-tertiary);
+  font-family: inherit;
+  padding: 0;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.edgeInsertBtn:hover:not(:disabled) {
+  background: var(--ws-bg-elevated);
+  border-color: var(--ws-text-secondary);
+  color: var(--ws-text-secondary);
+}
+.edgeInsertBtn:disabled {
+  cursor: default;
+}
+
+/* "Open" affordance — small button shown on hover, top-right of the
+ * card. Doesn't compete with the status dot because they only ever
+ * coexist when status === 'error' && hovered (in which case the dot
+ * is anchored to the corner and the button slides slightly left). */
+/* Floating "Edit" pill rendered below an artifact card when its
+ * hover island is open. Replaces the legacy blue corner-chip; used
+ * uniformly across transform / split / join / output_object_type
+ * (the four artifact kinds that own a detail editor). */
+.artifactEditPill {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  box-shadow: 0 2px 6px var(--ws-shadow), 0 0 0 1px var(--ws-shadow);
+  color: var(--ws-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  z-index: 5;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s;
+}
+.artifactEditPill:hover:not(:disabled) {
+  background: var(--ws-bg-hover);
+  border-color: var(--ws-text-tertiary);
+}
+.artifactEditPill:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* ───────────────────────────────────────────────────────── SOURCE NODE */
+
+.srcNodeWrapper {
+  position: relative;
+  display: inline-block;
+}
+
+/* Invisible bridge between the node and the floating menu so the cursor
+ * can travel through the visual gap without firing mouseleave on the
+ * wrapper (which would unmount the menu mid-traversal). */
+.srcNodeWrapper::after {
+  content: '';
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  left: 100%;
+  width: 16px;
+  pointer-events: auto;
+}
+
+.srcNode {
+  position: relative;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  min-width: 200px;
+  max-width: 280px;
+  box-shadow: 0 1px 3px var(--ws-shadow);
+  font-family: inherit;
+}
+
+.srcNodeSelected {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.18), 0 1px 3px var(--ws-shadow);
+}
+
+.srcNodeRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.srcNodeLogo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+}
+
+.srcNodeLabel {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.srcNodeMeta {
+  padding: 6px 12px;
+  font-size: 11.5px;
+  color: #2563eb;
+  border-top: 1px solid var(--ws-border-subtle);
+  background: var(--ws-bg-subtle);
+  border-bottom-left-radius: 5px;
+  border-bottom-right-radius: 5px;
+}
+
+/* ── Floating contextual menu (compact / expanded on hover) ────────── */
+
+.srcMenu {
+  position: absolute;
+  /* Vertically centered against the artifact: top:50% + translateY(-50%).
+   * The translate is in the same `transform` that the entry animation
+   * uses, so the keyframes have to carry the Y component too. */
+  top: 50%;
+  left: calc(100% + 8px);
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 8px;
+  box-shadow: 0 8px 22px var(--ws-shadow-heavy), 0 0 0 1px var(--ws-shadow);
+  z-index: 10;
+  /* 4 + 28 + 4 = 36 — keeps the compact island flush around a 28×28
+   * icon cell. Expanded mode grows horizontally to fit labels. */
+  width: 36px;
+  overflow: hidden;
+  transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  animation: srcMenuIn 0.16s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.srcMenuExpanded {
+  width: 240px;
+}
+
+@keyframes srcMenuIn {
+  from { opacity: 0; transform: translate(-6px, -50%); }
+  to   { opacity: 1; transform: translate(0, -50%); }
+}
+
+.srcMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 5px;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  transition: background 0.15s ease;
+}
+
+.srcMenuItem:hover { background: var(--ws-bg-hover); }
+
+/* Square icon cell matches the item height so the icon stays optically
+ * centered both in compact (where the cell IS the item) and expanded
+ * (where the label sits to its right) modes. */
+.srcMenuIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  color: var(--ws-text-secondary);
+}
+
+.srcMenuLabel {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ws-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-right: 8px;
+}
+
+.handle {
+  width: 11px;
+  height: 11px;
+  background: var(--ws-bg-elevated);
+  border: 2px solid var(--ws-text-secondary, #475569);
+}

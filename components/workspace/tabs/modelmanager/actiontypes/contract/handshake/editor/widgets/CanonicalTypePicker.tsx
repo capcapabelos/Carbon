@@ -22,7 +22,7 @@ const TYPE_GROUPS: Array<{ label: string; types: CanonicalDataType[] }> = [
   { label: 'Numeric',    types: ['Short', 'Integer', 'Long', 'Float', 'Double', 'Decimal'] },
   { label: 'Boolean',    types: ['Boolean'] },
   { label: 'Date & Time', types: ['Date', 'Time', 'Timestamp'] },
-  { label: 'Geo',        types: ['GeoPoint', 'Geohash', 'Geometry'] },
+  { label: 'Geospatial', types: ['GeoPoint', 'Geohash', 'Geometry'] },
   { label: 'Structured', types: ['Object', 'Array', 'Vector'] },
   { label: 'Binary',     types: ['Binary', 'Attachment', 'Media'] },
   { label: 'Identity',   types: ['Email', 'URL', 'Phone', 'UUID'] },

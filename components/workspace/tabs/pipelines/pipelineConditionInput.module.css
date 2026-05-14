@@ -1,0 +1,1207 @@
+/* components/workspace/tabs/pipelines/pipelineConditionInput.module.css
+ * Reusable "Column / expression / value" input. Trigger button +
+ * three-tab popover; matches the Split / Join builder vocabulary
+ * (`--ws-*` tokens, blue accent at #3b82f6, monospace for code-y
+ * surfaces). The Value tab's TypeSelector is a nested popover with
+ * the BASE_TYPES catalog grouped by `group`. */
+
+.wrapper {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-width: 0;
+}
+
+/* ── Trigger (closed state) ─────────────────────────────────────── */
+
+.trigger {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  height: 30px;
+  text-align: left;
+  min-width: 0;
+}
+.trigger:hover { border-color: var(--ws-text-quaternary); }
+
+.triggerPlaceholder {
+  flex: 1;
+  color: var(--ws-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.triggerValue {
+  flex: 1;
+  color: var(--ws-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.triggerCaret {
+  flex-shrink: 0;
+  color: var(--ws-text-tertiary);
+}
+
+/* ── Popover shell ──────────────────────────────────────────────── */
+
+.popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 40;
+  width: 560px;
+  max-width: calc(100vw - 32px);
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  box-shadow:
+    0 12px 28px -8px rgba(0, 0, 0, 0.18),
+    0 4px 10px -4px rgba(0, 0, 0, 0.10);
+  display: flex;
+  flex-direction: column;
+  /* No `overflow: hidden` — the Value tab's TypeSelector renders a
+   * nested popover via `position: absolute` from inside the body, and
+   * any overflow clipping on this wrapper (or on the body below)
+   * would crop it. Internal rows have flat backgrounds matching the
+   * popover bg, so the rounded corners stay clean without clipping. */
+}
+
+/* ── In-tab search input ────────────────────────────────────────── */
+/* The Columns and Expressions tabs each own their own search input
+ * (the popover-level shared search was removed for cleanliness).
+ * Compact bordered input that sits above the list it filters. */
+
+.tabSearchInput {
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+}
+.tabSearchInput::placeholder { color: var(--ws-text-tertiary); }
+.tabSearchInput:focus {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 1px #3b82f6;
+}
+
+.tabSearchableList {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* ── Tab bar ────────────────────────────────────────────────────── */
+
+.tabBar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--ws-border-subtle);
+}
+
+.tabBtn {
+  background: none;
+  border: none;
+  padding: 8px 0;
+  border-bottom: 2px solid transparent;
+  font-size: 12.5px;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  font-family: inherit;
+  margin-bottom: -1px;
+  transition: color 0.12s, border-color 0.12s;
+}
+.tabBtn:hover { color: var(--ws-text); }
+
+.tabBtnActive {
+  color: #3b82f6;
+  font-weight: 500;
+  border-bottom-color: #3b82f6;
+}
+
+.tabBtnDisabled {
+  color: var(--ws-text-quaternary);
+  cursor: not-allowed;
+}
+.tabBtnDisabled:hover {
+  color: var(--ws-text-quaternary);
+}
+
+/* ── Dark tooltip — mirrors DatasetTab's syncInfo pattern ───────── */
+/* Portal-mounted so it escapes any clipping containers; positioned
+ * by `top/left` inline style (computed from the trigger's bounding
+ * rect). Pointer-events disabled so the tooltip doesn't capture
+ * hover when the cursor enters its bounds. */
+
+.darkTooltip {
+  position: fixed;
+  transform: translateX(-50%);
+  max-width: 320px;
+  padding: 7px 14px;
+  border-radius: 6px;
+  background: #1b1f23;
+  color: #e6edf3;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  pointer-events: none;
+  z-index: 10001;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  white-space: normal;
+}
+
+.darkTooltipArrow {
+  position: absolute;
+  top: -5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 5px solid #1b1f23;
+}
+
+/* ── Tab body ───────────────────────────────────────────────────── */
+
+.body {
+  padding: 12px 14px;
+  /* No vertical clip here either — would crop the TypeSelector's
+   * nested popover. Long content (the Columns tab list) caps its
+   * own height + scroll via `.columnsList` below. The Value and
+   * Expressions tabs are bounded by their fixed sub-layouts so no
+   * scroll is needed at the body level. */
+}
+
+.empty {
+  padding: 12px;
+  font-size: 12px;
+  color: var(--ws-text-tertiary);
+  font-style: italic;
+  text-align: center;
+}
+
+/* ── Value tab ──────────────────────────────────────────────────── */
+/* The Value tab body is just a single `ValueCell` (TypeSelector +
+ * editor) — no wrapper class needed; the cell brings its own
+ * horizontal-then-wrap layout. Structured editors set `flex-basis:
+ * 100%` on their wrapper so they drop below the type selector
+ * automatically without parent-side coordination. */
+
+.valueInput {
+  flex: 1;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 12.5px;
+  font-family: inherit;
+  min-width: 0;
+}
+.valueInput::placeholder { color: var(--ws-text-tertiary); }
+.valueInput:focus {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 1px #3b82f6;
+}
+.valueInput:disabled {
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text-tertiary);
+  cursor: not-allowed;
+}
+
+/* ── Compact date/timestamp editor (source slots) ──────────────── */
+/* Foundry-style compact value display: a text input shows the wire
+ * format inline, and a calendar button to the right opens a sub-
+ * popover containing the full rich calendar (presets + grid + time
+ * row for Timestamp). Used in source slots where the popover body
+ * shouldn't be dominated by a calendar; the target uses the inline
+ * rich variant. */
+
+.compactDtWrap {
+  position: relative;
+  flex: 1;
+  display: inline-flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.compactDtWrap .valueInput {
+  padding-right: 32px;
+}
+
+.compactDtBtn {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  border-radius: 3px;
+  padding: 0;
+}
+.compactDtBtn:hover {
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text);
+}
+
+.compactDtPopover {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 55;
+  width: 480px;
+  max-width: calc(100vw - 32px);
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  box-shadow:
+    0 12px 28px -8px rgba(0, 0, 0, 0.18),
+    0 4px 10px -4px rgba(0, 0, 0, 0.10);
+  padding: 12px 14px;
+}
+
+/* ── Date editor — inline relative-presets + calendar grid ─────── */
+/* Rendered directly inside the Value tab body (not a popover-within-
+ * a-popover). Top: notice banner. Body: left pane with six relative
+ * date presets, right pane with month/year nav + 7×6 calendar grid.
+ * Picking either preset or grid cell commits an ISO date string. */
+
+.dateEditor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.dateNotice {
+  padding: 7px 10px;
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+  border-radius: 4px;
+}
+
+.dateBody {
+  display: flex;
+  gap: 12px;
+  min-width: 0;
+}
+
+.datePresets {
+  flex: 0 0 110px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.datePresetBtn {
+  text-align: left;
+  padding: 4px 6px;
+  border: none;
+  background: transparent;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  border-radius: 3px;
+}
+.datePresetBtn:hover {
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.dateCalendar {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.calHeader {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.calMonthSelect,
+.calYearSelect {
+  height: 26px;
+  padding: 0 22px 0 8px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  appearance: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%23667085' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+}
+.calMonthSelect:focus,
+.calYearSelect:focus {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 1px #3b82f6;
+}
+
+.calYearSelect { min-width: 78px; }
+.calMonthSelect { min-width: 110px; }
+
+.calNavBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--ws-border-subtle);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
+  border-radius: 4px;
+  cursor: pointer;
+  padding: 0;
+  margin-left: 2px;
+}
+.calNavBtn:hover {
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text);
+  border-color: var(--ws-text-quaternary);
+}
+
+.calWeekHeader {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.calWeekday {
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ws-text-secondary);
+  padding: 4px 0;
+}
+
+.calDays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.calDay {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ws-text);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 0;
+}
+.calDay:hover {
+  background: var(--ws-bg-hover);
+}
+.calDayMuted {
+  color: var(--ws-text-quaternary);
+}
+.calDaySelected {
+  border-color: #3b82f6;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+.calDaySelected:hover { background: rgba(59, 130, 246, 0.08); }
+
+/* ── Timestamp editor — time row (hour : minute + offset) ────────── */
+/* Reuses the date editor's calendar; adds a small row at the bottom
+ * for hour and minute inputs. Offset shown as text (read-only chip);
+ * the wire format preserves whatever offset came from the seed value. */
+
+.timeRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--ws-border-subtle);
+}
+
+.timeLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ws-text-secondary);
+  letter-spacing: 0.02em;
+  margin-right: 4px;
+}
+
+.timeInput {
+  width: 56px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 12.5px;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.timeInput:focus {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 1px #3b82f6;
+}
+
+.timeSep {
+  font-size: 13px;
+  color: var(--ws-text-secondary);
+  font-weight: 600;
+}
+
+.timeOffset {
+  margin-left: auto;
+  padding: 3px 8px;
+  background: var(--ws-bg-subtle);
+  border: 1px solid var(--ws-border-subtle);
+  border-radius: 4px;
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--ws-text-secondary);
+}
+
+/* ── Locked value wrap — typeLocked mode (right operand) ────────── */
+/* Wraps the bare ValueEditor when the TypeSelector is hidden so the
+ * underlying `.valueInput` (which uses `flex: 1`) can stretch to the
+ * full body width. Without a flex parent the input falls back to its
+ * intrinsic size and looks comically narrow. */
+.lockedValueWrap {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+
+/* ── ValueCell — atomic TypeSelector + ValueEditor pair ─────────── */
+/* Inline row (type picker on the left, editor on the right). Reused
+ * recursively as each Key/Value slot inside the structured editors,
+ * so it must stay self-contained: full width of its parent, no
+ * external padding. */
+.valueCell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+/* ── Structured editors (Map/Object + Array/Vector) ─────────────── */
+/* Foundry-style recursive editor. Each entry is a card with its own
+ * Key/Value sub-rows (Object) or single-cell row (Array). Each row
+ * embeds a ValueCell → which can itself be a structured editor →
+ * arbitrary nesting. Layout caps min-widths so deep nesting doesn't
+ * crush the inner inputs. */
+
+.structuredWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.structuredEmpty {
+  padding: 10px 12px;
+  font-size: 11.5px;
+  font-style: italic;
+  color: var(--ws-text-tertiary);
+  text-align: center;
+  border: 1px dashed var(--ws-border-subtle);
+  border-radius: 4px;
+}
+
+/* Map entry — a Key row + a Value row stacked, framed by a subtle
+ * border so nested entries stay visually grouped at every depth. */
+.structuredEntry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--ws-border-subtle);
+  border-radius: 4px;
+  background: var(--ws-bg);
+}
+
+.structuredHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.structuredLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ws-text-secondary);
+  letter-spacing: 0.02em;
+}
+
+/* Array row — single cell, framed similarly to Map entries with an
+ * index chip on the left so the order is visible. */
+.structuredArrayRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--ws-border-subtle);
+  border-radius: 4px;
+  background: var(--ws-bg);
+}
+
+.structuredArrayIdx {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text-tertiary);
+  font-size: 11px;
+  font-weight: 500;
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+}
+
+.structuredArrayCell {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Remove button on each entry/item — neutral hover, red on press to
+ * signal destructive intent without screaming for attention. */
+.structuredRemoveBtn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--ws-border-subtle);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-tertiary);
+  border-radius: 4px;
+  cursor: pointer;
+  padding: 0;
+}
+.structuredRemoveBtn:hover {
+  border-color: #dc2626;
+  color: #dc2626;
+  background: rgba(220, 38, 38, 0.05);
+}
+
+.structuredAddBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px dashed var(--ws-border-strong);
+  background: transparent;
+  color: var(--ws-text-secondary);
+  border-radius: 4px;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  align-self: flex-start;
+}
+.structuredAddBtn:hover {
+  border-color: var(--ws-text-tertiary);
+  color: var(--ws-text);
+  background: var(--ws-bg-subtle);
+}
+
+/* ── Type selector (sub-popover) ────────────────────────────────── */
+
+.typeWrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.typeTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  height: 28px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  min-width: 96px;
+}
+.typeTrigger:hover { background: var(--ws-bg-subtle); }
+
+/* Blueprint data-type icon — comes pre-coloured by the catalog
+ * (BASE_TYPES.color via getTypeMeta → renderIconByName). Wrapper
+ * normalises vertical alignment + reserves a fixed slot so labels
+ * stay aligned across types whose SVGs have slightly different
+ * baselines. */
+.typeIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+/* Icon for the Null pseudo-type — neutral grey to read as "absent"
+ * rather than as an active type. Used in the array element picker
+ * (and any other slot that exposes Null via includeNullOption). */
+.typeNullIcon {
+  color: var(--ws-text-tertiary);
+}
+
+.typeLabel {
+  flex: 1;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.typeCaret {
+  flex-shrink: 0;
+  color: var(--ws-text-tertiary);
+}
+
+.typePopover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 50;
+  width: 280px;
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  box-shadow:
+    0 10px 24px -6px rgba(0, 0, 0, 0.20),
+    0 3px 8px -2px rgba(0, 0, 0, 0.10);
+  padding: 4px 0;
+}
+
+.typeGroup + .typeGroup {
+  border-top: 1px solid var(--ws-border-subtle);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+
+.typeGroupHeader {
+  padding: 5px 12px 3px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ws-text-tertiary);
+}
+
+.typeOption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 12px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--ws-text);
+}
+.typeOption:hover { background: var(--ws-bg-hover); }
+
+.typeOptionSelected {
+  background: rgba(59, 130, 246, 0.08);
+  color: #1d4ed8;
+}
+.typeOptionSelected:hover { background: rgba(59, 130, 246, 0.12); }
+
+.typeOptionName {
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.typeOptionDesc {
+  font-size: 10.5px;
+  color: var(--ws-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+
+/* ── Columns tab ────────────────────────────────────────────────── */
+
+.columnsList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  /* Self-contained scroll for long schemas — kept here instead of on
+   * the body so nested popovers (the TypeSelector inside the Value
+   * tab) can extend past the body's bounds without clipping. */
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.columnRow {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--ws-text);
+  gap: 10px;
+  border-radius: 4px;
+}
+.columnRow:hover { background: var(--ws-bg-hover); }
+
+.columnRowSelected {
+  background: rgba(59, 130, 246, 0.08);
+  color: #1d4ed8;
+  font-weight: 500;
+}
+.columnRowSelected:hover { background: rgba(59, 130, 246, 0.12); }
+
+.columnIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.columnName {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.columnType {
+  font-size: 10.5px;
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+  color: var(--ws-text-tertiary);
+  flex-shrink: 0;
+}
+
+/* ── Expressions tab — Foundry-style two-pane browser ───────────── */
+/* Left: scrollable list of every catalog entry grouped by category,
+ *       filtered by the popover-wide search input.
+ * Right: detail panel with description + parameter list + version chip
+ *        + "Use this expression" footer button. Clicking an item
+ *        previews; the button commits and closes the popover. */
+
+.expressionsPane {
+  display: flex;
+  gap: 0;
+  height: 340px;
+  margin: -12px -14px;
+  border-top: 1px solid var(--ws-border-subtle);
+  margin-top: 0;
+}
+
+.expressionsList {
+  flex: 0 0 240px;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  border-right: 1px solid var(--ws-border-subtle);
+  padding: 6px 0;
+}
+
+.expressionsListItem {
+  display: block;
+  width: 100%;
+  padding: 6px 14px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--ws-text);
+}
+.expressionsListItem:hover { background: var(--ws-bg-hover); }
+
+.expressionsListItemActive {
+  background: rgba(59, 130, 246, 0.08);
+  color: #1d4ed8;
+  font-weight: 500;
+}
+.expressionsListItemActive:hover { background: rgba(59, 130, 246, 0.12); }
+
+.expressionsDetail {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 14px;
+  overflow-y: auto;
+}
+
+.expressionsDetailEmpty {
+  margin: auto;
+  font-size: 12px;
+  color: var(--ws-text-tertiary);
+  font-style: italic;
+  text-align: center;
+  padding: 0 12px;
+}
+
+.expressionsDetailInner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+
+.expressionsDetailHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.expressionsDetailTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.expressionsDetailVersion {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(59, 130, 246, 0.10);
+  color: #1d4ed8;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.expressionsDetailDesc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ws-text-secondary);
+}
+
+.expressionsDetailParamsLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ws-text);
+  margin-top: 2px;
+}
+
+.expressionsDetailParams {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--ws-text);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.expressionsDetailParamName { font-weight: 500; }
+
+.expressionsDetailParamType {
+  color: var(--ws-text-tertiary);
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 11px;
+}
+
+.expressionsDetailExample {
+  display: block;
+  padding: 6px 8px;
+  background: var(--ws-bg-subtle);
+  border: 1px solid var(--ws-border-subtle);
+  border-radius: 4px;
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--ws-text);
+  white-space: pre-wrap;
+}
+
+.expressionsUseBtn {
+  margin-top: auto;
+  align-self: flex-start;
+  padding: 6px 12px;
+  background: #2563eb;
+  color: #fff;
+  border: 1px solid #2563eb;
+  border-radius: 4px;
+  font-size: 12px;
+  font-family: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.expressionsUseBtn:hover { background: #1d4ed8; border-color: #1d4ed8; }
+
+/* ── Expression form mode — per-param renderer ──────────────────── */
+/* Replaces the two-pane catalog browser once an expression is
+ * committed. Single column: header (fx + name + version + Change) →
+ * description → param fields → optional zero-arg notice. */
+
+.expressionFormPane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 340px;
+  margin: -12px -14px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--ws-border-subtle);
+  overflow-y: auto;
+}
+
+.expressionFormHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.expressionFormName {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ws-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.expressionFormFx {
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+  font-style: italic;
+  font-weight: 500;
+  color: #1d4ed8;
+  background: rgba(59, 130, 246, 0.10);
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 11px;
+}
+
+.expressionFormChange {
+  margin-left: auto;
+  padding: 3px 8px;
+  background: transparent;
+  border: 1px solid var(--ws-border-strong);
+  color: var(--ws-text-secondary);
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.expressionFormChange:hover {
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text);
+  border-color: var(--ws-text-quaternary);
+}
+
+.expressionFormDesc {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ws-text-secondary);
+  flex-shrink: 0;
+}
+
+.expressionFormZeroArgs {
+  padding: 10px 12px;
+  background: var(--ws-bg-subtle);
+  border: 1px dashed var(--ws-border-subtle);
+  border-radius: 4px;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--ws-text-tertiary);
+  text-align: center;
+}
+
+.expressionFormParams {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ── Generic per-param field row ────────────────────────────────── */
+
+.paramFieldRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.paramFieldLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ws-text);
+  letter-spacing: 0.01em;
+}
+
+.paramFieldRequired {
+  color: #dc2626;
+  margin-left: 3px;
+  font-weight: 600;
+}
+
+/* ── Enum select ────────────────────────────────────────────────── */
+
+.enumSelect {
+  height: 30px;
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  appearance: none;
+  /* Caret via background-image so the select doesn't depend on
+   * platform-specific renderings. Inline SVG arrow, neutral grey. */
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23667085' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+.enumSelect:focus {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 1px #3b82f6;
+}
+.enumSelect:hover { border-color: var(--ws-text-quaternary); }
+
+/* ── Variadic slot list ─────────────────────────────────────────── */
+
+.variadicList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.variadicEmpty {
+  padding: 8px 10px;
+  font-size: 11.5px;
+  font-style: italic;
+  color: var(--ws-text-tertiary);
+  text-align: center;
+  border: 1px dashed var(--ws-border-subtle);
+  border-radius: 4px;
+}
+
+.variadicRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.variadicRemove {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 28px;
+  border: 1px solid var(--ws-border-subtle);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-tertiary);
+  border-radius: 4px;
+  cursor: pointer;
+  padding: 0;
+}
+.variadicRemove:hover {
+  border-color: #dc2626;
+  color: #dc2626;
+  background: rgba(220, 38, 38, 0.05);
+}
+
+.variadicAdd {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px dashed var(--ws-border-strong);
+  background: transparent;
+  color: var(--ws-text-secondary);
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.variadicAdd:hover {
+  border-color: var(--ws-text-tertiary);
+  color: var(--ws-text);
+  background: var(--ws-bg-subtle);
+}
+
+/* ── Branches placeholder (case-when, next iteration) ───────────── */
+
+.branchesPlaceholder {
+  padding: 10px 12px;
+  background: var(--ws-bg-subtle);
+  border: 1px dashed var(--ws-border-subtle);
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-style: italic;
+  color: var(--ws-text-tertiary);
+  text-align: center;
+}

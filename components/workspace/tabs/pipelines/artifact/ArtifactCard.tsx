@@ -1,0 +1,239 @@
+'use client';
+
+// components/workspace/tabs/pipelines/artifact/ArtifactCard.tsx
+// ═══════════════════════════════════════════════════════════════════
+// Canonical container for the 8 pipeline artifact kinds (source,
+// dataset, transform_path, pipeline_join, pipeline_split, and the
+// three pipeline_output variants).
+//
+// Layout contract:
+//
+//   .header (FIXED height, identical across all artifacts)
+//     ├─ .iconBox  (tinted left compartment, fills header height)
+//     └─ .titleWrap
+//          ├─ .title
+//          └─ .subtitle (optional)
+//   .footer (optional, subtle band)
+//   .handleRows (optional)
+//     └─ .handleRow × N
+//
+// The icon compartment is anchored to the header row only — it does
+// NOT span the whole card. That keeps the "title cell" identical in
+// thickness whether the artifact is a bare dataset or a split with
+// extra rows below.
+//
+// What this component intentionally does NOT do:
+//   - render ReactFlow <Handle/>s. Each artifact still mounts its
+//     own handles because their positions/ids/polarity differ per
+//     kind. The card just provides the labelled rows the handles
+//     align against; handles are passed as `handles` and rendered
+//     as direct children of the card root.
+//   - manage hover-island / edit-pill state. Those overlays sit
+//     outside the card in the artifact wrapper and stay unchanged.
+// ═══════════════════════════════════════════════════════════════════
+
+import React from 'react';
+import { AlertCircle, Loader2 } from 'lucide-react';
+import styles from './artifactCard.module.css';
+
+export type ArtifactCardState =
+  | 'idle'      // default — no status decoration
+  | 'pending'   // muted footer, no badge
+  | 'running'   // amber ring + spinner badge
+  | 'success'   // green-tinted footer label
+  | 'error';    // red ring + alert badge
+
+export interface ArtifactCardProps {
+  /** Visual state. Drives the border ring + floating badge + footer
+   *  variant. Default 'idle' = neutral artifact (e.g. a dataset). */
+  state?: ArtifactCardState;
+  /** Whether this artifact is the currently-selected node. Composes
+   *  with state-specific rings (error+selected goes red). */
+  selected?: boolean;
+  /** Icon glyph rendered inside the tinted left compartment. Pass
+   *  null to render the no-icon variant (header collapses to just
+   *  the title wrap). */
+  icon?: React.ReactNode;
+  /** Per-kind tint for the icon compartment. Falls back to neutral
+   *  slate when omitted. */
+  iconTint?: string;
+  /** Foreground colour for the icon glyph. */
+  iconColor?: string;
+  /** Primary label. Single line, ellipsis on overflow. */
+  title: React.ReactNode;
+  /** Inline subtitle below the title inside the header. Distinct
+   *  from the footer — sits inside the body, no background. */
+  subtitle?: React.ReactNode;
+  /** Footer text. Single-line; truncates with ellipsis. Pass null
+   *  for cards without a footer (e.g. compact variants). */
+  meta?: React.ReactNode;
+  /** Optional handle rows rendered between the footer and the card
+   *  bottom. Build via <ArtifactHandleRow> children. */
+  handleRows?: React.ReactNode;
+  /** Manual override for the floating badge. Defaults to the icon
+   *  derived from `state` (alert for error, spinner for running). */
+  statusBadge?: React.ReactNode;
+  /** Tooltip on the status badge — typically the compiler error
+   *  message for state='error'. */
+  statusTitle?: string;
+
+  className?: string;
+  onClick?: (e: React.MouseEvent<HTMLDivElement>) => void;
+  onDoubleClick?: (e: React.MouseEvent<HTMLDivElement>) => void;
+  /** Cursor hint. Defaults to 'pointer' when any handler is supplied. */
+  interactive?: boolean;
+
+  /** Optional ReactFlow <Handle/>s — rendered as direct children of
+   *  the card so they anchor to its bounding box. Kept opaque
+   *  (typed as ReactNode) so this module stays free of ReactFlow
+   *  type imports. */
+  handles?: React.ReactNode;
+}
+
+function footerClassForState(state: ArtifactCardState): string {
+  // Success keeps the neutral footer colour — the "N columns" payload
+  // is itself the success signal, no need to repaint it green. Only
+  // error and running shift the text colour. Idle / pending / success
+  // share the default tertiary grey.
+  switch (state) {
+    case 'error':   return styles.footerError;
+    case 'running': return styles.footerRunning;
+    default:        return '';
+  }
+}
+
+function defaultBadgeForState(state: ArtifactCardState): React.ReactNode | null {
+  switch (state) {
+    case 'error':
+      return (
+        <span className={`${styles.badge} ${styles.badgeError}`}>
+          <AlertCircle size={11} />
+        </span>
+      );
+    case 'running':
+      return (
+        <span className={`${styles.badge} ${styles.badgeRunning}`}>
+          <Loader2 size={11} className={styles.badgeSpinner} />
+        </span>
+      );
+    default:
+      return null;
+  }
+}
+
+export function ArtifactCard({
+  state = 'idle',
+  selected = false,
+  icon,
+  iconTint,
+  iconColor,
+  title,
+  subtitle,
+  meta,
+  handleRows,
+  statusBadge,
+  statusTitle,
+  className,
+  onClick,
+  onDoubleClick,
+  interactive,
+  handles,
+}: ArtifactCardProps) {
+  const isInteractive = interactive ?? (!!onClick || !!onDoubleClick);
+  const hasIcon = icon !== null && icon !== undefined;
+  const hasMeta = meta !== null && meta !== undefined;
+  const hasHandleRows = !!handleRows;
+  const headerOnly = !hasMeta && !hasHandleRows;
+
+  const rootClassName = [
+    styles.card,
+    hasIcon ? '' : styles.cardNoIcon,
+    headerOnly ? styles.cardHeaderOnly : '',
+    selected ? styles.stateSelected : '',
+    state === 'error' ? styles.stateError : '',
+    state === 'running' ? styles.stateRunning : '',
+    isInteractive ? styles.cardInteractive : styles.cardStatic,
+    className ?? '',
+  ].filter(Boolean).join(' ');
+
+  // CSS custom properties aren't on React.CSSProperties; cast through
+  // a record to set them without `any`.
+  const iconStyle = {} as Record<string, string>;
+  if (iconTint)  iconStyle['--ac-icon-tint']  = iconTint;
+  if (iconColor) iconStyle['--ac-icon-color'] = iconColor;
+
+  const badge = statusBadge !== undefined
+    ? statusBadge
+    : defaultBadgeForState(state);
+
+  return (
+    <div
+      className={rootClassName}
+      onClick={onClick}
+      onDoubleClick={onDoubleClick}
+    >
+      {badge !== null && (
+        <span title={statusTitle} aria-hidden={!statusTitle}>
+          {badge}
+        </span>
+      )}
+
+      <div className={styles.header}>
+        {hasIcon && (
+          <div className={styles.iconBox} style={iconStyle as React.CSSProperties}>
+            {icon}
+          </div>
+        )}
+        <div className={styles.titleWrap}>
+          <div className={styles.title} title={typeof title === 'string' ? title : undefined}>
+            {title}
+          </div>
+          {subtitle && (
+            <div className={styles.subtitle}>{subtitle}</div>
+          )}
+        </div>
+      </div>
+
+      {hasMeta && (
+        <div className={`${styles.footer} ${footerClassForState(state)}`}>
+          {meta}
+        </div>
+      )}
+
+      {hasHandleRows && (
+        <div className={styles.handleRows}>{handleRows}</div>
+      )}
+
+      {handles}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────── Composable slots
+
+/** Labelled handle row. Use for joins (Left / Right inputs) and
+ *  splits (Input / True / False outputs). The row only carries the
+ *  label — the visible port is the ReactFlow Handle anchored to the
+ *  card edge at the row's vertical centre. Pass `align="right"` for
+ *  output rows so the label sits next to the right-edge handle. */
+export function ArtifactHandleRow({
+  label,
+  align = 'left',
+}: {
+  label: React.ReactNode;
+  align?: 'left' | 'right';
+}) {
+  return (
+    <div className={`${styles.handleRow} ${align === 'right' ? styles.handleRowRight : ''}`}>
+      <span>{label}</span>
+    </div>
+  );
+}
+
+/** Hollow dot used inline inside the footer (e.g. "● Not yet
+ *  deployed" on an output artifact). Inherits the footer colour. */
+export function ArtifactFooterDot() {
+  return <span className={styles.footerDot} aria-hidden />;
+}
+
+export default ArtifactCard;

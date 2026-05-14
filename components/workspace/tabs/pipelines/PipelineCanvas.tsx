@@ -1,0 +1,2921 @@
+'use client';
+
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import ReactFlow, {
+  Background,
+  BackgroundVariant,
+  ConnectionLineType,
+  ReactFlowProvider,
+  SelectionMode,
+  addEdge,
+  useEdgesState,
+  useNodesState,
+  type Connection,
+  type Edge,
+  type EdgeTypes,
+  type Node,
+  type NodeTypes,
+  type ReactFlowInstance,
+} from 'reactflow';
+import 'reactflow/dist/style.css';
+import {
+  ChevronLeft,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDown,
+  ChevronsUp,
+  Star,
+  Undo2,
+  Redo2,
+  GitBranch,
+  MoreHorizontal,
+  Save,
+  ChevronsRight,
+  Search,
+  Link2,
+  Plus,
+  Minus,
+  Maximize2,
+  Sparkles,
+  Move,
+  Trash2,
+  Download,
+  Upload,
+  RefreshCw,
+  Share2,
+  Info,
+  Database,
+  PlusCircle,
+  X,
+  AlertOctagon,
+} from 'lucide-react';
+import { useUser } from '@clerk/nextjs';
+import { useDarkMode } from '@/context/DarkModeContext';
+import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
+import PipelineDatasetNode, { type PipelineDatasetNodeData } from './PipelineDatasetNode';
+import PipelineTransformPathNode, { type PipelineTransformPathNodeData } from './PipelineTransformPathNode';
+import PipelineJoinNode, { type PipelineJoinNodeData } from './PipelineJoinNode';
+import PipelineSplitNode, { type PipelineSplitNodeData } from './PipelineSplitNode';
+import PipelineOutputNode, {
+  makeDefaultOutputName,
+  type PipelineOutputKind,
+  type PipelineOutputNodeData,
+} from './PipelineOutputNode';
+import { findFreePosition } from './layoutHelpers';
+import PipelineEdge from './PipelineEdge';
+import { transformPathArtifact, type TransformPathRow } from './artifacts/transformPath';
+import { splitArtifact, type SplitPairRow } from './artifacts/split';
+import { useArtifactSync } from './artifacts/useArtifactSync';
+import PipelineSourceNode, { type PipelineSourceNodeData } from './PipelineSourceNode';
+import BottomPanelDatasetView from './BottomPanelDatasetView';
+import BottomPanelSplitView from './BottomPanelSplitView';
+import BottomPanelOperatorView, { type OperatorPreviewData } from './BottomPanelOperatorView';
+import BottomPanelPipelineErrorsView, { type PipelineErrorEntry } from './BottomPanelPipelineErrorsView';
+import PipelineEditorExitDialog from './PipelineEditorExitDialog';
+import PipelineTransformView from './PipelineTransformView';
+import PipelineSplitView from './PipelineSplitView';
+import PipelineOutputObjectTypeView from './PipelineOutputObjectTypeView';
+import PipelineJoinPrompt, { type JoinDatasetEntry } from './PipelineJoinPrompt';
+import PipelineJoinView from './PipelineJoinView';
+import {
+  getFieldErrors,
+  getTransformSpec,
+  type WidgetState,
+} from '@/lib/pipelines/transformSpecs';
+import { splitHasAdvisories } from '@/lib/pipelines/splitSpec';
+import PipelineNodeContextMenu, { type PipelineContextMenuItem } from './PipelineNodeContextMenu';
+import AddDataModal, { type SelectedDataset } from './AddDataModal';
+import AddDataToNodeModal from './AddDataToNodeModal';
+import SourceDataModal from './SourceDataModal';
+import type { IntegrationDefinition } from '@/app/(app)/[slug]/integraciones/lib/registry';
+import styles from './pipelineCanvas.module.css';
+import type { PipelineRow } from './PipelinesTab';
+
+interface Props {
+  pipeline: PipelineRow;
+  onBack: () => void;
+}
+
+type FlowNode = Node;
+type FlowEdge = Edge;
+
+interface PipelineSpec {
+  nodes?: FlowNode[];
+  edges?: FlowEdge[];
+  /** Transform path widget stacks, keyed by `datasetId`. Each entry is
+   *  the persisted state of one Transform path UI for that dataset. */
+  transformStacks?: Record<string, WidgetState[]>;
+}
+
+const NODE_TYPES: NodeTypes = {
+  dataset:        PipelineDatasetNode,
+  source:         PipelineSourceNode,
+  // Phase C — new artifact: the operation node produced by Apply.
+  // Visual + handlers live in PipelineTransformPathNode; data is
+  // hydrated from the transform_paths table at canvas mount time
+  // (Phase D).
+  transform_path: PipelineTransformPathNode,
+  // Pipeline Joins MVP — same table (transform_paths) but rendered
+  // with a distinct visual (purple header, two left handles labelled
+  // "Left dataset" / "Right dataset"). The transformPathArtifact
+  // descriptor discriminates by `source_dataset_right` nullability
+  // and routes rows through `makeJoinNode` when applicable.
+  pipeline_join:  PipelineJoinNode,
+  // Pipeline Splits MVP — also stored in transform_paths but as a
+  // PAIR of rows distinguished by `output_branch`. splitArtifact
+  // groups the pair into a single synthetic row and renders one
+  // node with two source handles (matched / unmatched).
+  pipeline_split: PipelineSplitNode,
+  // Output endpoints — Foundry-style terminal nodes. One component
+  // handles all three kinds (dataset / object_type / time_series)
+  // discriminated by `data.kind`. Created via the hover island's
+  // outputs mode; persisted as part of `spec.nodes` so the canvas
+  // restores them on reload.
+  pipeline_output: PipelineOutputNode,
+};
+
+// Pipeline Joins MVP — single custom edge for the whole canvas. Bezier
+// curves ("elastic") + a centred `+` affordance that's inert until a
+// consumer wires `data.onInsert`. Applied uniformly to every edge via
+// `defaultEdgeOptions.type` so additions stay consistent without
+// per-call boilerplate at the artifact descriptors.
+const EDGE_TYPES: EdgeTypes = {
+  pipelineEdge: PipelineEdge,
+};
+
+// ── Bridge from custom nodes back to the canvas-level modal state ──
+// Custom node types are instantiated by ReactFlow with only the `data`
+// they were saved with. They have no direct access to canvas-level
+// callbacks, so the context exposes the few imperative actions the
+// floating menu inside `PipelineSourceNode` needs to trigger.
+export interface SourceConnectionPayload {
+  credentialId: string;
+  sourceFileId: string | null;
+  credentials: Record<string, any>;
+}
+
+export interface PipelineActions {
+  /** Open the modal directly at the credentials step for the source artifact
+   *  with the given node id. Pre-fills the form from any saved credentials
+   *  so the user doesn't see an empty editor on a previously-configured
+   *  source. */
+  openConfigureForSource: (sourceNodeId: string) => void;
+  /** Open the modal directly at the explore (tables + preview + sync panel)
+   *  step. Reuses the saved credentialId on the node to skip the connect
+   *  round-trip; falls back to the inline "Source not configured" error
+   *  when the source has never been wired up yet. */
+  openExploreForSource: (sourceNodeId: string) => void;
+  /** Open the per-source "Import data" picker — only datasets that came
+   *  from this source's syncs are listed. Selecting + confirming spawns
+   *  dataset nodes on the canvas as a shortcut. */
+  openImportDataForSource: (sourceNodeId: string) => void;
+  /** Persist the connection identifiers + the credentials snapshot back on
+   *  the source node so future Explore/Configure calls don't start empty. */
+  attachSourceConnection: (sourceNodeId: string, payload: SourceConnectionPayload) => void;
+
+  /** Dataset-scoped versions of the toolbar chips. Triggered from the
+   *  hover-island menu on each dataset node so the action targets THAT
+   *  specific dataset, regardless of canvas selection. Display text is
+   *  passed in for the surfaces that render it (Join prompt). */
+  openTransformForDataset: (datasetId: string) => void;
+  openSplitForDataset:     (datasetId: string) => void;
+  openJoinForDataset:      (datasetId: string, display: string) => void;
+  openOutputForDataset:    (datasetId: string) => void;
+  /** Output-type creators — Foundry-style endpoints. The hover island
+   *  flips into "outputs mode" when the user clicks Output, exposing
+   *  these three actions. Each materialises a different downstream
+   *  artefact from the source dataset:
+   *    - Dataset:   persists as a regular dataset on the canvas.
+   *    - ObjectType: opens the object-type builder pre-bound to the
+   *                  dataset (column → property mapping starts there).
+   *    - TimeSeriesSync: spawns a time-series sink (ML subsystem).
+   *  Optional — pipeline shells that don't surface outputs can omit
+   *  them; the hover island gracefully no-ops when the callback is
+   *  missing. */
+  createDatasetOutput?:      (sourceNodeId: string, datasetId: string) => void;
+  createObjectTypeOutput?:   (sourceNodeId: string, datasetId: string) => void;
+  createTimeSeriesOutput?:   (sourceNodeId: string, datasetId: string) => void;
+  /** Re-open the detail view for an existing output node (typically
+   *  on double-click of the canvas node). Currently only wired for
+   *  object_type — dataset / time_series builders are follow-ups. */
+  openObjectTypeBuilder?:    (outputNodeId: string) => void;
+  /** Phase C — open the widget editor for an existing transform_path,
+   *  pre-populated with its persisted snapshot. Triggered by clicking
+   *  the transform_path node on the canvas. Wiring + editor mount
+   *  lives in Phase D. Optional so consumers that don't render
+   *  transform_path nodes don't need to implement it. */
+  openTransformPath?:      (transformPathId: string) => void;
+  /** Pipeline Joins MVP — open the join builder for an existing join
+   *  transform_path (the row's `source_dataset_right IS NOT NULL`).
+   *  The builder re-hydrates from `widget_snapshot` as a JoinSpec and
+   *  Apply reuses the same TP id so re-applies stay update-in-place. */
+  openJoin?:               (transformPathId: string) => void;
+}
+
+const PipelineActionsContext = createContext<PipelineActions | null>(null);
+
+export function usePipelineActions(): PipelineActions | null {
+  return useContext(PipelineActionsContext);
+}
+
+/** Hover-island state — at most one island is open at a time across
+ *  the canvas. The island used to popup on mouse-hover; the new model
+ *  is click-to-open + click-outside-to-close. `openId` is the canvas
+ *  node id whose island is currently visible; null means none. The
+ *  global mousedown listener (declared in PipelineCanvasInner) clears
+ *  it when the click lands inside the canvas shell but outside any
+ *  open island. Clicks outside the shell (top bar, bottom panel,
+ *  modals) are intentionally ignored. */
+interface HoverIslandState {
+  openId: string | null;
+  setOpenId: (id: string | null) => void;
+}
+const HoverIslandContext = createContext<HoverIslandState | null>(null);
+
+export function useHoverIsland(): HoverIslandState {
+  const ctx = useContext(HoverIslandContext);
+  // Safe fallback for consumers rendered outside the provider (tests,
+  // standalone storybooks). Returns a no-op shape so call sites don't
+  // need to defend against null on every read.
+  return ctx ?? { openId: null, setOpenId: () => {} };
+}
+
+const KIND_BADGE: Record<PipelineRow['kind'], string> = {
+  batch: 'Batch',
+  streaming: 'Streaming',
+};
+
+function deserializeSpec(spec: Record<string, unknown> | null | undefined): PipelineSpec {
+  if (!spec || typeof spec !== 'object') return { nodes: [], edges: [] };
+  const out: PipelineSpec = {};
+  if (Array.isArray((spec as PipelineSpec).nodes)) out.nodes = (spec as PipelineSpec).nodes;
+  if (Array.isArray((spec as PipelineSpec).edges)) out.edges = (spec as PipelineSpec).edges;
+  const stacks = (spec as PipelineSpec).transformStacks;
+  if (stacks && typeof stacks === 'object' && !Array.isArray(stacks)) {
+    out.transformStacks = stacks as Record<string, WidgetState[]>;
+  }
+  return out;
+}
+
+// Strip ephemeral ReactFlow state (selection, drag flags, measured rect)
+// before persisting. Keeps the saved spec deterministic AND prevents the
+// auto-save effect from firing on every click — selecting a node mutates
+// `nodes[i].selected`, which would otherwise look like a real change.
+function serializeNodesForSave(nodes: FlowNode[]): FlowNode[] {
+  return nodes.map((n) => {
+    const out: any = {
+      id: n.id,
+      type: n.type,
+      position: n.position,
+      data: n.data,
+    };
+    if (n.parentNode) out.parentNode = n.parentNode;
+    if (n.extent) out.extent = n.extent;
+    if (n.width != null) out.width = n.width;
+    if (n.height != null) out.height = n.height;
+    return out as FlowNode;
+  });
+}
+
+function nodesEqualForSave(a: FlowNode[], b: FlowNode[]): boolean {
+  if (a.length !== b.length) return false;
+  const sa = serializeNodesForSave(a);
+  const sb = serializeNodesForSave(b);
+  return JSON.stringify(sa) === JSON.stringify(sb);
+}
+
+function parseDatasetName(name: string): { schema?: string; table: string } {
+  const m = name.match(/^"?([^".]+)"?\."?([^"]+)"?$/);
+  if (m) return { schema: m[1], table: m[2] };
+  return { table: name };
+}
+
+type SaveState = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
+
+function PipelineCanvasInner({ pipeline, onBack }: Props) {
+  const initialSpec = useMemo(() => deserializeSpec(pipeline.spec), [pipeline.spec]);
+  const { user } = useUser();
+  const userId = user?.id ?? '';
+  const { darkMode } = useDarkMode();
+
+  // Strip artifact-derived nodes/edges from the persisted spec on
+  // load. The artifact descriptors (`useArtifactSync` below) are the
+  // sole source of truth for these — they re-hydrate from the DB
+  // every mount with the canonical node id for the row's current
+  // shape. Keeping the saved entries would duplicate a node whenever
+  // its descriptor's `nodeId` format changes (e.g. joins moved from
+  // `transform_path_*` to `pipeline_join_*` when they got their own
+  // visual), since `findIndex` lookups would miss the legacy id and
+  // append a second node alongside the legacy one.
+  // Trade-off: positions of artifact-derived nodes reset to the
+  // descriptor's anchored default on the first load after a format
+  // change. Subsequent saves catch up and the new positions stick.
+  const ARTIFACT_NODE_TYPES = new Set([
+    'transform_path', 'pipeline_join', 'pipeline_split',
+  ]);
+  const initialNodesSanitised = (initialSpec.nodes ?? []).filter(
+    (n) => !ARTIFACT_NODE_TYPES.has(n.type as string),
+  );
+  const initialEdgesSanitised = (initialSpec.edges ?? [])
+    .filter((e) => {
+      // Drop edges that point at an artifact node id — the descriptor's
+      // `toEdges` re-emits them with the canonical target id.
+      const isArtifactRef = (id: string | undefined) =>
+        !!id && (
+          id.startsWith('transform_path_') ||
+          id.startsWith('pipeline_join_') ||
+          id.startsWith('pipeline_split_')
+        );
+      return !isArtifactRef(e.source) && !isArtifactRef(e.target);
+    })
+    .map((e) => ({ ...e, type: 'pipelineEdge' }));
+
+  // Pre-hydrate artifact nodes/edges inline from the rows the list
+  // endpoint shipped alongside the pipeline. Doing this BEFORE
+  // `useNodesState` means transform_path / pipeline_join / pipeline_split
+  // nodes appear on first paint — same UX as dataset/source nodes that
+  // live in `spec.nodes`. `useArtifactSync` below sees the same rows
+  // via `options.initialRows` and skips its async mount fetch.
+  //
+  // Split rows arrive in pairs (matched + unmatched share widget_snapshot)
+  // and are rendered by a separate artifact descriptor that groups them
+  // by (pipeline, source). Filter them out of the per-row transform_path
+  // loop here, then run splitArtifact on the grouped pairs.
+  const initialAllRows = (pipeline.transformPaths ?? []) as unknown as TransformPathRow[];
+  const initialTransformPathRows = initialAllRows.filter((r) => !r.output_branch);
+  const initialSplitPairRows: SplitPairRow[] = (() => {
+    const byKey = new Map<string, { matched?: TransformPathRow; unmatched?: TransformPathRow }>();
+    for (const row of initialAllRows) {
+      if (!row.output_branch) continue;
+      const key = `${pipeline.id}_${row.source_dataset_id}`;
+      const slot = byKey.get(key) ?? {};
+      slot[row.output_branch] = row;
+      byKey.set(key, slot);
+    }
+    const out: SplitPairRow[] = [];
+    for (const [key, slot] of byKey) {
+      if (!slot.matched || !slot.unmatched) continue;
+      const status =
+        slot.matched.status === 'error'    || slot.unmatched.status === 'error'    ? 'error'
+        : slot.matched.status === 'running' || slot.unmatched.status === 'running' ? 'running'
+        : slot.matched.status === 'pending' || slot.unmatched.status === 'pending' ? 'pending'
+        : 'success';
+      out.push({
+        key,
+        pipelineId: pipeline.id,
+        sourceDatasetId: slot.matched.source_dataset_id,
+        // Strip the ` — matched` suffix that the row carries to
+        // satisfy the (pipeline_id, name) UNIQUE constraint — the
+        // chip should read "Split (N)", not "Split (N) — matched".
+        name: slot.matched.name.replace(/ — matched$/, ''),
+        status,
+        columnCount: slot.matched.column_count,
+        errorMessage: slot.matched.error_message ?? slot.unmatched.error_message ?? null,
+        matched: slot.matched,
+        unmatched: slot.unmatched,
+      });
+    }
+    return out;
+  })();
+  const initialArtifactNodes: FlowNode[] = [];
+  const initialArtifactEdges: FlowEdge[] = [];
+  for (const row of initialTransformPathRows) {
+    const nodeId = transformPathArtifact.nodeId(row);
+    const ctx = { nodes: initialNodesSanitised, nodeId };
+    initialArtifactNodes.push(transformPathArtifact.toNode(row, ctx));
+    for (const edge of transformPathArtifact.toEdges(row, ctx)) {
+      initialArtifactEdges.push(edge);
+    }
+  }
+  for (const pair of initialSplitPairRows) {
+    const nodeId = splitArtifact.nodeId(pair);
+    const ctx = { nodes: initialNodesSanitised, nodeId };
+    initialArtifactNodes.push(splitArtifact.toNode(pair, ctx));
+    for (const edge of splitArtifact.toEdges(pair, ctx)) {
+      initialArtifactEdges.push(edge);
+    }
+  }
+
+  const [nodes, setNodes, onNodesChange] = useNodesState<any>(
+    [...initialNodesSanitised, ...initialArtifactNodes],
+  );
+  const [edges, setEdges, onEdgesChange] = useEdgesState(
+    [...initialEdgesSanitised, ...initialArtifactEdges],
+  );
+
+  const defaultEdgeOptions = useMemo(
+    () => ({
+      type: 'pipelineEdge',
+      style: {
+        strokeWidth: 1.25,
+        stroke: darkMode ? 'rgba(255,255,255,0.32)' : 'rgba(15,23,42,0.28)',
+      },
+    }),
+    [darkMode],
+  );
+
+  // Focus mode — when one or more nodes are selected, fade everything
+  // that isn't either the selection itself or directly connected to
+  // it. Mirrors the LineageGraph paradigm: selection becomes the
+  // user's intent, and the surrounding context relaxes visually so
+  // the eye can hold onto what matters. Nodes fade via CSS `:has()`;
+  // edges need JS because CSS can't traverse "edge's source/target
+  // matches a selected node" relationships.
+  const focusedNodeIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const n of nodes) if (n.selected) set.add(n.id);
+    return set;
+  }, [nodes]);
+
+  const edgesWithFocus = useMemo(() => {
+    if (focusedNodeIds.size === 0) return edges;
+    return edges.map((e) => {
+      const connected =
+        focusedNodeIds.has(e.source as string) ||
+        focusedNodeIds.has(e.target as string);
+      return connected
+        ? e
+        : { ...e, style: { ...(e.style ?? {}), opacity: 0.55 } };
+    });
+  }, [edges, focusedNodeIds]);
+  const connectionLineStyle = useMemo(
+    () => ({
+      strokeWidth: 1.25,
+      stroke: darkMode ? 'rgba(255,255,255,0.45)' : 'rgba(15,23,42,0.4)',
+    }),
+    [darkMode],
+  );
+  const [rfInstance, setRfInstance] = useState<ReactFlowInstance | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [showAddData, setShowAddData] = useState(false);
+  const [showAddDataToNode, setShowAddDataToNode] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{
+    nodeId: string;
+    position: { x: number; y: number };
+  } | null>(null);
+  const [bottomExpanded, setBottomExpanded] = useState(true);
+  const [bottomTab, setBottomTab] = useState<ActiveBottomTab>({ kind: 'selection' });
+
+  // Hover island — single canvas-wide open state (at most one island
+  // visible at a time). Click on a node opens its island; click on
+  // any other canvas-shell element (background, ActionBar, another
+  // node) closes it. Clicks outside the canvas shell (top bar, bottom
+  // panel, modals) intentionally don't close — the user may be
+  // navigating other surfaces while keeping the island in view.
+  const [hoverIslandOpenId, setHoverIslandOpenId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!hoverIslandOpenId) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Element | null;
+      if (!target) return;
+      // Inside an open island → keep open (button clicks inside the
+      // island reach this handler too, but they should keep the
+      // island visible so the user can still hop modes / chain).
+      if (target.closest('[data-hover-island]')) return;
+      // Outside the canvas shell → ignore. Top bar, bottom panel,
+      // modals all live above/below the viewport in DOM and shouldn't
+      // count as "clicking away" for the purposes of dismiss.
+      if (!target.closest('[data-canvas-shell]')) return;
+      setHoverIslandOpenId(null);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [hoverIslandOpenId]);
+  const hoverIslandValue = useMemo<HoverIslandState>(
+    () => ({ openId: hoverIslandOpenId, setOpenId: setHoverIslandOpenId }),
+    [hoverIslandOpenId],
+  );
+  const [pinnedTabs, setPinnedTabs] = useState<PinnedTab[]>([]);
+
+  // Persistence — pinned tabs + active tab survive page refresh per
+  // pipeline. localStorage (not DB) since this is per-device UI state;
+  // moving to a `pipeline_ui_state` table later is a strict superset
+  // of this shape. Key is namespaced by pipeline so switching pipelines
+  // doesn't leak pins across them. `hydratedKey` gates the persist
+  // effect — without it, the persist would race the hydrate setters
+  // and overwrite restored state with the initial empty defaults.
+  const bottomPanelStorageKey = `pipeline:${pipeline.id}:bottomPanel`;
+  const [bottomPanelHydratedKey, setBottomPanelHydratedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? window.localStorage.getItem(bottomPanelStorageKey) : null;
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        setPinnedTabs(Array.isArray(parsed?.pinnedTabs) ? parsed.pinnedTabs : []);
+        setBottomTab(
+          parsed?.activeTab && typeof parsed.activeTab === 'object' && 'kind' in parsed.activeTab
+            ? (parsed.activeTab as ActiveBottomTab)
+            : { kind: 'selection' },
+        );
+      } else {
+        setPinnedTabs([]);
+        setBottomTab({ kind: 'selection' });
+      }
+    } catch {
+      setPinnedTabs([]);
+      setBottomTab({ kind: 'selection' });
+    }
+    setBottomPanelHydratedKey(bottomPanelStorageKey);
+  }, [bottomPanelStorageKey]);
+
+  useEffect(() => {
+    if (bottomPanelHydratedKey !== bottomPanelStorageKey) return;
+    try {
+      if (typeof window === 'undefined') return;
+      window.localStorage.setItem(
+        bottomPanelStorageKey,
+        JSON.stringify({ pinnedTabs, activeTab: bottomTab }),
+      );
+    } catch {}
+  }, [bottomPanelHydratedKey, bottomPanelStorageKey, pinnedTabs, bottomTab]);
+  const [bottomPanelHeight, setBottomPanelHeight] = useState(260);
+  const [bottomResizing, setBottomResizing] = useState(false);
+  const [transformDatasetId, setTransformDatasetId] = useState<string | null>(null);
+  // Phase D — id of the transform_path the editor is currently bound
+  // to. `null` means "first Apply on a fresh editor session" (the API
+  // will create the TP atomically on Apply); a non-null id means the
+  // user opened an existing TP via the canvas node click and Apply
+  // re-runs in-place against that TP.
+  const [editingTransformPathId, setEditingTransformPathId] = useState<string | null>(null);
+  // Local in-memory widgets being edited in the current session.
+  // Replaces the legacy `transformStacks[datasetId]` reads — the new
+  // flow persists widgets on Apply (into transform_paths.widget_snapshot)
+  // rather than mirroring them into pipeline.spec.
+  const [editingWidgets, setEditingWidgets] = useState<WidgetState[]>([]);
+  // Confirmation modal shown when the user attempts to close the
+  // editor while at least one widget is still unapplied. The modal
+  // owns no decisions — it just routes the user's choice back into
+  // the canvas's close machinery.
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+  // Legacy: persisted transform-path stacks keyed by `datasetId`,
+  // hydrated from `pipeline.spec.transformStacks` for backward compat
+  // with pipelines authored before the transform_path artifact existed.
+  // Read once as a draft loader when opening the editor for a dataset
+  // that has a saved stack; the new flow doesn't write to this map.
+  const [transformStacks, setTransformStacks] = useState<Record<string, WidgetState[]>>(
+    initialSpec.transformStacks ?? {}
+  );
+  const [splitDatasetId, setSplitDatasetId] = useState<string | null>(null);
+  // Object-type output builder — open when the user spawns a new
+  // object_type output OR re-opens an existing one from the canvas.
+  // Holds the output node id so the view can read the upstream
+  // dataset + persisted state from it.
+  const [objectTypeBuilder, setObjectTypeBuilder] = useState<{
+    outputNodeId: string;
+    sourceDatasetId: string;
+    initialName: string;
+  } | null>(null);
+  // Join uses a Left/Right two-slot prompt — Left is the dataset that
+  // was selected when Join was clicked, Right is the next-selected
+  // dataset. Start enables once Right is filled.
+  const [joinMode, setJoinMode] = useState<{ left: JoinDatasetEntry } | null>(null);
+  // Once Start fires, we transition into the full Join builder, seeded
+  // with the Left/Right pair the user picked in the prompt.
+  const [joinView, setJoinView] = useState<{
+    left: JoinDatasetEntry;
+    right: JoinDatasetEntry;
+    /** When set, the view re-hydrates from this transform_path
+     *  instead of treating itself as a brand-new join. Apply reuses
+     *  the id so the same row updates in place. */
+    existingTransformPathId?: string;
+  } | null>(null);
+
+  // Resolve to a dataset id only when the user has exactly one dataset
+  // node selected. Anything else (no selection, multi-select, or a source
+  // / non-dataset node) leaves the bottom panel in its empty state.
+  const selectedDatasetId = useMemo<string | null>(() => {
+    const sel = nodes.filter((n) => n.selected);
+    if (sel.length !== 1) return null;
+    const node = sel[0];
+    if (node.type !== 'dataset') return null;
+    const data = node.data as PipelineDatasetNodeData | undefined;
+    return data?.datasetId ?? null;
+  }, [nodes]);
+
+  // When a Split artifact node is selected, the bottom panel switches
+  // from the dataset preview to the Split selection-preview: a small
+  // sidebar with the Split chip + an Output dropdown (True / False) and
+  // a preview table of the chosen branch's output dataset. Same single-
+  // selection rule as `selectedDatasetId` so multi-select doesn't fight
+  // either surface.
+  const selectedSplitData = useMemo<PipelineSplitNodeData | null>(() => {
+    const sel = nodes.filter((n) => n.selected);
+    if (sel.length !== 1) return null;
+    const node = sel[0];
+    if (node.type !== 'pipeline_split') return null;
+    return (node.data as PipelineSplitNodeData | undefined) ?? null;
+  }, [nodes]);
+
+  // Unified memo for single-output operator artifacts (transform_path
+  // AND pipeline_join). Both adapt to the same OperatorPreviewData
+  // shape and render through `BottomPanelOperatorView` — they share
+  // the downstream contract (one output dataset, same preview UX)
+  // and only diverge in the chip icon, handled inside the view.
+  const selectedOperatorData = useMemo<OperatorPreviewData | null>(() => {
+    const sel = nodes.filter((n) => n.selected);
+    if (sel.length !== 1) return null;
+    const node = sel[0];
+    if (node.type === 'transform_path') {
+      const d = node.data as PipelineTransformPathNodeData | undefined;
+      if (!d) return null;
+      return {
+        kind: 'transform',
+        name: d.name,
+        status: d.status,
+        errorMessage: d.errorMessage,
+        outputDatasetId: d.outputDatasetId ?? null,
+      };
+    }
+    if (node.type === 'pipeline_join') {
+      const d = node.data as PipelineJoinNodeData | undefined;
+      if (!d) return null;
+      return {
+        kind: 'join',
+        name: d.name,
+        status: d.status,
+        errorMessage: d.errorMessage,
+        outputDatasetId: d.outputDatasetId ?? null,
+      };
+    }
+    return null;
+  }, [nodes]);
+
+  // Aggregated error list — one entry per artifact node whose status
+  // is 'error'. Drives the "Pipeline errors" tab (visibility + body).
+  // Uses the single summary `errorMessage` on the node data; deeper
+  // per-widget reports live in `pipeline_run_problems` and can be
+  // pulled in later via /api/pipelines/<id>/problems.
+  const pipelineErrors = useMemo<PipelineErrorEntry[]>(() => {
+    const out: PipelineErrorEntry[] = [];
+    for (const n of nodes) {
+      const d = n.data as any;
+      if (!d) continue;
+
+      // Decide whether this artifact has anything worth surfacing in
+      // the Pipeline errors view. The decision uses purely sync data
+      // (status + snapshot structure) so the tab strip can gate on
+      // the memo without async fetches. The view does the deep,
+      // schema-aware diagnosis when active.
+      let isCandidate = d.status === 'error';
+      let kind: PipelineErrorEntry['kind'] | null = null;
+      let widgetSnapshot: PipelineErrorEntry['widgetSnapshot'] = null;
+      let sourceDatasetId: string | null = null;
+
+      if (n.type === 'transform_path') {
+        kind = 'transform';
+        sourceDatasetId = d.sourceDatasetId ?? null;
+        const snap = Array.isArray(d.widgetSnapshot) ? d.widgetSnapshot : [];
+        widgetSnapshot = { kind: 'widgets', widgets: snap };
+        // Sync field-level scan — flags missing required params
+        // without needing the upstream schema. Type-mismatch errors
+        // are deferred to the view's async pass.
+        if (!isCandidate) {
+          for (const w of snap) {
+            const spec = getTransformSpec(w.type);
+            if (!spec) continue;
+            const errs = getFieldErrors(spec, w.params);
+            if (Object.keys(errs).length > 0) { isCandidate = true; break; }
+            if (w.errorMessage) { isCandidate = true; break; }
+          }
+        }
+      } else if (n.type === 'pipeline_split') {
+        kind = 'split';
+        sourceDatasetId = d.sourceDatasetId ?? null;
+        const spec = d.widgetSnapshot;
+        if (spec && spec.kind === 'split') {
+          widgetSnapshot = { kind: 'split', spec };
+          // splitHasAdvisories runs purely against the spec shape —
+          // detects literal-vs-literal warnings without needing the
+          // source schema. Column-ref errors would need a schema and
+          // are surfaced by the view's async pass.
+          if (!isCandidate && splitHasAdvisories(spec)) isCandidate = true;
+        }
+      } else if (n.type === 'pipeline_join') {
+        kind = 'join';
+        sourceDatasetId = d.sourceDatasetId ?? null;
+        // Join snapshot is a JoinSpec — no client-side advisory
+        // detector yet, so we only surface joins flagged as errored
+        // server-side. (Backlog: client validateJoinSpec parity.)
+      } else {
+        continue;
+      }
+
+      if (!isCandidate || !kind) continue;
+
+      const label = d.name || (kind === 'split' ? 'Split' : kind === 'join' ? 'Join' : 'Transform path');
+      out.push({
+        nodeId: n.id,
+        kind,
+        label,
+        fallbackMessage: d.status === 'error' ? (d.errorMessage || 'Apply failed') : null,
+        widgetSnapshot,
+        sourceDatasetId,
+      });
+    }
+    return out;
+  }, [nodes]);
+
+  // "Go to node" — selects the target on the canvas + centres the
+  // viewport on it. Used by the Pipeline errors entries' affordance.
+  // Doesn't expand the bottom panel (already expanded if the user is
+  // looking at the errors list) or change the active tab; the user
+  // can flip to Selection preview manually if they want details.
+  const handleGoToNode = useCallback((nodeId: string) => {
+    const node = nodesRef.current.find((n) => n.id === nodeId);
+    if (!node) return;
+    setNodes((prev) => prev.map((n) => ({ ...n, selected: n.id === nodeId })));
+    if (rfInstance && node.position) {
+      const cx = node.position.x + ((node.width ?? 220) / 2);
+      const cy = node.position.y + ((node.height ?? 80) / 2);
+      rfInstance.setCenter(cx, cy, { zoom: rfInstance.getZoom(), duration: 350 });
+    }
+  }, [rfInstance]);
+
+  // Transient descriptor — the bottom-panel tab strip's "ephemeral"
+  // chip representing whatever single node the user has selected.
+  // Disappears when selection changes or the canvas is clicked, unless
+  // the user pinned it via the "+ Preview" affordance.
+  const transientDescriptor = useMemo<TransientDescriptor | null>(() => {
+    const sel = nodes.filter((n) => n.selected);
+    if (sel.length !== 1) return null;
+    const node = sel[0];
+    if (node.type === 'dataset') {
+      const d = node.data as PipelineDatasetNodeData | undefined;
+      if (!d) return null;
+      const label = d.schema ? `${d.schema}.${d.table}` : d.table;
+      return { nodeId: node.id, label, variant: 'dataset' };
+    }
+    if (node.type === 'pipeline_split') {
+      const d = node.data as PipelineSplitNodeData | undefined;
+      if (!d) return null;
+      return { nodeId: node.id, label: d.name || 'Split', variant: 'split' };
+    }
+    if (node.type === 'transform_path') {
+      const d = node.data as PipelineTransformPathNodeData | undefined;
+      if (!d) return null;
+      return { nodeId: node.id, label: d.name || 'Transform path', variant: 'transform' };
+    }
+    if (node.type === 'pipeline_join') {
+      const d = node.data as PipelineJoinNodeData | undefined;
+      if (!d) return null;
+      return { nodeId: node.id, label: d.name || 'Join', variant: 'join' };
+    }
+    return null;
+  }, [nodes]);
+
+  // Resolved data for the currently-active pinned tab (if any). Looks
+  // the pin's nodeId up in the live `nodes` array each render so the
+  // preview reflects the latest artifact state, not a snapshot frozen
+  // at pin time. Returns null if the pin's target no longer exists —
+  // the stale-cleanup effect below uses this to auto-close.
+  const activePinnedResolution = useMemo<
+    | { kind: 'dataset'; datasetId: string }
+    | { kind: 'split'; data: PipelineSplitNodeData }
+    | { kind: 'operator'; data: OperatorPreviewData }
+    | { kind: 'missing' }
+    | null
+  >(() => {
+    if (bottomTab.kind !== 'pinned') return null;
+    const pin = pinnedTabs.find((p) => p.pinId === bottomTab.pinId);
+    if (!pin) return { kind: 'missing' };
+    const node = nodes.find((n) => n.id === pin.nodeId);
+    if (!node) return { kind: 'missing' };
+    if (node.type === 'dataset') {
+      const d = node.data as PipelineDatasetNodeData | undefined;
+      return d?.datasetId ? { kind: 'dataset', datasetId: d.datasetId } : { kind: 'missing' };
+    }
+    if (node.type === 'pipeline_split') {
+      const d = node.data as PipelineSplitNodeData | undefined;
+      return d ? { kind: 'split', data: d } : { kind: 'missing' };
+    }
+    if (node.type === 'transform_path') {
+      const d = node.data as PipelineTransformPathNodeData | undefined;
+      if (!d) return { kind: 'missing' };
+      return {
+        kind: 'operator',
+        data: { kind: 'transform', name: d.name, status: d.status, errorMessage: d.errorMessage, outputDatasetId: d.outputDatasetId ?? null },
+      };
+    }
+    if (node.type === 'pipeline_join') {
+      const d = node.data as PipelineJoinNodeData | undefined;
+      if (!d) return { kind: 'missing' };
+      return {
+        kind: 'operator',
+        data: { kind: 'join', name: d.name, status: d.status, errorMessage: d.errorMessage, outputDatasetId: d.outputDatasetId ?? null },
+      };
+    }
+    return { kind: 'missing' };
+  }, [bottomTab, pinnedTabs, nodes]);
+
+  // Tracks whether the canvas has finished hydrating from the server
+  // at least once. Used to gate the stale-pinned-tab cleanup so that
+  // a fresh page-load (where `nodes` is briefly empty while artifacts
+  // load) doesn't nuke pins restored from localStorage.
+  const canvasHydratedRef = useRef(false);
+  useEffect(() => {
+    if (nodes.length > 0) canvasHydratedRef.current = true;
+  }, [nodes]);
+
+  // Stale pinned-tab auto-close — when a pin's node is gone (artifact
+  // deleted, chain refactored, etc.) we drop the tab per the product
+  // decision. If the active tab was the one removed, fall back to
+  // 'selection' so the panel doesn't render against a dangling id.
+  useEffect(() => {
+    if (!canvasHydratedRef.current) return;
+    if (pinnedTabs.length === 0) return;
+    const liveIds = new Set(nodes.map((n) => n.id));
+    const survivors = pinnedTabs.filter((p) => liveIds.has(p.nodeId));
+    if (survivors.length !== pinnedTabs.length) {
+      const removedActive = bottomTab.kind === 'pinned' && !survivors.some((p) => p.pinId === bottomTab.pinId);
+      setPinnedTabs(survivors);
+      if (removedActive) setBottomTab({ kind: 'selection' });
+    }
+  }, [nodes, pinnedTabs, bottomTab]);
+
+  // Pin the current transient as a sticky tab + activate it. Dedupes
+  // by nodeId so clicking "+ Preview" twice on the same node just
+  // re-focuses the existing pin instead of stacking duplicates.
+  const pinTransient = useCallback(() => {
+    if (!transientDescriptor) return;
+    const existing = pinnedTabs.find((p) => p.nodeId === transientDescriptor.nodeId);
+    if (existing) {
+      setBottomTab({ kind: 'pinned', pinId: existing.pinId });
+      return;
+    }
+    const pin: PinnedTab = {
+      pinId: `${transientDescriptor.nodeId}::${Date.now()}`,
+      nodeId: transientDescriptor.nodeId,
+      label: transientDescriptor.label,
+      variant: transientDescriptor.variant,
+    };
+    setPinnedTabs((prev) => [...prev, pin]);
+    setBottomTab({ kind: 'pinned', pinId: pin.pinId });
+  }, [transientDescriptor, pinnedTabs]);
+
+  // Close a pinned tab. If it was the active tab, snap back to the
+  // live selection surface (which is always available).
+  const closePinned = useCallback((pinId: string) => {
+    setPinnedTabs((prev) => prev.filter((p) => p.pinId !== pinId));
+    setBottomTab((prev) => (prev.kind === 'pinned' && prev.pinId === pinId ? { kind: 'selection' } : prev));
+  }, []);
+
+  // True when the user's current selection already has a pin — used
+  // to disable "+ Preview" (no-op pinning) and hide the transient
+  // chip (would be visually redundant next to its own pinned twin).
+  const transientAlreadyPinned = useMemo(
+    () => !!(transientDescriptor && pinnedTabs.some((p) => p.nodeId === transientDescriptor.nodeId)),
+    [transientDescriptor, pinnedTabs],
+  );
+
+  // Pinned tabs with their label resolved against the LIVE canvas
+  // node. Renaming an artifact updates `node.data.name` via
+  // transformPathSync.upsert; this memo picks that up so the tab
+  // strip reflects the new name immediately, without rewriting the
+  // persisted PinnedTab.label (snapshot stays as a fallback when the
+  // node is no longer on the canvas — though stale-cleanup typically
+  // pops the pin first anyway).
+  const pinnedTabsForBar = useMemo(
+    () =>
+      pinnedTabs.map((p) => {
+        const node = nodes.find((n) => n.id === p.nodeId);
+        const liveName = (node?.data as { name?: string } | undefined)?.name;
+        return liveName ? { ...p, label: liveName } : p;
+      }),
+    [pinnedTabs, nodes],
+  );
+
+  // If the user was viewing Pipeline errors and the last error gets
+  // fixed (e.g. they re-Apply with a valid widget setup), the tab
+  // disappears — snap back to Selection preview so we don't leave
+  // the panel rendering against a tab that's no longer in the strip.
+  useEffect(() => {
+    if (bottomTab.kind === 'errors' && pipelineErrors.length === 0) {
+      setBottomTab({ kind: 'selection' });
+    }
+  }, [bottomTab, pipelineErrors]);
+
+  // True when at least one dataset node is selected — the per-dataset
+  // operation chips (Transform/Split/Join/Output/Model) gate on
+  // this, since none of them make sense without a target.
+  const hasDatasetSelected = useMemo(
+    () => nodes.some((n) => n.selected && n.type === 'dataset'),
+    [nodes],
+  );
+
+  // Join's Right slot — first selected dataset on the canvas that
+  // isn't the pinned Left. null until the user picks one.
+  const joinRight = useMemo<JoinDatasetEntry | null>(() => {
+    if (!joinMode) return null;
+    for (const n of nodes) {
+      if (n.selected && n.type === 'dataset') {
+        const data = n.data as PipelineDatasetNodeData | undefined;
+        if (!data?.datasetId) continue;
+        if (data.datasetId === joinMode.left.id) continue;
+        const display = data.schema ? `"${data.schema}"."${data.table}"` : data.table;
+        return { id: data.datasetId, display };
+      }
+    }
+    return null;
+  }, [joinMode, nodes]);
+  const [sourceDataModal, setSourceDataModal] = useState<{
+    nodeId: string;
+    credentialId: string | null;
+    integrationName: string;
+  } | null>(null);
+  const [addDataInitialView, setAddDataInitialView] = useState<'select' | 'configure' | 'explore'>('select');
+  const [addDataInitialIntegrationId, setAddDataInitialIntegrationId] = useState<string | null>(null);
+  const [addDataInitialCredentials, setAddDataInitialCredentials] = useState<Record<string, any>>({});
+  const [addDataInitialCredentialId, setAddDataInitialCredentialId] = useState<string | null>(null);
+  const [addDataInitialSourceFileId, setAddDataInitialSourceFileId] = useState<string | null>(null);
+  const [addDataActiveSourceNodeId, setAddDataActiveSourceNodeId] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<SaveState>('idle');
+
+  // Read-only ref for nodes so the action handlers below stay stable across
+  // every node mutation (avoids re-rendering ReactFlow with new context).
+  const nodesRef = useRef(nodes);
+  useEffect(() => { nodesRef.current = nodes; }, [nodes]);
+
+  // First-class artifact sync — hydrates transform_paths on mount and
+  // exposes an idempotent `upsert(row)` for post-Apply refresh. Adding
+  // a new artifact type is a one-liner here + a new descriptor file.
+  const transformPathSync = useArtifactSync(
+    transformPathArtifact,
+    pipeline.id,
+    nodesRef,
+    setNodes,
+    setEdges,
+    // Tell the hook the canvas was already seeded with these rows
+    // (inline-rendered above) so it skips its async mount fetch.
+    // `upsert` is still exposed for post-Apply refresh and ad-hoc
+    // artifact creation flows.
+    { initialRows: initialTransformPathRows },
+  );
+
+  // Same wiring for Split pairs — the descriptor groups transform_paths
+  // by (pipeline, source) into synthetic SplitPairRow entries and emits
+  // one node per pair (with two source handles for matched/unmatched).
+  const splitSync = useArtifactSync(
+    splitArtifact,
+    pipeline.id,
+    nodesRef,
+    setNodes,
+    setEdges,
+    { initialRows: initialSplitPairRows },
+  );
+
+
+  // ── Widget snapshot persistence layer ─────────────────────────────
+  // Robust write-through cache for editor state. Every mutation to
+  // editingWidgets (params, collapsed, errorMessage, applied) auto-
+  // saves to widget_snapshot via PATCH. The TP itself is lazy-created
+  // on the first save when none exists.
+  //
+  // Three guarantees:
+  //   1. **Lazy TP creation** — first save POSTs /transform-paths;
+  //      subsequent saves PATCH the existing row.
+  //   2. **No data loss on close** — `flushSavePendingRef` exposes
+  //      a pending-write check; close handlers await `flushSave()`
+  //      before clearing local state.
+  //   3. **No stale-closure bugs** — the saver reads from refs that
+  //      track the latest state, not the closure values when the
+  //      timer was scheduled.
+
+  // Refs: sync access to the latest editor state from anywhere.
+  const editingWidgetsRef = useRef(editingWidgets);
+  const editingTpIdRef = useRef(editingTransformPathId);
+  const transformDatasetIdRef = useRef(transformDatasetId);
+  useEffect(() => { editingWidgetsRef.current = editingWidgets; }, [editingWidgets]);
+  useEffect(() => { editingTpIdRef.current = editingTransformPathId; }, [editingTransformPathId]);
+  useEffect(() => { transformDatasetIdRef.current = transformDatasetId; }, [transformDatasetId]);
+
+  // Last persisted state (JSON-stringified) so the saver can skip
+  // no-op writes (e.g. on initial load when we just hydrated from
+  // the server). Updated by both the auto-saver and the explicit
+  // commit path so they don't fight.
+  const lastSavedSnapshotRef = useRef<string>('[]');
+  // True while there are local edits not yet PATCHed. Read by
+  // flushSave to decide if it needs to fire.
+  const dirtyRef = useRef(false);
+  // Active debounce timer (browser handle). Cleared by re-schedule
+  // or manual flush.
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Active save promise — saves are serialised so a fast burst
+  // doesn't race two PATCHes against each other.
+  const savePromiseRef = useRef<Promise<void> | null>(null);
+
+  // Core saver. Idempotent by snapshot identity. Lazy-creates the TP
+  // if none exists yet so editor state is durable from the moment
+  // the user first edits (no need to wait for an Apply).
+  const saveSnapshot = useCallback(async (): Promise<void> => {
+    const widgets = editingWidgetsRef.current;
+    if (widgets.length === 0) return;
+
+    const snapshot = JSON.stringify(widgets);
+    if (snapshot === lastSavedSnapshotRef.current) {
+      dirtyRef.current = false;
+      return;
+    }
+
+    // Serialise: wait for any in-flight save before starting a new
+    // one. Last-write-wins among pending callers — they'll all see
+    // the same final state because they all read editingWidgetsRef.
+    const prior = savePromiseRef.current;
+    if (prior) {
+      try { await prior; } catch { /* swallow — we'll redo */ }
+    }
+
+    const work = (async () => {
+      // Lazy TP creation on first save.
+      let tpId = editingTpIdRef.current;
+      if (!tpId) {
+        const inputDatasetId = transformDatasetIdRef.current;
+        if (!inputDatasetId) return;
+
+        const r = await fetch(`/api/pipelines/${pipeline.id}/transform-paths`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sourceDatasetId: inputDatasetId }),
+        });
+        if (!r.ok) {
+          const body = await r.json().catch(() => ({}));
+          throw new Error(body?.message || `Create failed (HTTP ${r.status})`);
+        }
+        const { transformPath } = (await r.json()) as { transformPath: TransformPathRow };
+        tpId = transformPath.id;
+        setEditingTransformPathId(tpId);
+        editingTpIdRef.current = tpId;
+        transformPathSync.upsert(transformPath);
+      }
+
+      // Re-read widgets at PATCH time so we always send the latest
+      // state, not whatever was current when the timer was scheduled.
+      const widgetsAtSave = editingWidgetsRef.current;
+      const snapshotAtSave = JSON.stringify(widgetsAtSave);
+      if (widgetsAtSave.length === 0) return;
+
+      const r = await fetch(`/api/transform-paths/${tpId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ widgetSnapshot: widgetsAtSave }),
+      });
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        throw new Error(body?.message || `Save failed (HTTP ${r.status})`);
+      }
+
+      lastSavedSnapshotRef.current = snapshotAtSave;
+      // Only clear dirty if no further edits happened between
+      // schedule and now.
+      if (snapshotAtSave === JSON.stringify(editingWidgetsRef.current)) {
+        dirtyRef.current = false;
+      }
+    })();
+
+    savePromiseRef.current = work;
+    try {
+      await work;
+    } catch (err) {
+      console.warn('[PipelineCanvas] saveSnapshot failed:', err);
+    } finally {
+      if (savePromiseRef.current === work) savePromiseRef.current = null;
+    }
+  }, [pipeline.id, transformPathSync]);
+
+  // Force a save NOW (bypassing debounce). Called by close handlers
+  // and by the apply commit path so the user never loses unsaved
+  // changes when state transitions wipe local editor state.
+  const flushSave = useCallback(async (): Promise<void> => {
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (!dirtyRef.current) return;
+    await saveSnapshot();
+  }, [saveSnapshot]);
+
+  // Atomic close: flush any pending edits, then wipe local state.
+  // Used by the editor's X button (when nothing's unapplied) and by
+  // the exit-confirmation dialog handlers.
+  const doCloseEditor = useCallback(async (): Promise<void> => {
+    await flushSave();
+    setExitConfirmOpen(false);
+    setTransformDatasetId(null);
+    setEditingTransformPathId(null);
+    setEditingWidgets([]);
+  }, [flushSave]);
+
+  // Auto-save scheduler. Watches editingWidgets and editingTransformPathId
+  // and schedules a debounced save when either changes. On cleanup we
+  // ONLY clear the debounce timer (we never abort an in-flight fetch)
+  // — that way a PATCH that's already in flight when the user closes
+  // the editor still completes against the server.
+  useEffect(() => {
+    const snapshot = JSON.stringify(editingWidgets);
+    if (snapshot === lastSavedSnapshotRef.current) {
+      dirtyRef.current = false;
+      return;
+    }
+    dirtyRef.current = true;
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      saveSnapshot();
+    }, 400);
+    return () => {
+      // Don't clear the timer here — let it fire if it's about to.
+      // The next effect run will reschedule if needed.
+    };
+  }, [editingWidgets, editingTransformPathId, saveSnapshot]);
+
+  // Final flush on tab close, refresh, or canvas unmount. Uses
+  // `keepalive: true` so the browser holds the request open through
+  // the unload event. Skips when there's nothing dirty or no TP yet.
+  useEffect(() => {
+    const flush = () => {
+      if (!dirtyRef.current) return;
+      const tpId = editingTpIdRef.current;
+      const widgets = editingWidgetsRef.current;
+      if (!tpId || widgets.length === 0) return;
+      try {
+        fetch(`/api/transform-paths/${tpId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ widgetSnapshot: widgets }),
+          keepalive: true,
+        }).catch(() => {});
+        lastSavedSnapshotRef.current = JSON.stringify(widgets);
+        dirtyRef.current = false;
+      } catch {
+        // Browser already cut us off — best-effort.
+      }
+    };
+    window.addEventListener('beforeunload', flush);
+    return () => {
+      window.removeEventListener('beforeunload', flush);
+      flush();
+    };
+  }, []);
+
+  // Open the Transform builder for the first selected dataset node.
+  // Falls back silently when no dataset is selected — the Transform chip
+  // is already gated on `hasDatasetSelected`, this is just defensive.
+  // Phase D — fresh editor session: clear editingTransformPathId so
+  // Apply will atomically create a new transform_path artifact.
+  const handleOpenTransform = useCallback(() => {
+    for (const n of nodesRef.current) {
+      if (n.selected && n.type === 'dataset') {
+        const data = n.data as PipelineDatasetNodeData | undefined;
+        if (data?.datasetId) {
+          const draft = transformStacksRef.current[data.datasetId] ?? [];
+          // Pre-mark the loaded draft as "saved" so the auto-saver
+          // doesn't echo it back to the server on mount. The TP is
+          // null at this point — saveSnapshot will lazy-create it
+          // on the first real edit.
+          lastSavedSnapshotRef.current = JSON.stringify(draft);
+          dirtyRef.current = false;
+          setEditingTransformPathId(null);
+          setEditingWidgets(draft);
+          setTransformDatasetId(data.datasetId);
+          return;
+        }
+      }
+    }
+  }, []);
+
+  const handleOpenSplit = useCallback(() => {
+    for (const n of nodesRef.current) {
+      if (n.selected && n.type === 'dataset') {
+        const data = n.data as PipelineDatasetNodeData | undefined;
+        if (data?.datasetId) {
+          setSplitDatasetId(data.datasetId);
+          return;
+        }
+      }
+    }
+  }, []);
+
+  // Phase H.3 — ask Claude Haiku to fill in the params for a widget
+  // given a free-text user prompt + the input dataset's schema.
+  // Returns a partial WidgetParams that the widget merges into its
+  // current state.
+  const handleGenerateParams = useCallback(async (
+    transformType: string,
+    schema: { name: string; type: string }[],
+    prompt: string,
+  ) => {
+    const r = await fetch(`/api/pipelines/${pipeline.id}/transforms/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transformType, schema, prompt }),
+    });
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}));
+      throw new Error(body?.message || `HTTP ${r.status}`);
+    }
+    const data = await r.json() as { params: Record<string, unknown> };
+    return data.params;
+  }, [pipeline.id]);
+
+  // Run a read-only preview of an arbitrary stack against the source
+  // dataset. Phase G — backs the per-widget Apply button so the user
+  // sees the first 100 rows the chain produces before committing.
+  const handlePreviewStack = useCallback(async (
+    inputDatasetId: string,
+    widgetsSlice: WidgetState[],
+  ) => {
+    const r = await fetch(`/api/pipelines/${pipeline.id}/transforms/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ inputDatasetId, widgets: widgetsSlice, limit: 100 }),
+    });
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}));
+      throw new Error(body?.message || `HTTP ${r.status}`);
+    }
+    return await r.json() as { rows: Record<string, unknown>[]; schema: any[]; rowCount: number };
+  }, [pipeline.id]);
+
+  // Commit the current widget stack as the transform_path artifact.
+  // Triggered by per-widget Apply (always, regardless of preview
+  // outcome) and by the toolbar "Apply all" button. Guarantees the
+  // artifact is on the canvas + connected to its source dataset by
+  // the time the call settles, success or failure.
+  //
+  //   1. Resolve / create the TP. On first commit we POST and emit
+  //      the pending node immediately so the artifact spawns.
+  //   2. Branch by intent:
+  //        • At least one widget has `applied=true` → POST /apply
+  //          (compile + materialise the chain + persist snapshot).
+  //        • Zero applied widgets → PATCH widgetSnapshot only
+  //          (saves draft work without running the chain — work
+  //          survives a re-open).
+  //   3. Always re-fetch + upsert ("pase lo que pase").
+  //   4. Re-throw any captured error so the widget surfaces it.
+  //
+  // Editor stays open — each subsequent Apply updates the same TP.
+  const commitTransformPath = useCallback(async (
+    inputDatasetId: string,
+    widgets: WidgetState[],
+    existingTpId: string | null,
+  ) => {
+    if (widgets.length === 0) {
+      throw new Error('Stack is empty');
+    }
+
+    // @contract: C8 — pre-emptive guard against the auto-save racing
+    // this commit. /apply persists widget_snapshot itself, so any
+    // pending or in-flight PATCH from the debounced auto-saver would
+    // be at best redundant and at worst destructive: if a PATCH
+    // carrying a stale `applied: false` snapshot lands AFTER /apply
+    // (which wrote `applied: true`), it would silently revert the
+    // flags and the widgets would re-appear as "Apply" on the next
+    // open. We claim this snapshot as already saved, then drop the
+    // pending timer. Subsequent user edits will re-dirty + re-schedule
+    // normally. See PipelineTransformWidget's CONTRACT block.
+    // DO NOT REMOVE without an equivalent guard in place.
+    const claimedSnapshot = JSON.stringify(widgets);
+    lastSavedSnapshotRef.current = claimedSnapshot;
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    dirtyRef.current = false;
+
+    let tpId = existingTpId;
+    if (!tpId) {
+      // Serialise TP creation: wait for any in-flight save (which
+      // may itself be lazy-creating the TP) before posting. After
+      // the wait, re-check the ref — if the parallel save just
+      // created the TP we use that id instead of POSTing a duplicate.
+      const prior = savePromiseRef.current;
+      if (prior) {
+        try { await prior; } catch { /* swallow — we'll just create */ }
+      }
+      tpId = editingTpIdRef.current;
+    }
+    if (!tpId) {
+      const r = await fetch(`/api/pipelines/${pipeline.id}/transform-paths`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sourceDatasetId: inputDatasetId }),
+      });
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        throw new Error(body?.message || `Create failed (HTTP ${r.status})`);
+      }
+      const { transformPath } = (await r.json()) as { transformPath: TransformPathRow };
+      tpId = transformPath.id;
+      setEditingTransformPathId(tpId);
+      editingTpIdRef.current = tpId;
+      transformPathSync.upsert(transformPath);
+    }
+
+    const hasApplied = widgets.some((w) => w.applied);
+
+    let opError: Error | null = null;
+    try {
+      if (hasApplied) {
+        const r = await fetch(`/api/transform-paths/${tpId}/apply`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ widgets }),
+        });
+        if (!r.ok) {
+          const body = await r.json().catch(() => ({}));
+          throw new Error(body?.message || `Apply failed (HTTP ${r.status})`);
+        }
+      } else {
+        const r = await fetch(`/api/transform-paths/${tpId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ widgetSnapshot: widgets }),
+        });
+        if (!r.ok) {
+          const body = await r.json().catch(() => ({}));
+          throw new Error(body?.message || `Save failed (HTTP ${r.status})`);
+        }
+      }
+    } catch (e) {
+      opError = e instanceof Error ? e : new Error(String(e));
+    }
+
+    const refreshed = await transformPathArtifact.fetchOne(tpId);
+    if (refreshed) {
+      transformPathSync.upsert(refreshed);
+      // @contract: C8 (post-sync half) — reconcile the auto-saver's
+      // notion of "last saved" with the server's actual widget_snapshot.
+      // The pre-emptive claim above is optimistic; if the POST failed
+      // at the network layer the server still holds the pre-apply
+      // state — re-syncing here lets the auto-saver detect the
+      // divergence on the next user edit and PATCH the recovery. On
+      // success, the snapshots match and this is a no-op.
+      // DO NOT REMOVE — pairs with the pre-emptive claim above.
+      if (Array.isArray(refreshed.widget_snapshot)) {
+        lastSavedSnapshotRef.current = JSON.stringify(refreshed.widget_snapshot);
+      }
+    }
+
+    if (opError) throw opError;
+  }, [pipeline.id, transformPathSync]);
+
+  const handleOpenJoin = useCallback(() => {
+    for (const n of nodesRef.current) {
+      if (n.selected && n.type === 'dataset') {
+        const data = n.data as PipelineDatasetNodeData | undefined;
+        if (data?.datasetId) {
+          const display = data.schema ? `"${data.schema}"."${data.table}"` : data.table;
+          setJoinMode({ left: { id: data.datasetId, display } });
+          return;
+        }
+      }
+    }
+  }, []);
+
+  const findSourceNodeData = useCallback((sourceNodeId: string): PipelineSourceNodeData | null => {
+    const n = nodesRef.current.find((node) => node.id === sourceNodeId);
+    if (!n || n.type !== 'source') return null;
+    return n.data as PipelineSourceNodeData;
+  }, []);
+
+  // Spawn a pipeline_output node + connecting edge anchored to the
+  // ORIGINATING node on the canvas (sourceNodeId), not the dataset
+  // id behind it. For dataset nodes the two are the same; for
+  // artifact nodes (transform_path / pipeline_join / pipeline_split)
+  // the artifact's `outputDatasetId` doesn't have its own canvas
+  // node — the artifact itself is the visual source of any
+  // downstream edge. Using the node id directly is the only way to
+  // keep the edge from being orphaned and to anchor the position
+  // next to the actual artifact the user is operating on.
+  const spawnOutputNode = useCallback((
+    kind: PipelineOutputKind,
+    sourceNodeId: string,
+    datasetId: string,
+  ) => {
+    const sourceNode = nodesRef.current.find((n) => n.id === sourceNodeId);
+    const anchor = sourceNode
+      ? { x: sourceNode.position.x + 320, y: sourceNode.position.y }
+      : { x: 600, y: 200 };
+    // Walk away from the anchor until we hit empty space — keeps the
+    // canvas legible when the user fans out multiple outputs off the
+    // same source.
+    const position = findFreePosition(anchor, nodesRef.current);
+    const outputId = `output_${kind}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const node: Node = {
+      id: outputId,
+      type: 'pipeline_output',
+      position,
+      data: {
+        outputId,
+        kind,
+        name: makeDefaultOutputName(kind),
+        sourceDatasetId: datasetId,
+        status: 'pending',
+      } satisfies PipelineOutputNodeData,
+    };
+    const edge: Edge = {
+      id: `e_${sourceNodeId}_${outputId}`,
+      source: sourceNodeId,
+      target: outputId,
+      type: 'pipelineEdge',
+    };
+    setNodes((prev) => [...prev, node]);
+    setEdges((prev) => [...prev, edge]);
+    // Drop the island after creation — the user came here to spawn
+    // something, not to keep browsing the outputs menu. The detail
+    // builder (object type / time series / etc.) opens on a
+    // subsequent double-click of the canvas node, matching how
+    // transform / split / join editors are reached.
+    setHoverIslandOpenId(null);
+  }, [setNodes, setEdges]);
+
+  const pipelineActions = useMemo<PipelineActions>(() => ({
+    openConfigureForSource: (sourceNodeId: string) => {
+      const data = findSourceNodeData(sourceNodeId);
+      if (!data) return;
+      setAddDataInitialView('configure');
+      setAddDataInitialIntegrationId(data.integrationId);
+      setAddDataInitialCredentials(data.credentials ?? {});
+      setAddDataInitialCredentialId(data.credentialId ?? null);
+      setAddDataInitialSourceFileId(data.sourceFileId ?? null);
+      setAddDataActiveSourceNodeId(sourceNodeId);
+      setShowAddDataToNode(true);
+    },
+    openExploreForSource: (sourceNodeId: string) => {
+      const data = findSourceNodeData(sourceNodeId);
+      if (!data) return;
+      setAddDataInitialView('explore');
+      setAddDataInitialIntegrationId(data.integrationId);
+      setAddDataInitialCredentials(data.credentials ?? {});
+      setAddDataInitialCredentialId(data.credentialId ?? null);
+      setAddDataInitialSourceFileId(data.sourceFileId ?? null);
+      setAddDataActiveSourceNodeId(sourceNodeId);
+      setShowAddDataToNode(true);
+    },
+    attachSourceConnection: (sourceNodeId: string, payload: SourceConnectionPayload) => {
+      setNodes((prev) => prev.map((n) => {
+        if (n.id !== sourceNodeId || n.type !== 'source') return n;
+        return {
+          ...n,
+          data: {
+            ...(n.data as PipelineSourceNodeData),
+            credentialId: payload.credentialId,
+            sourceFileId: payload.sourceFileId ?? undefined,
+            credentials: payload.credentials,
+          },
+        };
+      }));
+    },
+    openImportDataForSource: (sourceNodeId: string) => {
+      const data = findSourceNodeData(sourceNodeId);
+      if (!data) return;
+      // The picker doesn't need a configured source to open — without a
+      // credential there are simply no synced datasets to surface and the
+      // user sees the empty-state. Configure happens through its own menu
+      // entry.
+      setSourceDataModal({
+        nodeId: sourceNodeId,
+        credentialId: data.credentialId ?? null,
+        integrationName: data.integrationName,
+      });
+    },
+
+    openTransformForDataset: (datasetId) => {
+      // Phase D — fresh editor session for a brand-new transform_path.
+      // editingTransformPathId stays null; saveSnapshot lazy-creates
+      // the TP on the first real edit. Pre-marking the draft as
+      // "saved" prevents the auto-saver from echoing it back on mount.
+      const draft = transformStacksRef.current[datasetId] ?? [];
+      lastSavedSnapshotRef.current = JSON.stringify(draft);
+      dirtyRef.current = false;
+      setEditingTransformPathId(null);
+      setEditingWidgets(draft);
+      setTransformDatasetId(datasetId);
+    },
+    openSplitForDataset:     (datasetId) => setSplitDatasetId(datasetId),
+    openJoinForDataset:      (datasetId, display) => setJoinMode({ left: { id: datasetId, display } }),
+    openOutputForDataset:    (_datasetId) => { /* TODO: open output builder */ },
+    // Output-type creators — spawn a `pipeline_output` node + the
+    // edge connecting it to the upstream dataset. The output node
+    // shape is canvas-only for now (no separate DB table); the
+    // pipeline's auto-save persists it as part of `spec.nodes` so
+    // refreshes restore the artefact.
+    createDatasetOutput:    (sourceNodeId, datasetId) => spawnOutputNode('dataset', sourceNodeId, datasetId),
+    createObjectTypeOutput: (sourceNodeId, datasetId) => spawnOutputNode('object_type', sourceNodeId, datasetId),
+    createTimeSeriesOutput: (sourceNodeId, datasetId) => spawnOutputNode('time_series', sourceNodeId, datasetId),
+    openObjectTypeBuilder: (outputNodeId) => {
+      const n = nodesRef.current.find((node) => node.id === outputNodeId);
+      if (!n || n.type !== 'pipeline_output') return;
+      const d = n.data as PipelineOutputNodeData;
+      if (d.kind !== 'object_type') return;
+      setObjectTypeBuilder({
+        outputNodeId,
+        sourceDatasetId: d.sourceDatasetId,
+        initialName: d.name,
+      });
+    },
+    // Phase D — open the editor for an existing transform_path. Loads
+    // the persisted snapshot + binds editingTransformPathId so Apply
+    // re-runs in place against the same TP id (and the same output
+    // dataset_id, preserving downstream edges).
+    openTransformPath: async (transformPathId) => {
+      try {
+        const r = await fetch(`/api/transform-paths/${transformPathId}`, { cache: 'no-store' });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const j: { transformPath: TransformPathRow } = await r.json();
+        const tp = j.transformPath;
+        if (!tp) return;
+        const loaded = Array.isArray(tp.widget_snapshot) ? tp.widget_snapshot : [];
+        // Pre-mark the loaded snapshot as "saved" — exactly what's
+        // on the server right now — so the auto-saver doesn't echo
+        // it back as a wasted PATCH on mount.
+        lastSavedSnapshotRef.current = JSON.stringify(loaded);
+        dirtyRef.current = false;
+        setEditingTransformPathId(tp.id);
+        setEditingWidgets(loaded);
+        setTransformDatasetId(tp.source_dataset_id);
+      } catch (err) {
+        console.error('[PipelineCanvas] openTransformPath failed:', err);
+      }
+    },
+
+    // Pipeline Joins MVP — re-open an existing join transform_path.
+    // The join builder owns its own re-hydration (fetches the row and
+    // parses widget_snapshot as a JoinSpec), so here we just resolve
+    // display strings for the two sides and hand the id through.
+    openJoin: async (transformPathId) => {
+      try {
+        const r = await fetch(`/api/transform-paths/${transformPathId}`, { cache: 'no-store' });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const j: { transformPath: TransformPathRow } = await r.json();
+        const tp = j.transformPath;
+        if (!tp || !tp.source_dataset_right) return;
+
+        // Prefer the on-canvas display (already formatted) — fall back
+        // to the raw uuid if the source dataset isn't on the canvas
+        // (user might have hidden it). The builder still works, just
+        // shows the uuid in the chip until the user adds the node back.
+        const displayFor = (datasetId: string): string => {
+          for (const n of nodesRef.current ?? []) {
+            if (n.type !== 'dataset') continue;
+            const data = n.data as PipelineDatasetNodeData | undefined;
+            if (data?.datasetId === datasetId) {
+              return data.schema ? `"${data.schema}"."${data.table}"` : data.table;
+            }
+          }
+          return datasetId;
+        };
+
+        setJoinView({
+          left:  { id: tp.source_dataset_id,    display: displayFor(tp.source_dataset_id) },
+          right: { id: tp.source_dataset_right, display: displayFor(tp.source_dataset_right) },
+          existingTransformPathId: tp.id,
+        });
+      } catch (err) {
+        console.error('[PipelineCanvas] openJoin failed:', err);
+      }
+    },
+  }), [findSourceNodeData, setNodes, spawnOutputNode]);
+
+  const initialSpecRef = useRef(initialSpec);
+  const skipFirstSaveRef = useRef(true);
+  // Refs kept in sync with the latest nodes/edges + a "dirty" flag so the
+  // unmount / beforeunload handlers below can flush the most recent state
+  // even if the debounced save hasn't fired yet.
+  const latestNodesRef = useRef(nodes);
+  const latestEdgesRef = useRef(edges);
+  const latestStacksRef = useRef(transformStacks);
+  // Read-only ref read by `handleApplyAllTransforms` (declared before
+  // `transformStacks` state because of hoisting) — same pattern as
+  // `nodesRef` for the other action handlers.
+  const transformStacksRef = useRef(transformStacks);
+  const pendingSaveRef = useRef(false);
+  // Tracks the last node array we actually persisted, sanitized. Lets the
+  // auto-save effect skip purely-ephemeral changes (selection toggles,
+  // drag flags, measured rects) that don't alter the saved spec.
+  const lastSavedNodesRef = useRef<FlowNode[]>(serializeNodesForSave(initialSpec.nodes ?? []));
+  // Same idea for transform stacks — JSON-stringified snapshot of the
+  // last persisted state. Plain JSON, so structural equality is enough.
+  const lastSavedStacksRef = useRef<string>(JSON.stringify(initialSpec.transformStacks ?? {}));
+  useEffect(() => { latestNodesRef.current = nodes; }, [nodes]);
+  useEffect(() => { latestEdgesRef.current = edges; }, [edges]);
+  useEffect(() => { latestStacksRef.current = transformStacks; }, [transformStacks]);
+  useEffect(() => { transformStacksRef.current = transformStacks; }, [transformStacks]);
+
+  const existingDatasetIds = useMemo(
+    () => nodes.filter((n) => n.type === 'dataset').map((n) => n.id),
+    [nodes],
+  );
+
+  const handleAddSourceNode = useCallback((integration: IntegrationDefinition) => {
+    const id = `src_${integration.id}_${Date.now().toString(36)}`;
+    const stamp = new Date().toLocaleString('en-US', {
+      weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
+      hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true,
+    });
+    const connectorName = `New ${integration.name} connector (${stamp})`;
+    setNodes((prev) => {
+      const sourceCount = prev.filter((n) => n.type === 'source').length;
+      const node: Node = {
+        id,
+        type: 'source',
+        position: { x: 120, y: 120 + sourceCount * 100 },
+        data: {
+          integrationId: integration.id,
+          integrationName: integration.name,
+          logo: integration.logo,
+          connectorName,
+        },
+      };
+      return [...prev, node];
+    });
+  }, [setNodes]);
+
+  const handleAddDatasets = useCallback((datasets: SelectedDataset[]) => {
+    if (datasets.length === 0) { setShowAddData(false); return; }
+    setNodes((prev) => {
+      const baseX = 120;
+      const baseY = 120;
+      const stride = 110;
+      const startIndex = prev.length;
+      const additions: Node[] = datasets.map((d, i) => {
+        const { schema, table } = parseDatasetName(d.name);
+        return {
+          id: d.id,
+          type: 'dataset',
+          position: { x: baseX, y: baseY + (startIndex + i) * stride },
+          data: {
+            schema,
+            table,
+            columnCount: d.columnCount,
+            datasetId: d.datasetId,
+            sourceId: d.sourceId,
+          },
+        };
+      });
+      return [...prev, ...additions];
+    });
+    setShowAddData(false);
+  }, [setNodes]);
+
+  const onConnect = useCallback(
+    (params: Connection) => setEdges((es) => addEdge({ ...params, animated: false }, es)),
+    [setEdges],
+  );
+
+  // ── Right-click context menu on a node ────────────────
+  const handleNodeContextMenu = useCallback((event: React.MouseEvent, node: Node) => {
+    event.preventDefault();
+    setContextMenu({ nodeId: node.id, position: { x: event.clientX, y: event.clientY } });
+  }, []);
+
+  // Remove a node from the canvas. For artifact-derived nodes
+  // (`transform_path`, `pipeline_join`) the DB row is the source of
+  // truth — removing only from local state would let the next
+  // hydrate via `useArtifactSync.fetchAll` re-add the node, so the
+  // delete wouldn't persist across refresh. We mirror the
+  // transformations Apply path: optimistic local removal, then
+  // DELETE `/api/transform-paths/<id>` against the row, and restore
+  // the node + its edges if the API call fails.
+  // Non-artifact nodes (dataset / source) live only in the persisted
+  // `pipeline.spec`, so the local removal + the debounced auto-save
+  // is enough to persist them.
+  const handleRemoveNode = useCallback(async (nodeId: string) => {
+    const node = (nodesRef.current ?? []).find((n) => n.id === nodeId);
+    if (!node) return;
+
+    const isArtifact = node.type === 'transform_path' || node.type === 'pipeline_join';
+    const tpId = isArtifact
+      ? (node.data as { transformPathId?: string } | undefined)?.transformPathId
+      : null;
+
+    // Snapshot edges that touch this node so we can roll back on
+    // failure. Capturing inside the setter avoids a stale closure.
+    let removedEdges: Edge[] = [];
+    setEdges((prev) => {
+      removedEdges = prev.filter((e) => e.source === nodeId || e.target === nodeId);
+      return prev.filter((e) => e.source !== nodeId && e.target !== nodeId);
+    });
+    setNodes((prev) => prev.filter((n) => n.id !== nodeId));
+
+    if (!isArtifact || !tpId) return;
+
+    try {
+      const r = await fetch(`/api/transform-paths/${tpId}`, { method: 'DELETE' });
+      if (!r.ok && r.status !== 204 && r.status !== 404) {
+        throw new Error(`HTTP ${r.status}`);
+      }
+      // 204 (no content) is the success shape; 404 means the row
+      // was already gone — either way, the optimistic removal is
+      // correct, no rollback needed.
+    } catch (err) {
+      // Rollback the optimistic state and surface the failure to
+      // the console for triage (no toast UI in the canvas shell yet).
+      setNodes((prev) => [...prev, node]);
+      if (removedEdges.length > 0) {
+        setEdges((prev) => [...prev, ...removedEdges]);
+      }
+      console.error('[PipelineCanvas] delete artifact failed:', err);
+    }
+  }, [setNodes, setEdges]);
+
+  const handleContextMenuAction = useCallback((itemId: string) => {
+    if (!contextMenu) return;
+    const { nodeId } = contextMenu;
+    setContextMenu(null);
+    if (itemId === 'remove') handleRemoveNode(nodeId);
+  }, [contextMenu, handleRemoveNode]);
+
+  // Pressing Delete/Backspace removes any selected nodes — keyboard parity
+  // with the right-click action. Routes through the same artifact-aware
+  // remover so multi-select bulk deletes also persist.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      const selectedIds = nodes.filter((n) => n.selected).map((n) => n.id);
+      if (selectedIds.length === 0) return;
+      e.preventDefault();
+      for (const id of selectedIds) handleRemoveNode(id);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [nodes, handleRemoveNode]);
+
+  const contextMenuItems: PipelineContextMenuItem[] = useMemo(() => [
+    { id: 'remove', label: 'Remove', icon: Trash2, shortcut: 'Del', danger: true },
+  ], []);
+
+  const handleZoomIn = () => rfInstance?.zoomIn();
+  const handleZoomOut = () => rfInstance?.zoomOut();
+  const handleFit = () => rfInstance?.fitView({ padding: 0.2, duration: 200 });
+
+  useEffect(() => {
+    if (!rfInstance) return;
+    setZoom(rfInstance.getZoom());
+    const id = setInterval(() => setZoom(rfInstance.getZoom()), 250);
+    return () => clearInterval(id);
+  }, [rfInstance]);
+
+  // ── Auto-save spec to /api/pipelines/[id] (debounced) ──
+  // Skip the first effect: nodes/edges are seeded from server spec on mount
+  // so re-PUTing the same blob would be a wasted round-trip + a spurious
+  // updated_at bump. After that, every node/edge mutation (add, move,
+  // delete, edge change) schedules a PATCH 400ms later. Aborts via cleanup
+  // so a fast burst of changes coalesces into a single save. The "pending"
+  // flag is the contract with the flush effect below — it guarantees the
+  // latest state is sent even if the user refreshes inside the debounce
+  // window or navigates away via the back button.
+  useEffect(() => {
+    if (skipFirstSaveRef.current) {
+      skipFirstSaveRef.current = false;
+      return;
+    }
+    // Skip pure selection / drag-flag / measured-size changes — they
+    // shouldn't bump the persisted spec or pile up PATCHes on every
+    // canvas click. Same idea for transformStacks: only PATCH when its
+    // serialised snapshot differs from the last we persisted.
+    const nextSerialized = serializeNodesForSave(nodes);
+    const nextStacksJson = JSON.stringify(transformStacks);
+    const nodesChanged = !nodesEqualForSave(lastSavedNodesRef.current, nextSerialized);
+    const stacksChanged = nextStacksJson !== lastSavedStacksRef.current;
+    if (!nodesChanged && !stacksChanged) {
+      return;
+    }
+    pendingSaveRef.current = true;
+    setSaveState('pending');
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setSaveState('saving');
+      try {
+        const r = await fetch(`/api/pipelines/${pipeline.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            spec: { nodes: nextSerialized, edges, transformStacks },
+          }),
+          signal: controller.signal,
+        });
+        if (!r.ok) {
+          setSaveState('error');
+          return;
+        }
+        lastSavedNodesRef.current = nextSerialized;
+        lastSavedStacksRef.current = nextStacksJson;
+        pendingSaveRef.current = false;
+        setSaveState('saved');
+      } catch (e: any) {
+        if (e?.name !== 'AbortError') setSaveState('error');
+      }
+    }, 400);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [nodes, edges, transformStacks, pipeline.id]);
+
+  // ── Flush pending save on tab close / refresh / back-navigation ──
+  // The auto-save above debounces by 400ms; without this effect a fast
+  // refresh inside that window loses the user's last action (a node
+  // removed, a position dragged). `keepalive: true` lets the browser
+  // finish the request even after the page begins unloading. Same
+  // mechanism for SPA unmount (clicking the canvas's Back button) — the
+  // cleanup runs synchronously and fires the PATCH before this component
+  // tears down.
+  useEffect(() => {
+    const flush = () => {
+      if (!pendingSaveRef.current) return;
+      try {
+        const sanitized = serializeNodesForSave(latestNodesRef.current);
+        const stacksSnapshot = latestStacksRef.current;
+        fetch(`/api/pipelines/${pipeline.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            spec: {
+              nodes: sanitized,
+              edges: latestEdgesRef.current,
+              transformStacks: stacksSnapshot,
+            },
+          }),
+          keepalive: true,
+        });
+        lastSavedNodesRef.current = sanitized;
+        lastSavedStacksRef.current = JSON.stringify(stacksSnapshot);
+        pendingSaveRef.current = false;
+      } catch {
+        // Best-effort — if the browser already cut us off there is
+        // nothing to do client-side.
+      }
+    };
+    window.addEventListener('beforeunload', flush);
+    return () => {
+      window.removeEventListener('beforeunload', flush);
+      flush();
+    };
+  }, [pipeline.id]);
+
+  const isEmpty = nodes.length === 0;
+
+  return (
+    <div className={styles.canvasShell}>
+      <TopBar pipeline={pipeline} onBack={onBack} saveState={saveState} />
+
+      <div className={styles.canvasBody}>
+        <LeftToolRail />
+
+        <div className={styles.canvasViewport} data-canvas-shell>
+          {!isEmpty && !joinMode && (
+            <ActionBar
+              onAddNodeData={() => setShowAddData(true)}
+              onAddDataToNode={() => setShowAddDataToNode(true)}
+              datasetOpsEnabled={hasDatasetSelected}
+              onTransform={handleOpenTransform}
+              onSplit={handleOpenSplit}
+              onJoin={handleOpenJoin}
+            />
+          )}
+          {joinMode && (
+            <PipelineJoinPrompt
+              left={joinMode.left}
+              right={joinRight}
+              onStart={() => {
+                if (!joinRight) return;
+                setJoinView({ left: joinMode.left, right: joinRight });
+                setJoinMode(null);
+              }}
+              onClose={() => setJoinMode(null)}
+            />
+          )}
+          <PipelineActionsContext.Provider value={pipelineActions}>
+           <HoverIslandContext.Provider value={hoverIslandValue}>
+            <ReactFlow
+              nodes={nodes}
+              edges={edgesWithFocus}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onConnect={onConnect}
+              onInit={setRfInstance}
+              onNodeContextMenu={handleNodeContextMenu}
+              onPaneClick={() => {
+                // Pane click = background click. Dismiss any open
+                // overlay anchored to a node: the right-click context
+                // menu AND the hover island. Belt-and-suspenders to
+                // the document-level mousedown listener — ReactFlow's
+                // pane swallows native events in some cases, so we
+                // wire this hook explicitly to keep dismiss reliable.
+                setContextMenu(null);
+                setHoverIslandOpenId(null);
+              }}
+              nodeTypes={NODE_TYPES}
+              edgeTypes={EDGE_TYPES}
+              connectionLineType={ConnectionLineType.Bezier}
+              connectionLineStyle={connectionLineStyle}
+              defaultEdgeOptions={defaultEdgeOptions}
+              selectionMode={SelectionMode.Partial}
+              zoomOnScroll
+              panOnDrag
+              fitView
+              fitViewOptions={{ padding: 0.2 }}
+              proOptions={{ hideAttribution: true }}
+            >
+              <Background
+                variant={BackgroundVariant.Dots}
+                gap={20}
+                size={1}
+                color={darkMode ? 'rgba(255,255,255,0.08)' : '#d1d5db'}
+              />
+            </ReactFlow>
+           </HoverIslandContext.Provider>
+          </PipelineActionsContext.Provider>
+
+          <RightRail />
+          <ZoomControls
+            zoom={zoom}
+            onZoomIn={handleZoomIn}
+            onZoomOut={handleZoomOut}
+            onFit={handleFit}
+          />
+          <WelcomeCard
+            visible={isEmpty}
+            onAddNodeData={() => setShowAddData(true)}
+            onAddDataToNode={() => setShowAddDataToNode(true)}
+          />
+        </div>
+
+        {transformDatasetId && (
+          <PipelineTransformView
+            datasetId={transformDatasetId}
+            // Phase D — widgets live in local editor state. New
+            // sessions start with the legacy spec.transformStacks
+            // draft (if any); sessions opened from a transform_path
+            // node start with that TP's persisted snapshot. Both
+            // paths populate `editingWidgets` via the PipelineActions
+            // handlers above.
+            stack={editingWidgets}
+            onStackChange={(widgets) => setEditingWidgets(widgets)}
+            onCommitStack={(widgets) => commitTransformPath(transformDatasetId, widgets, editingTransformPathId)}
+            defaultOutputName={(() => {
+              const inputNode = nodesRef.current.find(
+                (n) =>
+                  n.type === 'dataset' &&
+                  (n.data as PipelineDatasetNodeData | undefined)?.datasetId === transformDatasetId,
+              );
+              const base = (inputNode?.data as PipelineDatasetNodeData | undefined)?.table || 'transform';
+              return `${base}_transformed_${Date.now().toString(36).slice(-4)}`;
+            })()}
+            transformPathId={editingTransformPathId}
+            artifactName={(() => {
+              if (!editingTransformPathId) return '';
+              const nodeId = `transform_path_${editingTransformPathId}`;
+              const node = nodes.find((n) => n.id === nodeId);
+              return ((node?.data as any)?.name as string | undefined) ?? '';
+            })()}
+            onRenameCommit={async () => {
+              if (!editingTransformPathId) return;
+              const refreshed = await transformPathArtifact.fetchOne(editingTransformPathId);
+              if (refreshed) transformPathSync.upsert(refreshed);
+            }}
+            onPreviewStack={(widgetsSlice) => handlePreviewStack(transformDatasetId, widgetsSlice)}
+            onGenerateParams={handleGenerateParams}
+            onClose={() => {
+              // If anything is unapplied, prompt the user via the
+              // exit dialog before wiping local state. The dialog's
+              // handlers (below) take over the close + flush flow.
+              const hasUnapplied = editingWidgets.some((w) => !w.applied);
+              if (hasUnapplied) {
+                setExitConfirmOpen(true);
+                return;
+              }
+              void doCloseEditor();
+            }}
+          />
+        )}
+        {objectTypeBuilder && (
+          <PipelineOutputObjectTypeView
+            outputNodeId={objectTypeBuilder.outputNodeId}
+            sourceDatasetId={objectTypeBuilder.sourceDatasetId}
+            initialName={objectTypeBuilder.initialName}
+            onClose={() => setObjectTypeBuilder(null)}
+          />
+        )}
+        {splitDatasetId && (
+          <PipelineSplitView
+            datasetId={splitDatasetId}
+            pipelineId={pipeline.id}
+            onClose={() => setSplitDatasetId(null)}
+            onApplied={async (sourceDatasetId) => {
+              // Re-fetch the pair from the pipeline-wide list endpoint
+              // and upsert into the canvas. Single round-trip refresh
+              // keeps the artifact state authoritative without making
+              // the canvas peek inside the apply response shape.
+              //
+              // sourceDatasetId is passed as an argument (not closed
+              // over) so handleApplyAndClose — which calls onClose()
+              // before the apply resolves — doesn't leave the pair
+              // key resolving against a nulled-out state value.
+              const pair = await splitArtifact.fetchOne(
+                `${pipeline.id}_${sourceDatasetId}`,
+              );
+              if (pair) splitSync.upsert(pair);
+            }}
+          />
+        )}
+        {joinView && (
+          <PipelineJoinView
+            left={joinView.left}
+            right={joinView.right}
+            pipelineId={pipeline.id}
+            existingTransformPathId={joinView.existingTransformPathId}
+            onTransformPathChanged={async (tpId) => {
+              // Mirror the transformations Apply path: fetch the
+              // freshest row and re-upsert into the canvas store so
+              // the join node appears (post-create) and reflects new
+              // status / counts (post-apply).
+              const refreshed = await transformPathArtifact.fetchOne(tpId);
+              if (refreshed) transformPathSync.upsert(refreshed);
+            }}
+            onClose={() => setJoinView(null)}
+          />
+        )}
+      </div>
+
+      <BottomBar
+        expanded={bottomExpanded}
+        onToggleExpanded={() => setBottomExpanded((v) => !v)}
+        activeTab={bottomTab}
+        onChangeTab={setBottomTab}
+        transient={transientDescriptor}
+        transientAlreadyPinned={transientAlreadyPinned}
+        onPinTransient={pinTransient}
+        pinnedTabs={pinnedTabsForBar}
+        onClosePinned={closePinned}
+        pipelineErrors={pipelineErrors}
+        onGoToNode={handleGoToNode}
+        selectedDatasetId={selectedDatasetId}
+        selectedSplitData={selectedSplitData}
+        selectedOperatorData={selectedOperatorData}
+        activePinnedResolution={activePinnedResolution}
+        panelHeight={bottomPanelHeight}
+        onResize={setBottomPanelHeight}
+        resizing={bottomResizing}
+        onResizingChange={setBottomResizing}
+      />
+
+      {showAddData && (
+        <AddDataModal
+          userId={userId}
+          excludeDatasetIds={existingDatasetIds}
+          onConfirm={handleAddDatasets}
+          onClose={() => setShowAddData(false)}
+        />
+      )}
+
+      {exitConfirmOpen && transformDatasetId && (
+        <PipelineEditorExitDialog
+          onApplyAndClose={() => {
+            // Capture state BEFORE close so the background commit
+            // doesn't depend on values that doCloseEditor wipes.
+            // The commit runs fully detached — the canvas TP node
+            // surfaces the eventual result via upsert (success →
+            // green chip, error → red chip + error message tooltip).
+            const datasetId = transformDatasetId;
+            const tpId = editingTransformPathId;
+
+            // Force every widget to `applied: true` before commit.
+            // Without this, widgets that the user never explicitly
+            // ran (preview never fired, so `applied` stayed `false`)
+            // wouldn't trigger materialisation — `commitTransformPath`
+            // sees `hasApplied=false` and falls through to a snapshot-
+            // only PATCH, leaving the row in `status='pending'` and
+            // the canvas node stuck on "Not applied yet". The button
+            // says "Apply and close", so the contract is materialise.
+            // Authoring errors (compile / schema drift) surface via
+            // the row's `status='error' + error_message` instead of
+            // a silent pending state.
+            const widgets = editingWidgets.map((w) => ({ ...w, applied: true }));
+
+            commitTransformPath(datasetId, widgets, tpId).catch((err) => {
+              console.warn('[PipelineCanvas] background apply failed:', err);
+            });
+
+            // Close instantly. doCloseEditor's flushSave is serialised
+            // with the background commit's POST through savePromiseRef,
+            // so we can't end up with duplicate TPs.
+            void doCloseEditor();
+          }}
+          onCloseWithoutApplying={() => {
+            // State is already persisted by the auto-save layer; this
+            // just skips the materialisation step.
+            void doCloseEditor();
+          }}
+          onCancel={() => setExitConfirmOpen(false)}
+        />
+      )}
+
+      <PipelineNodeContextMenu
+        open={!!contextMenu}
+        position={contextMenu?.position ?? { x: 0, y: 0 }}
+        items={contextMenuItems}
+        onAction={handleContextMenuAction}
+        onClose={() => setContextMenu(null)}
+      />
+
+      {sourceDataModal && (
+        <SourceDataModal
+          credentialId={sourceDataModal.credentialId}
+          integrationName={sourceDataModal.integrationName}
+          excludeFileIds={existingDatasetIds}
+          onConfirm={(datasets) => handleAddDatasets(datasets)}
+          onClose={() => setSourceDataModal(null)}
+        />
+      )}
+
+      {showAddDataToNode && (
+        <AddDataToNodeModal
+          key={`${addDataInitialView}-${addDataInitialIntegrationId ?? 'none'}-${addDataActiveSourceNodeId ?? 'none'}`}
+          pipeline={pipeline}
+          initialView={addDataInitialView}
+          initialIntegrationId={addDataInitialIntegrationId}
+          initialCredentials={addDataInitialCredentials}
+          initialCredentialId={addDataInitialCredentialId}
+          initialSourceFileId={addDataInitialSourceFileId}
+          sourceNodeId={addDataActiveSourceNodeId}
+          onSourceConnected={(payload) => {
+            if (addDataActiveSourceNodeId) {
+              pipelineActions.attachSourceConnection(addDataActiveSourceNodeId, payload);
+            }
+          }}
+          onSyncComplete={() => {
+            // Capture the source node id before resetting modal state, then
+            // hand off to the per-source Import data picker so the user can
+            // drop the freshly-synced datasets onto the canvas.
+            const nodeId = addDataActiveSourceNodeId;
+            setShowAddDataToNode(false);
+            setAddDataInitialView('select');
+            setAddDataInitialIntegrationId(null);
+            setAddDataInitialCredentials({});
+            setAddDataInitialCredentialId(null);
+            setAddDataInitialSourceFileId(null);
+            setAddDataActiveSourceNodeId(null);
+            if (nodeId) pipelineActions.openImportDataForSource(nodeId);
+          }}
+          onClose={() => {
+            setShowAddDataToNode(false);
+            setAddDataInitialView('select');
+            setAddDataInitialIntegrationId(null);
+            setAddDataInitialCredentials({});
+            setAddDataInitialCredentialId(null);
+            setAddDataInitialSourceFileId(null);
+            setAddDataActiveSourceNodeId(null);
+          }}
+          onAddSource={handleAddSourceNode}
+        />
+      )}
+    </div>
+  );
+}
+
+export default function PipelineCanvas(props: Props) {
+  return (
+    <ReactFlowProvider>
+      <PipelineCanvasInner {...props} />
+    </ReactFlowProvider>
+  );
+}
+
+// ───────────────────────────────────────────────────────── TOP BAR
+
+const SAVE_LABEL: Record<SaveState, string> = {
+  idle: '',
+  pending: 'Pending changes',
+  saving: 'Saving…',
+  saved: 'Saved',
+  error: 'Save failed',
+};
+
+function TopBar({ pipeline, onBack, saveState }: { pipeline: PipelineRow; onBack: () => void; saveState: SaveState }) {
+  return (
+    <div className={styles.topBar}>
+      <div className={styles.topBarRow}>
+        <button type="button" className={styles.iconBtn} onClick={onBack} aria-label="Back">
+          <ChevronLeft size={16} />
+        </button>
+        <span className={styles.crumbIcon}>{renderIconByName('flow-branch', 14, '#3b82f6')}</span>
+        <button type="button" className={styles.crumb} onClick={onBack}>
+          {pipeline.project_id ? 'Project' : 'Pipelines'}
+        </button>
+        <span className={styles.crumbSep}>
+          <ChevronRight size={12} />
+        </span>
+        <button type="button" className={styles.crumb}>raw</button>
+        <span className={styles.crumbSep}>
+          <ChevronRight size={12} />
+        </span>
+        <span className={styles.crumbActive}>{pipeline.name}</span>
+        <button type="button" className={styles.iconBtnSm} aria-label="Star">
+          <Star size={13} />
+        </button>
+
+        <div className={styles.topBarRight}>
+          <TabNav />
+          <div className={styles.topBarDivider} />
+          <button type="button" className={styles.iconBtn} aria-label="Undo"><Undo2 size={14} /></button>
+          <button type="button" className={styles.iconBtn} aria-label="Redo"><Redo2 size={14} /></button>
+          <div className={styles.topBarDivider} />
+          <button type="button" className={styles.branchBtn}>
+            <GitBranch size={13} />
+            <span>Main</span>
+            <ChevronDown size={12} />
+          </button>
+          <button type="button" className={styles.iconBtn} aria-label="More"><MoreHorizontal size={14} /></button>
+          <SaveStatusPill state={saveState} />
+          <button type="button" className={styles.btnSave}>
+            <Save size={13} />
+            <span>Save</span>
+          </button>
+          <button type="button" className={styles.btnGhost} disabled>
+            <ChevronsUp size={13} />
+            <span>Propose</span>
+          </button>
+          <button type="button" className={styles.btnDeploy}>
+            <span>Deploy</span>
+            <span className={styles.deployIcon}>
+              <ChevronsRight size={13} />
+            </span>
+          </button>
+          <button type="button" className={styles.checksPill}>
+            <span className={styles.checksDot} />
+            <span>2</span>
+          </button>
+          <button type="button" className={styles.btnGhost}>
+            <span>Actions</span>
+            <ChevronDown size={12} />
+          </button>
+          <button type="button" className={styles.btnGhost}>
+            <Share2 size={12} />
+            <span>Share</span>
+          </button>
+        </div>
+      </div>
+
+      <div className={styles.topBarRow2}>
+        <button type="button" className={styles.menuBtn}>File <ChevronDown size={11} /></button>
+        <button type="button" className={styles.menuBtn}>Settings <ChevronDown size={11} /></button>
+        <button type="button" className={styles.menuBtn}>Help <ChevronDown size={11} /></button>
+        <span className={styles.row2Branch}>
+          <GitBranch size={12} />
+          <span>1</span>
+        </span>
+        <span className={styles.kindTag}>{KIND_BADGE[pipeline.kind]}</span>
+        <button type="button" className={styles.iconBtnSm} aria-label="Link"><Link2 size={12} /></button>
+      </div>
+    </div>
+  );
+}
+
+function SaveStatusPill({ state }: { state: SaveState }) {
+  const label = SAVE_LABEL[state];
+  if (!label) return null;
+  return (
+    <span className={`${styles.savePill} ${styles[`save_${state}`]}`} aria-live="polite">
+      {label}
+    </span>
+  );
+}
+
+function TabNav() {
+  return (
+    <nav className={styles.tabNav}>
+      <button type="button" className={`${styles.tabBtn} ${styles.tabBtnActive}`}>Graph</button>
+      <button type="button" className={styles.tabBtn}>Proposals</button>
+      <button type="button" className={styles.tabBtn}>History</button>
+    </nav>
+  );
+}
+
+// ───────────────────────────────────────────────────────── ACTION BAR
+
+function ActionBar({
+  onAddNodeData, onAddDataToNode, datasetOpsEnabled, onTransform, onSplit, onJoin,
+}: {
+  onAddNodeData: () => void;
+  onAddDataToNode: () => void;
+  datasetOpsEnabled: boolean;
+  onTransform: () => void;
+  onSplit: () => void;
+  onJoin: () => void;
+}) {
+  const [addDataOpen, setAddDataOpen] = useState(false);
+  const addDataAnchorRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!addDataOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (!addDataAnchorRef.current) return;
+      if (!addDataAnchorRef.current.contains(e.target as globalThis.Node)) {
+        setAddDataOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setAddDataOpen(false); };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [addDataOpen]);
+
+  const handleAddNodeData = () => { setAddDataOpen(false); onAddNodeData(); };
+  const handleAddDataToNode = () => { setAddDataOpen(false); onAddDataToNode(); };
+
+  return (
+    <div className={styles.actionBar}>
+      <ActionBtn label="Tools"><Move size={15} /></ActionBtn>
+      <ActionBtn label="Select"><span className={styles.actionDot} /></ActionBtn>
+      <ActionBtn label="Remove"><Trash2 size={15} /></ActionBtn>
+      <ActionBtn label="Layout"><span className={styles.actionLayoutDots} /></ActionBtn>
+
+      <div ref={addDataAnchorRef} className={styles.addDataAnchor}>
+        <ActionBtn
+          label="Add data"
+          wide
+          chevron
+          active={addDataOpen}
+          onClick={() => setAddDataOpen((v) => !v)}
+          aria-haspopup="menu"
+          aria-expanded={addDataOpen}
+        >
+          <Download size={15} />
+          <span className={styles.actionBtnChipText}>Add data</span>
+        </ActionBtn>
+        {addDataOpen && (
+          <div className={styles.addDataMenu} role="menu">
+            <button type="button" className={styles.addDataMenuItem} role="menuitem" onClick={handleAddNodeData}>
+              <span className={styles.addDataMenuIcon}><Download size={14} /></span>
+              <span className={styles.addDataMenuText}>
+                <span className={styles.addDataMenuTitle}>Add Node data</span>
+                <span className={styles.addDataMenuDesc}>Recommended if you have already ingested data into Node.</span>
+              </span>
+            </button>
+            <button type="button" className={styles.addDataMenuItem} role="menuitem" onClick={handleAddDataToNode}>
+              <span className={styles.addDataMenuIcon}><Database size={14} /></span>
+              <span className={styles.addDataMenuText}>
+                <span className={styles.addDataMenuTitle}>Add data to Node</span>
+                <span className={styles.addDataMenuDesc}>Import data from outside Node and start using it now.</span>
+              </span>
+            </button>
+            <button type="button" className={styles.addDataMenuItem} role="menuitem">
+              <span className={styles.addDataMenuIcon}><Upload size={14} /></span>
+              <span className={styles.addDataMenuText}>
+                <span className={styles.addDataMenuTitle}>Upload from your computer</span>
+                <span className={styles.addDataMenuDesc}>Recommended if you have sample data available locally.</span>
+              </span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      <ActionBtn label="Reusables" wide chevron>
+        <RefreshCw size={15} />
+        <span className={styles.actionBtnChipText}>Reusables</span>
+      </ActionBtn>
+
+      <ActionBtn label="Transform" disabled={!datasetOpsEnabled} onClick={onTransform}>
+        {renderIconByName('path', 15, '#7C3AED')}
+      </ActionBtn>
+      <ActionBtn label="Split"     disabled={!datasetOpsEnabled} onClick={onSplit}>
+        {renderIconByName('split-columns', 15, '#166534')}
+      </ActionBtn>
+      <ActionBtn label="Join"      disabled={!datasetOpsEnabled} onClick={onJoin}>
+        {renderIconByName('join-table', 15, '#14B8A6')}
+      </ActionBtn>
+      <ActionBtn label="Model"     disabled={!datasetOpsEnabled}>
+        {renderIconByName('model', 15, '#3b82f6')}
+      </ActionBtn>
+    </div>
+  );
+}
+
+function ActionBtn({
+  label, children, wide, chevron, active, onClick, ...rest
+}: {
+  label: string;
+  children?: React.ReactNode;
+  wide?: boolean;
+  chevron?: boolean;
+  active?: boolean;
+  onClick?: () => void;
+} & Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'onClick'>) {
+  const cls = [
+    styles.actionBtn,
+    wide ? styles.actionBtnWide : '',
+    active ? styles.actionBtnActive : '',
+  ].filter(Boolean).join(' ');
+  return (
+    <button type="button" className={cls} onClick={onClick} title={label} {...rest}>
+      <span className={styles.actionBtnChip}>
+        {children}
+        {chevron && <ChevronDown size={11} />}
+      </span>
+      <span className={styles.actionBtnLabel}>{label}</span>
+    </button>
+  );
+}
+
+// ───────────────────────────────────────────────────────── LEFT TOOL RAIL
+
+function LeftToolRail() {
+  return null;
+}
+
+// ───────────────────────────────────────────────────────── RIGHT RAIL
+
+function RightRail() {
+  return (
+    <div className={styles.rightRail}>
+      <button type="button" className={styles.railBtn} aria-label="Expand"><ChevronsRight size={14} /></button>
+      <div className={styles.railSpacer} />
+      <button type="button" className={styles.railBtn} aria-label="Search"><Search size={14} /></button>
+      <button type="button" className={styles.railBtn} aria-label="Columns">
+        {renderIconByName('th-list', 14, '#6b7280')}
+      </button>
+      <button type="button" className={styles.railBtn} aria-label="Branch"><GitBranch size={14} /></button>
+      <button type="button" className={styles.railBtn} aria-label="Menu">
+        {renderIconByName('properties', 14, '#6b7280')}
+      </button>
+      <button type="button" className={styles.railBtn} aria-label="Files">
+        {renderIconByName('folder-open', 14, '#6b7280')}
+      </button>
+      <button type="button" className={styles.railBtn} aria-label="Queue">
+        {renderIconByName('layers', 14, '#6b7280')}
+      </button>
+      <button type="button" className={styles.railBtn} aria-label="Download">
+        <Download size={14} />
+      </button>
+    </div>
+  );
+}
+
+// ───────────────────────────────────────────────────────── ZOOM CONTROLS
+
+function ZoomControls({
+  onZoomIn, onZoomOut, onFit,
+}: {
+  zoom: number;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onFit: () => void;
+}) {
+  return (
+    <div className={styles.zoomCluster}>
+      <button type="button" className={styles.zoomBtn} onClick={onZoomIn} aria-label="Zoom in"><Plus size={13} /></button>
+      <button type="button" className={styles.zoomBtn} onClick={onZoomOut} aria-label="Zoom out"><Minus size={13} /></button>
+      <button type="button" className={styles.zoomBtn} onClick={onFit} aria-label="Fit view"><Maximize2 size={12} /></button>
+    </div>
+  );
+}
+
+// ───────────────────────────────────────────────────────── WELCOME CARD
+
+function WelcomeIllustration() {
+  return (
+    <svg width={140} height={92} viewBox="0 0 140 92" aria-hidden focusable="false">
+      <rect x="10" y="6" width="120" height="76" rx="6" fill="#fff" stroke="#cbd5e1" strokeWidth="1" />
+      <rect x="10" y="6" width="120" height="14" rx="6" fill="#f3f4f6" />
+      <circle cx="18" cy="13" r="1.6" fill="#cbd5e1" />
+      <circle cx="24" cy="13" r="1.6" fill="#cbd5e1" />
+      <circle cx="30" cy="13" r="1.6" fill="#cbd5e1" />
+      <rect x="20" y="30" width="32" height="20" rx="2" fill="#e0e7ff" />
+      <rect x="56" y="30" width="32" height="20" rx="2" fill="#e0e7ff" />
+      <rect x="92" y="30" width="32" height="20" rx="2" fill="#e0e7ff" />
+      <line x1="52" y1="40" x2="56" y2="40" stroke="#94a3b8" strokeWidth="1" />
+      <line x1="88" y1="40" x2="92" y2="40" stroke="#94a3b8" strokeWidth="1" />
+      <rect x="20" y="58" width="80" height="6" rx="2" fill="#f1f5f9" />
+      <rect x="20" y="68" width="60" height="6" rx="2" fill="#f1f5f9" />
+      <g transform="translate(2 60)">
+        <rect width="34" height="26" rx="5" fill="#fff" stroke="#3b82f6" strokeWidth="1.5" />
+        <rect x="6" y="6" width="22" height="3" rx="1" fill="#3b82f6" />
+        <rect x="6" y="12" width="16" height="2" rx="1" fill="#bfdbfe" />
+        <rect x="6" y="17" width="20" height="2" rx="1" fill="#bfdbfe" />
+      </g>
+      <text x="120" y="84" fontSize="9" fill="#94a3b8" textAnchor="end" fontFamily="-apple-system, BlinkMacSystemFont, sans-serif">»  »</text>
+    </svg>
+  );
+}
+
+interface WelcomeOption {
+  id: string;
+  icon: React.ReactNode;
+  title: string;
+  desc: string;
+  onClick?: () => void;
+}
+
+function WelcomeCard({
+  visible, onAddNodeData, onAddDataToNode,
+}: {
+  visible: boolean;
+  onAddNodeData: () => void;
+  onAddDataToNode: () => void;
+}) {
+  if (!visible) return null;
+
+  const options: WelcomeOption[] = [
+    {
+      id: 'node',
+      icon: <Download size={16} />,
+      title: 'Add Node data',
+      desc: 'Recommended if you have already ingested data into Node.',
+      onClick: onAddNodeData,
+    },
+    {
+      id: 'add-node',
+      icon: <Database size={16} />,
+      title: 'Add data to Node',
+      desc: 'Import data from outside Node and start using it now.',
+      onClick: onAddDataToNode,
+    },
+    {
+      id: 'upload',
+      icon: <Upload size={16} />,
+      title: 'Upload from your computer',
+      desc: 'Recommended if you have sample data available locally.',
+    },
+  ];
+
+  return (
+    <div className={styles.welcomeWrap}>
+      <div className={styles.welcomeCard} role="dialog" aria-label="Welcome to Pipeline Builder">
+        <div className={styles.welcomeHeader}>
+          <div className={styles.welcomeHeaderText}>
+            <h2 className={styles.welcomeTitle}>Welcome to Pipeline Builder</h2>
+            <p className={styles.welcomeSubtitle}>
+              Get started by adding datasets, then define transform logic to derive target outputs.
+            </p>
+            <button type="button" className={styles.tourBtn}>
+              <Info size={13} />
+              <span>Take a tour</span>
+            </button>
+          </div>
+          <div className={styles.welcomeIllustration}>
+            <WelcomeIllustration />
+          </div>
+        </div>
+
+        <ul className={styles.welcomeOptions}>
+          {options.map((opt) => (
+            <li key={opt.id}>
+              <button type="button" className={styles.welcomeOption} onClick={opt.onClick}>
+                <span className={styles.welcomeOptionIcon}>{opt.icon}</span>
+                <span className={styles.welcomeOptionText}>
+                  <span className={styles.welcomeOptionTitle}>{opt.title}</span>
+                  <span className={styles.welcomeOptionDesc}>{opt.desc}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+// ───────────────────────────────────────────────────────── BOTTOM BAR
+
+/** Identifies which tab the bottom panel is currently rendering.
+ *  Selection is the live transient view (driven by canvas selection);
+ *  pinned tabs survive selection changes and only disappear on × or
+ *  when their underlying artifact is deleted. Suggestions is the
+ *  static recommendations surface. Errors is the aggregated pipeline-
+ *  errors list — only visible when at least one artifact has
+ *  status='error', auto-hides otherwise. */
+type ActiveBottomTab =
+  | { kind: 'selection' }
+  | { kind: 'suggestions' }
+  | { kind: 'errors' }
+  | { kind: 'pinned'; pinId: string };
+
+/** A pinned artifact tab — anchored snapshot of a canvas node that
+ *  the user wants to keep accessible while navigating to other nodes. */
+interface PinnedTab {
+  pinId: string;
+  nodeId: string;
+  label: string;
+  /** Discriminates which preview surface to render and which chip
+   *  icon to show in the tab strip. */
+  variant: 'dataset' | 'split' | 'transform' | 'join';
+}
+
+/** Compact descriptor of the current canvas selection used by both
+ *  the tab strip (transient chip) and the pin action. Mirrors the
+ *  PinnedTab fields minus `pinId`. */
+interface TransientDescriptor {
+  nodeId: string;
+  label: string;
+  variant: 'dataset' | 'split' | 'transform' | 'join';
+}
+
+const BOTTOM_PANEL_MIN = 140;
+const BOTTOM_PANEL_MAX_VH_RATIO = 0.75;
+
+function tabIconForVariant(variant: PinnedTab['variant']): React.ReactNode {
+  switch (variant) {
+    case 'dataset':   return renderIconByName('th', 12, '#3b82f6');
+    case 'split':     return renderIconByName('split-columns', 12, '#166534');
+    case 'transform': return renderIconByName('path', 12, '#7C3AED');
+    case 'join':      return renderIconByName('join-table', 12, '#14B8A6');
+  }
+}
+
+type PinnedResolution =
+  | { kind: 'dataset'; datasetId: string }
+  | { kind: 'split'; data: PipelineSplitNodeData }
+  | { kind: 'operator'; data: OperatorPreviewData }
+  | { kind: 'missing' }
+  | null;
+
+function BottomBar({
+  expanded, onToggleExpanded, activeTab, onChangeTab,
+  transient, transientAlreadyPinned, onPinTransient,
+  pinnedTabs, onClosePinned,
+  pipelineErrors, onGoToNode,
+  selectedDatasetId, selectedSplitData, selectedOperatorData,
+  activePinnedResolution,
+  panelHeight, onResize, resizing, onResizingChange,
+}: {
+  expanded: boolean;
+  onToggleExpanded: () => void;
+  activeTab: ActiveBottomTab;
+  onChangeTab: (t: ActiveBottomTab) => void;
+  transient: TransientDescriptor | null;
+  transientAlreadyPinned: boolean;
+  onPinTransient: () => void;
+  pinnedTabs: PinnedTab[];
+  onClosePinned: (pinId: string) => void;
+  pipelineErrors: PipelineErrorEntry[];
+  onGoToNode: (nodeId: string) => void;
+  selectedDatasetId: string | null;
+  selectedSplitData: PipelineSplitNodeData | null;
+  selectedOperatorData: OperatorPreviewData | null;
+  activePinnedResolution: PinnedResolution;
+  panelHeight: number;
+  onResize: (h: number) => void;
+  resizing: boolean;
+  onResizingChange: (v: boolean) => void;
+}) {
+  // Drag handler attached to the resizer at the top of the bar. We listen
+  // on `document` so the drag doesn't drop when the cursor leaves the
+  // 5px-tall handle. When collapsed, dragging auto-expands the panel.
+  const handleResizeStart = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startHeight = expanded ? panelHeight : 0;
+    if (!expanded) onToggleExpanded();
+    onResizingChange(true);
+
+    const prevCursor = document.body.style.cursor;
+    const prevSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'ns-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (ev: MouseEvent) => {
+      const dy = startY - ev.clientY;
+      const max = Math.max(BOTTOM_PANEL_MIN, window.innerHeight * BOTTOM_PANEL_MAX_VH_RATIO);
+      const next = Math.min(max, Math.max(BOTTOM_PANEL_MIN, startHeight + dy));
+      onResize(next);
+    };
+
+    const onUp = () => {
+      onResizingChange(false);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevSelect;
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }, [expanded, panelHeight, onResize, onResizingChange, onToggleExpanded]);
+
+  const panelClass = [
+    styles.bottomPanel,
+    expanded ? styles.bottomPanelOpen : '',
+    resizing ? styles.bottomPanelResizing : '',
+  ].filter(Boolean).join(' ');
+
+  return (
+    <div className={`${styles.bottomBarRoot} ${expanded ? styles.bottomBarRootOpen : ''}`}>
+      <div
+        className={`${styles.bottomResizer} ${resizing ? styles.bottomResizerActive : ''}`}
+        onMouseDown={handleResizeStart}
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize bottom panel"
+      />
+      <div className={styles.bottomBar}>
+        {/* Static — Selection preview (live transient view). */}
+        <button
+          type="button"
+          className={`${styles.bottomTab} ${activeTab.kind === 'selection' ? styles.bottomTabActive : ''}`}
+          onClick={() => onChangeTab({ kind: 'selection' })}
+        >
+          {renderIconByName('th', 12, '#3b82f6')}
+          <span>Selection preview</span>
+        </button>
+
+        {/* Pin action — anchors the current transient as a sticky tab.
+            Disabled when nothing's selected or the selection is already
+            pinned (no-op). */}
+        <button
+          type="button"
+          className={styles.bottomTab}
+          onClick={onPinTransient}
+          disabled={!transient || transientAlreadyPinned}
+          title={!transient ? 'Select a node first' : (transientAlreadyPinned ? 'Already pinned' : 'Pin this preview')}
+        >
+          <PlusCircle size={12} color="#3b82f6" />
+          <span>Preview</span>
+        </button>
+
+        {/* Transient chip — visual cue of what's currently selected.
+            Hidden when the selection is already pinned (would be a
+            redundant twin of the pinned tab below). Click acts as a
+            shortcut to the Selection preview view. */}
+        {transient && !transientAlreadyPinned && (
+          <button
+            type="button"
+            className={`${styles.bottomTab} ${styles.bottomTabTransient} ${activeTab.kind === 'selection' ? styles.bottomTabActive : ''}`}
+            onClick={() => onChangeTab({ kind: 'selection' })}
+            title={transient.label}
+          >
+            {tabIconForVariant(transient.variant)}
+            <span>{transient.label}</span>
+          </button>
+        )}
+
+        {/* Static — Suggestions. */}
+        <button
+          type="button"
+          className={`${styles.bottomTab} ${activeTab.kind === 'suggestions' ? styles.bottomTabActive : ''}`}
+          onClick={() => onChangeTab({ kind: 'suggestions' })}
+        >
+          <Sparkles size={12} />
+          <span>Suggestions</span>
+        </button>
+
+        {/* Pipeline errors — only present when at least one artifact
+            is errored. Auto-disappears when the user resolves them
+            (an effect upstream snaps active tab back to selection). */}
+        {pipelineErrors.length > 0 && (
+          <button
+            type="button"
+            className={`${styles.bottomTab} ${activeTab.kind === 'errors' ? styles.bottomTabActive : ''}`}
+            onClick={() => onChangeTab({ kind: 'errors' })}
+            title={`${pipelineErrors.length} ${pipelineErrors.length === 1 ? 'error' : 'errors'} on the canvas`}
+          >
+            <AlertOctagon size={12} color="#dc2626" />
+            <span>Pipeline errors</span>
+          </button>
+        )}
+
+        {/* Visual separator between the static tab group and the
+            pinned-tab list. Hidden when there are no pinned tabs so
+            the strip stays tidy. */}
+        {pinnedTabs.length > 0 && <span className={styles.bottomTabDivider} />}
+
+        {/* Pinned tabs — survive selection changes; auto-closed when
+            the underlying node is removed. */}
+        {pinnedTabs.map((p) => {
+          const isActive = activeTab.kind === 'pinned' && activeTab.pinId === p.pinId;
+          return (
+            <div
+              key={p.pinId}
+              className={`${styles.bottomTabPinned} ${isActive ? styles.bottomTabPinnedActive : ''}`}
+            >
+              <button
+                type="button"
+                className={styles.bottomTab}
+                onClick={() => onChangeTab({ kind: 'pinned', pinId: p.pinId })}
+                title={p.label}
+              >
+                {tabIconForVariant(p.variant)}
+                <span>{p.label}</span>
+              </button>
+              <button
+                type="button"
+                className={styles.bottomTabClose}
+                onClick={(e) => { e.stopPropagation(); onClosePinned(p.pinId); }}
+                aria-label={`Close ${p.label}`}
+                title="Close"
+              >
+                <X size={11} />
+              </button>
+            </div>
+          );
+        })}
+
+        <div className={styles.bottomSpacer} />
+        <button
+          type="button"
+          className={styles.bottomCollapse}
+          onClick={onToggleExpanded}
+          aria-label={expanded ? 'Collapse panel' : 'Expand panel'}
+          aria-expanded={expanded}
+        >
+          {expanded ? <ChevronsDown size={13} /> : <ChevronsUp size={13} />}
+        </button>
+      </div>
+
+      <div className={panelClass} style={{ height: expanded ? panelHeight : 0 }}>
+        <BottomPanelContent
+          activeTab={activeTab}
+          selectedDatasetId={selectedDatasetId}
+          selectedSplitData={selectedSplitData}
+          selectedOperatorData={selectedOperatorData}
+          activePinnedResolution={activePinnedResolution}
+          pipelineErrors={pipelineErrors}
+          onGoToNode={onGoToNode}
+        />
+      </div>
+    </div>
+  );
+}
+
+function BottomPanelContent({
+  activeTab, selectedDatasetId, selectedSplitData, selectedOperatorData, activePinnedResolution,
+  pipelineErrors, onGoToNode,
+}: {
+  activeTab: ActiveBottomTab;
+  selectedDatasetId: string | null;
+  selectedSplitData: PipelineSplitNodeData | null;
+  selectedOperatorData: OperatorPreviewData | null;
+  activePinnedResolution: PinnedResolution;
+  pipelineErrors: PipelineErrorEntry[];
+  onGoToNode: (nodeId: string) => void;
+}) {
+  // Pipeline errors tab — aggregated view across all errored
+  // artifacts on the canvas. The tab itself is hidden when this
+  // list is empty (see BottomBar), and an upstream effect snaps the
+  // active tab back to 'selection' in that case, so reaching this
+  // branch with an empty list is rare.
+  if (activeTab.kind === 'errors') {
+    return <BottomPanelPipelineErrorsView errors={pipelineErrors} onGoToNode={onGoToNode} />;
+  }
+
+  // Pinned tab — render against the pin's resolved data. If the pin
+  // is mid-cleanup (stale-effect hasn't fired yet) we render a polite
+  // empty surface; the effect will pop the tab and snap back to
+  // 'selection' on the next tick.
+  if (activeTab.kind === 'pinned') {
+    if (!activePinnedResolution || activePinnedResolution.kind === 'missing') {
+      return (
+        <div className={styles.bottomPanelEmpty}>
+          <div className={styles.bottomPanelEmptyIcon}>
+            {renderIconByName('th-derived', 28, 'currentColor')}
+          </div>
+          <div className={styles.bottomPanelEmptyText}>This artifact is no longer available.</div>
+        </div>
+      );
+    }
+    if (activePinnedResolution.kind === 'split') {
+      return <BottomPanelSplitView data={activePinnedResolution.data} />;
+    }
+    if (activePinnedResolution.kind === 'operator') {
+      return <BottomPanelOperatorView data={activePinnedResolution.data} />;
+    }
+    if (activePinnedResolution.kind === 'dataset') {
+      return <BottomPanelDatasetView datasetId={activePinnedResolution.datasetId} />;
+    }
+  }
+
+  // Selection tab + selected artifact → render the right preview. Each
+  // memo gates on a different node type so they can never conflict;
+  // ordering here just sets a deterministic precedence (split = pair
+  // semantics so its own surface; transform_path + pipeline_join share
+  // the operator surface; dataset is the catch-all).
+  if (activeTab.kind === 'selection' && selectedSplitData) {
+    return <BottomPanelSplitView data={selectedSplitData} />;
+  }
+  if (activeTab.kind === 'selection' && selectedOperatorData) {
+    return <BottomPanelOperatorView data={selectedOperatorData} />;
+  }
+  if (activeTab.kind === 'selection' && selectedDatasetId) {
+    return <BottomPanelDatasetView datasetId={selectedDatasetId} />;
+  }
+
+  const text = activeTab.kind === 'selection'
+    ? 'Select a single node to preview data'
+    : 'No suggestions yet';
+  return (
+    <div className={styles.bottomPanelEmpty}>
+      <div className={styles.bottomPanelEmptyIcon}>
+        {renderIconByName('th-derived', 28, 'currentColor')}
+      </div>
+      <div className={styles.bottomPanelEmptyText}>{text}</div>
+    </div>
+  );
+}

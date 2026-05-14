@@ -1,0 +1,378 @@
+/* components/workspace/tabs/pipelines/addDataToNodeModal.module.css */
+/* Import data to Node — modal shell. Card grid is rendered with the
+ * existing classes from integrations.module.css for visual parity.
+ * Surfaces flip with DarkModeContext via the shared `--ws-*` tokens. */
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--ws-overlay);
+  z-index: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  animation: fadeIn 0.12s ease-out;
+}
+
+/* Configure view: drop the dim so the canvas is visible behind the modal.
+ * The shell still receives clicks (pointer-events:auto in the rule below);
+ * the surrounding area is non-interactive so the user can pan/zoom the
+ * canvas around the modal without losing the configuration form. */
+.backdropConfigure {
+  background: transparent;
+  pointer-events: none;
+}
+
+@keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
+
+.shell {
+  width: min(1080px, 100%);
+  height: min(720px, calc(100vh - 64px));
+  background: var(--ws-bg-elevated);
+  border-radius: 8px;
+  box-shadow: 0 20px 60px var(--ws-shadow-heavy);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: var(--ws-text);
+  pointer-events: auto;
+}
+
+/* Configure view: same shell dimensions as the select view, only the
+ * backdrop becomes pass-through so the canvas + freshly-spawned source
+ * artifact stay visible. */
+.shellConfigure {
+  box-shadow: 0 24px 48px var(--ws-shadow-heavy), 0 0 0 1px var(--ws-shadow);
+}
+
+.shell *:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* ───────────────────────────────────────── HEADER */
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--ws-border-strong);
+  flex-shrink: 0;
+}
+
+.headerIcon { color: var(--ws-text); }
+
+.headerTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.headerClose {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  border-radius: 5px;
+  cursor: pointer;
+  color: var(--ws-text-tertiary);
+  transition: background 0.12s, color 0.12s;
+}
+
+.headerClose:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+/* ───────────────────────────────────────── SEARCH */
+
+.searchRow {
+  position: relative;
+  padding: 12px 18px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--ws-border-strong);
+}
+
+.searchIcon {
+  position: absolute;
+  left: 30px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ws-text-quaternary);
+  pointer-events: none;
+}
+
+.searchInput {
+  width: 100%;
+  padding: 8px 12px 8px 34px;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--ws-text);
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 5px;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+
+.searchInput:focus {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 1px #3b82f6;
+}
+
+.searchInput::placeholder { color: var(--ws-text-quaternary); }
+
+/* ───────────────────────────────────────── BODY (scrolls) */
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px;
+}
+
+.empty {
+  text-align: center;
+  font-size: 13px;
+  color: var(--ws-text-tertiary);
+  padding: 48px 16px;
+}
+
+/* ───────────────────────────────────────── CARD SELECTED OVERLAY */
+/* Layered on top of integrations.module.css `.sourceCard` so the highlight
+ * works regardless of the underlying border color. */
+
+.cardSelected {
+  border-color: #3b82f6 !important;
+  box-shadow: 0 0 0 1px #3b82f6, 0 4px 14px rgba(59, 130, 246, 0.16) !important;
+  background: rgba(59, 130, 246, 0.06) !important;
+}
+
+/* ───────────────────────────────────────── FOOTER */
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-subtle);
+  flex-shrink: 0;
+}
+
+.footerHint {
+  font-size: 12.5px;
+  color: var(--ws-text-tertiary);
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.confirmBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border: 1px solid #2563eb;
+  background: #2563eb;
+  color: #fff;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.confirmBtn:hover:not(:disabled) {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+.confirmBtnDisabled {
+  background: #93c5fd;
+  border-color: #93c5fd;
+  color: #fff;
+  cursor: not-allowed;
+}
+
+/* ───────────────────────────────────────── CONFIGURE VIEW */
+
+.configBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 28px 24px;
+  background: var(--ws-bg-subtle);
+}
+
+.configCenter {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+/* ───────────────────────────────────────── EXPLORE VIEW */
+
+.exploreBody {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ws-bg);
+  overflow: hidden;
+  position: relative;
+}
+
+/* ── Syncing overlay (during the build phase) ───────────────────── */
+
+.syncOverlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ws-surface-hover);
+  backdrop-filter: blur(2px);
+  z-index: 5;
+  animation: syncOverlayIn 0.18s ease-out;
+}
+
+@keyframes syncOverlayIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.syncCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 28px 32px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 12px;
+  box-shadow: 0 12px 28px var(--ws-shadow-heavy), 0 0 0 1px var(--ws-shadow);
+  max-width: 360px;
+  text-align: center;
+}
+
+.syncSpinner {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 3px solid var(--ws-border-strong);
+  border-top-color: #2563eb;
+  animation: syncSpinnerRotate 0.9s linear infinite;
+}
+
+@keyframes syncSpinnerRotate {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+.syncTitle {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ws-text);
+  letter-spacing: -0.01em;
+  margin-top: 4px;
+}
+
+.syncSubtitle {
+  font-size: 12.5px;
+  color: var(--ws-text-secondary);
+  line-height: 1.5;
+}
+
+.syncHint {
+  font-size: 11.5px;
+  color: var(--ws-text-quaternary);
+  margin-top: 2px;
+}
+
+/* ───────────────────────────────────────── EXPLORE ERROR (no credential) */
+
+.exploreErrorWrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: var(--ws-bg-subtle);
+}
+
+.exploreErrorCard {
+  width: 100%;
+  max-width: 420px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 10px;
+  padding: 32px 28px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  box-shadow: 0 1px 3px var(--ws-shadow);
+}
+
+/* The icon stays semantic-amber across both themes — it conveys "needs
+ * attention" so the colour is intentional, not skin-dependent. */
+.exploreErrorIcon {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  background: rgba(202, 138, 4, 0.15);
+  color: #b45309;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.exploreErrorTitle {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ws-text);
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+
+.exploreErrorDesc {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ws-text-secondary);
+  margin: 0 0 4px;
+  max-width: 320px;
+}
+
+.exitBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-secondary);
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.exitBtn:hover {
+  background: var(--ws-bg-subtle);
+  border-color: var(--ws-text-quaternary);
+  color: var(--ws-text);
+}
+
+.footerSpacer { flex: 1; }
