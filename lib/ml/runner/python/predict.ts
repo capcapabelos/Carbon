@@ -193,6 +193,144 @@ export async function predictViaPython(
 
 
 // ──────────────────────────────────────────────────────────────────
+// M4 — Alias-based predict (thin proxy)
+// ──────────────────────────────────────────────────────────────────
+//
+// predictViaAlias is intentionally thinner than predictViaPython:
+//
+//  • No signed URL minting — the Python runner owns the Supabase creds
+//    and mints URLs internally on cache misses.
+//  • No signature_inputs forwarding — the runner fetches them from the
+//    alias resolver's DB query result.
+//  • The body is just 4 fields: workspace_id, model_name, alias,
+//    instances (+optional validate mode).
+//
+// This makes the Node layer a pure orchestration proxy; all ML-specific
+// resolution logic lives in Python.
+
+
+/** Input for the alias-based route. */
+export interface PredictViaAliasInput {
+  workspaceId: string;
+  /** Exact model name in ml_registered_models. */
+  modelName: string;
+  /** Alias to resolve, e.g. 'production' or 'staging'. */
+  alias: string;
+  /** Row-of-objects payload. */
+  instances: Array<Record<string, unknown>>;
+  /**
+   * Schema validation mode forwarded to the Python runner.
+   * 'off' skips validation; 'soft' logs warnings; 'strict' returns 400.
+   * Defaults to 'soft'.
+   */
+  validate?: 'off' | 'soft' | 'strict';
+}
+
+export interface PredictViaAliasOptions {
+  /** Base URL of the Python ml-runner. */
+  runnerUrl: string;
+  /** Bearer token. */
+  token: string;
+  /** Aborts the request. Combined with the timeout signal internally. */
+  signal?: AbortSignal;
+  /** Hard cap on the round-trip. Defaults to 60 s. */
+  timeoutMs?: number;
+  /** Test injection point — replaces global fetch. */
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * Drive `POST /predict/alias` end-to-end.
+ *
+ * Returns the typed `PredictResponse` from the runner.
+ *
+ * Throws the same error family as `predictViaPython`:
+ *   - RunnerPredictError   on a structured `{code, message}` non-2xx body
+ *   - RunnerHttpError      on an unstructured non-2xx (proxy 502 etc.)
+ *   - RunnerStreamError    on connection failure or invalid JSON
+ *   - RunnerAbortError     if the caller aborts
+ *   - RunnerTimeoutError   if `timeoutMs` elapses
+ *
+ * @example
+ * ```ts
+ * const result = await predictViaAlias(
+ *   { workspaceId, modelName: 'churn', alias: 'production', instances },
+ *   { runnerUrl: env.ML_RUNNER_URL, token: env.ML_RUNNER_TOKEN },
+ * );
+ * ```
+ */
+export async function predictViaAlias(
+  input: PredictViaAliasInput,
+  opts: PredictViaAliasOptions,
+): Promise<PredictResponse> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+  const body = {
+    workspace_id: input.workspaceId,
+    model_name:   input.modelName,
+    alias:        input.alias,
+    instances:    input.instances,
+    validate:     input.validate ?? 'soft',
+  };
+
+  const url = `${trimTrailingSlash(opts.runnerUrl)}/predict/alias`;
+  const { signal, cleanup } = combineSignals(opts.signal, timeoutMs);
+
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${opts.token}`,
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (err) {
+    cleanup();
+    if (err instanceof Error && err.name === 'AbortError') {
+      if (opts.signal?.aborted) throw new RunnerAbortError();
+      throw new RunnerTimeoutError(timeoutMs);
+    }
+    throw new RunnerStreamError(
+      err instanceof Error ? err.message : String(err),
+      { cause: err },
+    );
+  }
+
+  let bodyText: string;
+  try {
+    bodyText = await response.text();
+  } catch (err) {
+    cleanup();
+    throw new RunnerStreamError(
+      `failed reading /predict/alias response: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
+    );
+  } finally {
+    cleanup();
+  }
+
+  if (!response.ok) {
+    throw mapNon2xx(response.status, bodyText);
+  }
+
+  let parsed: PredictResponse;
+  try {
+    parsed = JSON.parse(bodyText) as PredictResponse;
+  } catch (err) {
+    throw new RunnerStreamError(
+      `invalid JSON from /predict/alias: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
+    );
+  }
+  return parsed;
+}
+
+
+// ──────────────────────────────────────────────────────────────────
 // Default minting — production wiring
 // ──────────────────────────────────────────────────────────────────
 

@@ -28,8 +28,10 @@ import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
+from ..config import get_settings
 from ..auth import require_token
 from ..schemas import (
+    PredictByAliasRequest,
     PredictCacheInfo,
     PredictErrorBody,
     PredictModelInfo,
@@ -43,15 +45,21 @@ from ..schemas import (
     SupportedTask,
 )
 from ..serving.errors import (
+    AliasNotFoundError,
     InstancesInvalidError,
     ModelDownloadFailedError,
     ModelLoadFailedError,
     PredictDispatchError,
     PredictError,
+    SchemaMismatchError,
     TaskMismatchError,
     UnknownAlgorithmError,
 )
+from ..serving.alias_resolver import AliasResolver
 from ..serving.model_cache import ModelCache, ModelCacheKey
+from ..serving.schema_validator import SchemaMismatchError as ValidatorSchemaMismatch
+from ..serving.schema_validator import ValidationMode, validate_instances
+from ..serving.signed_url import SignedUrlError, mint_signed_download_url
 from ..storage import StorageDownloadError
 from ..training.algorithms import get_algorithm
 from ..training.errors import FitError
@@ -80,6 +88,9 @@ _STATUS_BY_CODE: dict[str, int] = {
     "MODEL_DOWNLOAD_FAILED":  502,
     "MODEL_LOAD_FAILED":      500,
     "PREDICT_FAILED":         500,
+    # M4 additions
+    "ALIAS_NOT_FOUND":        404,
+    "SCHEMA_MISMATCH":        400,
 }
 
 
@@ -324,6 +335,252 @@ async def post_predict(body: PredictRequest, request: Request) -> Any:
         model_info=PredictModelInfo(
             id=body.model_id,
             version=body.version,
+            sha256=entry.sha256,
+            size_bytes=entry.size_bytes,
+        ),
+        cache_info=PredictCacheInfo(hit=hit),
+    )
+    return response
+
+
+# ──────────────────────────────────────────────────────────────────
+# M4 — POST /predict/alias
+# ──────────────────────────────────────────────────────────────────
+
+
+@router.post(
+    "/predict/alias",
+    status_code=status.HTTP_200_OK,
+    response_model=PredictResponse,
+    responses={
+        200: {"description": "Prediction complete."},
+        400: {"model": PredictErrorBody, "description": "Bad request or schema mismatch."},
+        404: {"model": PredictErrorBody, "description": "Alias not found in registry."},
+        500: {"model": PredictErrorBody, "description": "Internal model error."},
+        502: {"model": PredictErrorBody, "description": "Storage download failed."},
+        503: {"model": PredictErrorBody, "description": "Alias resolver not configured."},
+    },
+    summary="Predict via registry alias",
+    description=(
+        "Resolves the given (workspace_id, model_name, alias) triple from the"
+        " in-memory alias cache and runs inference. Supports schema validation"
+        " in off / soft / strict modes."
+    ),
+)
+async def predict_via_alias(
+    body: PredictByAliasRequest,
+    request: Request,
+    _: None = Depends(require_token),
+) -> PredictResponse | JSONResponse:
+    """M4 alias-based prediction endpoint.
+
+    Full pipeline (happy path):
+
+    1. Verify alias resolver is available (503 if DATABASE_URL_READER not set).
+    2. Resolve ``(workspace_id, model_name, alias)`` via :class:`AliasResolver`
+       (LRU cache; DB query on miss — single flight dedupes concurrent misses).
+    3. Validate ``instances`` schema (mode from request body: off/soft/strict).
+    4. Dispatch the resolved algorithm to the adapter registry.
+    5. Mint a signed download URL from Supabase Storage on model cache miss.
+    6. Load model via :class:`ModelCache` (single-flight; skips download on hit).
+    7. Run ``adapter.predict`` and return the standard :class:`PredictResponse`.
+
+    Backward compatible: the existing ``POST /predict`` route is unmodified.
+    """
+    settings = get_settings()  # cached singleton
+
+    # ── 0. Guard — alias resolver must be wired ──────────────────────
+    resolver: AliasResolver | None = getattr(request.app.state, "alias_resolver", None)
+    if resolver is None:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "code": "SERVICE_UNAVAILABLE",
+                "message": (
+                    "Alias resolver is not configured. "
+                    "Set DATABASE_URL_READER to enable /predict/alias."
+                ),
+            },
+        )
+
+    cache: ModelCache = request.app.state.model_cache
+
+    # ── 1. Resolve alias → version metadata ─────────────────────────
+    try:
+        resolved = await resolver.resolve(
+            workspace_id=str(body.workspace_id),
+            model_name=body.model_name,
+            alias=body.alias,
+        )
+    except Exception as err:  # noqa: BLE001 — psycopg errors on pool exhaustion etc.
+        logger.error(
+            "alias resolution DB error",
+            extra={"model_name": body.model_name, "alias": body.alias, "err": str(err)},
+        )
+        return _error_response(ModelDownloadFailedError(
+            f"Alias resolution failed: {err}"
+        ))
+
+    if resolved is None:
+        return _error_response(AliasNotFoundError(
+            f"Alias '{body.alias}' not found for model '{body.model_name}' "
+            f"in workspace '{body.workspace_id}'."
+        ))
+
+    # ── 2. Schema validation (signature-aware) ───────────────────────
+    try:
+        validate_instances(
+            instances=list(body.instances),
+            signature_inputs=resolved.signature_inputs,
+            mode=ValidationMode(body.validate),
+        )
+    except ValidatorSchemaMismatch as err:
+        return _error_response(SchemaMismatchError(str(err)))
+
+    # ── 3. Adapter lookup ──────────────────────────────────────────
+    algorithm = resolved.algorithm
+    try:
+        adapter = get_algorithm(algorithm)  # type: ignore[arg-type]
+    except (ValueError, KeyError, FitError):
+        return _error_response(UnknownAlgorithmError(
+            f"Algorithm '{algorithm}' resolved from alias is not supported "
+            f"by this runner version."
+        ))
+
+    expected_class = getattr(adapter, "Model", None)
+
+    # ── 4. Build feature DataFrame ───────────────────────────────────
+    # Reuse the existing helper but build a synthetic signature.
+    # signature_inputs from the resolver is already List[{name, type, nullable}].
+    from ..schemas import PredictSignatureField  # local import to avoid circular
+
+    signature = [
+        PredictSignatureField(  # type: ignore[call-arg]
+            name=f["name"],
+            type=f.get("type", "string"),
+            nullable=f.get("nullable", True),
+        )
+        for f in resolved.signature_inputs
+    ]
+    # We build a minimal PredictRequest-like object to reuse _build_dataframe.
+    # Using a dataclass here avoids duplicating the projection logic.
+    import dataclasses
+
+    @dataclasses.dataclass
+    class _AliasBody:
+        signature_inputs: list
+        instances: list
+
+    alias_body = _AliasBody(signature_inputs=signature, instances=list(body.instances))
+    try:
+        X = _build_dataframe(alias_body)  # type: ignore[arg-type]
+    except PredictError as err:
+        return _error_response(err)
+
+    # ── 5. Signed URL + model cache ─────────────────────────────────
+    key = ModelCacheKey(
+        workspace_id=str(body.workspace_id),
+        model_id=resolved.model_id,
+        version=resolved.version_number,
+    )
+    hit = cache.contains(key)
+
+    # Only mint a signed URL when we actually need to download.
+    if not hit:
+        if not settings.supabase_url or not settings.supabase_service_role_key:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "code": "SERVICE_UNAVAILABLE",
+                    "message": (
+                        "SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are not set. "
+                        "Cannot mint download URL for cache miss."
+                    ),
+                },
+            )
+        try:
+            # artifact_uri is stored as a bucket-relative path.
+            signed_url = await mint_signed_download_url(
+                supabase_url=settings.supabase_url,
+                service_key=settings.supabase_service_role_key,
+                bucket=settings.ml_models_bucket,
+                object_path=resolved.artifact_uri,
+                ttl_seconds=settings.signed_url_ttl_seconds,
+            )
+        except SignedUrlError as err:
+            logger.error(
+                "signed URL minting failed",
+                extra={
+                    "artifact_uri": resolved.artifact_uri,
+                    "status": err.status,
+                },
+            )
+            return _error_response(ModelDownloadFailedError(
+                f"Failed to mint download URL: {err}"
+            ))
+    else:
+        signed_url = ""  # cache hit — ModelCache will skip download
+
+    try:
+        entry = await cache.get_or_load(
+            key,
+            signed_url=signed_url,
+            expected_sha256=resolved.artifact_hash,
+            expected_class=expected_class,
+        )
+    except StorageDownloadError as err:
+        return _error_response(ModelDownloadFailedError(str(err)))
+    except Exception as err:  # noqa: BLE001
+        return _error_response(ModelLoadFailedError(str(err)))
+
+    # ── 6. Predict ───────────────────────────────────────────────────
+    try:
+        result: PredictResult = adapter.predict(entry.model, X)
+    except Exception as err:  # noqa: BLE001
+        logger.exception(
+            "adapter.predict failed (alias path)",
+            extra={
+                "algorithm": algorithm,
+                "model_name": body.model_name,
+                "alias": body.alias,
+                "version": resolved.version_number,
+            },
+        )
+        return _error_response(PredictDispatchError(str(err)))
+
+    # ── 7. Task alignment check ────────────────────────────────────
+    try:
+        _validate_task_matches_result(resolved.task, result)  # type: ignore[arg-type]
+    except PredictError as err:
+        return _error_response(err)
+
+    # ── 8. Assemble response ─────────────────────────────────────────
+    # Build a synthetic PredictRequest-compatible object for _assemble_response.
+    @dataclasses.dataclass
+    class _AliasReq:
+        workspace_id: object
+        model_id: object
+        version: int
+        algorithm: str
+        task: str
+        instances: list
+        signature_inputs: list
+
+    alias_req = _AliasReq(
+        workspace_id=body.workspace_id,
+        model_id=resolved.model_id,
+        version=resolved.version_number,
+        algorithm=algorithm,
+        task=resolved.task,
+        instances=list(body.instances),
+        signature_inputs=signature,
+    )
+    response = _assemble_response(
+        req=alias_req,  # type: ignore[arg-type]
+        result=result,
+        model_info=PredictModelInfo(
+            id=resolved.model_id,  # type: ignore[arg-type]
+            version=resolved.version_number,
             sha256=entry.sha256,
             size_bytes=entry.size_bytes,
         ),

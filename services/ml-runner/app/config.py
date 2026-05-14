@@ -71,6 +71,25 @@ class Settings(BaseSettings):
     # by default; the cache namespaces files inside.
     model_cache_dir: str = "/tmp/ml-runner-models"
 
+    # ── M4 Serving — Supabase Storage (signed URL minting) ──────
+    # The runner now resolves aliases from the registry directly and
+    # must mint its own short-lived download URLs on cache misses.
+    # Both fields are optional so the service still boots in M1–M3
+    # environments that don't set them; the /predict/alias route will
+    # raise a 503 if they are absent.
+    supabase_url: str | None = None
+    supabase_service_role_key: str | None = None
+    # Storage bucket where model artifacts are persisted.
+    ml_models_bucket: str = "ml-models"
+    # Lifetime of minted signed download URLs in seconds.
+    signed_url_ttl_seconds: int = 600
+
+    # ── M4 Serving — Alias resolver LRU ─────────────────────────
+    # Maximum number of (workspace, model_name, alias) → version
+    # mappings held in memory.  512 is well above typical deployment
+    # cardinality while staying under 1MB resident.
+    alias_cache_max_entries: int = 512
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

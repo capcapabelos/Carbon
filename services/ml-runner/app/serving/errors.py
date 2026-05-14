@@ -63,6 +63,26 @@ class PredictDispatchError(PredictError):
     code = "PREDICT_FAILED"
 
 
+class AliasNotFoundError(PredictError):
+    """Alias string did not resolve to any registered model version.
+
+    Returned as HTTP 404 by the /predict/alias route so callers can
+    distinguish a missing alias from a server-side failure.
+    """
+
+    code = "ALIAS_NOT_FOUND"
+
+
+class SchemaMismatchError(PredictError):
+    """Instance schema doesn't match the stored signature (strict mode).
+
+    The ``message`` field contains a human-readable summary of all
+    detected violations.  HTTP 400.
+    """
+
+    code = "SCHEMA_MISMATCH"
+
+
 __all__ = [
     "PredictError",
     "InstancesInvalidError",
@@ -71,4 +91,6 @@ __all__ = [
     "ModelDownloadFailedError",
     "ModelLoadFailedError",
     "PredictDispatchError",
+    "AliasNotFoundError",
+    "SchemaMismatchError",
 ]
