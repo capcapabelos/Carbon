@@ -1,22 +1,23 @@
 # Microservicios desplegados en Railway (kuzu, ml-runner, jupyterhub).
 # Next.js solo los consume vía HTTP (KUZU_SERVICE_URL, ML_RUNNER_URL,
 # NEXT_PUBLIC_JUPYTER_HOST). No deben viajar en el deploy de Vercel.
-services/
+# OJO: el `/` inicial ancla al root para NO matchear lib/services/.
+/services/
 
 # Operación / herramientas que Vercel no necesita compilar
-monitoring/
-docs/
-scratch/
-tests/
-.tmp/
-.git_backup/
-.shopify/
-.clerk/
+/monitoring/
+/docs/
+/scratch/
+/tests/
+/.tmp/
+/.git_backup/
+/.shopify/
+/.clerk/
 
 # Artefactos locales que se cuelan
 *.tsbuildinfo
-Dockerfile.workers
-docker-compose.yml
-flush.js
-migrate-tokens-to-supabase.ts
-NODOS_CREDENCIALES_PENDIENTES.md
+/Dockerfile.workers
+/docker-compose.yml
+/flush.js
+/migrate-tokens-to-supabase.ts
+/NODOS_CREDENCIALES_PENDIENTES.md

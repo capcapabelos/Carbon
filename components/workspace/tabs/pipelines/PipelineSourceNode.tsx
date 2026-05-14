@@ -18,18 +18,21 @@
 //      dataset nodes via the Import-data picker. The source is a pure
 //      config endpoint.
 //
-// The hover-side action menu is a source-specific affordance: it
-// stays as a separate floating element next to the wrapper, rendered
-// only while the cursor is over the node. Driven by local hover
-// state — keeps the source node decoupled from the global
-// HoverIslandContext that other artifacts share.
+// The side-action menu (Import data / Configure source / Explore
+// source) follows the same click-to-open contract as the dataset /
+// artifact hover-island: clicking the card toggles its visibility
+// through the global HoverIslandContext (only ONE island open at a
+// time across the canvas), and a click on the pane or a different
+// node dismisses it. Once open, hovering the menu expands it from
+// the compact icon-only state to the full labelled list — same
+// micro-interaction the HoverActionIsland uses.
 // ═══════════════════════════════════════════════════════════════════
 
 import React, { memo, useMemo, useState } from 'react';
 import Image from 'next/image';
-import { Download, Edit3, GitBranch } from 'lucide-react';
 import { type NodeProps } from 'reactflow';
-import { usePipelineActions } from './PipelineCanvas';
+import { usePipelineActions, useHoverIsland } from './PipelineCanvas';
+import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import ArtifactCard from './artifact/ArtifactCard';
 import styles from './pipelineCanvas.module.css';
 
@@ -67,37 +70,50 @@ interface MenuItem {
 }
 
 function PipelineSourceNodeImpl({ id, data, selected }: NodeProps<PipelineSourceNodeData>) {
-  const [hovered, setHovered] = useState(false);
+  // Expansion (compact icons-only vs. labelled list) is driven by
+  // hovering the menu itself. Visibility is owned by the global
+  // hover-island context so the source's menu and the dataset /
+  // artifact islands share the same "only one open at a time"
+  // contract — clicking another node or the pane dismisses this one.
   const [menuExpanded, setMenuExpanded] = useState(false);
+  const { openId, setOpenId } = useHoverIsland();
+  const islandOpen = openId === id;
   const actions = usePipelineActions();
 
   const menuItems: MenuItem[] = useMemo(() => [
     {
       id: 'import-data',
-      icon: <Download size={14} />,
+      icon: renderIconByName('export', 14),
       label: 'Import data',
       onClick: () => actions?.openImportDataForSource(id),
     },
     {
       id: 'configure',
-      icon: <Edit3 size={14} />,
+      icon: renderIconByName('edit', 14),
       label: 'Configure source',
       onClick: () => actions?.openConfigureForSource(id),
     },
     {
       id: 'explore-syncs',
-      icon: <GitBranch size={14} />,
+      icon: renderIconByName('search', 14),
       label: 'Explore source and create syncs',
       onClick: () => actions?.openExploreForSource(id),
     },
   ], [actions, id]);
 
+  // Closing the island also collapses the menu back to compact so a
+  // re-open starts in the same state every time.
+  const handleCardClick = () => {
+    if (islandOpen) {
+      setOpenId(null);
+      setMenuExpanded(false);
+    } else {
+      setOpenId(id);
+    }
+  };
+
   return (
-    <div
-      className={styles.srcNodeWrapper}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => { setHovered(false); setMenuExpanded(false); }}
-    >
+    <div className={styles.srcNodeWrapper}>
       <ArtifactCard
         selected={selected}
         icon={
@@ -112,14 +128,21 @@ function PipelineSourceNodeImpl({ id, data, selected }: NodeProps<PipelineSource
         iconTint={SOURCE_TINT}
         title={data.connectorName}
         meta={data.integrationName}
-        interactive={false}
+        onClick={handleCardClick}
       />
 
-      {hovered && (
+      {islandOpen && (
         <div
           className={`${styles.srcMenu} ${menuExpanded ? styles.srcMenuExpanded : ''}`}
           onMouseEnter={() => setMenuExpanded(true)}
           onMouseLeave={() => setMenuExpanded(false)}
+          // Marker attribute: same contract as HoverActionIsland — the
+          // document-level mousedown listener in PipelineCanvas uses
+          // `closest('[data-hover-island]')` to distinguish clicks
+          // inside the menu (keep open) from clicks elsewhere on the
+          // canvas (close). DO NOT remove without updating that
+          // listener.
+          data-hover-island
           role="menu"
         >
           {menuItems.map((item) => (
