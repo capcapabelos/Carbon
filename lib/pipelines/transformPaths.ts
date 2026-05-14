@@ -19,6 +19,7 @@
 // (CTE chain, dataset_rows insert) flows through the pg pool here.
 // ═══════════════════════════════════════════════════════════════════
 
+import type { PoolClient } from 'pg';
 import {
   getRuntimePool,
   getRuntimeCapabilities,
@@ -397,7 +398,7 @@ export async function applyTransformPath(
  *  (before any compile work) with an empty seed schema — the schema
  *  gets overwritten in Phase B once compile resolves the real shape. */
 async function createTransformOutputDataset(
-  client: Awaited<ReturnType<ReturnType<typeof getRuntimePool>['connect']>>,
+  client: PoolClient,
   tp: TransformPathRow,
   sourceDataset: SourceDatasetRow,
   seedSchema: SchemaColumn[],
@@ -787,7 +788,7 @@ export async function applyJoinPath(
  *  SAVEPOINT block — `seedSchema` is `[]` from Phase A; the schema gets
  *  overwritten inside the SAVEPOINT once compile resolves it. */
 async function createJoinOutputDataset(
-  client: Awaited<ReturnType<ReturnType<typeof getRuntimePool>['connect']>>,
+  client: PoolClient,
   tp: JoinTransformPathRow,
   leftDs: SourceDatasetRow,
   spec: JoinSpec,
@@ -1383,7 +1384,7 @@ export async function applySplitPath(
  *  Lives in Phase A — must NOT delete or mutate any post-create rows
  *  (the rollback won't reach pre-SAVEPOINT changes). */
 async function resolveSplitOutputDataset(
-  client: Awaited<ReturnType<ReturnType<typeof getRuntimePool>['connect']>>,
+  client: PoolClient,
   branchRow: SplitTransformPathRow,
   sourceDataset: SourceDatasetRow,
   outputSchema: SchemaColumn[],
