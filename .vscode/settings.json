@@ -1,0 +1,33 @@
+{
+  // ─── File Watcher Exclusions ──────────────────────────────────────────────
+  // Prevent VS Code from watching these directories — this is the root cause
+  // of the "10K changes" issue. Without this, VS Code scans .venv which has
+  // thousands of files and shows them all as Source Control changes.
+  "files.watcherExclude": {
+    "**/.venv/**": true,
+    "**/__pycache__/**": true,
+    "**/*.egg-info/**": true,
+    "**/node_modules/**": true,
+    "**/.next/**": true,
+    "**/.git/**": true
+  },
+
+  // ─── File Explorer Exclusions ─────────────────────────────────────────────
+  // Also hide these from the file explorer sidebar for cleanliness.
+  "files.exclude": {
+    "**/.venv": true,
+    "**/__pycache__": true,
+    "**/*.egg-info": true,
+    "**/*.pyc": true
+  },
+
+  // ─── Source Control Exclusions ────────────────────────────────────────────
+  // Tell the Git extension explicitly to not track these paths.
+  "git.ignoredRepositories": [],
+  "search.exclude": {
+    "**/.venv/**": true,
+    "**/__pycache__/**": true,
+    "**/*.egg-info/**": true,
+    "**/node_modules/**": true
+  }
+}
