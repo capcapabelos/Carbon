@@ -22,6 +22,7 @@ branch without parsing the human-readable message.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 import pandas as pd
@@ -43,6 +44,12 @@ from ..schemas import (
     PredictResponseRegression,
     SupportedAlgorithm,
     SupportedTask,
+)
+from ..serving.metrics import (
+    cache_hit as metrics_cache_hit,
+    legacy_registry_hits,
+    predict_latency,
+    predict_requests,
 )
 from ..serving.errors import (
     AliasNotFoundError,
@@ -177,7 +184,9 @@ def _build_dataframe(req: PredictRequest) -> pd.DataFrame:
             f"instances are missing required columns: {missing}",
         )
 
-    return df[expected_cols]
+    # Force list() so Pandas always returns a DataFrame, even when
+    # only one column is selected (otherwise .loc returns a Series).
+    return df.loc[:, list(expected_cols)]
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -195,17 +204,18 @@ def _resolve_adapter(algorithm: SupportedAlgorithm):
 
 
 # ──────────────────────────────────────────────────────────────────
-# Response assembly
+# Response helpers
 # ──────────────────────────────────────────────────────────────────
 
 
-def _assemble_response(
+def _build_body(
     *,
     req: PredictRequest,
     result: PredictResult,
     model_info: PredictModelInfo,
     cache_info: PredictCacheInfo,
 ) -> PredictResponse:
+    """Assemble the per-task response body without wrapping in JSONResponse."""
     n = len(req.instances)
     if isinstance(result, ClassificationPredictResult):
         return PredictResponseClassification(
@@ -247,6 +257,53 @@ def _assemble_response(
     )
 
 
+def _predict_response(
+    *,
+    req: PredictRequest,
+    result: PredictResult,
+    model_info: PredictModelInfo,
+    cache_info: PredictCacheInfo,
+    alias: str | None = None,
+    start_time: float,
+) -> JSONResponse:
+    """Wrap :func:`_build_body` in a :class:`JSONResponse` with
+    observability headers.
+
+    Headers injected
+    -----------------
+    ``X-Model-Version``
+        ``<model_id>@v<version>`` — unique addressable model identity.
+    ``X-Model-Alias``
+        The alias string that resolved to this version (only present on
+        the ``/predict/alias`` path).
+    ``X-Cache-Hit``
+        ``"true"`` or ``"false"`` — did the model come from memory?
+    ``X-Predict-Duration``
+        Wall-clock millisecond duration of the full predict handler.
+    """
+    body = _build_body(
+        req=req,
+        result=result,
+        model_info=model_info,
+        cache_info=cache_info,
+    )
+    duration_ms = round((time.monotonic() - start_time) * 1000)
+
+    headers: dict[str, str] = {
+        "X-Model-Version": f"{model_info.id}@v{model_info.version}",
+        "X-Cache-Hit": "true" if cache_info.hit else "false",
+        "X-Predict-Duration": str(duration_ms),
+    }
+    if alias is not None:
+        headers["X-Model-Alias"] = alias
+
+    return JSONResponse(
+        status_code=200,
+        content=body.model_dump(mode="json"),
+        headers=headers,
+    )
+
+
 # ──────────────────────────────────────────────────────────────────
 # Route
 # ──────────────────────────────────────────────────────────────────
@@ -270,6 +327,8 @@ async def post_predict(body: PredictRequest, request: Request) -> Any:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="model_cache_unavailable",
         )
+
+    _start = time.monotonic()
 
     # ── 1. Resolve adapter + early task gate ────────────────────
     try:
@@ -309,6 +368,9 @@ async def post_predict(body: PredictRequest, request: Request) -> Any:
         return _error_response(ModelLoadFailedError(str(err)))
 
     # ── 4. Predict via adapter ──────────────────────────────────
+    # ── M4.3 metrics: cache hit/miss ──────────────────────────────
+    metrics_cache_hit.labels(hit="true" if hit else "false").inc()
+
     try:
         result: PredictResult = adapter.predict(entry.model, X)
     except Exception as err:  # noqa: BLE001 — adapter may raise EvalError or library specifics
@@ -320,16 +382,24 @@ async def post_predict(body: PredictRequest, request: Request) -> Any:
                 "version": body.version,
             },
         )
+        predict_requests.labels(path="legacy", task=body.task, code="PREDICT_FAILED").inc()
+        predict_latency.labels(path="legacy").observe(time.monotonic() - _start)
         return _error_response(PredictDispatchError(str(err)))
 
     # ── 5. Cross-check task alignment ───────────────────────────
     try:
         _validate_task_matches_result(body.task, result)
     except PredictError as err:
+        predict_requests.labels(path="legacy", task=body.task, code=err.code).inc()
+        predict_latency.labels(path="legacy").observe(time.monotonic() - _start)
         return _error_response(err)
 
-    # ── 6. Assemble response ────────────────────────────────────
-    response = _assemble_response(
+    # ── 6. Metrics: success + latency ────────────────────────────
+    elapsed = time.monotonic() - _start
+    predict_requests.labels(path="legacy", task=body.task, code="ok").inc()
+    predict_latency.labels(path="legacy").observe(elapsed)
+
+    return _predict_response(
         req=body,
         result=result,
         model_info=PredictModelInfo(
@@ -339,8 +409,8 @@ async def post_predict(body: PredictRequest, request: Request) -> Any:
             size_bytes=entry.size_bytes,
         ),
         cache_info=PredictCacheInfo(hit=hit),
+        start_time=_start,
     )
-    return response
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -389,6 +459,9 @@ async def predict_via_alias(
     """
     settings = get_settings()  # cached singleton
 
+    _start = time.monotonic()
+    alias = f"{body.model_name}@{body.alias}"
+
     # ── 0. Guard — alias resolver must be wired ──────────────────────
     resolver: AliasResolver | None = getattr(request.app.state, "alias_resolver", None)
     if resolver is None:
@@ -417,6 +490,7 @@ async def predict_via_alias(
             "alias resolution DB error",
             extra={"model_name": body.model_name, "alias": body.alias, "err": str(err)},
         )
+        predict_requests.labels(path="alias", task="unknown", code="RESOLUTION_FAILED").inc()
         return _error_response(ModelDownloadFailedError(
             f"Alias resolution failed: {err}"
         ))
@@ -533,6 +607,9 @@ async def predict_via_alias(
     except Exception as err:  # noqa: BLE001
         return _error_response(ModelLoadFailedError(str(err)))
 
+    # ── M4.3 metrics: cache hit/miss ──────────────────────────────
+    metrics_cache_hit.labels(hit="true" if hit else "false").inc()
+
     # ── 6. Predict ───────────────────────────────────────────────────
     try:
         result: PredictResult = adapter.predict(entry.model, X)
@@ -546,16 +623,20 @@ async def predict_via_alias(
                 "version": resolved.version_number,
             },
         )
+        predict_requests.labels(path="alias", task=resolved.task, code="PREDICT_FAILED").inc()
+        predict_latency.labels(path="alias").observe(time.monotonic() - _start)
         return _error_response(PredictDispatchError(str(err)))
 
     # ── 7. Task alignment check ────────────────────────────────────
     try:
         _validate_task_matches_result(resolved.task, result)  # type: ignore[arg-type]
     except PredictError as err:
+        predict_requests.labels(path="alias", task=resolved.task, code=err.code).inc()
+        predict_latency.labels(path="alias").observe(time.monotonic() - _start)
         return _error_response(err)
 
     # ── 8. Assemble response ─────────────────────────────────────────
-    # Build a synthetic PredictRequest-compatible object for _assemble_response.
+    # Build a synthetic PredictRequest-compatible object for _predict_response.
     @dataclasses.dataclass
     class _AliasReq:
         workspace_id: object
@@ -575,7 +656,13 @@ async def predict_via_alias(
         instances=list(body.instances),
         signature_inputs=signature,
     )
-    response = _assemble_response(
+
+    # ── M4.3 metrics: success + latency ────────────────────────────
+    elapsed = time.monotonic() - _start
+    predict_requests.labels(path="alias", task=resolved.task, code="ok").inc()
+    predict_latency.labels(path="alias").observe(elapsed)
+
+    return _predict_response(
         req=alias_req,  # type: ignore[arg-type]
         result=result,
         model_info=PredictModelInfo(
@@ -585,5 +672,6 @@ async def predict_via_alias(
             size_bytes=entry.size_bytes,
         ),
         cache_info=PredictCacheInfo(hit=hit),
+        alias=alias,
+        start_time=_start,
     )
-    return response

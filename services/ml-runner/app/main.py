@@ -26,7 +26,9 @@ from .routers import materialize as materialize_router
 from .routers import predict as predict_router
 from .routers import train as train_router
 from .serving.alias_resolver import AliasResolver
+from fastapi.responses import PlainTextResponse
 from .serving.invalidator import CacheInvalidator
+from .serving.metrics import alias_invalidations, legacy_registry_hits
 from .serving.model_cache import ModelCache, _DownloadInfo
 from .storage import download_file_from_signed_url, upload_file_to_signed_url
 from .training.persist import load_model
@@ -182,6 +184,22 @@ app.include_router(materialize_router.router)
 app.include_router(train_router.router)
 app.include_router(jobs_router.router)
 app.include_router(predict_router.router)
+
+
+@app.get("/metrics")
+async def prometheus_metrics() -> PlainTextResponse:
+    """Prometheus /metrics endpoint.
+
+    Exposes all registered ``ml_*`` counters and histograms in
+    OpenMetrics text format.  Scraped by Prometheus or consumed
+    by any OpenMetrics-compatible collector.
+    """
+    from prometheus_client import generate_latest
+
+    return PlainTextResponse(
+        content=generate_latest().decode("utf-8"),
+        media_type="text/plain; version=0.0.4",
+    )
 
 
 @app.get("/health")

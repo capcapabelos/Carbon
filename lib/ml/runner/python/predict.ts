@@ -209,6 +209,22 @@ export async function predictViaPython(
 // resolution logic lives in Python.
 
 
+/**
+ * Result metadata returned by :func:`predictViaAliasWithFallback`.
+ * Tracks which code path served the request so operators can monitor
+ * migration progress (M4.2 dual-read pattern).
+ */
+export interface PredictViaAliasResult {
+  /** The predict response body. */
+  response: PredictResponse;
+  /**
+   * ``"alias"`` if the request was served by the new ``/predict/alias``
+   * path; ``"legacy"`` if it fell back to ``POST /predict``.
+   */
+  resolvedBy: 'alias' | 'legacy';
+}
+
+
 /** Input for the alias-based route. */
 export interface PredictViaAliasInput {
   workspaceId: string;
@@ -327,6 +343,109 @@ export async function predictViaAlias(
     );
   }
   return parsed;
+}
+
+
+// ──────────────────────────────────────────────────────────────────
+// M4.2 — Dual-read backwards compatible predict
+// ──────────────────────────────────────────────────────────────────
+//
+// ``predictViaAliasWithFallback`` tries the new ``/predict/alias`` path
+// first. If the runner returns ``ALIAS_NOT_FOUND`` the function falls
+// back to the legacy ``predictViaPython`` path.
+//
+// This lets operators deploy the alias resolver + Python-side signed-URL
+// minting without migrating every caller in one shot. The returned
+// ``PredictViaAliasResult.resolvedBy`` field (\`"alias"\` or \`"legacy"\`)
+// enables dashboards to track the migration progress and know exactly
+// when the legacy path can be retired.
+
+
+/** Input for :func:`predictViaAliasWithFallback`. */
+export interface PredictViaAliasWithFallbackInput {
+  /** Alias input — required (always try the new path first). */
+  alias: PredictViaAliasInput;
+  /**
+   * Legacy fallback input — only used when the alias path returns
+   * ``ALIAS_NOT_FOUND``. If omitted, a not-found alias propagates
+   * as-is (no fallback attempted).
+   */
+  legacy?: PredictViaPythonInput;
+}
+
+/** Options for :func:`predictViaAliasWithFallback`. */
+export interface PredictViaAliasWithFallbackOptions {
+  runnerUrl: string;
+  token: string;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+
+  // Test injection points
+  fetchImpl?: typeof fetch;
+  mintModelDownloadUrl?: PredictViaPythonOptions['mintModelDownloadUrl'];
+}
+
+
+/**
+ * Dual-read predict: try ``/predict/alias`` first, fall back to
+ * ``POST /predict`` (``predictViaPython``) when the alias isn't found.
+ *
+ * Returns a :class:`PredictViaAliasResult` that includes the response
+ * body and a ``resolvedBy`` flag so consumers can emit observability
+ * events without parsing the alias response twice.
+ *
+ * @example
+ * ```ts
+ * const { response, resolvedBy } = await predictViaAliasWithFallback(
+ *   {
+ *     alias: { workspaceId, modelName: 'churn', alias: 'production', instances },
+ *     legacy: {
+ *       workspaceId, modelId: resolvedModelId, version: 3,
+ *       algorithm: 'xgboost_classifier', task: 'binary_classification',
+ *       signatureInputs, instances,
+ *     },
+ *   },
+ *   { runnerUrl: env.ML_RUNNER_URL, token: env.ML_RUNNER_TOKEN },
+ * );
+ *
+ * if (resolvedBy === 'legacy') {
+ *   metrics.increment('legacy_registry_hits');
+ * }
+ * ```
+ */
+export async function predictViaAliasWithFallback(
+  input: PredictViaAliasWithFallbackInput,
+  opts: PredictViaAliasWithFallbackOptions,
+): Promise<PredictViaAliasResult> {
+  try {
+    const response = await predictViaAlias(input.alias, {
+      runnerUrl:    opts.runnerUrl,
+      token:        opts.token,
+      signal:       opts.signal,
+      timeoutMs:    opts.timeoutMs,
+      fetchImpl:    opts.fetchImpl,
+    });
+    return { response, resolvedBy: 'alias' };
+  } catch (err) {
+    // Only ALIAS_NOT_FOUND triggers fallback — everything else
+    // propagates so the caller sees the real error.
+    if (
+      err instanceof RunnerPredictError &&
+      err.code === 'ALIAS_NOT_FOUND' &&
+      input.legacy != null
+    ) {
+      const response = await predictViaPython(input.legacy, {
+        runnerUrl:            opts.runnerUrl,
+        token:                opts.token,
+        signal:               opts.signal,
+        timeoutMs:            opts.timeoutMs,
+        fetchImpl:            opts.fetchImpl,
+        mintModelDownloadUrl: opts.mintModelDownloadUrl,
+      });
+      return { response, resolvedBy: 'legacy' };
+    }
+    throw err;
+  }
 }
 
 

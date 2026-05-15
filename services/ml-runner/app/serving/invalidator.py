@@ -38,6 +38,8 @@ from typing import TYPE_CHECKING
 
 import psycopg  # psycopg3
 
+from app.serving.metrics import alias_invalidations
+
 if TYPE_CHECKING:
     from app.serving.alias_resolver import AliasResolver
     from app.serving.model_cache import ModelCache
@@ -197,6 +199,7 @@ class CacheInvalidator:
             return
 
         self._alias_resolver.invalidate(model_id, alias)
+        alias_invalidations.labels(reason="alias_changed").inc()
         logger.debug(
             "alias invalidated via notify",
             extra={"model_id": model_id, "alias": alias},
@@ -213,6 +216,7 @@ class CacheInvalidator:
 
         # 1. Evict alias cache entries pointing to this version.
         self._alias_resolver.invalidate_version(version_id)
+        alias_invalidations.labels(reason="version_archived").inc()
 
         # 2. Evict the loaded model object from ModelCache.
         #    ModelCache is keyed by (workspace_id, model_id, version_number);

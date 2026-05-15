@@ -20,7 +20,10 @@ import {
   RunnerTimeoutError,
 } from './errors';
 import {
+  predictViaAlias,
+  predictViaAliasWithFallback,
   predictViaPython,
+  type PredictViaAliasInput,
   type PredictViaPythonInput,
   type PredictViaPythonOptions,
 } from './predict';
@@ -371,6 +374,168 @@ describe('predictViaPython — abort + timeout', () => {
 
     await expect(promise).rejects.toBeInstanceOf(RunnerAbortError);
   });
+
+// ──────────────────────────────────────────────────────────────────
+// M4.2 — Dual-read fallback
+// ──────────────────────────────────────────────────────────────────
+
+
+describe('predictViaAliasWithFallback — dual-read', () => {
+  const aliasInput: PredictViaAliasInput = {
+    workspaceId: 'ws-1',
+    modelName: 'churn',
+    alias: 'production',
+    instances: [{ age: 30 }],
+    validate: 'soft',
+  };
+
+  const legacyInput: PredictViaPythonInput = {
+    workspaceId: 'ws-1',
+    modelId: 'm-1',
+    version: 3,
+    algorithm: 'xgboost_classifier',
+    task: 'binary_classification',
+    signatureInputs: [{ name: 'age', type: 'integer' }],
+    instances: [{ age: 30 }],
+  };
+
+  const okAliasResponse: PredictResponseClassification = {
+    task: 'binary_classification',
+    n_instances: 1,
+    model: { id: 'm-1', version: 3, sha256: 's', size_bytes: 100 },
+    cache: { hit: true },
+    predictions: [1],
+    probabilities: [[0.1, 0.9]],
+    classes: [0, 1],
+  };
+
+  const okLegacyResponse: PredictResponseClassification = {
+    task: 'binary_classification',
+    n_instances: 1,
+    model: { id: 'm-1', version: 3, sha256: 's', size_bytes: 100 },
+    cache: { hit: false },
+    predictions: [1],
+    probabilities: [[0.1, 0.9]],
+    classes: [0, 1],
+  };
+
+  it('happy path: alias resolves → resolvedBy="alias" (no fallback)', async () => {
+    // predictViaAlias succeeds → predictViaPython never called
+    const fetchImpl = vi.fn(async () =>
+      new Response(JSON.stringify(okAliasResponse), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const mint = vi.fn();
+
+    const result = await predictViaAliasWithFallback(
+      { alias: aliasInput, legacy: legacyInput },
+      { runnerUrl: 'http://runner.local', token: 'tok', fetchImpl, mintModelDownloadUrl: mint },
+    );
+
+    expect(result.resolvedBy).toBe('alias');
+    expect(result.response).toEqual(okAliasResponse);
+    // Only one call to /predict/alias, not two
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const url = fetchImpl.mock.calls[0][0];
+    expect(url).toContain('/predict/alias');
+    // Legacy mint function should NOT be called
+    expect(mint).not.toHaveBeenCalled();
+  });
+
+  it('alias returns ALIAS_NOT_FOUND + legacy provided → fallback, resolvedBy="legacy"', async () => {
+    // First call: alias fails with 404 ALIAS_NOT_FOUND
+    // Second call: legacy /predict succeeds
+    const fetchImpl = vi.fn()
+      .mockImplementationOnce(async () =>
+        new Response(JSON.stringify({ code: 'ALIAS_NOT_FOUND', message: 'not found' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockImplementationOnce(async () =>
+        new Response(JSON.stringify(okLegacyResponse), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    const mint = vi.fn(async () => 'https://signed.example/model.joblib?t=abc');
+
+    const result = await predictViaAliasWithFallback(
+      { alias: aliasInput, legacy: legacyInput },
+      { runnerUrl: 'http://runner.local', token: 'tok', fetchImpl, mintModelDownloadUrl: mint },
+    );
+
+    expect(result.resolvedBy).toBe('legacy');
+    expect(result.response).toEqual(okLegacyResponse);
+    // Two calls: alias path then legacy
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    // Legacy mint function WAS called
+    expect(mint).toHaveBeenCalledTimes(1);
+  });
+
+  it('alias returns ALIAS_NOT_FOUND but no legacy input → error propagates', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(JSON.stringify({ code: 'ALIAS_NOT_FOUND', message: 'not found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await expect(
+      predictViaAliasWithFallback(
+        { alias: aliasInput },  // ← no .legacy
+        { runnerUrl: 'http://runner.local', token: 'tok', fetchImpl },
+      ),
+    ).rejects.toBeInstanceOf(RunnerPredictError);
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('alias returns non-ALIAS_NOT_FOUND error (e.g. 503) → error propagates, no fallback', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(JSON.stringify({
+        code: 'SERVICE_UNAVAILABLE',
+        message: 'Alias resolver not configured',
+      }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await expect(
+      predictViaAliasWithFallback(
+        { alias: aliasInput, legacy: legacyInput },
+        { runnerUrl: 'http://runner.local', token: 'tok', fetchImpl },
+      ),
+    ).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+
+    // Only one call attempted — no fallback
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('alias fails with network error (e.g. ECONNREFUSED) → RunnerStreamError, no fallback', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new Error('ECONNREFUSED');
+    });
+
+    await expect(
+      predictViaAliasWithFallback(
+        { alias: aliasInput, legacy: legacyInput },
+        { runnerUrl: 'http://runner.local', token: 'tok', fetchImpl },
+      ),
+    ).rejects.toBeInstanceOf(RunnerStreamError);
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+// ──────────────────────────────────────────────────────────────────
+// Abort + timeout
+// ──────────────────────────────────────────────────────────────────
+
 
   it('timeoutMs elapsed → RunnerTimeoutError', async () => {
     const fetchImpl: typeof fetch = vi.fn(async (_url, init) => {

@@ -128,6 +128,14 @@ def test_happy_path_returns_200():
     assert data["task"] == "binary_classification"
     assert data["n_instances"] == 1
 
+    # M4.1 — observability headers
+    assert resp.headers.get("X-Model-Version") is not None
+    assert "@v3" in resp.headers.get("X-Model-Version", "")
+    assert resp.headers.get("X-Model-Alias") == "churn@production"
+    assert resp.headers.get("X-Cache-Hit") == "true"
+    assert resp.headers.get("X-Predict-Duration") is not None
+    assert int(resp.headers.get("X-Predict-Duration", "0")) >= 0
+
 
 def test_alias_not_found_returns_404():
     with TestClient(app) as client:
