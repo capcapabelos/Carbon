@@ -77,8 +77,24 @@ def _make_pool(query_result=None) -> MagicMock:
 
 
 def _db_row(resolved: ResolvedAlias) -> tuple:
-    """Build the raw DB tuple the SQL query would return for *resolved*."""
+    """Build the raw DB tuple the SQL query would return for *resolved*.
+    Matches the 7-column ``_RESOLVE_SQL`` output."""
     return (
+        resolved.version_id,
+        resolved.version_number,
+        resolved.artifact_uri,
+        resolved.artifact_hash,
+        resolved.signature_inputs,
+        resolved.algorithm,
+        resolved.model_id,
+    )
+
+
+def _db_row_legacy(resolved: ResolvedAlias) -> tuple:
+    """Build the raw DB tuple for ``_RESOLVE_LEGACY_SQL`` (9 columns)."""
+    return (
+        "ws1",                           # workspace_id
+        "model1",                         # model_name
         resolved.version_id,
         resolved.version_number,
         resolved.artifact_uri,
@@ -238,3 +254,93 @@ async def test_stats_tracking():
     assert stats.misses == 1
     assert stats.hits == 2
     assert stats.hit_rate() == pytest.approx(2 / 3)
+
+
+@pytest.mark.asyncio
+async def test_prewarm_reserved_populates_cache():
+    """Prewarming should populate cache entries for production and staging."""
+    expected = _make_resolved()
+    pool, cur = _make_pool(query_result=_db_row(expected))
+    resolver = AliasResolver(pg_pool=pool, max_entries=10)
+
+    attempted, succeeded = await resolver.prewarm_reserved(
+        workspace_id="ws1",
+        model_names=["model1"],
+    )
+
+    # 2 aliases (production, staging) for 1 model = 2 attempts
+    assert attempted == 2
+    assert succeeded == 2
+    assert resolver.size() == 2
+    # Both keys should be in cache
+    key_prod = AliasCacheKey("ws1", "model1", "production")
+    key_stag = AliasCacheKey("ws1", "model1", "staging")
+    assert key_prod in resolver._cache
+    assert key_stag in resolver._cache
+
+
+@pytest.mark.asyncio
+async def test_prewarm_reserved_handles_missing_aliases_gracefully():
+    """Aliases not in the DB should not prevent other prewarm calls."""
+    pool, cur = _make_pool(query_result=None)  # No rows → both return None
+    resolver = AliasResolver(pg_pool=pool, max_entries=10)
+
+    attempted, succeeded = await resolver.prewarm_reserved(
+        workspace_id="ws1",
+        model_names=["ghost_model"],
+    )
+
+    assert attempted == 2
+    assert succeeded == 0  # both returned None
+    assert resolver.size() == 0  # nothing cached
+
+
+@pytest.mark.asyncio
+async def test_prewarm_reserved_handles_db_error_gracefully():
+    """A DB error on prewarm should not raise — just return (attempted, 0)."""
+    pool = MagicMock()
+    resolver = AliasResolver(pg_pool=pool, max_entries=10)
+
+    async def _fail(*args, **kwargs):
+        raise ValueError("simulated DB error")
+
+    with patch.object(resolver, "_query_db", side_effect=_fail):
+        attempted, succeeded = await resolver.prewarm_reserved(
+            workspace_id="ws1",
+            model_names=["m1"],
+        )
+
+    assert attempted == 2
+    assert succeeded == 0
+
+
+@pytest.mark.asyncio
+async def test_resolve_legacy_success():
+    """_resolve_legacy should resolve via model_id + version."""
+    expected = _make_resolved()
+    pool, cur = _make_pool(query_result=_db_row_legacy(expected))
+    resolver = AliasResolver(pg_pool=pool, max_entries=10)
+
+    result = await resolver._resolve_legacy(
+        workspace_id="ws1",
+        model_id="model-abc",
+        version=1,
+    )
+
+    assert result == expected
+    assert result.version_number == 1
+    assert result.model_id == "model-abc"
+
+
+@pytest.mark.asyncio
+async def test_resolve_legacy_not_found_returns_none():
+    """_resolve_legacy should return None when no row matches."""
+    pool, _ = _make_pool(query_result=None)
+    resolver = AliasResolver(pg_pool=pool, max_entries=10)
+
+    result = await resolver._resolve_legacy(
+        workspace_id="ws1",
+        model_id="nonexistent",
+        version=99,
+    )
+    assert result is None

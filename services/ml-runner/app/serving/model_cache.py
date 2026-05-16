@@ -76,6 +76,9 @@ class ModelCacheEntry:
 
     ``file_path`` is the local copy on disk; the cache owns its
     lifecycle and unlinks it on eviction.
+    ``version_id`` is the registry UUID stored so that
+    :meth:`ModelCache.evict_by_version_id` can locate this entry
+    without keeping a separate index.
     """
 
     model: Any
@@ -83,6 +86,7 @@ class ModelCacheEntry:
     sha256: str
     size_bytes: int
     cached_at_ms: int
+    version_id: str = ""  # populated from ResolvedAlias.version_id; empty on legacy path
 
 
 @dataclass
@@ -160,6 +164,9 @@ class ModelCache:
         self._entries: OrderedDict[ModelCacheKey, ModelCacheEntry] = OrderedDict()
         self._locks: dict[ModelCacheKey, asyncio.Lock] = {}
         self._lock_creation_lock = asyncio.Lock()
+        # Separate coarse lock used only for bulk eviction scans so that
+        # the hot per-key path (get_or_load) never contends on it.
+        self._eviction_lock = asyncio.Lock()
         self._stats = CacheStats()
 
     # ── Public API ────────────────────────────────────────────
@@ -171,12 +178,17 @@ class ModelCache:
         signed_url: str,
         expected_sha256: Optional[str] = None,
         expected_class: Optional[type] = None,
+        version_id: str = "",
     ) -> ModelCacheEntry:
         """Return a cached model or download+load on miss.
 
         Concurrent calls with the same key share the per-key lock so
         only one worker pays the download cost; the rest wait and pick
         up the entry on the post-lock recheck.
+
+        ``version_id`` is the registry UUID for the version; supply it
+        so :meth:`evict_by_version_id` can locate the entry without a
+        secondary index.
         """
         # Fast path — no lock needed for a hit.
         cached = self._cache_lookup(key, mark_hit=True)
@@ -196,6 +208,7 @@ class ModelCache:
                 signed_url=signed_url,
                 expected_sha256=expected_sha256,
                 expected_class=expected_class,
+                version_id=version_id,
             )
             self._entries[key] = entry
             self._evict_if_needed()
@@ -217,6 +230,40 @@ class ModelCache:
         """Lookup that does NOT touch LRU order or stats. For tests
         and introspection only."""
         return key in self._entries
+
+    async def evict_by_version_id(self, version_id: str) -> int:
+        """Evict all cache entries whose ``version_id`` matches.
+
+        Called by :class:`app.serving.invalidator.CacheInvalidator` on
+        ``ml_version_archived`` notifications.  Uses a snapshot of keys
+        so the OrderedDict is never mutated during iteration.
+
+        Returns the number of entries evicted.
+        """
+        async with self._eviction_lock:
+            # Snapshot keys to avoid mutating the dict during iteration.
+            to_evict = [
+                k for k, v in self._entries.items()
+                if v.version_id == version_id
+            ]
+            evicted = 0
+            for key in to_evict:
+                entry = self._entries.pop(key, None)
+                if entry is not None:
+                    self._safe_unlink(entry.file_path)
+                    self._locks.pop(key, None)
+                    self._stats.evictions += 1
+                    evicted += 1
+                    logger.info(
+                        "model cache evicted by version archival",
+                        extra={
+                            "version_id": version_id,
+                            "workspace_id": key.workspace_id,
+                            "model_id": key.model_id,
+                            "version": key.version,
+                        },
+                    )
+        return evicted
 
     def clear(self) -> None:
         """Drop all entries and unlink local files. Used in tests and
@@ -260,6 +307,7 @@ class ModelCache:
         signed_url: str,
         expected_sha256: Optional[str],
         expected_class: Optional[type],
+        version_id: str = "",
     ) -> ModelCacheEntry:
         target_path = self._cache_dir / _local_filename(key)
 
@@ -268,7 +316,16 @@ class ModelCache:
         )
 
         try:
+            from app.serving.metrics import artifact_load_duration
+            _load_start = time.monotonic()
             model = self._load_fn(target_path, expected_class=expected_class)
+            elapsed_ms = (time.monotonic() - _load_start) * 1000
+            
+            adapter_class = type(model).__name__ if not isinstance(model, type) else model.__name__
+            if expected_class:
+                adapter_class = expected_class.__name__
+                
+            artifact_load_duration.labels(adapter_class=adapter_class).observe(elapsed_ms)
         except Exception:
             self._safe_unlink(target_path)
             raise
@@ -279,6 +336,7 @@ class ModelCache:
             sha256=download_info.sha256,
             size_bytes=download_info.bytes_downloaded,
             cached_at_ms=int(time.time() * 1000),
+            version_id=version_id,
         )
 
     def _evict_if_needed(self) -> None:
@@ -336,3 +394,4 @@ __all__ = [
     "LoadFn",
     "_DownloadInfo",
 ]
+

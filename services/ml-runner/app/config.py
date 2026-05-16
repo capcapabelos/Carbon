@@ -82,7 +82,7 @@ class Settings(BaseSettings):
     # Storage bucket where model artifacts are persisted.
     ml_models_bucket: str = "ml-models"
     # Lifetime of minted signed download URLs in seconds.
-    signed_url_ttl_seconds: int = 600
+    signed_url_ttl_seconds: int = 300
 
     # ── M4 Serving — Alias resolver LRU ─────────────────────────
     # Maximum number of (workspace, model_name, alias) → version

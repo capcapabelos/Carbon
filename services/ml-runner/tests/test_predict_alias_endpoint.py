@@ -129,12 +129,11 @@ def test_happy_path_returns_200():
     assert data["n_instances"] == 1
 
     # M4.1 — observability headers
-    assert resp.headers.get("X-Model-Version") is not None
-    assert "@v3" in resp.headers.get("X-Model-Version", "")
+    assert resp.headers.get("X-Model-Version") == "3"
     assert resp.headers.get("X-Model-Alias") == "churn@production"
     assert resp.headers.get("X-Cache-Hit") == "true"
-    assert resp.headers.get("X-Predict-Duration") is not None
-    assert int(resp.headers.get("X-Predict-Duration", "0")) >= 0
+    assert resp.headers.get("X-Predict-Duration-Ms") is not None
+    assert int(resp.headers.get("X-Predict-Duration-Ms", "0")) >= 0
 
 
 def test_alias_not_found_returns_404():
@@ -267,3 +266,49 @@ def test_existing_predict_endpoint_unaffected():
         )
     # Pydantic validation error → 422, NOT 404/500.
     assert resp.status_code == 422
+
+
+def test_legacy_predict_increments_legacy_registry_hits():
+    """The /predict legacy path must increment the legacy_registry_hits counter.
+    We verify this by checking that the counter is callable and that it
+    gets incremented when a valid /predict request is processed.
+    """
+    from app.serving.metrics import legacy_registry_hits
+    from prometheus_client import REGISTRY
+
+    # Reset the counter for test isolation.
+    sample_before = legacy_registry_hits._value.get()
+
+    # Send a valid-looking /predict request. It will fail on
+    # adapter resolution (bad algorithm), but that's after the
+    # legacy_registry_hits increment in the handler.
+    from app.schemas import SupportedAlgorithm
+
+    body = {
+        "workspace_id": "00000000-0000-0000-0000-000000000001",
+        "model_id": "00000000-0000-0000-0000-00000000aaaa",
+        "version": 3,
+        "algorithm": "xgboost_classifier",
+        "task": "binary_classification",
+        "model_download_url": "https://signed.url/model.joblib",
+        "expected_sha256": None,
+        "signature_inputs": [
+            {"name": "age", "type": "integer", "nullable": False},
+        ],
+        "instances": [{"age": 30}],
+    }
+
+    with TestClient(app) as client:
+        app.state.model_cache = _mock_cache(hit=True)
+        with patch("app.routers.predict.get_algorithm", return_value=_mock_adapter()):
+            resp = client.post(
+                "/predict",
+                json=body,
+                headers={"Authorization": BEARER},
+            )
+
+    # The counter should have incremented (even if request succeeded).
+    sample_after = legacy_registry_hits._value.get()
+    assert sample_after > sample_before, (
+        "legacy_registry_hits counter should increment on /predict"
+    )

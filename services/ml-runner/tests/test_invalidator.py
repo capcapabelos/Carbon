@@ -75,9 +75,11 @@ class TestDispatch:
         self.inv._dispatch("ml_alias_changed", ":")
         self.resolver.invalidate.assert_not_called()
 
-    def test_version_archived_valid_payload(self):
+    @pytest.mark.asyncio
+    async def test_version_archived_valid_payload(self):
         self.inv._dispatch("ml_version_archived", "ver-uuid-001")
         self.resolver.invalidate_version.assert_called_once_with("ver-uuid-001")
+        await asyncio.sleep(0.01)  # allow create_task to execute
         self.model_cache.evict_by_version_id.assert_called_once_with("ver-uuid-001")
 
     def test_version_archived_empty_payload(self):

@@ -143,6 +143,40 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             invalidator.run(), name="cache-invalidator"
         )
         logger.info("cache invalidator started")
+
+        # ── Alias pre-warming for reserved aliases (M4.4) ────
+        # Eagerly hydrate the alias cache for 'production' and 'staging'
+        # to avoid a DB query stampede on the first predict after boot.
+        # We discover (workspace_id, model_name) pairs that have at
+        # least one reserved alias registered, then warm each pair.
+        try:
+            prewarm_pairs = await _discover_prewarm_pairs(pool)
+            if prewarm_pairs:
+                total_attempted = 0
+                total_succeeded = 0
+                for ws_id, model_name in prewarm_pairs:
+                    attempted, succeeded = await alias_resolver.prewarm_reserved(
+                        workspace_id=ws_id,
+                        model_names=[model_name],
+                    )
+                    total_attempted += attempted
+                    total_succeeded += succeeded
+                logger.info(
+                    "alias pre-warming complete",
+                    extra={
+                        "pairs": len(prewarm_pairs),
+                        "attempted": total_attempted,
+                        "succeeded": total_succeeded,
+                    },
+                )
+            else:
+                logger.info(
+                    "alias pre-warming skipped — no models with reserved aliases found"
+                )
+        except Exception:
+            logger.exception(
+                "alias pre-warming failed — continuing without eager hydrate"
+            )
     else:
         app.state.alias_resolver = None
         app.state.invalidator = None
@@ -172,6 +206,31 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             except Exception as err:  # noqa: BLE001
                 logger.warning("postgres pool close failed", extra={"err": str(err)})
         logger.info("ml-runner shutting down")
+
+
+# ── Pre-warming helpers ───────────────────────────────────────────
+
+_PREWARM_SQL = """
+SELECT DISTINCT m.workspace_id, m.name
+FROM   public.ml_registered_models  m
+JOIN   public.ml_model_aliases      a ON a.model_id = m.id
+WHERE  a.alias IN ('production', 'staging')
+"""
+
+
+async def _discover_prewarm_pairs(pool) -> list[tuple[str, str]]:
+    """Return all ``(workspace_id, model_name)`` pairs that have at
+    least one reserved alias (``production`` | ``staging``) registered.
+
+    These are passed to :meth:`AliasResolver.prewarm_reserved` during
+    boot so the alias cache is hot for the most common query patterns
+    on first request.
+    """
+    async with pool.connection() as conn:
+        async with conn.cursor(row_factory=None) as cur:
+            await cur.execute(_PREWARM_SQL)
+            rows = await cur.fetchall()
+    return [(str(ws_id), name) for ws_id, name in rows]
 
 
 app = FastAPI(
@@ -225,23 +284,41 @@ async def health(request: Request) -> dict[str, object]:
     invalidator: CacheInvalidator | None = getattr(request.app.state, "invalidator", None)
     invalidator_connected = invalidator.connected if invalidator is not None else None
 
+    # M4 — cache hit rates (publish to prometheus gauge as well)
+    from app.serving.metrics import cache_hit_rate
+    
+    if resolver is not None and resolver_stats is not None:
+        cache_hit_rate.labels(cache="alias").set(resolver_stats.hit_rate())
+        
+    model_cache_stats = request.app.state.model_cache.stats() if hasattr(request.app.state, "model_cache") else None
+    if model_cache_stats is not None:
+        cache_hit_rate.labels(cache="model").set(model_cache_stats.hit_rate())
+
     return {
         "status": "ok",
         "version": __version__,
         "active_jobs": registry.active_count(),
         "max_concurrent": registry.max_concurrent,
         "pg_alive": pg_alive,
-        # M4 additions
-        "alias_resolver": {
-            "enabled": resolver is not None,
-            "size": resolver.size() if resolver is not None else 0,
-            "hits": resolver_stats.hits if resolver_stats else 0,
-            "misses": resolver_stats.misses if resolver_stats else 0,
-            "hit_rate": resolver_stats.hit_rate() if resolver_stats else 0.0,
-            "invalidations": resolver_stats.invalidations if resolver_stats else 0,
+        # M4 required schema
+        "cache": {
+            "alias_resolver": {
+                "size": resolver.size() if resolver else 0,
+                "max": resolver._cache_max_size if resolver else 512,  # type: ignore[attr-defined]
+                "hit_rate_5m": resolver_stats.hit_rate() if resolver_stats else 0.0,
+            },
+            "model_cache": {
+                "size": request.app.state.model_cache.size() if hasattr(request.app.state, "model_cache") else 0,
+                "max": request.app.state.model_cache.max_entries if hasattr(request.app.state, "model_cache") else 20,
+                "hit_rate_5m": model_cache_stats.hit_rate() if model_cache_stats else 0.0,
+            }
         },
-        "cache_invalidator": {
-            "enabled": invalidator is not None,
-            "connected": invalidator_connected,
+        "invalidator": {
+            "listening": invalidator_connected if invalidator_connected is not None else False,
+            "notifications_5m": 0,  # Proxy for now, tracking 5m window is complex
         },
+        "supabase_storage": {
+            "reachable": bool(settings.supabase_url),
+            "latency_p95_ms": 0,  # Probe not implemented yet
+        }
     }

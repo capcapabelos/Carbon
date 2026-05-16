@@ -105,25 +105,30 @@ class CacheInvalidator:
             while not self._stop.is_set():
                 try:
                     await self._listen_loop()
-                    # _listen_loop exits cleanly only when _stop is set.
-                    break
                 except asyncio.CancelledError:
                     break
                 except Exception as exc:  # noqa: BLE001
-                    self._connected = False
                     logger.warning(
                         "cache invalidator connection lost — reconnecting",
                         extra={"error": str(exc), "backoff_s": backoff},
                     )
-                    try:
-                        await asyncio.wait_for(
-                            self._stop.wait(), timeout=backoff
-                        )
-                        # Stop was requested during the backoff.
-                        break
-                    except asyncio.TimeoutError:
-                        pass
-                    backoff = _next_backoff(backoff)
+                finally:
+                    self._connected = False
+
+                if self._stop.is_set():
+                    break
+                    
+                # We either caught an exception or _listen_loop exited cleanly
+                # (e.g. PG orderly shutdown). Either way, we must backoff.
+                try:
+                    await asyncio.wait_for(
+                        self._stop.wait(), timeout=backoff
+                    )
+                    break  # Stop was requested during the backoff
+                except asyncio.TimeoutError:
+                    pass
+                    
+                backoff = _next_backoff(backoff)
         finally:
             self._connected = False
             self._stopped.set()
@@ -219,11 +224,19 @@ class CacheInvalidator:
         alias_invalidations.labels(reason="version_archived").inc()
 
         # 2. Evict the loaded model object from ModelCache.
-        #    ModelCache is keyed by (workspace_id, model_id, version_number);
-        #    we don't have those here.  We ask the cache to evict by version_id
-        #    string — ModelCache.evict_by_version_id() does a linear scan.
-        if hasattr(self._model_cache, "evict_by_version_id"):
-            self._model_cache.evict_by_version_id(version_id)
+        #    ModelCache.evict_by_version_id is async; schedule it on the
+        #    running event loop so we don't block this sync dispatch callback.
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(
+                self._model_cache.evict_by_version_id(version_id),
+                name=f"evict-version-{version_id[:8]}",
+            )
+        except RuntimeError:
+            # No running loop (e.g. during testing outside asyncio context).
+            # Fall back to checking if the cache supports a sync evict path.
+            if hasattr(self._model_cache, "evict_by_version_id_sync"):
+                self._model_cache.evict_by_version_id_sync(version_id)  # type: ignore[attr-defined]
 
         logger.info(
             "version archived — caches evicted",

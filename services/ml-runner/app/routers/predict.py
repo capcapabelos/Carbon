@@ -84,6 +84,33 @@ router = APIRouter()
 
 
 # ──────────────────────────────────────────────────────────────────
+# Module-level helper types (moved here from inside the handler to
+# avoid per-request class creation — fixes M4 audit finding RR-3)
+# ──────────────────────────────────────────────────────────────────
+
+import dataclasses as _dc
+
+
+@_dc.dataclass
+class _AliasBody:
+    """Minimal PredictRequest-like object for _build_dataframe on the alias path."""
+    signature_inputs: list
+    instances: list
+
+
+@_dc.dataclass
+class _AliasReq:
+    """Synthetic PredictRequest-like object for _predict_response on the alias path."""
+    workspace_id: object
+    model_id: object
+    version: int
+    algorithm: str
+    task: str
+    instances: list
+    signature_inputs: list
+
+
+# ──────────────────────────────────────────────────────────────────
 # HTTP status mapping
 # ──────────────────────────────────────────────────────────────────
 
@@ -259,26 +286,31 @@ def _build_body(
 
 def _predict_response(
     *,
-    req: PredictRequest,
+    req,
     result: PredictResult,
     model_info: PredictModelInfo,
     cache_info: PredictCacheInfo,
     alias: str | None = None,
+    model_name: str | None = None,
+    adapter_class: str | None = None,
     start_time: float,
 ) -> JSONResponse:
     """Wrap :func:`_build_body` in a :class:`JSONResponse` with
     observability headers.
 
-    Headers injected
-    -----------------
+    Headers injected (M4 §9)
+    -------------------------
+    ``X-Model-Name``
+        Model name string (alias path only).
     ``X-Model-Version``
-        ``<model_id>@v<version>`` — unique addressable model identity.
+        Plain integer version number (spec §9).
     ``X-Model-Alias``
-        The alias string that resolved to this version (only present on
-        the ``/predict/alias`` path).
+        The alias string that resolved to this version (alias path only).
+    ``X-Model-Adapter``
+        Adapter/algorithm class name.
     ``X-Cache-Hit``
-        ``"true"`` or ``"false"`` — did the model come from memory?
-    ``X-Predict-Duration``
+        ``"true"`` or ``"false"``.
+    ``X-Predict-Duration-Ms``
         Wall-clock millisecond duration of the full predict handler.
     """
     body = _build_body(
@@ -290,12 +322,16 @@ def _predict_response(
     duration_ms = round((time.monotonic() - start_time) * 1000)
 
     headers: dict[str, str] = {
-        "X-Model-Version": f"{model_info.id}@v{model_info.version}",
+        "X-Model-Version": str(model_info.version),  # integer only per M4 §9
         "X-Cache-Hit": "true" if cache_info.hit else "false",
-        "X-Predict-Duration": str(duration_ms),
+        "X-Predict-Duration-Ms": str(duration_ms),
     }
     if alias is not None:
         headers["X-Model-Alias"] = alias
+    if model_name is not None:
+        headers["X-Model-Name"] = model_name
+    if adapter_class is not None:
+        headers["X-Model-Adapter"] = adapter_class
 
     return JSONResponse(
         status_code=200,
@@ -342,13 +378,20 @@ async def post_predict(body: PredictRequest, request: Request) -> Any:
             f"adapter '{body.algorithm}' does not expose Model class",
         ))
 
-    # ── 2. Build feature DataFrame ──────────────────────────────
+    # ── 2. Mark as legacy hit (dual-read tracking) ─────────────
+    # Incremented on every /predict call (the legacy / old path).
+    # When this metric stays at zero for a full deploy cycle after
+    # all SDK versions have migrated to /predict/alias, the legacy
+    # path can be retired together with this counter.
+    legacy_registry_hits.inc()
+
+    # ── 3. Build feature DataFrame ──────────────────────────────
     try:
         X = _build_dataframe(body)
     except PredictError as err:
         return _error_response(err)
 
-    # ── 3. Cache lookup + load ─────────────────────────────────
+    # ── 4. Cache lookup + load ─────────────────────────────────
     key = ModelCacheKey(
         workspace_id=str(body.workspace_id),
         model_id=str(body.model_id),
@@ -367,7 +410,7 @@ async def post_predict(body: PredictRequest, request: Request) -> Any:
     except Exception as err:  # noqa: BLE001 — joblib/PersistError land here
         return _error_response(ModelLoadFailedError(str(err)))
 
-    # ── 4. Predict via adapter ──────────────────────────────────
+    # ── 5. Predict via adapter ──────────────────────────────────
     # ── M4.3 metrics: cache hit/miss ──────────────────────────────
     metrics_cache_hit.labels(hit="true" if hit else "false").inc()
 
@@ -409,6 +452,8 @@ async def post_predict(body: PredictRequest, request: Request) -> Any:
             size_bytes=entry.size_bytes,
         ),
         cache_info=PredictCacheInfo(hit=hit),
+        model_name=None,         # legacy path: no model name available
+        adapter_class=str(body.algorithm),
         start_time=_start,
     )
 
@@ -449,7 +494,8 @@ async def predict_via_alias(
     1. Verify alias resolver is available (503 if DATABASE_URL_READER not set).
     2. Resolve ``(workspace_id, model_name, alias)`` via :class:`AliasResolver`
        (LRU cache; DB query on miss — single flight dedupes concurrent misses).
-    3. Validate ``instances`` schema (mode from request body: off/soft/strict).
+    3. Validate ``instances`` schema (mode from ``X-ML-Validate`` header; falls
+       back to body ``validate`` field for backward compatibility).
     4. Dispatch the resolved algorithm to the adapter registry.
     5. Mint a signed download URL from Supabase Storage on model cache miss.
     6. Load model via :class:`ModelCache` (single-flight; skips download on hit).
@@ -460,7 +506,7 @@ async def predict_via_alias(
     settings = get_settings()  # cached singleton
 
     _start = time.monotonic()
-    alias = f"{body.model_name}@{body.alias}"
+    alias_label = f"{body.model_name}@{body.alias}"
 
     # ── 0. Guard — alias resolver must be wired ──────────────────────
     resolver: AliasResolver | None = getattr(request.app.state, "alias_resolver", None)
@@ -502,11 +548,29 @@ async def predict_via_alias(
         ))
 
     # ── 2. Schema validation (signature-aware) ───────────────────────
+    # M4 §8: read validation mode from X-ML-Validate header first;
+    # fall back to body.validate for backward compatibility.
+    raw_validate_header = request.headers.get("X-ML-Validate")
+    if raw_validate_header is not None:
+        validate_mode_str = raw_validate_header.strip().lower()
+        if validate_mode_str not in ("off", "soft", "strict"):
+            validate_mode_str = "soft"
+    else:
+        # Backward-compat: body field still accepted; emit a deprecation
+        # warning so operators know to migrate to the header.
+        validate_mode_str = body.validate
+        if validate_mode_str != "soft":  # only warn when non-default
+            logger.warning(
+                "X-ML-Validate header not set; using body.validate field "
+                "(deprecated — use the X-ML-Validate HTTP header instead)",
+                extra={"validate": validate_mode_str},
+            )
+
     try:
         validate_instances(
             instances=list(body.instances),
             signature_inputs=resolved.signature_inputs,
-            mode=ValidationMode(body.validate),
+            mode=ValidationMode(validate_mode_str),
         )
     except ValidatorSchemaMismatch as err:
         return _error_response(SchemaMismatchError(str(err)))
@@ -522,10 +586,9 @@ async def predict_via_alias(
         ))
 
     expected_class = getattr(adapter, "Model", None)
+    adapter_class_name = type(adapter).__name__ if not isinstance(adapter, type) else adapter.__name__
 
     # ── 4. Build feature DataFrame ───────────────────────────────────
-    # Reuse the existing helper but build a synthetic signature.
-    # signature_inputs from the resolver is already List[{name, type, nullable}].
     from ..schemas import PredictSignatureField  # local import to avoid circular
 
     signature = [
@@ -536,18 +599,10 @@ async def predict_via_alias(
         )
         for f in resolved.signature_inputs
     ]
-    # We build a minimal PredictRequest-like object to reuse _build_dataframe.
-    # Using a dataclass here avoids duplicating the projection logic.
-    import dataclasses
-
-    @dataclasses.dataclass
-    class _AliasBody:
-        signature_inputs: list
-        instances: list
-
-    alias_body = _AliasBody(signature_inputs=signature, instances=list(body.instances))
+    # Use module-level _AliasBody (defined at top of module, not per-request).
+    alias_body_obj = _AliasBody(signature_inputs=signature, instances=list(body.instances))
     try:
-        X = _build_dataframe(alias_body)  # type: ignore[arg-type]
+        X = _build_dataframe(alias_body_obj)  # type: ignore[arg-type]
     except PredictError as err:
         return _error_response(err)
 
@@ -573,7 +628,6 @@ async def predict_via_alias(
                 },
             )
         try:
-            # artifact_uri is stored as a bucket-relative path.
             signed_url = await mint_signed_download_url(
                 supabase_url=settings.supabase_url,
                 service_key=settings.supabase_service_role_key,
@@ -601,6 +655,7 @@ async def predict_via_alias(
             signed_url=signed_url,
             expected_sha256=resolved.artifact_hash,
             expected_class=expected_class,
+            version_id=resolved.version_id,   # threads through for evict_by_version_id
         )
     except StorageDownloadError as err:
         return _error_response(ModelDownloadFailedError(str(err)))
@@ -636,17 +691,7 @@ async def predict_via_alias(
         return _error_response(err)
 
     # ── 8. Assemble response ─────────────────────────────────────────
-    # Build a synthetic PredictRequest-compatible object for _predict_response.
-    @dataclasses.dataclass
-    class _AliasReq:
-        workspace_id: object
-        model_id: object
-        version: int
-        algorithm: str
-        task: str
-        instances: list
-        signature_inputs: list
-
+    # Use module-level _AliasReq (not per-request — fixes M4 audit RR-3).
     alias_req = _AliasReq(
         workspace_id=body.workspace_id,
         model_id=resolved.model_id,
@@ -672,6 +717,9 @@ async def predict_via_alias(
             size_bytes=entry.size_bytes,
         ),
         cache_info=PredictCacheInfo(hit=hit),
-        alias=alias,
+        alias=alias_label,
+        model_name=body.model_name,
+        adapter_class=adapter_class_name,
         start_time=_start,
     )
+

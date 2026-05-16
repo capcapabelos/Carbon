@@ -124,6 +124,22 @@ artifact_download_duration = Histogram(
     ),
 )
 
+artifact_load_duration = Histogram(
+    "ml_artifact_load_duration_ms",
+    "Wall-clock time spent deserializing model artifacts.",
+    labelnames=("adapter_class",),
+    buckets=(
+        1, 5, 10, 50, 100, 250, 500, 1000, 5000, 10000,
+    ),
+)
+
+from prometheus_client import Gauge
+
+cache_hit_rate = Gauge(
+    "ml_cache_hit_rate",
+    "Cache hit rate.",
+    labelnames=("cache",),
+)
 
 __all__ = [
     "predict_requests",
@@ -133,4 +149,6 @@ __all__ = [
     "legacy_registry_hits",
     "predict_latency",
     "artifact_download_duration",
+    "artifact_load_duration",
+    "cache_hit_rate",
 ]

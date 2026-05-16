@@ -206,7 +206,13 @@ class AliasResolver:
     ) -> ResolvedAlias | None:
         """Return the :class:`ResolvedAlias` for the given triple.
 
-        Returns ``None`` if the alias does not exist in the registry.
+        Resolution order (M4 §7 dual-read):
+        1. New registry path (alias table JOIN).
+        2. Legacy fallback if new path returns None — increments
+           ``ml_legacy_registry_hits_total`` so operators know when
+           it's safe to retire the fallback.
+
+        Returns ``None`` if neither path resolves the alias.
         Raises :class:`psycopg.Error` on DB failure (caller should map to
         a 502 response).
 
@@ -230,7 +236,28 @@ class AliasResolver:
                 return entry
 
             self._stats.misses += 1
+
+            # 1. New registry path.
             resolved = await self._query_db(workspace_id, model_name, alias)
+
+            # 2. Legacy fallback (M4 §7): only if new path returned nothing.
+            if resolved is None:
+                resolved = await self._resolve_legacy_by_name(
+                    workspace_id, model_name, alias
+                )
+                if resolved is not None:
+                    # Import here to avoid module-level circular dependency.
+                    from app.serving.metrics import legacy_registry_hits
+                    legacy_registry_hits.inc()
+                    logger.warning(
+                        "legacy_registry_hit",
+                        extra={
+                            "model": model_name,
+                            "alias": alias,
+                            "workspace": workspace_id,
+                        },
+                    )
+
             if resolved is None:
                 return None
 
@@ -248,6 +275,7 @@ class AliasResolver:
             )
             return resolved
 
+
     def invalidate(self, model_id: str, alias: str) -> None:
         """Evict all cache entries whose model_id and alias match.
 
@@ -257,9 +285,13 @@ class AliasResolver:
         notification payload — model_id is enough to uniquely identify
         the model, but the alias string lets us scope the eviction more
         precisely.
+
+        Builds a key snapshot before mutating to avoid
+        ``RuntimeError: dictionary changed size during iteration``.
         """
+        # Snapshot to avoid mutating the OrderedDict while iterating.
         to_remove = [
-            k for k, v in self._cache.items()
+            k for k, v in list(self._cache.items())
             if v.model_id == model_id and k.alias == alias
         ]
         for k in to_remove:
@@ -279,9 +311,12 @@ class AliasResolver:
         Called by :class:`CacheInvalidator` on ``ml_version_archived``.
         Any alias pointing to an archived version must be resolved fresh
         (the registry should now point it elsewhere, or return None).
+
+        Builds a key snapshot before mutating to avoid
+        ``RuntimeError: dictionary changed size during iteration``.
         """
         to_remove = [
-            k for k, v in self._cache.items()
+            k for k, v in list(self._cache.items())
             if v.version_id == version_id
         ]
         for k in to_remove:
@@ -294,6 +329,224 @@ class AliasResolver:
                 "alias cache evicted by version archival",
                 extra={"version_id": version_id, "count": len(to_remove)},
             )
+
+    # ── Dual-read / legacy fallback ──────────────────────────────
+    #
+    # During the M4 cut-over some callers still send model_id + version
+    # (the old /predict path) instead of workspace_id + model_name + alias.
+    # _resolve_legacy resolves via model_id + version directly so the
+    # alias resolver can serve the legacy path too.  Once all SDK versions
+    # have migrated to the alias path this method can be removed together
+    # with the legacy_registry_hits metric.
+
+    _RESOLVE_LEGACY_SQL = """
+SELECT
+    m.workspace_id                  AS workspace_id,
+    m.name                          AS model_name,
+    v.id                            AS version_id,
+    v.version                       AS version_number,
+    v.artifact_uri                  AS artifact_uri,
+    v.artifact_hash                 AS artifact_hash,
+    v.signature                     AS signature,
+    r.config ->> 'algorithm'        AS algorithm,
+    m.id                            AS model_id
+FROM  public.ml_model_versions     v
+JOIN  public.ml_registered_models  m ON m.id = v.model_id
+LEFT JOIN public.ml_training_runs  r ON r.id = v.run_id
+WHERE m.workspace_id = %(workspace_id)s
+  AND m.id           = %(model_id)s
+  AND v.version      = %(version)s
+LIMIT 1
+"""
+
+    async def _resolve_legacy(
+        self,
+        workspace_id: str,
+        model_id: str,
+        version: int,
+    ) -> ResolvedAlias | None:
+        """Resolve ``(workspace_id, model_id, version)`` to a
+        :class:`ResolvedAlias`, bypassing the alias table.
+
+        Used as a fallback when the alias path returns None or when
+        the caller supplies the legacy triple.  Results are **not**
+        cached in the alias LRU (the model cache is a better fit).
+        """
+        params = {
+            "workspace_id": workspace_id,
+            "model_id":     model_id,
+            "version":      version,
+        }
+        async with self._pool.connection() as conn:
+            async with conn.cursor(row_factory=None) as cur:
+                await cur.execute(self._RESOLVE_LEGACY_SQL, params)
+                row = await cur.fetchone()
+
+        if row is None:
+            return None
+
+        (
+            _legacy_workspace_id,
+            _legacy_model_name,
+            version_id,
+            version_number,
+            artifact_uri,
+            artifact_hash,
+            signature_raw,
+            algorithm,
+            model_id_out,
+        ) = row
+
+        algorithm = algorithm or ""
+        task = _task_for(algorithm)
+        signature_inputs: list[dict[str, Any]] = signature_raw or []
+
+        return ResolvedAlias(
+            model_id=str(model_id_out),
+            version_id=str(version_id),
+            version_number=int(version_number),
+            algorithm=algorithm,
+            task=task,
+            artifact_uri=artifact_uri or "",
+            artifact_hash=artifact_hash,
+            signature_inputs=signature_inputs,
+        )
+
+    # Legacy SQL: same four-table JOIN but without status filters so that
+    # models registered before the M4 schema migration (no status column)
+    # can still be resolved during the dual-read transition period.
+    _RESOLVE_LEGACY_BY_NAME_SQL = """
+SELECT
+    v.id                            AS version_id,
+    v.version                       AS version_number,
+    v.artifact_uri                  AS artifact_uri,
+    v.artifact_hash                 AS artifact_hash,
+    v.signature                     AS signature,
+    r.config ->> 'algorithm'        AS algorithm,
+    m.id                            AS model_id
+FROM  public.ml_registered_models  m
+JOIN  public.ml_model_aliases      a ON a.model_id   = m.id
+JOIN  public.ml_model_versions     v ON v.id          = a.version_id
+LEFT JOIN public.ml_training_runs  r ON r.id          = v.run_id
+WHERE m.workspace_id = %(workspace_id)s
+  AND m.name         = %(model_name)s
+  AND a.alias        = %(alias)s
+LIMIT 1
+"""
+
+    async def _resolve_legacy_by_name(
+        self,
+        workspace_id: str,
+        model_name: str,
+        alias: str,
+    ) -> ResolvedAlias | None:
+        """Resolve via a relaxed query (no status filters) as M4 §7 fallback.
+
+        Used when the strict new-path query returns None, indicating the
+        model may be in the registry without the ``status = 'published'``
+        field set (pre-M4 schema).  Results are **not** cached — the
+        next request re-checks the new path first.
+        """
+        params = {
+            "workspace_id": workspace_id,
+            "model_name":   model_name,
+            "alias":        alias,
+        }
+        async with self._pool.connection() as conn:
+            async with conn.cursor(row_factory=None) as cur:
+                await cur.execute(self._RESOLVE_LEGACY_BY_NAME_SQL, params)
+                row = await cur.fetchone()
+
+        if row is None:
+            return None
+
+        (
+            version_id,
+            version_number,
+            artifact_uri,
+            artifact_hash,
+            signature_raw,
+            algorithm,
+            model_id,
+        ) = row
+
+        algorithm = algorithm or ""
+        task = _task_for(algorithm)
+        signature_inputs: list[dict[str, Any]] = signature_raw or []
+
+        return ResolvedAlias(
+            model_id=str(model_id),
+            version_id=str(version_id),
+            version_number=int(version_number),
+            algorithm=algorithm,
+            task=task,
+            artifact_uri=artifact_uri or "",
+            artifact_hash=artifact_hash,
+            signature_inputs=signature_inputs,
+        )
+
+
+    _RESERVED_ALIASES: list[str] = ["production", "staging"]
+    """Alias strings that every deployment should eagerly hydrate."""
+
+    async def prewarm_reserved(
+        self,
+        workspace_id: str,
+        model_names: list[str],
+    ) -> tuple[int, int]:
+        """Eagerly populate cache for *production* and *staging* across
+        a list of *model_names* within the given workspace.
+
+        This avoids cold-start DB queries for the most critical aliases
+        after a deployment restart.  Errors on individual lookups are
+        logged but do not abort the batch — partial warming is still
+        better than none.
+
+        Returns ``(attempted, succeeded)`` so callers can log the ratio.
+        """
+        if not model_names:
+            return (0, 0)
+
+        attempted = 0
+        succeeded = 0
+        for model_name in model_names:
+            for alias in self._RESERVED_ALIASES:
+                attempted += 1
+                try:
+                    result = await self.resolve(workspace_id, model_name, alias)
+                    if result is not None:
+                        succeeded += 1
+                        logger.info(
+                            "prewarm success",
+                            extra={
+                                "workspace_id": workspace_id,
+                                "model_name": model_name,
+                                "alias": alias,
+                                "version_number": result.version_number,
+                            },
+                        )
+                    else:
+                        logger.info(
+                            "prewarm skip — alias not registered",
+                            extra={
+                                "workspace_id": workspace_id,
+                                "model_name": model_name,
+                                "alias": alias,
+                            },
+                        )
+                except Exception:
+                    logger.exception(
+                        "prewarm error",
+                        extra={
+                            "workspace_id": workspace_id,
+                            "model_name": model_name,
+                            "alias": alias,
+                        },
+                    )
+
+        return (attempted, succeeded)
+
+    # ── Stats ─────────────────────────────────────────────────────
 
     def stats(self) -> ResolverStats:
         """Snapshot copy of hit/miss/eviction counters."""

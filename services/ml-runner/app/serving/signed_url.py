@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 # The signed URL is used for a single streaming download; 10 minutes
 # is long enough for large models on slow links without becoming a
 # significant revocation risk.
-_DEFAULT_TTL_SECONDS = 600
+_DEFAULT_TTL_SECONDS = 300
 
 # Hard timeout for the signing API call itself (not the download).
 _SIGN_REQUEST_TIMEOUT_S = 10.0
