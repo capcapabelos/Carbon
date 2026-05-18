@@ -11,7 +11,7 @@
 // checkout + delete actions and shows checks + pull-request status.
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { ChevronLeft, GitBranch, Trash2, Check, GitPullRequest } from 'lucide-react';
+import { ChevronLeft, GitBranch, Lock, Trash2, Check, GitPullRequest } from 'lucide-react';
 import type { WorkspaceBranchDTO } from '@/lib/branches/types';
 import CreateBranchModal from './CreateBranchModal';
 
@@ -249,22 +249,30 @@ function BranchGroup({
   title, count, branches, currentBranchId, checkingOut, onCheckout, onArchive, style,
 }: BranchGroupProps) {
   return (
-    <div style={{
-      background: '#fff', border: '1px solid #e5e7eb', borderRadius: 6,
-      overflow: 'hidden',
-      ...style,
-    }}>
+    <div
+      role="grid"
+      aria-label={`${title} (${count})`}
+      aria-rowcount={branches.length + 1}
+      style={{
+        background: '#fff', border: '1px solid #e5e7eb', borderRadius: 6,
+        overflow: 'hidden',
+        ...style,
+      }}
+    >
       {/* Column header */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: '40px 1fr 1fr 1fr 60px',
-        alignItems: 'center',
-        padding: '12px 16px',
-        borderBottom: '1px solid #e5e7eb',
-        fontSize: 13, fontWeight: 600, color: '#111827',
-      }}>
-        <span />
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+      <div
+        role="row"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '40px 1fr 1fr 1fr 60px',
+          alignItems: 'center',
+          padding: '12px 16px',
+          borderBottom: '1px solid #e5e7eb',
+          fontSize: 13, fontWeight: 600, color: '#111827',
+        }}
+      >
+        <span role="columnheader" aria-hidden="true" />
+        <span role="columnheader" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
           {title}
           <span style={{
             display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
@@ -276,9 +284,9 @@ function BranchGroup({
             {count}
           </span>
         </span>
-        <span>Checks</span>
-        <span>Pull request</span>
-        <span />
+        <span role="columnheader">Checks</span>
+        <span role="columnheader">Pull request</span>
+        <span role="columnheader" aria-hidden="true" />
       </div>
 
       {/* Rows */}
@@ -315,19 +323,32 @@ function BranchRow({
   branch, isActive, isCheckingOut, checkingOutSomething, onCheckout, onArchive,
 }: BranchRowProps) {
   return (
-    <div style={{
-      display: 'grid',
-      gridTemplateColumns: '40px 1fr 1fr 1fr 60px',
-      alignItems: 'center',
-      padding: '12px 16px',
-      fontSize: 13, color: '#111827',
-      background: isActive ? '#f0fdf4' : 'transparent',
-      borderBottom: '1px solid #f3f4f6',
-    }}>
-      <input type="checkbox" style={{ accentColor: '#6b7280' }} />
+    <div
+      role="row"
+      aria-selected={isActive}
+      style={{
+        display: 'grid',
+        gridTemplateColumns: '40px 1fr 1fr 1fr 60px',
+        alignItems: 'center',
+        padding: '12px 16px',
+        fontSize: 13, color: '#111827',
+        background: isActive ? '#f0fdf4' : 'transparent',
+        borderBottom: '1px solid #f3f4f6',
+      }}
+    >
+      {/* Decorative — keyboard + screen readers skip it. Reserved
+          for multi-select once that lands. */}
+      <span role="gridcell">
+        <input
+          type="checkbox"
+          aria-hidden="true"
+          tabIndex={-1}
+          style={{ accentColor: '#6b7280' }}
+        />
+      </span>
 
       {/* Name + chips */}
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+      <span role="gridcell" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
         <span style={{
           padding: '2px 8px',
           fontSize: 12, fontWeight: 500, color: '#111827',
@@ -338,6 +359,21 @@ function BranchRow({
         }}>
           {branch.name}
         </span>
+        {branch.isProtected && (
+          <span
+            aria-label="Protected branch"
+            title="Protected — only owners/admins can merge into this branch"
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 3,
+              fontSize: 11, fontWeight: 500,
+              color: '#92400e', background: '#fef3c7',
+              padding: '2px 6px', borderRadius: 4,
+            }}
+          >
+            <Lock size={10} aria-hidden="true" />
+            Protected
+          </span>
+        )}
         {isActive && (
           <span style={{
             fontSize: 11, fontWeight: 600,
@@ -350,21 +386,22 @@ function BranchRow({
       </span>
 
       {/* Checks — placeholder while CI integration lands */}
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#16a34a', fontSize: 13 }}>
-        <Check size={14} />
+      <span role="gridcell" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#16a34a', fontSize: 13 }}>
+        <Check size={14} aria-hidden="true" />
         <span>Passed 1/1</span>
       </span>
 
       {/* Pull request — placeholder; M5 wires the real association */}
-      <span style={{ color: '#9ca3af' }}>—</span>
+      <span role="gridcell" style={{ color: '#9ca3af' }}>—</span>
 
       {/* Row actions */}
-      <span style={{ display: 'flex', alignItems: 'center', gap: 4, justifyContent: 'flex-end' }}>
+      <span role="gridcell" style={{ display: 'flex', alignItems: 'center', gap: 4, justifyContent: 'flex-end' }}>
         {!isActive && (
           <button
             type="button"
             onClick={onCheckout}
             disabled={isCheckingOut || checkingOutSomething}
+            aria-label={`Check out ${branch.name}`}
             title="Checkout"
             style={{
               padding: '4px 8px', fontSize: 12, fontWeight: 500,
@@ -392,7 +429,7 @@ function BranchRow({
             onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(220,38,38,0.08)')}
             onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
           >
-            <Trash2 size={14} />
+            <Trash2 size={14} aria-hidden="true" />
           </button>
         )}
       </span>
