@@ -57,30 +57,40 @@ class TestDispatch:
         )
 
     def test_alias_changed_valid_payload(self):
-        self.inv._dispatch("ml_alias_changed", "model-abc-123:production")
+        self.inv._dispatch("ml_alias_changed", "ws-001:model-abc-123:production")
         self.resolver.invalidate.assert_called_once_with("model-abc-123", "production")
 
     def test_alias_changed_alias_with_colon(self):
-        """Alias name that contains ':' should still parse correctly
-        (split on first occurrence only)."""
-        self.inv._dispatch("ml_alias_changed", "model-xyz:ns:staging")
+        """Alias name that contains ':' should still parse correctly —
+        split uses maxsplit=2 so the alias keeps its inner colons."""
+        self.inv._dispatch("ml_alias_changed", "ws-001:model-xyz:ns:staging")
         self.resolver.invalidate.assert_called_once_with("model-xyz", "ns:staging")
 
     def test_alias_changed_malformed_payload_no_crash(self):
-        """A payload without ':' must not raise."""
+        """A payload missing the workspace/alias separators must not raise."""
         self.inv._dispatch("ml_alias_changed", "no-colon-here")
         self.resolver.invalidate.assert_not_called()
 
+    def test_alias_changed_two_part_payload_is_malformed(self):
+        """Pre-tenancy 'model:alias' payload is rejected post-migration."""
+        self.inv._dispatch("ml_alias_changed", "model-abc:production")
+        self.resolver.invalidate.assert_not_called()
+
     def test_alias_changed_empty_payload(self):
-        self.inv._dispatch("ml_alias_changed", ":")
+        self.inv._dispatch("ml_alias_changed", "::")
         self.resolver.invalidate.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_version_archived_valid_payload(self):
-        self.inv._dispatch("ml_version_archived", "ver-uuid-001")
+        self.inv._dispatch("ml_version_archived", "ws-001:ver-uuid-001")
         self.resolver.invalidate_version.assert_called_once_with("ver-uuid-001")
         await asyncio.sleep(0.01)  # allow create_task to execute
         self.model_cache.evict_by_version_id.assert_called_once_with("ver-uuid-001")
+
+    def test_version_archived_malformed_payload_no_crash(self):
+        """Pre-tenancy single-UUID payload is rejected post-migration."""
+        self.inv._dispatch("ml_version_archived", "ver-uuid-001")
+        self.resolver.invalidate_version.assert_not_called()
 
     def test_version_archived_empty_payload(self):
         self.inv._dispatch("ml_version_archived", "   ")
@@ -101,7 +111,7 @@ class TestDispatch:
             model_cache=cache_no_evict,
         )
         # Should not raise.
-        inv._dispatch("ml_version_archived", "ver-001")
+        inv._dispatch("ml_version_archived", "ws-001:ver-001")
         self.resolver.invalidate_version.assert_called_once()
 
 

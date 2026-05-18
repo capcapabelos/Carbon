@@ -6,15 +6,21 @@ dedicated ``psycopg3`` connection subscribed to two channels:
 ``ml_alias_changed``
     Emitted by the trigger ``ml_alias_notify_trg`` on
     ``ml_model_aliases`` after INSERT or UPDATE.
-    Payload: ``"<model_id>:<alias>"``
+    Payload: ``"<workspace_id>:<model_id>:<alias>"``
     Action:  evict matching entry from :class:`AliasResolver`.
 
 ``ml_version_archived``
     Emitted by ``ml_version_archived_notify_trg`` on
     ``ml_model_versions`` when ``stage`` transitions to ``'archived'``.
-    Payload: ``"<version_id>"``
+    Payload: ``"<workspace_id>:<version_id>"``
     Action:  evict alias entries pointing to that version AND evict the
              loaded model from :class:`ModelCache`.
+
+The ``workspace_id`` prefix is parsed and surfaced in log/metric
+labels for per-tenant observability. Cache invalidation itself is
+already correctly scoped via globally-unique model/version UUIDs,
+so the prefix is informational — but it makes the channel safe to
+fan out to per-tenant consumers in the future.
 
 Design notes
 ------------
@@ -184,19 +190,23 @@ class CacheInvalidator:
             )
 
     def _on_alias_changed(self, payload: str) -> None:
-        """Handle ``ml_alias_changed`` — payload is ``"<model_id>:<alias>"``."""
-        # Split on first ':' only — UUIDs don't contain ':', but alias
-        # strings could theoretically have one (e.g. namespaced aliases).
-        parts = payload.split(":", 1)
-        if len(parts) != 2:
+        """Handle ``ml_alias_changed`` — payload is ``"<workspace_id>:<model_id>:<alias>"``.
+
+        Split with maxsplit=2 so an alias containing ':' (namespaced
+        aliases like ``team:prod``) survives the parse unmangled.
+        """
+        parts = payload.split(":", 2)
+        if len(parts) != 3:
             logger.warning(
                 "malformed ml_alias_changed payload",
                 extra={"payload": payload},
             )
             return
 
-        model_id, alias = parts[0].strip(), parts[1].strip()
-        if not model_id or not alias:
+        workspace_id = parts[0].strip()
+        model_id     = parts[1].strip()
+        alias        = parts[2].strip()
+        if not workspace_id or not model_id or not alias:
             logger.warning(
                 "empty fields in ml_alias_changed payload",
                 extra={"payload": payload},
@@ -207,15 +217,29 @@ class CacheInvalidator:
         alias_invalidations.labels(reason="alias_changed").inc()
         logger.debug(
             "alias invalidated via notify",
-            extra={"model_id": model_id, "alias": alias},
+            extra={
+                "workspace_id": workspace_id,
+                "model_id":     model_id,
+                "alias":        alias,
+            },
         )
 
     def _on_version_archived(self, payload: str) -> None:
-        """Handle ``ml_version_archived`` — payload is ``"<version_id>"``."""
-        version_id = payload.strip()
-        if not version_id:
+        """Handle ``ml_version_archived`` — payload is ``"<workspace_id>:<version_id>"``."""
+        parts = payload.split(":", 1)
+        if len(parts) != 2:
             logger.warning(
-                "empty ml_version_archived payload", extra={"payload": payload}
+                "malformed ml_version_archived payload",
+                extra={"payload": payload},
+            )
+            return
+
+        workspace_id = parts[0].strip()
+        version_id   = parts[1].strip()
+        if not workspace_id or not version_id:
+            logger.warning(
+                "empty fields in ml_version_archived payload",
+                extra={"payload": payload},
             )
             return
 
@@ -240,7 +264,7 @@ class CacheInvalidator:
 
         logger.info(
             "version archived — caches evicted",
-            extra={"version_id": version_id},
+            extra={"workspace_id": workspace_id, "version_id": version_id},
         )
 
 

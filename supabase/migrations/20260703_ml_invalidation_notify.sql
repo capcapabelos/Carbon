@@ -15,15 +15,17 @@
 --     the Python CacheInvalidator is LISTEN-ing on:
 --
 --       ml_alias_changed     — emitted on INSERT/UPDATE in ml_model_aliases
---                              payload: "<model_id>:<alias>"
+--                              payload: "<workspace_id>:<model_id>:<alias>"
 --
 --       ml_version_archived  — emitted on UPDATE in ml_model_versions
 --                              when stage transitions TO 'archived'
---                              payload: "<version_id>"
+--                              payload: "<workspace_id>:<version_id>"
 --
---     The runner reacts by evicting the relevant LRU cache entries,
---     guaranteeing that the next request resolves the latest state from
---     the database rather than serving a stale in-memory alias mapping.
+--     Each payload is prefixed with the workspace_id of the affected
+--     model so consumers can filter or log per-tenant. The runner
+--     reacts by evicting the relevant LRU cache entries, guaranteeing
+--     that the next request resolves the latest state from the database
+--     rather than serving a stale in-memory alias mapping.
 --
 -- Prerequisites:
 --   - 20260607_ml_model_registry.sql  (ml_registered_models, ml_model_aliases,
@@ -67,12 +69,16 @@ GRANT SELECT ON public.ml_model_aliases     TO ml_runner_reader;
 -- ──────────────────────────────────────────────────────────────────
 -- Fires AFTER INSERT OR UPDATE on ml_model_aliases.
 --
--- Payload format: "<model_id>:<alias>"
--- Example:        "3fa85f64-5717-4562-b3fc-2c963f66afa6:production"
+-- Payload format: "<workspace_id>:<model_id>:<alias>"
+-- Example:        "wks_abc:3fa85f64-5717-…:production"
 --
--- The Python invalidator splits on the first ':' to extract both
--- fields — model_id for alias resolver eviction, alias for the
--- per-key cache lookup.
+-- Workspace prefix lets the Python invalidator filter or log
+-- per-tenant. The model_id alone is structurally unique, but
+-- emitting the workspace makes the channel safe-by-default for any
+-- future consumer that gets sharded per-tenant.
+--
+-- The Python invalidator splits on ':' with maxsplit=2 to extract
+-- all three fields.
 --
 -- SECURITY DEFINER is intentionally avoided: the trigger runs as the
 -- session user (authenticated / service_role) who already has rights
@@ -83,11 +89,25 @@ CREATE OR REPLACE FUNCTION public.ml_alias_notify_fn()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
+DECLARE
+  ws_id uuid;
 BEGIN
+  -- Resolve the model's workspace so listeners can scope by tenant.
+  SELECT workspace_id INTO ws_id
+  FROM   public.ml_registered_models
+  WHERE  id = NEW.model_id;
+
+  -- Defensive: if the model row vanished in the same transaction
+  -- (deletion cascade), drop the notify rather than emit a malformed
+  -- payload.
+  IF ws_id IS NULL THEN
+    RETURN NULL;
+  END IF;
+
   -- NEW is always the post-mutation row for AFTER INSERT/UPDATE.
   PERFORM pg_notify(
     'ml_alias_changed',
-    NEW.model_id::text || ':' || NEW.alias
+    ws_id::text || ':' || NEW.model_id::text || ':' || NEW.alias
   );
   RETURN NULL;  -- return value ignored for AFTER triggers
 END;
@@ -109,7 +129,9 @@ EXECUTE FUNCTION public.ml_alias_notify_fn();
 -- column transitions into 'archived'.  Re-archiving an already-archived
 -- version does NOT re-emit (OLD.stage IS DISTINCT FROM NEW.stage guard).
 --
--- Payload: "<version_id>" (UUID string)
+-- Payload: "<workspace_id>:<version_id>" — workspace prefix mirrors
+-- the alias channel so listeners can filter by tenant without a
+-- second round-trip.
 --
 -- The Python invalidator uses this to evict the ModelCache entry so
 -- an archived model is never served again, even if its binary is still
@@ -120,12 +142,22 @@ CREATE OR REPLACE FUNCTION public.ml_version_archived_notify_fn()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
+DECLARE
+  ws_id uuid;
 BEGIN
   IF NEW.stage = 'archived'
      AND OLD.stage IS DISTINCT FROM 'archived' THEN
+    SELECT workspace_id INTO ws_id
+    FROM   public.ml_registered_models
+    WHERE  id = NEW.model_id;
+
+    IF ws_id IS NULL THEN
+      RETURN NULL;
+    END IF;
+
     PERFORM pg_notify(
       'ml_version_archived',
-      NEW.id::text
+      ws_id::text || ':' || NEW.id::text
     );
   END IF;
   RETURN NULL;
