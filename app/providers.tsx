@@ -176,15 +176,18 @@ export function Providers({ children }: { children: React.ReactNode }) {
         <BodyThemeManager>
           <QueryClientProvider client={queryClient}>
             {children}
-            {/* Devtools v5 defaults the floating toggle to bottom-left,
-                which lives directly under the workspace shell sidebar.
-                Pin it to bottom-right so it never overlays our chrome.
-                The package auto-strips itself out of production builds,
-                so this only renders in dev. */}
-            <ReactQueryDevtools
-              initialIsOpen={false}
-              buttonPosition="bottom-right"
-            />
+            {/* DevTools — dev only, docked to the right so the floating
+                button + open panel never overlap the workspace shell's
+                left sidebar. The default ('bottom') docked the panel
+                full-width across the bottom, which covered the sidebar
+                icons and made the rail unclickable. */}
+            {process.env.NODE_ENV === 'development' && (
+              <ReactQueryDevtools
+                initialIsOpen={false}
+                buttonPosition="bottom-right"
+                position="right"
+              />
+            )}
           </QueryClientProvider>
         </BodyThemeManager>
       </DarkModeProvider>
