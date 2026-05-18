@@ -70,7 +70,9 @@ export function useMLRecentRuns(workspaceId: string) {
       const hasActive = runs.some((r) => r.status === 'running' || r.status === 'pending');
       return hasActive ? 30_000 : false;
     },
-    refetchIntervalInBackground: true,
+    // Pause polling when the browser tab is in the background — see
+    // useHubBridge for rationale (Clerk dev rate-limit pressure).
+    refetchIntervalInBackground: false,
   });
 
   const runs = query.data ?? [];
