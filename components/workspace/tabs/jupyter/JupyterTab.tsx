@@ -23,6 +23,7 @@ import {
   Settings,
 } from 'lucide-react';
 import { useOrganization, useUser } from '@clerk/nextjs';
+import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { canSpawnJupyterKernel } from '@/lib/ml/jupyter/buildIframeUrl';
 import type { Notebook } from '@/lib/notebooks/types';
 import JupyterHomeView from './JupyterHomeView';
@@ -268,6 +269,22 @@ function Shell({
         {actions && <div className={styles.topNavRight}>{actions}</div>}
       </div>
       <div className={styles.body}>{children}</div>
+
+      {/* React Query DevTools — scoped to the Jupyter tab only.
+          React Query is only consumed by the ML side-panel hooks
+          (useHubBridge / useMLModels / useMLNameAvailability /
+          useMLRecentRuns); showing the floating logo on pipelines
+          or dashboards would imply queries that don't exist there.
+          Co-locating in Shell means the button mounts whenever any
+          JupyterTab return path is active and unmounts the moment
+          the user switches to another workspace tab. */}
+      {process.env.NODE_ENV === 'development' && (
+        <ReactQueryDevtools
+          initialIsOpen={false}
+          buttonPosition="bottom-right"
+          position="right"
+        />
+      )}
     </div>
   );
 }

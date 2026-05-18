@@ -5,7 +5,11 @@ import { ClerkProvider } from '@clerk/nextjs';
 import { dark } from '@clerk/themes';
 import { DarkModeProvider, useDarkMode } from '@/context/DarkModeContext';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
+// ReactQueryDevtools is intentionally NOT mounted here. The
+// QueryClient is global (so the cache survives tab switches) but
+// the DevTools floating button is co-located inside JupyterTab —
+// that's the only tab whose hooks consume React Query, so showing
+// the button on pipelines / dashboards / graphs would be misleading.
 
 // ─────────────────────────────────────────────────────────────────
 // React Query — global defaults
@@ -176,18 +180,6 @@ export function Providers({ children }: { children: React.ReactNode }) {
         <BodyThemeManager>
           <QueryClientProvider client={queryClient}>
             {children}
-            {/* DevTools — dev only, docked to the right so the floating
-                button + open panel never overlap the workspace shell's
-                left sidebar. The default ('bottom') docked the panel
-                full-width across the bottom, which covered the sidebar
-                icons and made the rail unclickable. */}
-            {process.env.NODE_ENV === 'development' && (
-              <ReactQueryDevtools
-                initialIsOpen={false}
-                buttonPosition="bottom-right"
-                position="right"
-              />
-            )}
           </QueryClientProvider>
         </BodyThemeManager>
       </DarkModeProvider>
