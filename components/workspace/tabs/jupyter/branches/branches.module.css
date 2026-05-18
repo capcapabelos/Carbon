@@ -15,7 +15,7 @@
   height: 100%;
   overflow: hidden;
   font-size: 13px;
-  color: var(--color-text, #e2e8f0);
+  color: var(--ws-text);
 }
 
 .panelHeader {
@@ -23,7 +23,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 12px 14px 8px;
-  border-bottom: 1px solid var(--color-border, rgba(255,255,255,0.08));
+  border-bottom: 1px solid var(--ws-border-subtle);
   flex-shrink: 0;
 }
 
@@ -32,7 +32,7 @@
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--color-text-muted, #94a3b8);
+  color: var(--ws-text-secondary);
 }
 
 .newBranchBtn {
@@ -41,9 +41,9 @@
   gap: 4px;
   padding: 4px 10px;
   border-radius: 6px;
-  border: 1px solid var(--color-border, rgba(255,255,255,0.12));
+  border: 1px solid var(--ws-border);
   background: transparent;
-  color: var(--color-text, #e2e8f0);
+  color: var(--ws-text);
   font-size: 12px;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
@@ -66,7 +66,7 @@
   left: 24px;
   top: 50%;
   transform: translateY(-50%);
-  color: var(--color-text-muted, #64748b);
+  color: var(--ws-text-tertiary);
   pointer-events: none;
 }
 
@@ -74,16 +74,16 @@
   width: 100%;
   padding: 6px 10px 6px 30px;
   border-radius: 6px;
-  border: 1px solid var(--color-border, rgba(255,255,255,0.08));
+  border: 1px solid var(--ws-border-subtle);
   background: rgba(255,255,255,0.04);
-  color: var(--color-text, #e2e8f0);
+  color: var(--ws-text);
   font-size: 12px;
   outline: none;
   box-sizing: border-box;
   transition: border-color 0.15s;
 }
 
-.searchInput::placeholder { color: var(--color-text-muted, #64748b); }
+.searchInput::placeholder { color: var(--ws-text-tertiary); }
 .searchInput:focus { border-color: rgba(255,255,255,0.2); }
 
 /* Branch list */
@@ -101,7 +101,7 @@
   justify-content: center;
   gap: 8px;
   padding: 32px 16px;
-  color: var(--color-text-muted, #64748b);
+  color: var(--ws-text-tertiary);
   font-size: 12px;
   text-align: center;
 }
@@ -157,7 +157,7 @@
 .branchRow:hover { background: rgba(255,255,255,0.04); }
 
 .branchIcon {
-  color: var(--color-text-muted, #64748b);
+  color: var(--ws-text-tertiary);
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -174,12 +174,12 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--color-text, #e2e8f0);
+  color: var(--ws-text);
 }
 
 .branchMeta {
   font-size: 11px;
-  color: var(--color-text-muted, #64748b);
+  color: var(--ws-text-tertiary);
   margin-top: 1px;
   white-space: nowrap;
   overflow: hidden;
@@ -229,12 +229,12 @@
   border-radius: 4px;
   border: none;
   background: transparent;
-  color: var(--color-text-muted, #64748b);
+  color: var(--ws-text-tertiary);
   cursor: pointer;
   transition: background 0.1s, color 0.1s;
 }
 
-.actionBtn:hover { background: rgba(255,255,255,0.08); color: var(--color-text, #e2e8f0); }
+.actionBtn:hover { background: rgba(255,255,255,0.08); color: var(--ws-text); }
 
 .actionBtnDanger:hover { background: rgba(239, 68, 68, 0.12); color: #fca5a5; }
 
@@ -254,8 +254,8 @@
 }
 
 .modal {
-  background: var(--color-surface, #1e293b);
-  border: 1px solid var(--color-border, rgba(255,255,255,0.1));
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border);
   border-radius: 10px;
   width: 100%;
   max-width: 420px;
@@ -266,7 +266,7 @@
 .modalTitle {
   font-size: 15px;
   font-weight: 600;
-  color: var(--color-text, #e2e8f0);
+  color: var(--ws-text);
   margin: 0 0 20px;
 }
 
@@ -278,7 +278,7 @@
   display: block;
   font-size: 12px;
   font-weight: 500;
-  color: var(--color-text-muted, #94a3b8);
+  color: var(--ws-text-secondary);
   margin-bottom: 6px;
 }
 
@@ -288,9 +288,9 @@
   width: 100%;
   padding: 8px 12px;
   border-radius: 6px;
-  border: 1px solid var(--color-border, rgba(255,255,255,0.1));
+  border: 1px solid var(--ws-border);
   background: rgba(255,255,255,0.04);
-  color: var(--color-text, #e2e8f0);
+  color: var(--ws-text);
   font-size: 13px;
   outline: none;
   box-sizing: border-box;
@@ -320,9 +320,9 @@
 .cancelBtn {
   padding: 8px 16px;
   border-radius: 6px;
-  border: 1px solid var(--color-border, rgba(255,255,255,0.1));
+  border: 1px solid var(--ws-border);
   background: transparent;
-  color: var(--color-text-muted, #94a3b8);
+  color: var(--ws-text-secondary);
   font-size: 13px;
   cursor: pointer;
   transition: background 0.15s;
@@ -361,9 +361,9 @@
   gap: 5px;
   padding: 3px 10px 3px 8px;
   border-radius: 20px;
-  border: 1px solid var(--color-border, rgba(255,255,255,0.12));
+  border: 1px solid var(--ws-border);
   background: rgba(255,255,255,0.04);
-  color: var(--color-text, #e2e8f0);
+  color: var(--ws-text);
   font-size: 12px;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
@@ -384,7 +384,7 @@
   white-space: nowrap;
 }
 
-.selectorChevron { color: var(--color-text-muted, #64748b); flex-shrink: 0; }
+.selectorChevron { color: var(--ws-text-tertiary); flex-shrink: 0; }
 
 /* Dropdown */
 .selectorDropdown {
@@ -392,8 +392,8 @@
   top: calc(100% + 6px);
   left: 0;
   min-width: 220px;
-  background: var(--color-surface, #1e293b);
-  border: 1px solid var(--color-border, rgba(255,255,255,0.12));
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border);
   border-radius: 8px;
   box-shadow: 0 8px 32px rgba(0,0,0,0.4);
   overflow: hidden;
@@ -406,8 +406,8 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: var(--color-text-muted, #64748b);
-  border-bottom: 1px solid var(--color-border, rgba(255,255,255,0.08));
+  color: var(--ws-text-tertiary);
+  border-bottom: 1px solid var(--ws-border-subtle);
 }
 
 .selectorDropdownList {
@@ -423,7 +423,7 @@
   padding: 7px 12px;
   cursor: pointer;
   font-size: 12px;
-  color: var(--color-text, #e2e8f0);
+  color: var(--ws-text);
   transition: background 0.1s;
   border: none;
   background: none;
@@ -451,6 +451,6 @@
 .selectorLoading {
   padding: 12px;
   text-align: center;
-  color: var(--color-text-muted, #64748b);
+  color: var(--ws-text-tertiary);
   font-size: 12px;
 }

@@ -75,9 +75,11 @@ export function useHubBridge(notebookId: string): HubBridge {
       if (s === 'starting') return 5_000;
       return 30_000; // paused / dead / unknown
     },
-    // Keep polling even when window is not focused (training can
-    // take a long time; the user may switch tabs).
-    refetchIntervalInBackground: true,
+    // Pause polling when the browser tab is in the background. Active
+    // tabs still poll on the adaptive interval above. This keeps the
+    // Clerk getToken rate-limit (dev plan) from saturating when the
+    // user has the notebook open in another tab.
+    refetchIntervalInBackground: false,
     // Don't retry aggressively — kernel being down is expected.
     retry: 0,
     // Show stale data immediately on mount, refresh in background.

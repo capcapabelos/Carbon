@@ -72,13 +72,6 @@ interface JupyterTabProps {
   deepState?: Record<string, unknown>;
 }
 
-// Notebook branches + pull-requests UI is gated behind this flag while
-// the paradigm only diffs datasets (not notebook cells). M5 lifts the
-// gate once cell-level diff lands. The backend routes + data model stay
-// live regardless — only the user-facing entry points are hidden.
-const NOTEBOOK_BRANCHES_ENABLED =
-  process.env.NEXT_PUBLIC_NOTEBOOK_BRANCHES_ENABLED === 'true';
-
 export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
   const { user, isLoaded: userLoaded } = useUser();
   const { organization, membership, isLoaded: orgLoaded } = useOrganization();
@@ -187,7 +180,7 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
             </button>
             <span className={styles.breadcrumbSep}>/</span>
             <span className={styles.breadcrumbCurrent} title={selected.name}>{selected.name}</span>
-            {NOTEBOOK_BRANCHES_ENABLED && <BranchSelector notebookId={selected.id} />}
+            <BranchSelector notebookId={selected.id} />
           </>
         }
         actions={
@@ -202,17 +195,17 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
         }
       >
         <div className={styles.embedBody}>
-          {NOTEBOOK_BRANCHES_ENABLED && branchesOpen ? (
+          {branchesOpen ? (
             <BranchesView notebookId={selected.id} onBack={() => setBranchesOpen(false)} />
-          ) : NOTEBOOK_BRANCHES_ENABLED && pullRequestsOpen ? (
+          ) : pullRequestsOpen ? (
             <PullRequestsView notebookId={selected.id} onBack={() => setPullRequestsOpen(false)} />
           ) : (
             <>
               <EmbedLeftRail
                 activePanel={activePanel}
                 onTogglePanel={togglePanel}
-                onOpenBranches={NOTEBOOK_BRANCHES_ENABLED ? () => setBranchesOpen(true) : undefined}
-                onOpenPullRequests={NOTEBOOK_BRANCHES_ENABLED ? () => setPullRequestsOpen(true) : undefined}
+                onOpenBranches={() => setBranchesOpen(true)}
+                onOpenPullRequests={() => setPullRequestsOpen(true)}
               />
               <SidePanel
                 activePanel={activePanel}
@@ -297,10 +290,8 @@ function EmbedLeftRail({
 }: {
   activePanel: RailPanelId | null;
   onTogglePanel: (id: RailPanelId) => void;
-  // Optional: when the feature flag is off, the callbacks are
-  // undefined and the rail items are not rendered.
-  onOpenBranches?: () => void;
-  onOpenPullRequests?: () => void;
+  onOpenBranches: () => void;
+  onOpenPullRequests: () => void;
 }) {
   return (
     <nav className={styles.leftRail} aria-label="Notebook tools">
@@ -314,12 +305,8 @@ function EmbedLeftRail({
             onClick={() => onTogglePanel(p.id)}
           />
         ))}
-        {onOpenBranches && (
-          <RailItem icon={GitBranchIcon} label="Branches" onClick={onOpenBranches} />
-        )}
-        {onOpenPullRequests && (
-          <RailItem icon={GitPullIcon} label="Pull requests" onClick={onOpenPullRequests} />
-        )}
+        <RailItem icon={GitBranchIcon} label="Branches" onClick={onOpenBranches} />
+        <RailItem icon={GitPullIcon} label="Pull requests" onClick={onOpenPullRequests} />
       </div>
       <div className={styles.railGroupBottom}>
         <RailItem icon={Settings} label="Notebook settings" disabled />
