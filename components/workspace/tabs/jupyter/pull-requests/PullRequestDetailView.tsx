@@ -19,6 +19,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, ArrowRight, CheckCircle2, GitMerge, MessageSquare } from 'lucide-react';
 import { renderIconByName } from '../../modelmanager/objecttype/IconColorPicker';
 import PullRequestDiffView from './PullRequestDiffView';
+import PullRequestCellDiffView from './PullRequestCellDiffView';
 import PullRequestCommentThread from './PullRequestCommentThread';
 import styles from './pull-requests.module.css';
 import type {
@@ -34,7 +35,7 @@ import type {
 // Types
 // ─────────────────────────────────────────────────────────────────
 
-type DetailTab = 'diff' | 'comments';
+type DetailTab = 'diff' | 'cells' | 'comments';
 
 interface Props {
   notebookId: string;
@@ -328,9 +329,11 @@ export default function PullRequestDetailView({
         </div>
 
         {/* Internal tabs */}
-        <div className={styles.detailTabs}>
+        <div className={styles.detailTabs} role="tablist" aria-label="Pull request sections">
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'diff'}
             onClick={() => setActiveTab('diff')}
             className={`${styles.detailTab} ${activeTab === 'diff' ? styles.detailTabActive : ''}`}
           >
@@ -338,6 +341,17 @@ export default function PullRequestDetailView({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'cells'}
+            onClick={() => setActiveTab('cells')}
+            className={`${styles.detailTab} ${activeTab === 'cells' ? styles.detailTabActive : ''}`}
+          >
+            Cell diff
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'comments'}
             onClick={() => setActiveTab('comments')}
             className={`${styles.detailTab} ${activeTab === 'comments' ? styles.detailTabActive : ''}`}
           >
@@ -347,11 +361,9 @@ export default function PullRequestDetailView({
         </div>
 
         {/* Tab content */}
-        {activeTab === 'diff' ? (
-          <PullRequestDiffView notebookId={notebookId} prNumber={prNumber} />
-        ) : (
-          <PullRequestCommentThread notebookId={notebookId} prNumber={prNumber} />
-        )}
+        {activeTab === 'diff'  ? <PullRequestDiffView      notebookId={notebookId} prNumber={prNumber} /> :
+         activeTab === 'cells' ? <PullRequestCellDiffView  notebookId={notebookId} prNumber={prNumber} /> :
+                                 <PullRequestCommentThread notebookId={notebookId} prNumber={prNumber} />}
       </div>
 
       {/* Merge confirmation modal */}
