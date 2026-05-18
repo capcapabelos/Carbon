@@ -43,6 +43,8 @@ import type {
   OpenPullRequestResponse,
   PullRequestState,
 } from '@/lib/branches/types';
+import { captureSnapshot } from '@/lib/notebooks/cellSnapshots';
+import { getNotebookById } from '@/lib/notebooks/queries';
 
 const MAX_TITLE_BYTES = 280;
 const MAX_DESCRIPTION_BYTES = 16_000;
@@ -151,6 +153,41 @@ export async function POST(
           'INTERNAL_ERROR',
           'PR was created but could not be re-fetched',
         );
+      }
+
+      // Phase 4.0 — auto-snapshot head + base for the cell-diff path.
+      // Best-effort: if the .ipynb can't be read (server stopped,
+      // missing file, etc.), the PR creation succeeded so we don't
+      // fail the request. The user can manually snapshot later from
+      // the diff tab's "Capture snapshot" affordance.
+      try {
+        const notebook = await getNotebookById(supabaseRLS, notebookId);
+        if (notebook.path) {
+          await Promise.allSettled([
+            captureSnapshot(supabaseAdmin, {
+              notebookId,
+              branchId: pullRequest.headBranchId,
+              actorClerkId: nb.actor,
+              notebookPath: notebook.path,
+              trigger: 'pr_open',
+            }),
+            captureSnapshot(supabaseAdmin, {
+              notebookId,
+              branchId: pullRequest.baseBranchId,
+              actorClerkId: nb.actor,
+              notebookPath: notebook.path,
+              trigger: 'pr_open',
+            }),
+          ]);
+        }
+      } catch (snapErr) {
+        // Logged for observability; never fails the response.
+        // eslint-disable-next-line no-console
+        console.warn('[pull-requests/POST] auto-snapshot skipped', {
+          notebookId,
+          prId: pullRequest.id,
+          err: snapErr instanceof Error ? snapErr.message : String(snapErr),
+        });
       }
 
       const res: OpenPullRequestResponse = { pullRequest };
