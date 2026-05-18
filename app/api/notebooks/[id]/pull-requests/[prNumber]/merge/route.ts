@@ -28,7 +28,7 @@ import { requirePermission } from '@/lib/graphs/auth';
 
 import { branchErrorResponse } from '@/lib/branches/api-error';
 import { BranchError, translateRpcError } from '@/lib/branches/errors';
-import { getPullRequestById } from '@/lib/branches/queries';
+import { getBranchById, getPullRequestById } from '@/lib/branches/queries';
 import {
   resolveNotebookForBranches,
   resolvePullRequestInNotebook,
@@ -37,6 +37,12 @@ import type {
   MergePullRequestRequest,
   MergePullRequestResponse,
 } from '@/lib/branches/types';
+
+/** Roles that may merge into a protected branch. `editor` (the default
+ *  write tier) cannot. Aligned with `roleHasPermission(role, 'admin')`
+ *  in `lib/graphs/auth.ts` — kept inline here so this route doesn't
+ *  reach into the permission matrix for one specific decision. */
+const PROTECTED_BRANCH_MERGE_ROLES: ReadonlyArray<string> = ['owner', 'admin'];
 
 interface MergeRpcRow {
   ok:                    boolean;
@@ -83,6 +89,22 @@ export async function POST(
       // belong to this workspace, and gives us the UUID for the RPC
       // (which takes the id, not the per-workspace number).
       const pr = await resolvePullRequestInNotebook(supabaseRLS, prNumber, nb);
+
+      // Protected-branch gate. If the target (base) branch is marked
+      // protected, only owners/admins may merge into it. Editors
+      // (default write tier) still see the PR + diff but get a clean
+      // 403 BRANCH_PROTECTED here rather than a generic Forbidden.
+      const baseBranch = await getBranchById(supabaseRLS, pr.baseBranchId);
+      if (baseBranch?.isProtected && !PROTECTED_BRANCH_MERGE_ROLES.includes(ctx.role)) {
+        return NextResponse.json(
+          {
+            error: 'BRANCH_PROTECTED',
+            message:
+              `'${baseBranch.name}' is protected; only owners/admins can merge into it.`,
+          },
+          { status: 403 },
+        );
+      }
 
       const { data: rpcRow, error: rpcErr } = await supabaseAdmin
         .rpc('merge_pull_request', {
