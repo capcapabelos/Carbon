@@ -27,6 +27,7 @@ import type {
   MergePullRequestResponse,
   PullRequestDetailDTO,
   PullRequestDetailResponse,
+  ReopenPullRequestResponse,
 } from '@/lib/branches/types';
 
 // ─────────────────────────────────────────────────────────────────
@@ -67,6 +68,9 @@ export default function PullRequestDetailView({
 
   const [closeModalOpen, setCloseModalOpen] = useState(false);
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
+
+  const [reopening, setReopening]     = useState(false);
+  const [reopenError, setReopenError] = useState<string | null>(null);
 
   // ── Fetch PR detail ────────────────────────────────────────────
   const fetchDetail = useCallback(async () => {
@@ -120,6 +124,34 @@ export default function PullRequestDetailView({
       setMergeError(err instanceof Error ? err.message : 'Failed to merge');
     } finally {
       setMerging(false);
+    }
+  };
+
+  // ── Reopen ─────────────────────────────────────────────────────
+  // Closed → open. Idempotent on the server (already-open is a 200
+  // no-op). No modal: reopening is a recoverable user action, unlike
+  // close which captures an audit reason. Errors surface inline.
+  const handleReopen = async () => {
+    if (!pr || reopening) return;
+    setReopening(true);
+    setReopenError(null);
+    try {
+      const res = await fetch(
+        `/api/notebooks/${notebookId}/pull-requests/${prNumber}/reopen`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+        },
+      );
+      const body = await res.json().catch(() => ({} as Record<string, unknown>));
+      if (!res.ok) throw new Error((body as { message?: string })?.message || `HTTP ${res.status}`);
+      void (body as ReopenPullRequestResponse);
+      await fetchDetail();
+      onStateChange();
+    } catch (err) {
+      setReopenError(err instanceof Error ? err.message : 'Failed to reopen PR');
+    } finally {
+      setReopening(false);
     }
   };
 
@@ -272,10 +304,26 @@ export default function PullRequestDetailView({
             </div>
           )}
           {pr.state === 'closed' && pr.closedAt && (
-            <div style={{ fontSize: 12, color: '#6b7280', marginTop: 8 }}>
-              Closed on {new Date(pr.closedAt).toLocaleString()}
-              {pr.closedReason ? ` — "${pr.closedReason}"` : ''}
-            </div>
+            <>
+              <div style={{ fontSize: 12, color: '#6b7280', marginTop: 8 }}>
+                Closed on {new Date(pr.closedAt).toLocaleString()}
+                {pr.closedReason ? ` — "${pr.closedReason}"` : ''}
+              </div>
+              <div className={styles.detailActions} style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  onClick={handleReopen}
+                  disabled={reopening}
+                  className={styles.secondaryBtn}
+                  aria-label="Reopen this pull request"
+                >
+                  {reopening ? 'Reopening…' : 'Reopen pull request'}
+                </button>
+              </div>
+              {reopenError && (
+                <div className={styles.errorRow} style={{ marginTop: 8 }}>{reopenError}</div>
+              )}
+            </>
           )}
         </div>
 

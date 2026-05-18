@@ -230,6 +230,13 @@ export interface ClosePullRequestRequest {
   reason?: string;
 }
 
+/** Empty today. Accepting a request shape keeps the wire stable when
+ *  future fields land (e.g. `reopenedReason` for audit). */
+export interface ReopenPullRequestRequest {
+  /** Reserved. Currently ignored server-side. */
+  reopenedReason?: string;
+}
+
 // ─────────────────────────────────────────────────────────────────
 // Pull-request response shapes
 // ─────────────────────────────────────────────────────────────────
@@ -257,6 +264,10 @@ export interface PullRequestDetailResponse {
 }
 
 export interface ClosePullRequestResponse {
+  pullRequest: PullRequestDTO;
+}
+
+export interface ReopenPullRequestResponse {
   pullRequest: PullRequestDTO;
 }
 
