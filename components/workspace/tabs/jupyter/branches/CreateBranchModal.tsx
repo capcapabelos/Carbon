@@ -32,10 +32,23 @@ interface CreateBranchModalProps {
 function isoStamp(): string {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
+  const pad3 = (n: number) => String(n).padStart(3, '0');
+  // Milliseconds-precision suffix: two creates in the same second
+  // would otherwise share a name and trip BRANCH_NAME_TAKEN (409).
   return (
     `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
-    `T${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`
+    `T${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}-${pad3(d.getMilliseconds())}`
   );
+}
+
+/**
+ * Make an email address safe to embed in a branch name. The backend
+ * validator (BRANCH_NAME_INVALID) rejects '@', so we split on it and
+ * keep the local part — readable for the user, valid for the server.
+ */
+function emailToBranchSlug(email: string): string {
+  const local = email.split('@')[0] ?? 'user';
+  return local || 'user';
 }
 
 export default function CreateBranchModal({
@@ -47,6 +60,7 @@ export default function CreateBranchModal({
 }: CreateBranchModalProps) {
   const { user } = useUser();
   const email = user?.primaryEmailAddress?.emailAddress ?? 'user@unknown';
+  const userSlug = emailToBranchSlug(email);
 
   const defaultBranch = branches.find((b) => b.isDefault);
   const fallbackId = currentBranchId ?? defaultBranch?.id ?? branches[0]?.id ?? null;
@@ -60,8 +74,8 @@ export default function CreateBranchModal({
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Stable across the modal's lifetime — recomputing on every render
-  // would tick the seconds field as the user types.
-  const defaultName = useMemo(() => `${email}/${isoStamp()}`, [email]);
+  // would tick the milliseconds field as the user types.
+  const defaultName = useMemo(() => `${userSlug}/${isoStamp()}`, [userSlug]);
   const finalName = name.trim() || defaultName;
 
   const selectedBranch = branches.find((b) => b.id === baseId);
