@@ -43,7 +43,15 @@ class CustomAdapter(BaseAdapter):
     @classmethod
     def deserialize(cls, data: bytes) -> "CustomAdapter":
         raise NotImplementedError(
-            "CustomAdapter.deserialize() requires user-provided deserialize_fn"
+            "CustomAdapter cannot round-trip via `deserialize()` alone "
+            "because the deserialize logic is user-defined and cannot "
+            "be stored in the artifact. Use `from_data()` instead, "
+            "passing the same deserialize_fn you used on save:\n\n"
+            "    adapter = CustomAdapter.from_data(\n"
+            "        data,\n"
+            "        deserialize_fn=my_loader,\n"
+            "        predict_fn=my_predict,  # optional\n"
+            "    )"
         )
 
     @classmethod

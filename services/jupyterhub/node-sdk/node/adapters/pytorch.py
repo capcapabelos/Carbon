@@ -65,7 +65,6 @@ class PyTorchAdapter(BaseAdapter):
 
     @classmethod
     def deserialize(cls, data: bytes) -> "PyTorchAdapter":
-        import torch
         import io
 
         buf = io.BytesIO(data)
@@ -77,8 +76,17 @@ class PyTorchAdapter(BaseAdapter):
             pass
 
         raise NotImplementedError(
-            "PyTorchAdapter.deserialize() for state_dict requires "
-            "a model class. Use from_state_dict() instead."
+            "PyTorchAdapter.deserialize() only supports TorchScript "
+            "artifacts (traced or scripted models). The provided bytes "
+            "look like a raw state_dict, which needs a model class to "
+            "load. Two options:\n\n"
+            "  1. Re-serialize with TorchScript (recommended — "
+            "self-contained, no class needed on load):\n"
+            "       adapter = PyTorchAdapter(model, example_input=x, "
+            "use_trace=True)\n\n"
+            "  2. Load via explicit class:\n"
+            "       adapter = PyTorchAdapter.from_state_dict("
+            "data, MyModelClass)"
         )
 
     @classmethod
