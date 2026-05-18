@@ -85,8 +85,144 @@ const SUPABASE_ANON_KEY = requireEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY');
 // `withRLSContext` hasn't been applied yet), we fall back to the legacy
 // direct-`auth()` path — which will succeed when it's in-scope and fail
 // to anon otherwise. Migration can be incremental.
+//
+// Phase 5.1 — Per-session token cache:
+//
+// `session.getToken({ template })` makes an HTTP call to Clerk's API.
+// On the dev plan that endpoint is rate-limited; with multiple React
+// Query hooks polling on a page, the limit gets hit quickly → 429s,
+// 5s timeouts, and the dev server logs flood. Production has higher
+// limits but the same characteristic — more requests = more API spend.
+//
+// The Clerk JWT itself has a fixed lifetime (default 60s for HS256
+// templates). Within that window the token is valid for every request
+// from the same Clerk session. We cache by `sessionId` with a TTL
+// slightly shorter than the JWT lifetime (50s) so we never serve an
+// expired token.
+//
+// Threat-model trade-off: if a session is invalidated (signout, admin
+// revoke) the cache will keep serving the old JWT until TTL expires.
+// Worst-case stale window: 50s. Acceptable — the JWT itself already
+// has a 60s expiry built in, and Supabase RLS rejects expired tokens
+// at the DB layer (`exp` claim verified). The cache extends the
+// existing tolerance window by 0s in the worst case; the win is
+// avoiding the redundant Clerk round-trips.
+//
+// We do NOT cache failures: if getToken throws, we fall back to anon
+// THIS request only. A transient Clerk hiccup recovers on the next
+// request instead of being poisoned for 50s.
 
 const tokenContext = new AsyncLocalStorage<string | null>();
+
+interface CachedToken {
+  jwt: string;
+  expiresAt: number;  // ms epoch
+}
+
+/**
+ * Maximum number of distinct Clerk sessions we'll keep cached at once.
+ * 1000 is enough for a single Vercel function instance even under
+ * high concurrency — sessions evict naturally as users disconnect.
+ * Per-instance: a serverless deploy with N warm functions caches
+ * up to N×1000 entries total, which is irrelevant noise.
+ */
+const TOKEN_CACHE_MAX_ENTRIES = 1000;
+
+/** TTL within which we serve a cached JWT without re-asking Clerk.
+ *  Slightly shorter than the JWT's own lifetime (60s default) so an
+ *  in-flight request never sees an already-expired token. */
+const TOKEN_CACHE_TTL_MS = 50_000;
+
+const tokenCache = new Map<string, CachedToken>();
+
+/** Surface to logs once per process so ops can see the cache is alive
+ *  and roughly its hit rate. Counters reset on cold-start, which is
+ *  fine for sampling. */
+const tokenCacheStats = { hits: 0, misses: 0 };
+
+function logCacheStatsPeriodically(): void {
+  // Every 100 misses (≈ first request from a fresh user) we log the
+  // accumulated counters. Cheap; gives us a trail in production.
+  if (tokenCacheStats.misses > 0 && tokenCacheStats.misses % 100 === 0) {
+    apiLogger.info(
+      { hits: tokenCacheStats.hits, misses: tokenCacheStats.misses },
+      '[supabase-rls] clerk token cache stats',
+    );
+  }
+}
+
+/**
+ * Read-through cache around `session.getToken(...)`. Caches the
+ * returned JWT keyed by `sessionId` for TOKEN_CACHE_TTL_MS.
+ *
+ * Returns null when the underlying getter fails — failures are NOT
+ * cached, so a transient Clerk error recovers on the next request.
+ */
+async function getCachedClerkToken(
+  sessionId: string,
+  fetcher: () => Promise<string | null>,
+): Promise<string | null> {
+  const now = Date.now();
+  const cached = tokenCache.get(sessionId);
+  if (cached && cached.expiresAt > now) {
+    // Touch the entry so LRU eviction prefers genuinely-stale keys.
+    tokenCache.delete(sessionId);
+    tokenCache.set(sessionId, cached);
+    tokenCacheStats.hits++;
+    return cached.jwt;
+  }
+
+  const jwt = await fetcher();
+  tokenCacheStats.misses++;
+  logCacheStatsPeriodically();
+
+  if (jwt === null) {
+    // Don't cache failures — let the next request retry against
+    // Clerk. Drop any stale entry for this session so subsequent
+    // hits don't see the now-expired one.
+    tokenCache.delete(sessionId);
+    return null;
+  }
+
+  // Bounded size — evict the oldest insert when we cross the cap.
+  // Map preserves insertion order; the first key is the oldest.
+  if (tokenCache.size >= TOKEN_CACHE_MAX_ENTRIES) {
+    const oldest = tokenCache.keys().next().value;
+    if (oldest) tokenCache.delete(oldest);
+  }
+
+  tokenCache.set(sessionId, { jwt, expiresAt: now + TOKEN_CACHE_TTL_MS });
+  return jwt;
+}
+
+/**
+ * Test seam — clear the cache. Production code never calls this;
+ * unit tests use it to reset state between cases.
+ *
+ * @internal
+ */
+export function __resetClerkTokenCacheForTests(): void {
+  tokenCache.clear();
+  tokenCacheStats.hits = 0;
+  tokenCacheStats.misses = 0;
+}
+
+/**
+ * Test seam — read current cache stats. Same caveat as the reset.
+ *
+ * @internal
+ */
+export function __getClerkTokenCacheStatsForTests(): {
+  hits: number;
+  misses: number;
+  size: number;
+} {
+  return {
+    hits: tokenCacheStats.hits,
+    misses: tokenCacheStats.misses,
+    size: tokenCache.size,
+  };
+}
 
 /**
  * Wrap a route handler body to pre-resolve the Clerk JWT once and make it
@@ -104,13 +240,23 @@ export async function withRLSContext<T>(fn: () => Promise<T>): Promise<T> {
   let token: string | null = null;
   try {
     const session = await auth();
-    try {
-      token = (await session.getToken({ template: CLERK_JWT_TEMPLATE })) ?? null;
-    } catch (err) {
-      apiLogger.warn(
-        { err: err instanceof Error ? err.message : String(err) },
-        '[supabase-rls] withRLSContext: getToken threw (check JWT template name in Clerk dashboard)',
-      );
+    const sessionId = session.sessionId;
+
+    // No sessionId → unauthenticated request. Skip the cache + Clerk
+    // round-trip entirely; downstream queries run with anon and RLS
+    // does its job.
+    if (sessionId) {
+      token = await getCachedClerkToken(sessionId, async () => {
+        try {
+          return (await session.getToken({ template: CLERK_JWT_TEMPLATE })) ?? null;
+        } catch (err) {
+          apiLogger.warn(
+            { err: err instanceof Error ? err.message : String(err) },
+            '[supabase-rls] withRLSContext: getToken threw (check JWT template name in Clerk dashboard)',
+          );
+          return null;
+        }
+      });
     }
   } catch (err) {
     apiLogger.debug(
