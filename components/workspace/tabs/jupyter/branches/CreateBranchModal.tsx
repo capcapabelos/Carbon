@@ -129,7 +129,8 @@ export default function CreateBranchModal({
       onClick={onClose}
       style={{
         position: 'fixed', inset: 0,
-        background: 'rgba(17,24,39,0.55)',
+        background: 'rgba(0, 0, 0, 0.5)',
+        backdropFilter: 'blur(2px)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         zIndex: 1000,
       }}
@@ -138,8 +139,10 @@ export default function CreateBranchModal({
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 640, maxWidth: '92%',
-          background: '#fff', borderRadius: 6,
-          boxShadow: '0 16px 40px rgba(0,0,0,0.22)',
+          background: '#fff',
+          border: '1px solid #e5e7eb',
+          borderRadius: 8,
+          boxShadow: '0 20px 60px rgba(0, 0, 0, 0.15)',
           overflow: 'hidden',
         }}
       >
@@ -306,41 +309,58 @@ export default function CreateBranchModal({
             </span>
           </span>
           <div style={{ display: 'flex', gap: 8 }}>
+            {/* Cancel — matches the pull-requests .secondaryBtn pattern */}
             <button
               type="button"
               onClick={onClose}
               disabled={submitting}
               style={{
-                padding: '6px 14px',
-                fontSize: 13, color: '#374151',
+                padding: '7px 12px',
+                fontSize: 13, fontWeight: 500,
+                color: '#374151',
                 background: '#fff',
                 border: '1px solid #d1d5db', borderRadius: 4,
                 cursor: submitting ? 'not-allowed' : 'pointer',
                 opacity: submitting ? 0.6 : 1,
+                transition: 'background 0.12s, border-color 0.12s',
+              }}
+              onMouseEnter={(e) => {
+                if (!submitting) {
+                  e.currentTarget.style.background = '#f9fafb';
+                  e.currentTarget.style.borderColor = '#9ca3af';
+                }
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = '#fff';
+                e.currentTarget.style.borderColor = '#d1d5db';
               }}
             >
               Cancel
             </button>
+            {/* Create — green primary, matches the pull-requests .primaryBtn */}
             <button
               type="button"
               onClick={handleCreate}
               disabled={submitting}
               style={{
-                padding: '6px 14px',
+                padding: '7px 12px',
                 fontSize: 13, fontWeight: 500,
                 color: '#fff',
-                background: submitting ? '#93c5fd' : '#2563eb',
+                background: '#15803d',
                 border: 'none', borderRadius: 4,
                 cursor: submitting ? 'not-allowed' : 'pointer',
+                opacity: submitting ? 0.5 : 1,
+                boxShadow: '0 1px 0 rgba(0, 0, 0, 0.04)',
+                transition: 'background 0.12s',
               }}
               onMouseEnter={(e) => {
-                if (!submitting) e.currentTarget.style.background = '#1d4ed8';
+                if (!submitting) e.currentTarget.style.background = '#166534';
               }}
               onMouseLeave={(e) => {
-                if (!submitting) e.currentTarget.style.background = '#2563eb';
+                if (!submitting) e.currentTarget.style.background = '#15803d';
               }}
             >
-              {submitting ? 'Creating…' : 'Create'}
+              {submitting ? 'Creating…' : 'Create branch'}
             </button>
           </div>
         </div>
