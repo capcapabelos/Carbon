@@ -129,7 +129,7 @@ export default function CreateBranchModal({
       onClick={onClose}
       style={{
         position: 'fixed', inset: 0,
-        background: 'rgba(0, 0, 0, 0.5)',
+        background: 'var(--ws-overlay)',
         backdropFilter: 'blur(2px)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         zIndex: 1000,
@@ -139,10 +139,10 @@ export default function CreateBranchModal({
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 640, maxWidth: '92%',
-          background: '#fff',
-          border: '1px solid #e5e7eb',
+          background: 'var(--ws-bg-elevated)',
+          border: '1px solid var(--ws-border)',
           borderRadius: 8,
-          boxShadow: '0 20px 60px rgba(0, 0, 0, 0.15)',
+          boxShadow: '0 20px 60px var(--ws-shadow-heavy)',
           overflow: 'hidden',
         }}
       >
@@ -150,11 +150,11 @@ export default function CreateBranchModal({
         <div style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
           padding: '14px 18px',
-          borderBottom: '1px solid #e5e7eb',
+          borderBottom: '1px solid var(--ws-border)',
         }}>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <GitBranch size={16} color="#374151" />
-            <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600, color: '#111827' }}>
+            <GitBranch size={16} color="currentColor" style={{ color: 'var(--ws-text-secondary)' }} />
+            <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600, color: 'var(--ws-text)' }}>
               Create new branch
             </h2>
           </div>
@@ -166,9 +166,9 @@ export default function CreateBranchModal({
               display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
               width: 24, height: 24,
               background: 'transparent', border: 'none', borderRadius: 4,
-              cursor: 'pointer', color: '#6b7280',
+              cursor: 'pointer', color: 'var(--ws-text-secondary)',
             }}
-            onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(0,0,0,0.05)')}
+            onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--ws-bg-hover)')}
             onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
           >
             <X size={16} />
@@ -179,7 +179,7 @@ export default function CreateBranchModal({
         <div style={{ padding: '20px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
           {/* Based on existing branch */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            <label style={{ fontSize: 13, color: '#374151' }}>
+            <label style={{ fontSize: 13, color: 'var(--ws-text)' }}>
               Based on existing branch
             </label>
             <div ref={dropdownRef} style={{ position: 'relative', marginLeft: 'auto', minWidth: 280 }}>
@@ -190,34 +190,35 @@ export default function CreateBranchModal({
                   width: '100%',
                   display: 'flex', alignItems: 'center', gap: 8,
                   padding: '6px 10px',
-                  background: '#fff',
-                  border: '1px solid #d1d5db',
+                  background: 'var(--ws-bg-elevated)',
+                  border: '1px solid var(--ws-border-strong)',
                   borderRadius: 4,
                   fontSize: 13, cursor: 'pointer',
+                  color: 'var(--ws-text)',
                 }}
               >
                 <span style={{
                   display: 'inline-flex', alignItems: 'center', gap: 6,
                   padding: '2px 6px',
-                  background: '#f3f4f6', border: '1px solid #e5e7eb',
+                  background: 'var(--ws-bg-subtle)', border: '1px solid var(--ws-border)',
                   borderRadius: 3,
-                  fontSize: 12, color: '#374151',
+                  fontSize: 12, color: 'var(--ws-text)',
                 }}>
-                  <GitBranch size={12} color="#374151" />
+                  <GitBranch size={12} />
                   Branch
                 </span>
-                <span style={{ flex: 1, textAlign: 'left', color: '#111827' }}>
+                <span style={{ flex: 1, textAlign: 'left', color: 'var(--ws-text)' }}>
                   {selectedBranch?.name || 'main'}
                 </span>
-                <ChevronDown size={12} color="#6b7280" />
+                <ChevronDown size={12} color="currentColor" style={{ color: 'var(--ws-text-secondary)' }} />
               </button>
               {dropdownOpen && (
                 <div style={{
                   position: 'absolute', top: '100%', left: 0, right: 0,
                   marginTop: 4,
-                  background: '#fff',
-                  border: '1px solid #d1d5db', borderRadius: 4,
-                  boxShadow: '0 8px 20px rgba(0,0,0,0.10)',
+                  background: 'var(--ws-bg-elevated)',
+                  border: '1px solid var(--ws-border-strong)', borderRadius: 4,
+                  boxShadow: '0 8px 20px var(--ws-shadow)',
                   zIndex: 10, overflow: 'hidden',
                   maxHeight: 240, overflowY: 'auto',
                 }}>
@@ -229,13 +230,13 @@ export default function CreateBranchModal({
                       style={{
                         display: 'block', width: '100%', textAlign: 'left',
                         padding: '6px 10px',
-                        fontSize: 13, color: '#111827',
-                        background: b.id === baseId ? '#f3f4f6' : 'transparent',
+                        fontSize: 13, color: 'var(--ws-text)',
+                        background: b.id === baseId ? 'var(--ws-bg-hover)' : 'transparent',
                         border: 'none', cursor: 'pointer',
                       }}
-                      onMouseEnter={(e) => (e.currentTarget.style.background = '#f3f4f6')}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--ws-bg-hover)')}
                       onMouseLeave={(e) =>
-                        (e.currentTarget.style.background = b.id === baseId ? '#f3f4f6' : 'transparent')
+                        (e.currentTarget.style.background = b.id === baseId ? 'var(--ws-bg-hover)' : 'transparent')
                       }
                     >
                       {b.name}
@@ -256,9 +257,9 @@ export default function CreateBranchModal({
             style={{
               width: '100%',
               padding: '8px 12px',
-              fontSize: 13, color: '#111827',
-              background: '#fff',
-              border: '1px solid #d1d5db', borderRadius: 4,
+              fontSize: 13, color: 'var(--ws-text)',
+              background: 'var(--ws-bg-elevated)',
+              border: '1px solid var(--ws-border-strong)', borderRadius: 4,
               outline: 'none',
               boxSizing: 'border-box',
             }}
@@ -268,10 +269,10 @@ export default function CreateBranchModal({
           {error && (
             <div style={{
               padding: '8px 12px',
-              background: '#fef2f2',
-              border: '1px solid #fecaca',
+              background: 'var(--ws-accent-error-soft)',
+              border: '1px solid var(--ws-accent-error-border)',
               borderRadius: 4,
-              color: '#991b1b', fontSize: 12,
+              color: 'var(--ws-accent-error)', fontSize: 12,
             }}>
               {error}
             </div>
@@ -282,11 +283,11 @@ export default function CreateBranchModal({
         <div style={{
           display: 'flex', alignItems: 'center', gap: 12,
           padding: '12px 18px',
-          background: '#f9fafb',
-          borderTop: '1px solid #e5e7eb',
+          background: 'var(--ws-bg-subtle)',
+          borderTop: '1px solid var(--ws-border)',
         }}>
           <span style={{
-            fontSize: 11, color: '#6b7280',
+            fontSize: 11, color: 'var(--ws-text-secondary)',
             display: 'inline-flex', alignItems: 'center', gap: 6,
             flex: 1, minWidth: 0,
           }}>
@@ -294,8 +295,8 @@ export default function CreateBranchModal({
             <span
               style={{
                 padding: '2px 6px',
-                background: '#e5e7eb', borderRadius: 3,
-                fontSize: 11, color: '#374151',
+                background: 'var(--ws-bg-hover)', borderRadius: 3,
+                fontSize: 11, color: 'var(--ws-text)',
                 fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
                 whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
                 maxWidth: '100%',
@@ -317,22 +318,22 @@ export default function CreateBranchModal({
               style={{
                 padding: '7px 12px',
                 fontSize: 13, fontWeight: 500,
-                color: '#374151',
-                background: '#fff',
-                border: '1px solid #d1d5db', borderRadius: 4,
+                color: 'var(--ws-text)',
+                background: 'var(--ws-bg-elevated)',
+                border: '1px solid var(--ws-border-strong)', borderRadius: 4,
                 cursor: submitting ? 'not-allowed' : 'pointer',
                 opacity: submitting ? 0.6 : 1,
                 transition: 'background 0.12s, border-color 0.12s',
               }}
               onMouseEnter={(e) => {
                 if (!submitting) {
-                  e.currentTarget.style.background = '#f9fafb';
-                  e.currentTarget.style.borderColor = '#9ca3af';
+                  e.currentTarget.style.background = 'var(--ws-bg-hover)';
+                  e.currentTarget.style.borderColor = 'var(--ws-text-tertiary)';
                 }
               }}
               onMouseLeave={(e) => {
-                e.currentTarget.style.background = '#fff';
-                e.currentTarget.style.borderColor = '#d1d5db';
+                e.currentTarget.style.background = 'var(--ws-bg-elevated)';
+                e.currentTarget.style.borderColor = 'var(--ws-border-strong)';
               }}
             >
               Cancel

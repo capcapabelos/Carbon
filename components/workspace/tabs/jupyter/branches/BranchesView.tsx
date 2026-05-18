@@ -98,7 +98,7 @@ export default function BranchesView({ notebookId, onBack }: Props) {
 
   // ── Render ───────────────────────────────────────────────────────
   return (
-    <div style={{ flex: 1, position: 'relative', background: '#f3f4f6', overflow: 'auto' }}>
+    <div style={{ flex: 1, position: 'relative', background: 'var(--ws-bg)', overflow: 'auto' }}>
       <button
         type="button"
         onClick={onBack}
@@ -109,9 +109,9 @@ export default function BranchesView({ notebookId, onBack }: Props) {
           width: 28, height: 28,
           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
           background: 'transparent', border: 'none', borderRadius: 6,
-          cursor: 'pointer', color: '#4b5563',
+          cursor: 'pointer', color: 'var(--ws-text-secondary)',
         }}
-        onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(0,0,0,0.05)')}
+        onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--ws-bg-hover)')}
         onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
       >
         <ChevronLeft size={16} />
@@ -123,7 +123,7 @@ export default function BranchesView({ notebookId, onBack }: Props) {
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
           marginBottom: 16,
         }}>
-          <h1 style={{ fontSize: 17, fontWeight: 600, color: '#111827', margin: 0 }}>
+          <h1 style={{ fontSize: 17, fontWeight: 600, color: 'var(--ws-text)', margin: 0 }}>
             Branches
           </h1>
           <button
@@ -148,16 +148,18 @@ export default function BranchesView({ notebookId, onBack }: Props) {
         {/* Error banner */}
         {error && (
           <div style={{
-            background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 6,
+            background: 'var(--ws-accent-error-soft)',
+            border: '1px solid var(--ws-accent-error-border)',
+            borderRadius: 6,
             padding: '10px 14px', marginBottom: 12,
-            color: '#991b1b', fontSize: 13,
+            color: 'var(--ws-accent-error)', fontSize: 13,
             display: 'flex', justifyContent: 'space-between', alignItems: 'center',
           }}>
             <span>{error}</span>
             <button
               type="button"
               onClick={() => { setError(null); fetchBranches(); }}
-              style={{ background: 'none', border: 'none', color: '#1d4ed8', fontSize: 13, cursor: 'pointer' }}
+              style={{ background: 'none', border: 'none', color: 'var(--ws-accent-primary)', fontSize: 13, cursor: 'pointer' }}
             >
               Retry
             </button>
@@ -195,8 +197,8 @@ export default function BranchesView({ notebookId, onBack }: Props) {
         {loading && (
           <div style={{
             padding: '32px 16px', textAlign: 'center',
-            color: '#6b7280', fontSize: 13,
-            background: '#fff', border: '1px solid #e5e7eb', borderRadius: 6,
+            color: 'var(--ws-text-secondary)', fontSize: 13,
+            background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border)', borderRadius: 6,
           }}>
             Loading branches…
           </div>
@@ -204,8 +206,8 @@ export default function BranchesView({ notebookId, onBack }: Props) {
         {!loading && branches.length === 0 && !error && (
           <div style={{
             padding: '32px 16px', textAlign: 'center',
-            color: '#6b7280', fontSize: 13,
-            background: '#fff', border: '1px solid #e5e7eb', borderRadius: 6,
+            color: 'var(--ws-text-secondary)', fontSize: 13,
+            background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border)', borderRadius: 6,
           }}>
             No branches yet.
           </div>
@@ -254,7 +256,7 @@ function BranchGroup({
       aria-label={`${title} (${count})`}
       aria-rowcount={branches.length + 1}
       style={{
-        background: '#fff', border: '1px solid #e5e7eb', borderRadius: 6,
+        background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border)', borderRadius: 6,
         overflow: 'hidden',
         ...style,
       }}
@@ -267,8 +269,8 @@ function BranchGroup({
           gridTemplateColumns: '40px 1fr 1fr 1fr 60px',
           alignItems: 'center',
           padding: '12px 16px',
-          borderBottom: '1px solid #e5e7eb',
-          fontSize: 13, fontWeight: 600, color: '#111827',
+          borderBottom: '1px solid var(--ws-border)',
+          fontSize: 13, fontWeight: 600, color: 'var(--ws-text)',
         }}
       >
         <span role="columnheader" aria-hidden="true" />
@@ -278,7 +280,7 @@ function BranchGroup({
             display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
             minWidth: 18, height: 18, padding: '0 6px',
             fontSize: 11, fontWeight: 600,
-            color: '#374151', background: '#e5e7eb',
+            color: 'var(--ws-text)', background: 'var(--ws-bg-subtle)',
             borderRadius: 4,
           }}>
             {count}
@@ -331,9 +333,11 @@ function BranchRow({
         gridTemplateColumns: '40px 1fr 1fr 1fr 60px',
         alignItems: 'center',
         padding: '12px 16px',
-        fontSize: 13, color: '#111827',
-        background: isActive ? '#f0fdf4' : 'transparent',
-        borderBottom: '1px solid #f3f4f6',
+        fontSize: 13, color: 'var(--ws-text)',
+        // Active branch row tinted with success-soft. The token already
+        // softens on dark mode so the green doesn't blow out.
+        background: isActive ? 'var(--ws-accent-success-soft)' : 'transparent',
+        borderBottom: '1px solid var(--ws-border)',
       }}
     >
       {/* Decorative — keyboard + screen readers skip it. Reserved
@@ -343,7 +347,7 @@ function BranchRow({
           type="checkbox"
           aria-hidden="true"
           tabIndex={-1}
-          style={{ accentColor: '#6b7280' }}
+          style={{ accentColor: 'var(--ws-text-secondary)' }}
         />
       </span>
 
@@ -351,8 +355,8 @@ function BranchRow({
       <span role="gridcell" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
         <span style={{
           padding: '2px 8px',
-          fontSize: 12, fontWeight: 500, color: '#111827',
-          background: '#f3f4f6', border: '1px solid #e5e7eb',
+          fontSize: 12, fontWeight: 500, color: 'var(--ws-text)',
+          background: 'var(--ws-bg-subtle)', border: '1px solid var(--ws-border)',
           borderRadius: 4,
           whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
           maxWidth: 280,
@@ -391,13 +395,13 @@ function BranchRow({
       </span>
 
       {/* Checks — placeholder while CI integration lands */}
-      <span role="gridcell" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#16a34a', fontSize: 13 }}>
+      <span role="gridcell" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--ws-accent-success)', fontSize: 13 }}>
         <Check size={14} aria-hidden="true" />
         <span>Passed 1/1</span>
       </span>
 
       {/* Pull request — placeholder; M5 wires the real association */}
-      <span role="gridcell" style={{ color: '#9ca3af' }}>—</span>
+      <span role="gridcell" style={{ color: 'var(--ws-text-tertiary)' }}>—</span>
 
       {/* Row actions — Checkout matches .secondaryBtn proportions;
           Archive is icon-only with a red-tinted hover. */}
@@ -413,21 +417,21 @@ function BranchRow({
               display: 'inline-flex', alignItems: 'center', gap: 6,
               padding: '5px 12px',
               fontSize: 12, fontWeight: 500,
-              color: '#374151', background: '#fff',
-              border: '1px solid #d1d5db', borderRadius: 4,
+              color: 'var(--ws-text)', background: 'var(--ws-bg-elevated)',
+              border: '1px solid var(--ws-border-strong)', borderRadius: 4,
               cursor: checkingOutSomething ? 'not-allowed' : 'pointer',
               opacity: checkingOutSomething ? 0.6 : 1,
               transition: 'background 0.12s, border-color 0.12s',
             }}
             onMouseEnter={(e) => {
               if (!checkingOutSomething) {
-                e.currentTarget.style.background = '#f9fafb';
-                e.currentTarget.style.borderColor = '#9ca3af';
+                e.currentTarget.style.background = 'var(--ws-bg-hover)';
+                e.currentTarget.style.borderColor = 'var(--ws-text-tertiary)';
               }
             }}
             onMouseLeave={(e) => {
-              e.currentTarget.style.background = '#fff';
-              e.currentTarget.style.borderColor = '#d1d5db';
+              e.currentTarget.style.background = 'var(--ws-bg-elevated)';
+              e.currentTarget.style.borderColor = 'var(--ws-border-strong)';
             }}
           >
             {isCheckingOut ? 'Wait…' : 'Checkout'}
@@ -443,10 +447,10 @@ function BranchRow({
               width: 28, height: 28,
               display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
               background: 'transparent', border: 'none', borderRadius: 4,
-              cursor: 'pointer', color: '#dc2626',
+              cursor: 'pointer', color: 'var(--ws-accent-error)',
               transition: 'background 0.12s',
             }}
-            onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(220,38,38,0.08)')}
+            onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--ws-accent-error-soft)')}
             onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
           >
             <Trash2 size={14} aria-hidden="true" />
