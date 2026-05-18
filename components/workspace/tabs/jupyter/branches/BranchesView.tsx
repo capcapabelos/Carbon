@@ -14,16 +14,19 @@
 //   - All mutations refresh the list on success
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { GitBranch, Plus, Search, Trash2, GitMerge } from 'lucide-react';
+import { ChevronLeft, GitBranch, Plus, Search, Trash2, GitMerge } from 'lucide-react';
 import type { WorkspaceBranchDTO } from '@/lib/branches/types';
 import CreateBranchModal from './CreateBranchModal';
 import styles from './branches.module.css';
 
 interface BranchesViewProps {
   notebookId: string;
+  /** Optional — when provided, renders a back chevron in the header
+   *  so the panel can sit in a full-overlay slot (JupyterTab usage). */
+  onBack?: () => void;
 }
 
-export default function BranchesView({ notebookId }: BranchesViewProps) {
+export default function BranchesView({ notebookId, onBack }: BranchesViewProps) {
   const [branches, setBranches]           = useState<WorkspaceBranchDTO[]>([]);
   const [currentBranchId, setCurrentBranchId] = useState<string | null>(null);
   const [loading, setLoading]             = useState(true);
@@ -115,7 +118,29 @@ export default function BranchesView({ notebookId }: BranchesViewProps) {
     <div className={styles.panel}>
       {/* Header */}
       <div className={styles.panelHeader}>
-        <span className={styles.panelTitle}>Branches</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              title="Back"
+              aria-label="Back"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--ws-text-secondary)',
+                cursor: 'pointer',
+                padding: 2,
+              }}
+            >
+              <ChevronLeft size={16} />
+            </button>
+          )}
+          <span className={styles.panelTitle}>Branches</span>
+        </div>
         <button
           type="button"
           className={styles.newBranchBtn}
