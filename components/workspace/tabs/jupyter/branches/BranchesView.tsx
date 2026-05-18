@@ -364,10 +364,11 @@ function BranchRow({
             aria-label="Protected branch"
             title="Protected — only owners/admins can merge into this branch"
             style={{
-              display: 'inline-flex', alignItems: 'center', gap: 3,
-              fontSize: 11, fontWeight: 500,
+              display: 'inline-flex', alignItems: 'center', gap: 4,
+              fontSize: 11, fontWeight: 600,
               color: '#92400e', background: '#fef3c7',
-              padding: '2px 6px', borderRadius: 4,
+              padding: '2px 8px', borderRadius: 12,
+              whiteSpace: 'nowrap',
             }}
           >
             <Lock size={10} aria-hidden="true" />
@@ -375,10 +376,14 @@ function BranchRow({
           </span>
         )}
         {isActive && (
+          // Matches the .badgeOpen pattern in pull-requests.module.css —
+          // pill shape (border-radius 12), tight padding, weight 600.
           <span style={{
+            display: 'inline-flex', alignItems: 'center',
             fontSize: 11, fontWeight: 600,
             color: '#166534', background: '#dcfce7',
-            padding: '2px 6px', borderRadius: 4,
+            padding: '2px 8px', borderRadius: 12,
+            whiteSpace: 'nowrap',
           }}>
             Active
           </span>
@@ -394,8 +399,9 @@ function BranchRow({
       {/* Pull request — placeholder; M5 wires the real association */}
       <span role="gridcell" style={{ color: '#9ca3af' }}>—</span>
 
-      {/* Row actions */}
-      <span role="gridcell" style={{ display: 'flex', alignItems: 'center', gap: 4, justifyContent: 'flex-end' }}>
+      {/* Row actions — Checkout matches .secondaryBtn proportions;
+          Archive is icon-only with a red-tinted hover. */}
+      <span role="gridcell" style={{ display: 'flex', alignItems: 'center', gap: 6, justifyContent: 'flex-end' }}>
         {!isActive && (
           <button
             type="button"
@@ -404,11 +410,24 @@ function BranchRow({
             aria-label={`Check out ${branch.name}`}
             title="Checkout"
             style={{
-              padding: '4px 8px', fontSize: 12, fontWeight: 500,
-              color: '#1d4ed8', background: '#dbeafe',
-              border: 'none', borderRadius: 4,
+              display: 'inline-flex', alignItems: 'center', gap: 6,
+              padding: '5px 12px',
+              fontSize: 12, fontWeight: 500,
+              color: '#374151', background: '#fff',
+              border: '1px solid #d1d5db', borderRadius: 4,
               cursor: checkingOutSomething ? 'not-allowed' : 'pointer',
               opacity: checkingOutSomething ? 0.6 : 1,
+              transition: 'background 0.12s, border-color 0.12s',
+            }}
+            onMouseEnter={(e) => {
+              if (!checkingOutSomething) {
+                e.currentTarget.style.background = '#f9fafb';
+                e.currentTarget.style.borderColor = '#9ca3af';
+              }
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = '#fff';
+              e.currentTarget.style.borderColor = '#d1d5db';
             }}
           >
             {isCheckingOut ? 'Wait…' : 'Checkout'}
@@ -425,6 +444,7 @@ function BranchRow({
               display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
               background: 'transparent', border: 'none', borderRadius: 4,
               cursor: 'pointer', color: '#dc2626',
+              transition: 'background 0.12s',
             }}
             onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(220,38,38,0.08)')}
             onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
