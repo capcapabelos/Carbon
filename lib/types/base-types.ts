@@ -14,6 +14,7 @@
 //   - icon:         Blueprint icon name (from IconColorPicker BP map)
 //   - color:        default color for rendering
 //   - description:  short human-readable hint
+//   - deprecated:   hide from selectors; kept for legacy lookup only
 
 export interface BaseTypeEntry {
   value: string;
@@ -22,15 +23,24 @@ export interface BaseTypeEntry {
   icon: string;
   color: string;
   description: string;
+  deprecated?: boolean;
 }
 
 // ── Canonical base types ────────────────────────────────────────
 
+// `BASE_TYPES` is the Foundry-aligned active set — these are the only
+// types that should appear in any user-facing selector. Iterating
+// `BASE_TYPES` anywhere in the codebase automatically inherits the
+// Foundry-strict policy without per-component work.
+//
+// Foundry's 15 primitives map to our 13 entries as follows:
+//   Byte           → collapsed into Short (we don't model 8-bit ints)
+//   Map + Struct   → collapsed into Object
+//   everything else → 1:1
+
 export const BASE_TYPES: BaseTypeEntry[] = [
   // ── String ──
   { value: 'String',        group: 'String',       compatGroup: 'string',   icon: 'font',           color: '#5c7080', description: 'Text value' },
-  { value: 'Text',          group: 'String',       compatGroup: 'string',   icon: 'document',       color: '#5c7080', description: 'Long text / multi-line' },
-  { value: 'Enum',          group: 'String',       compatGroup: 'string',   icon: 'properties',     color: '#5c7080', description: 'Fixed set of values' },
 
   // ── Numeric — integer ──
   { value: 'Short',         group: 'Numeric',      compatGroup: 'numeric',  icon: 'numerical',      color: '#2965cc', description: '16-bit signed integer' },
@@ -40,45 +50,59 @@ export const BASE_TYPES: BaseTypeEntry[] = [
   // ── Numeric — floating point ──
   { value: 'Float',         group: 'Numeric',      compatGroup: 'numeric',  icon: 'percentage',     color: '#634dbf', description: '32-bit floating point' },
   { value: 'Double',        group: 'Numeric',      compatGroup: 'numeric',  icon: 'percentage',     color: '#634dbf', description: '64-bit floating point' },
-  { value: 'Decimal',       group: 'Numeric',      compatGroup: 'numeric',  icon: 'percentage',     color: '#634dbf', description: 'Arbitrary-precision decimal' },
+  { value: 'Decimal',       group: 'Numeric',      compatGroup: 'decimal',  icon: 'percentage',     color: '#634dbf', description: 'Arbitrary-precision decimal' },
 
   // ── Boolean ──
   { value: 'Boolean',       group: 'Boolean',      compatGroup: 'boolean',  icon: 'tick-circle',    color: '#0d8050', description: 'True / False' },
 
-  // ── Date & Time ──
-  { value: 'Date',          group: 'Date & Time',  compatGroup: 'datetime', icon: 'calendar',       color: '#d9822b', description: 'Date without time' },
-  { value: 'Time',          group: 'Date & Time',  compatGroup: 'datetime', icon: 'time',           color: '#d9822b', description: 'Time without date' },
-  { value: 'Timestamp',     group: 'Date & Time',  compatGroup: 'datetime', icon: 'stopwatch',      color: '#d9822b', description: 'Date + time with timezone' },
-
-  // ── Geo ──
-  { value: 'GeoPoint',      group: 'Geo',          compatGroup: 'geo',      icon: 'map-marker',     color: '#c23030', description: 'Latitude / longitude pair' },
-  { value: 'Geohash',       group: 'Geo',          compatGroup: 'geo',      icon: 'heatmap',        color: '#c23030', description: 'Geohash-encoded location' },
-  { value: 'Geometry',      group: 'Geo',          compatGroup: 'geo',      icon: 'path',           color: '#c23030', description: 'Polygon, line, or point' },
+  // ── Date & Time ── (separate compatGroups: Date and Timestamp
+  // are not freely interchangeable in SQL — comparing them needs an
+  // explicit cast. Keeping them separate makes the type-aligned
+  // target render a bare editor for each instead of a Date↔Timestamp
+  // TypeSelector chip which Foundry doesn't surface) ───────────────
+  { value: 'Date',          group: 'Date & Time',  compatGroup: 'date',      icon: 'calendar',       color: '#d9822b', description: 'Date without time' },
+  { value: 'Timestamp',     group: 'Date & Time',  compatGroup: 'timestamp', icon: 'stopwatch',      color: '#d9822b', description: 'Date + time with timezone' },
 
   // ── Structured ──
-  { value: 'Object',        group: 'Structured',   compatGroup: 'json',     icon: 'code-block',     color: '#5c7080', description: 'JSON object / map' },
+  { value: 'Object',        group: 'Structured',   compatGroup: 'json',     icon: 'code-block',     color: '#5c7080', description: 'JSON object / map / struct' },
   { value: 'Array',         group: 'Structured',   compatGroup: 'array',    icon: 'array',          color: '#5c7080', description: 'Ordered list of values' },
-  { value: 'Vector',        group: 'Structured',   compatGroup: 'array',    icon: 'scatter-plot',   color: '#634dbf', description: 'Embedding / numeric array' },
 
   // ── Binary ──
   { value: 'Binary',        group: 'Binary',       compatGroup: 'binary',   icon: 'document-code',  color: '#5c7080', description: 'Raw bytes / blob' },
-  { value: 'Attachment',    group: 'Binary',       compatGroup: 'binary',   icon: 'paperclip',      color: '#5c7080', description: 'File attachment' },
-  { value: 'Media',         group: 'Binary',       compatGroup: 'binary',   icon: 'media',          color: '#5c7080', description: 'Image, video, or audio' },
+];
 
-  // ── Identity / Contact ──
-  { value: 'Email',         group: 'Identity',     compatGroup: 'string',   icon: 'envelope',       color: '#9179f2', description: 'Email address' },
-  { value: 'URL',           group: 'Identity',     compatGroup: 'string',   icon: 'link',           color: '#2b95d6', description: 'Web link' },
-  { value: 'Phone',         group: 'Identity',     compatGroup: 'string',   icon: 'phone',          color: '#9179f2', description: 'Phone number' },
-  { value: 'UUID',          group: 'Identity',     compatGroup: 'string',   icon: 'key',            color: '#5c7080', description: 'Universally unique identifier' },
+// Legacy / deprecated types — never surface in selectors. Kept here so
+// `getBaseType`, `getCompatGroup`, and `getTypeMeta` keep resolving for
+// existing data that still references them (Email columns in legacy
+// schemas, etc.). New picks must come from `BASE_TYPES`.
+//
+// Migration intent: Email/URL/Phone/UUID/Text/Enum collapse to String;
+// Attachment/Media collapse to Binary; Vector collapses to Array;
+// GeoPoint/Geohash/Geometry/TimeSeries/Time have no Foundry equivalent
+// — store as Object or String at the storage layer.
 
-  // ── Series ──
-  { value: 'TimeSeries',    group: 'Series',       compatGroup: 'json',     icon: 'timeline-line-chart', color: '#d9822b', description: 'Time-indexed sequence' },
+export const LEGACY_BASE_TYPES: BaseTypeEntry[] = [
+  { value: 'Text',          group: 'String',       compatGroup: 'string',   icon: 'document',       color: '#5c7080', description: 'Long text / multi-line', deprecated: true },
+  { value: 'Enum',          group: 'String',       compatGroup: 'string',   icon: 'properties',     color: '#5c7080', description: 'Fixed set of values', deprecated: true },
+  { value: 'Time',          group: 'Date & Time',  compatGroup: 'datetime', icon: 'time',           color: '#d9822b', description: 'Time without date', deprecated: true },
+  { value: 'GeoPoint',      group: 'Geospatial',   compatGroup: 'geo',      icon: 'map-marker',     color: '#c23030', description: 'Latitude / longitude pair', deprecated: true },
+  { value: 'Geohash',       group: 'Geospatial',   compatGroup: 'geo',      icon: 'heatmap',        color: '#c23030', description: 'Geohash-encoded location', deprecated: true },
+  { value: 'Geometry',      group: 'Geospatial',   compatGroup: 'geo',      icon: 'path',           color: '#c23030', description: 'Polygon, line, or point', deprecated: true },
+  { value: 'Vector',        group: 'Structured',   compatGroup: 'array',    icon: 'scatter-plot',   color: '#634dbf', description: 'Embedding / numeric array', deprecated: true },
+  { value: 'Attachment',    group: 'Binary',       compatGroup: 'binary',   icon: 'paperclip',      color: '#5c7080', description: 'File attachment', deprecated: true },
+  { value: 'Media',         group: 'Binary',       compatGroup: 'binary',   icon: 'media',          color: '#5c7080', description: 'Image, video, or audio', deprecated: true },
+  { value: 'Email',         group: 'Identity',     compatGroup: 'string',   icon: 'envelope',       color: '#9179f2', description: 'Email address', deprecated: true },
+  { value: 'URL',           group: 'Identity',     compatGroup: 'string',   icon: 'link',           color: '#2b95d6', description: 'Web link', deprecated: true },
+  { value: 'Phone',         group: 'Identity',     compatGroup: 'string',   icon: 'phone',          color: '#9179f2', description: 'Phone number', deprecated: true },
+  { value: 'UUID',          group: 'Identity',     compatGroup: 'string',   icon: 'key',            color: '#5c7080', description: 'Universally unique identifier', deprecated: true },
+  { value: 'TimeSeries',    group: 'Series',       compatGroup: 'json',     icon: 'timeline-line-chart', color: '#d9822b', description: 'Time-indexed sequence', deprecated: true },
 ];
 
 // ── Lookup helpers ─────────────────────────────────────────────
 
 const _byValue = new Map<string, BaseTypeEntry>();
-for (const bt of BASE_TYPES) _byValue.set(bt.value, bt);
+for (const bt of BASE_TYPES)         _byValue.set(bt.value, bt);
+for (const bt of LEGACY_BASE_TYPES)  _byValue.set(bt.value, bt);
 
 /** Get a base type entry by its canonical value. Case-sensitive. */
 export function getBaseType(value: string): BaseTypeEntry | undefined {
@@ -91,6 +115,47 @@ export function getCompatGroup(type: string): string {
   if (entry) return entry.compatGroup;
   // Fallback aliases for raw / lowercase types from inference
   return ALIAS_COMPAT[type.toLowerCase()] || 'unknown';
+}
+
+/** Default literal value for a base type — what the right-hand of an
+ *  operator should seed itself with when the left is type-aligned and
+ *  the right has nothing committed yet (operand type alignment).
+ *  Returns the stringified form that the per-type editor (Number /
+ *  Boolean / Date / Timestamp / …) renders directly. */
+export function getDefaultValueForBaseType(baseType: string): string {
+  switch (baseType) {
+    case 'Short':
+    case 'Integer':
+    case 'Long':
+    case 'Float':
+    case 'Double':
+    case 'Decimal':
+      return '0';
+    case 'Boolean':
+      return 'false';
+    case 'Date': {
+      // Current date as YYYY-MM-DD. Foundry's parity: when a user
+      // picks a Date type the trigger immediately shows today, not
+      // an empty stub or a Y2K anchor.
+      const d = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    }
+    case 'Timestamp':
+      // Current ISO 8601 timestamp with `Z` (UTC). Captured at seed
+      // time — the literal is constant after that, mirroring Foundry's
+      // "relative selections are not dynamic" semantics.
+      return new Date().toISOString();
+    case 'Array':
+      // Seed with one Null element so the picker has a starting slot
+      // (matches Foundry — empty array editors are confusing).
+      return '[null]';
+    case 'String':
+    case 'Object':
+    case 'Binary':
+    default:
+      return '';
+  }
 }
 
 /** Get icon + color for a type. Falls back gracefully. */

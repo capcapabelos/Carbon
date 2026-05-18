@@ -57,6 +57,7 @@ export const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
   graph:         { bp: 'graph',        color: '#2d72d2' },
   lineage:       { bp: 'data-lineage', color: '#CF3F38' },
   workflow:      { bp: 'flow-branch',  color: '#F59E0B' },
+  pipeline:      { bp: 'flow-branch',  color: '#3b82f6' },
   dashboard:     { bp: 'page-layout',  color: '#2d72d2' },
   notebook:      { bp: 'manual',       color: '#845EF7' },
   training_run:  { bp: 'learning',     color: '#8B5CF6' },

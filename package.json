@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev --webpack",
     "build": "next build --webpack",
-    "vercel-build": "next build --webpack",
+    "vercel-build": "NODE_OPTIONS='--max-old-space-size=8192' next build --webpack",
     "start": "next start",
     "lint": "next lint",
     "workers": "tsx scripts/start-workers.ts",
@@ -33,6 +33,7 @@
     "monitoring:test-workers": "tsx scripts/test-worker-metrics.ts",
     "redis:flush-completed": "dotenv -e .env.local -- tsx scripts/flush-completed-jobs.ts",
     "check:sdk-spec": "tsx scripts/check-sdk-spec.ts",
+    "check:pipeline-drift": "tsx scripts/check-spec-compiler-drift.ts",
     "ml:ensure-buckets": "dotenv -e .env.local -- tsx scripts/ml/ensure-buckets.ts",
     "ml:smoke-materialize": "dotenv -e .env.local -- tsx scripts/ml/smoke-materialize.ts",
     "ml:smoke-train": "dotenv -e .env.local -- tsx scripts/ml/smoke-train.ts",

@@ -1,0 +1,89 @@
+/* Backdrop — semi-opaque dim layer covering the whole viewport.
+ * z-index sits above ReactFlow + the editor overlay (which is at
+ * ~10000) so this dialog is reliably on top. */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 11000;
+  animation: backdropFadeIn 0.12s ease-out;
+}
+
+.dialog {
+  background: var(--ws-bg-elevated, #ffffff);
+  color: var(--ws-text, #0f172a);
+  border: 1px solid var(--ws-border-strong, #cbd5e1);
+  border-radius: 6px;
+  box-shadow:
+    0 16px 32px rgba(15, 23, 42, 0.18),
+    0 4px 8px rgba(15, 23, 42, 0.08);
+  padding: 22px 24px 18px;
+  max-width: 540px;
+  width: calc(100% - 32px);
+  animation: dialogPopIn 0.16s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+.message {
+  margin: 0 0 22px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ws-text, #0f172a);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.btnPrimary,
+.btnDanger,
+.btnCancel {
+  padding: 6px 14px;
+  border-radius: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, opacity 0.12s;
+}
+
+.btnPrimary {
+  background: #3b82f6;
+  color: #ffffff;
+  border: 1px solid #2563eb;
+}
+.btnPrimary:hover:not(:disabled) { background: #2563eb; }
+
+.btnDanger {
+  background: #f59e0b;
+  color: #ffffff;
+  border: 1px solid #d97706;
+}
+.btnDanger:hover:not(:disabled) { background: #d97706; }
+
+.btnCancel {
+  background: var(--ws-bg-elevated, #ffffff);
+  color: var(--ws-text, #0f172a);
+  border: 1px solid var(--ws-border-strong, #cbd5e1);
+}
+.btnCancel:hover:not(:disabled) { background: var(--ws-bg-subtle, #f1f5f9); }
+
+.btnPrimary:disabled,
+.btnDanger:disabled,
+.btnCancel:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@keyframes backdropFadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes dialogPopIn {
+  from { opacity: 0; transform: translateY(-6px) scale(0.97); }
+  to   { opacity: 1; transform: translateY(0)    scale(1); }
+}

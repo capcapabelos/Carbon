@@ -1,0 +1,386 @@
+/* components/workspace/tabs/pipelines/pipelineTransformView.module.css */
+/* Transform builder — full-canvas overlay that replaces the pipeline
+ * graph while the user configures a transform. Surfaces use --ws-*
+ * tokens; brand purple (Generate) and indigo (Applied) stay hardcoded
+ * since they're semantic accent colours. */
+
+.root {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ws-bg);
+  z-index: 20;
+}
+
+/* ─────────────────────────────────────────────────────────── TOP BAR */
+
+.topBar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 48px;
+  padding: 0 14px;
+  background: var(--ws-bg-elevated);
+  border-bottom: 1px solid var(--ws-border-strong);
+  flex-shrink: 0;
+}
+
+.topBarLeft {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.titleChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ws-text);
+  background: var(--ws-bg-elevated);
+  margin-right: 8px;
+}
+
+.titleChipIcon { display: inline-flex; align-items: center; flex-shrink: 0; }
+
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--ws-text-secondary);
+  font-family: inherit;
+  transition: background 0.12s, color 0.12s;
+}
+.iconBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+.topBarSep { width: 6px; }
+
+.topBarRight {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btnExpandAll,
+.btnClose {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.12s, border-color 0.12s;
+}
+.btnExpandAll:hover,
+.btnClose:hover { background: var(--ws-bg-subtle); }
+
+.btnApplied {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 4px;
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  background: rgba(99, 102, 241, 0.14);
+  color: #4f46e5;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: default;
+  font-family: inherit;
+}
+
+/* ─────────────────────────────────────────────────────────── BODY */
+
+.body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 28px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.card {
+  width: 100%;
+  max-width: 940px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 8px;
+  box-shadow: 0 1px 3px var(--ws-shadow);
+  overflow: hidden;
+}
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-subtle);
+}
+
+.datasetChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  font-size: 12px;
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+  font-weight: 500;
+  color: var(--ws-text);
+}
+
+.datasetChipIcon { display: inline-flex; align-items: center; flex-shrink: 0; }
+
+.columnCount {
+  font-size: 12px;
+  color: var(--ws-text-secondary);
+}
+
+.cardBody {
+  padding: 14px 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ── Search row ───────────────────────────────────────────────────── */
+
+.searchRow {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.searchWrap {
+  flex: 1;
+  position: relative;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  padding: 0 10px;
+  background: var(--ws-bg-elevated);
+  height: 32px;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+
+.searchWrap:focus-within {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 1px #3b82f6;
+}
+
+.searchIcon { color: var(--ws-text-tertiary); margin-right: 8px; flex-shrink: 0; }
+
+.searchInput {
+  flex: 1;
+  border: none;
+  background: transparent;
+  font-size: 13px;
+  color: var(--ws-text);
+  font-family: inherit;
+  outline: none;
+}
+.searchInput::placeholder { color: var(--ws-text-tertiary); }
+
+.searchClear {
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  font-family: inherit;
+  padding: 0 6px;
+}
+.searchClear:hover { color: var(--ws-text); }
+
+.searchX {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--ws-text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+}
+.searchX:hover { color: var(--ws-text); }
+
+.btnGenerate {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 12px;
+  border-radius: 4px;
+  border: 1px solid rgba(139, 92, 246, 0.4);
+  background: rgba(139, 92, 246, 0.1);
+  color: #7c3aed;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  height: 32px;
+  transition: background 0.12s, border-color 0.12s;
+}
+.btnGenerate:hover {
+  background: rgba(139, 92, 246, 0.18);
+  border-color: rgba(139, 92, 246, 0.5);
+}
+
+.iconBtnSquare {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--ws-text-secondary);
+  font-family: inherit;
+  transition: background 0.12s, color 0.12s;
+}
+.iconBtnSquare:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+/* ── Section labels ──────────────────────────────────────────────── */
+
+.sectionLabel {
+  font-size: 12px;
+  color: var(--ws-text-secondary);
+  margin: 0 0 8px;
+}
+
+/* ── Transform picker (categories + list) ────────────────────────── */
+
+.transformSection { display: flex; flex-direction: column; }
+
+.transformPanel {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  height: 260px;
+  overflow: hidden;
+  background: var(--ws-bg-elevated);
+}
+
+.categoryList {
+  border-right: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-subtle);
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.categoryItem {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 6px 14px;
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.1s, color 0.1s;
+}
+.categoryItem:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+.categoryItemActive {
+  background: rgba(59, 130, 246, 0.12);
+  color: #1d4ed8;
+  font-weight: 500;
+}
+
+/* Section header + divider for the 3-block sidebar
+ * (meta / Operations / By type). */
+.categoryGroupLabel {
+  padding: 8px 14px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ws-text-quaternary);
+}
+
+.categoryDivider {
+  height: 1px;
+  margin: 6px 10px;
+  background: var(--ws-border-strong);
+}
+
+.transformList {
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.transformItem {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 6px 16px;
+  border: none;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--ws-text);
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.1s;
+}
+.transformItem:hover { background: var(--ws-bg-hover); }
+
+/* Phase 5 — capability missing: dim + remove pointer feedback. */
+.transformItemDisabled {
+  cursor: not-allowed;
+  color: var(--ws-text-disabled, #94a3b8);
+  opacity: 0.55;
+}
+.transformItemDisabled:hover { background: transparent; }
+
+.transformEmpty {
+  padding: 18px 16px;
+  font-size: 12px;
+  color: var(--ws-text-tertiary);
+  text-align: center;
+}
+
+/* ── Loading / error ─────────────────────────────────────────────── */
+
+.fullState {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--ws-text-tertiary);
+  font-size: 12.5px;
+}
+
+.spinner { animation: spin 0.9s linear infinite; color: var(--ws-text-quaternary); }
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}

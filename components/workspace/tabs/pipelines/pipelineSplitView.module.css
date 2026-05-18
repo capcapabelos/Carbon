@@ -1,0 +1,593 @@
+/* components/workspace/tabs/pipelines/pipelineSplitView.module.css */
+/* Split builder — full-canvas overlay (below the pipeline TopBar) where
+ * the user defines the condition that partitions a dataset's rows into
+ * two outputs. Surfaces use --ws-* tokens; brand green (Split chip) and
+ * amber (Apply pill) are kept hardcoded as semantic accents. */
+
+.root {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ws-bg);
+  z-index: 20;
+}
+
+/* ─────────────────────────────────────────────────────── ACTION ROW */
+
+.actionRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 14px;
+  background: var(--ws-bg-elevated);
+  border-bottom: 1px solid var(--ws-border-strong);
+  flex-shrink: 0;
+}
+
+.actionRowLeft,
+.actionRowRight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.actionRowRight { margin-left: auto; }
+
+.titleChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.titleChipIcon { display: inline-flex; align-items: center; flex-shrink: 0; color: #16a34a; }
+
+.descBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  color: var(--ws-text-secondary);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.descBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+/* Schema-aware Apply button — colour signals readiness. Amber when
+ * the condition stack has client-detectable gaps (missing source /
+ * target / values); blue when everything is filled and the spec is
+ * ready to compile. Both variants stay clickable in their "ready"
+ * sense — amber still attempts apply and surfaces the server error,
+ * but the colour warns the user it will likely fail. Disabled state
+ * (e.g. dataset loading) keeps the active variant's colour and just
+ * drops opacity. */
+
+.btnApply,
+.btnApplyOk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.btnApply {
+  border: 1px solid #d97706;
+  background: #f59e0b;
+  color: #1f2937;
+}
+.btnApply:hover { background: #fbbf24; border-color: #b45309; }
+.btnApply:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  background: #f59e0b;
+}
+
+.btnApplyOk {
+  border: 1px solid #1d4ed8;
+  background: #2563eb;
+  color: #fff;
+}
+.btnApplyOk:hover { background: #1d4ed8; }
+.btnApplyOk:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  background: #2563eb;
+}
+
+.btnClose {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.12s;
+}
+.btnClose:hover { background: var(--ws-bg-subtle); }
+
+/* ─────────────────────────────────────────────────────── BODY */
+
+.body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.datasetChipRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  max-width: 940px;
+  justify-content: center;
+}
+
+.datasetChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  font-size: 12px;
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+  font-weight: 500;
+  color: var(--ws-text);
+}
+
+.datasetChipIcon { display: inline-flex; align-items: center; flex-shrink: 0; }
+
+.columnCount {
+  font-size: 12px;
+  color: var(--ws-text-secondary);
+}
+
+/* ─────────────────────────────────────────────────────── CARD */
+
+.card {
+  width: 100%;
+  max-width: 940px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 8px;
+  box-shadow: 0 1px 3px var(--ws-shadow);
+  padding: 18px 22px 16px;
+}
+
+.cardTitle {
+  margin: 0 0 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.cardDesc {
+  margin: 0 0 18px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ws-text-secondary);
+}
+
+/* ── Match row ───────────────────────────────────────────────────── */
+
+.matchRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  color: var(--ws-text);
+}
+
+/* ── Condition rows ─────────────────────────────────────────────── */
+
+.conditionList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.conditionRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ── Vertical stack layout (variadic operators: is_one_of) ──────── */
+/* Source / operator / values each claim their own full-width row.
+ * Source row keeps its ⋯ more button; operator row stretches its
+ * picker to full width; values stack with a remove button per row,
+ * and the add button anchors at the bottom of the slot list. */
+
+.conditionStack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.conditionStackTopRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.conditionStackOpRow {
+  display: flex;
+  align-items: center;
+}
+.conditionStackOpRow .opWrap { flex: 1; }
+.conditionStackOpRow .opTrigger { width: 100%; }
+
+.variadicStack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 0;
+}
+
+.variadicSlotRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  height: 30px;
+  transition: border-color 0.12s, background 0.12s;
+}
+.field:hover { border-color: var(--ws-text-quaternary); }
+
+.fieldPlaceholder { color: var(--ws-text-tertiary); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fieldValue       { color: var(--ws-text); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fieldCaret       { display: inline-flex; align-items: center; flex-shrink: 0; color: var(--ws-text-tertiary); }
+
+/* ── Operator picker — custom dropdown with glyph + label + search ── */
+/* Trigger looks like a normal field (glyph + label + caret). The
+ * popover is a search-filterable list of operators applicable to the
+ * left-hand's compat group; selection commits and closes. */
+
+.opWrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.opTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  height: 30px;
+  min-width: 168px;
+  text-align: left;
+}
+.opTrigger:hover { border-color: var(--ws-text-quaternary); }
+
+.opGlyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--ws-text-secondary);
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+}
+
+.opLabel {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.opCaret {
+  flex-shrink: 0;
+  color: var(--ws-text-tertiary);
+}
+
+.opPopover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 50;
+  width: 240px;
+  max-height: 360px;
+  overflow-y: auto;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  box-shadow:
+    0 10px 24px -6px rgba(0, 0, 0, 0.20),
+    0 3px 8px -2px rgba(0, 0, 0, 0.10);
+  padding: 4px 0;
+}
+
+.opSearchRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--ws-border-subtle);
+}
+
+.opSearchIcon { color: var(--ws-text-tertiary); flex-shrink: 0; }
+
+.opSearchInput {
+  flex: 1;
+  border: none;
+  background: transparent;
+  outline: none;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--ws-text);
+  height: 20px;
+}
+.opSearchInput::placeholder { color: var(--ws-text-tertiary); }
+
+.opSearchClear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  border-radius: 3px;
+  padding: 0;
+}
+.opSearchClear:hover { background: var(--ws-bg-subtle); color: var(--ws-text); }
+
+.opOption {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 12px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--ws-text);
+}
+.opOption:hover { background: var(--ws-bg-hover); }
+
+.opOptionSelected {
+  background: rgba(59, 130, 246, 0.08);
+  color: #1d4ed8;
+  font-weight: 500;
+}
+.opOptionSelected:hover { background: rgba(59, 130, 246, 0.12); }
+
+.opEmpty {
+  padding: 10px 12px;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--ws-text-tertiary);
+  text-align: center;
+}
+
+/* ── Right-side adapter — unary spacer + variadic list ──────────── */
+/* When the operator is unary (is_null / is_not_null), the right-hand
+ * input disappears; the spacer keeps the trash button at the row's
+ * edge from snapping back against the operator. Variadic wraps the
+ * right side as a vertical list of slots, which makes the condition
+ * row grow taller — by design, since the user is composing N values. */
+
+.unaryRightSpacer {
+  flex: 1;
+  min-height: 30px;
+}
+
+.variadicRightWrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.variadicRightEmpty {
+  padding: 8px 10px;
+  font-size: 11.5px;
+  font-style: italic;
+  color: var(--ws-text-tertiary);
+  text-align: center;
+  border: 1px dashed var(--ws-border-subtle);
+  border-radius: 4px;
+}
+
+.variadicRightRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.variadicRightRemove {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 28px;
+  border: 1px solid var(--ws-border-subtle);
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text-tertiary);
+  border-radius: 4px;
+  cursor: pointer;
+  padding: 0;
+}
+.variadicRightRemove:hover {
+  border-color: #dc2626;
+  color: #dc2626;
+  background: rgba(220, 38, 38, 0.05);
+}
+
+.variadicRightAdd {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px dashed var(--ws-border-strong);
+  background: transparent;
+  color: var(--ws-text-secondary);
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.variadicRightAdd:hover {
+  border-color: var(--ws-text-tertiary);
+  color: var(--ws-text);
+  background: var(--ws-bg-subtle);
+}
+
+/* Variadic uses the vertical .conditionStack layout above — no
+ * row-level alignment override needed. */
+
+.matchSelect {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  height: 28px;
+}
+.matchSelect:hover { background: var(--ws-bg-subtle); }
+
+.moreBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--ws-text-tertiary);
+  flex-shrink: 0;
+}
+.moreBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+/* ── Add buttons ────────────────────────────────────────────────── */
+
+.addRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  position: relative;
+  padding-left: 6px;
+}
+
+.addRow::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 4px;
+  height: 1px;
+  background: var(--ws-border-strong);
+}
+
+.addBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 999px;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.addBtn:hover { background: var(--ws-bg-subtle); border-color: var(--ws-text-quaternary); }
+
+.addBtnIcon { display: inline-flex; align-items: center; flex-shrink: 0; color: var(--ws-text-tertiary); }
+
+/* ── Loading / error ─────────────────────────────────────────────── */
+
+.fullState {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--ws-text-tertiary);
+  font-size: 12.5px;
+}
+
+.spinner { animation: spin 0.9s linear infinite; color: var(--ws-text-quaternary); }
+
+.loadingSpinner { animation: spin 0.9s linear infinite; color: #3b82f6; }
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}

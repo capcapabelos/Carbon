@@ -30,7 +30,63 @@ const nextConfig: NextConfig = {
         "https://plaintive-nonsubliminally-keli.ngrok-free.dev",
     ],
 
-    serverExternalPackages: ["pdf-parse", "mammoth", "mermaid", "kuzu"],
+    serverExternalPackages: [
+        // Parsers / heavy doc processors
+        "pdf-parse",
+        "mammoth",
+        "mermaid",
+        "pdfjs-dist",
+        "jsdom",
+        "playwright",
+        "nodemailer",
+        "svix",
+
+        // Graph DB native
+        "kuzu",
+        "neo4j-driver",
+
+        // SQL/NoSQL drivers (native bindings — must not be bundled)
+        "oracledb",
+        "mssql",
+        "mysql2",
+        "mongodb",
+        "pg",
+        "pg-copy-streams",
+        "pg-query-stream",
+        "pgvector",
+        "ioredis",
+
+        // AWS SDK (server-only)
+        "@aws-sdk/client-acm",
+        "@aws-sdk/client-cognito-identity-provider",
+        "@aws-sdk/client-comprehend",
+        "@aws-sdk/client-dynamodb",
+        "@aws-sdk/client-elastic-load-balancing-v2",
+        "@aws-sdk/client-iam",
+        "@aws-sdk/client-lambda",
+        "@aws-sdk/client-rekognition",
+        "@aws-sdk/client-ses",
+        "@aws-sdk/client-sns",
+        "@aws-sdk/client-sqs",
+        "@aws-sdk/lib-dynamodb",
+
+        // Cloud SDKs (server-only)
+        "firebase-admin",
+        "googleapis",
+        "google-auth-library",
+        "@notionhq/client",
+        "box-node-sdk",
+        "@sentry/node",
+        "@sentry/profiling-node",
+
+        // Workers / orchestration
+        "bullmq",
+        "@bull-board/api",
+        "@bull-board/express",
+        "n8n-core",
+        "n8n-nodes-base",
+        "n8n-workflow",
+    ],
 
     webpack: (config) => {
         config.module.rules.push({

@@ -1,0 +1,160 @@
+/* components/workspace/tabs/pipelines/pipelineNodeContextMenu.module.css */
+/* Pipeline node context menu — visual parity with the workflow canvas
+ * (components/dashboard/canvas/ContextMenu/ContextMenu.module.css). */
+
+.menu {
+  position: fixed;
+  z-index: 9999;
+  min-width: 200px;
+  max-width: 280px;
+  background: var(--card-bg-light, #ffffff);
+  border: 1px solid var(--border-color-light, rgba(0, 0, 0, 0.08));
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.04),
+    0 4px 8px rgba(0, 0, 0, 0.08),
+    0 12px 24px rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+  backdrop-filter: blur(12px);
+  padding: 6px;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 12px;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-color-primary, #1a1a2e);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  text-align: left;
+  outline: none;
+  font-family: inherit;
+}
+
+.item:hover:not(.disabled) {
+  background: var(--input-bg-color, #f5f5f7);
+}
+
+.item:active:not(.disabled) {
+  background: var(--border-color-light, #ebebed);
+  transform: scale(0.98);
+}
+
+.item:focus-visible {
+  box-shadow: 0 0 0 2px var(--primary, #6366f1);
+}
+
+.item.disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.item.danger {
+  color: var(--color-danger, #ef4444);
+}
+
+.item.danger:hover:not(.disabled) {
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.item.danger .icon {
+  color: var(--color-danger, #ef4444);
+}
+
+.itemContent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--text-color-secondary, #6b7280);
+  flex-shrink: 0;
+  transition: color 0.15s ease;
+}
+
+.item:hover:not(.disabled) .icon {
+  color: var(--primary, #6366f1);
+}
+
+.label {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shortcut {
+  font-size: 11px;
+  font-weight: 500;
+  font-family: ui-monospace, 'SF Mono', 'Menlo', monospace;
+  color: var(--text-color-secondary, #9ca3af);
+  padding: 2px 6px;
+  background: var(--input-bg-color, #f3f4f6);
+  border-radius: 4px;
+  flex-shrink: 0;
+  letter-spacing: 0.02em;
+  margin-left: 12px;
+}
+
+.divider {
+  height: 1px;
+  background: var(--border-color-light, #e5e7eb);
+  margin: 6px 4px;
+}
+
+:global(.dark) .menu,
+:global([data-theme="dark"]) .menu,
+:global(body.dark) .menu {
+  background: #232323;
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.03),
+    0 4px 8px rgba(0, 0, 0, 0.3),
+    0 12px 24px rgba(0, 0, 0, 0.4);
+}
+
+:global(.dark) .item,
+:global([data-theme="dark"]) .item,
+:global(body.dark) .item {
+  color: var(--text-color-primary, #f3f4f6);
+}
+
+:global(.dark) .item:hover:not(.disabled),
+:global([data-theme="dark"]) .item:hover:not(.disabled),
+:global(body.dark) .item:hover:not(.disabled) {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+:global(.dark) .icon,
+:global([data-theme="dark"]) .icon,
+:global(body.dark) .icon {
+  color: var(--text-color-secondary, #9ca3af);
+}
+
+:global(.dark) .shortcut,
+:global([data-theme="dark"]) .shortcut,
+:global(body.dark) .shortcut {
+  background: rgba(0, 0, 0, 0.3);
+  color: var(--text-color-secondary, #6b7280);
+}
+
+:global(.dark) .divider,
+:global([data-theme="dark"]) .divider,
+:global(body.dark) .divider {
+  background: rgba(255, 255, 255, 0.1);
+}

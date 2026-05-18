@@ -1,0 +1,325 @@
+/* components/workspace/tabs/pipelines/pipelineJoinTypeSelect.module.css */
+/* Join type dropdown — Foundry-style: trigger chip + popover with
+ * search bar, two-column body (list + preview pane). Surfaces use
+ * --ws-* tokens; blue accent (#3b82f6) for set-theory icons. */
+
+.wrapper {
+  position: relative;
+  display: inline-flex;
+}
+
+/* ─────────────────────────────────────────── TRIGGER (closed state) */
+
+.trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  color: #3b82f6;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+}
+.trigger:hover { background: var(--ws-bg-subtle); }
+
+.triggerIcon  { display: inline-flex; align-items: center; flex-shrink: 0; }
+.triggerLabel { white-space: nowrap; }
+.triggerCaret { display: inline-flex; align-items: center; color: var(--ws-text-tertiary); }
+
+/* ─────────────────────────────────────────── POPOVER */
+
+.popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 50;
+  width: 1180px;
+  max-width: calc(100vw - 32px);
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  box-shadow:
+    0 12px 32px -8px rgba(0, 0, 0, 0.18),
+    0 4px 12px -4px rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Search row ─────────────────────────────────────────────────── */
+
+.searchRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ws-border-subtle);
+  background: var(--ws-bg-elevated);
+}
+
+.searchIcon { color: var(--ws-text-tertiary); flex-shrink: 0; }
+
+.searchInput {
+  flex: 1;
+  border: none;
+  background: transparent;
+  outline: none;
+  font-size: 12.5px;
+  font-family: inherit;
+  color: var(--ws-text);
+  height: 22px;
+}
+.searchInput::placeholder { color: var(--ws-text-tertiary); }
+
+.searchClear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  border-radius: 3px;
+  padding: 0;
+}
+.searchClear:hover { background: var(--ws-bg-subtle); color: var(--ws-text); }
+
+/* ── Body (two columns) ─────────────────────────────────────────── */
+
+.body {
+  display: flex;
+  height: 480px;
+  overflow: hidden;
+}
+
+/* List (left column) */
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+  flex: 0 0 280px;
+  overflow-y: auto;
+  border-right: 1px solid var(--ws-border-subtle);
+  min-height: 0;
+}
+
+.empty {
+  padding: 14px 14px;
+  font-size: 12px;
+  color: var(--ws-text-tertiary);
+  font-style: italic;
+}
+
+.item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 12px;
+  cursor: pointer;
+  border-left: 2px solid transparent;
+  transition: background 0.1s, border-color 0.1s;
+}
+.item:hover     { background: var(--ws-bg-hover); }
+.itemHover      { background: var(--ws-bg-hover); }
+.itemSelected   {
+  background: rgba(59, 130, 246, 0.08);
+  border-left-color: #3b82f6;
+}
+.itemSelected:hover,
+.itemSelected.itemHover { background: rgba(59, 130, 246, 0.12); }
+
+.itemIcon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.itemBody {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.itemName {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ws-text);
+}
+
+.itemDesc {
+  font-size: 11.5px;
+  color: var(--ws-text-secondary);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Preview pane (right column) */
+
+.preview {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--ws-bg);
+  overflow-y: auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.previewHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.previewIcon { display: inline-flex; align-items: center; flex-shrink: 0; }
+
+.previewTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.previewDesc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ws-text-secondary);
+}
+
+/* ── Scenario blurb ─────────────────────────────────────────────── */
+
+.scenario {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 2px solid #3b82f6;
+  background: rgba(59, 130, 246, 0.05);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ws-text-secondary);
+  border-radius: 0 3px 3px 0;
+}
+
+/* ── Example body (INPUT / OUTPUT columns) ──────────────────────── */
+
+.exampleBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.exampleCol {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.exampleColHead {
+  margin: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--ws-text-tertiary);
+  text-transform: uppercase;
+}
+
+/* ── Mini tables ────────────────────────────────────────────────── */
+
+.miniTableWrap {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ws-border-subtle);
+  border-radius: 4px;
+  background: var(--ws-bg-elevated);
+  overflow: hidden;
+}
+
+.miniTableTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--ws-border-subtle);
+  background: var(--ws-bg);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ws-text);
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+  letter-spacing: 0.02em;
+}
+
+.miniTableTitleIcon {
+  color: var(--ws-text-tertiary);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.miniTableScroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.miniTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+  color: var(--ws-text);
+}
+
+.miniTable thead th {
+  text-align: left;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--ws-border-subtle);
+  background: var(--ws-bg-subtle);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.miniColName {
+  display: block;
+  color: var(--ws-text);
+  font-size: 11.5px;
+}
+
+.miniColType {
+  display: block;
+  color: var(--ws-text-tertiary);
+  font-size: 10.5px;
+  font-weight: 400;
+  margin-top: 1px;
+}
+
+.miniTable tbody td {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--ws-border-subtle);
+  white-space: nowrap;
+}
+.miniTable tbody tr:last-child td { border-bottom: none; }
+
+.miniCellNull {
+  color: var(--ws-text-tertiary);
+  font-style: italic;
+}
+
+.miniFootnote {
+  margin: 4px 8px 8px;
+  font-size: 11px;
+  color: var(--ws-text-tertiary);
+  line-height: 1.4;
+  font-style: italic;
+}

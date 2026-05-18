@@ -451,7 +451,7 @@ async function main() {
       parameters: { endpoint: '', query: '{ test }' },
     });
     assert(!r.success, 'missing endpoint → success: false');
-    assert(r.error?.includes('endpoint') ?? false, 'error mentions "endpoint"');
+    assert(r.error?.includes('endpoint') === true, 'error mentions "endpoint"');
   });
 
   await test('GraphQL — missing query returns error', async () => {
@@ -460,7 +460,7 @@ async function main() {
       parameters: { endpoint: 'https://example.com/graphql', query: '' },
     });
     assert(!r.success, 'empty query → success: false');
-    assert(r.error?.includes('query') ?? false, 'error mentions "query"');
+    assert(r.error?.includes('query') === true, 'error mentions "query"');
   });
 
   await test('ReadWriteFile — path traversal blocked', async () => {
@@ -469,7 +469,7 @@ async function main() {
       parameters: { operation: 'write', fileName: '/etc/passwd', inputData: 'test' },
     });
     assert(!r.success, 'path traversal → success: false');
-    assert(r.error?.includes('outside allowed') ?? false, 'error mentions allowed directories');
+    assert(r.error?.includes('outside allowed') === true, 'error mentions allowed directories');
   });
 
   // ── RESULTS ──────────────────────────────────────────────────────────────
