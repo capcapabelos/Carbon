@@ -176,7 +176,15 @@ export function Providers({ children }: { children: React.ReactNode }) {
         <BodyThemeManager>
           <QueryClientProvider client={queryClient}>
             {children}
-            <ReactQueryDevtools initialIsOpen={false} />
+            {/* Devtools v5 defaults the floating toggle to bottom-left,
+                which lives directly under the workspace shell sidebar.
+                Pin it to bottom-right so it never overlays our chrome.
+                The package auto-strips itself out of production builds,
+                so this only renders in dev. */}
+            <ReactQueryDevtools
+              initialIsOpen={false}
+              buttonPosition="bottom-right"
+            />
           </QueryClientProvider>
         </BodyThemeManager>
       </DarkModeProvider>
