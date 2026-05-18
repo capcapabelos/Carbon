@@ -7,6 +7,32 @@ for the notebook branch/PR feature surface.
 
 ---
 
+## Feature-flag status at merge time
+
+**Notebook branches + pull-requests UI is gated OFF by default.** The
+backend (`workspace_branches`, `pull_requests` tables, RPCs, API routes)
+ships fully live and tested, but the user-facing entry points
+(`BranchSelector` in the header, "Branches" / "Pull requests" rail
+icons, full-overlay views) are hidden behind:
+
+    NEXT_PUBLIC_NOTEBOOK_BRANCHES_ENABLED=true
+
+The gate exists because the current diff is **dataset-level only** — it
+shows which datasets a branch overrode and the row count delta, but
+**does not diff notebook cell content**. The name "Notebook branches"
+oversells what M4 ships. M5 will land a cell-level diff and, at that
+point, the flag flips on with no other code change.
+
+To enable the UI on staging or a single environment, set the env var
+on the Vercel project + redeploy. To enable in production, ship a
+follow-up PR that defaults the flag to `true` (or sets it explicitly in
+the deploy config).
+
+The Model SDK + ML registry + alias serving (the core of M4) are NOT
+gated — they ship live and visible.
+
+---
+
 ## 0. Pre-merge readiness
 
 Confirm before clicking Merge on PR #13:
