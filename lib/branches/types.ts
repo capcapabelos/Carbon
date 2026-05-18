@@ -322,6 +322,92 @@ export interface PullRequestDiffResponse {
 }
 
 // ─────────────────────────────────────────────────────────────────
+// PR cell diff — Phase 4.0
+// ─────────────────────────────────────────────────────────────────
+
+/**
+ * One entry per cell in the diff between head and base snapshots.
+ *
+ *   • `added`     — exists on head, not on base.
+ *   • `removed`   — exists on base, not on head.
+ *   • `modified`  — exists on both, source differs.
+ *   • `unchanged` — exists on both, source identical.
+ *
+ * Cells with stable nbformat 4.5+ ids are matched by id (order-
+ * independent). Older notebooks fall back to position-based matching,
+ * which can produce noisier diffs but always works.
+ *
+ * Outputs and execution counts are intentionally NOT diffed — they're
+ * machine state, not user intent.
+ */
+export interface CellDiffEntryDTO {
+  kind: 'added' | 'removed' | 'modified' | 'unchanged';
+  /** Stable id when available, otherwise `pos:N`. */
+  cellId: string;
+  cellType: 'code' | 'markdown' | 'raw';
+  /** Position in head; null when removed. */
+  headIndex: number | null;
+  /** Position in base; null when added. */
+  baseIndex: number | null;
+  /** Source from head; null when removed. */
+  headSource: string | null;
+  /** Source from base; null when added. */
+  baseSource: string | null;
+}
+
+export interface PullRequestCellDiffResponse {
+  /** Convenience copy of the PR header. */
+  pullRequest: {
+    id: string;
+    number: number;
+    state: PullRequestState;
+    headBranchId: string;
+    headBranchName: string;
+    baseBranchId: string;
+    baseBranchName: string;
+  };
+  /** ISO timestamp of the snapshot used for head, or null when the
+   *  branch has never been snapshotted. */
+  headSnapshotAt: string | null;
+  /** Same shape for base. */
+  baseSnapshotAt: string | null;
+  /** True when at least one side has no snapshot yet — the UI surfaces
+   *  guidance to capture one. */
+  missingSnapshots: boolean;
+  /** Diff entries. Empty when no changes OR when both snapshots are
+   *  missing (use `missingSnapshots` to disambiguate). */
+  diff: CellDiffEntryDTO[];
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Manual snapshot — Phase 4.0
+// ─────────────────────────────────────────────────────────────────
+
+export interface CaptureCellSnapshotRequest {
+  /** Branch to attach the snapshot to. Required even though the
+   *  notebook has a currentBranchId — explicit is safer than
+   *  implicit when the user wants to snapshot a non-current branch. */
+  branchId: string;
+  /** Optional — defaults to 'manual'. The API also accepts 'pr_open',
+   *  'checkout', 'save_hook', 'merge' for internal callers; for the
+   *  manual UI button the default is fine. */
+  trigger?: 'manual' | 'pr_open' | 'checkout' | 'save_hook' | 'merge';
+}
+
+export interface CaptureCellSnapshotResponse {
+  snapshot: {
+    id: string;
+    notebookId: string;
+    branchId: string;
+    capturedAt: string;
+    capturedBy: string | null;
+    trigger: 'manual' | 'pr_open' | 'checkout' | 'save_hook' | 'merge';
+    cellCount: number;
+    totalSourceChars: number;
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────
 // PR merge
 // ─────────────────────────────────────────────────────────────────
 
