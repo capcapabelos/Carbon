@@ -32,9 +32,9 @@ import SidePanel from './side-panel/SidePanel';
 import { RAIL_PANELS, type RailPanelId } from './side-panel/panels';
 import { useNotebookServerLifecycle } from './useNotebookServerLifecycle';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
-import BranchesView from './BranchesView';
+import BranchesView from './branches/BranchesView';
 import PullRequestsView from './PullRequestsView';
-import BranchSelector from './BranchSelector';
+import BranchSelector from './branches/BranchSelector';
 import styles from './jupyter.module.css';
 
 const GitBranchIcon = ({ size }: { size?: number }) => renderIconByName('git-branch', size);

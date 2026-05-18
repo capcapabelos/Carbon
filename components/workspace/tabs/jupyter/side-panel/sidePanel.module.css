@@ -1412,3 +1412,14 @@
 @keyframes spSpin {
   to { transform: rotate(360deg); }
 }
+
+/* ── Pulse dot — running run status indicator (MLPanel.recent) ──── */
+
+.pulseDot {
+  animation: mlPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes mlPulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.35; }
+}

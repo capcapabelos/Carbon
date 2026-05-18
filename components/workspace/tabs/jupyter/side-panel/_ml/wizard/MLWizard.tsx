@@ -252,6 +252,7 @@ function WizardFooter({
 
 export interface StepProps {
   notebookId: string;
+  workspaceId: string;
   bridge: HubBridge;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   fields: any; // typed in each step
@@ -265,11 +266,12 @@ export interface StepProps {
 
 interface MLWizardProps {
   notebookId: string;
+  workspaceId: string;
   bridge: HubBridge;
   onClose: () => void;
 }
 
-export function MLWizard({ notebookId, bridge, onClose }: MLWizardProps) {
+export function MLWizard({ notebookId, workspaceId, bridge, onClose }: MLWizardProps) {
   const wizard = useMLWizardState(notebookId);
   const { fields, canAdvance: _canAdvance, next, previous, update, cancel, finish } = wizard;
 
@@ -288,6 +290,7 @@ export function MLWizard({ notebookId, bridge, onClose }: MLWizardProps) {
 
   const stepProps: StepProps = {
     notebookId,
+    workspaceId,
     bridge,
     fields,
     update,

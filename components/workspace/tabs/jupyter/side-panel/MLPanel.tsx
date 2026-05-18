@@ -134,6 +134,7 @@ export default function MLPanel({ notebookId }: RailPanelBodyProps) {
       {wizardActive ? (
         <MLWizard
           notebookId={notebookId}
+          workspaceId={workspaceId}
           bridge={bridge}
           onClose={() => setWizardActive(false)}
         />

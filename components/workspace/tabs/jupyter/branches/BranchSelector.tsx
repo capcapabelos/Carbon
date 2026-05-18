@@ -10,7 +10,7 @@
 //   <BranchSelector notebookId={selected.id} />
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, GitBranch } from 'lucide-react';
+import { Check, ChevronDown, GitBranch, Lock } from 'lucide-react';
 import type { WorkspaceBranchDTO } from '@/lib/branches/types';
 import styles from './branches.module.css';
 
@@ -134,7 +134,7 @@ export default function BranchSelector({ notebookId }: BranchSelectorProps) {
                       {branch.name}
                     </span>
                     {branch.isProtected && (
-                      <span style={{ fontSize: 10, color: '#64748b' }}>🔒</span>
+                      <Lock size={10} color="#64748b" aria-label="Protected branch" />
                     )}
                   </button>
                 );

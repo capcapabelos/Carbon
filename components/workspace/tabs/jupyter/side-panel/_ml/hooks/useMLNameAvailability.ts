@@ -19,11 +19,6 @@ import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { keys } from '@/lib/query/keys';
 
-// Hardcoded workspace placeholder — will be resolved from context
-// once the wizard integrates with a workspace-aware provider.
-// For now, an empty workspaceId still allows the fetch to run.
-const WORKSPACE_PLACEHOLDER = 'default';
-
 export type NameAvailabilityState = 'idle' | 'checking' | 'available' | 'taken';
 
 export interface NameAvailabilityResult {
@@ -32,7 +27,10 @@ export interface NameAvailabilityResult {
   exists: boolean;
 }
 
-export function useMLNameAvailability(name: string): NameAvailabilityResult {
+export function useMLNameAvailability(
+  name: string,
+  workspaceId: string,
+): NameAvailabilityResult {
   const [debouncedName, setDebouncedName] = useState(name);
 
   // 400ms debounce — avoids hammering the API on every keystroke
@@ -42,10 +40,13 @@ export function useMLNameAvailability(name: string): NameAvailabilityResult {
   }, [name]);
 
   const trimmed = debouncedName.trim();
-  const enabled = trimmed.length >= 2;
+  // Gate on a real workspaceId so the name check is correctly scoped
+  // per tenant — querying without one would either 401 or return
+  // cross-tenant results depending on backend behaviour.
+  const enabled = trimmed.length >= 2 && workspaceId.length > 0;
 
   const query = useQuery({
-    queryKey: keys.ml.models.checkName(WORKSPACE_PLACEHOLDER, trimmed),
+    queryKey: keys.ml.models.checkName(workspaceId, trimmed),
     queryFn: async (): Promise<{ exists: boolean }> => {
       const res = await fetch(
         `/api/ml/models?name=${encodeURIComponent(trimmed)}`,

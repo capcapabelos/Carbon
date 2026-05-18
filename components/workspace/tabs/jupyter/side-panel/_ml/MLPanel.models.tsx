@@ -263,7 +263,7 @@ export function ModelsSection({ workspaceId, bridge, watchPublishedVersionId }: 
                   type="button"
                   className={sp.itemRow}
                   onClick={() => toggle(model.id)}
-                  aria-expanded={false}
+                  aria-expanded={expandedId === model.id}
                 >
                   <div className={sp.itemMain}>
                     <span className={sp.itemLabel} title={model.name}>

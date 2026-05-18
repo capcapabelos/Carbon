@@ -23,8 +23,8 @@ import sp from '../../sidePanel.module.css';
 // Name availability indicator
 // ─────────────────────────────────────────────────────────────────
 
-function NameHint({ name }: { name: string }) {
-  const { state, exists } = useMLNameAvailability(name);
+function NameHint({ name, workspaceId }: { name: string; workspaceId: string }) {
+  const { state, exists } = useMLNameAvailability(name, workspaceId);
 
   if (name.trim().length < 2) return null;
 
@@ -103,7 +103,7 @@ function FrameworkCard({
 // Step component
 // ─────────────────────────────────────────────────────────────────
 
-export default function Step1Define({ fields, update }: StepProps) {
+export default function Step1Define({ fields, update, workspaceId }: StepProps) {
   return (
     <div style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 14 }}>
 
@@ -147,7 +147,7 @@ export default function Step1Define({ fields, update }: StepProps) {
           }}
         />
         <div style={{ marginTop: 3, minHeight: 16 }}>
-          <NameHint name={fields.modelName} />
+          <NameHint name={fields.modelName} workspaceId={workspaceId} />
         </div>
       </div>
 

@@ -32,10 +32,10 @@ function statusDot(status: RunStatus) {
   if (status === 'running') {
     return (
       <span
+        className={sp.pulseDot}
         style={{
           ...base,
           backgroundColor: 'var(--ws-accent-primary, #4B83F0)',
-          animation: 'mlPulse 1.4s ease-in-out infinite',
         }}
       />
     );
