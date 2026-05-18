@@ -1,21 +1,15 @@
 // components/workspace/tabs/jupyter/pull-requests/PullRequestCellDiffView.tsx
 //
-// Cell-level diff for a PR — Phase 4.0 render.
+// Cell-level diff for a PR — Phase 4.0 render, Phase 6 polished.
 // Wired to:
 //   GET /api/notebooks/:id/pull-requests/:prNumber/cell-diff
 //   POST /api/notebooks/:id/cells/snapshot  (manual capture)
 //
-// Renders one card per cell touched between the head and base
-// snapshots. Cards are colour-coded:
-//   • added     → green stripe + head source
-//   • removed   → red stripe + base source
-//   • modified  → amber stripe + side-by-side source (compact)
-//   • unchanged → hidden by default; "Show unchanged" toggle reveals
-//
-// When either snapshot is missing the view surfaces a banner with
-// a "Capture snapshot" affordance so the user can produce one
-// without leaving the page. Common case: a PR opened before Phase
-// 4.0 shipped has no auto-snapshots.
+// Visual language matches the rest of the PR detail surface
+// (pull-requests.module.css): same card chrome, same secondaryBtn,
+// same banner palette, same loading/error rows. Per-cell content
+// uses tone-coloured strips (green added / red removed / amber
+// modified / grey unchanged) overlaid on the canonical card.
 
 'use client';
 
@@ -113,38 +107,32 @@ export default function PullRequestCellDiffView({ notebookId, prNumber }: Props)
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div className={styles.diffGrid}>
 
       {/* Summary line */}
       <div style={{
-        display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
+        display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap',
         fontSize: 12, color: '#374151',
       }}>
         <span><strong style={{ color: '#15803d' }}>+{counts.added}</strong> added</span>
         <span><strong style={{ color: '#b45309' }}>~{counts.modified}</strong> modified</span>
         <span><strong style={{ color: '#b91c1c' }}>−{counts.removed}</strong> removed</span>
         {counts.unchanged > 0 && (
-          <span style={{ color: '#6b7280' }}>
-            {counts.unchanged} unchanged
-          </span>
+          <span style={{ color: '#9ca3af' }}>{counts.unchanged} unchanged</span>
         )}
         {counts.unchanged > 0 && (
           <button
             type="button"
             onClick={() => setShowUnchanged((s) => !s)}
-            style={{
-              marginLeft: 'auto', fontSize: 11,
-              background: 'transparent', border: '1px solid #d1d5db',
-              padding: '2px 8px', borderRadius: 4, cursor: 'pointer',
-              color: '#374151',
-            }}
+            className={styles.secondaryBtn}
+            style={{ marginLeft: 'auto', padding: '4px 10px', fontSize: 12 }}
           >
             {showUnchanged ? 'Hide unchanged' : 'Show unchanged'}
           </button>
         )}
       </div>
 
-      {/* Missing-snapshot guidance */}
+      {/* Missing-snapshot banner — matches the merge-blocked banner palette */}
       {data.missingSnapshots && (
         <MissingSnapshotsBanner
           headBranchName={data.pullRequest.headBranchName}
@@ -159,10 +147,7 @@ export default function PullRequestCellDiffView({ notebookId, prNumber }: Props)
 
       {/* Empty diff */}
       {visibleDiff.length === 0 && !data.missingSnapshots && (
-        <div style={{
-          padding: 16, background: '#f9fafb', border: '1px solid #e5e7eb',
-          borderRadius: 6, fontSize: 13, color: '#6b7280', textAlign: 'center',
-        }}>
+        <div className={styles.diffEmpty}>
           No cell differences between the latest snapshots.
         </div>
       )}
@@ -186,7 +171,7 @@ export default function PullRequestCellDiffView({ notebookId, prNumber }: Props)
 }
 
 // ─────────────────────────────────────────────────────────────────
-// Missing-snapshot banner
+// Missing-snapshot banner — uses the merge-blocked banner palette
 // ─────────────────────────────────────────────────────────────────
 
 function MissingSnapshotsBanner({
@@ -203,29 +188,22 @@ function MissingSnapshotsBanner({
   onCapture: (side: 'head' | 'base') => void;
 }) {
   return (
-    <div style={{
-      padding: 12, background: '#fef3c7', border: '1px solid #fcd34d',
-      borderRadius: 6, fontSize: 13, color: '#78350f',
-    }}>
-      <strong>Cell-level diff is partial.</strong> Snapshots are missing for
-      {headMissing && <> <code>{headBranchName}</code></>}
-      {headMissing && baseMissing && ' and'}
-      {baseMissing && <> <code>{baseBranchName}</code></>}.
-      Capture one to populate the diff (you must be checked out on that
-      branch with the notebook open in JupyterLab).
+    <div className={styles.mergeBlockedBanner} style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+      <div>
+        <strong>Cell-level diff is partial.</strong> Snapshots are missing for
+        {headMissing && <> <code>{headBranchName}</code></>}
+        {headMissing && baseMissing && ' and'}
+        {baseMissing && <> <code>{baseBranchName}</code></>}.
+        Capture one to populate the diff (you must be checked out on that
+        branch with the notebook open in JupyterLab).
+      </div>
       <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
         {headMissing && (
           <button
             type="button"
             onClick={() => onCapture('head')}
             disabled={capturing !== null}
-            style={{
-              padding: '6px 12px', fontSize: 12, fontWeight: 500,
-              background: '#fff', color: '#78350f',
-              border: '1px solid #d97706', borderRadius: 4,
-              cursor: capturing !== null ? 'wait' : 'pointer',
-              display: 'inline-flex', alignItems: 'center', gap: 6,
-            }}
+            className={styles.secondaryBtn}
           >
             <Camera size={13} aria-hidden="true" />
             {capturing === 'head' ? 'Capturing…' : `Capture ${headBranchName}`}
@@ -236,13 +214,7 @@ function MissingSnapshotsBanner({
             type="button"
             onClick={() => onCapture('base')}
             disabled={capturing !== null}
-            style={{
-              padding: '6px 12px', fontSize: 12, fontWeight: 500,
-              background: '#fff', color: '#78350f',
-              border: '1px solid #d97706', borderRadius: 4,
-              cursor: capturing !== null ? 'wait' : 'pointer',
-              display: 'inline-flex', alignItems: 'center', gap: 6,
-            }}
+            className={styles.secondaryBtn}
           >
             <Camera size={13} aria-hidden="true" />
             {capturing === 'base' ? 'Capturing…' : `Capture ${baseBranchName}`}
@@ -259,7 +231,7 @@ function MissingSnapshotsBanner({
 }
 
 // ─────────────────────────────────────────────────────────────────
-// CellDiffCard
+// CellDiffCard — uses the .diffCard chrome with a tone-coloured strip
 // ─────────────────────────────────────────────────────────────────
 
 function CellDiffCard({ entry }: { entry: CellDiffEntryDTO }) {
@@ -276,23 +248,21 @@ function CellDiffCard({ entry }: { entry: CellDiffEntryDTO }) {
                                 null;
 
   const indexLabel =
-    entry.kind === 'added'    ? `cell ${entry.headIndex! + 1} (head)`        :
-    entry.kind === 'removed'  ? `cell ${entry.baseIndex! + 1} (base)`        :
-    entry.kind === 'modified' ? `cell ${(entry.headIndex ?? entry.baseIndex)! + 1}` :
+    entry.kind === 'added'    ? `cell ${entry.headIndex! + 1} (head)`                       :
+    entry.kind === 'removed'  ? `cell ${entry.baseIndex! + 1} (base)`                       :
                                 `cell ${(entry.headIndex ?? entry.baseIndex)! + 1}`;
 
   return (
-    <div style={{
-      background: '#fff', border: '1px solid #e5e7eb', borderRadius: 6,
-      overflow: 'hidden',
-    }}>
+    <div className={styles.diffCard} style={{ padding: 0 }}>
+      {/* Tone strip header — replaces the default .diffCardHeader to keep
+          the colour-coding the diff needs */}
       <div style={{
         display: 'flex', alignItems: 'center', gap: 8,
-        padding: '8px 12px',
+        padding: '8px 16px',
         background: palette.bg,
         borderBottom: '1px solid #e5e7eb',
         borderLeft: `3px solid ${palette.bar}`,
-        fontSize: 12, fontWeight: 500, color: palette.bar,
+        fontSize: 12, fontWeight: 600, color: palette.bar,
       }}>
         {Icon && <Icon size={14} aria-hidden="true" />}
         <span>{palette.label}</span>
@@ -320,7 +290,7 @@ function SourceBlock({ source, tone }: { source: string; tone: CellDiffEntryDTO[
                          '#ffffff';
   return (
     <pre style={{
-      margin: 0, padding: 12,
+      margin: 0, padding: 14,
       background: bg,
       fontFamily: 'ui-monospace, SFMono-Regular, monospace',
       fontSize: 12, lineHeight: 1.5,
@@ -335,15 +305,19 @@ function ModifiedSourceTwoUp({ head, base }: { head: string; base: string }) {
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 0 }}>
       <div style={{ borderRight: '1px solid #e5e7eb' }}>
         <div style={{
-          padding: '4px 12px', fontSize: 11, color: '#b91c1c',
-          background: '#fef2f2', borderBottom: '1px solid #e5e7eb',
+          padding: '6px 14px', fontSize: 11, fontWeight: 600,
+          color: '#b91c1c', background: '#fef2f2',
+          borderBottom: '1px solid #e5e7eb',
+          textTransform: 'uppercase', letterSpacing: '0.04em',
         }}>Base</div>
         <SourceBlock source={base} tone="removed" />
       </div>
       <div>
         <div style={{
-          padding: '4px 12px', fontSize: 11, color: '#15803d',
-          background: '#f0fdf4', borderBottom: '1px solid #e5e7eb',
+          padding: '6px 14px', fontSize: 11, fontWeight: 600,
+          color: '#15803d', background: '#f0fdf4',
+          borderBottom: '1px solid #e5e7eb',
+          textTransform: 'uppercase', letterSpacing: '0.04em',
         }}>Head</div>
         <SourceBlock source={head} tone="added" />
       </div>
