@@ -97,6 +97,8 @@
     "@stripe/stripe-js": "^7.2.0",
     "@supabase/auth-helpers-nextjs": "^0.10.0",
     "@supabase/supabase-js": "^2.57.4",
+    "@tanstack/react-query": "^5.100.10",
+    "@tanstack/react-query-devtools": "^5.100.10",
     "@tanstack/react-virtual": "^3.13.24",
     "@types/pg-copy-streams": "^1.2.5",
     "@types/pg-query-stream": "^1.0.3",

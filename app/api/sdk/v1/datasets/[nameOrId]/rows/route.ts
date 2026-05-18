@@ -76,11 +76,70 @@ export const GET = withSdkInstrumentation(
     const ds = resolved.dataset;
     setSdkRequestScope({ datasetId: ds.id });
 
+    // ── Branch-aware read routing (Phase 7: Lazy-COW) ────────────
+    // When the JWT carries a `br` claim pointing to a non-default
+    // branch, check if an overlay exists in `dataset_branch_rows`.
+    // If so, read from there. If not (no override on this branch
+    // for this dataset), fall through to `dataset_rows` (transparent
+    // inheritance from main).
+    const branchId = auth.claims.br;
+    let useOverlay = false;
+    let rowCount = ds.rowCount;
+    let currentTransactionId = ds.currentTransactionId;
+
+    if (branchId) {
+      // Validate branch is still active — 409 if archived.
+      const { data: branchRow } = await supabaseAdmin
+        .from('workspace_branches')
+        .select('is_default, state')
+        .eq('id', branchId)
+        .maybeSingle();
+
+      if (branchRow && branchRow.state !== 'active') {
+        return sdkError(
+          'BRANCH_NOT_ACTIVE',
+          `Branch is ${branchRow.state} — cannot read data from an inactive branch`,
+        );
+      }
+
+      if (branchRow && branchRow.is_default === false) {
+        // Check if this branch has an override for this dataset (any committed transaction).
+        // We cannot just check if dataset_branch_rows > 0 because an empty overlay (0 rows)
+        // is a valid override (e.g. user cleared the dataset on this branch).
+        const { data: latestTxns } = await supabaseAdmin
+          .from('sdk_dataset_transactions')
+          .select('id')
+          .eq('branch_id', branchId)
+          .eq('dataset_id', ds.id)
+          .eq('status', 'committed')
+          .order('committed_at', { ascending: false })
+          .limit(1);
+
+        if (latestTxns && latestTxns.length > 0) {
+          useOverlay = true;
+          currentTransactionId = latestTxns[0].id;
+
+          const { count: overlayCount } = await supabaseAdmin
+            .from('dataset_branch_rows')
+            .select('*', { count: 'exact', head: true })
+            .eq('branch_id', branchId)
+            .eq('dataset_id', ds.id);
+          
+          rowCount = overlayCount ?? 0;
+        }
+      }
+    }
+
     // Branch on Accept header. Streaming wins when the kernel asks
     // for it; everyone else gets the legacy paginated JSON.
     const accept = (req.headers.get('accept') || '').toLowerCase();
     if (accept.includes('application/x-ndjson')) {
-      return streamNdjson(ds);
+      return streamNdjson(
+        ds,
+        useOverlay ? branchId : undefined,
+        rowCount,
+        currentTransactionId
+      );
     }
 
     // ── Legacy paginated JSON path ────────────────────────────────
@@ -100,15 +159,24 @@ export const GET = withSdkInstrumentation(
     // without a second COUNT round-trip.
     const rangeFrom = offset;
     const rangeTo = offset + limit; // inclusive — yields up to limit+1 rows
-    const { data, error } = await supabaseAdmin
-      .from('dataset_rows')
+
+    // Phase 7: overlay-aware query. When useOverlay is true, we read
+    // from dataset_branch_rows (the branch's override layer) instead
+    // of dataset_rows (the canonical / main layer).
+    const sourceTable = useOverlay ? 'dataset_branch_rows' : 'dataset_rows';
+    let query = supabaseAdmin
+      .from(sourceTable)
       .select('row_index, transaction_id, data')
       .eq('dataset_id', ds.id)
       .order('row_index', { ascending: true })
       .range(rangeFrom, rangeTo);
+    if (useOverlay && branchId) {
+      query = query.eq('branch_id', branchId);
+    }
+    const { data, error } = await query;
 
     if (error) {
-      return sdkError('INTERNAL_ERROR', `dataset_rows read failed: ${error.message}`);
+      return sdkError('INTERNAL_ERROR', `${sourceTable} read failed: ${error.message}`);
     }
 
     const list = data ?? [];
@@ -129,7 +197,7 @@ export const GET = withSdkInstrumentation(
       name: ds.name,
       schema: normalizeColumns(ds.schema),
       rows,
-      rowCount: ds.rowCount,
+      rowCount,
       hasMore,
       transactionId,
       pagination: { limit, offset },
@@ -167,7 +235,12 @@ export const GET = withSdkInstrumentation(
 // and enqueues one batch of NDJSON lines. Memory bounded by
 // STREAM_CHUNK_ROWS at any moment.
 
-function streamNdjson(ds: ResolvedDataset): NextResponse {
+function streamNdjson(
+  ds: ResolvedDataset,
+  overlayBranchId?: string,
+  rowCount?: number,
+  currentTransactionId?: string | null
+): NextResponse {
   const schemaJson = JSON.stringify(normalizeColumns(ds.schema));
   const schemaB64 = Buffer.from(schemaJson, 'utf-8').toString('base64');
 
@@ -175,6 +248,11 @@ function streamNdjson(ds: ResolvedDataset): NextResponse {
   let cursor = -1; // exclusive lower bound on row_index for the next page
   let lastTxnId = '';
   let done = false;
+
+  // Phase 7: overlay-aware table selection. When overlayBranchId is
+  // provided, stream from the branch's override layer instead of the
+  // canonical dataset_rows.
+  const sourceTable = overlayBranchId ? 'dataset_branch_rows' : 'dataset_rows';
 
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
@@ -186,13 +264,17 @@ function streamNdjson(ds: ResolvedDataset): NextResponse {
       // Keyset pagination: WHERE row_index > cursor ORDER BY row_index
       // LIMIT N. Indexed by the (dataset_id, row_index) UNIQUE
       // constraint — O(log N) per chunk regardless of dataset size.
-      const { data, error } = await supabaseAdmin
-        .from('dataset_rows')
+      let chunkQuery = supabaseAdmin
+        .from(sourceTable)
         .select('row_index, transaction_id, data')
         .eq('dataset_id', ds.id)
         .gt('row_index', cursor)
         .order('row_index', { ascending: true })
         .limit(STREAM_CHUNK_ROWS);
+      if (overlayBranchId) {
+        chunkQuery = chunkQuery.eq('branch_id', overlayBranchId);
+      }
+      const { data, error } = await chunkQuery;
 
       if (error) {
         // Surface as a chunked error sentinel — the kernel parses
@@ -248,11 +330,11 @@ function streamNdjson(ds: ResolvedDataset): NextResponse {
       'Content-Type': 'application/x-ndjson; charset=utf-8',
       'Cache-Control': 'no-store, max-age=0',
       'X-Node-Schema': schemaB64,
-      'X-Node-Row-Count': String(ds.rowCount),
+      'X-Node-Row-Count': String(rowCount ?? ds.rowCount),
       // Initial transaction id from the dataset pointer; the actual
       // tx of the rows on the wire is updated as we stream and
       // surfaces on the last row's metadata if the kernel cares.
-      'X-Node-Transaction-Id': ds.currentTransactionId ?? lastTxnId,
+      'X-Node-Transaction-Id': currentTransactionId ?? ds.currentTransactionId ?? lastTxnId,
     },
   });
 }

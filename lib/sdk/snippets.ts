@@ -264,6 +264,55 @@ export function buildFilesDownloadSnippet(opts: DatasetFilesDownloadSnippetOptio
  *
  *     ds.upload_directory("/work/outputs", atomic=False)
  */
+// ─────────────────────────────────────────────────────────────────
+// Builders — ontology (ObjectType / Link)
+// ─────────────────────────────────────────────────────────────────
+
+export interface ObjectTypeReadSnippetOptions {
+  objectTypeName: string;
+  varName?: string;
+}
+
+export interface ObjectTypeUpsertSnippetOptions {
+  objectTypeName: string;
+  varName?: string;
+}
+
+export interface LinkCreateSnippetOptions {
+  objectTypeName: string;
+  varName?: string;
+}
+
+/**
+ * Build an ``ObjectType.read()`` snippet.
+ *
+ *     node.ontology.get("Customer").read()
+ */
+export function buildObjectTypeRead(opts: ObjectTypeReadSnippetOptions): string {
+  const otLit = pythonStringLiteral(opts.objectTypeName);
+  return `node.ontology.get(${otLit}).read()`;
+}
+
+/**
+ * Build an ``ObjectType.upsert()`` snippet.
+ *
+ *     node.ontology.get("Customer").upsert("id", "name", {})
+ */
+export function buildObjectTypeUpsert(opts: ObjectTypeUpsertSnippetOptions): string {
+  const otLit = pythonStringLiteral(opts.objectTypeName);
+  return `node.ontology.get(${otLit}).upsert("id", "name", {})`;
+}
+
+/**
+ * Build a ``Link.create()`` snippet.
+ *
+ *     node.ontology.get("source_id").link_to("target_id", "link_type")
+ */
+export function buildLinkCreate(opts: LinkCreateSnippetOptions): string {
+  const typeLit = pythonStringLiteral(opts.objectTypeName);
+  return `node.ontology.get("source_id").link_to("target_id", ${typeLit})`;
+}
+
 export function buildFilesUploadSnippet(opts: DatasetFilesUploadSnippetOptions): string {
   const varName = sanitizePythonIdentifier(opts.varName, DEFAULT_VAR_NAME);
   const datasetLit = pythonStringLiteral(opts.datasetName);

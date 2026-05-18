@@ -1,179 +1,172 @@
 // components/workspace/tabs/jupyter/PullRequestsView.tsx
 //
-// Full-overlay view triggered from the notebook left rail's git-pull
-// item. Same pattern as BranchesView — covers everything; chevron-left
-// in the top-left is the only way out.
+// Full-overlay view for Pull Requests.
+// Wired to real API endpoints:
+//   GET  /api/notebooks/:id/pull-requests?state=open|merged|closed
+//   POST /api/notebooks/:id/pull-requests  (via NewPullRequestView)
 //
-// Visual scaffold only: tab counts (Open / Closed), branch + author
-// filters, and the list itself are placeholders until the PR data
-// model and endpoints land.
+// Navigation flow:
+//   list (this) → [click row] → PullRequestDetailView
+//              → [New PR]     → NewPullRequestView
 
 'use client';
 
-import React, { useState } from 'react';
-import { ArrowRight, Plus } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { GitPullRequest, Plus, Search } from 'lucide-react';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
-import NewPullRequestView from './NewPullRequestView';
+import NewPullRequestView from './pull-requests/NewPullRequestView';
+import PullRequestDetailView from './pull-requests/PullRequestDetailView';
+import styles from './pull-requests/pull-requests.module.css';
+import type { ListPullRequestsResponse, PullRequestDTO, PullRequestState } from '@/lib/branches/types';
 
-type Tab = 'open' | 'closed';
+// ─────────────────────────────────────────────────────────────────
+// Types
+// ─────────────────────────────────────────────────────────────────
 
-// Mock until branches come from a real source (likely shared with
-// BranchesView once we wire git refs).
-const MOCK_BRANCHES = ['master'];
+type Tab = PullRequestState; // 'open' | 'merged' | 'closed'
 
 interface Props {
+  notebookId: string;
   onBack: () => void;
 }
 
-export default function PullRequestsView({ onBack }: Props) {
+// ─────────────────────────────────────────────────────────────────
+// Component
+// ─────────────────────────────────────────────────────────────────
+
+export default function PullRequestsView({ notebookId, onBack }: Props) {
+  // ── View routing ───────────────────────────────────────────────
+  const [view, setView] = useState<'list' | 'new' | 'detail'>('list');
+  const [selectedPrNumber, setSelectedPrNumber] = useState<number | null>(null);
+
+  // ── List state ─────────────────────────────────────────────────
   const [tab, setTab] = useState<Tab>('open');
-  const [filter, setFilter] = useState('');
-  const [creating, setCreating] = useState(false);
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [pullRequests, setPullRequests] = useState<PullRequestDTO[]>([]);
+  const [counts, setCounts] = useState({ open: 0, merged: 0, closed: 0 });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const openCount = 0;
-  const closedCount = 0;
-  const visibleCount = tab === 'open' ? openCount : closedCount;
+  // Debounce the search input (300 ms)
+  const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    debounceTimer.current = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => { if (debounceTimer.current) clearTimeout(debounceTimer.current); };
+  }, [search]);
 
-  if (creating) {
+  // ── Fetch pull requests ────────────────────────────────────────
+  const fetchPullRequests = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams({ state: tab, limit: '50' });
+      if (debouncedSearch) params.set('search', debouncedSearch);
+
+      const res = await fetch(
+        `/api/notebooks/${notebookId}/pull-requests?${params.toString()}`,
+        { cache: 'no-store' },
+      );
+      const body = await res.json().catch(() => ({} as Record<string, unknown>));
+      if (!res.ok) throw new Error((body as ListPullRequestsResponse & { message?: string; error?: string })?.message || (body as { error?: string })?.error || `HTTP ${res.status}`);
+
+      const typed = body as ListPullRequestsResponse;
+      setPullRequests(Array.isArray(typed?.pullRequests) ? typed.pullRequests : []);
+      if (typed?.counts) setCounts(typed.counts);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to fetch pull requests');
+    } finally {
+      setLoading(false);
+    }
+  }, [notebookId, tab, debouncedSearch]);
+
+  useEffect(() => {
+    if (view === 'list') fetchPullRequests();
+  }, [fetchPullRequests, view]);
+
+  // ── Handlers ───────────────────────────────────────────────────
+  const handleTabChange = (t: Tab) => {
+    setTab(t);
+    setPullRequests([]); // clear stale rows while new tab loads
+  };
+
+  const handlePrCreated = (_pr: PullRequestDTO) => {
+    // Navigate to list and refresh to show the new PR
+    setView('list');
+    fetchPullRequests();
+  };
+
+  const handleOpenDetail = (prNumber: number) => {
+    setSelectedPrNumber(prNumber);
+    setView('detail');
+  };
+
+  // ── Sub-view: New PR ───────────────────────────────────────────
+  if (view === 'new') {
     return (
       <NewPullRequestView
-        baseBranches={MOCK_BRANCHES}
-        defaultBase={MOCK_BRANCHES[0]}
-        onBack={() => setCreating(false)}
-        onCreate={() => setCreating(false)}
+        notebookId={notebookId}
+        onBack={() => setView('list')}
+        onCreated={handlePrCreated}
       />
     );
   }
 
+  // ── Sub-view: Detail ───────────────────────────────────────────
+  if (view === 'detail' && selectedPrNumber !== null) {
+    return (
+      <PullRequestDetailView
+        notebookId={notebookId}
+        prNumber={selectedPrNumber}
+        onBack={() => setView('list')}
+        onStateChange={() => {
+          // Refresh list counts after merge/close
+          setView('list');
+          fetchPullRequests();
+        }}
+      />
+    );
+  }
+
+  // ── List view ──────────────────────────────────────────────────
   return (
-    <div
-      style={{
-        flex: 1,
-        position: 'relative',
-        background: '#f3f4f6',
-        overflow: 'auto',
-      }}
-    >
+    <div className={styles.page}>
+      {/* Back chevron */}
       <button
         type="button"
         onClick={onBack}
         aria-label="Back"
         title="Back"
-        style={{
-          position: 'absolute',
-          top: 16,
-          left: 16,
-          width: 28,
-          height: 28,
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          background: 'transparent',
-          border: 'none',
-          borderRadius: 6,
-          cursor: 'pointer',
-          color: '#4b5563',
-        }}
-        onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(0,0,0,0.05)')}
-        onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+        className={styles.backBtn}
       >
         {renderIconByName('chevron-left', 16)}
       </button>
 
-      <div
-        style={{
-          maxWidth: 1080,
-          margin: '0 auto',
-          padding: '32px 32px 48px',
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: 16,
-            gap: 12,
-          }}
-        >
-          <h1 style={{ fontSize: 17, fontWeight: 600, color: '#111827', margin: 0 }}>
-            Pull requests
-          </h1>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <div
-              style={{
-                position: 'relative',
-                display: 'inline-flex',
-                alignItems: 'center',
-                background: '#fff',
-                border: '1px solid #d1d5db',
-                borderRadius: 4,
-                width: 280,
-              }}
-            >
-              <span
-                style={{
-                  display: 'inline-flex',
-                  paddingLeft: 8,
-                  paddingRight: 4,
-                  color: '#9ca3af',
-                }}
-              >
-                {renderIconByName('search', 13, '#9ca3af')}
+      <div className={styles.inner}>
+        {/* Header */}
+        <div className={styles.pageHeader}>
+          <h1 className={styles.pageTitle}>Pull requests</h1>
+          <div className={styles.headerActions}>
+            {/* Search box */}
+            <div className={styles.searchWrap}>
+              <span className={styles.searchIcon}>
+                <Search size={13} />
               </span>
               <input
                 type="text"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
                 placeholder="Filter pull requests"
-                style={{
-                  flex: 1,
-                  padding: '6px 0',
-                  fontSize: 13,
-                  color: '#111827',
-                  background: 'transparent',
-                  border: 'none',
-                  outline: 'none',
-                }}
+                className={styles.searchInput}
               />
-              <button
-                type="button"
-                aria-label="Apply filter"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  width: 28,
-                  height: 28,
-                  background: 'transparent',
-                  border: 'none',
-                  cursor: 'pointer',
-                  color: '#374151',
-                }}
-              >
-                <ArrowRight size={14} />
-              </button>
             </div>
 
+            {/* New PR button */}
             <button
               type="button"
-              onClick={() => setCreating(true)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '7px 12px',
-                fontSize: 13,
-                fontWeight: 500,
-                color: '#fff',
-                background: '#15803d',
-                border: 'none',
-                borderRadius: 4,
-                cursor: 'pointer',
-                boxShadow: '0 1px 0 rgba(0,0,0,0.04)',
-              }}
-              onMouseEnter={(e) => (e.currentTarget.style.background = '#166534')}
-              onMouseLeave={(e) => (e.currentTarget.style.background = '#15803d')}
+              onClick={() => setView('new')}
+              className={styles.primaryBtn}
             >
               <Plus size={14} />
               New pull request
@@ -181,116 +174,142 @@ export default function PullRequestsView({ onBack }: Props) {
           </div>
         </div>
 
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 18,
-            marginBottom: 12,
-            flexWrap: 'wrap',
-          }}
-        >
-          <div
-            style={{
-              display: 'inline-flex',
-              border: '1px solid #d1d5db',
-              borderRadius: 4,
-              overflow: 'hidden',
-              background: '#fff',
-            }}
-          >
+        {/* Tab strip */}
+        <div className={styles.tabStrip}>
+          <div className={styles.tabs}>
             <TabButton
               active={tab === 'open'}
-              label={`Open (${openCount})`}
-              onClick={() => setTab('open')}
+              label={`Open (${counts.open})`}
+              onClick={() => handleTabChange('open')}
+            />
+            <TabButton
+              active={tab === 'merged'}
+              label={`Merged (${counts.merged})`}
+              onClick={() => handleTabChange('merged')}
             />
             <TabButton
               active={tab === 'closed'}
-              label={`Closed (${closedCount})`}
-              onClick={() => setTab('closed')}
+              label={`Closed (${counts.closed})`}
+              onClick={() => handleTabChange('closed')}
             />
           </div>
-
-          <FilterDropdown label="Head branch" />
-          <FilterDropdown prefix="To:" label="Base branch" />
-          <FilterDropdown label="Author" />
         </div>
 
-        <div
-          style={{
-            background: '#fff',
-            border: '1px solid #e5e7eb',
-            borderRadius: 6,
-            minHeight: 200,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '40px 16px',
-          }}
-        >
-          {visibleCount === 0 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-              <span style={{ display: 'inline-flex', opacity: 0.55 }}>
-                {renderIconByName('ban-circle', 36, '#9ca3af')}
-              </span>
-              <span style={{ fontSize: 13, fontWeight: 600, color: '#6b7280' }}>
-                No pull requests
-              </span>
-            </div>
-          ) : null}
+        {/* PR table */}
+        <div className={styles.table}>
+          {loading ? (
+            <div className={styles.loadingRow}>Loading pull requests…</div>
+          ) : error ? (
+            <div className={styles.errorRow}>{error}</div>
+          ) : pullRequests.length === 0 ? (
+            <EmptyState tab={tab} search={debouncedSearch} />
+          ) : (
+            pullRequests.map((pr) => (
+              <PrRow
+                key={pr.id}
+                pr={pr}
+                onClick={() => handleOpenDetail(pr.number)}
+              />
+            ))
+          )}
         </div>
       </div>
     </div>
   );
 }
 
-function TabButton({
-  active,
-  label,
-  onClick,
-}: {
-  active: boolean;
-  label: string;
-  onClick: () => void;
-}) {
+// ─────────────────────────────────────────────────────────────────
+// Sub-components
+// ─────────────────────────────────────────────────────────────────
+
+function TabButton({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      style={{
-        padding: '6px 14px',
-        fontSize: 13,
-        color: active ? '#1d4ed8' : '#374151',
-        background: active ? '#eff6ff' : '#fff',
-        border: 'none',
-        borderRight: '1px solid #e5e7eb',
-        cursor: 'pointer',
-      }}
+      className={`${styles.tab} ${active ? styles.tabActive : ''}`}
     >
       {label}
     </button>
   );
 }
 
-function FilterDropdown({ prefix, label }: { prefix?: string; label: string }) {
+function PrRow({ pr, onClick }: { pr: PullRequestDTO; onClick: () => void }) {
   return (
-    <button
-      type="button"
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 4,
-        padding: '4px 8px',
-        fontSize: 13,
-        color: '#1d4ed8',
-        background: 'transparent',
-        border: 'none',
-        cursor: 'pointer',
-      }}
-    >
-      {prefix && <span style={{ color: '#6b7280', marginRight: 2 }}>{prefix}</span>}
-      <span>{label}</span>
-      <span style={{ fontSize: 9, color: '#1d4ed8' }}>▾</span>
-    </button>
+    <div role="button" tabIndex={0} className={styles.prRow} onClick={onClick}
+      onKeyDown={(e) => e.key === 'Enter' && onClick()}>
+      <div className={styles.prMain}>
+        {/* Meta line: number + title */}
+        <div className={styles.prMeta}>
+          <span className={styles.prNumber}>#{pr.number}</span>
+          <span className={styles.prTitle}>{pr.title}</span>
+        </div>
+
+        {/* Branch chips */}
+        <div className={styles.prBranches}>
+          <span className={styles.branchChip}>
+            {renderIconByName('git-branch', 10, '#374151')}
+            {pr.headBranchName}
+          </span>
+          <span style={{ color: '#d1d5db' }}>→</span>
+          <span className={styles.branchChip}>
+            {renderIconByName('git-branch', 10, '#374151')}
+            {pr.baseBranchName}
+          </span>
+        </div>
+
+        {/* Sub-line: author + date */}
+        <div className={styles.prSub}>
+          {pr.createdBy ? `Opened by ${pr.createdBy.split('_').pop() ?? pr.createdBy}` : 'Opened'}{' '}
+          · {new Date(pr.createdAt).toLocaleDateString()}
+        </div>
+      </div>
+
+      {/* State badge */}
+      <StateBadge state={pr.state} />
+    </div>
+  );
+}
+
+function StateBadge({ state }: { state: PullRequestState }) {
+  if (state === 'open') {
+    return (
+      <span className={styles.badgeOpen}>
+        <GitPullRequest size={11} />
+        Open
+      </span>
+    );
+  }
+  if (state === 'merged') {
+    return (
+      <span className={styles.badgeMerged}>
+        <GitPullRequest size={11} />
+        Merged
+      </span>
+    );
+  }
+  return (
+    <span className={styles.badgeClosed}>
+      <GitPullRequest size={11} />
+      Closed
+    </span>
+  );
+}
+
+function EmptyState({ tab, search }: { tab: Tab; search: string }) {
+  const messages: Record<Tab, string> = {
+    open: 'No open pull requests',
+    merged: 'No merged pull requests',
+    closed: 'No closed pull requests',
+  };
+  return (
+    <div className={styles.emptyState}>
+      <span className={styles.emptyIcon}>
+        {renderIconByName('ban-circle', 36, '#9ca3af')}
+      </span>
+      <span className={styles.emptyLabel}>
+        {search ? `No results for "${search}"` : messages[tab]}
+      </span>
+    </div>
   );
 }

@@ -51,6 +51,9 @@ next-env.d.ts
 __pycache__/
 *.pyc
 *.pyo
+.venv/
+*.egg-info/
+test_out.txt
 
 # clerk configuration (can include secrets)
 /.clerk/

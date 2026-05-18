@@ -54,7 +54,7 @@ export interface TrainingRun {
   workspaceId: string;
   name: string;
   description: string | null;
-  datasetSnapshotId: string;
+  datasetSnapshotId: string | null;
   config: TrainingRunConfig;
   status: RunStatus;
   error: string | null;
@@ -87,4 +87,179 @@ export interface RunArtifact {
 
 export interface MLTrainingJobData {
   runId: string;
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// SDK-facing DTOs (Milestone 1)
+//
+// These are the public contract for the SDK endpoints
+// (/api/sdk/v1/ml/*) and the UI endpoints (/api/ml/*).
+// Intentionally separate from lib/ml/registry/types.ts which mirrors
+// raw DB columns — these shapes are stable across SDK versions and
+// include fields like frameworkHint, adapterClass, and status that
+// the registry types don't carry.
+// ═══════════════════════════════════════════════════════════════════
+
+// ─────────────────────────────────────────────────────────────────
+// Model identity
+// ─────────────────────────────────────────────────────────────────
+
+export type MLModelStatus = 'active' | 'archived';
+
+export interface MLModelDTO {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string | null;
+  frameworkHint: string | null;
+  status: MLModelStatus;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Versioned artifact
+// ─────────────────────────────────────────────────────────────────
+
+export type MLVersionStatus = 'published' | 'archived';
+
+export interface MLModelVersionDTO {
+  id: string;
+  modelId: string;
+  workspaceId: string;
+  versionNumber: number;
+  adapterClass: string;
+  artifactUri: string;
+  artifactSizeBytes: number | null;
+  artifactChecksum: string | null;
+  schemaInput: Record<string, unknown>;
+  schemaOutput: Record<string, unknown>;
+  status: MLVersionStatus;
+  description: string | null;
+  metadata: Record<string, unknown>;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Model detail view (enriched with versions + aliases)
+// ─────────────────────────────────────────────────────────────────
+
+export interface MLModelAliasDTO {
+  alias: string;
+  versionId: string;
+  updatedAt: string;
+}
+
+export interface MLModelDetailDTO extends MLModelDTO {
+  versions: MLModelVersionDTO[];
+  aliases: MLModelAliasDTO[];
+  versionCount: number;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Run detail view (enriched with params/metrics/tags)
+// ─────────────────────────────────────────────────────────────────
+
+export interface MLRunParam {
+  key: string;
+  value: string;
+}
+
+export interface MLRunTag {
+  key: string;
+  value: string;
+}
+
+export interface MLRunDetailDTO extends TrainingRun {
+  params: MLRunParam[];
+  metrics: RunMetric[];
+  tags: MLRunTag[];
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Evaluations & Lineage
+// ─────────────────────────────────────────────────────────────────
+
+export interface MLEvaluationDTO {
+  id: string;
+  versionId: string;
+  metricName: string;
+  metricValue: number;
+  createdAt: string;
+}
+
+export interface MLLineageDTO {
+  id: string;
+  versionId: string;
+  datasetId: string;
+  datasetTxnId: string | null;
+  role: 'training' | 'validation' | 'test';
+  createdAt: string;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Error codes — same pattern as BranchErrorCode
+// ─────────────────────────────────────────────────────────────────
+
+export type MLErrorCode =
+  | 'MODEL_NOT_FOUND'
+  | 'MODEL_NOT_ACTIVE'
+  | 'MODEL_NAME_INVALID'
+  | 'MODEL_NAME_TAKEN'
+  | 'VERSION_NOT_FOUND'
+  | 'VERSION_NOT_PUBLISHED'
+  | 'VERSION_HAS_ALIASES'
+  | 'RUN_NOT_FOUND'
+  | 'EXPERIMENT_NOT_FOUND'
+  | 'DATASET_NOT_FOUND'
+  | 'BRANCH_NOT_FOUND'
+  | 'INVALID_INPUT'
+  | 'ARTIFACT_TOO_LARGE'
+  | 'ARTIFACT_CHECKSUM_MISMATCH'
+  | 'ARTIFACT_UPLOAD_FAILED'
+  | 'WORKSPACE_MISMATCH'
+  | 'INTERNAL_ERROR';
+
+// ─────────────────────────────────────────────────────────────────
+// Request / Response shapes
+// ─────────────────────────────────────────────────────────────────
+
+export interface RegisterVersionRequest {
+  adapterClass: string;
+  description?: string;
+  schemaInput?: Record<string, unknown>;
+  schemaOutput?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
+  frameworkHint?: string;
+  runId?: string;
+  artifactChecksum: string;
+}
+
+export interface RegisterVersionResponse {
+  version: MLModelVersionDTO;
+  model: MLModelDTO;
+}
+
+export interface PromoteAliasRequest {
+  alias: string;
+  versionNumber: number;
+}
+
+export interface ListModelsResponse {
+  models: MLModelDTO[];
+  hasMore: boolean;
+  pagination: { limit: number; offset: number };
+}
+
+export interface ListVersionsResponse {
+  versions: MLModelVersionDTO[];
+  hasMore: boolean;
+}
+
+export interface ListRunsResponse {
+  runs: TrainingRun[];
+  hasMore: boolean;
+  pagination: { limit: number; offset: number };
 }

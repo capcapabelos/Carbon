@@ -27,6 +27,12 @@ export interface KernelTokenClaims {
   ws: string;
   /** Notebook artifact UUID (= named server name). */
   nb: string;
+  /** Active branch UUID at the time the kernel was spawned.
+   *  Optional — absent for legacy tokens (pre-branch era); handlers
+   *  fall back to the workspace's default branch (main) when missing.
+   *  Set by the Hub's pre_spawn_hook from a fresh Supabase query
+   *  against `notebooks.current_branch_id`. */
+  br?: string;
   /** Issued-at, seconds since epoch. */
   iat: number;
   /** Expires-at, seconds since epoch. */
@@ -44,6 +50,10 @@ export interface MintKernelTokenRequest {
   userId: string;
   /** Optional, defaults to 86400 (24h). Capped server-side. */
   ttlSec?: number;
+  /** Active branch UUID from notebooks.current_branch_id.
+   *  Optional — when absent, the minted token carries no `br` claim
+   *  and SDK handlers fall back to the workspace's default branch. */
+  branchId?: string;
 }
 
 export interface MintKernelTokenResponse {
@@ -57,6 +67,10 @@ export interface WhoamiResponse {
   notebookId: string;
   userId: string;
   expiresAt: string; // ISO 8601
+  /** Active branch UUID baked into this kernel's JWT.
+   *  `null` when the token was minted without a branch context
+   *  (legacy kernel or workspace that never created branches). */
+  branchId: string | null;
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -351,6 +365,13 @@ export type SdkErrorCode =
   // Resource
   | 'DATASET_NOT_FOUND'
   | 'TRANSACTION_NOT_FOUND'
+  /** Branch UUID from the JWT's `br` claim does not exist in
+   *  `workspace_branches`. */
+  | 'BRANCH_NOT_FOUND'
+  /** Branch exists but is not in `active` state (archived, merged).
+   *  SDK reads and writes are rejected — the user must checkout a
+   *  different branch or restore this one first. */
+  | 'BRANCH_NOT_ACTIVE'
   // Validation
   | 'INVALID_INPUT'
   | 'SCHEMA_MISMATCH'
@@ -390,6 +411,8 @@ export const SDK_ERROR_STATUS: Record<SdkErrorCode, number> = {
   ROLE_FORBIDDEN: 403,
   DATASET_NOT_FOUND: 404,
   TRANSACTION_NOT_FOUND: 404,
+  BRANCH_NOT_FOUND: 404,
+  BRANCH_NOT_ACTIVE: 409,
   INVALID_INPUT: 400,
   SCHEMA_MISMATCH: 409,
   TRANSACTION_CLOSED: 409,

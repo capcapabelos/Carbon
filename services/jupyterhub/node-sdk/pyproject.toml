@@ -4,27 +4,24 @@ build-backend = "hatchling.build"
 
 [project]
 name = "node-sdk"
-version = "0.5.0"
-description = "Python SDK for the Node workspace — read and write datasets from inside a notebook kernel."
+version = "0.7.0"
+description = "Python SDK for the Node workspace — ML model registry, ontology, transforms, and dataset access."
 requires-python = ">=3.10"
 license = { text = "Proprietary" }
 authors = [{ name = "Node" }]
 
-# Phase 0: pyproject + module stubs only — implementation lands in
-# Phase 2 (read) and Phase 3 (write). Runtime deps stay minimal:
-# httpx for the HTTP client, pandas/polars are optional (declared as
-# extras so `pip install node-sdk` is light, and `pip install
-# node-sdk[pandas]` pulls the heavy dep when the user wants it).
-
 dependencies = [
     "httpx>=0.27,<1.0",
-    "pyjwt>=2.9,<3.0",  # used by the SDK's optional server-side
-                         # token decode helper; main flow is opaque.
+    "pyjwt>=2.9,<3.0",
 ]
 
 [project.optional-dependencies]
 pandas = ["pandas>=2.2,<3.0"]
 polars = ["polars>=1.0,<2.0"]
+sklearn = ["scikit-learn>=1.0"]
+xgboost = ["xgboost>=2.0"]
+pytorch = ["torch>=2.0"]
+all-ml  = ["scikit-learn>=1.0", "xgboost>=2.0", "torch>=2.0"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["node"]

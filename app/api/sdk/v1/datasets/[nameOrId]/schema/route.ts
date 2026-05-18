@@ -15,6 +15,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
+import supabaseAdmin from '@/lib/db/client';
 import { authenticateSdkRequest } from '@/lib/sdk/auth';
 import { normalizeColumns } from '@/lib/sdk/columnTypes';
 import { sdkError } from '@/lib/sdk/error';
@@ -54,14 +55,71 @@ export const GET = withSdkInstrumentation(
 
     const ds = result.dataset;
     setSdkRequestScope({ datasetId: ds.id });
+
+    // ── Branch-aware metadata adjustment (Phase 7) ───────────────
+    // Schema (columns) is shared across branches — no per-branch
+    // schema yet (H1+H2 horizon). However, `rowCount`, `currentTransactionId`,
+    // and `lastCommittedAt` must reflect the branch's data if it has an overlay.
+    const branchId = auth.claims.br;
+    let rowCount = ds.rowCount;
+    let currentTransactionId = ds.currentTransactionId;
+    let lastCommittedAt = ds.lastCommittedAt;
+
+    if (branchId) {
+      // Validate branch is still active — 409 if archived.
+      const { data: branchRow } = await supabaseAdmin
+        .from('workspace_branches')
+        .select('is_default, state')
+        .eq('id', branchId)
+        .maybeSingle();
+
+      if (branchRow && branchRow.state !== 'active') {
+        return sdkError(
+          'BRANCH_NOT_ACTIVE',
+          `Branch is ${branchRow.state} — cannot read schema from an inactive branch`,
+        );
+      }
+
+      if (branchRow && branchRow.is_default === false) {
+        // Check if this branch has an override for this dataset (any committed transaction).
+        // We cannot just check if dataset_branch_rows > 0 because an empty overlay (0 rows)
+        // is a valid override (e.g. user cleared the dataset on this branch).
+        const { data: latestTxns } = await supabaseAdmin
+          .from('sdk_dataset_transactions')
+          .select('id, committed_at')
+          .eq('branch_id', branchId)
+          .eq('dataset_id', ds.id)
+          .eq('status', 'committed')
+          .order('committed_at', { ascending: false })
+          .limit(1);
+
+        if (latestTxns && latestTxns.length > 0) {
+          // It has an overlay. Use its transaction ID and timestamp.
+          const latestTxn = latestTxns[0];
+          currentTransactionId = latestTxn.id;
+          lastCommittedAt = latestTxn.committed_at;
+
+          // Read the actual row count from dataset_branch_rows.
+          const { count: overlayCount } = await supabaseAdmin
+            .from('dataset_branch_rows')
+            .select('*', { count: 'exact', head: true })
+            .eq('branch_id', branchId)
+            .eq('dataset_id', ds.id);
+          
+          rowCount = overlayCount ?? 0;
+        }
+        // else: no overlay → inherit main's metadata.
+      }
+    }
+
     const res: DatasetSchemaResponse = {
       id: ds.id,
       name: ds.name,
       workspaceId: ds.workspaceId,
       columns: normalizeColumns(ds.schema),
-      rowCount: ds.rowCount,
-      currentTransactionId: ds.currentTransactionId,
-      lastCommittedAt: ds.lastCommittedAt,
+      rowCount,
+      currentTransactionId,
+      lastCommittedAt,
     };
     return NextResponse.json(res, {
       headers: { 'Cache-Control': 'no-store, max-age=0' },

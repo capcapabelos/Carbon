@@ -32,8 +32,9 @@ import SidePanel from './side-panel/SidePanel';
 import { RAIL_PANELS, type RailPanelId } from './side-panel/panels';
 import { useNotebookServerLifecycle } from './useNotebookServerLifecycle';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
-import BranchesView from './BranchesView';
+import BranchesView from './branches/BranchesView';
 import PullRequestsView from './PullRequestsView';
+import BranchSelector from './branches/BranchSelector';
 import styles from './jupyter.module.css';
 
 const GitBranchIcon = ({ size }: { size?: number }) => renderIconByName('git-branch', size);
@@ -70,6 +71,13 @@ function normaliseRole(raw: string | null | undefined): WorkspaceRole {
 interface JupyterTabProps {
   deepState?: Record<string, unknown>;
 }
+
+// Notebook branches + pull-requests UI is gated behind this flag while
+// the paradigm only diffs datasets (not notebook cells). M5 lifts the
+// gate once cell-level diff lands. The backend routes + data model stay
+// live regardless — only the user-facing entry points are hidden.
+const NOTEBOOK_BRANCHES_ENABLED =
+  process.env.NEXT_PUBLIC_NOTEBOOK_BRANCHES_ENABLED === 'true';
 
 export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
   const { user, isLoaded: userLoaded } = useUser();
@@ -179,6 +187,7 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
             </button>
             <span className={styles.breadcrumbSep}>/</span>
             <span className={styles.breadcrumbCurrent} title={selected.name}>{selected.name}</span>
+            {NOTEBOOK_BRANCHES_ENABLED && <BranchSelector notebookId={selected.id} />}
           </>
         }
         actions={
@@ -193,17 +202,17 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
         }
       >
         <div className={styles.embedBody}>
-          {branchesOpen ? (
-            <BranchesView onBack={() => setBranchesOpen(false)} />
-          ) : pullRequestsOpen ? (
-            <PullRequestsView onBack={() => setPullRequestsOpen(false)} />
+          {NOTEBOOK_BRANCHES_ENABLED && branchesOpen ? (
+            <BranchesView notebookId={selected.id} onBack={() => setBranchesOpen(false)} />
+          ) : NOTEBOOK_BRANCHES_ENABLED && pullRequestsOpen ? (
+            <PullRequestsView notebookId={selected.id} onBack={() => setPullRequestsOpen(false)} />
           ) : (
             <>
               <EmbedLeftRail
                 activePanel={activePanel}
                 onTogglePanel={togglePanel}
-                onOpenBranches={() => setBranchesOpen(true)}
-                onOpenPullRequests={() => setPullRequestsOpen(true)}
+                onOpenBranches={NOTEBOOK_BRANCHES_ENABLED ? () => setBranchesOpen(true) : undefined}
+                onOpenPullRequests={NOTEBOOK_BRANCHES_ENABLED ? () => setPullRequestsOpen(true) : undefined}
               />
               <SidePanel
                 activePanel={activePanel}
@@ -288,8 +297,10 @@ function EmbedLeftRail({
 }: {
   activePanel: RailPanelId | null;
   onTogglePanel: (id: RailPanelId) => void;
-  onOpenBranches: () => void;
-  onOpenPullRequests: () => void;
+  // Optional: when the feature flag is off, the callbacks are
+  // undefined and the rail items are not rendered.
+  onOpenBranches?: () => void;
+  onOpenPullRequests?: () => void;
 }) {
   return (
     <nav className={styles.leftRail} aria-label="Notebook tools">
@@ -303,8 +314,12 @@ function EmbedLeftRail({
             onClick={() => onTogglePanel(p.id)}
           />
         ))}
-        <RailItem icon={GitBranchIcon} label="Branches" onClick={onOpenBranches} />
-        <RailItem icon={GitPullIcon} label="Pull requests" onClick={onOpenPullRequests} />
+        {onOpenBranches && (
+          <RailItem icon={GitBranchIcon} label="Branches" onClick={onOpenBranches} />
+        )}
+        {onOpenPullRequests && (
+          <RailItem icon={GitPullIcon} label="Pull requests" onClick={onOpenPullRequests} />
+        )}
       </div>
       <div className={styles.railGroupBottom}>
         <RailItem icon={Settings} label="Notebook settings" disabled />

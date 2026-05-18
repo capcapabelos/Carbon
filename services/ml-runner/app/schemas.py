@@ -441,6 +441,38 @@ class PredictRequest(BaseModel):
     instances: list[dict[str, Any]] = Field(..., min_length=1)
 
 
+class PredictByAliasRequest(BaseModel):
+    """Request body for ``POST /predict/alias`` — M4 serving wire-up.
+
+    Unlike :class:`PredictRequest` (which requires the caller to resolve
+    the alias and supply a signed download URL), this model lets the
+    runner own the full resolution pipeline:
+
+    1. Resolve ``(workspace_id, model_name, alias)`` → :class:`ResolvedAlias`
+       via the in-memory :class:`AliasResolver` (DB query only on cache miss).
+    2. Mint a signed download URL from Supabase Storage on model cache miss.
+    3. Load and cache the model via :class:`ModelCache` (single-flight).
+    4. Run the adapter and return the standard :class:`PredictResponse`.
+
+    ``validate`` controls input schema enforcement:
+    - ``"off"``    — skip entirely (use when caller guarantees correctness).
+    - ``"soft"``   — log a warning but proceed.  Default.
+    - ``"strict"`` — return HTTP 400 ``SCHEMA_MISMATCH`` on the first violation.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    workspace_id: UUID
+    model_name: str = Field(..., min_length=1)
+    alias: str = Field(
+        ...,
+        min_length=2,
+        description="Alias to resolve, e.g. 'production' or 'staging'.",
+    )
+    instances: list[dict[str, Any]] = Field(..., min_length=1)
+    validate: Literal["off", "soft", "strict"] = "soft"
+
+
 class PredictModelInfo(BaseModel):
     """Echo of the model that served the prediction. Aids client-side
     audit logs ("which exact version answered this request?")."""

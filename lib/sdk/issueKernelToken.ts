@@ -41,6 +41,10 @@ export interface IssueKernelTokenInput {
   userId: string;
   /** Override the default TTL. Clamped to [MIN_TTL_SEC, MAX_TTL_SEC]. */
   ttlSec?: number;
+  /** Active branch UUID. When provided, the minted JWT carries a `br`
+   *  claim that SDK handlers use to route writes to the correct
+   *  branch overlay. Omit for legacy (branchless) tokens. */
+  branchId?: string;
 }
 
 export interface IssueKernelTokenResult {
@@ -63,16 +67,20 @@ export async function issueKernelToken(
     sub: input.userId,
     ws: input.workspaceId,
     nb: input.notebookId,
+    ...(input.branchId ? { br: input.branchId } : {}),
     iat: now,
     exp,
     iss: ISSUER,
     aud: AUDIENCE,
   };
 
-  // Custom claims (`ws`, `nb`) go in the payload as constructor args;
-  // the standard claims (sub, iat, exp, iss, aud) flow through the
-  // builder methods so jose validates their shape.
-  const token = await new SignJWT({ ws: claims.ws, nb: claims.nb })
+  // Custom claims (`ws`, `nb`, optionally `br`) go in the payload as
+  // constructor args; the standard claims (sub, iat, exp, iss, aud)
+  // flow through the builder methods so jose validates their shape.
+  const customPayload: Record<string, string> = { ws: claims.ws, nb: claims.nb };
+  if (claims.br) customPayload.br = claims.br;
+
+  const token = await new SignJWT(customPayload)
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(claims.sub)
     .setIssuedAt(claims.iat)

@@ -40,3 +40,7 @@ optuna==4.1.0
 # install required on the slim image we use).
 lightgbm==4.5.0
 catboost==1.2.7
+
+# M4.3 — Prometheus metrics for the serving layer.
+# prometheus_client ships generate_latest() and thread-safe Counter/Histogram.
+prometheus-client==0.21.1
