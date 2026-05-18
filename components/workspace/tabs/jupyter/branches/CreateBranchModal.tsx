@@ -2,18 +2,22 @@
 
 // components/workspace/tabs/jupyter/branches/CreateBranchModal.tsx
 //
-// Dialog for creating a new branch. Wires to:
-//   POST /api/notebooks/:id/branches
-//   body: { name, description?, parentBranchId? }
+// Modal launched from BranchesView's "New branch" button.
+// Wires to POST /api/notebooks/:id/branches.
+//
+// Default branch name preview follows `<user-email>/<ISO timestamp>`,
+// matching the convention shown in the design — useful when the user
+// wants a throwaway working branch and doesn't bother typing a name.
 //
 // Error handling:
-//   BRANCH_NAME_TAKEN (409)    → "A branch with this name already exists"
-//   BRANCH_NAME_INVALID (400)  → shown under the name field
-//   Other errors               → shown in a banner
+//   BRANCH_NAME_TAKEN (409)    → inline banner
+//   BRANCH_NAME_INVALID (400)  → inline banner
+//   Other errors               → inline banner
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useUser } from '@clerk/nextjs';
+import { ChevronDown, GitBranch, X } from 'lucide-react';
 import type { WorkspaceBranchDTO } from '@/lib/branches/types';
-import styles from './branches.module.css';
 
 interface CreateBranchModalProps {
   notebookId: string;
@@ -25,6 +29,15 @@ interface CreateBranchModalProps {
   onCreated: (branch: WorkspaceBranchDTO) => void;
 }
 
+function isoStamp(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
+    `T${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`
+  );
+}
+
 export default function CreateBranchModal({
   notebookId,
   currentBranchId,
@@ -32,155 +45,291 @@ export default function CreateBranchModal({
   onClose,
   onCreated,
 }: CreateBranchModalProps) {
-  const [name, setName]               = useState('');
-  const [description, setDescription] = useState('');
-  const [parentId, setParentId]       = useState(currentBranchId ?? '');
-  const [submitting, setSubmitting]   = useState(false);
-  const [nameError, setNameError]     = useState<string | null>(null);
-  const [globalError, setGlobalError] = useState<string | null>(null);
+  const { user } = useUser();
+  const email = user?.primaryEmailAddress?.emailAddress ?? 'user@unknown';
 
-  const nameRef = useRef<HTMLInputElement>(null);
-  useEffect(() => { nameRef.current?.focus(); }, []);
+  const defaultBranch = branches.find((b) => b.isDefault);
+  const fallbackId = currentBranchId ?? defaultBranch?.id ?? branches[0]?.id ?? null;
 
-  // Close on Escape
+  const [baseId, setBaseId]             = useState<string | null>(fallbackId);
+  const [name, setName]                 = useState('');
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [submitting, setSubmitting]     = useState(false);
+  const [error, setError]               = useState<string | null>(null);
+
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  // Stable across the modal's lifetime — recomputing on every render
+  // would tick the seconds field as the user types.
+  const defaultName = useMemo(() => `${email}/${isoStamp()}`, [email]);
+  const finalName = name.trim() || defaultName;
+
+  const selectedBranch = branches.find((b) => b.id === baseId);
+
+  // Close dropdown on outside click
+  useEffect(() => {
+    if (!dropdownOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [dropdownOpen]);
+
+  // Close modal on Escape
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setNameError(null);
-    setGlobalError(null);
-
-    const trimmedName = name.trim();
-    if (!trimmedName) { setNameError('Branch name is required'); return; }
-
+  async function handleCreate() {
+    if (submitting) return;
     setSubmitting(true);
+    setError(null);
     try {
       const res = await fetch(`/api/notebooks/${notebookId}/branches`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: trimmedName,
-          description: description.trim() || undefined,
-          parentBranchId: parentId || undefined,
-        }),
+        body: JSON.stringify({ name: finalName, parentBranchId: baseId }),
       });
-
       const body = await res.json().catch(() => ({} as Record<string, unknown>));
-
       if (!res.ok) {
-        const code = body?.error as string | undefined;
-        const msg  = body?.message as string | undefined;
-
-        if (res.status === 409 && code === 'BRANCH_NAME_TAKEN') {
-          setNameError('A branch with this name already exists');
-        } else if (res.status === 400 && code === 'BRANCH_NAME_INVALID') {
-          setNameError(msg ?? 'Invalid branch name');
-        } else {
-          setGlobalError(msg ?? `Error ${res.status}`);
-        }
-        return;
+        throw new Error(String(body?.message ?? body?.error ?? `HTTP ${res.status}`));
       }
-
-      onCreated(body.branch as WorkspaceBranchDTO);
+      const newBranch = (body?.branch ?? body) as WorkspaceBranchDTO;
+      onCreated(newBranch);
     } catch (err) {
-      setGlobalError(err instanceof Error ? err.message : 'Unknown error');
+      setError(err instanceof Error ? err.message : 'Failed to create branch');
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <div className={styles.overlay} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={styles.modal}>
-        <h2 className={styles.modalTitle}>New branch</h2>
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+      style={{
+        position: 'fixed', inset: 0,
+        background: 'rgba(17,24,39,0.55)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        zIndex: 1000,
+      }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: 640, maxWidth: '92%',
+          background: '#fff', borderRadius: 6,
+          boxShadow: '0 16px 40px rgba(0,0,0,0.22)',
+          overflow: 'hidden',
+        }}
+      >
+        {/* Header */}
+        <div style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          padding: '14px 18px',
+          borderBottom: '1px solid #e5e7eb',
+        }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <GitBranch size={16} color="#374151" />
+            <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600, color: '#111827' }}>
+              Create new branch
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            style={{
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              width: 24, height: 24,
+              background: 'transparent', border: 'none', borderRadius: 4,
+              cursor: 'pointer', color: '#6b7280',
+            }}
+            onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(0,0,0,0.05)')}
+            onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+          >
+            <X size={16} />
+          </button>
+        </div>
 
-        <form onSubmit={handleSubmit} noValidate>
-          {/* Branch name */}
-          <div className={styles.field}>
-            <label htmlFor="branch-name" className={styles.label}>
-              Branch name <span style={{ color: '#f87171' }}>*</span>
+        {/* Body */}
+        <div style={{ padding: '20px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Based on existing branch */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+            <label style={{ fontSize: 13, color: '#374151' }}>
+              Based on existing branch
             </label>
-            <input
-              id="branch-name"
-              ref={nameRef}
-              type="text"
-              className={`${styles.input} ${nameError ? styles.inputError : ''}`}
-              placeholder="e.g. feature/my-analysis"
-              value={name}
-              onChange={(e) => { setName(e.target.value); setNameError(null); }}
-              disabled={submitting}
-            />
-            {nameError && <div className={styles.fieldError}>{nameError}</div>}
-            <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>
-              Allowed: letters, numbers, hyphens, underscores, dots, slashes
+            <div ref={dropdownRef} style={{ position: 'relative', marginLeft: 'auto', minWidth: 280 }}>
+              <button
+                type="button"
+                onClick={() => setDropdownOpen((v) => !v)}
+                style={{
+                  width: '100%',
+                  display: 'flex', alignItems: 'center', gap: 8,
+                  padding: '6px 10px',
+                  background: '#fff',
+                  border: '1px solid #d1d5db',
+                  borderRadius: 4,
+                  fontSize: 13, cursor: 'pointer',
+                }}
+              >
+                <span style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 6,
+                  padding: '2px 6px',
+                  background: '#f3f4f6', border: '1px solid #e5e7eb',
+                  borderRadius: 3,
+                  fontSize: 12, color: '#374151',
+                }}>
+                  <GitBranch size={12} color="#374151" />
+                  Branch
+                </span>
+                <span style={{ flex: 1, textAlign: 'left', color: '#111827' }}>
+                  {selectedBranch?.name || 'main'}
+                </span>
+                <ChevronDown size={12} color="#6b7280" />
+              </button>
+              {dropdownOpen && (
+                <div style={{
+                  position: 'absolute', top: '100%', left: 0, right: 0,
+                  marginTop: 4,
+                  background: '#fff',
+                  border: '1px solid #d1d5db', borderRadius: 4,
+                  boxShadow: '0 8px 20px rgba(0,0,0,0.10)',
+                  zIndex: 10, overflow: 'hidden',
+                  maxHeight: 240, overflowY: 'auto',
+                }}>
+                  {branches.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => { setBaseId(b.id); setDropdownOpen(false); }}
+                      style={{
+                        display: 'block', width: '100%', textAlign: 'left',
+                        padding: '6px 10px',
+                        fontSize: 13, color: '#111827',
+                        background: b.id === baseId ? '#f3f4f6' : 'transparent',
+                        border: 'none', cursor: 'pointer',
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = '#f3f4f6')}
+                      onMouseLeave={(e) =>
+                        (e.currentTarget.style.background = b.id === baseId ? '#f3f4f6' : 'transparent')
+                      }
+                    >
+                      {b.name}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Description */}
-          <div className={styles.field}>
-            <label htmlFor="branch-description" className={styles.label}>
-              Description <span style={{ color: '#64748b', fontWeight: 400 }}>(optional)</span>
-            </label>
-            <textarea
-              id="branch-description"
-              className={styles.textarea}
-              placeholder="What is this branch for?"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              disabled={submitting}
-            />
-          </div>
+          {/* Name input */}
+          <input
+            type="text"
+            placeholder="Enter new branch name (optional)"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            disabled={submitting}
+            style={{
+              width: '100%',
+              padding: '8px 12px',
+              fontSize: 13, color: '#111827',
+              background: '#fff',
+              border: '1px solid #d1d5db', borderRadius: 4,
+              outline: 'none',
+              boxSizing: 'border-box',
+            }}
+          />
 
-          {/* Fork from */}
-          <div className={styles.field}>
-            <label htmlFor="branch-parent" className={styles.label}>
-              Fork from
-            </label>
-            <select
-              id="branch-parent"
-              className={styles.select}
-              value={parentId}
-              onChange={(e) => setParentId(e.target.value)}
-              disabled={submitting}
-            >
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}{b.id === currentBranchId ? ' (current)' : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Global error */}
-          {globalError && (
-            <div className={styles.errorBanner} style={{ marginBottom: 16 }}>
-              {globalError}
+          {/* Error banner */}
+          {error && (
+            <div style={{
+              padding: '8px 12px',
+              background: '#fef2f2',
+              border: '1px solid #fecaca',
+              borderRadius: 4,
+              color: '#991b1b', fontSize: 12,
+            }}>
+              {error}
             </div>
           )}
+        </div>
 
-          {/* Actions */}
-          <div className={styles.modalActions}>
+        {/* Footer */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 12,
+          padding: '12px 18px',
+          background: '#f9fafb',
+          borderTop: '1px solid #e5e7eb',
+        }}>
+          <span style={{
+            fontSize: 11, color: '#6b7280',
+            display: 'inline-flex', alignItems: 'center', gap: 6,
+            flex: 1, minWidth: 0,
+          }}>
+            <span style={{ fontStyle: 'italic' }}>Branch</span>
+            <span
+              style={{
+                padding: '2px 6px',
+                background: '#e5e7eb', borderRadius: 3,
+                fontSize: 11, color: '#374151',
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                maxWidth: '100%',
+              }}
+              title={finalName}
+            >
+              {finalName}
+            </span>
+            <span style={{ fontStyle: 'italic' }}>
+              will be created {name.trim() ? '' : 'by default'}
+            </span>
+          </span>
+          <div style={{ display: 'flex', gap: 8 }}>
             <button
               type="button"
-              className={styles.cancelBtn}
               onClick={onClose}
               disabled={submitting}
+              style={{
+                padding: '6px 14px',
+                fontSize: 13, color: '#374151',
+                background: '#fff',
+                border: '1px solid #d1d5db', borderRadius: 4,
+                cursor: submitting ? 'not-allowed' : 'pointer',
+                opacity: submitting ? 0.6 : 1,
+              }}
             >
               Cancel
             </button>
             <button
-              type="submit"
-              className={styles.submitBtn}
-              disabled={submitting || !name.trim()}
+              type="button"
+              onClick={handleCreate}
+              disabled={submitting}
+              style={{
+                padding: '6px 14px',
+                fontSize: 13, fontWeight: 500,
+                color: '#fff',
+                background: submitting ? '#93c5fd' : '#2563eb',
+                border: 'none', borderRadius: 4,
+                cursor: submitting ? 'not-allowed' : 'pointer',
+              }}
+              onMouseEnter={(e) => {
+                if (!submitting) e.currentTarget.style.background = '#1d4ed8';
+              }}
+              onMouseLeave={(e) => {
+                if (!submitting) e.currentTarget.style.background = '#2563eb';
+              }}
             >
-              {submitting ? 'Creating…' : 'Create branch'}
+              {submitting ? 'Creating…' : 'Create'}
             </button>
           </div>
-        </form>
+        </div>
       </div>
     </div>
   );
