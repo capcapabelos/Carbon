@@ -82,6 +82,7 @@ interface DeployedRow {
 interface PipelineRow {
   id: string;
   workspace_id: string;
+  project_id: string;
   spec: PipelineSpec | null;
 }
 
@@ -202,7 +203,7 @@ async function readStatusOnly(deploymentId: string): Promise<string | null> {
 
 async function loadPipelineRow(pipelineId: string): Promise<PipelineRow | null> {
   const { rows } = await workerDb.query<PipelineRow>(
-    `SELECT id, workspace_id, spec
+    `SELECT id, workspace_id, project_id, spec
        FROM public.pipelines WHERE id = $1`,
     [pipelineId],
   );
@@ -342,6 +343,7 @@ async function publishSnapshot(
 
 async function materialiseOneOutput(
   workspaceId: string,
+  pipelineProjectId: string,
   deployedBy: string,
   outputData: PipelineOutputNodeSpecData,
   outputFolderId: string | null | undefined,
@@ -375,6 +377,7 @@ async function materialiseOneOutput(
       const result = await materialiseDatasetOutput({
         client,
         workspaceId,
+        pipelineProjectId,
         deployedBy,
         output: spec,
         outputParentId: outputFolderId,
@@ -465,12 +468,14 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
     //    catches structural problems (deleted nodes, missing
     //    sourceDatasetId) before any heavy materialise work.
     let resolvedOutputs: PipelineOutputNodeSpecData[] = [];
+    let pipelineProjectId = '';
     {
       const pipelineRow = await loadPipelineRow(pipelineId);
       if (!pipelineRow) throw new Error('Pipeline not found');
       if (pipelineRow.workspace_id !== workspaceId) {
         throw new Error('Pipeline does not belong to this workspace');
       }
+      pipelineProjectId = pipelineRow.project_id;
 
       const byOutputId = extractOutputNodes(pipelineRow.spec);
       const missing: string[] = [];
@@ -535,7 +540,7 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
       await publishSnapshot(pub, deploymentId, row);
 
       const { producedDatasetId } = await materialiseOneOutput(
-        workspaceId, deployedBy, output, job.data.outputFolderId,
+        workspaceId, pipelineProjectId, deployedBy, output, job.data.outputFolderId,
       );
       deployedPatches.push({
         outputId: output.outputId,

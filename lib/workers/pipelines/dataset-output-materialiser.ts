@@ -40,16 +40,23 @@ export interface DatasetOutputNodeSpec {
 export interface MaterialiseDatasetOutputInput {
   client: PoolClient;
   workspaceId: string;
+  /** Pipeline's project_id. Used as the produced dataset's
+   *  `project_id` whenever the user explicitly assigned an output
+   *  location (custom folder or project root) — the picked folder
+   *  lives in the pipeline's project, so the dataset must land in
+   *  the same project to be discoverable in the Files tab. */
+  pipelineProjectId: string;
   deployedBy: string;
   output: DatasetOutputNodeSpec;
   /** Override for the produced dataset's project_files.parent_id.
    *    `undefined` → no override; use the source dataset's parent
    *                  folder (current default — outputs land next to
-   *                  the dataset they were derived from).
-   *    `null`      → place outputs at the project root.
+   *                  the dataset they were derived from, in the
+   *                  source's project).
+   *    `null`      → place outputs at the pipeline's project root.
    *    `<uuid>`    → use that folder as the parent. The caller is
    *                  expected to have already verified the folder
-   *                  exists + belongs to the right project. */
+   *                  exists + belongs to the pipeline's project. */
   outputParentId?: string | null;
 }
 
@@ -79,7 +86,7 @@ interface TransformPathOwnerRow {
 export async function materialiseDatasetOutput(
   input: MaterialiseDatasetOutputInput,
 ): Promise<MaterialiseDatasetOutputResult> {
-  const { client, workspaceId, deployedBy, output, outputParentId } = input;
+  const { client, workspaceId, pipelineProjectId, deployedBy, output, outputParentId } = input;
 
   if (!output.sourceDatasetId) {
     throw new Error(`Output "${output.name}": no source dataset wired`);
@@ -122,23 +129,35 @@ export async function materialiseDatasetOutput(
   }
   if (!producedDatasetId) {
     producedDatasetId = await createOutputDataset(
-      client, workspaceId, sourceDataset, output, outputSchema, deployedBy,
+      client, workspaceId, pipelineProjectId, sourceDataset, output, outputSchema, deployedBy,
       outputParentId,
     );
   } else if (outputParentId !== undefined) {
     // Re-deploy with an explicit folder choice: align the existing
-    // dataset's project_files row to the current `outputParentId`.
-    // Without this, the file stays in whatever folder the first
-    // deploy put it — the user changes the folder in the panel but
-    // the Files tree never moves it. `IS DISTINCT FROM` makes the
-    // UPDATE a no-op when nothing changed (so we don't bump
-    // updated_at on every re-deploy).
+    // dataset's project_files row to the current `outputParentId`
+    // AND to the pipeline's project. Without the project_id sync,
+    // a row created during the legacy "default = source parent"
+    // path would still carry the source's project_id, leaving the
+    // file orphaned to the Files tab of the user's pipeline project.
+    // `IS DISTINCT FROM` keeps both UPDATEs no-ops when nothing
+    // changed (no useless updated_at bumps on every re-deploy).
     await client.query(
       `UPDATE project_files
-          SET parent_id = $1
-        WHERE id = (SELECT file_id FROM datasets WHERE id = $2)
-          AND parent_id IS DISTINCT FROM $1`,
-      [outputParentId, producedDatasetId],
+          SET parent_id  = $1,
+              project_id = $2
+        WHERE id = (SELECT file_id FROM datasets WHERE id = $3)
+          AND (parent_id IS DISTINCT FROM $1 OR project_id IS DISTINCT FROM $2)`,
+      [outputParentId, pipelineProjectId, producedDatasetId],
+    );
+    // Keep the datasets row's project_id in sync too — the column is
+    // denormalised from project_files for fast list queries; if they
+    // drift, the dataset surfaces in one project's view but not the
+    // other's.
+    await client.query(
+      `UPDATE datasets
+          SET project_id = $1
+        WHERE id = $2 AND project_id IS DISTINCT FROM $1`,
+      [pipelineProjectId, producedDatasetId],
     );
   }
 
@@ -372,28 +391,38 @@ async function datasetExists(
 async function createOutputDataset(
   client: PoolClient,
   workspaceId: string,
+  pipelineProjectId: string,
   source: DatasetRow,
   output: DatasetOutputNodeSpec,
   outputSchema: SchemaColumn[],
   deployedBy: string,
   outputParentId: string | null | undefined,
 ): Promise<string> {
-  // Three-tier parent resolution:
-  //   undefined → use the source dataset's parent (the historical
-  //               default: outputs land next to their input).
-  //   uuid      → use the validated folder picked in the deploy panel.
-  //   null      → user picked a folder but the deploy route's
-  //               validator dropped it (deleted / cross-project);
-  //               land at the project root.
+  // Three-tier parent + project resolution. The `project_id` MUST
+  // match the parent folder's project — otherwise the Files tab
+  // (which filters by project_id + parent_id) silently hides the
+  // row, even though it exists in BD and shows up in the Datasets
+  // tab (which only filters by project_id).
+  //   undefined → legacy default: parent = source dataset's parent,
+  //               project = source's project (outputs land next to
+  //               the dataset they were derived from).
+  //   uuid      → user picked a folder → parent = that folder,
+  //               project = pipeline's project (the folder was
+  //               validated against pipeline.project_id upstream).
+  //   null      → folder gone since the user picked it → parent
+  //               = project root, project = pipeline's project.
   let parentId: string | null;
+  let projectId: string;
   if (outputParentId === undefined) {
     const sourceFileRes = await client.query<{ parent_id: string | null }>(
       `SELECT parent_id FROM project_files WHERE id = $1`,
       [source.file_id],
     );
     parentId = sourceFileRes.rows[0]?.parent_id ?? null;
+    projectId = source.project_id;
   } else {
     parentId = outputParentId;
+    projectId = pipelineProjectId;
   }
 
   const newFileRes = await client.query<{ id: string }>(
@@ -402,7 +431,7 @@ async function createOutputDataset(
      VALUES ($1, $2, $3, $4, $5, 'dataset', '', $6)
      RETURNING id`,
     [
-      source.project_id,
+      projectId,
       workspaceId,
       deployedBy,
       parentId,
@@ -425,7 +454,7 @@ async function createOutputDataset(
     [
       workspaceId,
       deployedBy,
-      source.project_id,
+      projectId,
       newFileId,
       output.name,
       JSON.stringify(outputSchema),

@@ -1875,6 +1875,13 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
   const latestNodesRef = useRef(nodes);
   const latestEdgesRef = useRef(edges);
   const pendingSaveRef = useRef(false);
+  // Refs to the autosave timer + abort controller so an imperative
+  // caller (e.g. the deploy panel's "Save and deploy" handler) can
+  // cancel the 400ms debounce and force the PATCH to fire NOW. Stored
+  // as refs (not state) because we never want to re-render on these
+  // — only the autosave effect writes, only `flushPendingSave` reads.
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autosaveControllerRef = useRef<AbortController | null>(null);
   // Tracks the last node array we actually persisted, sanitized. Lets the
   // auto-save effect skip purely-ephemeral changes (selection toggles,
   // drag flags, measured rects) that don't alter the saved spec.
@@ -2103,7 +2110,9 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
     pendingSaveRef.current = true;
     setSaveState('pending');
     const controller = new AbortController();
-    const timer = setTimeout(async () => {
+    autosaveControllerRef.current = controller;
+    autosaveTimerRef.current = setTimeout(async () => {
+      autosaveTimerRef.current = null;
       setSaveState('saving');
       try {
         const r = await fetch(`/api/pipelines/${pipeline.id}`, {
@@ -2123,13 +2132,65 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
         setSaveState('saved');
       } catch (e: any) {
         if (e?.name !== 'AbortError') setSaveState('error');
+      } finally {
+        if (autosaveControllerRef.current === controller) {
+          autosaveControllerRef.current = null;
+        }
       }
     }, 400);
     return () => {
-      clearTimeout(timer);
+      if (autosaveTimerRef.current !== null) {
+        clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
       controller.abort();
     };
   }, [nodes, edges, pipeline.id]);
+
+  // Imperative flush — used by surfaces that need the persisted
+  // spec to match canvas state RIGHT NOW (e.g. the deploy panel
+  // before POST /deploy reads `pipelines.spec` to validate output
+  // ids). Cancels the debounce timer, fires the PATCH immediately,
+  // and awaits the response so the caller knows the spec is durable
+  // before continuing. No-op when nothing's pending.
+  const flushPendingSave = useCallback(async (): Promise<void> => {
+    if (autosaveTimerRef.current !== null) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+    if (autosaveControllerRef.current) {
+      autosaveControllerRef.current.abort();
+      autosaveControllerRef.current = null;
+    }
+    if (!pendingSaveRef.current) return;
+
+    const nextSerialized = serializeNodesForSave(latestNodesRef.current);
+    if (nodesEqualForSave(lastSavedNodesRef.current, nextSerialized)) {
+      pendingSaveRef.current = false;
+      setSaveState('saved');
+      return;
+    }
+    setSaveState('saving');
+    try {
+      const r = await fetch(`/api/pipelines/${pipeline.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          spec: { nodes: nextSerialized, edges: latestEdgesRef.current },
+        }),
+      });
+      if (!r.ok) {
+        setSaveState('error');
+        throw new Error(`Failed to persist pipeline (HTTP ${r.status})`);
+      }
+      lastSavedNodesRef.current = nextSerialized;
+      pendingSaveRef.current = false;
+      setSaveState('saved');
+    } catch (e: any) {
+      if (e?.name !== 'AbortError') setSaveState('error');
+      throw e;
+    }
+  }, [pipeline.id]);
 
   // ── Flush pending save on tab close / refresh / back-navigation ──
   // The auto-save above debounces by 400ms; without this effect a fast
@@ -2179,6 +2240,7 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
       setSelectedOutputId={setSelectedOutputId}
       updateOutputData={updateOutputData}
       upstreamSchemas={upstreamSchemas}
+      flushPendingSave={flushPendingSave}
     >
     <div className={styles.canvasShell}>
       <TopBar pipeline={pipeline} onBack={onBack} saveState={saveState} />

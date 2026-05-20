@@ -116,6 +116,12 @@ interface CanvasContextValue {
    *  by the bottom-panel error collector (to detect mismatch /
    *  unsupported columns without each surface re-fetching). */
   upstreamSchemas: Map<string, SchemaColumn[]>;
+  /** Force the canvas's debounced spec auto-save to fire NOW + await
+   *  its completion. Used by the deploy panel before POST /deploy so
+   *  the worker reads a spec that matches what's currently on screen
+   *  — without it, output ids added within the 400ms debounce window
+   *  can be missing from BD when the worker validates the request. */
+  flushPendingSave: () => Promise<void>;
 }
 
 const PipelineCanvasContext = createContext<CanvasContextValue | null>(null);
@@ -127,6 +133,7 @@ export function PipelineCanvasProvider({
   setSelectedOutputId,
   updateOutputData,
   upstreamSchemas,
+  flushPendingSave,
   children,
 }: {
   pipelineId: string;
@@ -135,6 +142,7 @@ export function PipelineCanvasProvider({
   setSelectedOutputId: (id: string | null) => void;
   updateOutputData: (outputId: string, patch: OutputDataPatch) => void;
   upstreamSchemas: Map<string, SchemaColumn[]>;
+  flushPendingSave: () => Promise<void>;
   children: ReactNode;
 }) {
   const outputs = useMemo<PipelineOutputSummary[]>(() => {
@@ -196,9 +204,9 @@ export function PipelineCanvasProvider({
 
   const value = useMemo<CanvasContextValue>(
     () => ({
-      pipelineId, outputs, selectedOutputId, setSelectedOutputId, updateOutputData, upstreamSchemas,
+      pipelineId, outputs, selectedOutputId, setSelectedOutputId, updateOutputData, upstreamSchemas, flushPendingSave,
     }),
-    [pipelineId, outputs, selectedOutputId, setSelectedOutputId, updateOutputData, upstreamSchemas],
+    [pipelineId, outputs, selectedOutputId, setSelectedOutputId, updateOutputData, upstreamSchemas, flushPendingSave],
   );
 
   return (
@@ -261,6 +269,16 @@ export function useOutputDataUpdater(): (outputId: string, patch: OutputDataPatc
   const ctx = useContext(PipelineCanvasContext);
   const update = ctx?.updateOutputData;
   return update ?? (() => { /* no-op outside the provider */ });
+}
+
+/** Imperative flush of the canvas spec autosave. Returns a promise
+ *  that resolves once the PATCH lands (or immediately if no save was
+ *  pending). Throws if the PATCH fails so the caller can abort the
+ *  flow that needed durable state. */
+export function useFlushPendingSave(): () => Promise<void> {
+  const ctx = useContext(PipelineCanvasContext);
+  const flush = ctx?.flushPendingSave;
+  return flush ?? (async () => { /* no-op outside the provider */ });
 }
 
 export function useSelectedOutput(): {

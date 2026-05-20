@@ -19,6 +19,7 @@ import ProjectLocationPicker, {
   type LocationSelection,
 } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import {
+  useFlushPendingSave,
   useOutputDataUpdater,
   usePipelineId,
   usePipelineOutputs,
@@ -136,6 +137,7 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
   const { user } = useUser();
   const userId = user?.id ?? '';
   const updateOutputData = useOutputDataUpdater();
+  const flushPendingSave = useFlushPendingSave();
   const [deployState, setDeployState] = useState<DeployState>({ status: 'idle' });
   const [deploymentId, setDeploymentId] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(Date.now());
@@ -341,22 +343,51 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
 
         if (payload.status === 'running' || payload.status === 'pending') {
           setDeployState({ status: 'running', startedAt, tasks: payload.tasks });
-        } else if (payload.status === 'success') {
-          setDeployState({
-            status: 'done',
-            startedAt,
-            finishedAt: payload.finishedAt ? new Date(payload.finishedAt).getTime() : Date.now(),
-            tasks: payload.tasks,
-          });
-          void refreshLastDeployment();
         } else {
-          setDeployState({
-            status: 'cancelled',
-            startedAt,
-            finishedAt: payload.finishedAt ? new Date(payload.finishedAt).getTime() : Date.now(),
-            tasks: payload.tasks,
-          });
+          // Terminal status — flush any lingering optimistic
+          // `buildState: 'running'` for outputs that never reached
+          // `done` in this run (cancel before turn, worker crash,
+          // SSE missed snapshot). Without this the canvas would
+          // show "Deploying…" forever on outputs the worker never
+          // built.
+          for (const t of payload.tasks) {
+            if (!t.id.startsWith('output:')) continue;
+            const outputId = t.id.slice('output:'.length);
+            if (patchedOutputsRef.current.has(outputId)) continue;
+            if (t.state !== 'done') {
+              updateOutputData(outputId, { buildState: null });
+            }
+          }
+          if (payload.status === 'success') {
+            setDeployState({
+              status: 'done',
+              startedAt,
+              finishedAt: payload.finishedAt ? new Date(payload.finishedAt).getTime() : Date.now(),
+              tasks: payload.tasks,
+            });
+          } else {
+            setDeployState({
+              status: 'cancelled',
+              startedAt,
+              finishedAt: payload.finishedAt ? new Date(payload.finishedAt).getTime() : Date.now(),
+              tasks: payload.tasks,
+            });
+          }
           void refreshLastDeployment();
+          // Broadcast so any open ProjectDetailView (the Files tab)
+          // re-fetches its current folder — without this signal the
+          // tab keeps showing the pre-deploy file list and the user
+          // can't see the freshly-built dataset until they navigate
+          // away and back. `failed` / `cancelled` deploys may still
+          // have produced rows for the outputs that completed before
+          // the failure (per-output transactions), so we fire on
+          // every terminal status; receivers just re-fetch and
+          // discover whatever exists. Same pattern as the
+          // `node:source-files-changed` event used by source-file
+          // mutations elsewhere in ProjectDetailView.
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('pipeline:outputs-deployed'));
+          }
         }
       } catch { /* ignore malformed */ }
     });
@@ -406,6 +437,18 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
     );
     // Fresh deploy → reset the idempotency guard for live patches.
     patchedOutputsRef.current = new Set();
+    // Optimistic canvas update — every targeted output flips to
+    // "Deploying…" the instant the user clicks. Without this, an
+    // output's footer stays "Not yet deployed" until its specific
+    // task transitions to `running` server-side, which can be many
+    // seconds in (logic step + earlier outputs still building).
+    // The SSE handler later transitions each one to "Deployed and
+    // built" individually as the worker finishes them; the terminal-
+    // status branch clears any lingering `running` flags for outputs
+    // that never reached `done` (cancel / failure).
+    for (const o of outputsToShip) {
+      updateOutputData(o.outputId, { buildState: 'running' });
+    }
     const startedAt = Date.now();
     setDeployState({
       status: 'running',
@@ -422,6 +465,13 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
     });
 
     try {
+      // Race prevention — flush the canvas's debounced spec save
+      // BEFORE the POST so the worker reads a spec that matches
+      // what's currently on screen. Without this, output ids added
+      // within the 400ms autosave window are missing from BD and
+      // the deploy endpoint rejects with `unknown_outputs`.
+      await flushPendingSave();
+
       const idsToShip = outputsToShip.map((o) => o.outputId);
       const r = await fetch(`/api/pipelines/${pipelineId}/deploy`, {
         method: 'POST',
@@ -430,11 +480,20 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
       });
       if (!r.ok) {
         const body = await r.text().catch(() => '');
-        throw new Error(body || `HTTP ${r.status}`);
+        throw new Error(formatDeployStartError(r.status, body));
       }
       const j = (await r.json()) as { deploymentId: string };
       setDeploymentId(j.deploymentId);
     } catch (err: any) {
+      // POST /deploy failed before the SSE could open, so the
+      // server-driven "terminal status" branch never fires. Clear
+      // every artifact we optimistically flipped to `buildState:
+      // 'running'` above — otherwise their canvas footers stay
+      // stuck on "Deploying…" forever even though the build never
+      // started.
+      for (const o of outputsToShip) {
+        updateOutputData(o.outputId, { buildState: null });
+      }
       setDeployState({
         status: 'cancelled',
         startedAt,
@@ -969,6 +1028,35 @@ function OutputFolderChip({
 function joinPath(parent: string, name: string): string {
   if (!parent || parent === '/') return `/${name}`;
   return `${parent}/${name}`;
+}
+
+// ── Error message formatting ──────────────────────────────────────
+// /deploy returns JSON like `{ error: 'unknown_outputs', missing: [..] }`
+// — surfacing the raw body in the DeployingView's failed-task label
+// gives the user an unparseable wall of JSON. This converts the
+// known error codes into a single human sentence + falls back to
+// the raw body otherwise.
+function formatDeployStartError(status: number, body: string): string {
+  let parsed: { error?: string; missing?: string[]; message?: string } | null = null;
+  try { parsed = JSON.parse(body); } catch { /* not JSON */ }
+  if (!parsed) return body || `HTTP ${status}`;
+  switch (parsed.error) {
+    case 'unknown_outputs': {
+      const n = parsed.missing?.length ?? 0;
+      return `Pipeline canvas is ahead of the saved spec (${n} output${n === 1 ? '' : 's'} not yet persisted). Wait a moment and try again.`;
+    }
+    case 'no_outputs_selected':
+      return 'Pick at least one output to build.';
+    case 'not_in_workspace':
+    case 'not_found':
+      return 'Pipeline is no longer accessible. Refresh the page.';
+    case 'enqueue_failed':
+      return parsed.message
+        ? `Couldn't queue the deploy: ${parsed.message}`
+        : `Couldn't queue the deploy. Retry in a moment.`;
+    default:
+      return parsed.message ?? parsed.error ?? body ?? `HTTP ${status}`;
+  }
 }
 
 function formatRelative(iso: string | null): string {

@@ -261,6 +261,23 @@ export default function ProjectDetailView({
     fetchPinned();
   }, [fetchFiles, fetchPinned, currentParentId]);
 
+  // External mutation listener — re-fetch the current folder + the
+  // pinned set whenever something OUTSIDE this view created or
+  // updated a project_files row that the user might want to see.
+  // Today that's pipeline deploys (which insert a dataset row into
+  // the user-picked folder); other producers can dispatch the same
+  // event to opt in. Matches the `node:source-files-changed`
+  // pattern already used here for source-file mutations.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const refetch = () => {
+      fetchFiles(currentParentId);
+      fetchPinned();
+    };
+    window.addEventListener('pipeline:outputs-deployed', refetch);
+    return () => window.removeEventListener('pipeline:outputs-deployed', refetch);
+  }, [fetchFiles, fetchPinned, currentParentId]);
+
   // ── Navigate into folder when coming from deep link — instant, no traversal ──
   const initialFolderHandled = useRef(false);
   useEffect(() => {
