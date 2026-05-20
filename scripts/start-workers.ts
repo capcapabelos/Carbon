@@ -121,6 +121,14 @@ import {
 } from '../lib/workers/ml/ml-training-worker';
 
 // ============================================================================
+// PIPELINE DEPLOY WORKER (Phase A) — drives deployed_pipelines state machine
+// ============================================================================
+import {
+  startDeployWorker,
+  stopDeployWorker,
+} from '../lib/workers/pipelines/deploy-worker';
+
+// ============================================================================
 // POLLING SCHEDULER
 // ============================================================================
 import { startPollingScheduler, stopPollingScheduler } from '../lib/workers/polling/polling-scheduler';
@@ -219,6 +227,7 @@ let studioPairWorkerInstance: Worker | null = null;
 let trainingStatusWorkerInstance: Worker | null = null;
 let graphImportWorkerInstance: Worker | null = null;
 let mlTrainingWorkerInstance: Worker | null = null;
+let pipelineDeployWorkerInstance: Worker | null = null;
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
 
@@ -364,6 +373,15 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── PIPELINE DEPLOY WORKER (Phase A) ──
+    console.log('\n🚀 Starting Pipeline Deploy Worker...');
+    try {
+      pipelineDeployWorkerInstance = startDeployWorker();
+      workerLogger.info('Pipeline Deploy Worker started (Phase A — stub materialiser)');
+    } catch (err: any) {
+      workerLogger.error({ error: err.message }, 'Failed to start Pipeline Deploy Worker');
+    }
+
     // ── SYSTEM WORKERS ──
     console.log('\n⚙️  Starting System Workers...');
     workers.push(createBusinessProfileWorker());
@@ -465,6 +483,14 @@ async function shutdown(): Promise<void> {
       await stopMLTrainingWorker();
       mlTrainingWorkerInstance = null;
       workerLogger.info('ML Training Worker stopped');
+    }
+
+    // Pipeline Deploy Worker (Phase A)
+    if (pipelineDeployWorkerInstance) {
+      workerLogger.info('Shutting down Pipeline Deploy Worker...');
+      await stopDeployWorker();
+      pipelineDeployWorkerInstance = null;
+      workerLogger.info('Pipeline Deploy Worker stopped');
     }
 
     // Digital Twin Worker (v8.0)

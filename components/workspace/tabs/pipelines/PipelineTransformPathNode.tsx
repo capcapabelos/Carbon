@@ -148,6 +148,7 @@ function PipelineTransformPathNodeImpl({
           datasetId={outputDatasetId}
           sourceNodeId={id}
           displayName={data.name}
+          sourceKind="transform_path"
           expanded={menuExpanded}
           onExpandedChange={setMenuExpanded}
         />

@@ -274,6 +274,12 @@ function computeOutputSchema(
       name,
       type: src.type,
       nullable: src.nullable || spec.joinType === 'outer',
+      // Preserve the upstream PK flag — the left side of a join still
+      // identifies rows in the joined output (the right side does too
+      // for inner joins, but conflict resolution there is the user's
+      // call via column rename; we forward what we have and the output
+      // editor's heuristic picks one if both sides claim PK).
+      isPrimaryKey: src.isPrimaryKey,
     });
   }
 
@@ -288,6 +294,7 @@ function computeOutputSchema(
         nullable: src.nullable
           || spec.joinType === 'left'
           || spec.joinType === 'outer',
+        isPrimaryKey: src.isPrimaryKey,
       });
     }
   }

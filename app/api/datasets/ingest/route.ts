@@ -22,6 +22,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
+import { ensurePrimaryKey } from '@/lib/schema/detectPrimaryKey';
 
 export async function POST(request: NextRequest) {
   try {
@@ -228,10 +229,16 @@ async function handleUpsertRows(body: any): Promise<NextResponse> {
     sync_error: null,
   };
 
-  // Auto-detect schema from first row if not provided
+  // Auto-detect schema from first row if not provided. Both paths
+  // run through `ensurePrimaryKey` so the inferred / caller-supplied
+  // schema picks up `isPrimaryKey: true` on the right column (id /
+  // <x>_id / heuristic) before it lands in `datasets.schema`. Same
+  // helper the polling-worker writer uses, so the source of truth is
+  // identical between ingest-path and sync-path.
   if (schema && schema.length > 0) {
-    updatePayload.schema = schema;
-    updatePayload.column_count = schema.length;
+    const withPk = ensurePrimaryKey(schema as Array<{ name: string; isPrimaryKey?: boolean }>);
+    updatePayload.schema = withPk;
+    updatePayload.column_count = withPk.length;
   } else if (rows.length > 0) {
     const firstRow = typeof rows[0] === 'string' ? JSON.parse(rows[0]) : rows[0];
     const inferredSchema = Object.entries(firstRow).map(([key, val]) => ({
@@ -239,8 +246,9 @@ async function handleUpsertRows(body: any): Promise<NextResponse> {
       type: inferType(val),
       nullable: val === null || val === undefined,
     }));
-    updatePayload.schema = inferredSchema;
-    updatePayload.column_count = inferredSchema.length;
+    const withPk = ensurePrimaryKey(inferredSchema);
+    updatePayload.schema = withPk;
+    updatePayload.column_count = withPk.length;
   }
 
   await supabaseAdmin

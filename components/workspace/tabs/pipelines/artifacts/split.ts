@@ -15,10 +15,9 @@
 // one unmatched row per pair, so the grouping is well-defined.
 // ═══════════════════════════════════════════════════════════════════
 
-import type { Node as FlowNode } from 'reactflow';
 import type { ArtifactDescriptor } from './registry';
 import { findFreePosition } from '../layoutHelpers';
-import type { PipelineDatasetNodeData } from '../PipelineDatasetNode';
+import { findSourceNode } from './findSourceNode';
 import {
   makeSplitNode,
   type SplitNodeStatus,
@@ -104,14 +103,6 @@ function groupPairs(
   return out;
 }
 
-function findSourceDatasetNode(nodes: FlowNode[], sourceDatasetId: string) {
-  return nodes.find(
-    (n) =>
-      n.type === 'dataset' &&
-      (n.data as PipelineDatasetNodeData | undefined)?.datasetId === sourceDatasetId,
-  );
-}
-
 function pairToNodeData(pair: SplitPairRow): PipelineSplitNodeData {
   // Both rows share the SplitSpec — matched is canonical. Type-guard
   // it: legacy rows (or rows pre-migration) might still carry a
@@ -191,9 +182,11 @@ export const splitArtifact: ArtifactDescriptor<SplitPairRow> = {
       // verbatim so the layout survives refresh.
       position = ctx.savedPosition;
     } else {
-      const source = findSourceDatasetNode(ctx.nodes, row.sourceDatasetId);
+      // Upstream may be a dataset OR an artifact node (transform_path /
+      // join / split). findSourceNode resolves either kind.
+      const source = findSourceNode(ctx.nodes, row.sourceDatasetId);
       const anchor = source
-        ? { x: source.position.x + HORIZONTAL_OFFSET, y: source.position.y }
+        ? { x: source.node.position.x + HORIZONTAL_OFFSET, y: source.node.position.y }
         : FALLBACK_POSITION;
       position = findFreePosition(anchor, ctx.nodes);
     }
@@ -201,12 +194,13 @@ export const splitArtifact: ArtifactDescriptor<SplitPairRow> = {
   },
 
   toEdges(row, ctx) {
-    const source = findSourceDatasetNode(ctx.nodes, row.sourceDatasetId);
+    const source = findSourceNode(ctx.nodes, row.sourceDatasetId);
     if (!source) return [];
     return [{
-      id: `e_${source.id}_${ctx.nodeId}`,
-      source: source.id,
+      id: `e_${source.node.id}_${ctx.nodeId}`,
+      source: source.node.id,
       target: ctx.nodeId,
+      sourceHandle: source.sourceHandle,
       targetHandle: 'in',
       type: 'pipelineEdge',
     }];

@@ -37,8 +37,6 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle,
-  AlertTriangle,
   ArrowRight,
 } from 'lucide-react';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
@@ -57,7 +55,12 @@ export type PipelineErrorWidgetSnapshot =
 
 export interface PipelineErrorEntry {
   nodeId: string;
-  kind: 'split' | 'transform' | 'join';
+  kind: 'split' | 'transform' | 'join' | 'output';
+  /** When `kind === 'output'`, the sub-kind drives the icon
+   *  (dataset / object_type / time_series) so the bottom-panel row
+   *  visually matches the output node on the canvas. Unused for
+   *  the artifact kinds. */
+  outputKind?: 'dataset' | 'object_type' | 'time_series';
   label: string;
   /** Top-level message persisted on the row when the artifact was
    *  flagged status='error'. Surfaced when no per-widget detail
@@ -70,6 +73,18 @@ export interface PipelineErrorEntry {
   /** Source dataset feeding this artifact — used to fetch column
    *  schema for schema-aware checks. */
   sourceDatasetId: string | null;
+  /** Pre-computed issue list — used by outputs (and any future kind
+   *  that doesn't need the live diagnoser) so the collector can
+   *  emit ONE entry per node carrying every problem the user needs
+   *  to see, instead of one entry per problem with duplicate
+   *  `nodeId` keys. Rendered exactly like `artifactIssues` from the
+   *  diag pass. */
+  staticIssues?: Issue[];
+}
+
+export interface Issue {
+  severity: 'error' | 'warning';
+  message: string;
 }
 
 interface Props {
@@ -77,15 +92,22 @@ interface Props {
   onGoToNode: (nodeId: string) => void;
 }
 
-const KIND_ICON: Record<PipelineErrorEntry['kind'], React.ReactNode> = {
-  split:     renderIconByName('split-columns', 14, '#166534'),
-  transform: renderIconByName('path', 14, '#7C3AED'),
-  join:      renderIconByName('join-table', 14, '#14B8A6'),
-};
-
-interface Issue {
-  severity: 'error' | 'warning';
-  message: string;
+// Outputs need per-sub-kind icons to mirror the canvas chrome —
+// same glyph + colour family as PipelineOutputNode KIND_META so a
+// row in the panel reads as "this is your X output" at a glance.
+function getKindIcon(entry: PipelineErrorEntry): React.ReactNode {
+  switch (entry.kind) {
+    case 'split':     return renderIconByName('split-columns', 14, '#166534');
+    case 'transform': return renderIconByName('path',          14, '#7C3AED');
+    case 'join':      return renderIconByName('join-table',    14, '#14B8A6');
+    case 'output':
+      switch (entry.outputKind) {
+        case 'object_type': return renderIconByName('cube-add',              14, '#E07B39');
+        case 'time_series': return renderIconByName('timeline-line-chart',   14, '#dc2626');
+        case 'dataset':
+        default:            return renderIconByName('th-add',                14, '#2D8659');
+      }
+  }
 }
 
 interface BoardIssues {
@@ -246,7 +268,10 @@ export default function BottomPanelPipelineErrorsView({ errors, onGoToNode }: Pr
     }}>
       {errors.map((e) => {
         const diag = diagnoses.get(e.nodeId) ?? { artifactIssues: [], boards: [] };
-        const hasAny = diag.artifactIssues.length > 0 || diag.boards.length > 0;
+        const hasAny =
+          diag.artifactIssues.length > 0 ||
+          diag.boards.length > 0 ||
+          (e.staticIssues?.length ?? 0) > 0;
         // Awaiting-schema state — split with unresolved schema cache.
         const awaitingSchema =
           e.widgetSnapshot?.kind === 'split' &&
@@ -266,7 +291,7 @@ export default function BottomPanelPipelineErrorsView({ errors, onGoToNode }: Pr
           >
             <header style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
-                {KIND_ICON[e.kind]}
+                {getKindIcon(e)}
               </span>
               <span style={{
                 fontSize: 13,
@@ -303,23 +328,29 @@ export default function BottomPanelPipelineErrorsView({ errors, onGoToNode }: Pr
               </button>
             </header>
 
-            {/* Artifact-level issues (split warnings / errors that
-                aren't tied to a specific widget). */}
-            {diag.artifactIssues.length > 0 && (
-              <ul style={{
-                listStyle: 'none',
-                margin: 0,
-                padding: 0,
-                paddingLeft: 22,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 2,
-              }}>
-                {diag.artifactIssues.map((iss, i) => (
-                  <IssueRow key={i} issue={iss} />
-                ))}
-              </ul>
-            )}
+            {/* Artifact-level issues. Combines the live-diag output
+                with pre-computed `staticIssues` (used by outputs and
+                anything else that doesn't run the diagnoser). Single
+                list keeps the visual identical regardless of source.*/}
+            {(() => {
+              const merged = [...diag.artifactIssues, ...(e.staticIssues ?? [])];
+              if (merged.length === 0) return null;
+              return (
+                <ul style={{
+                  listStyle: 'none',
+                  margin: 0,
+                  padding: 0,
+                  paddingLeft: 22,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 2,
+                }}>
+                  {merged.map((iss, i) => (
+                    <IssueRow key={i} issue={iss} />
+                  ))}
+                </ul>
+              );
+            })()}
 
             {/* Per-widget breakdown (transforms). */}
             {diag.boards.length > 0 && (
@@ -341,22 +372,26 @@ export default function BottomPanelPipelineErrorsView({ errors, onGoToNode }: Pr
                       flexDirection: 'column',
                       gap: 2,
                     }}>
-                      {b.issues.map((iss, i) => (
-                        <li key={i} style={{
-                          display: 'flex',
-                          alignItems: 'flex-start',
-                          gap: 6,
-                          paddingLeft: 18,
-                          fontSize: 12,
-                          lineHeight: 1.45,
-                          color: iss.severity === 'warning' ? '#b45309' : '#b91c1c',
-                        }}>
-                          {iss.severity === 'warning'
-                            ? <AlertTriangle size={11} style={{ flexShrink: 0, marginTop: 3 }} />
-                            : <AlertCircle size={11} style={{ flexShrink: 0, marginTop: 3 }} />}
-                          <span style={{ wordBreak: 'break-word' }}>{iss.message}</span>
-                        </li>
-                      ))}
+                      {b.issues.map((iss, i) => {
+                        const colour = iss.severity === 'warning' ? '#b45309' : '#b91c1c';
+                        const iconName = iss.severity === 'warning' ? 'warning-sign' : 'error';
+                        return (
+                          <li key={i} style={{
+                            display: 'flex',
+                            alignItems: 'flex-start',
+                            gap: 6,
+                            paddingLeft: 18,
+                            fontSize: 12,
+                            lineHeight: 1.45,
+                            color: colour,
+                          }}>
+                            <span style={{ flexShrink: 0, marginTop: 2, display: 'inline-flex' }}>
+                              {renderIconByName(iconName, 12, colour)}
+                            </span>
+                            <span style={{ wordBreak: 'break-word' }}>{iss.message}</span>
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 ))}
@@ -389,6 +424,11 @@ export default function BottomPanelPipelineErrorsView({ errors, onGoToNode }: Pr
 
 function IssueRow({ issue, indent }: { issue: Issue; indent?: boolean }) {
   const colour = issue.severity === 'warning' ? '#b45309' : '#b91c1c';
+  // Solid BP glyphs (datasets-tab parity): `warning-sign` ámbar for
+  // warnings, `error` red for errors. Replaces the outline lucide
+  // pair (`AlertTriangle` / `AlertCircle`) so the visual matches
+  // every other Foundry-style warning surface in the app.
+  const iconName = issue.severity === 'warning' ? 'warning-sign' : 'error';
   return (
     <li style={{
       display: 'flex',
@@ -400,9 +440,9 @@ function IssueRow({ issue, indent }: { issue: Issue; indent?: boolean }) {
       lineHeight: 1.45,
       listStyle: 'none',
     }}>
-      {issue.severity === 'warning'
-        ? <AlertTriangle size={11} style={{ flexShrink: 0, marginTop: 3 }} />
-        : <AlertCircle size={11} style={{ flexShrink: 0, marginTop: 3 }} />}
+      <span style={{ flexShrink: 0, marginTop: 2, display: 'inline-flex' }}>
+        {renderIconByName(iconName, 12, colour)}
+      </span>
       <span style={{ wordBreak: 'break-word' }}>{issue.message}</span>
     </li>
   );

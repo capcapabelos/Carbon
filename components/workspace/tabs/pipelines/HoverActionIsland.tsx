@@ -69,31 +69,66 @@ interface Props {
   sourceNodeId: string;
   /** Display label for the Join opener. The Join prompt uses it as
    *  the left-input chip. Pass the artifact's name (or the dataset's
-   *  table) — falls back to the bare datasetId in the worst case. */
+   *  table) — for splits, append the branch suffix yourself (e.g.
+   *  `Split (2) · True`). */
   displayName: string;
+  /** Kind of upstream artifact this island is anchored on. Drives the
+   *  family icon in the Join prompt's Left chip. Defaults to
+   *  'dataset' for backwards compatibility. */
+  sourceKind?: 'dataset' | 'transform_path' | 'pipeline_join' | 'pipeline_split';
+  /** Only used when `sourceKind='pipeline_split'`. Propagated to the
+   *  Join entry so the prompt can show "True"/"False" affordances and
+   *  the canvas wiring can resolve the correct branch handle. */
+  sourceBranch?: 'matched' | 'unmatched';
   /** Whether the island is in expanded (labels visible) state. Owned
    *  by the parent so a single hover-state-machine governs both the
    *  node card AND the island. */
   expanded: boolean;
   onExpandedChange: (next: boolean) => void;
+  /** Optional overrides for the Transform / Split / Join actions.
+   *  When provided, called INSTEAD of the default
+   *  `actions.openXForDataset(datasetId)` — used by callers that need
+   *  to inject an intermediate step (e.g. PipelineSplitNode showing a
+   *  True/False picker before resolving the source dataset id).
+   *  Output is intentionally not overridable here: the outputs
+   *  sub-menu always fires the standard `createXOutput` actions with
+   *  whatever `datasetId` the island was anchored on. */
+  onTransform?: () => void;
+  onSplit?: () => void;
+  onJoin?: () => void;
 }
 
 export default function HoverActionIsland({
-  datasetId, sourceNodeId, displayName, expanded, onExpandedChange,
+  datasetId, sourceNodeId, displayName, sourceKind, sourceBranch, expanded, onExpandedChange,
+  onTransform, onSplit, onJoin,
 }: Props) {
   const [mode, setMode] = useState<IslandMode>('ops');
   const actions = usePipelineActions();
 
+  // Each T/S/J action prefers a caller-provided override; falls back
+  // to the canonical PipelineActions dispatch when undefined. Output
+  // has no override path on purpose (see Props docs).
   const opsItems: MenuItem[] = [
     { id: 'transform', icon: renderIconByName('path', 14, TRANSFORM_COLOR), label: 'Transform',
       color: TRANSFORM_COLOR,
-      onClick: () => actions?.openTransformForDataset(datasetId) },
+      onClick: () => onTransform
+        ? onTransform()
+        : actions?.openTransformForDataset(datasetId) },
     { id: 'split',     icon: renderIconByName('split-columns', 14, SPLIT_COLOR), label: 'Split',
       color: SPLIT_COLOR,
-      onClick: () => actions?.openSplitForDataset(datasetId) },
+      onClick: () => onSplit
+        ? onSplit()
+        : actions?.openSplitForDataset(datasetId) },
     { id: 'join',      icon: renderIconByName('join-table', 14, JOIN_COLOR), label: 'Join',
       color: JOIN_COLOR,
-      onClick: () => actions?.openJoinForDataset(datasetId, displayName) },
+      onClick: () => onJoin
+        ? onJoin()
+        : actions?.openJoinForDataset({
+            id: datasetId,
+            display: displayName,
+            kind: sourceKind ?? 'dataset',
+            sourceHandle: sourceBranch,
+          }) },
     // Output click does NOT call an action — it flips the island
     // into outputs mode. The three downstream output kinds become
     // the new visible set; the user clicks one to actually create.

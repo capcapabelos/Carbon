@@ -28,13 +28,14 @@
 // (they're identical) and Apply re-runs `applySplitPath` atomically.
 // ═══════════════════════════════════════════════════════════════════
 
-import React, { memo, useState } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import { Handle, Position, type NodeProps, type Node as FlowNode } from 'reactflow';
 import { usePipelineActions, useHoverIsland } from './PipelineCanvas';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import HoverActionIsland from './HoverActionIsland';
 import ArtifactEditPill from './ArtifactEditPill';
 import ArtifactCard, { ArtifactHandleRow } from './artifact/ArtifactCard';
+import SplitBranchPicker from './SplitBranchPicker';
 import styles from './pipelineCanvas.module.css';
 
 // Split-family hue — Blueprint `split-columns` glyph in green-800
@@ -85,20 +86,42 @@ const HANDLE_IN_TOP        = 85;
 const HANDLE_MATCHED_TOP   = 115; // True
 const HANDLE_UNMATCHED_TOP = 144; // False
 
+type PendingBranchAction = 'transform' | 'split' | 'join';
+
 function PipelineSplitNodeImpl({
   id, data, selected,
 }: NodeProps<PipelineSplitNodeData>) {
   const [menuExpanded, setMenuExpanded] = useState(false);
+  // Inverted hover-island flow: when the island opens we show the
+  // regular HoverActionIsland directly (anchored on the matched
+  // branch as the canonical default). The branch picker only kicks
+  // in AFTER the user clicks one of Transform / Split / Join — at
+  // that point we need to disambiguate which output dataset is the
+  // source. Output bypasses this entirely: the user clicks Output →
+  // outputs sub-menu opens → output gets created anchored to the
+  // default matched branch with no extra step.
+  const [pendingAction, setPendingAction] = useState<PendingBranchAction | null>(null);
   const actions = usePipelineActions();
   const { openId, setOpenId } = useHoverIsland();
   const islandOpen = openId === id;
 
-  // Action island — operates on the MATCHED branch's output dataset.
-  // That's the canonical primary in our Split semantics (the
-  // affirmative partition); the unmatched dataset still has its own
-  // hover island as a regular dataset node, so the user can target
-  // either branch directly when they need to.
-  const targetDatasetId = data.matchedOutputDatasetId;
+  // Drop any in-flight branch selection when the island unmounts so
+  // the next open is a clean re-pick. Without this, the previous
+  // pending state would leak into the next session (and into other
+  // splits if openId moves to a different node).
+  useEffect(() => {
+    if (!islandOpen) {
+      setPendingAction(null);
+      setMenuExpanded(false);
+    }
+  }, [islandOpen]);
+
+  // Canonical default the action island anchors on while the user
+  // hasn't picked a branch yet. The Output sub-menu uses this id to
+  // create new outputs anchored to the matched branch — matches the
+  // spec ("output no aplica" — Output skips the branch picker and
+  // defaults to the affirmative partition).
+  const defaultBranchDatasetId = data.matchedOutputDatasetId;
 
   const isError   = data.status === 'error';
   const isRunning = data.status === 'running';
@@ -188,17 +211,65 @@ function PipelineSplitNodeImpl({
         <ArtifactEditPill onClick={handleOpen} />
       )}
 
-      {/* Downstream-action island — targets the matched output dataset
-       *  so the user can chain another operation off the affirmative
-       *  partition in one less click. The unmatched dataset still has
-       *  its own click-open island as a regular dataset node. */}
-      {islandOpen && targetDatasetId && (
+      {/* Hover flow (inverted from the legacy "pick branch first"):
+       *
+       *    A. HoverActionIsland mounts FIRST, anchored on the matched
+       *       branch as the canonical default. Output and its sub-menu
+       *       use this anchor directly — outputs anchor to the
+       *       affirmative partition, no extra step required.
+       *
+       *    B. When the user clicks Transform / Split / Join we
+       *       intercept via the island's per-action overrides and
+       *       set `pendingAction`. That swaps the island for the
+       *       SplitBranchPicker so the user can disambiguate which
+       *       branch is the source for the new operation.
+       *
+       *    C. Once a branch is picked, the corresponding action fires
+       *       with the matching output_dataset_id and the island
+       *       closes (handleBranchPick).
+       *
+       *  Both steps share `menuExpanded` so the compact ↔ expanded
+       *  motion stays uninterrupted across the swap. */}
+      {islandOpen && pendingAction === null && (
         <HoverActionIsland
-          datasetId={targetDatasetId}
+          datasetId={defaultBranchDatasetId ?? ''}
           sourceNodeId={id}
           displayName={data.name}
+          sourceKind="pipeline_split"
           expanded={menuExpanded}
           onExpandedChange={setMenuExpanded}
+          onTransform={() => setPendingAction('transform')}
+          onSplit={() => setPendingAction('split')}
+          onJoin={() => setPendingAction('join')}
+        />
+      )}
+      {islandOpen && pendingAction !== null && (
+        <SplitBranchPicker
+          expanded={menuExpanded}
+          onExpandedChange={setMenuExpanded}
+          matchedAvailable={!!data.matchedOutputDatasetId}
+          unmatchedAvailable={!!data.unmatchedOutputDatasetId}
+          onPick={(branch) => {
+            const datasetId = branch === 'matched'
+              ? data.matchedOutputDatasetId
+              : data.unmatchedOutputDatasetId;
+            if (!datasetId) return;
+            const branchLabel = branch === 'matched' ? 'True' : 'False';
+            if (pendingAction === 'transform') {
+              actions?.openTransformForDataset(datasetId);
+            } else if (pendingAction === 'split') {
+              actions?.openSplitForDataset(datasetId);
+            } else if (pendingAction === 'join') {
+              actions?.openJoinForDataset({
+                id: datasetId,
+                display: `${data.name} · ${branchLabel}`,
+                kind: 'pipeline_split',
+                sourceHandle: branch,
+              });
+            }
+            setPendingAction(null);
+            setOpenId(null);
+          }}
         />
       )}
     </div>

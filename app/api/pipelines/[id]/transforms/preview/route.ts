@@ -98,7 +98,25 @@ export async function POST(
     if (dataset.workspace_id !== ctx.workspaceId) {
       return NextResponse.json({ error: 'dataset_not_in_workspace' }, { status: 403 });
     }
-    const inputSchema = dataset.schema ?? [];
+
+    // Effective-schema lookup mirrors /api/datasets/<id>/effective-schema:
+    // when this dataset is the output of an upstream artifact (transform
+    // path / join / split), prefer the artifact's
+    // `transform_paths.output_schema`. That field is written atomically
+    // with the row's contents in Phase B of the upstream's Apply, so it
+    // is always in lock-step with what the materialised rows actually
+    // contain. The `datasets.schema` fallback covers raw datasets and
+    // the brief window before an upstream's first successful Apply.
+    let inputSchema: SchemaColumn[] = dataset.schema ?? [];
+    const { data: ownerRows } = await supabaseRLS
+      .from('transform_paths')
+      .select('output_schema')
+      .eq('output_dataset_id', inputDatasetId)
+      .limit(1);
+    const ownerOutputSchema = (ownerRows ?? [])[0]?.output_schema as SchemaColumn[] | null | undefined;
+    if (Array.isArray(ownerOutputSchema) && ownerOutputSchema.length > 0) {
+      inputSchema = ownerOutputSchema;
+    }
     if (inputSchema.length === 0) {
       return NextResponse.json(
         { error: 'dataset_empty_schema', message: 'Input dataset has no schema to project' },

@@ -172,6 +172,7 @@ function PipelineJoinNodeImpl({
           datasetId={outputDatasetId}
           sourceNodeId={id}
           displayName={data.name}
+          sourceKind="pipeline_join"
           expanded={menuExpanded}
           onExpandedChange={setMenuExpanded}
         />

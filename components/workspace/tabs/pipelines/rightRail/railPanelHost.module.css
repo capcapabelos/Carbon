@@ -1,0 +1,31 @@
+/* Outer envelope animates its own width 0 ↔ 320 so the canvas
+ * reflows smoothly. Inner is locked at 320 so its layout stays
+ * stable while the outer slides; overflow:hidden on the host
+ * does the reveal/hide visually. */
+
+.host {
+  flex-shrink: 0;
+  width: 0;
+  overflow: hidden;
+  transition: width 260ms cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: width;
+}
+
+.hostOpen {
+  width: 320px;
+}
+
+.inner {
+  width: 320px;
+  height: 100%;
+  transform: translateX(8px);
+  opacity: 0;
+  transition:
+    transform 260ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 200ms ease-out;
+}
+
+.hostOpen .inner {
+  transform: translateX(0);
+  opacity: 1;
+}

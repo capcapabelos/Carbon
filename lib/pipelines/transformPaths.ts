@@ -1117,15 +1117,21 @@ export async function applySplitPath(
       const sourceSchema = sourceDataset.schema ?? [];
 
       // 5. Resolve both output datasets ALWAYS — before compile, with
-      //    sourceSchema as the seed (Split preserves the input shape so
-      //    this is the correct schema even before compile runs). This
-      //    is the "create empty datasets always" policy: the canvas
-      //    keeps its handles wired whether the spec compiles or not.
+      //    an empty seed schema. Splits DO preserve the input shape at
+      //    runtime, but the canonical "input shape" is whatever the
+      //    upstream produces at apply-time — caching the source's
+      //    current schema as the seed makes the output dataset look
+      //    populated even when the Split itself has never successfully
+      //    applied (Phase B may still fail). That left downstream
+      //    editors reading the seed and showing phantom columns that
+      //    do not yet exist in the materialised partition.
+      //    Aligning with the Transform / Join contract: empty seed,
+      //    overwritten by `compiledOutputSchema` once Phase B succeeds.
       const matchedDsId = await resolveSplitOutputDataset(
-        client, matched, sourceDataset, sourceSchema, appliedBy, 'matched',
+        client, matched, sourceDataset, [], appliedBy, 'matched',
       );
       const unmatchedDsId = await resolveSplitOutputDataset(
-        client, unmatched, sourceDataset, sourceSchema, appliedBy, 'unmatched',
+        client, unmatched, sourceDataset, [], appliedBy, 'unmatched',
       );
       materializedIds = [matchedDsId, unmatchedDsId];
 

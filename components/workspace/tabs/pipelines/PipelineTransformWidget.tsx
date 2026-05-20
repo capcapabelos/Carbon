@@ -102,7 +102,22 @@ import {
 import { validateChainSchema } from '@/lib/pipelines/sqlCompiler';
 import TransformPickerBody from './TransformPickerBody';
 import EditableArtifactTitle from './EditableArtifactTitle';
+import { UpstreamChip, type UpstreamArtifactKind } from './UpstreamChip';
 import styles from './pipelineTransformWidget.module.css';
+
+interface EffectiveSchemaResponse {
+  schema: SchemaColumn[] | null;
+  source?: 'dataset' | 'artifact';
+  upstreamArtifactKind?: UpstreamArtifactKind;
+  upstreamArtifactName?: string;
+  upstreamAppliedAt?: string | null;
+}
+
+interface UpstreamMeta {
+  kind: UpstreamArtifactKind;
+  name: string;
+  appliedAt: string | null;
+}
 
 interface SchemaColumn {
   name: string;
@@ -186,6 +201,7 @@ export default function PipelineTransformWidget({
   transformPathId, artifactName, onRenameCommit,
 }: Props) {
   const [dataset, setDataset] = useState<DatasetRecord | null>(null);
+  const [upstream, setUpstream] = useState<UpstreamMeta | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -251,14 +267,46 @@ export default function PipelineTransformWidget({
     setDataset(null);
     (async () => {
       try {
-        const r = await fetch(`/api/datasets?datasetId=${datasetId}`, { cache: 'no-store' });
-        if (!r.ok) {
-          const text = await r.text().catch(() => '');
-          throw new Error(text || `HTTP ${r.status}`);
+        // Two parallel fetches:
+        //   1. /api/datasets?datasetId=X → row metadata (name, display
+        //      name, row_count). Cheap, doesn't change with the upstream
+        //      chain.
+        //   2. /api/datasets/<X>/effective-schema → the schema this
+        //      editor should display. Resolves to the upstream
+        //      artifact's `transform_paths.output_schema` when the
+        //      dataset is an artifact output (post-Apply), falling
+        //      back to `datasets.schema` for raw datasets. Prevents
+        //      the "phantom primary columns" bug where a chained
+        //      editor read the seed schema of an unapplied upstream.
+        const [metaRes, schemaRes] = await Promise.all([
+          fetch(`/api/datasets?datasetId=${datasetId}`, { cache: 'no-store' }),
+          fetch(`/api/datasets/${datasetId}/effective-schema`, { cache: 'no-store' }),
+        ]);
+        if (!metaRes.ok) {
+          const text = await metaRes.text().catch(() => '');
+          throw new Error(text || `HTTP ${metaRes.status}`);
         }
-        const d = await r.json();
+        const meta = await metaRes.json();
+        const baseDataset: DatasetRecord | null = meta?.dataset ?? null;
         if (cancelled) return;
-        setDataset(d?.dataset ?? null);
+        if (schemaRes.ok) {
+          const eff = await schemaRes.json() as EffectiveSchemaResponse;
+          if (baseDataset && Array.isArray(eff?.schema)) {
+            baseDataset.schema = eff.schema;
+            baseDataset.column_count = eff.schema.length;
+          }
+          if (eff?.source === 'artifact' && eff.upstreamArtifactKind && eff.upstreamArtifactName) {
+            setUpstream({
+              kind: eff.upstreamArtifactKind,
+              name: eff.upstreamArtifactName,
+              appliedAt: eff.upstreamAppliedAt ?? null,
+            });
+          } else {
+            setUpstream(null);
+          }
+        }
+        if (cancelled) return;
+        setDataset(baseDataset);
       } catch (e: any) {
         if (!cancelled) setError(e?.message ?? 'Failed to load dataset');
       } finally {
@@ -429,6 +477,9 @@ export default function PipelineTransformWidget({
               <span>{display}</span>
             </span>
             <span className={styles.columnCount}>{columnCount} columns</span>
+            {upstream && (
+              <UpstreamChip kind={upstream.kind} name={upstream.name} appliedAt={upstream.appliedAt} />
+            )}
           </div>
 
           {runError && (
@@ -530,8 +581,8 @@ interface WidgetProps {
 function Widget({ instance, columns, compileError, onChange, onRemove, onPreview, onApply, onGenerate }: WidgetProps) {
   const spec = getTransformSpec(instance.type);
 
-  // Phase B: state lives entirely in the parent (`transformStacks`).
-  // Local handlers just compute the next snapshot and propagate up.
+  // Local handlers just compute the next snapshot and propagate up to
+  // the parent's `editingWidgets` — BD is the source of truth.
   // Q.Aggregate Phase D — Aggregate widgets persisted before the merge
   // store legacy `{fn, column[, columns], output}` keys instead of
   // `aggregations`. Show them as a coerced list so the user sees what

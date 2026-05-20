@@ -24,6 +24,14 @@ export interface BaseTypeEntry {
   color: string;
   description: string;
   deprecated?: boolean;
+  /** False ⇒ not a valid ontology property type. Used by the
+   *  object_type output validator to auto-exclude columns whose
+   *  (override or upstream) base type can't be persisted as an
+   *  ontology property — Foundry surfaces these with a warning
+   *  "Property type X is not supported by ontology". Defaults to
+   *  true (most primitives are valid). Structured / blob / geo /
+   *  vector / time-series types all set this to false. */
+  ontologyAllowed?: boolean;
 }
 
 // ── Canonical base types ────────────────────────────────────────
@@ -64,11 +72,11 @@ export const BASE_TYPES: BaseTypeEntry[] = [
   { value: 'Timestamp',     group: 'Date & Time',  compatGroup: 'timestamp', icon: 'stopwatch',      color: '#d9822b', description: 'Date + time with timezone' },
 
   // ── Structured ──
-  { value: 'Object',        group: 'Structured',   compatGroup: 'json',     icon: 'code-block',     color: '#5c7080', description: 'JSON object / map / struct' },
-  { value: 'Array',         group: 'Structured',   compatGroup: 'array',    icon: 'array',          color: '#5c7080', description: 'Ordered list of values' },
+  { value: 'Object',        group: 'Structured',   compatGroup: 'json',     icon: 'code-block',     color: '#5c7080', description: 'JSON object / map / struct', ontologyAllowed: false },
+  { value: 'Array',         group: 'Structured',   compatGroup: 'array',    icon: 'array',          color: '#5c7080', description: 'Ordered list of values',       ontologyAllowed: false },
 
   // ── Binary ──
-  { value: 'Binary',        group: 'Binary',       compatGroup: 'binary',   icon: 'document-code',  color: '#5c7080', description: 'Raw bytes / blob' },
+  { value: 'Binary',        group: 'Binary',       compatGroup: 'binary',   icon: 'document-code',  color: '#5c7080', description: 'Raw bytes / blob',             ontologyAllowed: false },
 ];
 
 // Legacy / deprecated types — never surface in selectors. Kept here so
@@ -85,17 +93,17 @@ export const LEGACY_BASE_TYPES: BaseTypeEntry[] = [
   { value: 'Text',          group: 'String',       compatGroup: 'string',   icon: 'document',       color: '#5c7080', description: 'Long text / multi-line', deprecated: true },
   { value: 'Enum',          group: 'String',       compatGroup: 'string',   icon: 'properties',     color: '#5c7080', description: 'Fixed set of values', deprecated: true },
   { value: 'Time',          group: 'Date & Time',  compatGroup: 'datetime', icon: 'time',           color: '#d9822b', description: 'Time without date', deprecated: true },
-  { value: 'GeoPoint',      group: 'Geospatial',   compatGroup: 'geo',      icon: 'map-marker',     color: '#c23030', description: 'Latitude / longitude pair', deprecated: true },
-  { value: 'Geohash',       group: 'Geospatial',   compatGroup: 'geo',      icon: 'heatmap',        color: '#c23030', description: 'Geohash-encoded location', deprecated: true },
-  { value: 'Geometry',      group: 'Geospatial',   compatGroup: 'geo',      icon: 'path',           color: '#c23030', description: 'Polygon, line, or point', deprecated: true },
-  { value: 'Vector',        group: 'Structured',   compatGroup: 'array',    icon: 'scatter-plot',   color: '#634dbf', description: 'Embedding / numeric array', deprecated: true },
-  { value: 'Attachment',    group: 'Binary',       compatGroup: 'binary',   icon: 'paperclip',      color: '#5c7080', description: 'File attachment', deprecated: true },
-  { value: 'Media',         group: 'Binary',       compatGroup: 'binary',   icon: 'media',          color: '#5c7080', description: 'Image, video, or audio', deprecated: true },
+  { value: 'GeoPoint',      group: 'Geospatial',   compatGroup: 'geo',      icon: 'map-marker',     color: '#c23030', description: 'Latitude / longitude pair', deprecated: true, ontologyAllowed: false },
+  { value: 'Geohash',       group: 'Geospatial',   compatGroup: 'geo',      icon: 'heatmap',        color: '#c23030', description: 'Geohash-encoded location', deprecated: true, ontologyAllowed: false },
+  { value: 'Geometry',      group: 'Geospatial',   compatGroup: 'geo',      icon: 'path',           color: '#c23030', description: 'Polygon, line, or point', deprecated: true, ontologyAllowed: false },
+  { value: 'Vector',        group: 'Structured',   compatGroup: 'array',    icon: 'scatter-plot',   color: '#634dbf', description: 'Embedding / numeric array', deprecated: true, ontologyAllowed: false },
+  { value: 'Attachment',    group: 'Binary',       compatGroup: 'binary',   icon: 'paperclip',      color: '#5c7080', description: 'File attachment', deprecated: true, ontologyAllowed: false },
+  { value: 'Media',         group: 'Binary',       compatGroup: 'binary',   icon: 'media',          color: '#5c7080', description: 'Image, video, or audio', deprecated: true, ontologyAllowed: false },
   { value: 'Email',         group: 'Identity',     compatGroup: 'string',   icon: 'envelope',       color: '#9179f2', description: 'Email address', deprecated: true },
   { value: 'URL',           group: 'Identity',     compatGroup: 'string',   icon: 'link',           color: '#2b95d6', description: 'Web link', deprecated: true },
   { value: 'Phone',         group: 'Identity',     compatGroup: 'string',   icon: 'phone',          color: '#9179f2', description: 'Phone number', deprecated: true },
   { value: 'UUID',          group: 'Identity',     compatGroup: 'string',   icon: 'key',            color: '#5c7080', description: 'Universally unique identifier', deprecated: true },
-  { value: 'TimeSeries',    group: 'Series',       compatGroup: 'json',     icon: 'timeline-line-chart', color: '#d9822b', description: 'Time-indexed sequence', deprecated: true },
+  { value: 'TimeSeries',    group: 'Series',       compatGroup: 'json',     icon: 'timeline-line-chart', color: '#d9822b', description: 'Time-indexed sequence', deprecated: true, ontologyAllowed: false },
 ];
 
 // ── Lookup helpers ─────────────────────────────────────────────
@@ -169,6 +177,32 @@ export function getTypeMeta(type: string): { icon: string; color: string } {
     if (e) return { icon: e.icon, color: e.color };
   }
   return FALLBACK_META;
+}
+
+/** Resolve a type string (canonical or SQL alias) to the canonical
+ *  `value` from BASE_TYPES / LEGACY_BASE_TYPES. Returns the input
+ *  verbatim when no match is found so the caller can surface it
+ *  literally in error messages (e.g. parametric types like
+ *  `Decimal(10,2)` that we can't currently model). */
+export function toCanonicalName(type: string): string {
+  if (_byValue.has(type)) return type;
+  const canonical = ALIAS_TO_CANONICAL[type.toLowerCase()];
+  return canonical ?? type;
+}
+
+/** Whether a type can be persisted as an ontology property. Used by
+ *  the object_type output validator. Unknown types default to `true`
+ *  (be permissive — we don't want to block users on types we haven't
+ *  catalogued yet). Aliases resolve through the canonical entry. */
+export function isOntologyAllowed(type: string): boolean {
+  const entry = _byValue.get(type);
+  if (entry) return entry.ontologyAllowed !== false;
+  const canonical = ALIAS_TO_CANONICAL[type.toLowerCase()];
+  if (canonical) {
+    const e = _byValue.get(canonical);
+    if (e) return e.ontologyAllowed !== false;
+  }
+  return true;
 }
 
 const FALLBACK_META = { icon: 'property', color: '#8a9ba8' };

@@ -20,6 +20,7 @@ import PipelineConditionInput, {
 } from './PipelineConditionInput';
 import PipelineEditorExitDialog from './PipelineEditorExitDialog';
 import EditableArtifactTitle from './EditableArtifactTitle';
+import { UpstreamChip, type UpstreamArtifactKind } from './UpstreamChip';
 import {
   buildSplitSpec,
   specToConditions,
@@ -103,6 +104,7 @@ const DEFAULT_OPERATOR_ID = 'eq';
 
 export default function PipelineSplitView({ datasetId, pipelineId, onClose, onApplied }: Props) {
   const [dataset, setDataset] = useState<DatasetRecord | null>(null);
+  const [upstream, setUpstream] = useState<{ kind: UpstreamArtifactKind; name: string; appliedAt: string | null } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [matchMode, setMatchMode] = useState<SplitMatchModeUI>('all conditions');
@@ -150,14 +152,50 @@ export default function PipelineSplitView({ datasetId, pipelineId, onClose, onAp
     setDataset(null);
     (async () => {
       try {
-        const r = await fetch(`/api/datasets?datasetId=${datasetId}`, { cache: 'no-store' });
-        if (!r.ok) {
-          const text = await r.text().catch(() => '');
-          throw new Error(text || `HTTP ${r.status}`);
+        // Effective-schema lookup pattern (same contract as the
+        // Transform widget): the dataset row carries metadata + a
+        // fallback schema; the dedicated /effective-schema endpoint
+        // resolves to the upstream artifact's `transform_paths.
+        // output_schema` when this dataset is an artifact output. The
+        // editor's condition column picker, validation, and preview
+        // all key off `dataset.schema`, so this merge is the single
+        // point that fixes the "phantom primary columns" bug for
+        // chained splits.
+        const [metaRes, schemaRes] = await Promise.all([
+          fetch(`/api/datasets?datasetId=${datasetId}`, { cache: 'no-store' }),
+          fetch(`/api/datasets/${datasetId}/effective-schema`, { cache: 'no-store' }),
+        ]);
+        if (!metaRes.ok) {
+          const text = await metaRes.text().catch(() => '');
+          throw new Error(text || `HTTP ${metaRes.status}`);
         }
-        const d = await r.json();
+        const meta = await metaRes.json();
+        const baseDataset: DatasetRecord | null = meta?.dataset ?? null;
         if (cancelled) return;
-        setDataset(d?.dataset ?? null);
+        if (schemaRes.ok) {
+          const eff = await schemaRes.json() as {
+            schema: SchemaColumn[] | null;
+            source?: 'dataset' | 'artifact';
+            upstreamArtifactKind?: UpstreamArtifactKind;
+            upstreamArtifactName?: string;
+            upstreamAppliedAt?: string | null;
+          };
+          if (baseDataset && Array.isArray(eff?.schema)) {
+            baseDataset.schema = eff.schema;
+            baseDataset.column_count = eff.schema.length;
+          }
+          if (eff?.source === 'artifact' && eff.upstreamArtifactKind && eff.upstreamArtifactName) {
+            setUpstream({
+              kind: eff.upstreamArtifactKind,
+              name: eff.upstreamArtifactName,
+              appliedAt: eff.upstreamAppliedAt ?? null,
+            });
+          } else {
+            setUpstream(null);
+          }
+        }
+        if (cancelled) return;
+        setDataset(baseDataset);
       } catch (e: any) {
         if (!cancelled) setError(e?.message ?? 'Failed to load dataset');
       } finally {
@@ -435,6 +473,9 @@ export default function PipelineSplitView({ datasetId, pipelineId, onClose, onAp
               <span>{display}</span>
             </span>
             <span className={styles.columnCount}>{columnCount} columns</span>
+            {upstream && (
+              <UpstreamChip kind={upstream.kind} name={upstream.name} appliedAt={upstream.appliedAt} />
+            )}
           </div>
 
           <section className={styles.card}>

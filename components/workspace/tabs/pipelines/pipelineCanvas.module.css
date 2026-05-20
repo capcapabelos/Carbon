@@ -547,19 +547,14 @@
 /* ───────────────────────────────────────────────────────── RIGHT RAIL */
 
 .rightRail {
-  position: absolute;
-  top: 12px;
-  right: 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  padding: 6px 4px;
+  padding: 8px 6px;
+  flex-shrink: 0;
   background: var(--ws-bg-elevated);
-  border: 1px solid var(--ws-border-strong);
-  border-radius: 8px;
-  box-shadow: 0 1px 3px var(--ws-shadow);
-  z-index: 5;
+  border-left: 1px solid var(--ws-border-strong);
 }
 
 .railSpacer { height: 4px; }
@@ -578,6 +573,13 @@
 }
 
 .railBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+.railBtnActive,
+.railBtnActive:hover {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+  box-shadow: inset 0 0 0 1px var(--ws-border-strong);
+}
 
 /* ───────────────────────────────────────────────────────── ZOOM */
 

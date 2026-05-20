@@ -1,0 +1,39 @@
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ws-text-secondary);
+  background: var(--ws-bg-subtle);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 999px;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.chevron { color: var(--ws-text-tertiary); flex-shrink: 0; }
+.kindIcon { display: inline-flex; color: var(--ws-text); flex-shrink: 0; }
+
+.name {
+  color: var(--ws-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.sep { color: var(--ws-text-quaternary); }
+
+.meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--ws-text-tertiary);
+}
+
+.metaIcon { color: #d97706; }
+
+.chipStale .meta { color: #b45309; }
+.chipStale { border-color: rgba(217, 119, 6, 0.35); background: rgba(217, 119, 6, 0.06); }

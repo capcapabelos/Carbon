@@ -86,6 +86,107 @@
   color: #3b82f6;
 }
 
+/* Branch dropdown rendered inline next to the Right chip when the
+ * source is a Split. The trigger shows the current branch (True /
+ * False) + a caret; clicking opens a small menu where the user can
+ * pick either branch directly. Closes on outside click / Escape. */
+.branchDropdown {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  flex-shrink: 0;
+}
+
+.branchDropdownTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ws-text);
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.branchDropdownTrigger:hover {
+  background: var(--ws-bg-hover);
+  border-color: var(--ws-text-tertiary);
+}
+.branchDropdownTrigger:focus-visible {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 1px #3b82f6;
+}
+
+.branchDropdownLabel {
+  white-space: nowrap;
+}
+
+.branchDropdownCaret {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--ws-text-secondary);
+  pointer-events: none;
+}
+
+/* Floating popover with the True / False options. Anchored just below
+ * the trigger; min-width matches the trigger so the menu doesn't look
+ * cramped against the longest label. */
+.branchDropdownMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  min-width: 96px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  box-shadow: 0 6px 18px var(--ws-shadow-heavy), 0 0 0 1px var(--ws-shadow);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: branchMenuIn 0.12s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@keyframes branchMenuIn {
+  from { opacity: 0; transform: translateY(-2px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.branchDropdownItem {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--ws-text);
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.1s, color 0.1s;
+}
+.branchDropdownItem:hover {
+  background: var(--ws-bg-hover);
+}
+.branchDropdownItemActive {
+  background: rgba(59, 130, 246, 0.10);
+  color: var(--ws-text);
+  font-weight: 600;
+}
+.branchDropdownItemActive:hover {
+  background: rgba(59, 130, 246, 0.14);
+}
+
 .actions {
   display: flex;
   align-items: center;

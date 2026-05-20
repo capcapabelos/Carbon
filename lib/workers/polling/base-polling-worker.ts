@@ -59,6 +59,7 @@ import { DatasetWriter, ColumnSchema } from '@/lib/workers/polling/dataset-write
 import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
 import { normalizeDbType } from '@/lib/types/base-types';
+import { ensurePrimaryKey } from '@/lib/schema/detectPrimaryKey';
 import crypto from 'crypto';
 
 // ============================================================================
@@ -889,7 +890,7 @@ export abstract class BasePollingWorker {
     // type-badges/etc become defense-in-depth instead of a hard
     // requirement. Falls back to 'String' on missing / unknown types
     // — the backfill script flags those for alias-map extension.
-    return columns.map(c => ({
+    const normalized: ColumnSchema[] = columns.map(c => ({
       name: c.name,
       type: c.type ? normalizeDbType(c.type) : 'String',
       nullable: c.nullable,
@@ -899,6 +900,14 @@ export abstract class BasePollingWorker {
       // table") can read it without re-introspecting the source.
       isPrimaryKey: c.isPrimaryKey,
     }));
+    // Heuristic fallback for connectors without PK introspection
+    // (Hubspot, Excel/CSV, REST APIs, DynamoDB until we add proper
+    // hash-key parsing). `ensurePrimaryKey` is a no-op when ANY column
+    // already has `isPrimaryKey: true` — the source of truth always
+    // wins. When no adapter-set PK exists it stamps the heuristic
+    // pick so the flag persists to `datasets.schema` and rides through
+    // the rest of the platform like a real introspected PK.
+    return ensurePrimaryKey(normalized);
   }
 
   // ============================================================================

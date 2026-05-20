@@ -28,7 +28,33 @@ import type {
 } from '@/lib/pipelines/joinSpec';
 import PipelineEditorExitDialog from './PipelineEditorExitDialog';
 import EditableArtifactTitle from './EditableArtifactTitle';
+import { UpstreamChip, type UpstreamArtifactKind } from './UpstreamChip';
 import styles from './pipelineJoinView.module.css';
+
+interface UpstreamMeta {
+  kind: UpstreamArtifactKind;
+  name: string;
+  appliedAt: string | null;
+}
+
+interface EffectiveSchemaResponse {
+  schema: SchemaColumn[] | null;
+  source?: 'dataset' | 'artifact';
+  upstreamArtifactKind?: UpstreamArtifactKind;
+  upstreamArtifactName?: string;
+  upstreamAppliedAt?: string | null;
+}
+
+function extractUpstream(eff: EffectiveSchemaResponse): UpstreamMeta | null {
+  if (eff?.source !== 'artifact' || !eff.upstreamArtifactKind || !eff.upstreamArtifactName) {
+    return null;
+  }
+  return {
+    kind: eff.upstreamArtifactKind,
+    name: eff.upstreamArtifactName,
+    appliedAt: eff.upstreamAppliedAt ?? null,
+  };
+}
 
 interface SchemaColumn {
   name: string;
@@ -150,6 +176,8 @@ export default function PipelineJoinView({
   const [right, setRight] = useState<JoinDatasetEntry>(initialRight);
   const [leftDataset, setLeftDataset] = useState<DatasetRecord | null>(null);
   const [rightDataset, setRightDataset] = useState<DatasetRecord | null>(null);
+  const [leftUpstream, setLeftUpstream] = useState<UpstreamMeta | null>(null);
+  const [rightUpstream, setRightUpstream] = useState<UpstreamMeta | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -350,15 +378,26 @@ export default function PipelineJoinView({
   // Fetch both dataset records in parallel; when both land, default
   // every column to selected on each side (matches the "Auto-select
   // all" toggle being on by default).
+  //
+  // Each side gets BOTH a `/api/datasets?datasetId=` fetch (metadata)
+  // and a `/api/datasets/<id>/effective-schema` fetch (the canonical
+  // schema for chained inputs). When either side is the output of an
+  // upstream artifact (transform_path / join / split), the
+  // effective-schema endpoint returns the upstream's
+  // `transform_paths.output_schema` — preventing the "phantom primary
+  // columns" bug where joining off an applied transform showed the
+  // pre-transform columns of the source dataset.
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
     (async () => {
       try {
-        const [lr, rr] = await Promise.all([
-          fetch(`/api/datasets?datasetId=${left.id}`, { cache: 'no-store' }),
+        const [lr, rr, leffr, reffr] = await Promise.all([
+          fetch(`/api/datasets?datasetId=${left.id}`,  { cache: 'no-store' }),
           fetch(`/api/datasets?datasetId=${right.id}`, { cache: 'no-store' }),
+          fetch(`/api/datasets/${left.id}/effective-schema`,  { cache: 'no-store' }),
+          fetch(`/api/datasets/${right.id}/effective-schema`, { cache: 'no-store' }),
         ]);
         if (!lr.ok) throw new Error(`Left dataset HTTP ${lr.status}`);
         if (!rr.ok) throw new Error(`Right dataset HTTP ${rr.status}`);
@@ -366,8 +405,33 @@ export default function PipelineJoinView({
         if (cancelled) return;
         const leftRec: DatasetRecord | null = ld?.dataset ?? null;
         const rightRec: DatasetRecord | null = rd?.dataset ?? null;
+        // Overlay effective schemas when the endpoint responded — a
+        // soft-fail (404 / 500) leaves the dataset row's own schema
+        // in place so the editor still renders, even if it falls
+        // back to the legacy behaviour.
+        let leftUp: UpstreamMeta | null = null;
+        let rightUp: UpstreamMeta | null = null;
+        if (leffr.ok && leftRec) {
+          const eff = await leffr.json() as EffectiveSchemaResponse;
+          if (Array.isArray(eff?.schema)) {
+            leftRec.schema = eff.schema;
+            leftRec.column_count = eff.schema.length;
+          }
+          leftUp = extractUpstream(eff);
+        }
+        if (reffr.ok && rightRec) {
+          const eff = await reffr.json() as EffectiveSchemaResponse;
+          if (Array.isArray(eff?.schema)) {
+            rightRec.schema = eff.schema;
+            rightRec.column_count = eff.schema.length;
+          }
+          rightUp = extractUpstream(eff);
+        }
+        if (cancelled) return;
         setLeftDataset(leftRec);
         setRightDataset(rightRec);
+        setLeftUpstream(leftUp);
+        setRightUpstream(rightUp);
         setLeftSelected(new Set((leftRec?.schema ?? []).map((c) => c.name)));
         setRightSelected(new Set((rightRec?.schema ?? []).map((c) => c.name)));
       } catch (e: any) {
@@ -397,6 +461,8 @@ export default function PipelineJoinView({
     setRight(left);
     setLeftDataset(rightDataset);
     setRightDataset(leftDataset);
+    setLeftUpstream(rightUpstream);
+    setRightUpstream(leftUpstream);
     const sl = leftSelected;
     setLeftSelected(rightSelected);
     setRightSelected(sl);
@@ -788,6 +854,13 @@ export default function PipelineJoinView({
                 <span className={styles.tableChipIcon}>{renderDatasetIcon(13)}</span>
                 <span className={styles.tableChipName}>{left.display}</span>
               </span>
+              {leftUpstream && (
+                <UpstreamChip
+                  kind={leftUpstream.kind}
+                  name={leftUpstream.name}
+                  appliedAt={leftUpstream.appliedAt}
+                />
+              )}
               <button type="button" className={styles.swapBtn} onClick={swapTables}>
                 <ArrowLeftRight size={13} />
                 <span>Swap</span>
@@ -796,6 +869,13 @@ export default function PipelineJoinView({
                 <span className={styles.tableChipIcon}>{renderDatasetIcon(13)}</span>
                 <span className={styles.tableChipName}>{right.display}</span>
               </span>
+              {rightUpstream && (
+                <UpstreamChip
+                  kind={rightUpstream.kind}
+                  name={rightUpstream.name}
+                  appliedAt={rightUpstream.appliedAt}
+                />
+              )}
             </div>
 
             {/* Match condition. Cross join hides this section — by

@@ -62,6 +62,7 @@ function PipelineDatasetNodeImpl({ id, data, selected }: NodeProps<PipelineDatas
           datasetId={datasetId}
           sourceNodeId={id}
           displayName={display}
+          sourceKind="dataset"
           expanded={menuExpanded}
           onExpandedChange={setMenuExpanded}
         />

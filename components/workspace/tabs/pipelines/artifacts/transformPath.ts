@@ -1,9 +1,8 @@
-import type { Node as FlowNode } from 'reactflow';
 import type { ArtifactDescriptor } from './registry';
-import type { PipelineDatasetNodeData } from '../PipelineDatasetNode';
 import { makeTransformPathNode, type TransformPathStatus } from '../PipelineTransformPathNode';
 import { makeJoinNode } from '../PipelineJoinNode';
 import { findFreePosition } from '../layoutHelpers';
+import { findSourceNode } from './findSourceNode';
 import type { WidgetState } from '@/lib/pipelines/transformSpecs';
 import type { JoinSpec } from '@/lib/pipelines/joinSpec';
 import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
@@ -97,15 +96,20 @@ export const transformPathArtifact: ArtifactDescriptor<TransformPathRow> = {
       if (ctx.savedPosition) {
         joinPos = ctx.savedPosition;
       } else {
-        const left  = findSourceDatasetNode(ctx.nodes, row.source_dataset_id);
-        const right = findSourceDatasetNode(ctx.nodes, row.source_dataset_right!);
-        const anchorY = left && right
-          ? (left.position.y + right.position.y) / 2
-          : (left?.position.y ?? right?.position.y ?? FALLBACK_POSITION.y);
-        const anchorX = left
-          ? left.position.x + HORIZONTAL_OFFSET
-          : right
-            ? right.position.x + HORIZONTAL_OFFSET
+        // Both sides may be datasets OR upstream artifacts (transform
+        // path / join / split). findSourceNode resolves either kind by
+        // matching the canvas node that currently produces the id.
+        const left  = findSourceNode(ctx.nodes, row.source_dataset_id);
+        const right = findSourceNode(ctx.nodes, row.source_dataset_right!);
+        const lNode = left?.node;
+        const rNode = right?.node;
+        const anchorY = lNode && rNode
+          ? (lNode.position.y + rNode.position.y) / 2
+          : (lNode?.position.y ?? rNode?.position.y ?? FALLBACK_POSITION.y);
+        const anchorX = lNode
+          ? lNode.position.x + HORIZONTAL_OFFSET
+          : rNode
+            ? rNode.position.x + HORIZONTAL_OFFSET
             : FALLBACK_POSITION.x;
         joinPos = findFreePosition({ x: anchorX, y: anchorY }, ctx.nodes);
       }
@@ -129,9 +133,9 @@ export const transformPathArtifact: ArtifactDescriptor<TransformPathRow> = {
     if (ctx.savedPosition) {
       position = ctx.savedPosition;
     } else {
-      const source = findSourceDatasetNode(ctx.nodes, row.source_dataset_id);
+      const source = findSourceNode(ctx.nodes, row.source_dataset_id);
       const anchor = source
-        ? { x: source.position.x + HORIZONTAL_OFFSET, y: source.position.y }
+        ? { x: source.node.position.x + HORIZONTAL_OFFSET, y: source.node.position.y }
         : FALLBACK_POSITION;
       position = findFreePosition(anchor, ctx.nodes);
     }
@@ -140,23 +144,35 @@ export const transformPathArtifact: ArtifactDescriptor<TransformPathRow> = {
 
   toEdges(row, ctx) {
     if (isJoinRow(row)) {
-      const edges: { id: string; source: string; target: string; targetHandle: string; type: string }[] = [];
-      const leftSrc  = findSourceDatasetNode(ctx.nodes, row.source_dataset_id);
-      const rightSrc = findSourceDatasetNode(ctx.nodes, row.source_dataset_right!);
+      // sourceHandle propagated only when the upstream is a split —
+      // dataset / transform_path / join expose a single source port
+      // and React Flow infers it from the source node id alone.
+      const edges: {
+        id: string;
+        source: string;
+        target: string;
+        sourceHandle?: string;
+        targetHandle: string;
+        type: string;
+      }[] = [];
+      const leftSrc  = findSourceNode(ctx.nodes, row.source_dataset_id);
+      const rightSrc = findSourceNode(ctx.nodes, row.source_dataset_right!);
       if (leftSrc) {
         edges.push({
-          id: `e_${leftSrc.id}_${ctx.nodeId}_left`,
-          source: leftSrc.id,
+          id: `e_${leftSrc.node.id}_${ctx.nodeId}_left`,
+          source: leftSrc.node.id,
           target: ctx.nodeId,
+          sourceHandle: leftSrc.sourceHandle,
           targetHandle: 'left',
           type: 'pipelineEdge',
         });
       }
       if (rightSrc) {
         edges.push({
-          id: `e_${rightSrc.id}_${ctx.nodeId}_right`,
-          source: rightSrc.id,
+          id: `e_${rightSrc.node.id}_${ctx.nodeId}_right`,
+          source: rightSrc.node.id,
           target: ctx.nodeId,
+          sourceHandle: rightSrc.sourceHandle,
           targetHandle: 'right',
           type: 'pipelineEdge',
         });
@@ -164,21 +180,14 @@ export const transformPathArtifact: ArtifactDescriptor<TransformPathRow> = {
       return edges;
     }
 
-    const source = findSourceDatasetNode(ctx.nodes, row.source_dataset_id);
+    const source = findSourceNode(ctx.nodes, row.source_dataset_id);
     if (!source) return [];
     return [{
-      id: `e_${source.id}_${ctx.nodeId}`,
-      source: source.id,
+      id: `e_${source.node.id}_${ctx.nodeId}`,
+      source: source.node.id,
       target: ctx.nodeId,
+      sourceHandle: source.sourceHandle,
       type: 'pipelineEdge',
     }];
   },
 };
-
-function findSourceDatasetNode(nodes: FlowNode[], sourceDatasetId: string) {
-  return nodes.find(
-    (n) =>
-      n.type === 'dataset' &&
-      (n.data as PipelineDatasetNodeData | undefined)?.datasetId === sourceDatasetId,
-  );
-}

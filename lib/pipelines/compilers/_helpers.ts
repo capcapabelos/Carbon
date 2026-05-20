@@ -27,6 +27,15 @@ export interface SchemaColumn {
   name: string;
   type: string;
   nullable: boolean;
+  /** True when the ingestion layer marked this column as the table's
+   *  primary key. Database adapters (Postgres / MySQL / Oracle / etc.)
+   *  introspect `information_schema.key_column_usage` and set this
+   *  during sync; cloud connectors without introspection rely on the
+   *  heuristic fallback in `columnsToSchema()`. Surfaced through the
+   *  effective-schema endpoint so output editors (object_type detail's
+   *  PK + Title auto-assignment, in particular) can pick the right
+   *  property without re-running heuristics on the client. */
+  isPrimaryKey?: boolean;
 }
 
 /** T1.2 — generic runtime-fallback metadata. Any transform that
@@ -141,7 +150,16 @@ export function replaceColumnStep(
     seenOutputNames.add(finalName);
     if (r) {
       selectParts.push(`${r.expr} AS ${quoteIdent(finalName)}`);
-      outputSchema.push({ name: finalName, type: r.newType, nullable: c.nullable });
+      // Forward isPrimaryKey: a rename or a cast of a PK column
+      // keeps the row-identifier semantics — only the name / type
+      // surface changes. Without this the flag drops as soon as the
+      // user casts `id` to a different SQL type.
+      outputSchema.push({
+        name: finalName,
+        type: r.newType,
+        nullable: c.nullable,
+        isPrimaryKey: c.isPrimaryKey,
+      });
     } else {
       selectParts.push(quoteIdent(c.name));
       outputSchema.push(c);

@@ -24,6 +24,7 @@
 import React, { memo } from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
 import { useHoverIsland, usePipelineActions } from './PipelineCanvas';
+import { usePipelineOutputs } from './pipelineCanvasContext';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import ArtifactEditPill from './ArtifactEditPill';
 import ArtifactCard, { ArtifactFooterDot } from './artifact/ArtifactCard';
@@ -42,6 +43,57 @@ export interface PipelineOutputNodeData {
    *  pipeline lands; this prop is here so the surface is forward-
    *  compatible without a later breaking change. */
   status?: 'pending' | 'deployed';
+  /** Per-column base-type override. Keys are upstream column names;
+   *  values are canonical base-type names (`String`, `Integer`, etc.
+   *  from `BASE_TYPES`). Persisted through the canvas spec auto-save
+   *  so the user's edits survive page reloads and back/forward
+   *  navigation. Missing entries fall through to the column's
+   *  upstream physical type. */
+  typeOverrides?: Record<string, string>;
+  /** Column names the user manually excluded from the output payload.
+   *  Plain array (not Set) so the JSON round-trip is clean. The detail
+   *  view materialises it to a Set on the fly. */
+  excludedColumns?: string[];
+  /** Renamed-column overrides keyed by the UPSTREAM column name.
+   *  Value is the display / target name the user typed in the detail
+   *  view. Missing entries fall through to the upstream name (raw for
+   *  dataset outputs, Title Case for object_type outputs). Empty
+   *  values are dropped so the entry never persists "" — that would
+   *  surface as a blank input forever. */
+  columnNames?: Record<string, string>;
+  /** Columns the user added manually (via "+ Add column" /
+   *  "+ Add property"). Foundry parity: these don't exist in the
+   *  upstream schema, so they ship as a hard error ("no matching
+   *  column found in upstream") until the user either deletes them
+   *  or wires them to an expression / default. */
+  addedColumns?: AddedColumn[];
+  /** ISO timestamp set when the user clicks "Use upstream schema".
+   *  Acts as the "normalised at" marker: while this is set, every
+   *  warning that would derive from the user's own edits (mismatch
+   *  / unsupported / excluded / unmatched-added) is suppressed —
+   *  the user has explicitly accepted the current stack as canonical.
+   *  Any subsequent edit to `typeOverrides` / `excludedColumns` /
+   *  `addedColumns` auto-resets this to `null` so the warnings reappear
+   *  until the user normalises again. */
+  normalizedAt?: string | null;
+  /** Dataset row id this output produced on its last successful deploy.
+   *  Written by the deploy worker; re-deploys reuse the same id so
+   *  downstream consumers (other pipelines, dashboards) keep their
+   *  references intact. `null` / missing until the first deploy lands. */
+  producedDatasetId?: string | null;
+  /** ISO timestamp of the last successful deploy of THIS output. Lets
+   *  the canvas surface "Deployed 3m ago" instead of just "Deployed",
+   *  and tells downstream views when the produced dataset was last
+   *  refreshed. Written by the deploy worker. */
+  deployedAt?: string | null;
+}
+
+export interface AddedColumn {
+  /** User-given name. Seeded as `new_column`, `new_column_1`, ...
+   *  but freely editable. */
+  name: string;
+  /** Canonical base type from BASE_TYPES. Seeded as `String`. */
+  type: string;
 }
 
 interface KindMeta {
@@ -104,15 +156,26 @@ function PipelineOutputNodeImpl({ id, data, selected }: NodeProps<PipelineOutput
   const actions = usePipelineActions();
   const islandOpen = openId === id;
 
-  // Double-click → open the detail builder for this output. Only
-  // object_type is wired today; dataset / time_series fall through
-  // and the dblclick is a no-op until their builders land.
+  // Issue detection lives in the canvas-wide provider — every
+  // surface (deploy panel, bottom-panel errors, this border) reads
+  // from the SAME pre-computed flags, so they can never disagree.
+  const outputs = usePipelineOutputs();
+  const summary = outputs.find((o) => o.outputId === data.outputId);
+  const hasIssues = !!(summary?.hasError || summary?.hasWarning);
+
+  // Open the rail-panel detail for this output. Uniform across
+  // dataset / object_type / time_series — every kind has its own
+  // subcomponent under `rightRail/`. The legacy in-canvas
+  // `openObjectTypeBuilder` action still exists (other surfaces may
+  // use it) but isn't the Edit-pill entry point anymore.
   const handleOpen = () => {
-    if (data.kind === 'object_type') {
-      actions?.openObjectTypeBuilder?.(id);
-    }
+    actions?.openOutputDetail?.(data.outputId);
   };
 
+  // Status label tracks the deploy state ONLY — the error state
+  // doesn't rewrite it. `ArtifactCard.stateError` already paints
+  // the same text red so the visual signal is carried by the
+  // border + colour, not by mutating the node's taxonomy.
   const statusLabel = data.status === 'deployed' ? 'Deployed' : 'Not yet deployed';
 
   return (
@@ -120,6 +183,7 @@ function PipelineOutputNodeImpl({ id, data, selected }: NodeProps<PipelineOutput
       <ArtifactCard
         selected={selected}
         compact
+        state={hasIssues ? 'error' : undefined}
         icon={meta.icon}
         iconTint={meta.tint}
         iconColor={meta.color}
@@ -140,12 +204,9 @@ function PipelineOutputNodeImpl({ id, data, selected }: NodeProps<PipelineOutput
       />
 
       {/* Edit pill — same canonical affordance the artifact nodes
-       *  use. Only object_type has a builder wired today; dataset
-       *  and time_series outputs hide the pill until their builders
-       *  land (rendering disabled would be louder than necessary). */}
-      {islandOpen && data.kind === 'object_type' && (
-        <ArtifactEditPill onClick={handleOpen} />
-      )}
+       *  (transform / split / join) use. All three output kinds now
+       *  have a builder, so the pill is always actionable. */}
+      {islandOpen && <ArtifactEditPill onClick={handleOpen} />}
     </div>
   );
 }

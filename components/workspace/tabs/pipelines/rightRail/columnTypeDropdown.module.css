@@ -1,0 +1,109 @@
+.root {
+  position: relative;
+  width: 100%;
+}
+
+.trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  font-size: 12px;
+  color: var(--ws-text);
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+}
+.trigger:hover { border-color: #93c5fd; }
+.trigger:focus-visible { border-color: #3b82f6; outline: none; }
+
+.triggerValue { flex: 1; color: var(--ws-text); }
+.triggerPlaceholder { flex: 1; color: var(--ws-text-quaternary); }
+.triggerChevron { color: var(--ws-text-tertiary); flex-shrink: 0; }
+
+.popup {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px var(--ws-shadow);
+  display: flex;
+  flex-direction: column;
+  max-height: 280px;
+  overflow: hidden;
+}
+
+.popupSearch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--ws-border-subtle);
+  flex-shrink: 0;
+}
+.popupSearchIcon { color: var(--ws-text-tertiary); flex-shrink: 0; }
+.popupSearchInput {
+  flex: 1;
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  color: var(--ws-text);
+  outline: none;
+}
+.popupSearchInput::placeholder { color: var(--ws-text-quaternary); }
+
+.popupList {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.popupItem {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--ws-text);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+}
+.popupItem:hover { background: var(--ws-bg-hover); }
+.popupItemSelected { background: rgba(59, 130, 246, 0.08); }
+
+.popupItemName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
+}
+
+.popupItemType {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ws-text-tertiary);
+  padding: 2px 7px;
+  background: var(--ws-bg-subtle);
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.popupEmpty {
+  padding: 14px 12px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--ws-text-quaternary);
+  font-style: italic;
+}
