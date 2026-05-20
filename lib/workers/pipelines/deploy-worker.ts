@@ -32,6 +32,10 @@ import {
   materialiseDatasetOutput,
   type DatasetOutputNodeSpec,
 } from './dataset-output-materialiser';
+import {
+  materialiseObjectTypeOutput,
+  type ObjectTypeOutputNodeSpec,
+} from './object-type-output-materialiser';
 
 export interface PipelineDeployJobData {
   deploymentId: string;
@@ -58,11 +62,15 @@ interface DeployTask {
    *  reach the panel with everything it needs to render. */
   outputKind?: 'dataset' | 'object_type' | 'time_series';
   /** Set on `output:<outputId>` rows once the worker has finished
-   *  materialising them — the produced dataset id. The deploy panel
-   *  reads this from each SSE snapshot and patches the matching
-   *  canvas node's data live, so the artifact flips to "Deployed
-   *  and built" the moment the row goes `done`. */
+   *  materialising them. One of:
+   *    `producedDatasetId`    → set when the output's kind was 'dataset'
+   *    `producedObjectTypeId` → set when the output's kind was 'object_type'
+   *  The deploy panel reads whichever is present from each SSE
+   *  snapshot and patches the matching canvas node's data live, so
+   *  the artifact flips to "Deployed and built" the moment the row
+   *  goes `done`. */
   producedDatasetId?: string;
+  producedObjectTypeId?: string;
 }
 
 function outputTaskId(outputId: string): string {
@@ -109,6 +117,7 @@ interface PipelineOutputNodeSpecData {
   columnNames?: Record<string, string>;
   addedColumns?: Array<{ name: string; type: string }>;
   producedDatasetId?: string | null;
+  producedObjectTypeId?: string | null;
   status?: 'pending' | 'deployed';
   [k: string]: unknown;
 }
@@ -126,7 +135,10 @@ const PER_OUTPUT_TIMEOUT_MS = parseInt(
 
 interface DeployedOutputPatch {
   outputId: string;
-  producedDatasetId: string;
+  /** Set when the output materialised a dataset. */
+  producedDatasetId?: string;
+  /** Set when the output materialised an object type. */
+  producedObjectTypeId?: string;
   deployedAt: string;
 }
 
@@ -244,6 +256,20 @@ function toDatasetOutputSpec(node: PipelineSpecNode): DatasetOutputNodeSpec {
   };
 }
 
+function toObjectTypeOutputSpec(node: PipelineSpecNode): ObjectTypeOutputNodeSpec {
+  const d = node.data!;
+  return {
+    outputId: d.outputId,
+    name: d.name,
+    sourceDatasetId: d.sourceDatasetId,
+    typeOverrides: d.typeOverrides,
+    excludedColumns: d.excludedColumns,
+    columnNames: d.columnNames,
+    addedColumns: d.addedColumns,
+    producedObjectTypeId: d.producedObjectTypeId ?? null,
+  };
+}
+
 
 // ──────────────────────────────────────────────────────────────────
 // Spec patching — stamp deployed state back onto the canvas spec
@@ -282,12 +308,18 @@ async function applyDeployedPatches(
         if (!outputId) continue;
         const patch = byOutputId.get(outputId);
         if (!patch) continue;
-        node.data = {
+        // Only set the id matching the output's kind — leaves the
+        // other field untouched so a node that's been re-deployed
+        // as a different kind in some far-future scenario doesn't
+        // carry stale linkage.
+        const nextData: Record<string, unknown> = {
           ...node.data!,
           status: 'deployed',
-          producedDatasetId: patch.producedDatasetId,
           deployedAt: patch.deployedAt,
         };
+        if (patch.producedDatasetId)    nextData.producedDatasetId    = patch.producedDatasetId;
+        if (patch.producedObjectTypeId) nextData.producedObjectTypeId = patch.producedObjectTypeId;
+        node.data = nextData as typeof node.data;
         dirty = true;
       }
 
@@ -341,24 +373,26 @@ async function publishSnapshot(
 // Per-output materialise dispatch
 // ──────────────────────────────────────────────────────────────────
 
+interface MaterialiseResult {
+  /** Set for `kind='dataset'` — the new/reused dataset row id. */
+  producedDatasetId?: string;
+  /** Set for `kind='object_type'` — the new/reused object_type id. */
+  producedObjectTypeId?: string;
+}
+
 async function materialiseOneOutput(
   workspaceId: string,
   pipelineProjectId: string,
   deployedBy: string,
   outputData: PipelineOutputNodeSpecData,
   outputFolderId: string | null | undefined,
-): Promise<{ producedDatasetId: string }> {
-  if (outputData.kind === 'object_type') {
-    throw new Error(
-      `Output "${outputData.name}": object type deploys are not yet supported (Phase B).`,
-    );
-  }
+): Promise<MaterialiseResult> {
   if (outputData.kind === 'time_series') {
     throw new Error(
       `Output "${outputData.name}": time series deploys are not yet supported (Phase C).`,
     );
   }
-  if (outputData.kind !== 'dataset') {
+  if (outputData.kind !== 'dataset' && outputData.kind !== 'object_type') {
     throw new Error(`Output "${outputData.name}": unknown output kind "${outputData.kind}"`);
   }
 
@@ -368,23 +402,43 @@ async function materialiseOneOutput(
   // dataset row (created on first deploy) is also rolled back if the
   // very first INSERT inside it fails — so a first-deploy failure
   // leaves no orphan rows.
+  //
+  // Object types share the same per-output isolation but the heavy
+  // writes (object_type, properties, object instances) go through
+  // supabaseAdmin and don't participate in the pg transaction. The
+  // pg `client` here is used only to read the source dataset / its
+  // upstream schema; failures inside the object-type materialiser
+  // propagate the same way (error → task=failed, deploy=failed).
   return workerDb.withClient(async (client) => {
     try {
       await client.query('BEGIN');
       await client.query(`SET LOCAL statement_timeout = '${PER_OUTPUT_TIMEOUT_MS}ms'`);
 
-      const spec = toDatasetOutputSpec({ id: '', data: outputData } as PipelineSpecNode);
-      const result = await materialiseDatasetOutput({
+      if (outputData.kind === 'dataset') {
+        const spec = toDatasetOutputSpec({ id: '', data: outputData } as PipelineSpecNode);
+        const result = await materialiseDatasetOutput({
+          client,
+          workspaceId,
+          pipelineProjectId,
+          deployedBy,
+          output: spec,
+          outputParentId: outputFolderId,
+        });
+        await client.query('COMMIT');
+        return { producedDatasetId: result.producedDatasetId };
+      }
+
+      // kind === 'object_type'
+      const spec = toObjectTypeOutputSpec({ id: '', data: outputData } as PipelineSpecNode);
+      const result = await materialiseObjectTypeOutput({
         client,
         workspaceId,
         pipelineProjectId,
         deployedBy,
         output: spec,
-        outputParentId: outputFolderId,
       });
-
       await client.query('COMMIT');
-      return { producedDatasetId: result.producedDatasetId };
+      return { producedObjectTypeId: result.producedObjectTypeId };
     } catch (err) {
       await client.query('ROLLBACK').catch(() => { /* best-effort */ });
       throw err;
@@ -539,18 +593,19 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
       row = await writeTasks(deploymentId, tasks);
       await publishSnapshot(pub, deploymentId, row);
 
-      const { producedDatasetId } = await materialiseOneOutput(
+      const { producedDatasetId, producedObjectTypeId } = await materialiseOneOutput(
         workspaceId, pipelineProjectId, deployedBy, output, job.data.outputFolderId,
       );
       deployedPatches.push({
         outputId: output.outputId,
         producedDatasetId,
+        producedObjectTypeId,
         deployedAt: new Date().toISOString(),
       });
 
       tasks = tasks.map((t) =>
         t.id === taskId
-          ? { ...t, state: 'done', producedDatasetId }
+          ? { ...t, state: 'done', producedDatasetId, producedObjectTypeId }
           : t,
       );
       row = await writeTasks(deploymentId, tasks);

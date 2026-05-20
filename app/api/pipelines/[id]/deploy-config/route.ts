@@ -92,7 +92,23 @@ export async function GET(
       }
     }
 
-    return NextResponse.json({ config, resolvedFolder });
+    // Look up the pipeline's project name so the deploy panel can
+    // constrain the picker to ONLY this project — picking a folder
+    // in a different project would fail the cross-project guard on
+    // PATCH and the user wouldn't know why their pick "didn't save".
+    const { data: proj } = await supabaseRLS
+      .from('user_projects')
+      .select('name')
+      .eq('id', pipeline.row.project_id)
+      .maybeSingle<{ name: string }>();
+    const pipelineProjectName = proj?.name ?? null;
+
+    return NextResponse.json({
+      config,
+      resolvedFolder,
+      pipelineProjectId: pipeline.row.project_id,
+      pipelineProjectName,
+    });
   });
 }
 

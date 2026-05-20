@@ -81,8 +81,15 @@ export interface PipelineOutputNodeData {
   /** Dataset row id this output produced on its last successful deploy.
    *  Written by the deploy worker; re-deploys reuse the same id so
    *  downstream consumers (other pipelines, dashboards) keep their
-   *  references intact. `null` / missing until the first deploy lands. */
+   *  references intact. `null` / missing until the first deploy lands.
+   *  Set only when `kind === 'dataset'`. */
   producedDatasetId?: string | null;
+  /** Object-type id this output produced on its last successful
+   *  deploy. Same lifecycle as `producedDatasetId` but for
+   *  `kind === 'object_type'` outputs — the deploy worker upserts
+   *  into this id on re-deploys to preserve any inbound links and
+   *  the Model Manager's view of the type. */
+  producedObjectTypeId?: string | null;
   /** ISO timestamp of the last successful deploy of THIS output. Lets
    *  the canvas surface "Deployed 3m ago" instead of just "Deployed",
    *  and tells downstream views when the produced dataset was last

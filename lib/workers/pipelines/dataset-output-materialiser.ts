@@ -268,7 +268,7 @@ async function resolveUpstreamSchema(
 // User-edit projection
 // ──────────────────────────────────────────────────────────────────
 
-function applySchemaEdits(
+export function applySchemaEdits(
   upstream: SchemaColumn[],
   output: DatasetOutputNodeSpec,
 ): SchemaColumn[] {
@@ -424,6 +424,16 @@ async function createOutputDataset(
     parentId = outputParentId;
     projectId = pipelineProjectId;
   }
+
+  console.log('[PipelineDeploy] createOutputDataset:', {
+    outputName: output.name,
+    outputId: output.outputId,
+    outputParentId,
+    resolvedParentId: parentId,
+    resolvedProjectId: projectId,
+    sourceProjectId: source.project_id,
+    pipelineProjectId,
+  });
 
   const newFileRes = await client.query<{ id: string }>(
     `INSERT INTO project_files

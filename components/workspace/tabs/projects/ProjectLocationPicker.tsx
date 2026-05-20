@@ -36,6 +36,14 @@ interface ProjectLocationPickerProps {
   onSelect: (location: LocationSelection) => void;
   onClose: () => void;
   title?: string;
+  /** When set, the picker skips the project-list view and lands the
+   *  user inside this project's root straight away. The breadcrumb's
+   *  "Proyectos" link is suppressed so the user can't navigate out.
+   *  Used by callers that already know the target project (e.g. the
+   *  deploy panel — the output folder MUST live in the pipeline's
+   *  project for the server-side validator to accept it). */
+  restrictToProjectId?: string;
+  restrictToProjectName?: string;
 }
 
 interface SimpleProject {
@@ -58,16 +66,24 @@ interface SimpleFile {
 
 export default function ProjectLocationPicker({
   userId, onSelect, onClose, title = 'Seleccionar ubicación',
+  restrictToProjectId, restrictToProjectName,
 }: ProjectLocationPickerProps) {
   const [projects, setProjects] = useState<SimpleProject[]>([]);
   const [files, setFiles] = useState<SimpleFile[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Navigation state
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
-  const [selectedProjectName, setSelectedProjectName] = useState('');
+  // Navigation state — when the caller restricts to a project we
+  // seed the project selection from the prop so the user lands
+  // straight inside it instead of seeing the project-list step.
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
+    restrictToProjectId ?? null,
+  );
+  const [selectedProjectName, setSelectedProjectName] = useState(
+    restrictToProjectName ?? '',
+  );
   const [folderStack, setFolderStack] = useState<Array<{ id: string; name: string }>>([]);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const isRestricted = !!restrictToProjectId;
 
   // ── Fetch projects (root view) ──
   const fetchProjects = useCallback(async () => {
@@ -194,23 +210,25 @@ export default function ProjectLocationPicker({
 
         {/* Breadcrumb */}
         <div className={styles.locPickerBreadcrumb}>
-          <span
-            className={selectedProjectId ? styles.locPickerBreadcrumbLink : styles.locPickerBreadcrumbCurrent}
-            onClick={selectedProjectId ? handleGoRoot : undefined}
-          >
-            Proyectos
-          </span>
+          {!isRestricted && (
+            <>
+              <span
+                className={selectedProjectId ? styles.locPickerBreadcrumbLink : styles.locPickerBreadcrumbCurrent}
+                onClick={selectedProjectId ? handleGoRoot : undefined}
+              >
+                Proyectos
+              </span>
+              {selectedProjectId && <span style={{ margin: '0 2px' }}>›</span>}
+            </>
+          )}
 
           {selectedProjectId && (
-            <>
-              <span style={{ margin: '0 2px' }}>›</span>
-              <span
-                className={folderStack.length > 0 ? styles.locPickerBreadcrumbLink : styles.locPickerBreadcrumbCurrent}
-                onClick={folderStack.length > 0 ? handleGoProject : undefined}
-              >
-                {selectedProjectName}
-              </span>
-            </>
+            <span
+              className={folderStack.length > 0 ? styles.locPickerBreadcrumbLink : styles.locPickerBreadcrumbCurrent}
+              onClick={folderStack.length > 0 ? handleGoProject : undefined}
+            >
+              {selectedProjectName}
+            </span>
           )}
 
           {folderStack.map((folder, i) => (

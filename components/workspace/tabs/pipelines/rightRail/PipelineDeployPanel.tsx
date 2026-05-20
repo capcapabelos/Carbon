@@ -10,14 +10,9 @@
 // the canvas exactly without a parallel fetch.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { useUser } from '@clerk/nextjs';
 import { ChevronDown, ChevronRight, Loader2, Check } from 'lucide-react';
 import { renderIconByName } from '../../modelmanager/objecttype/IconColorPicker';
 import Tooltip from '@/components/ui/Tooltip';
-import ProjectLocationPicker, {
-  type LocationSelection,
-} from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import {
   useFlushPendingSave,
   useOutputDataUpdater,
@@ -40,11 +35,14 @@ interface DeployTask {
    *  on the leading `logic` row. Shape is shared between worker,
    *  DB, and SSE so the snapshot is consumed verbatim here. */
   outputKind?: PipelineOutputKind;
-  /** Worker stamps this on the output row once materialise commits;
-   *  the panel reads it from the SSE snapshot and patches the canvas
-   *  node live so the artifact flips to "Deployed and built" without
-   *  a reload. */
+  /** Worker stamps one of these on the output row once materialise
+   *  commits — `producedDatasetId` for `outputKind='dataset'`,
+   *  `producedObjectTypeId` for `outputKind='object_type'`. The
+   *  panel reads whichever is present from each SSE snapshot and
+   *  patches the canvas node live so the artifact flips to
+   *  "Deployed and built" without a reload. */
   producedDatasetId?: string;
+  producedObjectTypeId?: string;
 }
 
 interface LastDeployment {
@@ -56,19 +54,6 @@ interface LastDeployment {
   errorMessage: string | null;
 }
 
-interface DeployConfig {
-  outputFolderId: string | null;
-  outputFolderPath: string | null;
-  chosen: boolean;
-}
-
-type FolderMode = 'unset' | 'sameAsSource' | 'custom';
-
-interface ResolvedFolder {
-  id: string;
-  name: string;
-  parentPath: string;
-}
 
 type DeployState =
   | { status: 'idle' }
@@ -134,31 +119,12 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
   // time the worker transitions a task. The DeployingView reads from
   // `deployState` and re-renders.
   const pipelineId = usePipelineId();
-  const { user } = useUser();
-  const userId = user?.id ?? '';
   const updateOutputData = useOutputDataUpdater();
   const flushPendingSave = useFlushPendingSave();
   const [deployState, setDeployState] = useState<DeployState>({ status: 'idle' });
   const [deploymentId, setDeploymentId] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(Date.now());
   const [lastDeployment, setLastDeployment] = useState<LastDeployment | null>(null);
-  const [deployConfig, setDeployConfig] = useState<DeployConfig>({
-    outputFolderId: null,
-    outputFolderPath: null,
-    chosen: false,
-  });
-  const [resolvedFolder, setResolvedFolder] = useState<ResolvedFolder | null>(null);
-  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
-  // Confirm step — shown between the user clicking "Deploy pipeline"
-  // and the deploy actually starting. Lets them confirm / change the
-  // output folder one last time, matching the data-connection wizard
-  // pattern where the output location is a deliberate step, not a
-  // background setting. Save and deploy stays disabled until the
-  // user has explicitly assigned a mode (no silent defaulting).
-  const [deployConfirmOpen, setDeployConfirmOpen] = useState(false);
-  const [pendingMode, setPendingMode] = useState<FolderMode>('unset');
-  const [pendingFolderId, setPendingFolderId] = useState<string | null>(null);
-  const [pendingFolderPath, setPendingFolderPath] = useState<string | null>(null);
   // Track which outputIds we've already patched onto the canvas so the
   // SSE handler is idempotent — repeated `done` snapshots for the same
   // output don't re-fire the patch (cheap correctness guard).
@@ -189,108 +155,6 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
   }, [pipelineId]);
 
   useEffect(() => { void refreshLastDeployment(); }, [refreshLastDeployment]);
-
-  // Deploy-config fetcher — loads the persisted output folder choice
-  // + the freshest resolved path. Re-runs whenever the panel mounts
-  // so a folder rename / move shows up immediately.
-  const refreshDeployConfig = useCallback(async () => {
-    if (!pipelineId) return;
-    try {
-      const r = await fetch(`/api/pipelines/${pipelineId}/deploy-config`, {
-        cache: 'no-store',
-      });
-      if (!r.ok) return;
-      const j = (await r.json()) as {
-        config: DeployConfig;
-        resolvedFolder: ResolvedFolder | null;
-      };
-      setDeployConfig({
-        outputFolderId: j.config?.outputFolderId ?? null,
-        outputFolderPath: j.config?.outputFolderPath ?? null,
-        chosen: j.config?.chosen === true,
-      });
-      setResolvedFolder(j.resolvedFolder ?? null);
-    } catch { /* best-effort — chip falls back to default text */ }
-  }, [pipelineId]);
-
-  useEffect(() => { void refreshDeployConfig(); }, [refreshDeployConfig]);
-
-  const persistDeployConfig = useCallback(
-    async (next: DeployConfig) => {
-      if (!pipelineId) return;
-      // Optimistic local update so the chip swaps instantly; the PATCH
-      // round-trips in the background and refreshDeployConfig reconciles
-      // resolvedFolder afterwards.
-      setDeployConfig(next);
-      try {
-        const r = await fetch(`/api/pipelines/${pipelineId}/deploy-config`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            outputFolderId: next.outputFolderId,
-            outputFolderPath: next.outputFolderPath,
-            chosen: next.chosen,
-          }),
-        });
-        if (!r.ok) return;
-        await refreshDeployConfig();
-      } catch { /* leave optimistic state; user can retry */ }
-    },
-    [pipelineId, refreshDeployConfig],
-  );
-
-  // While the confirm step is open the picker writes to local pending
-  // state — nothing is persisted until the user clicks "Save and
-  // deploy", so closing the confirm view discards their picks.
-  const handleFolderSelected = useCallback(
-    (loc: LocationSelection) => {
-      setFolderPickerOpen(false);
-      setPendingMode('custom');
-      setPendingFolderId(loc.folderId);
-      setPendingFolderPath(loc.folderPath);
-    },
-    [],
-  );
-
-  const openDeployConfirm = useCallback(() => {
-    if (deployState.status === 'running' || !pipelineId) return;
-    // Seed pending state from the persisted choice. If user previously
-    // assigned a mode, pre-select it; otherwise leave "unset" so Save
-    // and deploy stays disabled until the user makes a deliberate pick.
-    if (deployConfig.chosen) {
-      if (deployConfig.outputFolderId) {
-        setPendingMode('custom');
-        setPendingFolderId(deployConfig.outputFolderId);
-        setPendingFolderPath(
-          resolvedFolder
-            ? joinPath(resolvedFolder.parentPath, resolvedFolder.name)
-            : deployConfig.outputFolderPath,
-        );
-      } else {
-        setPendingMode('sameAsSource');
-        setPendingFolderId(null);
-        setPendingFolderPath(null);
-      }
-    } else {
-      setPendingMode('unset');
-      setPendingFolderId(null);
-      setPendingFolderPath(null);
-    }
-    setDeployConfirmOpen(true);
-  }, [deployState.status, pipelineId, deployConfig, resolvedFolder]);
-
-  const closeDeployConfirm = useCallback(() => {
-    setDeployConfirmOpen(false);
-    setPendingMode('unset');
-    setPendingFolderId(null);
-    setPendingFolderPath(null);
-  }, []);
-
-  const handleSelectSameAsSource = useCallback(() => {
-    setPendingMode('sameAsSource');
-    setPendingFolderId(null);
-    setPendingFolderPath(null);
-  }, []);
 
   // SSE subscription. Opens once a deploymentId is set; closes when
   // either the server sends a terminal status (it closes its side)
@@ -334,6 +198,7 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
               buildState: null,
               status: 'deployed',
               producedDatasetId: t.producedDatasetId ?? null,
+              producedObjectTypeId: t.producedObjectTypeId ?? null,
               deployedAt: payload.finishedAt ?? new Date().toISOString(),
             });
           } else if (t.state === 'failed') {
@@ -399,32 +264,6 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
     });
     return () => { es.close(); };
   }, [pipelineId, deploymentId, updateOutputData, refreshLastDeployment]);
-
-  const confirmDeployAndStart = useCallback(async () => {
-    if (!pipelineId || pendingMode === 'unset') return;
-    setDeployConfirmOpen(false);
-
-    // Persist the (possibly-changed) folder choice BEFORE enqueueing
-    // the deploy — the POST /deploy route reads `deploy_config` to
-    // decide where outputs land, so the write must commit first.
-    const nextFolderId = pendingMode === 'custom' ? pendingFolderId : null;
-    const nextFolderPath = pendingMode === 'custom' ? pendingFolderPath : null;
-    const changed =
-      nextFolderId !== deployConfig.outputFolderId
-      || nextFolderPath !== deployConfig.outputFolderPath
-      || !deployConfig.chosen;
-    if (changed) {
-      await persistDeployConfig({
-        outputFolderId: nextFolderId,
-        outputFolderPath: nextFolderPath,
-        chosen: true,
-      });
-    }
-    setPendingMode('unset');
-    setPendingFolderId(null);
-    setPendingFolderPath(null);
-    await runDeploy();
-  }, [pipelineId, pendingMode, pendingFolderId, pendingFolderPath, deployConfig, persistDeployConfig]);
 
   const runDeploy = async () => {
     if (deployState.status === 'running' || !pipelineId) return;
@@ -556,42 +395,8 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
     );
   }
 
-  // Confirm step — between the user clicking "Deploy pipeline" and
-  // the build actually starting. Lets them confirm / change the
-  // output folder. The actual deploy fires from "Save and deploy"
-  // inside this view, not from the settings view's button.
-  if (deployConfirmOpen) {
-    return (
-      <>
-        <DeployConfirmView
-          targetCount={selectedCount}
-          mode={pendingMode}
-          folderPath={pendingFolderPath}
-          onPickSameAsSource={handleSelectSameAsSource}
-          onPickCustom={() => setFolderPickerOpen(true)}
-          onConfirm={confirmDeployAndStart}
-          onCancel={closeDeployConfirm}
-        />
-        {/* Picker is portalled to document.body so it escapes the
-            rail panel's transformed envelope (which converts
-            `position: fixed` into "fixed-to-ancestor"). At document
-            level it overlays the whole canvas the way the rest of
-            the workspace modals do. */}
-        {folderPickerOpen && userId && typeof document !== 'undefined' && createPortal(
-          <ProjectLocationPicker
-            userId={userId}
-            title="Select output folder"
-            onSelect={handleFolderSelected}
-            onClose={() => setFolderPickerOpen(false)}
-          />,
-          document.body,
-        )}
-      </>
-    );
-  }
 
   return (
-    <>
     <aside className={styles.panel} aria-label="Deploy pipeline">
       <header className={styles.header}>
         <h2 className={styles.title}>Deploy this pipeline</h2>
@@ -796,13 +601,13 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
               placement="top"
               maxWidth={280}
             >
-              <button type="button" className={styles.deployBtnWarn} onClick={openDeployConfirm}>
+              <button type="button" className={styles.deployBtnWarn} onClick={runDeploy}>
                 {renderIconByName('warning-sign', 13, '#fff')}
                 <span>Save and deploy</span>
               </button>
             </Tooltip>
           ) : (
-            <button type="button" className={styles.deployBtn} onClick={openDeployConfirm}>
+            <button type="button" className={styles.deployBtn} onClick={runDeploy}>
               {renderIconByName('build', 13, '#fff')}
               <span>Deploy pipeline</span>
             </button>
@@ -810,7 +615,6 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
         </div>
       </footer>
     </aside>
-    </>
   );
 }
 
@@ -965,71 +769,6 @@ function formatDeployTimestamp(iso: string): string {
   });
 }
 
-// ── Output folder chip ────────────────────────────────────────────
-// Reads cleanly in three states:
-//   • Default (no override)   → "Same folder as source datasets"
-//   • Override valid          → "/My Project/Pipeline outputs" + reset btn
-//   • Override but missing    → amber "Folder not found — outputs land
-//                                in project root" + reset btn
-function OutputFolderChip({
-  folderId, folderPath, missing, onReset,
-}: {
-  folderId: string | null;
-  folderPath: string | null;
-  missing: boolean;
-  onReset: () => void;
-}) {
-  if (!folderId) {
-    return (
-      <div className={styles.outputFolderRow}>
-        <span className={styles.outputFolderIcon}>
-          {renderIconByName('folder-close', 13, '#5c7080')}
-        </span>
-        <span className={styles.outputFolderLabel}>Same folder as source datasets</span>
-      </div>
-    );
-  }
-  if (missing) {
-    return (
-      <div className={`${styles.outputFolderRow} ${styles.outputFolderRowMissing}`}>
-        <span className={styles.outputFolderIcon}>
-          {renderIconByName('warning-sign', 13, '#b45309')}
-        </span>
-        <Tooltip
-          content="The picked folder no longer exists. Outputs will land at the project root."
-          placement="top"
-          maxWidth={260}
-        >
-          <span className={styles.outputFolderLabel}>
-            Folder not found — falling back to project root
-          </span>
-        </Tooltip>
-        <button type="button" className={styles.outputFolderReset} onClick={onReset}>
-          Reset
-        </button>
-      </div>
-    );
-  }
-  return (
-    <div className={styles.outputFolderRow}>
-      <span className={styles.outputFolderIcon}>
-        {renderIconByName('folder-close', 13, '#5c7080')}
-      </span>
-      <span className={styles.outputFolderLabel} title={folderPath ?? undefined}>
-        {folderPath ?? '/'}
-      </span>
-      <button type="button" className={styles.outputFolderReset} onClick={onReset}>
-        Reset
-      </button>
-    </div>
-  );
-}
-
-function joinPath(parent: string, name: string): string {
-  if (!parent || parent === '/') return `/${name}`;
-  return `${parent}/${name}`;
-}
-
 // ── Error message formatting ──────────────────────────────────────
 // /deploy returns JSON like `{ error: 'unknown_outputs', missing: [..] }`
 // — surfacing the raw body in the DeployingView's failed-task label
@@ -1164,136 +903,6 @@ function DeployingView({ state, nowTick, onCancel, onClose }: DeployingViewProps
         </button>
       </div>
     </aside>
-  );
-}
-
-// ── Confirm view ──────────────────────────────────────────────────
-// Replaces the settings view between "click Deploy" and "build
-// starts". Mirrors the data-connection wizard pattern: the output
-// location is a deliberate step inside the deploy flow, not a
-// background setting the user might forget. Cancel returns to
-// settings, Save and deploy commits the folder choice + enqueues.
-
-interface DeployConfirmViewProps {
-  targetCount: number;
-  mode: FolderMode;
-  folderPath: string | null;
-  onPickSameAsSource: () => void;
-  onPickCustom: () => void;
-  onConfirm: () => void;
-  onCancel: () => void;
-}
-
-function DeployConfirmView({
-  targetCount, mode, folderPath,
-  onPickSameAsSource, onPickCustom, onConfirm, onCancel,
-}: DeployConfirmViewProps) {
-  const canDeploy = mode !== 'unset';
-  return (
-    <aside className={styles.panel} aria-label="Confirm deploy">
-      <header className={styles.header}>
-        <h2 className={styles.title}>Save and deploy</h2>
-        <p className={styles.subtitle}>
-          Pick where the produced{' '}
-          {targetCount === 1 ? 'output' : `${targetCount} outputs`} should
-          land in your Files tree. The build starts as soon as you confirm.
-        </p>
-      </header>
-
-      <div className={styles.body}>
-        <section className={styles.section}>
-          <span className={styles.sectionLabel}>Output location</span>
-
-          <OptionCard
-            selected={mode === 'sameAsSource'}
-            icon={renderIconByName('folder-open', 16, '#E8A838')}
-            title="Same folder as source datasets"
-            description="Each output lands next to the dataset it was derived from."
-            onClick={onPickSameAsSource}
-          />
-
-          <OptionCard
-            selected={mode === 'custom'}
-            icon={renderIconByName('folder-open', 16, '#E8A838')}
-            title="Custom folder"
-            description={
-              mode === 'custom' && folderPath
-                ? folderPath
-                : 'Gather all outputs in one place. Pick from your Files tree.'
-            }
-            actionLabel={mode === 'custom' ? 'Change' : 'Browse…'}
-            onClick={onPickCustom}
-          />
-        </section>
-      </div>
-
-      <footer className={styles.footer}>
-        <div className={styles.actionsRow}>
-          <button type="button" className={styles.viewChangesBtn} onClick={onCancel}>
-            Cancel
-          </button>
-          {canDeploy ? (
-            <button type="button" className={styles.deployBtn} onClick={onConfirm}>
-              {renderIconByName('build', 13, '#fff')}
-              <span>Save and deploy</span>
-            </button>
-          ) : (
-            <Tooltip
-              content="Choose an output location before deploying"
-              placement="top"
-            >
-              <button type="button" className={styles.deployBtnDisabled} disabled>
-                {renderIconByName('build', 13, '#9ca3af')}
-                <span>Save and deploy</span>
-              </button>
-            </Tooltip>
-          )}
-        </div>
-      </footer>
-    </aside>
-  );
-}
-
-// ── Option card ──────────────────────────────────────────────────
-// Two-line selectable row used by the confirm view. Composes a radio
-// dot + icon + title/description + optional trailing action chip.
-// Clicking anywhere on the card selects (or, for the custom variant,
-// opens the picker). Keeps every choice visible and clickable so the
-// user never has to hunt for the picker behind a chevron.
-
-function OptionCard({
-  selected, icon, title, description, actionLabel, onClick,
-}: {
-  selected: boolean;
-  icon: React.ReactNode;
-  title: string;
-  description: string;
-  actionLabel?: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`${styles.optionCard} ${selected ? styles.optionCardSelected : ''}`}
-    >
-      <span className={selected ? styles.optionRadioOn : styles.optionRadioOff} aria-hidden />
-      <span className={styles.optionIcon}>{icon}</span>
-      <span className={styles.optionBody}>
-        <span className={styles.optionTitle}>{title}</span>
-        <span
-          className={styles.optionDescription}
-          title={description.length > 60 ? description : undefined}
-        >
-          {description}
-        </span>
-      </span>
-      {actionLabel && (
-        <span className={selected ? styles.optionActionSelected : styles.optionAction}>
-          {actionLabel}
-        </span>
-      )}
-    </button>
   );
 }
 

@@ -61,8 +61,12 @@ export interface PipelineOutputSummary {
   /** Dataset row id this output produced on its last successful
    *  deploy. `null` until first deploy lands. Used by surfaces that
    *  link out to the produced dataset (e.g. the "Open dataset"
-   *  affordance on a deployed output, deployment history rows). */
+   *  affordance on a deployed output, deployment history rows).
+   *  Set only when `kind === 'dataset'`. */
   producedDatasetId: string | null;
+  /** Object-type id this output produced. Same lifecycle as
+   *  `producedDatasetId` but for `kind === 'object_type'` outputs. */
+  producedObjectTypeId: string | null;
   /** ISO timestamp of the last successful deploy for this output.
    *  Drives the "Deployed and built" footer + the green tick badge
    *  the deploy panel's tree row shows next to deployed outputs. */
@@ -90,6 +94,7 @@ export type OutputDataPatch = Partial<
     | 'normalizedAt'
     | 'status'
     | 'producedDatasetId'
+    | 'producedObjectTypeId'
     | 'deployedAt'
     | 'buildState'
   >
@@ -195,6 +200,7 @@ export function PipelineCanvasProvider({
         hasError,
         hasWarning,
         producedDatasetId: d.producedDatasetId ?? null,
+        producedObjectTypeId: d.producedObjectTypeId ?? null,
         deployedAt: d.deployedAt ?? null,
         buildState: d.buildState ?? null,
       });

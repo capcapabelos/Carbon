@@ -142,8 +142,10 @@ export async function POST(
     // still proceeds (folded into the project-root fallback case).
     let resolvedOutputFolderId: string | null | undefined;
     const cfgFolderId = pipeline.deploy_config?.outputFolderId ?? null;
+    let validationDetail: string;
     if (!cfgFolderId) {
       resolvedOutputFolderId = undefined;
+      validationDetail = 'no_user_pick → using source parent';
     } else {
       const { data: f } = await supabaseRLS
         .from('project_files')
@@ -154,7 +156,25 @@ export async function POST(
         && f.type === 'folder'
         && f.project_id === pipeline.project_id;
       resolvedOutputFolderId = valid ? cfgFolderId : null;
+      validationDetail = !f
+        ? `folder_not_found (${cfgFolderId})`
+        : f.type !== 'folder'
+          ? `not_a_folder (type=${f.type})`
+          : f.project_id !== pipeline.project_id
+            ? `cross_project (folder.project=${f.project_id}, pipeline.project=${pipeline.project_id})`
+            : `valid → using folder ${cfgFolderId}`;
     }
+    // Surface the resolution decision in the server logs so the user
+    // can diagnose "dataset landed in wrong place" reports without
+    // having to instrument the worker. One line per deploy.
+    console.log('[PipelineDeploy] folder resolution:', {
+      pipelineId,
+      pipelineProjectId: pipeline.project_id,
+      savedDeployConfig: pipeline.deploy_config,
+      cfgFolderId,
+      validationDetail,
+      resolvedOutputFolderId,
+    });
 
     // Seed the task list: one `logic` row + one row per output, in
     // the order the user submitted. The worker flips each output's
