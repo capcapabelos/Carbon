@@ -112,6 +112,17 @@
   box-shadow: var(--ac-ring-running), var(--ac-shadow);
 }
 
+/* Warning shares the amber palette with Running — same hue tells the
+ * eye "watch this artifact" — but the badge glyph (warning-sign vs
+ * spinner) discriminates the two states at a glance. */
+.stateWarning {
+  border-color: rgba(245, 158, 11, 0.55);
+}
+.stateWarning.stateSelected {
+  border-color: #f59e0b;
+  box-shadow: var(--ac-ring-running), var(--ac-shadow);
+}
+
 .cardStatic { cursor: default; }
 .cardInteractive { cursor: pointer; }
 
@@ -218,6 +229,7 @@
  * dedicated variant — the success payload (e.g. "N columns") IS the
  * affordance; tinting it green would just be visual noise. */
 .footerError   { color: #b91c1c; font-weight: 500; }
+.footerWarning { color: #b45309; font-weight: 500; }
 .footerRunning { color: #b45309; font-weight: 500; }
 
 .footerDot {
@@ -299,6 +311,11 @@
  * through, which keeps the mark theme-aware automatically. */
 .badgeError {
   /* (intentionally bare — relies on the base .badge halo + BP glyph) */
+}
+.badgeWarning {
+  /* (intentionally bare — same halo strategy as badgeError; the BP
+   * warning-sign glyph is self-contained and reads cleanly above any
+   * canvas background.) */
 }
 
 /* Running: thin amber ring around the outline spinner. Loader2 is an

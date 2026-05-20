@@ -8,14 +8,18 @@
 // and the seeded `tasks` array, then enqueue a BullMQ job carrying
 // the deploymentId. The worker picks up the job, transitions status
 // to 'running' (stamping `started_at`), and materialises each output
-// in order — pushing per-task updates back to the row and to a Redis
-// channel the SSE endpoint streams to the frontend.
+// in order — flipping that output's task state and publishing the
+// snapshot back to Redis, which the SSE endpoint streams to the
+// frontend's DeployingView.
 //
 // The tasks shape mirrors the frontend's DeployTask exactly:
-//   { id: string; label: string; state: 'pending'|'running'|'done'|'failed';
-//     progress?: { current: number; total: number } }
-// so the SSE updates carry the full snapshot verbatim — zero shape
-// translation between worker, DB, and UI.
+//   { id, label, state: 'pending'|'running'|'done'|'failed', outputKind? }
+//
+// Seeded with one row per selected output (label = the output's
+// canvas-side name, id = `output:<outputId>`, outputKind = the
+// node's kind) + a leading `logic` row for the prep step. The SSE
+// updates carry the full snapshot verbatim — zero shape translation
+// between worker, DB, and UI.
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -23,9 +27,21 @@ import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { getPipelineDeployQueue } from '@/lib/queues/definitions';
 
+type OutputKind = 'dataset' | 'object_type' | 'time_series';
+
 interface PipelineRow {
   id: string;
   workspace_id: string;
+  project_id: string;
+  spec: PipelineSpec | null;
+  deploy_config: { outputFolderId?: string | null } | null;
+}
+
+interface PipelineSpec {
+  nodes?: Array<{
+    type?: string;
+    data?: { outputId?: string; name?: string; kind?: OutputKind };
+  }>;
 }
 
 interface DeployedRow {
@@ -36,7 +52,10 @@ interface SeedTask {
   id: string;
   label: string;
   state: 'pending' | 'running';
-  progress?: { current: number; total: number };
+  /** Discriminator + kind for output rows. Absent on the leading
+   *  `logic` row. Used by the deploy panel to render a kind icon
+   *  next to the output name. */
+  outputKind?: OutputKind;
 }
 
 export async function POST(
@@ -70,10 +89,13 @@ export async function POST(
       return NextResponse.json({ error: 'no_outputs_selected' }, { status: 400 });
     }
 
-    // Auth gate — the caller must own the pipeline.
+    // Auth gate — the caller must own the pipeline. Spec is loaded
+    // here too so we can seed the task list with real output names /
+    // kinds (no hardcoded "Building outputs (N)" copy on the frontend);
+    // deploy_config carries the user-picked output folder (or null).
     const { data: pipeline, error: pErr } = await supabaseRLS
       .from('pipelines')
-      .select('id, workspace_id')
+      .select('id, workspace_id, project_id, spec, deploy_config')
       .eq('id', pipelineId)
       .maybeSingle<PipelineRow>();
 
@@ -90,22 +112,64 @@ export async function POST(
       return NextResponse.json({ error: 'not_in_workspace' }, { status: 403 });
     }
 
-    // Seed the task list. Same two-step shape the frontend mock
-    // already expects: deploy logic for N targets, then build each
-    // output (current/total progress).
-    const targets = selectedOutputIds.length;
+    // Index the canvas's pipeline_output nodes by outputId so we can
+    // pull the user-facing name + kind onto each task row. Anything in
+    // selectedOutputIds that isn't a pipeline_output on the spec is
+    // rejected up front rather than letting the worker fail the run.
+    const byOutputId = new Map<string, { name: string; kind: OutputKind }>();
+    for (const n of pipeline.spec?.nodes ?? []) {
+      if (!n || n.type !== 'pipeline_output') continue;
+      const oid = n.data?.outputId;
+      const name = n.data?.name;
+      const kind = n.data?.kind;
+      if (!oid || !name || !kind) continue;
+      byOutputId.set(oid, { name, kind });
+    }
+    const missing = selectedOutputIds.filter((id) => !byOutputId.has(id));
+    if (missing.length > 0) {
+      return NextResponse.json(
+        { error: 'unknown_outputs', missing },
+        { status: 400 },
+      );
+    }
+
+    // Resolve the output folder, with the user's three-tier fallback:
+    //   1. No user pick      → undefined → worker uses source dataset's parent
+    //   2. User pick valid   → uuid      → worker uses that folder
+    //   3. User pick missing → null      → worker uses project root
+    // Validation happens HERE (not in the worker) so a stale picker
+    // pointing at a deleted folder fails fast at submit time but
+    // still proceeds (folded into the project-root fallback case).
+    let resolvedOutputFolderId: string | null | undefined;
+    const cfgFolderId = pipeline.deploy_config?.outputFolderId ?? null;
+    if (!cfgFolderId) {
+      resolvedOutputFolderId = undefined;
+    } else {
+      const { data: f } = await supabaseRLS
+        .from('project_files')
+        .select('id, project_id, type')
+        .eq('id', cfgFolderId)
+        .maybeSingle<{ id: string; project_id: string; type: string }>();
+      const valid = !!f
+        && f.type === 'folder'
+        && f.project_id === pipeline.project_id;
+      resolvedOutputFolderId = valid ? cfgFolderId : null;
+    }
+
+    // Seed the task list: one `logic` row + one row per output, in
+    // the order the user submitted. The worker flips each output's
+    // state as it materialises so the panel shows progress by name.
     const tasks: SeedTask[] = [
-      {
-        id: 'logic',
-        label: `Deploying logic for ${targets} target${targets === 1 ? '' : 's'}`,
-        state: 'pending',
-      },
-      {
-        id: 'build',
-        label: 'Building outputs',
-        state: 'pending',
-        progress: { current: 0, total: targets },
-      },
+      { id: 'logic', label: 'Deploy pipeline logic', state: 'pending' },
+      ...selectedOutputIds.map<SeedTask>((oid) => {
+        const meta = byOutputId.get(oid)!;
+        return {
+          id: `output:${oid}`,
+          label: meta.name,
+          state: 'pending',
+          outputKind: meta.kind,
+        };
+      }),
     ];
 
     // Insert the row first so the deploymentId exists before the
@@ -141,6 +205,7 @@ export async function POST(
           pipelineId,
           workspaceId: pipeline.workspace_id,
           selectedOutputIds,
+          outputFolderId: resolvedOutputFolderId,
         },
         { jobId: deployed.id },
       );

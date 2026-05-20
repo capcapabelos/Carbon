@@ -9,10 +9,17 @@
 // canvas-wide cache the other panels use, so the build tree mirrors
 // the canvas exactly without a parallel fetch.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useUser } from '@clerk/nextjs';
 import { ChevronDown, ChevronRight, Loader2, Check } from 'lucide-react';
 import { renderIconByName } from '../../modelmanager/objecttype/IconColorPicker';
+import Tooltip from '@/components/ui/Tooltip';
+import ProjectLocationPicker, {
+  type LocationSelection,
+} from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import {
+  useOutputDataUpdater,
   usePipelineId,
   usePipelineOutputs,
   type PipelineOutputSummary,
@@ -27,10 +34,39 @@ interface DeployTask {
   id: string;
   label: string;
   state: 'pending' | 'running' | 'done' | 'failed';
-  /** Optional progress for tasks that fan out across targets — e.g.
-   *  "Building outputs (3/12)". When absent the row is a flat one-
-   *  shot step. */
-  progress?: { current: number; total: number };
+  /** When set, this row represents one output being built — the
+   *  panel renders the matching kind icon next to its name. Absent
+   *  on the leading `logic` row. Shape is shared between worker,
+   *  DB, and SSE so the snapshot is consumed verbatim here. */
+  outputKind?: PipelineOutputKind;
+  /** Worker stamps this on the output row once materialise commits;
+   *  the panel reads it from the SSE snapshot and patches the canvas
+   *  node live so the artifact flips to "Deployed and built" without
+   *  a reload. */
+  producedDatasetId?: string;
+}
+
+interface LastDeployment {
+  id: string;
+  status: 'pending' | 'running' | 'success' | 'failed' | 'cancelled';
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
+  errorMessage: string | null;
+}
+
+interface DeployConfig {
+  outputFolderId: string | null;
+  outputFolderPath: string | null;
+  chosen: boolean;
+}
+
+type FolderMode = 'unset' | 'sameAsSource' | 'custom';
+
+interface ResolvedFolder {
+  id: string;
+  name: string;
+  parentPath: string;
 }
 
 type DeployState =
@@ -97,9 +133,34 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
   // time the worker transitions a task. The DeployingView reads from
   // `deployState` and re-renders.
   const pipelineId = usePipelineId();
+  const { user } = useUser();
+  const userId = user?.id ?? '';
+  const updateOutputData = useOutputDataUpdater();
   const [deployState, setDeployState] = useState<DeployState>({ status: 'idle' });
   const [deploymentId, setDeploymentId] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(Date.now());
+  const [lastDeployment, setLastDeployment] = useState<LastDeployment | null>(null);
+  const [deployConfig, setDeployConfig] = useState<DeployConfig>({
+    outputFolderId: null,
+    outputFolderPath: null,
+    chosen: false,
+  });
+  const [resolvedFolder, setResolvedFolder] = useState<ResolvedFolder | null>(null);
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
+  // Confirm step — shown between the user clicking "Deploy pipeline"
+  // and the deploy actually starting. Lets them confirm / change the
+  // output folder one last time, matching the data-connection wizard
+  // pattern where the output location is a deliberate step, not a
+  // background setting. Save and deploy stays disabled until the
+  // user has explicitly assigned a mode (no silent defaulting).
+  const [deployConfirmOpen, setDeployConfirmOpen] = useState(false);
+  const [pendingMode, setPendingMode] = useState<FolderMode>('unset');
+  const [pendingFolderId, setPendingFolderId] = useState<string | null>(null);
+  const [pendingFolderPath, setPendingFolderPath] = useState<string | null>(null);
+  // Track which outputIds we've already patched onto the canvas so the
+  // SSE handler is idempotent — repeated `done` snapshots for the same
+  // output don't re-fire the patch (cheap correctness guard).
+  const patchedOutputsRef = useRef<Set<string>>(new Set());
 
   // Live duration tick — only while running.
   useEffect(() => {
@@ -107,6 +168,127 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
     const id = setInterval(() => setNowTick(Date.now()), 1000);
     return () => clearInterval(id);
   }, [deployState.status]);
+
+  // "Last deployment" chip fetcher. Polls on mount + after each
+  // deploy reaches a terminal state — surfaces the most recent
+  // success / failed / cancelled status above the tabs.
+  const refreshLastDeployment = useCallback(async () => {
+    if (!pipelineId) return;
+    try {
+      const r = await fetch(`/api/pipelines/${pipelineId}/last-deployment`, {
+        cache: 'no-store',
+      });
+      if (!r.ok) return;
+      const j = (await r.json()) as { deployment: LastDeployment | null };
+      setLastDeployment(j.deployment);
+    } catch {
+      // Best-effort — leave the chip with whatever it had.
+    }
+  }, [pipelineId]);
+
+  useEffect(() => { void refreshLastDeployment(); }, [refreshLastDeployment]);
+
+  // Deploy-config fetcher — loads the persisted output folder choice
+  // + the freshest resolved path. Re-runs whenever the panel mounts
+  // so a folder rename / move shows up immediately.
+  const refreshDeployConfig = useCallback(async () => {
+    if (!pipelineId) return;
+    try {
+      const r = await fetch(`/api/pipelines/${pipelineId}/deploy-config`, {
+        cache: 'no-store',
+      });
+      if (!r.ok) return;
+      const j = (await r.json()) as {
+        config: DeployConfig;
+        resolvedFolder: ResolvedFolder | null;
+      };
+      setDeployConfig({
+        outputFolderId: j.config?.outputFolderId ?? null,
+        outputFolderPath: j.config?.outputFolderPath ?? null,
+        chosen: j.config?.chosen === true,
+      });
+      setResolvedFolder(j.resolvedFolder ?? null);
+    } catch { /* best-effort — chip falls back to default text */ }
+  }, [pipelineId]);
+
+  useEffect(() => { void refreshDeployConfig(); }, [refreshDeployConfig]);
+
+  const persistDeployConfig = useCallback(
+    async (next: DeployConfig) => {
+      if (!pipelineId) return;
+      // Optimistic local update so the chip swaps instantly; the PATCH
+      // round-trips in the background and refreshDeployConfig reconciles
+      // resolvedFolder afterwards.
+      setDeployConfig(next);
+      try {
+        const r = await fetch(`/api/pipelines/${pipelineId}/deploy-config`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            outputFolderId: next.outputFolderId,
+            outputFolderPath: next.outputFolderPath,
+            chosen: next.chosen,
+          }),
+        });
+        if (!r.ok) return;
+        await refreshDeployConfig();
+      } catch { /* leave optimistic state; user can retry */ }
+    },
+    [pipelineId, refreshDeployConfig],
+  );
+
+  // While the confirm step is open the picker writes to local pending
+  // state — nothing is persisted until the user clicks "Save and
+  // deploy", so closing the confirm view discards their picks.
+  const handleFolderSelected = useCallback(
+    (loc: LocationSelection) => {
+      setFolderPickerOpen(false);
+      setPendingMode('custom');
+      setPendingFolderId(loc.folderId);
+      setPendingFolderPath(loc.folderPath);
+    },
+    [],
+  );
+
+  const openDeployConfirm = useCallback(() => {
+    if (deployState.status === 'running' || !pipelineId) return;
+    // Seed pending state from the persisted choice. If user previously
+    // assigned a mode, pre-select it; otherwise leave "unset" so Save
+    // and deploy stays disabled until the user makes a deliberate pick.
+    if (deployConfig.chosen) {
+      if (deployConfig.outputFolderId) {
+        setPendingMode('custom');
+        setPendingFolderId(deployConfig.outputFolderId);
+        setPendingFolderPath(
+          resolvedFolder
+            ? joinPath(resolvedFolder.parentPath, resolvedFolder.name)
+            : deployConfig.outputFolderPath,
+        );
+      } else {
+        setPendingMode('sameAsSource');
+        setPendingFolderId(null);
+        setPendingFolderPath(null);
+      }
+    } else {
+      setPendingMode('unset');
+      setPendingFolderId(null);
+      setPendingFolderPath(null);
+    }
+    setDeployConfirmOpen(true);
+  }, [deployState.status, pipelineId, deployConfig, resolvedFolder]);
+
+  const closeDeployConfirm = useCallback(() => {
+    setDeployConfirmOpen(false);
+    setPendingMode('unset');
+    setPendingFolderId(null);
+    setPendingFolderPath(null);
+  }, []);
+
+  const handleSelectSameAsSource = useCallback(() => {
+    setPendingMode('sameAsSource');
+    setPendingFolderId(null);
+    setPendingFolderPath(null);
+  }, []);
 
   // SSE subscription. Opens once a deploymentId is set; closes when
   // either the server sends a terminal status (it closes its side)
@@ -126,6 +308,37 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
           errorMessage: string | null;
         };
         const startedAt = payload.startedAt ? new Date(payload.startedAt).getTime() : Date.now();
+
+        // Live-patch every output task's state onto the matching
+        // canvas node. The flow per output:
+        //   pending → no patch (default footer)
+        //   running → buildState='running' → footer shows blue
+        //             "Deploying…" + spinner
+        //   done    → buildState=null + status='deployed' →
+        //             footer shows green "Deployed and built"
+        //   failed  → buildState=null (issue-state already covers
+        //             the visual via hasError / hasWarning)
+        // patchedOutputsRef tracks completed outputs so repeated
+        // `done` snapshots don't re-fire the heavier patch.
+        for (const t of payload.tasks) {
+          if (!t.id.startsWith('output:')) continue;
+          const outputId = t.id.slice('output:'.length);
+          if (t.state === 'running') {
+            updateOutputData(outputId, { buildState: 'running' });
+          } else if (t.state === 'done') {
+            if (patchedOutputsRef.current.has(outputId)) continue;
+            patchedOutputsRef.current.add(outputId);
+            updateOutputData(outputId, {
+              buildState: null,
+              status: 'deployed',
+              producedDatasetId: t.producedDatasetId ?? null,
+              deployedAt: payload.finishedAt ?? new Date().toISOString(),
+            });
+          } else if (t.state === 'failed') {
+            updateOutputData(outputId, { buildState: null });
+          }
+        }
+
         if (payload.status === 'running' || payload.status === 'pending') {
           setDeployState({ status: 'running', startedAt, tasks: payload.tasks });
         } else if (payload.status === 'success') {
@@ -135,6 +348,7 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
             finishedAt: payload.finishedAt ? new Date(payload.finishedAt).getTime() : Date.now(),
             tasks: payload.tasks,
           });
+          void refreshLastDeployment();
         } else {
           setDeployState({
             status: 'cancelled',
@@ -142,6 +356,7 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
             finishedAt: payload.finishedAt ? new Date(payload.finishedAt).getTime() : Date.now(),
             tasks: payload.tasks,
           });
+          void refreshLastDeployment();
         }
       } catch { /* ignore malformed */ }
     });
@@ -152,28 +367,62 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
       es.close();
     });
     return () => { es.close(); };
-  }, [pipelineId, deploymentId]);
+  }, [pipelineId, deploymentId, updateOutputData, refreshLastDeployment]);
 
-  const startDeploy = async () => {
+  const confirmDeployAndStart = useCallback(async () => {
+    if (!pipelineId || pendingMode === 'unset') return;
+    setDeployConfirmOpen(false);
+
+    // Persist the (possibly-changed) folder choice BEFORE enqueueing
+    // the deploy — the POST /deploy route reads `deploy_config` to
+    // decide where outputs land, so the write must commit first.
+    const nextFolderId = pendingMode === 'custom' ? pendingFolderId : null;
+    const nextFolderPath = pendingMode === 'custom' ? pendingFolderPath : null;
+    const changed =
+      nextFolderId !== deployConfig.outputFolderId
+      || nextFolderPath !== deployConfig.outputFolderPath
+      || !deployConfig.chosen;
+    if (changed) {
+      await persistDeployConfig({
+        outputFolderId: nextFolderId,
+        outputFolderPath: nextFolderPath,
+        chosen: true,
+      });
+    }
+    setPendingMode('unset');
+    setPendingFolderId(null);
+    setPendingFolderPath(null);
+    await runDeploy();
+  }, [pipelineId, pendingMode, pendingFolderId, pendingFolderPath, deployConfig, persistDeployConfig]);
+
+  const runDeploy = async () => {
     if (deployState.status === 'running' || !pipelineId) return;
     // Optimistic switch to running so the UI flips immediately —
-    // the first SSE snapshot will replace these tasks with the
-    // server-authoritative ones.
-    const targets = selectedCount;
+    // the first SSE snapshot replaces these tasks with the server-
+    // authoritative ones (which share the exact same id/label/kind
+    // shape, so the rows hot-swap without a visual jump).
+    const outputsToShip = outputs.filter(
+      (o) => !o.hasError && selected.has(o.outputId),
+    );
+    // Fresh deploy → reset the idempotency guard for live patches.
+    patchedOutputsRef.current = new Set();
     const startedAt = Date.now();
     setDeployState({
       status: 'running',
       startedAt,
       tasks: [
-        { id: 'logic', label: `Deploying logic for ${targets} target${targets === 1 ? '' : 's'}`, state: 'running' },
-        { id: 'build', label: 'Building outputs', state: 'pending', progress: { current: 0, total: targets } },
+        { id: 'logic', label: 'Deploy pipeline logic', state: 'running' },
+        ...outputsToShip.map<DeployTask>((o) => ({
+          id: `output:${o.outputId}`,
+          label: o.name,
+          state: 'pending',
+          outputKind: o.kind,
+        })),
       ],
     });
 
     try {
-      const idsToShip = outputs
-        .filter((o) => !o.hasError && selected.has(o.outputId))
-        .map((o) => o.outputId);
+      const idsToShip = outputsToShip.map((o) => o.outputId);
       const r = await fetch(`/api/pipelines/${pipelineId}/deploy`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -201,15 +450,34 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
 
   const cancelDeploy = async () => {
     if (!pipelineId || !deploymentId) return;
+    // Optimistic flip — give the user immediate feedback. Without
+    // this the button felt unresponsive while the SSE round-trip
+    // landed (Redis publish + network + parse + state update was
+    // sometimes 1-2s). The server-pushed snapshot still arrives and
+    // will overwrite this if it carries newer info; the shape we
+    // write here matches what the cancel route writes to the row.
+    setDeployState((prev) => {
+      if (prev.status !== 'running') return prev;
+      return {
+        status: 'cancelled',
+        startedAt: prev.startedAt,
+        finishedAt: Date.now(),
+        tasks: prev.tasks.map((t) =>
+          t.state === 'pending' || t.state === 'running'
+            ? { ...t, state: 'failed' as const }
+            : t,
+        ),
+      };
+    });
     try {
       await fetch(
         `/api/pipelines/${pipelineId}/deployments/${deploymentId}/cancel`,
         { method: 'POST' },
       );
-      // SSE will push the cancelled snapshot; no local optimistic
-      // flip needed (avoids fighting the server's version).
+      void refreshLastDeployment();
     } catch {
       // Best-effort — the server's cancel is the source of truth.
+      // The optimistic flip stays; user can click Close to dismiss.
     }
   };
 
@@ -229,7 +497,42 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
     );
   }
 
+  // Confirm step — between the user clicking "Deploy pipeline" and
+  // the build actually starting. Lets them confirm / change the
+  // output folder. The actual deploy fires from "Save and deploy"
+  // inside this view, not from the settings view's button.
+  if (deployConfirmOpen) {
+    return (
+      <>
+        <DeployConfirmView
+          targetCount={selectedCount}
+          mode={pendingMode}
+          folderPath={pendingFolderPath}
+          onPickSameAsSource={handleSelectSameAsSource}
+          onPickCustom={() => setFolderPickerOpen(true)}
+          onConfirm={confirmDeployAndStart}
+          onCancel={closeDeployConfirm}
+        />
+        {/* Picker is portalled to document.body so it escapes the
+            rail panel's transformed envelope (which converts
+            `position: fixed` into "fixed-to-ancestor"). At document
+            level it overlays the whole canvas the way the rest of
+            the workspace modals do. */}
+        {folderPickerOpen && userId && typeof document !== 'undefined' && createPortal(
+          <ProjectLocationPicker
+            userId={userId}
+            title="Select output folder"
+            onSelect={handleFolderSelected}
+            onClose={() => setFolderPickerOpen(false)}
+          />,
+          document.body,
+        )}
+      </>
+    );
+  }
+
   return (
+    <>
     <aside className={styles.panel} aria-label="Deploy pipeline">
       <header className={styles.header}>
         <h2 className={styles.title}>Deploy this pipeline</h2>
@@ -240,7 +543,7 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
 
       <div className={styles.lastDeploymentRow}>
         <span className={styles.lastDeploymentLabel}>Last deployment</span>
-        <span className={styles.lastDeploymentChip}>None</span>
+        <LastDeploymentChip deployment={lastDeployment} />
       </div>
 
       <div className={styles.tabBar}>
@@ -391,24 +694,11 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
           </div>
         )}
 
-        {/* Banner — Foundry parity. Sits between the advanced
-            toggle and the action buttons; arrow points to the
-            deploy CTA so the user knows it's still actionable. */}
-        {posture === 'warn' && (
-          <div className={styles.warnBanner}>
-            <span>
-              There are warnings associated with the deployment of this pipeline.{' '}
-            </span>
-            <button
-              type="button"
-              className={styles.warnBannerLink}
-              onClick={() => setActiveTab('errors')}
-            >
-              View warnings.
-            </button>
-            <span className={styles.warnBannerArrow} />
-          </div>
-        )}
+        {/* Error banner stays persistent — it's a hard block, the
+            user must resolve before deploying. The previous warn
+            banner became a tooltip on the warn-flavoured Deploy
+            button (see below) — non-blocking context shouldn't take
+            permanent screen real estate. */}
         {posture === 'error' && (
           <div className={styles.errorBanner}>
             <span>
@@ -438,12 +728,22 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
               <span>Deploy pipeline</span>
             </button>
           ) : posture === 'warn' ? (
-            <button type="button" className={styles.deployBtnWarn} onClick={startDeploy}>
-              {renderIconByName('warning-sign', 13, '#fff')}
-              <span>Save and deploy</span>
-            </button>
+            // Warn deploy — Foundry parity. Tooltip replaces the old
+            // persistent banner: still surfaces "there are warnings"
+            // context but only on hover, so the layout stays clean
+            // and the button itself is the call-to-action.
+            <Tooltip
+              content="There are warnings associated with the deployment of this pipeline. Review them in the Errors tab."
+              placement="top"
+              maxWidth={280}
+            >
+              <button type="button" className={styles.deployBtnWarn} onClick={openDeployConfirm}>
+                {renderIconByName('warning-sign', 13, '#fff')}
+                <span>Save and deploy</span>
+              </button>
+            </Tooltip>
           ) : (
-            <button type="button" className={styles.deployBtn} onClick={startDeploy}>
+            <button type="button" className={styles.deployBtn} onClick={openDeployConfirm}>
               {renderIconByName('build', 13, '#fff')}
               <span>Deploy pipeline</span>
             </button>
@@ -451,6 +751,7 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
         </div>
       </footer>
     </aside>
+    </>
   );
 }
 
@@ -493,11 +794,21 @@ function OutputLeaf({
   disabled?: boolean;
 }) {
   const glyph = KIND_GLYPH[output.kind];
+  // Deployed outputs render a green tick-circle ahead of the kind
+  // icon — same visual the canvas node + DeployingView use, so the
+  // "this is built" signal is consistent across surfaces.
+  const isDeployed = output.status === 'deployed' || !!output.deployedAt;
   return (
     <div
       className={`${styles.treeRow} ${disabled ? styles.treeRowDisabled : ''}`}
       style={{ paddingLeft: 6 + 2 * 16 }}
-      title={disabled ? 'This output has errors that block deploy. Fix or normalise it first.' : undefined}
+      title={
+        disabled
+          ? 'This output has errors that block deploy. Fix or normalise it first.'
+          : isDeployed
+            ? `Built ${formatRelative(output.deployedAt)}`
+            : undefined
+      }
     >
       <span className={styles.treeChevronPlaceholder} />
       <input
@@ -516,6 +827,13 @@ function OutputLeaf({
         onChange={() => { /* informational — primary-build picker is forthcoming */ }}
         aria-label={`Promote ${output.name} to primary build`}
       />
+      {isDeployed && (
+        <Tooltip content="Deployed and built" placement="top">
+          <span className={styles.leafDeployedBadge} aria-label="Deployed">
+            {renderIconByName('tick-circle', 12, '#2D8659')}
+          </span>
+        </Tooltip>
+      )}
       <span className={styles.leafIcon}>
         {renderIconByName(glyph.icon, 13, glyph.color)}
       </span>
@@ -524,6 +842,145 @@ function OutputLeaf({
       </span>
     </div>
   );
+}
+
+// ── Last deployment chip ──────────────────────────────────────────
+// Replaces the hardcoded "None" pill. Colour + label derive from the
+// most-recent deployed_pipelines row for this pipeline; absent rows
+// stay neutral ("None"), terminal rows pick up status-tinted styling
+// so the eye finds the deploy state at a glance.
+
+function LastDeploymentChip({ deployment }: { deployment: LastDeployment | null }) {
+  if (!deployment) {
+    return <span className={styles.lastDeploymentChip}>None</span>;
+  }
+  const when = deployment.finishedAt ?? deployment.createdAt;
+  const label = formatDeployTimestamp(when);
+  switch (deployment.status) {
+    case 'success':
+      return (
+        <span className={styles.lastDeploymentRowChips}>
+          <span className={`${styles.lastDeploymentChip} ${styles.lastDeploymentChipSuccess}`}>
+            Succeeded
+          </span>
+          <span className={styles.lastDeploymentWhen}>{label}</span>
+        </span>
+      );
+    case 'failed':
+      return (
+        <span className={styles.lastDeploymentRowChips}>
+          <span className={`${styles.lastDeploymentChip} ${styles.lastDeploymentChipFailed}`}>
+            Failed
+          </span>
+          <span className={styles.lastDeploymentWhen}>{label}</span>
+        </span>
+      );
+    case 'cancelled':
+      return (
+        <span className={styles.lastDeploymentRowChips}>
+          <span className={`${styles.lastDeploymentChip} ${styles.lastDeploymentChipCancelled}`}>
+            Cancelled
+          </span>
+          <span className={styles.lastDeploymentWhen}>{label}</span>
+        </span>
+      );
+    case 'running':
+    case 'pending':
+    default:
+      return (
+        <span className={styles.lastDeploymentRowChips}>
+          <span className={`${styles.lastDeploymentChip} ${styles.lastDeploymentChipRunning}`}>
+            {deployment.status === 'running' ? 'Running' : 'Queued'}
+          </span>
+          <span className={styles.lastDeploymentWhen}>{label}</span>
+        </span>
+      );
+  }
+}
+
+function formatDeployTimestamp(iso: string): string {
+  const d = new Date(iso);
+  return d.toLocaleString('en-US', {
+    month: 'short', day: 'numeric', year: 'numeric',
+    hour: 'numeric', minute: '2-digit', hour12: true,
+  });
+}
+
+// ── Output folder chip ────────────────────────────────────────────
+// Reads cleanly in three states:
+//   • Default (no override)   → "Same folder as source datasets"
+//   • Override valid          → "/My Project/Pipeline outputs" + reset btn
+//   • Override but missing    → amber "Folder not found — outputs land
+//                                in project root" + reset btn
+function OutputFolderChip({
+  folderId, folderPath, missing, onReset,
+}: {
+  folderId: string | null;
+  folderPath: string | null;
+  missing: boolean;
+  onReset: () => void;
+}) {
+  if (!folderId) {
+    return (
+      <div className={styles.outputFolderRow}>
+        <span className={styles.outputFolderIcon}>
+          {renderIconByName('folder-close', 13, '#5c7080')}
+        </span>
+        <span className={styles.outputFolderLabel}>Same folder as source datasets</span>
+      </div>
+    );
+  }
+  if (missing) {
+    return (
+      <div className={`${styles.outputFolderRow} ${styles.outputFolderRowMissing}`}>
+        <span className={styles.outputFolderIcon}>
+          {renderIconByName('warning-sign', 13, '#b45309')}
+        </span>
+        <Tooltip
+          content="The picked folder no longer exists. Outputs will land at the project root."
+          placement="top"
+          maxWidth={260}
+        >
+          <span className={styles.outputFolderLabel}>
+            Folder not found — falling back to project root
+          </span>
+        </Tooltip>
+        <button type="button" className={styles.outputFolderReset} onClick={onReset}>
+          Reset
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className={styles.outputFolderRow}>
+      <span className={styles.outputFolderIcon}>
+        {renderIconByName('folder-close', 13, '#5c7080')}
+      </span>
+      <span className={styles.outputFolderLabel} title={folderPath ?? undefined}>
+        {folderPath ?? '/'}
+      </span>
+      <button type="button" className={styles.outputFolderReset} onClick={onReset}>
+        Reset
+      </button>
+    </div>
+  );
+}
+
+function joinPath(parent: string, name: string): string {
+  if (!parent || parent === '/') return `/${name}`;
+  return `${parent}/${name}`;
+}
+
+function formatRelative(iso: string | null): string {
+  if (!iso) return 'just now';
+  const diff = Date.now() - new Date(iso).getTime();
+  const s = Math.max(0, Math.floor(diff / 1000));
+  if (s < 60) return 'just now';
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return formatDeployTimestamp(iso);
 }
 
 // ── Deploying view ────────────────────────────────────────────────
@@ -586,22 +1043,21 @@ function DeployingView({ state, nowTick, onCancel, onClose }: DeployingViewProps
       <section className={styles.deployingTasks}>
         <h3 className={styles.deployingTasksTitle}>Deployment tasks</h3>
         <ul className={styles.deployingTaskList}>
-          {state.tasks.map((t) => (
-            <li key={t.id} className={styles.deployingTaskRow}>
-              <TaskBullet state={t.state} />
-              <span className={styles.deployingTaskLabel}>
-                {t.label}
-                {t.progress && t.state !== 'pending' && (
-                  <> ({t.progress.current}/{t.progress.total})</>
+          {state.tasks.map((t) => {
+            const glyph = t.outputKind ? KIND_GLYPH[t.outputKind] : null;
+            const isOutput = !!t.outputKind;
+            return (
+              <li key={t.id} className={styles.deployingTaskRow}>
+                <TaskBullet state={t.state} isOutput={isOutput} />
+                {glyph && (
+                  <span className={styles.deployingTaskKindIcon}>
+                    {renderIconByName(glyph.icon, 12, glyph.color)}
+                  </span>
                 )}
-              </span>
-              {t.id === 'build' && t.state !== 'pending' && (
-                <button type="button" className={styles.deployingTaskLink}>
-                  Build report
-                </button>
-              )}
-            </li>
-          ))}
+                <span className={styles.deployingTaskLabel}>{t.label}</span>
+              </li>
+            );
+          })}
         </ul>
       </section>
 
@@ -623,7 +1079,139 @@ function DeployingView({ state, nowTick, onCancel, onClose }: DeployingViewProps
   );
 }
 
-function TaskBullet({ state }: { state: DeployTask['state'] }) {
+// ── Confirm view ──────────────────────────────────────────────────
+// Replaces the settings view between "click Deploy" and "build
+// starts". Mirrors the data-connection wizard pattern: the output
+// location is a deliberate step inside the deploy flow, not a
+// background setting the user might forget. Cancel returns to
+// settings, Save and deploy commits the folder choice + enqueues.
+
+interface DeployConfirmViewProps {
+  targetCount: number;
+  mode: FolderMode;
+  folderPath: string | null;
+  onPickSameAsSource: () => void;
+  onPickCustom: () => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+function DeployConfirmView({
+  targetCount, mode, folderPath,
+  onPickSameAsSource, onPickCustom, onConfirm, onCancel,
+}: DeployConfirmViewProps) {
+  const canDeploy = mode !== 'unset';
+  return (
+    <aside className={styles.panel} aria-label="Confirm deploy">
+      <header className={styles.header}>
+        <h2 className={styles.title}>Save and deploy</h2>
+        <p className={styles.subtitle}>
+          Pick where the produced{' '}
+          {targetCount === 1 ? 'output' : `${targetCount} outputs`} should
+          land in your Files tree. The build starts as soon as you confirm.
+        </p>
+      </header>
+
+      <div className={styles.body}>
+        <section className={styles.section}>
+          <span className={styles.sectionLabel}>Output location</span>
+
+          <OptionCard
+            selected={mode === 'sameAsSource'}
+            icon={renderIconByName('folder-open', 16, '#E8A838')}
+            title="Same folder as source datasets"
+            description="Each output lands next to the dataset it was derived from."
+            onClick={onPickSameAsSource}
+          />
+
+          <OptionCard
+            selected={mode === 'custom'}
+            icon={renderIconByName('folder-open', 16, '#E8A838')}
+            title="Custom folder"
+            description={
+              mode === 'custom' && folderPath
+                ? folderPath
+                : 'Gather all outputs in one place. Pick from your Files tree.'
+            }
+            actionLabel={mode === 'custom' ? 'Change' : 'Browse…'}
+            onClick={onPickCustom}
+          />
+        </section>
+      </div>
+
+      <footer className={styles.footer}>
+        <div className={styles.actionsRow}>
+          <button type="button" className={styles.viewChangesBtn} onClick={onCancel}>
+            Cancel
+          </button>
+          {canDeploy ? (
+            <button type="button" className={styles.deployBtn} onClick={onConfirm}>
+              {renderIconByName('build', 13, '#fff')}
+              <span>Save and deploy</span>
+            </button>
+          ) : (
+            <Tooltip
+              content="Choose an output location before deploying"
+              placement="top"
+            >
+              <button type="button" className={styles.deployBtnDisabled} disabled>
+                {renderIconByName('build', 13, '#9ca3af')}
+                <span>Save and deploy</span>
+              </button>
+            </Tooltip>
+          )}
+        </div>
+      </footer>
+    </aside>
+  );
+}
+
+// ── Option card ──────────────────────────────────────────────────
+// Two-line selectable row used by the confirm view. Composes a radio
+// dot + icon + title/description + optional trailing action chip.
+// Clicking anywhere on the card selects (or, for the custom variant,
+// opens the picker). Keeps every choice visible and clickable so the
+// user never has to hunt for the picker behind a chevron.
+
+function OptionCard({
+  selected, icon, title, description, actionLabel, onClick,
+}: {
+  selected: boolean;
+  icon: React.ReactNode;
+  title: string;
+  description: string;
+  actionLabel?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`${styles.optionCard} ${selected ? styles.optionCardSelected : ''}`}
+    >
+      <span className={selected ? styles.optionRadioOn : styles.optionRadioOff} aria-hidden />
+      <span className={styles.optionIcon}>{icon}</span>
+      <span className={styles.optionBody}>
+        <span className={styles.optionTitle}>{title}</span>
+        <span
+          className={styles.optionDescription}
+          title={description.length > 60 ? description : undefined}
+        >
+          {description}
+        </span>
+      </span>
+      {actionLabel && (
+        <span className={selected ? styles.optionActionSelected : styles.optionAction}>
+          {actionLabel}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function TaskBullet({
+  state, isOutput,
+}: { state: DeployTask['state']; isOutput?: boolean }) {
   if (state === 'done') {
     return <Check size={13} className={styles.taskBulletDone} />;
   }
@@ -633,7 +1221,14 @@ function TaskBullet({ state }: { state: DeployTask['state'] }) {
   if (state === 'failed') {
     return <span className={styles.taskBulletFailed}>{renderIconByName('error', 13, '#c23030')}</span>;
   }
-  // pending
+  // pending — output rows already carry their kind icon next to the
+  // label, so a grey dot here just adds visual noise. Render a sized
+  // transparent placeholder so the bullet column stays aligned with
+  // the other rows; the icon "wakes up" the moment the worker flips
+  // the task to running / done / failed.
+  if (isOutput) {
+    return <span className={styles.taskBulletPlaceholder} aria-hidden />;
+  }
   return <span className={styles.taskBulletPending} />;
 }
 

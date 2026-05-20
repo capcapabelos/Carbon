@@ -38,13 +38,35 @@ export interface PipelineDeployJobData {
   pipelineId: string;
   workspaceId: string;
   selectedOutputIds: string[];
+  /** Pre-resolved output folder, set by the POST /deploy route:
+   *    `undefined` → user never picked a folder; the worker uses each
+   *                  output's source-dataset parent (current default).
+   *    `null`      → user picked a folder but it was deleted / moved
+   *                  out of the pipeline's project before submit;
+   *                  worker falls back to the project root.
+   *    `<uuid>`    → validated folder; worker uses it as the parent
+   *                  for every produced dataset's project_files row. */
+  outputFolderId?: string | null;
 }
 
 interface DeployTask {
   id: string;
   label: string;
   state: 'pending' | 'running' | 'done' | 'failed';
-  progress?: { current: number; total: number };
+  /** Discriminator + kind for output rows; absent on the leading
+   *  `logic` row. Carried through verbatim so the SSE snapshots
+   *  reach the panel with everything it needs to render. */
+  outputKind?: 'dataset' | 'object_type' | 'time_series';
+  /** Set on `output:<outputId>` rows once the worker has finished
+   *  materialising them — the produced dataset id. The deploy panel
+   *  reads this from each SSE snapshot and patches the matching
+   *  canvas node's data live, so the artifact flips to "Deployed
+   *  and built" the moment the row goes `done`. */
+  producedDatasetId?: string;
+}
+
+function outputTaskId(outputId: string): string {
+  return `output:${outputId}`;
 }
 
 interface DeployedRow {
@@ -322,6 +344,7 @@ async function materialiseOneOutput(
   workspaceId: string,
   deployedBy: string,
   outputData: PipelineOutputNodeSpecData,
+  outputFolderId: string | null | undefined,
 ): Promise<{ producedDatasetId: string }> {
   if (outputData.kind === 'object_type') {
     throw new Error(
@@ -354,6 +377,7 @@ async function materialiseOneOutput(
         workspaceId,
         deployedBy,
         output: spec,
+        outputParentId: outputFolderId,
       });
 
       await client.query('COMMIT');
@@ -468,15 +492,14 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
       }
 
       tasks = tasks.map((t) =>
-        t.id === 'logic' ? { ...t, state: 'done' }
-        : t.id === 'build' ? { ...t, state: 'running' }
-        : t,
+        t.id === 'logic' ? { ...t, state: 'done' } : t,
       );
       row = await writeTasks(deploymentId, tasks);
       await publishSnapshot(pub, deploymentId, row);
     }
 
-    // 3. Build outputs — materialise one at a time, tick progress.
+    // 3. Build outputs — materialise one at a time, flipping each
+    //    output's own task row through pending → running → done.
     //    Failures throw out of the loop so the catch below marks the
     //    deploy as failed; outputs already materialised stay committed
     //    at their new state (per-output transactions) — matches the
@@ -502,8 +525,17 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
       }
 
       const output = resolvedOutputs[i];
+      const taskId = outputTaskId(output.outputId);
+
+      // Flip this output's row to running before the heavy work — the
+      // panel reads from the SSE snapshot and lights up the spinner
+      // next to this output's name + kind icon.
+      tasks = tasks.map((t) => (t.id === taskId ? { ...t, state: 'running' } : t));
+      row = await writeTasks(deploymentId, tasks);
+      await publishSnapshot(pub, deploymentId, row);
+
       const { producedDatasetId } = await materialiseOneOutput(
-        workspaceId, deployedBy, output,
+        workspaceId, deployedBy, output, job.data.outputFolderId,
       );
       deployedPatches.push({
         outputId: output.outputId,
@@ -512,8 +544,8 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
       });
 
       tasks = tasks.map((t) =>
-        t.id === 'build' && t.progress
-          ? { ...t, progress: { ...t.progress, current: i + 1 } }
+        t.id === taskId
+          ? { ...t, state: 'done', producedDatasetId }
           : t,
       );
       row = await writeTasks(deploymentId, tasks);
@@ -526,10 +558,7 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
     //    patched fields.
     await applyDeployedPatches(pipelineId, deployedPatches);
 
-    // 5. Finalise: mark build done + status success.
-    tasks = tasks.map((t) =>
-      t.id === 'build' ? { ...t, state: 'done' } : t,
-    );
+    // 5. Finalise — tasks are already at their per-output `done` state.
     row = await finalise(deploymentId, 'success', tasks, null);
     await publishSnapshot(pub, deploymentId, row);
     workerLogger.info(

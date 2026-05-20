@@ -23,9 +23,11 @@
 
 import React, { memo } from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
+import { Loader2 } from 'lucide-react';
 import { useHoverIsland, usePipelineActions } from './PipelineCanvas';
 import { usePipelineOutputs } from './pipelineCanvasContext';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
+import Tooltip from '@/components/ui/Tooltip';
 import ArtifactEditPill from './ArtifactEditPill';
 import ArtifactCard, { ArtifactFooterDot } from './artifact/ArtifactCard';
 import styles from './pipelineCanvas.module.css';
@@ -86,6 +88,14 @@ export interface PipelineOutputNodeData {
    *  and tells downstream views when the produced dataset was last
    *  refreshed. Written by the deploy worker. */
   deployedAt?: string | null;
+  /** Transient deploy-in-flight signal. Set by the deploy panel's
+   *  SSE handler when the worker flips this output's task to
+   *  `running`, cleared when the task lands `done` / `failed`.
+   *  NOT persisted — exists only in the in-memory node state so the
+   *  canvas footer flips to "Deploying…" with a spinner while the
+   *  build is happening, then transitions to "Deployed and built"
+   *  the moment the worker finishes. */
+  buildState?: 'running' | null;
 }
 
 export interface AddedColumn {
@@ -97,9 +107,14 @@ export interface AddedColumn {
 }
 
 interface KindMeta {
-  /** Pre-rendered icon glyph at 16px — created once at module load so
-   *  every node instance reuses the same React element. */
-  icon: React.ReactNode;
+  /** "Not yet deployed" glyph — uses the `-add` suffix variant so the
+   *  pending output reads as "this will become a new X". */
+  iconPending: React.ReactNode;
+  /** "Deployed and built" glyph — bare variant matching the regular
+   *  artifact icon used elsewhere in the workspace (Datasets tab,
+   *  ObjectType tab, etc.). Drops the `+` once the artefact actually
+   *  exists in the workspace. */
+  iconDeployed: React.ReactNode;
   /** Solid colour for the icon glyph and any future kind-specific
    *  accents. */
   color: string;
@@ -108,32 +123,34 @@ interface KindMeta {
 }
 
 // Each output kind reuses a family hue + a Blueprint glyph so the
-// output reads as "this becomes an X" at a glance:
-//   dataset     → green  #2D8659 + `th-add`              (matches Datasets tab
-//                  chip + PipelineDatasetNode iconBox)
-//   object_type → amber  #E07B39 + `cube-add`            ("create a new object
-//                  type" — parallels the `-add` suffix in th-add for new
-//                  dataset, so the three sink kinds share the "new X" pattern)
-//   time_series → red    #dc2626 + `timeline-line-chart` (line-over-time is the
-//                  most universally recognized "time series" glyph in the BP
-//                  catalog — keeps the family pattern with the other two)
+// output reads as "this becomes an X" at a glance, then flips to the
+// bare equivalent ("this IS an X") once the artefact is materialised:
+//   dataset     → green  #2D8659  `th-add`     → `th`              (Datasets-tab regular icon)
+//   object_type → amber  #E07B39  `cube-add`   → `cube`            (ObjectType-tab regular icon)
+//   time_series → red    #dc2626  `timeline-line-chart` (same in both states — no `+` variant)
 const KIND_META: Record<PipelineOutputKind, KindMeta> = {
   dataset: {
-    icon:  renderIconByName('th-add', 18, '#2D8659'),
+    iconPending:  renderIconByName('th-add', 18, '#2D8659'),
+    iconDeployed: renderIconByName('th',     18, '#2D8659'),
     color: '#2D8659',
     tint:  'rgba(45, 134, 89, 0.10)',
   },
   object_type: {
-    icon:  renderIconByName('cube-add', 18, '#E07B39'),
+    iconPending:  renderIconByName('cube-add', 18, '#E07B39'),
+    iconDeployed: renderIconByName('cube',     18, '#E07B39'),
     color: '#E07B39',
     tint:  'rgba(224, 123, 57, 0.10)',
   },
   time_series: {
-    icon:  renderIconByName('timeline-line-chart', 18, '#dc2626'),
+    iconPending:  renderIconByName('timeline-line-chart', 18, '#dc2626'),
+    iconDeployed: renderIconByName('timeline-line-chart', 18, '#dc2626'),
     color: '#dc2626',
     tint:  'rgba(220, 38, 38, 0.10)',
   },
 };
+
+const DEPLOYED_GREEN = '#2D8659';
+const DEPLOYING_BLUE = '#2563eb';
 
 /** Human-readable default name per output kind. Matches the Foundry
  *  pattern — the dataset / time-series variants get a date suffix so
@@ -161,7 +178,15 @@ function PipelineOutputNodeImpl({ id, data, selected }: NodeProps<PipelineOutput
   // from the SAME pre-computed flags, so they can never disagree.
   const outputs = usePipelineOutputs();
   const summary = outputs.find((o) => o.outputId === data.outputId);
-  const hasIssues = !!(summary?.hasError || summary?.hasWarning);
+  // Error (blocking) takes priority over warning (non-blocking) so
+  // the visual state never under-reports severity. Both paint the
+  // border + badge through ArtifactCard's `state` prop — red for
+  // error, amber for warning, undecorated otherwise.
+  const issueState: 'error' | 'warning' | undefined = summary?.hasError
+    ? 'error'
+    : summary?.hasWarning
+      ? 'warning'
+      : undefined;
 
   // Open the rail-panel detail for this output. Uniform across
   // dataset / object_type / time_series — every kind has its own
@@ -172,27 +197,58 @@ function PipelineOutputNodeImpl({ id, data, selected }: NodeProps<PipelineOutput
     actions?.openOutputDetail?.(data.outputId);
   };
 
-  // Status label tracks the deploy state ONLY — the error state
-  // doesn't rewrite it. `ArtifactCard.stateError` already paints
-  // the same text red so the visual signal is carried by the
-  // border + colour, not by mutating the node's taxonomy.
-  const statusLabel = data.status === 'deployed' ? 'Deployed' : 'Not yet deployed';
+  // Once deployed: the artefact swaps to the bare regulatory icon
+  // (no `+`) and the footer goes green with a tick — the canvas reads
+  // "this artifact exists now" instead of "this pipeline will produce
+  // one". The error state still takes priority over the deployed
+  // visuals (ArtifactCard.stateError paints the border red).
+  // While the worker is actively building this output, the footer
+  // shifts to a blue "Deploying…" with a spinner. buildState wins
+  // over status='deployed' from a prior run so a re-deploy reads as
+  // "in progress" even though the previous build is still on disk.
+  const isDeploying = data.buildState === 'running';
+  const isDeployed  = !isDeploying && data.status === 'deployed';
+  const iconElement = isDeployed ? meta.iconDeployed : meta.iconPending;
 
   return (
     <div className={styles.tpNodeWrapper}>
       <ArtifactCard
         selected={selected}
         compact
-        state={hasIssues ? 'error' : undefined}
-        icon={meta.icon}
+        state={issueState}
+        icon={iconElement}
         iconTint={meta.tint}
         iconColor={meta.color}
         title={data.name}
         meta={
-          <>
-            <ArtifactFooterDot />
-            {statusLabel}
-          </>
+          isDeploying ? (
+            <>
+              <Loader2
+                size={12}
+                className={styles.outputDeployingSpinner}
+                color={DEPLOYING_BLUE}
+              />
+              <span style={{ color: DEPLOYING_BLUE, fontWeight: 500 }}>
+                Deploying…
+              </span>
+            </>
+          ) : isDeployed ? (
+            <>
+              <Tooltip content="Deployed and built" placement="top">
+                <span className={styles.outputDeployedTick}>
+                  {renderIconByName('tick-circle', 12, DEPLOYED_GREEN)}
+                </span>
+              </Tooltip>
+              <span style={{ color: DEPLOYED_GREEN, fontWeight: 500 }}>
+                Deployed and built
+              </span>
+            </>
+          ) : (
+            <>
+              <ArtifactFooterDot />
+              Not yet deployed
+            </>
+          )
         }
         onClick={() => setOpenId(islandOpen ? null : id)}
         onDoubleClick={handleOpen}

@@ -58,15 +58,40 @@ export interface PipelineOutputSummary {
    *  Normalised outputs always report both as `false`. */
   hasError: boolean;
   hasWarning: boolean;
+  /** Dataset row id this output produced on its last successful
+   *  deploy. `null` until first deploy lands. Used by surfaces that
+   *  link out to the produced dataset (e.g. the "Open dataset"
+   *  affordance on a deployed output, deployment history rows). */
+  producedDatasetId: string | null;
+  /** ISO timestamp of the last successful deploy for this output.
+   *  Drives the "Deployed and built" footer + the green tick badge
+   *  the deploy panel's tree row shows next to deployed outputs. */
+  deployedAt: string | null;
+  /** Transient — `'running'` while the worker is actively building
+   *  THIS output (set by the deploy panel's SSE handler), `null`
+   *  otherwise. Drives the artifact's "Deploying…" footer + spinner. */
+  buildState: 'running' | null;
 }
 
 /** Fields a detail view may update on an output node. PK / kind /
  *  sourceDatasetId are NOT patchable — those are decided by the
- *  canvas wiring, not the editor. */
+ *  canvas wiring, not the editor. The deploy-lifecycle fields
+ *  (`status` / `producedDatasetId` / `deployedAt`) are patched by
+ *  the deploy panel as SSE events arrive so the canvas flips to
+ *  "Deployed and built" live, without a page reload. */
 export type OutputDataPatch = Partial<
   Pick<
     PipelineOutputNodeData,
-    'name' | 'typeOverrides' | 'excludedColumns' | 'columnNames' | 'addedColumns' | 'normalizedAt'
+    | 'name'
+    | 'typeOverrides'
+    | 'excludedColumns'
+    | 'columnNames'
+    | 'addedColumns'
+    | 'normalizedAt'
+    | 'status'
+    | 'producedDatasetId'
+    | 'deployedAt'
+    | 'buildState'
   >
 >;
 
@@ -161,6 +186,9 @@ export function PipelineCanvasProvider({
         normalizedAt,
         hasError,
         hasWarning,
+        producedDatasetId: d.producedDatasetId ?? null,
+        deployedAt: d.deployedAt ?? null,
+        buildState: d.buildState ?? null,
       });
     }
     return out;
@@ -223,6 +251,16 @@ export function useUpdateOutputData(outputId: string): (patch: OutputDataPatch) 
     () => (patch: OutputDataPatch) => update?.(outputId, patch),
     [update, outputId],
   );
+}
+
+/** Unbound version of `useUpdateOutputData` — used by surfaces that
+ *  patch MANY outputs in sequence (e.g. the deploy panel iterating
+ *  per-output SSE snapshots). The caller passes the outputId on each
+ *  invocation instead of binding it once at hook creation. */
+export function useOutputDataUpdater(): (outputId: string, patch: OutputDataPatch) => void {
+  const ctx = useContext(PipelineCanvasContext);
+  const update = ctx?.updateOutputData;
+  return update ?? (() => { /* no-op outside the provider */ });
 }
 
 export function useSelectedOutput(): {

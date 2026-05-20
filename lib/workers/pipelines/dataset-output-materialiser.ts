@@ -42,6 +42,15 @@ export interface MaterialiseDatasetOutputInput {
   workspaceId: string;
   deployedBy: string;
   output: DatasetOutputNodeSpec;
+  /** Override for the produced dataset's project_files.parent_id.
+   *    `undefined` → no override; use the source dataset's parent
+   *                  folder (current default — outputs land next to
+   *                  the dataset they were derived from).
+   *    `null`      → place outputs at the project root.
+   *    `<uuid>`    → use that folder as the parent. The caller is
+   *                  expected to have already verified the folder
+   *                  exists + belongs to the right project. */
+  outputParentId?: string | null;
 }
 
 export interface MaterialiseDatasetOutputResult {
@@ -70,7 +79,7 @@ interface TransformPathOwnerRow {
 export async function materialiseDatasetOutput(
   input: MaterialiseDatasetOutputInput,
 ): Promise<MaterialiseDatasetOutputResult> {
-  const { client, workspaceId, deployedBy, output } = input;
+  const { client, workspaceId, deployedBy, output, outputParentId } = input;
 
   if (!output.sourceDatasetId) {
     throw new Error(`Output "${output.name}": no source dataset wired`);
@@ -114,6 +123,22 @@ export async function materialiseDatasetOutput(
   if (!producedDatasetId) {
     producedDatasetId = await createOutputDataset(
       client, workspaceId, sourceDataset, output, outputSchema, deployedBy,
+      outputParentId,
+    );
+  } else if (outputParentId !== undefined) {
+    // Re-deploy with an explicit folder choice: align the existing
+    // dataset's project_files row to the current `outputParentId`.
+    // Without this, the file stays in whatever folder the first
+    // deploy put it — the user changes the folder in the panel but
+    // the Files tree never moves it. `IS DISTINCT FROM` makes the
+    // UPDATE a no-op when nothing changed (so we don't bump
+    // updated_at on every re-deploy).
+    await client.query(
+      `UPDATE project_files
+          SET parent_id = $1
+        WHERE id = (SELECT file_id FROM datasets WHERE id = $2)
+          AND parent_id IS DISTINCT FROM $1`,
+      [outputParentId, producedDatasetId],
     );
   }
 
@@ -164,8 +189,18 @@ export async function materialiseDatasetOutput(
   ]);
   const rowCount = insertRes.rowCount ?? 0;
 
+  // Bring the dataset to the same "fresh + active" state ingest /
+  // polling-sync use, so the Datasets tab freshness indicator and
+  // status filters treat it equivalently to any other first-class
+  // dataset. `status='active'` is the ingest writer convention;
+  // `last_sync_at = now()` keeps the "N min ago" chip accurate.
   await client.query(
-    `UPDATE datasets SET row_count = $1 WHERE id = $2`,
+    `UPDATE datasets
+        SET row_count    = $1,
+            status       = 'active',
+            sync_error   = NULL,
+            last_sync_at = now()
+      WHERE id = $2`,
     [rowCount, producedDatasetId],
   );
 
@@ -341,12 +376,25 @@ async function createOutputDataset(
   output: DatasetOutputNodeSpec,
   outputSchema: SchemaColumn[],
   deployedBy: string,
+  outputParentId: string | null | undefined,
 ): Promise<string> {
-  const sourceFileRes = await client.query<{ parent_id: string | null }>(
-    `SELECT parent_id FROM project_files WHERE id = $1`,
-    [source.file_id],
-  );
-  const sourceParent = sourceFileRes.rows[0]?.parent_id ?? null;
+  // Three-tier parent resolution:
+  //   undefined → use the source dataset's parent (the historical
+  //               default: outputs land next to their input).
+  //   uuid      → use the validated folder picked in the deploy panel.
+  //   null      → user picked a folder but the deploy route's
+  //               validator dropped it (deleted / cross-project);
+  //               land at the project root.
+  let parentId: string | null;
+  if (outputParentId === undefined) {
+    const sourceFileRes = await client.query<{ parent_id: string | null }>(
+      `SELECT parent_id FROM project_files WHERE id = $1`,
+      [source.file_id],
+    );
+    parentId = sourceFileRes.rows[0]?.parent_id ?? null;
+  } else {
+    parentId = outputParentId;
+  }
 
   const newFileRes = await client.query<{ id: string }>(
     `INSERT INTO project_files
@@ -357,7 +405,7 @@ async function createOutputDataset(
       source.project_id,
       workspaceId,
       deployedBy,
-      sourceParent,
+      parentId,
       output.name,
       JSON.stringify({
         service: 'pipeline_output',
@@ -371,8 +419,8 @@ async function createOutputDataset(
   const newDsRes = await client.query<{ id: string }>(
     `INSERT INTO datasets
        (workspace_id, created_by, project_id, file_id, service,
-        name, display_name, schema, column_count)
-     VALUES ($1, $2, $3, $4, 'pipeline_output', $5, $5, $6, $7)
+        name, display_name, schema, column_count, status)
+     VALUES ($1, $2, $3, $4, 'pipeline_output', $5, $5, $6, $7, 'active')
      RETURNING id`,
     [
       workspaceId,

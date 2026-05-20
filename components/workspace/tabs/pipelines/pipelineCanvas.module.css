@@ -1107,6 +1107,30 @@
   flex-shrink: 0;
 }
 
+/* Tick-circle preceding the "Deployed and built" footer once the
+ * artifact has materialised. Replaces the unfilled dot so the
+ * status line reads green + checked instead of muted + pending. */
+.outputDeployedTick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 4px;
+  flex-shrink: 0;
+}
+
+/* Loader2 in front of the "Deploying…" footer while the worker is
+ * actively building this output. Same animation as the running-state
+ * badge in ArtifactCard so the canvas speaks one motion vocabulary. */
+.outputDeployingSpinner {
+  margin-right: 4px;
+  flex-shrink: 0;
+  animation: outputDeploySpin 1.1s linear infinite;
+}
+@keyframes outputDeploySpin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
 .tpNode {
   position: relative;
   background: var(--ws-bg-elevated);

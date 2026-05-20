@@ -42,6 +42,7 @@ export type ArtifactCardState =
   | 'pending'   // muted footer, no badge
   | 'running'   // amber ring + spinner badge
   | 'success'   // green-tinted footer label
+  | 'warning'   // amber ring + warning-sign badge (non-blocking issue)
   | 'error';    // red ring + alert badge
 
 export interface ArtifactCardProps {
@@ -99,10 +100,11 @@ export interface ArtifactCardProps {
 function footerClassForState(state: ArtifactCardState): string {
   // Success keeps the neutral footer colour — the "N columns" payload
   // is itself the success signal, no need to repaint it green. Only
-  // error and running shift the text colour. Idle / pending / success
-  // share the default tertiary grey.
+  // error / warning / running shift the text colour; idle / pending /
+  // success share the default tertiary grey.
   switch (state) {
     case 'error':   return styles.footerError;
+    case 'warning': return styles.footerWarning;
     case 'running': return styles.footerRunning;
     default:        return '';
   }
@@ -119,6 +121,15 @@ function defaultBadgeForState(state: ArtifactCardState): React.ReactNode | null 
       return (
         <span className={`${styles.badge} ${styles.badgeError}`}>
           {renderIconByName('error', 18, '#ef4444')}
+        </span>
+      );
+    case 'warning':
+      // Filled warning-sign in amber — same family as `error` but for
+      // non-blocking issues. The bare halo holds the glyph; no extra
+      // ring needed because the BP shape is self-contained.
+      return (
+        <span className={`${styles.badge} ${styles.badgeWarning}`}>
+          {renderIconByName('warning-sign', 18, '#f59e0b')}
         </span>
       );
     case 'running':
@@ -166,6 +177,7 @@ export function ArtifactCard({
     compact ? styles.cardCompact : '',
     selected ? styles.stateSelected : '',
     state === 'error' ? styles.stateError : '',
+    state === 'warning' ? styles.stateWarning : '',
     state === 'running' ? styles.stateRunning : '',
     isInteractive ? styles.cardInteractive : styles.cardStatic,
     className ?? '',

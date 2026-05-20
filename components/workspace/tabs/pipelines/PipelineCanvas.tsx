@@ -1986,10 +1986,25 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
     const node = (nodesRef.current ?? []).find((n) => n.id === nodeId);
     if (!node) return;
 
-    const isArtifact = node.type === 'transform_path' || node.type === 'pipeline_join';
-    const tpId = isArtifact
-      ? (node.data as { transformPathId?: string } | undefined)?.transformPathId
-      : null;
+    // Resolve which transform_paths rows back this node. Single-row
+    // artifacts (transform_path / pipeline_join) carry one
+    // `transformPathId`; pipeline_split lives as a sibling pair under
+    // one synthetic node, so we fire a DELETE per branch row so the
+    // refresh-side rehydration (which reads transform_paths.* and
+    // re-spawns nodes by `output_branch`) doesn't bring it back.
+    const data = (node.data ?? {}) as {
+      transformPathId?: string;
+      matchedTransformPathId?: string;
+      unmatchedTransformPathId?: string;
+    };
+    const tpIds: string[] = [];
+    if (node.type === 'transform_path' || node.type === 'pipeline_join') {
+      if (data.transformPathId) tpIds.push(data.transformPathId);
+    } else if (node.type === 'pipeline_split') {
+      if (data.matchedTransformPathId)   tpIds.push(data.matchedTransformPathId);
+      if (data.unmatchedTransformPathId) tpIds.push(data.unmatchedTransformPathId);
+    }
+    const isArtifact = tpIds.length > 0;
 
     // Snapshot edges that touch this node so we can roll back on
     // failure. Capturing inside the setter avoids a stale closure.
@@ -2000,12 +2015,16 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
     });
     setNodes((prev) => prev.filter((n) => n.id !== nodeId));
 
-    if (!isArtifact || !tpId) return;
+    if (!isArtifact) return;
 
     try {
-      const r = await fetch(`/api/transform-paths/${tpId}`, { method: 'DELETE' });
-      if (!r.ok && r.status !== 204 && r.status !== 404) {
-        throw new Error(`HTTP ${r.status}`);
+      const results = await Promise.all(
+        tpIds.map((id) => fetch(`/api/transform-paths/${id}`, { method: 'DELETE' })),
+      );
+      for (const r of results) {
+        if (!r.ok && r.status !== 204 && r.status !== 404) {
+          throw new Error(`HTTP ${r.status}`);
+        }
       }
       // 204 (no content) is the success shape; 404 means the row
       // was already gone — either way, the optimistic removal is
