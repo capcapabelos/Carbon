@@ -1,0 +1,47 @@
+---
+description: Node/storely-ai project architecture — read PROJECT_BRAIN.md before non-trivial work
+alwaysApply: true
+---
+
+# Node Platform — Agent Context
+
+**Read `PROJECT_BRAIN.md` at repo root** for full architecture, API map, traces, and drift notes.
+
+## What this repo is
+
+Enterprise data/automation platform: ontology + datasets + pipelines (SQL) + canvas workflows (n8n-style) + action types + Jupyter notebooks + ML + graphs. **Not** a vanilla Next.js app.
+
+## Mental model (data spine)
+
+`Credential → Dataset → Object Type → Objects → Links` — most features hang off this chain.
+
+## Where code lives
+
+- `lib/` — all core business logic (executors, nodes, pipelines, workers, ML, SDK)
+- `app/api/` — 372 route handlers; auth via `lib/graphs/auth.ts` (`requirePermission`)
+- `components/workspace/` + `components/dashboard/canvas/` — main UI
+- `services/` — ml-runner (Python), jupyterhub, kuzu-service
+- `supabase/migrations/` — schema + RLS (`user_workspace_ids()`)
+
+## Three execution paths
+
+1. **Canvas** → BullMQ `canvas-workflow-execution` → `canvas-execution-worker.ts` → `executors/registry.ts`
+2. **Action type** → `executors/actiontype/` → JSONata (`transformations/`) → delegate → OT sync
+3. **Pipeline** → sync SQL via `pipelines/runtime.ts` (no queue)
+
+## Auth (two flows)
+
+- **UI/API:** Clerk org ↔ `workspaces.slug` ↔ `workspace_id` + RLS
+- **Notebooks:** kernel JWT on `/api/sdk/v1/*` — NOT Clerk; minted at Hub spawn
+
+## Truth hierarchy
+
+Code + migrations > `docs/sdk-v1.openapi.yaml` > narrative docs. **`EVENT_SCHEMA.md` and `monitoring/README.md` are stale.**
+
+## Adding an integration
+
+`lib/nodes/<svc>.node.ts` + `lib/executors/services/<svc>.executor.ts` + register in `executors/registry.ts`.
+
+## Local dev
+
+`npm run dev:full` (Next + workers + bull-board). Workers: `scripts/start-workers.ts`.

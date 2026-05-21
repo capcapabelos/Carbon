@@ -45,8 +45,11 @@ function getHubBaseUrl(): string {
       'No Jupyter Hub URL configured. Set JUPYTERHUB_INTERNAL_URL or NEXT_PUBLIC_JUPYTER_HOST.',
     );
   }
-  return /^https?:\/\//i.test(host)
-    ? host.replace(/\/+$/, '')
+  if (/^https?:\/\//i.test(host)) {
+    return host.replace(/\/+$/, '');
+  }
+  return host.startsWith('localhost') || host.startsWith('127.0.0.1')
+    ? `http://${host}`
     : `https://${host}`;
 }
 
