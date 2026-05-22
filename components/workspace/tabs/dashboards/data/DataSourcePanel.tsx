@@ -275,12 +275,19 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
         </div>
 
         <div className={styles.filterTabs}>
+          {/* TODO: Personalization not yet implemented. Tabs are disabled. */}
           {([
             { id: 'for_you' as FilterTab, label: 'For you' },
             { id: 'all' as FilterTab, label: 'All' },
             { id: 'semantic' as FilterTab, label: 'Semantic model' },
           ]).map(t => (
-            <button key={t.id} className={`${styles.filterTab} ${filterTab === t.id ? styles.filterTabActive : ''}`} onClick={() => setFilterTab(t.id)}>
+            <button 
+              key={t.id} 
+              className={`${styles.filterTab} ${filterTab === t.id ? styles.filterTabActive : ''}`} 
+              aria-disabled="true"
+              style={{ opacity: 0.5, cursor: 'not-allowed' }}
+              title="Filter tabs are coming soon"
+            >
               {t.label}
             </button>
           ))}

@@ -27,7 +27,7 @@ import type { DashboardDataset, DashboardWidget } from '@/components/workspace/t
 // ============================================================================
 
 export type TelemetryStatus = 'success' | 'error' | 'loading';
-export type SourceKind = 'ontology_backed' | 'raw_dataset' | 'none';
+export type SourceKind = 'ontology_backed' | 'raw_dataset' | 'sql_query' | 'none';
 export type ErrorScope = 'widget' | 'builder' | 'save';
 
 type BaseEvent = {
@@ -156,6 +156,7 @@ if (typeof document !== 'undefined') {
  */
 export function deriveSourceKind(dataset: DashboardDataset | undefined): SourceKind {
   if (!dataset) return 'none';
+  if (dataset.type === 'query') return 'sql_query';
   if (dataset.sourceType === 'object_type') return 'ontology_backed';
   return 'raw_dataset';
 }

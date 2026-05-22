@@ -1558,6 +1558,9 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
     migratedRef.current = true;
     const result = migrateWidgetsToDatasets(dash.widgets, attachedSources, datasets);
     if (!result) return;
+    if (result.orphanedWidgetIds.length > 0) {
+      console.warn('[DashboardBuilder] Legacy migration: widgets with unresolvable sourceId:', result.orphanedWidgetIds);
+    }
     setDatasets(result.datasets);
     updateDash({ ...dash, widgets: result.widgets, datasets: result.datasets, updatedAt: new Date().toISOString() });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps

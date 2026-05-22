@@ -330,7 +330,8 @@ export default function WidgetChart({ widget, dataset, userId, globalFilters = [
     if (lastOutcomeKeyRef.current === key) return;
     lastOutcomeKeyRef.current = key;
     telemetry.trackRender(widget, dataset, renderOutcome);
-  }, [renderOutcome, widget, dataset, telemetry]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [renderOutcome]);
 
   // ── Text widget: no data needed ──
   if (widget.type === 'text') {

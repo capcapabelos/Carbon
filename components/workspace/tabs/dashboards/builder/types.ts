@@ -244,7 +244,7 @@ export function migrateWidgetsToDatasets(
   widgets: DashboardWidget[],
   attachedSources: AttachedSource[],
   existingDatasets: DashboardDataset[],
-): { widgets: DashboardWidget[]; datasets: DashboardDataset[] } | null {
+): { widgets: DashboardWidget[]; datasets: DashboardDataset[]; orphanedWidgetIds: string[] } | null {
   const needsMigration = widgets.some(w => !w.datasetId && (w as any).sourceId);
   if (!needsMigration) return null;
 
@@ -255,6 +255,7 @@ export function migrateWidgetsToDatasets(
   }
 
   const additionalDatasets: DashboardDataset[] = [];
+  const orphanedWidgetIds: string[] = [];
 
   const migratedWidgets = widgets.map(w => {
     const legacySourceId = (w as any).sourceId as string | undefined;
@@ -288,6 +289,8 @@ export function migrateWidgetsToDatasets(
         additionalDatasets.push(newDs);
         datasetBySourceId.set(legacySourceId, newDsId);
         dsId = newDsId;
+      } else {
+        orphanedWidgetIds.push(w.id);
       }
     }
 
@@ -295,5 +298,5 @@ export function migrateWidgetsToDatasets(
     return dsId ? { ...clean, datasetId: dsId } as DashboardWidget : clean as DashboardWidget;
   });
 
-  return { widgets: migratedWidgets, datasets: [...existingDatasets, ...additionalDatasets] };
+  return { widgets: migratedWidgets, datasets: [...existingDatasets, ...additionalDatasets], orphanedWidgetIds };
 }
