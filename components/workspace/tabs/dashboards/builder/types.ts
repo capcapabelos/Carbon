@@ -248,12 +248,13 @@ export function migrateWidgetsToDatasets(
   const needsMigration = widgets.some(w => !w.datasetId && (w as any).sourceId);
   if (!needsMigration) return null;
 
-  const datasets = [...existingDatasets];
   const datasetBySourceId = new Map<string, string>();
 
-  for (const ds of datasets) {
+  for (const ds of existingDatasets) {
     if (ds.sourceId) datasetBySourceId.set(ds.sourceId, ds.id);
   }
+
+  const additionalDatasets: DashboardDataset[] = [];
 
   const migratedWidgets = widgets.map(w => {
     const legacySourceId = (w as any).sourceId as string | undefined;
@@ -266,12 +267,13 @@ export function migrateWidgetsToDatasets(
     if (!dsId) {
       const src = attachedSources.find(s => s.id === legacySourceId);
       if (src) {
+        const newDsId = uid('ref');
         const newDs: DashboardDataset = {
-          id: uid('ref'),
+          id: newDsId,
           name: src.displayName || src.name,
           type: 'reference',
           sourceId: src.id,
-          sourceType: src.type as any,
+          sourceType: src.type,
           attachedSource: src,
           resultSchema: src.fields.map(f => ({
             name: f.name,
@@ -279,10 +281,13 @@ export function migrateWidgetsToDatasets(
             displayName: f.displayName,
             role: f.role,
           })),
+          ontology: src.type === 'object_type' && src.meta?.ontology
+            ? src.meta.ontology
+            : undefined,
         };
-        datasets.push(newDs);
-        datasetBySourceId.set(legacySourceId, newDs.id);
-        dsId = newDs.id;
+        additionalDatasets.push(newDs);
+        datasetBySourceId.set(legacySourceId, newDsId);
+        dsId = newDsId;
       }
     }
 
@@ -290,5 +295,5 @@ export function migrateWidgetsToDatasets(
     return dsId ? { ...clean, datasetId: dsId } as DashboardWidget : clean as DashboardWidget;
   });
 
-  return { widgets: migratedWidgets, datasets };
+  return { widgets: migratedWidgets, datasets: [...existingDatasets, ...additionalDatasets] };
 }

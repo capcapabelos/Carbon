@@ -26,7 +26,7 @@ import React, {
   useState, useCallback, useEffect, useRef, useMemo,
 } from 'react';
 import styles from '../dashboards.module.css';
-import { DataSourcePanel, type AttachedSource, type SourceField } from '../data';
+import { DataSourcePanel, OntologySelectionPanel, type AttachedSource, type SourceField } from '../data';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
@@ -1443,6 +1443,12 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
   useFocusTrap(dataBrowserRef, showDataBrowser);
   useEscape(() => setShowDataBrowser(false), showDataBrowser);
 
+  // ── Ontology (semantic entity) browser state ──
+  const [showOntologyBrowser, setShowOntologyBrowser] = useState(false);
+  const ontologyBrowserRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(ontologyBrowserRef, showOntologyBrowser);
+  useEscape(() => setShowOntologyBrowser(false), showOntologyBrowser);
+
   // ── Dashboard datasets (hybrid model) ──
   const [datasets, setDatasets] = useState<DashboardDataset[]>(dashboard.datasets || []);
   datasetsRef.current = datasets;
@@ -1729,7 +1735,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
     name: src.displayName || src.name,
     type: 'reference',
     sourceId: src.id,
-    sourceType: src.type as any,
+    sourceType: src.type,
     attachedSource: src,
     resultSchema: src.fields.map(f => ({
       name: f.name, type: f.dataType, displayName: f.displayName, role: f.role,
@@ -1980,7 +1986,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
         setDatasets(next);
         setSelectedDatasetId(refDs.id);
         queueMicrotask(() => {
-          updateDash({ ...dash, datasets: next, updatedAt: new Date().toISOString() });
+          updateDash({ ...dashRef.current, datasets: next, updatedAt: new Date().toISOString() });
         });
         return;
       }
@@ -1997,7 +2003,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
     }
     const refDs = datasets.find(d => d.type === 'reference' && d.sourceId === id);
     setSelectedDatasetId(refDs ? refDs.id : null);
-  }, [datasets, attachedSources, dash, updateDash]);
+  }, [datasets, attachedSources, updateDash, createRefDataset]);
 
   // ─── Real preview data — keyset-paginated (datasets-tab paradigm) ───
   // Datasets can hold millions of rows so we never scan by offset. Each page
@@ -2218,6 +2224,65 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
       });
     });
   }, [dash, updateDash, attachedSources, datasets, createRefDataset]);
+
+  // Dedicated handler for ontology panel — runs through the official adapter
+  const handleAttachOntologySources = useCallback((sources: AttachedSource[]) => {
+    if (sources.length === 0) return;
+
+    const newDatasets: DashboardDataset[] = sources.map(src => createRefDataset(src));
+
+    const nextSources = [...attachedSources, ...sources];
+    const nextDatasets = [...datasets, ...newDatasets];
+
+    setAttachedSources(nextSources);
+    setDatasets(nextDatasets);
+    const lastDs = newDatasets[newDatasets.length - 1];
+    setSelectedDatasetId(lastDs.id);
+    setPreviewSourceId(sources[sources.length - 1].id);
+
+    queueMicrotask(() => {
+      updateDash({ ...dash, attachedSources: nextSources, datasets: nextDatasets, updatedAt: new Date().toISOString() });
+    });
+  }, [dash, updateDash, attachedSources, datasets, createRefDataset]);
+
+  const handleDataBrowserConfirm = useCallback((sources: AttachedSource[]) => {
+    handleAttachSources(sources);
+    setShowDataBrowser(false);
+  }, [handleAttachSources]);
+
+  const handleDataBrowserCancel = useCallback(() => {
+    setShowDataBrowser(false);
+  }, []);
+
+  const handleOntologyBrowserConfirm = useCallback((sources: AttachedSource[]) => {
+    handleAttachOntologySources(sources);
+    setShowOntologyBrowser(false);
+  }, [handleAttachOntologySources]);
+
+  const handleOntologyBrowserCancel = useCallback(() => {
+    setShowOntologyBrowser(false);
+  }, []);
+
+  const handleLayoutChange = useCallback((nextWidgets: DashboardWidget[]) => {
+    updateDash({
+      ...dashRef.current,
+      datasets: datasetsRef.current,
+      attachedSources: attachedSourcesRef.current,
+      widgets: nextWidgets,
+      updatedAt: new Date().toISOString(),
+    });
+  }, [updateDash]);
+
+  const editorDataset = useMemo<DashboardDataset | null>(() => {
+    if (isCreatingDataset) return null;
+    if (selectedDataset?.type === 'query') return selectedDataset;
+    if (selectedDataset?.type === 'reference') return selectedDataset;
+    if (previewSource) {
+      const refDs = datasets.find(d => d.type === 'reference' && d.sourceId === previewSource.id);
+      return refDs ?? createRefDataset(previewSource);
+    }
+    return null;
+  }, [isCreatingDataset, selectedDataset, previewSource, datasets, createRefDataset]);
 
   const handleDetachSource = useCallback((srcId: string) => {
     const nextSources = attachedSources.filter(s => s.id !== srcId);
@@ -2509,9 +2574,13 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
                   <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="10" height="10" rx="1.5" /><path d="M5 7h4M7 5v4" /></svg>
                   + Create from SQL
                 </button>
-                <button className={styles.dataSidebarActionBtn} onClick={() => setShowDataBrowser(true)}>
+                <button className={styles.dataSidebarActionBtn} onClick={() => { setShowOntologyBrowser(false); setShowDataBrowser(true); }}>
                   {renderIconByName('page-layout', 13, 'currentColor')}
                   + Add data source
+                </button>
+                <button className={styles.dataSidebarActionBtn} onClick={() => { setShowDataBrowser(false); setShowOntologyBrowser(true); }}>
+                  <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="7" cy="7" r="2" /><path d="M7 1v2M7 11v2M1 7h2M11 7h2" strokeLinecap="round" /></svg>
+                  + Semantic entity
                 </button>
                 <button className={styles.dataSidebarActionBtn}>
                   <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v9A1.5 1.5 0 005 14h6a1.5 1.5 0 001.5-1.5v-9A1.5 1.5 0 0011 2z" /><path d="M8 5v4M6 7h4" /></svg>
@@ -2525,28 +2594,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
                 and render through DatasetEditorPanel.
             */}
             <DatasetEditorPanel
-                dataset={(() => {
-                  if (isCreatingDataset) return null;
-                  if (selectedDataset?.type === 'query') return selectedDataset;
-                  if (selectedDataset?.type === 'reference') return selectedDataset;
-                  if (previewSource) {
-                    // Find existing reference dataset for this source
-                    const refDs = datasets.find(d => d.type === 'reference' && d.sourceId === previewSource.id);
-                    if (refDs) return refDs;
-                    return {
-                      id: previewSource.id,
-                      name: previewSource.displayName,
-                      type: 'reference' as const,
-                      sourceId: previewSource.id,
-                      sourceType: previewSource.type as any,
-                      attachedSource: previewSource,
-                      resultSchema: previewSource.fields.map(f => ({
-                        name: f.name, type: f.dataType, displayName: f.displayName, role: f.role,
-                      })),
-                    };
-                  }
-                  return null;
-                })()}
+                dataset={editorDataset}
                 isCreating={isCreatingDataset}
                 userId={userId}
                 onSaveDataset={handleSaveDataset}
@@ -2596,7 +2644,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
               onResetDrill={resetDrill}
               onSelectWidget={setSelectedWidgetId}
               onRemoveWidget={removeWidget}
-              onLayoutChange={(nextWidgets: DashboardWidget[]) => updateDash({ ...dash, datasets, attachedSources, widgets: nextWidgets, updatedAt: new Date().toISOString() })}
+              onLayoutChange={handleLayoutChange}
               onShowWidgetPicker={() => setShowWidgetPicker(true)}
               addWidget={addWidget}
             />
@@ -2627,11 +2675,29 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
             <DataSourcePanel
               userId={userId}
               attachedSources={attachedSources}
-              onConfirm={sources => {
-                handleAttachSources(sources);
-                setShowDataBrowser(false);
-              }}
-              onCancel={() => setShowDataBrowser(false)}
+              onConfirm={handleDataBrowserConfirm}
+              onCancel={handleDataBrowserCancel}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* ── Ontology / Semantic Entity browser modal ── */}
+      {showOntologyBrowser && (
+        <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setShowOntologyBrowser(false); }}>
+          <div
+            ref={ontologyBrowserRef}
+            className={styles.modal}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add semantic entity"
+            style={{ width: 900, maxHeight: '85vh', display: 'flex', flexDirection: 'column' }}
+          >
+            <OntologySelectionPanel
+              workspaceId={dash.projectId || ''}
+              attachedSourceIds={attachedSources.map(s => s.id)}
+              onConfirm={handleOntologyBrowserConfirm}
+              onCancel={handleOntologyBrowserCancel}
             />
           </div>
         </div>

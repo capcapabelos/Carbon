@@ -32,6 +32,9 @@ export type Aggregation = 'SUM' | 'AVG' | 'COUNT' | 'MIN' | 'MAX' | 'COUNT_DISTI
 export interface WidgetDataRequest {
   userId: string;
 
+  /** Reference path type — 'dataset' uses SQL endpoint, 'object_type' uses ontology endpoint. */
+  sourceType?: 'dataset' | 'object_type';
+
   // Reference path
   sourceId?: string;
 
@@ -89,6 +92,7 @@ export interface WidgetDataContext {
 // ============================================================================
 
 const ENDPOINT = '/api/dashboards/query';
+const ENDPOINT_ONTOLOGY = '/api/dashboards/query/ontology';
 const CACHE_TTL_MS = 30_000;
 const FETCH_TIMEOUT_MS = 15_000;
 const RETRY_BACKOFF_MS = 500;
@@ -103,7 +107,7 @@ const cache = new Map<string, { data: WidgetDataResult; timestamp: number }>();
 
 function getCacheKey(req: WidgetDataRequest): string {
   return JSON.stringify({
-    s: req.sourceId, q: req.datasetQuery,
+    st: req.sourceType, s: req.sourceId, q: req.datasetQuery,
     x: req.fieldX, y: req.fieldY, c: req.fieldColor,
     sz: req.fieldSize,
     a: req.aggregation, f: req.filters, m: req.mode,
@@ -175,8 +179,11 @@ export function buildWidgetRequest(
   }
 
   if (dataset.type === 'reference' && dataset.sourceId) {
+    // sourceType: 'object_type' for ontology references, 'dataset' for SQL
+    const sourceType = dataset.sourceType === 'object_type' ? 'object_type' : 'dataset';
     return {
       ...base,
+      sourceType,
       sourceId: dataset.sourceId,
     };
   }
@@ -204,9 +211,12 @@ class QueryFetchError extends Error {
 }
 
 async function fetchOnce(req: WidgetDataRequest, signal: AbortSignal): Promise<WidgetDataResult> {
+  // Route to ontology endpoint for object_type sources, SQL endpoint otherwise
+  const endpoint = req.sourceType === 'object_type' ? ENDPOINT_ONTOLOGY : ENDPOINT;
+
   let resp: Response;
   try {
-    resp = await fetch(ENDPOINT, {
+    resp = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(req),

@@ -20,9 +20,12 @@ export function useEscape(handler: () => void, active: boolean = true): void {
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handler();
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        handler();
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, { capture: true });
+    return () => window.removeEventListener('keydown', onKey, { capture: true });
   }, [handler, active]);
 }
