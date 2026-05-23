@@ -36,26 +36,62 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { auth } from '@clerk/nextjs/server';
+import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
+import {
+  findByPlaintextToken,
+  looksLikeApiKey,
+  touchLastUsedAt,
+  type ApiKey,
+} from '@/lib/api-keys';
 
 // ── Types ──────────────────────────────────────────────────────
 
-export type Role = 'owner' | 'admin' | 'editor' | 'viewer' | 'guest';
+/**
+ * Role vocabulary used by every requirePermission check.
+ *
+ * The first five are workspace_members.role values (synced from Clerk).
+ * `api` is synthetic — assigned to requests authenticated via an
+ * `sk_live_*` API key. API-key callers can read + write tenant data
+ * but never reach `admin` actions (workspace settings, API key
+ * management, billing). The cap is enforced both here (permission
+ * matrix below) and at the RLS layer (api_keys table only exposed to
+ * owner/admin Clerk users).
+ */
+export type Role = 'owner' | 'admin' | 'editor' | 'viewer' | 'guest' | 'api';
 export type Permission = 'view' | 'write' | 'admin';
 
 type AuthFail = { ok: false; response: NextResponse };
 type AuthOkSession = { ok: true; userId: string };
 type AuthOkResource = { ok: true };
 
-/** Full workspace-scoped request context. Used by the vast majority
- *  of routes — anything that reads or writes tenant data. */
+/**
+ * Full workspace-scoped request context. Used by the vast majority
+ * of routes — anything that reads or writes tenant data.
+ *
+ * `authType` discriminates how the caller authenticated:
+ *   - `'clerk'` — a logged-in user via Clerk session JWT. `userId` is
+ *     the Clerk user id. `clerkOrgId` is populated.
+ *   - `'api_key'` — a machine-to-machine call via `Bearer sk_live_…`.
+ *     `userId` is the sentinel `api-key:<keyId>` (so audit columns
+ *     never hold an empty/null string). `clerkOrgId` is `''`. The
+ *     `apiKeyId` field is the UUID of the api_keys row.
+ *
+ * Routes that need RLS-scoped DB access should call `dbForAuth(ctx)`
+ * (in lib/db/supabase-rls.ts) which picks the right client:
+ *   - Clerk → supabaseRLS (Clerk JWT injected per query)
+ *   - API key → supabaseAdmin (bypass RLS; route MUST filter
+ *     explicitly by `workspaceId`)
+ */
 export interface WorkspaceContext {
-  userId: string;      // Clerk user_id (auth.jwt().sub)
+  userId: string;      // Clerk user_id (auth.jwt().sub) OR 'api-key:<keyId>'
   workspaceId: string; // Supabase workspaces.id (UUID)
-  clerkOrgId: string;  // Clerk org_id (for debugging / SSO-specific logic)
+  clerkOrgId: string;  // Clerk org_id (empty string for API key auth)
   role: Role;          // The member's role inside THIS workspace
+  authType: 'clerk' | 'api_key';
+  apiKeyId: string | null;
 }
 
 type AuthOkWorkspace = { ok: true } & WorkspaceContext;
@@ -75,6 +111,10 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   editor: ['view', 'write'],
   viewer: ['view'],
   guest:  ['view'],
+  // API keys can read + write tenant data but never reach `admin`:
+  // creating/revoking other keys, managing members, billing, etc.
+  // stays Clerk-admin-only by design.
+  api:    ['view', 'write'],
 } as const;
 
 export function roleHasPermission(role: Role, action: Permission): boolean {
@@ -91,22 +131,94 @@ export async function requireSession(): Promise<AuthOkSession | AuthFail> {
   return { ok: true, userId };
 }
 
+// ── API key auth (dual-auth fast path) ─────────────────────────
+
+/**
+ * Parse `Authorization: Bearer <token>` from the request. Returns the
+ * raw token string or `null` if the header is missing/malformed.
+ */
+async function readBearerToken(): Promise<string | null> {
+  try {
+    const hdrs = await headers();
+    const value = hdrs.get('authorization');
+    if (!value) return null;
+    const match = value.match(/^Bearer\s+(.+)$/i);
+    return match ? match[1]!.trim() : null;
+  } catch {
+    // headers() throws outside request scope — never our path here, but
+    // be defensive so a misuse falls through to the Clerk path cleanly.
+    return null;
+  }
+}
+
+/**
+ * Try to resolve an API-key Authorization header into a workspace
+ * context. Returns:
+ *   - WorkspaceContext on a valid, non-revoked key
+ *   - { unauthorized: true } when the header LOOKS like an API key
+ *     (`sk_live_…`) but resolution fails — caller MUST 401, NOT
+ *     fall through to Clerk (the caller explicitly chose API key
+ *     and a fallback would be confusing semantics).
+ *   - null when no API-key header is present — fall through to Clerk.
+ */
+async function tryApiKeyAuth(): Promise<
+  | WorkspaceContext
+  | { unauthorized: true }
+  | null
+> {
+  const token = await readBearerToken();
+  if (!token || !looksLikeApiKey(token)) return null;
+
+  let key: ApiKey | null;
+  try {
+    key = await findByPlaintextToken(supabaseAdmin, token);
+  } catch {
+    // DB hiccup on the lookup — fail closed.
+    return { unauthorized: true };
+  }
+  if (!key) return { unauthorized: true };
+
+  // Fire-and-forget: stamp last_used_at without blocking the request.
+  // Service-layer swallows errors internally.
+  void touchLastUsedAt(supabaseAdmin, key.id);
+
+  return {
+    userId: `api-key:${key.id}`,
+    workspaceId: key.workspaceId,
+    clerkOrgId: '',
+    role: 'api',
+    authType: 'api_key',
+    apiKeyId: key.id,
+  };
+}
+
+
 // ── requireWorkspace — session + active workspace + role ────────
 
 /**
- * Gets the full workspace context for the caller:
- *   1. Clerk JWT with a valid org_id claim (Clerk Orgs must be active)
- *   2. That Clerk org maps to a workspace row in Supabase
- *   3. The caller is a member of that workspace (has workspace_members row)
+ * Gets the full workspace context for the caller, accepting EITHER:
+ *   - An `Authorization: Bearer sk_live_…` header (API key auth), OR
+ *   - A Clerk session with an active workspace (org_id claim).
  *
- * Uses supabaseAdmin (service role) for the lookup — this is a backend
- * trust-boundary helper, and using the RLS client here would recurse
- * through user_workspace_ids() unnecessarily.
+ * API key resolution happens FIRST as a fast path — no Clerk roundtrip
+ * for machine-to-machine calls. If the header looks like an API key
+ * but resolution fails (unknown / revoked), the caller is 401'd
+ * immediately rather than falling through to Clerk; otherwise the
+ * error UX is confusing ("Bearer xxx → unauthorized via Clerk?").
  *
- * Returns the role from workspace_members — this is the authoritative
- * app-level role, richer than Clerk's admin/basic_member distinction.
+ * Clerk path is unchanged from pre-Phase-3: JWT → workspace_members
+ * lookup → role via supabaseAdmin (service role).
  */
 export async function requireWorkspace(): Promise<AuthOkWorkspace | AuthFail> {
+  const apiKeyResult = await tryApiKeyAuth();
+  if (apiKeyResult !== null) {
+    if ('unauthorized' in apiKeyResult) {
+      return { ok: false, response: JSON_401() };
+    }
+    return { ok: true, ...apiKeyResult };
+  }
+
+  // ── Clerk JWT path (unchanged) ───────────────────────────────
   const { userId, orgId } = await auth();
 
   if (!userId) return { ok: false, response: JSON_401() };
@@ -150,6 +262,8 @@ export async function requireWorkspace(): Promise<AuthOkWorkspace | AuthFail> {
         workspaceId: healed.workspaceId,
         clerkOrgId: orgId,
         role: healed.role as Role,
+        authType: 'clerk',
+        apiKeyId: null,
       };
     }
     return {
@@ -168,6 +282,8 @@ export async function requireWorkspace(): Promise<AuthOkWorkspace | AuthFail> {
     workspaceId: ws.id,
     clerkOrgId: orgId,
     role: data.role as Role,
+    authType: 'clerk',
+    apiKeyId: null,
   };
 }
 

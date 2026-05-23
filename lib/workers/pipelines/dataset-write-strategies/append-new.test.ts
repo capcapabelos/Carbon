@@ -11,9 +11,9 @@ import { apply, appendNewStrategy } from './append-new';
 import { makeMockClient, makeCtx } from './_test-helpers';
 
 const SCHEMA = [
-  { name: 'id',    type: 'Integer' },
-  { name: 'name',  type: 'String'  },
-  { name: 'email', type: 'String'  },
+  { name: 'id',    type: 'Integer', nullable: false },
+  { name: 'name',  type: 'String',  nullable: true  },
+  { name: 'email', type: 'String',  nullable: true  },
 ];
 
 describe('append-new strategy', () => {

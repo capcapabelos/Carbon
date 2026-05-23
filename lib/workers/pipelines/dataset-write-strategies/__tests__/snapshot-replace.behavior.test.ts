@@ -23,8 +23,8 @@ import type { DatasetOutputNodeSpec } from '../../dataset-output-materialiser';
 import { createPgFixture, type PgFixture, SOURCE_DS_ID, TARGET_DS_ID, TXN_ID } from './pg-fixture';
 
 const upstreamSchema = [
-  { name: 'id',    type: 'String' },
-  { name: 'value', type: 'String' },
+  { name: 'id',    type: 'String', nullable: false },
+  { name: 'value', type: 'String', nullable: true  },
 ];
 const outputSchema = upstreamSchema;
 const output: DatasetOutputNodeSpec = {
@@ -136,9 +136,9 @@ describe('snapshot_replace behavior (pglite)', () => {
 
   it('honours composite PK: dedupes by tuple (id, region)', async () => {
     const schemaWithRegion = [
-      { name: 'id',     type: 'String' },
-      { name: 'region', type: 'String' },
-      { name: 'value',  type: 'String' },
+      { name: 'id',     type: 'String', nullable: false },
+      { name: 'region', type: 'String', nullable: false },
+      { name: 'value',  type: 'String', nullable: true  },
     ];
     await fx.seedRows(TARGET_DS_ID, [
       { id: 'A', region: 'EU', value: 'a-eu' },

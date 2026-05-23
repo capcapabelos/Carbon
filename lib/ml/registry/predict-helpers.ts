@@ -97,6 +97,31 @@ export function deriveTaskFromAlgorithm(algorithm: SupportedAlgorithm): Supporte
 }
 
 
+/** Type-guard for narrowing a string (from DB or env) into a
+ *  SupportedAlgorithm. Used by /predict to validate the algorithm
+ *  pulled out of either version.algorithm (string|null, stamped by
+ *  the validate worker) or training_runs.config.algorithm. */
+export function isSupportedAlgorithm(value: string): value is SupportedAlgorithm {
+  return Object.prototype.hasOwnProperty.call(ALGORITHM_TO_TASK, value);
+}
+
+
+/** Assert + narrow. Throws RegistryError with a clear code when the
+ *  registered algorithm string isn't one of the supported adapters. */
+export function assertSupportedAlgorithm(
+  value: string,
+  detail: string,
+): SupportedAlgorithm {
+  if (!isSupportedAlgorithm(value)) {
+    throw new RegistryError(
+      'RUN_LOOKUP_FAILED',
+      `algorithm '${value}' is not in the supported adapter set (${detail})`,
+    );
+  }
+  return value;
+}
+
+
 /**
  * Read the algorithm name from the training run associated with a
  * version. Required because :class:`ml_model_versions` doesn't

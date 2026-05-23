@@ -12,9 +12,9 @@ import { apply, snapshotReplaceStrategy } from './snapshot-replace';
 import { makeMockClient, makeCtx } from './_test-helpers';
 
 const SCHEMA = [
-  { name: 'id',     type: 'Integer' },
-  { name: 'name',   type: 'String'  },
-  { name: 'region', type: 'String'  },
+  { name: 'id',     type: 'Integer', nullable: false },
+  { name: 'name',   type: 'String',  nullable: true  },
+  { name: 'region', type: 'String',  nullable: true  },
 ];
 
 const ZERO_STATS = {

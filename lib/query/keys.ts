@@ -73,6 +73,17 @@ export const keys = {
       ['notebooks', notebookId, 'kernel-status'] as const,
   },
 
+  // ── API keys (workspace-scoped sk_live_*) ─────────────────────
+  // Mutations on api_keys (create/revoke) invalidate `list` so the
+  // picker + manage modal re-fetch and re-render. There's no
+  // per-workspace key because every authenticated route reads from
+  // its caller's workspace via RLS — adding the workspaceId would
+  // just clutter the cache.
+  apiKeys: {
+    all: ['api-keys'] as const,
+    list: ['api-keys', 'list'] as const,
+  },
+
   // ── Future: datasets, ontology, libraries ─────────────────────
   // Uncomment and extend as panels migrate to React Query.
   // datasets: {

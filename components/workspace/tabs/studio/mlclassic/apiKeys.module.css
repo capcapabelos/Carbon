@@ -1,0 +1,862 @@
+/* ═══════════════════════════════════════════════════════════════════
+   apiKeys.module.css — styling for the API-key UI surfaces.
+
+   Scope: bits that don't have a reusable counterpart in
+   mlModelWizard.module.css. Shared scaffolding (modal overlay,
+   header, footer, primary/cancel buttons) is taken straight from
+   mlModelWizard's promoteModal* / reviewModal* classes.
+   ═══════════════════════════════════════════════════════════════════ */
+
+
+/* ── Create-key modal: name input ────────────────────────────────── */
+
+.fieldLabel {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #5c7080;
+  margin-bottom: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+:global(.dark) .fieldLabel { color: #8a9ba8; }
+
+.nameInput {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid #d2d6db;
+  border-radius: 4px;
+  font-size: 13px;
+  font-family: inherit;
+  color: #1c2127;
+  background: #fff;
+  outline: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+.nameInput:focus {
+  border-color: #2d72d2;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.15);
+}
+:global(.dark) .nameInput {
+  background: #2a2f36;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #f5f6f7;
+}
+:global(.dark) .nameInput:focus {
+  border-color: #4c90f0;
+  box-shadow: 0 0 0 2px rgba(76, 144, 240, 0.20);
+}
+
+.fieldHint {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: #5c7080;
+}
+:global(.dark) .fieldHint { color: #8a9ba8; }
+
+
+/* ── Create-key modal: show-once token ───────────────────────────── */
+
+.warningBox {
+  display: flex;
+  gap: 10px;
+  padding: 11px 13px;
+  background: rgba(220, 96, 80, 0.08);
+  border: 1px solid rgba(220, 96, 80, 0.30);
+  border-radius: 5px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #6e2418;
+}
+:global(.dark) .warningBox {
+  background: rgba(220, 96, 80, 0.12);
+  border-color: rgba(220, 96, 80, 0.40);
+  color: #f0a89c;
+}
+
+.warningIcon {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: #c23030;
+}
+:global(.dark) .warningIcon { color: #f06868; }
+
+.warningText {
+  flex: 1;
+}
+.warningTextTitle {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+/* The plaintext token. Mono, selectable, no wrap so the user sees
+   the whole thing at once. Read-only — the user only copies. */
+.tokenRow {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  background: #f6f7f9;
+  border: 1px solid #d2d6db;
+  border-radius: 4px;
+  overflow: hidden;
+}
+:global(.dark) .tokenRow {
+  background: #14181d;
+  border-color: rgba(255, 255, 255, 0.10);
+}
+
+.tokenInput {
+  flex: 1;
+  padding: 10px 12px;
+  border: none;
+  background: transparent;
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  color: #1c2127;
+  outline: none;
+  user-select: all;
+  letter-spacing: -0.1px;
+}
+:global(.dark) .tokenInput { color: #f5f6f7; }
+
+.tokenCopyBtn {
+  padding: 0 14px;
+  border: none;
+  border-left: 1px solid #d2d6db;
+  background: #fff;
+  color: #2d72d2;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background .15s, color .15s;
+}
+.tokenCopyBtn:hover { background: #e8f0fb; }
+.tokenCopyBtn.tokenCopyBtnCopied {
+  color: #1c8f5a;
+  background: #e6f6ec;
+}
+:global(.dark) .tokenCopyBtn {
+  background: #2a2f36;
+  border-left-color: rgba(255, 255, 255, 0.10);
+  color: #4c90f0;
+}
+:global(.dark) .tokenCopyBtn:hover { background: #343a42; }
+:global(.dark) .tokenCopyBtn.tokenCopyBtnCopied {
+  background: #1a3528;
+  color: #43c87f;
+}
+
+.usageHint {
+  font-size: 11.5px;
+  color: #5c7080;
+  line-height: 1.4;
+}
+:global(.dark) .usageHint { color: #8a9ba8; }
+.usageHint code {
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  padding: 1px 4px;
+  background: #eef0f3;
+  border-radius: 3px;
+}
+:global(.dark) .usageHint code {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+
+/* ── Manage modal: list of keys ──────────────────────────────────── */
+
+.manageCard {
+  width: min(680px, 92vw);
+  background: #fff;
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  max-height: 80vh;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.30);
+  overflow: hidden;
+}
+:global(.dark) .manageCard {
+  background: #1c2127;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+.manageToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid #dce0e5;
+  background: #f8f9fa;
+  font-size: 12px;
+  color: #5c7080;
+}
+:global(.dark) .manageToolbar {
+  background: #181b20;
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #8a9ba8;
+}
+
+.manageToolbarLeft {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.manageCapBadge {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .manageCapBadge { color: #f5f6f7; }
+.manageCapBadgeWarn { color: #c23030; }
+:global(.dark) .manageCapBadgeWarn { color: #f06868; }
+
+.manageToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 12px;
+}
+.manageToggle input { margin: 0; cursor: pointer; }
+
+.manageCreateBtn {
+  padding: 5px 12px;
+  border: 1px solid #2d72d2;
+  background: #2d72d2;
+  color: #fff;
+  border-radius: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .12s;
+}
+.manageCreateBtn:hover { background: #215db0; }
+.manageCreateBtn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.manageList {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.manageEmpty {
+  padding: 40px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: #5c7080;
+}
+:global(.dark) .manageEmpty { color: #8a9ba8; }
+
+.manageRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) 1.4fr 1fr 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid #f0f2f5;
+  font-size: 12.5px;
+}
+:global(.dark) .manageRow {
+  border-bottom-color: rgba(255, 255, 255, 0.04);
+}
+.manageRow:last-child { border-bottom: none; }
+.manageRowRevoked {
+  opacity: 0.55;
+}
+
+.manageRowName {
+  font-weight: 600;
+  color: #1c2127;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:global(.dark) .manageRowName { color: #f5f6f7; }
+
+.manageRowToken {
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  color: #5c7080;
+  letter-spacing: -0.1px;
+}
+:global(.dark) .manageRowToken { color: #8a9ba8; }
+
+.manageRowMeta {
+  font-size: 11.5px;
+  color: #5c7080;
+}
+:global(.dark) .manageRowMeta { color: #8a9ba8; }
+.manageRowMetaNever { font-style: italic; opacity: 0.7; }
+
+.manageRowRevokedBadge {
+  display: inline-block;
+  padding: 1px 7px;
+  background: #f0f2f5;
+  color: #5c7080;
+  border-radius: 9px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+:global(.dark) .manageRowRevokedBadge {
+  background: rgba(255, 255, 255, 0.08);
+  color: #8a9ba8;
+}
+
+.manageRowRevokeBtn {
+  padding: 4px 10px;
+  border: 1px solid #d2d6db;
+  background: #fff;
+  color: #c23030;
+  border-radius: 3px;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.manageRowRevokeBtn:hover {
+  background: #c23030;
+  color: #fff;
+  border-color: #c23030;
+}
+.manageRowRevokeBtn:disabled { opacity: 0.5; cursor: not-allowed; }
+.manageRowRevokeBtnArmed {
+  background: #c23030;
+  color: #fff;
+  border-color: #c23030;
+}
+:global(.dark) .manageRowRevokeBtn {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #f06868;
+}
+:global(.dark) .manageRowRevokeBtn:hover {
+  background: #c23030;
+  color: #fff;
+}
+
+
+/* ── ApiKeyPicker (inline in LiveDeploymentTab) ──────────────────── */
+
+.pickerRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: #f8f9fa;
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  font-size: 12.5px;
+  margin-bottom: 12px;
+}
+:global(.dark) .pickerRow {
+  background: rgba(255, 255, 255, 0.025);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.pickerLabel {
+  font-weight: 600;
+  color: #5c7080;
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+}
+:global(.dark) .pickerLabel { color: #8a9ba8; }
+
+.pickerSelect {
+  flex: 1;
+  max-width: 280px;
+  padding: 5px 8px;
+  border: 1px solid #d2d6db;
+  background: #fff;
+  color: #1c2127;
+  border-radius: 3px;
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.pickerSelect:focus {
+  outline: none;
+  border-color: #2d72d2;
+}
+:global(.dark) .pickerSelect {
+  background: #2a2f36;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #f5f6f7;
+}
+
+.pickerEmpty {
+  flex: 1;
+  font-size: 12.5px;
+  color: #5c7080;
+}
+:global(.dark) .pickerEmpty { color: #8a9ba8; }
+
+.pickerLink {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #2d72d2;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  text-decoration: none;
+}
+.pickerLink:hover { text-decoration: underline; }
+:global(.dark) .pickerLink { color: #4c90f0; }
+
+.pickerSessionTag {
+  display: inline-block;
+  padding: 1px 6px;
+  background: rgba(28, 143, 90, 0.15);
+  color: #1c8f5a;
+  font-size: 10.5px;
+  font-weight: 600;
+  border-radius: 9px;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+:global(.dark) .pickerSessionTag {
+  background: rgba(67, 200, 127, 0.18);
+  color: #43c87f;
+}
+
+
+/* ── Snippet language tabs (cURL | Python | JavaScript) ─────────── */
+
+.langTabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  background: #f6f7f9;
+  padding: 2px;
+  margin-right: 8px;
+}
+:global(.dark) .langTabs {
+  border-color: rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.langTab {
+  padding: 3px 10px;
+  border: none;
+  background: transparent;
+  color: #5c7080;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  border-radius: 3px;
+  transition: background .12s, color .12s;
+  letter-spacing: 0.1px;
+}
+.langTab:hover:not(.langTabActive) {
+  color: #1c2127;
+}
+.langTabActive {
+  background: #fff;
+  color: #1c2127;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+:global(.dark) .langTab { color: #8a9ba8; }
+:global(.dark) .langTab:hover:not(.langTabActive) { color: #f5f6f7; }
+:global(.dark) .langTabActive {
+  background: rgba(255, 255, 255, 0.10);
+  color: #f5f6f7;
+  box-shadow: none;
+}
+
+
+/* ── Contextual hint line below the snippet ─────────────────────── */
+
+.snippetHint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  font-size: 11.5px;
+  color: #5c7080;
+  border-top: 1px solid #f0f2f5;
+  background: #fafbfc;
+  border-bottom-left-radius: 4px;
+  border-bottom-right-radius: 4px;
+  line-height: 1.5;
+}
+:global(.dark) .snippetHint {
+  color: #8a9ba8;
+  border-top-color: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.025);
+}
+.snippetHintIcon {
+  flex-shrink: 0;
+  width: 13px;
+  height: 13px;
+  opacity: 0.65;
+}
+.snippetHint code {
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  padding: 1px 5px;
+  background: #eef0f3;
+  border-radius: 3px;
+  color: #1c2127;
+}
+:global(.dark) .snippetHint code {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f5f6f7;
+}
+.snippetHintWarn {
+  color: #8a4a07;
+  background: rgba(245, 158, 11, 0.08);
+  border-top-color: rgba(245, 158, 11, 0.20);
+}
+:global(.dark) .snippetHintWarn {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.10);
+  border-top-color: rgba(245, 158, 11, 0.20);
+}
+.snippetHintReady {
+  color: #1c8f5a;
+  background: rgba(28, 143, 90, 0.06);
+  border-top-color: rgba(28, 143, 90, 0.20);
+}
+:global(.dark) .snippetHintReady {
+  color: #43c87f;
+  background: rgba(67, 200, 127, 0.08);
+  border-top-color: rgba(67, 200, 127, 0.20);
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════
+   ApiKeyPicker — elegant card replacing the old single-row pickerRow.
+   Three visual states:
+     1. empty   → centered icon + CTA "Create your first key"
+     2. linked  → key info + "Switch / Manage" actions (no realToken)
+     3. ready   → key info + isolated token row with Copy button
+   ═══════════════════════════════════════════════════════════════════ */
+
+.card {
+  display: flex;
+  gap: 14px;
+  padding: 14px 16px;
+  background: #fff;
+  border: 1px solid #dce0e5;
+  border-radius: 6px;
+  margin-bottom: 14px;
+  transition: border-color .15s, background .15s;
+}
+:global(.dark) .card {
+  background: #1c2127;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.cardEmpty {
+  /* Faint dashed border in empty state — visually invites action
+     without the weight of a real container. */
+  border-style: dashed;
+  background: #fafbfc;
+}
+:global(.dark) .cardEmpty {
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.cardReady {
+  /* Subtle green tint when a usable token is in memory. Matches the
+     "Ready" hint badge below the snippet for a coherent affordance. */
+  border-color: rgba(28, 143, 90, 0.28);
+  background: linear-gradient(to bottom, rgba(28, 143, 90, 0.025), #fff);
+}
+:global(.dark) .cardReady {
+  border-color: rgba(67, 200, 127, 0.28);
+  background: linear-gradient(to bottom, rgba(67, 200, 127, 0.04), #1c2127);
+}
+
+
+/* ── Lock icon + body layout ─────────────────────────────────────── */
+
+.cardIconWrap {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: rgba(45, 114, 210, 0.10);
+  color: #2d72d2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+}
+:global(.dark) .cardIconWrap {
+  background: rgba(76, 144, 240, 0.15);
+  color: #4c90f0;
+}
+.cardEmpty .cardIconWrap {
+  background: rgba(0, 0, 0, 0.04);
+  color: #5c7080;
+}
+:global(.dark) .cardEmpty .cardIconWrap {
+  background: rgba(255, 255, 255, 0.05);
+  color: #8a9ba8;
+}
+.cardReady .cardIconWrap {
+  background: rgba(28, 143, 90, 0.15);
+  color: #1c8f5a;
+}
+:global(.dark) .cardReady .cardIconWrap {
+  background: rgba(67, 200, 127, 0.18);
+  color: #43c87f;
+}
+
+.cardBody {
+  flex: 1;
+  min-width: 0;       /* allow inner text to shrink + ellipsize */
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cardTopRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cardName {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1c2127;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:global(.dark) .cardName { color: #f5f6f7; }
+
+.cardEmptyName {
+  font-weight: 500;
+  color: #5c7080;
+  font-size: 13.5px;
+}
+:global(.dark) .cardEmptyName { color: #8a9ba8; }
+
+.cardSubtle {
+  font-size: 11.5px;
+  color: #5c7080;
+  line-height: 1.45;
+}
+:global(.dark) .cardSubtle { color: #8a9ba8; }
+
+
+/* ── Status badges ────────────────────────────────────────────────── */
+
+.cardBadge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 9px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  font-variant-numeric: tabular-nums;
+}
+.cardBadgeReady {
+  background: rgba(28, 143, 90, 0.15);
+  color: #1c8f5a;
+}
+:global(.dark) .cardBadgeReady {
+  background: rgba(67, 200, 127, 0.18);
+  color: #43c87f;
+}
+.cardBadgeLinked {
+  background: #eef0f3;
+  color: #5c7080;
+}
+:global(.dark) .cardBadgeLinked {
+  background: rgba(255, 255, 255, 0.08);
+  color: #8a9ba8;
+}
+.cardBadgeDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+
+/* ── Token row (only shown when realToken is in memory) ──────────── */
+
+.cardTokenRow {
+  display: flex;
+  align-items: stretch;
+  background: #14181d;
+  border-radius: 5px;
+  overflow: hidden;
+  margin-top: 2px;
+}
+:global(.dark) .cardTokenRow {
+  background: #0c1014;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.cardTokenMono {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: #b5e8c9;       /* mint on dark — readable + matches "ready" */
+  letter-spacing: -0.1px;
+  border: none;
+  background: transparent;
+  user-select: all;
+  outline: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cardTokenCopyBtn {
+  flex-shrink: 0;
+  padding: 0 14px;
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  background: transparent;
+  color: #b5e8c9;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background .12s, color .12s;
+  letter-spacing: 0.2px;
+}
+.cardTokenCopyBtn:hover {
+  background: rgba(67, 200, 127, 0.12);
+  color: #43c87f;
+}
+.cardTokenCopyBtn.cardTokenCopyBtnCopied {
+  background: rgba(67, 200, 127, 0.18);
+  color: #43c87f;
+}
+
+/* Prefix-only display when token is NOT in memory (linked state). */
+.cardPrefix {
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: #5c7080;
+  letter-spacing: -0.1px;
+  margin-top: -2px;
+}
+:global(.dark) .cardPrefix { color: #8a9ba8; }
+
+
+/* ── Footer actions: Switch key + Manage ─────────────────────────── */
+
+.cardActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.cardActionsLeft { flex: 1; min-width: 0; }
+
+.cardSwitchWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.cardSwitchSelect {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  padding: 4px 28px 4px 10px;
+  border: 1px solid #d2d6db;
+  background: #fff;
+  color: #1c2127;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  max-width: 220px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.cardSwitchSelect:hover { border-color: #b6bcc4; }
+.cardSwitchSelect:focus { outline: none; border-color: #2d72d2; box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.15); }
+:global(.dark) .cardSwitchSelect {
+  background: #2a2f36;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #f5f6f7;
+}
+:global(.dark) .cardSwitchSelect:hover { border-color: rgba(255, 255, 255, 0.20); }
+.cardSwitchCaret {
+  position: absolute;
+  right: 9px;
+  pointer-events: none;
+  font-size: 9px;
+  color: #5c7080;
+}
+:global(.dark) .cardSwitchCaret { color: #8a9ba8; }
+
+.cardActionLink {
+  padding: 4px 10px;
+  border: none;
+  background: transparent;
+  color: #2d72d2;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: background .12s;
+}
+.cardActionLink:hover {
+  background: rgba(45, 114, 210, 0.08);
+}
+:global(.dark) .cardActionLink { color: #4c90f0; }
+:global(.dark) .cardActionLink:hover { background: rgba(76, 144, 240, 0.10); }
+
+
+/* ── Empty-state primary CTA ─────────────────────────────────────── */
+
+.cardEmptyCta {
+  padding: 7px 16px;
+  border: 1px solid #2d72d2;
+  background: #2d72d2;
+  color: #fff;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .12s;
+  flex-shrink: 0;
+}
+.cardEmptyCta:hover { background: #215db0; }

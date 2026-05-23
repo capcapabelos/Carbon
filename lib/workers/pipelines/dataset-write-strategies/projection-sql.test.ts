@@ -21,7 +21,7 @@ import {
   pkIdentList,
 } from './projection-sql';
 
-const col = (name: string, type: string): SchemaColumn => ({ name, type });
+const col = (name: string, type: string): SchemaColumn => ({ name, type, nullable: true });
 
 // ──────────────────────────────────────────────────────────────────
 // quoteIdent

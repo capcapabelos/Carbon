@@ -16,8 +16,8 @@ import type { DatasetOutputNodeSpec } from '../../dataset-output-materialiser';
 import { createPgFixture, type PgFixture, SOURCE_DS_ID, TARGET_DS_ID, TXN_ID } from './pg-fixture';
 
 const upstreamSchema = [
-  { name: 'id',    type: 'String' },
-  { name: 'value', type: 'String' },
+  { name: 'id',    type: 'String', nullable: false },
+  { name: 'value', type: 'String', nullable: true  },
 ];
 const outputSchema = upstreamSchema;
 const output: DatasetOutputNodeSpec = {

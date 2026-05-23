@@ -12,7 +12,7 @@ import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
 import { validatePkColumns } from './pk-validation';
 import { WriteModeConfigError } from './errors';
 
-const col = (name: string, type: string): SchemaColumn => ({ name, type });
+const col = (name: string, type: string): SchemaColumn => ({ name, type, nullable: true });
 
 describe('validatePkColumns', () => {
   const schema: SchemaColumn[] = [

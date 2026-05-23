@@ -2454,6 +2454,31 @@
 .versionRows {
   display: flex;
   flex-direction: column;
+  /* Cap height so a model with 20+ versions doesn't push Active aliases /
+     Predict endpoint / Activity off-screen. ~6 rows visible, the rest
+     scrolls inside the card. */
+  max-height: 360px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.versionRows::-webkit-scrollbar {
+  width: 8px;
+}
+.versionRows::-webkit-scrollbar-track {
+  background: transparent;
+}
+.versionRows::-webkit-scrollbar-thumb {
+  background: #d0d6df;
+  border-radius: 4px;
+}
+.versionRows::-webkit-scrollbar-thumb:hover {
+  background: #b5bcc7;
+}
+:global(.dark) .versionRows::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+}
+:global(.dark) .versionRows::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.2);
 }
 
 .versionRow {

@@ -438,7 +438,7 @@ describe('predictViaAliasWithFallback — dual-read', () => {
     expect(result.response).toEqual(okAliasResponse);
     // Only one call to /predict/alias, not two
     expect(fetchImpl).toHaveBeenCalledTimes(1);
-    const url = fetchImpl.mock.calls[0][0];
+    const url = (fetchImpl.mock.calls[0] as unknown as [string, ...unknown[]])[0];
     expect(url).toContain('/predict/alias');
     // Legacy mint function should NOT be called
     expect(mint).not.toHaveBeenCalled();

@@ -26,8 +26,8 @@ import {
 } from './pg-fixture';
 
 const upstreamSchema = [
-  { name: 'id',    type: 'String' },
-  { name: 'value', type: 'String' },
+  { name: 'id',    type: 'String', nullable: false },
+  { name: 'value', type: 'String', nullable: true  },
 ];
 const output: DatasetOutputNodeSpec = {
   outputId: 'out-1',

@@ -15,7 +15,7 @@ import {
 } from './pk-validation';
 import { WriteModeConfigError } from '../dataset-write-strategies/errors';
 
-const col = (name: string, type: string): SchemaColumn => ({ name, type });
+const col = (name: string, type: string): SchemaColumn => ({ name, type, nullable: true });
 
 describe('validateObjectTypePkColumn', () => {
   const schema: SchemaColumn[] = [

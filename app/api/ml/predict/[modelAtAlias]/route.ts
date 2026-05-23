@@ -9,16 +9,22 @@
 // endpoint via the PR6.5 bridge. The runner streams the model from
 // the registry bucket (PR6.3 cache) and returns predictions as JSON.
 //
-// RLS owns workspace scoping: every supabaseRLS read is filtered by
-// the caller's workspace via Clerk JWT → only models the caller can
-// see resolve.
+// Workspace scoping (dual auth):
+//   - Clerk caller → supabaseRLS, Clerk JWT injected per query → RLS
+//     filters to caller's workspace.
+//   - API-key caller (Bearer sk_live_…) → supabaseAdmin, RLS bypassed,
+//     but every registry helper below receives ctx.workspaceId as the
+//     scoping filter (already required by their signatures). The API
+//     key was verified at the middleware to belong to that workspace,
+//     so the explicit-filter contract is equivalent to RLS here.
 
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
+import { dbForAuth, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import {
   ModelAtAliasInvalidError,
   RegistryError,
+  assertSupportedAlgorithm,
   deriveTaskFromAlgorithm,
   getAlgorithmForVersion,
   getModelByName,
@@ -112,16 +118,28 @@ export async function POST(
     // joblib FQN). Fall back to the training run's config.algorithm
     // only when the version row doesn't carry one (legacy run-derived
     // rows from before PR6 — newer ones stamp both).
+    //
+    // dbForAuth(ctx) picks supabaseRLS for Clerk callers (per-query
+    // JWT, RLS enforced) and supabaseAdmin for API-key callers
+    // (workspace_id passed explicitly on every lookup below).
+    const db = dbForAuth(ctx);
     let resolution;
     try {
-      const model = await getModelByName(supabaseRLS, ctx.workspaceId, modelName);
-      const aliasRow = await resolveAlias(supabaseRLS, {
+      const model = await getModelByName(db, ctx.workspaceId, modelName);
+      const aliasRow = await resolveAlias(db, {
         modelId: model.id,
         alias,
       });
-      const version = await getVersionById(supabaseRLS, aliasRow.versionId);
-      const algorithm = version.algorithm
-        ?? (await getAlgorithmForVersion(supabaseRLS, version.runId));
+      const version = await getVersionById(db, aliasRow.versionId);
+      const rawAlgorithm = version.algorithm
+        ?? (await getAlgorithmForVersion(db, version.runId));
+      // Narrow string → SupportedAlgorithm. Throws RegistryError if
+      // the DB-stored value drifted out of the supported set (e.g.
+      // adapter renamed without a backfill).
+      const algorithm = assertSupportedAlgorithm(
+        rawAlgorithm,
+        `version_id=${version.id}`,
+      );
       resolution = { model, aliasRow, version, algorithm };
     } catch (err) {
       return registryErrorResponse(err);

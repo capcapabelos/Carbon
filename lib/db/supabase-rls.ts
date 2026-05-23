@@ -354,3 +354,35 @@ export const supabaseRLS: SupabaseClient = createClient(
 );
 
 export default supabaseRLS;
+
+
+// ──────────────────────────────────────────────────────────────────
+// Dual-auth client picker (Phase 3)
+// ──────────────────────────────────────────────────────────────────
+
+/**
+ * Pick the right Supabase client for the current request auth.
+ *
+ * - Clerk-authenticated requests → `supabaseRLS`. The Clerk JWT is
+ *   injected per-query and Postgres RLS enforces workspace isolation.
+ *
+ * - API-key-authenticated requests → service-role admin client. The
+ *   caller has no Clerk JWT, so RLS would reject every read. We
+ *   bypass and trust the route to pass `workspaceId` explicitly on
+ *   every query. The API key was already verified at the middleware
+ *   to belong to that workspace, so a route that consistently filters
+ *   by `ctx.workspaceId` is safe.
+ *
+ * Routes that opt into dual auth should swap `supabaseRLS` for
+ * `dbForAuth(ctx)`. Routes that are Clerk-only (e.g. /api/api-keys
+ * management) keep using `supabaseRLS` directly — defence in depth
+ * against accidentally exposing admin surfaces to API keys.
+ *
+ * Imported here (not from `@/lib/db/client`) lazily inside the helper
+ * to avoid a top-level cycle: `supabaseAdmin` reads env at module load
+ * which makes test setup awkward when imported via a barrel.
+ */
+import supabaseAdmin from '@/lib/db/client';
+export function dbForAuth(ctx: { authType: 'clerk' | 'api_key' }): SupabaseClient {
+  return ctx.authType === 'api_key' ? supabaseAdmin : supabaseRLS;
+}
