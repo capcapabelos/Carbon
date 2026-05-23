@@ -102,6 +102,19 @@ def feature_importance(
 Model = SklearnLinearRegressionModel
 
 
+def adopt(loaded: Any) -> SklearnLinearRegressionModel:
+    """Wrap a raw ``LinearRegression`` into the registry's wrapper."""
+    if isinstance(loaded, SklearnLinearRegressionModel):
+        return loaded
+    from ._adopt_helpers import ensure_or_typeerror, extract_feature_names
+    ensure_or_typeerror(loaded, LinearRegression, "SklearnLinearRegressionModel")
+    return SklearnLinearRegressionModel(
+        estimator=loaded,
+        feature_names=extract_feature_names(loaded),
+        sampled=False,
+    )
+
+
 __all__ = [
     "Model",
     "SklearnLinearRegressionModel",
@@ -109,4 +122,5 @@ __all__ = [
     "predict",
     "evaluate",
     "feature_importance",
+    "adopt",
 ]

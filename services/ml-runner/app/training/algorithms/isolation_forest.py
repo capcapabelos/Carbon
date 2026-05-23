@@ -137,4 +137,21 @@ def feature_importance(model: IsolationForestModel) -> list[dict[str, Any]]:
 Model = IsolationForestModel
 
 
-__all__ = ["Model", "IsolationForestModel", "fit", "predict", "evaluate", "feature_importance"]
+def adopt(loaded: Any) -> IsolationForestModel:
+    """Wrap a raw ``IsolationForest`` into the registry's wrapper."""
+    if isinstance(loaded, IsolationForestModel):
+        return loaded
+    from ._adopt_helpers import ensure_or_typeerror, extract_feature_names
+    ensure_or_typeerror(loaded, IsolationForest, "IsolationForestModel")
+    return IsolationForestModel(
+        estimator=loaded,
+        feature_names=extract_feature_names(loaded),
+        contamination=getattr(loaded, 'contamination', 'auto'),
+        sampled=False,
+    )
+
+
+__all__ = [
+    "Model", "IsolationForestModel",
+    "fit", "predict", "evaluate", "feature_importance", "adopt",
+]

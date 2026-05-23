@@ -178,6 +178,7 @@ class ModelCache:
         signed_url: str,
         expected_sha256: Optional[str] = None,
         expected_class: Optional[type] = None,
+        adopt_fn: Any = None,
         version_id: str = "",
     ) -> ModelCacheEntry:
         """Return a cached model or download+load on miss.
@@ -208,6 +209,7 @@ class ModelCache:
                 signed_url=signed_url,
                 expected_sha256=expected_sha256,
                 expected_class=expected_class,
+                adopt_fn=adopt_fn,
                 version_id=version_id,
             )
             self._entries[key] = entry
@@ -307,6 +309,7 @@ class ModelCache:
         signed_url: str,
         expected_sha256: Optional[str],
         expected_class: Optional[type],
+        adopt_fn: Any = None,
         version_id: str = "",
     ) -> ModelCacheEntry:
         target_path = self._cache_dir / _local_filename(key)
@@ -318,7 +321,19 @@ class ModelCache:
         try:
             from app.serving.metrics import artifact_load_duration
             _load_start = time.monotonic()
-            model = self._load_fn(target_path, expected_class=expected_class)
+            # `load_fn` accepts adopt_fn (load_model from persist.py).
+            # Older load_fn signatures (e.g. test fakes) ignore unknown
+            # kwargs only if they accept **kwargs; we try with adopt_fn
+            # first and fall back when the call raises TypeError on the
+            # extra kwarg.
+            try:
+                model = self._load_fn(
+                    target_path,
+                    expected_class=expected_class,
+                    adopt_fn=adopt_fn,
+                )
+            except TypeError:
+                model = self._load_fn(target_path, expected_class=expected_class)
             elapsed_ms = (time.monotonic() - _load_start) * 1000
             
             adapter_class = type(model).__name__ if not isinstance(model, type) else model.__name__

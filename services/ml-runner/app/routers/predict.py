@@ -410,6 +410,7 @@ async def post_predict(body: PredictRequest, request: Request) -> Any:
             signed_url=body.model_download_url,
             expected_sha256=body.expected_sha256,
             expected_class=expected_class,
+            adopt_fn=getattr(adapter, "adopt", None),
         )
     except StorageDownloadError as err:
         return _error_response(ModelDownloadFailedError(str(err)))
@@ -661,6 +662,7 @@ async def predict_via_alias(
             signed_url=signed_url,
             expected_sha256=resolved.artifact_hash,
             expected_class=expected_class,
+            adopt_fn=getattr(adapter, "adopt", None),
             version_id=resolved.version_id,   # threads through for evict_by_version_id
         )
     except StorageDownloadError as err:

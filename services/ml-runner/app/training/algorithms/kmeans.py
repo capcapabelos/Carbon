@@ -127,4 +127,20 @@ def feature_importance(model: KMeansModel) -> list[dict[str, Any]]:
 Model = KMeansModel
 
 
-__all__ = ["Model", "KMeansModel", "fit", "predict", "evaluate", "feature_importance"]
+def adopt(loaded: Any) -> KMeansModel:
+    """Wrap a raw ``KMeans`` into the registry's wrapper."""
+    if isinstance(loaded, KMeansModel):
+        return loaded
+    from ._adopt_helpers import ensure_or_typeerror, extract_feature_names
+    ensure_or_typeerror(loaded, KMeans, "KMeansModel")
+    return KMeansModel(
+        estimator=loaded,
+        feature_names=extract_feature_names(loaded),
+        sampled=False,
+    )
+
+
+__all__ = [
+    "Model", "KMeansModel",
+    "fit", "predict", "evaluate", "feature_importance", "adopt",
+]

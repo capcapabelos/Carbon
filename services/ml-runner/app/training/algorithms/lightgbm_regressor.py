@@ -116,4 +116,19 @@ def feature_importance(model: LightGBMRegressorModel) -> list[dict[str, Any]]:
 Model = LightGBMRegressorModel
 
 
-__all__ = ["Model", "LightGBMRegressorModel", "fit", "predict", "evaluate", "feature_importance"]
+def adopt(loaded: Any) -> LightGBMRegressorModel:
+    """Wrap a raw ``lgb.LGBMRegressor`` into the registry's wrapper."""
+    if isinstance(loaded, LightGBMRegressorModel):
+        return loaded
+    from ._adopt_helpers import ensure_or_typeerror, extract_feature_names
+    ensure_or_typeerror(loaded, lgb.LGBMRegressor, "LightGBMRegressorModel")
+    return LightGBMRegressorModel(
+        booster=loaded,
+        feature_names=extract_feature_names(loaded),
+    )
+
+
+__all__ = [
+    "Model", "LightGBMRegressorModel",
+    "fit", "predict", "evaluate", "feature_importance", "adopt",
+]

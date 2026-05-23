@@ -65,26 +65,54 @@ def save_model(model: Any, path: Path) -> None:
         raise PersistError(f"failed to save model.joblib at {path}: {err}") from err
 
 
-def load_model(path: Path, *, expected_class: type | None = None) -> Any:
-    """Inverse of :func:`save_model`. Returns the loaded object verbatim.
+def load_model(
+    path: Path,
+    *,
+    expected_class: type | None = None,
+    adopt_fn: Any = None,
+) -> Any:
+    """Inverse of :func:`save_model`.
 
-    ``expected_class`` enables duck-type validation: pass the adapter's
-    ``Model`` re-export (``get_algorithm(name).Model``) and a mismatch
-    raises :class:`PersistError`. The serving cache (PR6.3) uses this
-    to fail fast when a registry artifact's class doesn't match the
-    algorithm we expected to load.
+    ``expected_class`` enables duck-type validation. Without
+    ``adopt_fn`` a mismatch raises :class:`PersistError` (fail-fast
+    for corrupt artifacts).
+
+    ``adopt_fn`` is called when the loaded object doesn't match
+    ``expected_class`` — gives the adapter a chance to wrap a raw
+    library instance (e.g. user-uploaded ``CatBoostClassifier``) into
+    its expected wrapper (``CatBoostClassifierModel``). The wrapped
+    result is re-checked against ``expected_class``; failure raises
+    :class:`PersistError`.
     """
     try:
         loaded = joblib.load(path)
     except Exception as err:  # noqa: BLE001
         raise PersistError(f"failed to load model.joblib at {path}: {err}") from err
 
-    if expected_class is not None and not isinstance(loaded, expected_class):
+    if expected_class is None:
+        return loaded
+    if isinstance(loaded, expected_class):
+        return loaded
+
+    if adopt_fn is not None:
+        try:
+            adopted = adopt_fn(loaded)
+        except Exception as err:  # noqa: BLE001
+            raise PersistError(
+                f"adopt() failed for {type(loaded).__name__} → "
+                f"{expected_class.__name__}: {err}",
+            ) from err
+        if isinstance(adopted, expected_class):
+            return adopted
         raise PersistError(
-            f"loaded artifact is {type(loaded).__name__}, "
+            f"adopt() returned {type(adopted).__name__}, "
             f"expected {expected_class.__name__}",
         )
-    return loaded
+
+    raise PersistError(
+        f"loaded artifact is {type(loaded).__name__}, "
+        f"expected {expected_class.__name__}",
+    )
 
 
 def save_metrics(payload: dict[str, Any], path: Path) -> None:

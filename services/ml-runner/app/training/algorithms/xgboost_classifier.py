@@ -143,9 +143,19 @@ def predict(
     except Exception as err:  # noqa: BLE001
         raise EvalError(f"prediction failed: {err}") from err
 
-    y_pred_decoded = model.label_encoder.inverse_transform(y_pred_enc)
+    # See catboost_classifier.predict() for the two-mode rationale:
+    # internal training encoded labels (inverse_transform works), uploads
+    # via adopt() use a synthesised encoder where booster predictions are
+    # already decoded — fall back to raw on ValueError/TypeError.
+    try:
+        y_pred_decoded = model.label_encoder.inverse_transform(y_pred_enc)
+        predictions = y_pred_decoded.tolist()
+    except (ValueError, TypeError):
+        predictions = (
+            y_pred_enc.tolist() if hasattr(y_pred_enc, 'tolist') else list(y_pred_enc)
+        )
     return ClassificationPredictResult(
-        predictions=y_pred_decoded.tolist(),
+        predictions=predictions,
         probabilities=y_proba_2d.tolist(),
         classes=[c.item() if hasattr(c, "item") else c for c in model.classes],
     )
@@ -222,6 +232,23 @@ def feature_importance(model: XGBoostClassifierModel) -> list[dict[str, Any]]:
 Model = XGBoostClassifierModel
 
 
+def adopt(loaded: Any) -> XGBoostClassifierModel:
+    """Wrap a raw ``XGBClassifier`` into the registry's wrapper."""
+    if isinstance(loaded, XGBoostClassifierModel):
+        return loaded
+    from ._adopt_helpers import (
+        ensure_or_typeerror, extract_classes, extract_feature_names, synth_label_encoder,
+    )
+    ensure_or_typeerror(loaded, XGBClassifier, "XGBoostClassifierModel")
+    classes = extract_classes(loaded)
+    return XGBoostClassifierModel(
+        booster=loaded,
+        label_encoder=synth_label_encoder(classes),
+        classes=classes,
+        feature_names=extract_feature_names(loaded),
+    )
+
+
 __all__ = [
     "Model",
     "XGBoostClassifierModel",
@@ -229,4 +256,5 @@ __all__ = [
     "predict",
     "evaluate",
     "feature_importance",
+    "adopt",
 ]

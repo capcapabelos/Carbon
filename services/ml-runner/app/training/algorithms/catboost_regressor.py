@@ -112,4 +112,19 @@ def feature_importance(model: CatBoostRegressorModel) -> list[dict[str, Any]]:
 Model = CatBoostRegressorModel
 
 
-__all__ = ["Model", "CatBoostRegressorModel", "fit", "predict", "evaluate", "feature_importance"]
+def adopt(loaded: Any) -> CatBoostRegressorModel:
+    """Wrap a raw ``CatBoostRegressor`` into the registry's wrapper."""
+    if isinstance(loaded, CatBoostRegressorModel):
+        return loaded
+    from ._adopt_helpers import ensure_or_typeerror, extract_feature_names
+    ensure_or_typeerror(loaded, CatBoostRegressor, "CatBoostRegressorModel")
+    return CatBoostRegressorModel(
+        booster=loaded,
+        feature_names=extract_feature_names(loaded),
+    )
+
+
+__all__ = [
+    "Model", "CatBoostRegressorModel",
+    "fit", "predict", "evaluate", "feature_importance", "adopt",
+]
