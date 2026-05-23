@@ -53,5 +53,5 @@ $$;
 -- ============================================================================
 -- DONE — That's it. No computed metric columns needed.
 -- The twin engine reads structural data (object_types, objects,
--- link_types, object_links) directly. No duplication.
+-- link_types, object_links) directly. No duplication..
 -- ============================================================================
