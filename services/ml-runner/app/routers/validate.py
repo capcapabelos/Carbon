@@ -182,6 +182,79 @@ def _pandas_kind_to_mlflow(kind: str, itemsize: int | None = None) -> str:
     return 'string'
 
 
+def _extract_feature_names(loaded: Any) -> list[str] | None:
+    """Best-effort feature-name extraction from the loaded estimator,
+    without requiring an input example. Covers the 12 classical
+    adapters; returns None when the estimator doesn't expose names.
+
+    Order of patterns matters — CatBoost exposes both
+    ``feature_names_`` and (via sklearn fit) ``feature_names_in_``;
+    we trust the library-native attribute first.
+    """
+    # CatBoost: classifier + regressor both expose feature_names_ as a
+    # list of str, set during .fit() regardless of input type.
+    names = getattr(loaded, 'feature_names_', None)
+    if isinstance(names, (list, tuple)) and names and all(isinstance(n, str) for n in names):
+        return list(names)
+
+    # LightGBM sklearn API: feature_name_ (singular, list[str]).
+    names = getattr(loaded, 'feature_name_', None)
+    if isinstance(names, (list, tuple)) and names and all(isinstance(n, str) for n in names):
+        return list(names)
+
+    # LightGBM booster path (post .booster_ access).
+    booster = getattr(loaded, 'booster_', None)
+    if booster is not None:
+        try:
+            names = booster.feature_name()
+            if isinstance(names, list) and names and all(isinstance(n, str) for n in names):
+                return list(names)
+        except Exception:  # noqa: BLE001
+            pass
+
+    # XGBoost sklearn API (1.6+) prefers feature_names_in_ but older
+    # versions expose .feature_names on the underlying booster.
+    booster = None
+    if hasattr(loaded, 'get_booster'):
+        try:
+            booster = loaded.get_booster()
+        except Exception:  # noqa: BLE001
+            booster = None
+    if booster is not None:
+        names = getattr(booster, 'feature_names', None)
+        if isinstance(names, (list, tuple)) and names and all(isinstance(n, str) for n in names):
+            return list(names)
+
+    # sklearn estimators fit with a DataFrame stamp feature_names_in_
+    # (since sklearn 1.0). Numpy fits leave it unset → None and caller
+    # falls back to the input_example path.
+    import numpy as np
+    names = getattr(loaded, 'feature_names_in_', None)
+    if isinstance(names, np.ndarray) and names.size > 0:
+        return [str(n) for n in names.tolist()]
+    if isinstance(names, (list, tuple)) and names:
+        return [str(n) for n in names]
+
+    return None
+
+
+def _synthesize_signature_from_names(names: list[str]) -> InferredSignature:
+    """Build an InferredSignature from feature names alone — no dtype
+    info available, so every input is typed ``double``. Outputs are
+    left as a single generic ``prediction`` ColSpec since we can't
+    smoke-predict without sample values (CatBoost categorical features
+    would reject a synthetic 0.0). The /predict path treats missing
+    output schemas as "don't validate" so this is safe.
+    """
+    return InferredSignature(
+        inputs=[
+            SignatureField(name=n, type='double', optional=False)
+            for n in names
+        ],
+        outputs=[SignatureField(name='prediction', type='double')],
+    )
+
+
 def _infer_signature(loaded: Any, example_body: Any) -> InferredSignature:
     """Run a smoke predict on the provided example and infer the
     inputs/outputs schema from the resulting dtypes.
@@ -331,12 +404,21 @@ async def validate_artifact(body: ValidateArtifactRequest) -> Any:
                 f'Supported: {sorted(set(_CLASS_FQN_TO_ALGORITHM.values()))!r}',
             )
 
-        # ── Signature inference (Tier 2.1) ────────────────────────
-        # Optional. When input_example_download_url is provided, we
-        # download the JSON, smoke-predict against the loaded model,
-        # and produce an MLflow-style signature. Failures here are
-        # FATAL — the user told us this example is how to call their
-        # model, so a failure means the example or the model is wrong.
+        # ── Signature inference ───────────────────────────────────
+        # Two-tier strategy so users dropping a raw `.pkl` don't have
+        # to write an input_example.json by hand:
+        #
+        #   Tier A (preferred): smoke-predict against a user-provided
+        #     input_example.json. Gives both names AND dtypes inferred
+        #     from a real predict() run. Failures here are FATAL — the
+        #     user is telling us "this is how to call my model".
+        #
+        #   Tier B (fallback): extract feature names directly from the
+        #     loaded estimator (CatBoost feature_names_, sklearn
+        #     feature_names_in_, etc.). No dtype info → default to
+        #     `double` for everything. Used when no input_example was
+        #     attached, so the predict endpoint still has a schema to
+        #     enforce instead of throwing 422 on empty signature_inputs.
         signature: InferredSignature | None = None
         if body.input_example_download_url:
             ex_path = Path(tmp) / 'input_example.json'
@@ -366,6 +448,18 @@ async def validate_artifact(body: ValidateArtifactRequest) -> Any:
             except Exception as err:  # noqa: BLE001
                 logger.exception('signature inference crashed', extra=log_ctx)
                 return _err('INTERNAL', f'signature inference failed: {err}')
+        else:
+            # Tier B — auto-extract feature names from the estimator.
+            # Silent best-effort: a None result simply means the user
+            # gets no signature stamped (which the /predict path now
+            # tolerates). We do NOT block validation on this.
+            try:
+                names = _extract_feature_names(loaded)
+                if names:
+                    signature = _synthesize_signature_from_names(names)
+            except Exception:  # noqa: BLE001
+                logger.exception('feature-name auto-extract failed', extra=log_ctx)
+                # Swallow — auto-extract is opportunistic, not contractual.
 
         logger.info(
             'validate-artifact ok',

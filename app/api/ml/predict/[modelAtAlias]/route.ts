@@ -107,6 +107,11 @@ export async function POST(
     }
 
     // ── 4. Resolve registry chain ────────────────────────────
+    // Algorithm resolution: prefer version.algorithm (upload-derived
+    // versions have it stamped by validate-artifact worker from the
+    // joblib FQN). Fall back to the training run's config.algorithm
+    // only when the version row doesn't carry one (legacy run-derived
+    // rows from before PR6 — newer ones stamp both).
     let resolution;
     try {
       const model = await getModelByName(supabaseRLS, ctx.workspaceId, modelName);
@@ -115,7 +120,8 @@ export async function POST(
         alias,
       });
       const version = await getVersionById(supabaseRLS, aliasRow.versionId);
-      const algorithm = await getAlgorithmForVersion(supabaseRLS, version.runId);
+      const algorithm = version.algorithm
+        ?? (await getAlgorithmForVersion(supabaseRLS, version.runId));
       resolution = { model, aliasRow, version, algorithm };
     } catch (err) {
       return registryErrorResponse(err);

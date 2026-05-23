@@ -141,13 +141,18 @@ export async function POST(
         return NextResponse.json({ error: 'no_bytes_uploaded' }, { status: 409 });
       }
 
-      const filename = staged.name || DEFAULT_FILENAME;
-      const fromPath = uploadStagingPath(ctx.workspaceId, version.id, filename);
+      // Source = whatever the user PUT into staging (e.g. catboost.pkl).
+      // Destination = always model.joblib — the registry convention all
+      // consumers (predict bridge, validate worker, cleanup tooling)
+      // assume. upload-init pre-stamps version.artifactUri with this
+      // canonical path, so renaming on copy keeps DB and Storage in sync.
+      const sourceFilename = staged.name || DEFAULT_FILENAME;
+      const fromPath = uploadStagingPath(ctx.workspaceId, version.id, sourceFilename);
       const toPath   = modelArtifactPath(
         ctx.workspaceId,
         version.modelId,
         version.version,
-        filename,
+        DEFAULT_FILENAME,
       );
 
       // 4. Cross-bucket server-side copy: ml-artifacts → ml-models.
@@ -207,12 +212,15 @@ export async function POST(
       //    row is already 'validating' and an operator can replay
       //    later. We don't want to flip the user-visible state back to
       //    'failed' for a Redis blip.
+      // The worker reads from ml-models/<ws>/<model_id>/v<n>/<filename>,
+      // so this must match what we just wrote at toPath (always
+      // DEFAULT_FILENAME after the rename-on-copy fix).
       const jobData: ValidateArtifactJobData = {
         workspaceId: ctx.workspaceId,
         modelId: version.modelId,
         versionId: version.id,
         version: version.version,
-        filename,
+        filename: DEFAULT_FILENAME,
         modelPurpose,
       };
       try {

@@ -230,36 +230,48 @@ export interface ListModelTransitionsInput {
   limit?: number;
 }
 
-interface ModelTransitionRow extends TransitionRow {
-  // PostgREST embedded resource — typed as { version: int } since we
-  // ask for ml_model_versions(version) below.
-  ml_model_versions: { version: number } | null;
-}
-
 /** All stage transitions for any version of a model, ordered most-
  *  recent-first. Powers the Activity timeline in Live deployment.
  *
- *  Implementation: PostgREST embedded resource via the FK on
- *  ml_model_stage_transitions.version_id → ml_model_versions.id,
- *  filtered by ml_model_versions.model_id = $modelId. RLS chains
- *  through versions → models, so the caller only sees rows for
- *  models in their workspace. */
+ *  Two-step query (instead of a PostgREST embedded-resource filter)
+ *  because `.eq('ml_model_versions.model_id', …)` over an `!inner`
+ *  join was returning 500 in practice — PostgREST has known quirks
+ *  with embedded-resource filters when the FK is detected via
+ *  ambiguous paths. The two-round-trip cost is negligible at the
+ *  cardinalities we see (≤ a few hundred transitions per model). */
 export async function listModelTransitions(
   db: SupabaseClient,
   input: ListModelTransitionsInput,
 ): Promise<ModelTransitionEntry[]> {
   const limit = Math.min(Math.max(input.limit ?? 100, 1), 500);
+
+  // Step 1: version_id → version number map for this model. RLS scopes
+  // versions to the caller's workspace, so unauthorized models return
+  // an empty set and the second query is a no-op.
+  const { data: versionRows, error: vErr } = await db
+    .from('ml_model_versions')
+    .select('id, version')
+    .eq('model_id', input.modelId)
+    .returns<Array<{ id: string; version: number }>>();
+
+  if (vErr) throw new RegistryError('STAGE_TRANSITION_FAILED', vErr.message, vErr);
+  if (!versionRows || versionRows.length === 0) return [];
+
+  const versionToNumber = new Map(versionRows.map((r) => [r.id, r.version]));
+
+  // Step 2: transitions for any of those versions. RLS again scopes
+  // automatically via the version→model→workspace chain.
   const { data, error } = await db
     .from('ml_model_stage_transitions')
-    .select(`${TRANSITION_COLS}, ml_model_versions!inner(version, model_id)`)
-    .eq('ml_model_versions.model_id', input.modelId)
+    .select(TRANSITION_COLS)
+    .in('version_id', Array.from(versionToNumber.keys()))
     .order('performed_at', { ascending: false })
     .limit(limit)
-    .returns<ModelTransitionRow[]>();
+    .returns<TransitionRow[]>();
 
   if (error) throw new RegistryError('STAGE_TRANSITION_FAILED', error.message, error);
   return (data ?? []).map((row) => ({
     ...rowToTransition(row),
-    versionNumber: row.ml_model_versions?.version ?? 0,
+    versionNumber: versionToNumber.get(row.version_id) ?? 0,
   }));
 }

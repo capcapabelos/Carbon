@@ -437,7 +437,13 @@ class PredictRequest(BaseModel):
     model_download_url: str = Field(..., min_length=1)
     expected_sha256: str | None = None
 
-    signature_inputs: list[PredictSignatureField] = Field(..., min_length=1)
+    # Empty signature_inputs is allowed and means "no schema
+    # available — pass instances through to the adapter without
+    # projection". Use case: user dropped a .pkl from an estimator that
+    # doesn't expose feature_names_ post-load (rare; most adapters do).
+    # See _build_dataframe in routers/predict.py for the empty-signature
+    # fast path.
+    signature_inputs: list[PredictSignatureField] = Field(default_factory=list)
     instances: list[dict[str, Any]] = Field(..., min_length=1)
 
 

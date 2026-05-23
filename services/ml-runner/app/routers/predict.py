@@ -191,19 +191,27 @@ def _validate_task_matches_result(
 
 
 def _build_dataframe(req: PredictRequest) -> pd.DataFrame:
-    """Project ``instances`` into a DataFrame with columns in the
-    signature order. Raises :class:`InstancesInvalidError` on missing
-    columns, surplus columns are silently dropped (forward-compatible
-    with caller code that always sends every dataset column)."""
+    """Project ``instances`` into a DataFrame.
 
-    expected_cols = [field.name for field in req.signature_inputs]
-    if not expected_cols:
-        raise InstancesInvalidError("signature_inputs is empty")
+    With ``signature_inputs`` populated, projects to those columns in
+    order and raises :class:`InstancesInvalidError` on missing ones.
+    Surplus columns are silently dropped (forward-compatible with
+    callers that always send every dataset column).
 
+    With ``signature_inputs`` empty (no schema available — see
+    schemas.py:PredictRequest), passes ``instances`` through unchanged
+    and lets the adapter sort itself out. Trade-off: errors surface
+    as adapter-level exceptions instead of clean 400s, but it unblocks
+    serving `.pkl` files that don't expose feature_names_ post-load.
+    """
     if not req.instances:
         raise InstancesInvalidError("instances is empty")
 
     df = pd.DataFrame(req.instances)
+
+    expected_cols = [field.name for field in req.signature_inputs]
+    if not expected_cols:
+        return df
 
     missing = [c for c in expected_cols if c not in df.columns]
     if missing:
@@ -211,8 +219,6 @@ def _build_dataframe(req: PredictRequest) -> pd.DataFrame:
             f"instances are missing required columns: {missing}",
         )
 
-    # Force list() so Pandas always returns a DataFrame, even when
-    # only one column is selected (otherwise .loc returns a Series).
     return df.loc[:, list(expected_cols)]
 
 
