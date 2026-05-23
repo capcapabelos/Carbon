@@ -24,9 +24,11 @@ ENV PYTHONUNBUFFERED=1 \
     PORT=8000 \
     PATH="/opt/venv/bin:$PATH"
 
-# curl is used by the Docker / Railway healthcheck.
+# curl  — Docker / Railway healthcheck against /health
+# libgomp1 — OpenMP runtime required by LightGBM (and used by XGBoost
+#            / sklearn n_jobs parallelism); missing from python:3.12-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends curl \
+ && apt-get install -y --no-install-recommends curl libgomp1 \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
