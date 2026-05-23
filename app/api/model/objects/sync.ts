@@ -43,14 +43,27 @@ export interface SyncProgress {
   skipped: number;
 }
 
+/** How sync handles rows whose PK matches an existing object:
+ *    `upsert` (default) — merge property_overrides + refresh name +
+ *                          track new source dataset. Step E of
+ *                          processBatch runs in full.
+ *    `insert_only`      — leave existing objects untouched. Step E
+ *                          is skipped; `result.updated` stays 0 and
+ *                          `result.matched` counts the skipped PK
+ *                          collisions for telemetry. Used by the
+ *                          object_type `append_new` write strategy.
+ */
+export type SyncMode = 'upsert' | 'insert_only';
+
 export async function syncDatasetToObjects(params: {
   objectTypeId: string;
   userId: string;
   datasetId: string;
   keyColumn?: string | null;
+  mode?: SyncMode;
   onProgress?: (p: SyncProgress) => void | Promise<void>;
 }): Promise<SyncResult> {
-  const { objectTypeId, userId, datasetId, keyColumn, onProgress } = params;
+  const { objectTypeId, userId, datasetId, keyColumn, mode = 'upsert', onProgress } = params;
   const result: SyncResult = { created: 0, updated: 0, matched: 0, skipped: 0, errors: [] };
 
   try {
@@ -99,7 +112,7 @@ export async function syncDatasetToObjects(params: {
       }
       if (!batch || batch.length === 0) break;
 
-      await processBatch(batch, objectTypeId, workspaceId, userId, datasetId, pkCol, titleCol, dsKeyCol, result);
+      await processBatch(batch, objectTypeId, workspaceId, userId, datasetId, pkCol, titleCol, dsKeyCol, mode, result);
 
       cursor = batch[batch.length - 1].row_index;
       totalProcessed += batch.length;
@@ -151,6 +164,7 @@ async function processBatch(
   pkCol: string,
   titleCol: string | null,
   dsKeyCol: string,
+  mode: SyncMode,
   result: SyncResult,
 ) {
   // Step A — derive PK strings for this batch (skip invalid rows here so
@@ -275,19 +289,25 @@ async function processBatch(
   }
   result.created += newObjects.length;
 
-  // Step E — parallel update existing objects.
-  for (let i = 0; i < updates.length; i += PARALLEL_UPDATES) {
-    const chunk = updates.slice(i, i + PARALLEL_UPDATES);
-    await Promise.all(chunk.map(u =>
-      supabaseAdmin
-        .from('objects')
-        .update({
-          name: u.name,
-          source_dataset_ids: u.source_dataset_ids,
-          property_overrides: u.property_overrides,
-        })
-        .eq('id', u.id)
-    ));
+  // Step E — parallel update existing objects. Skipped entirely
+  // under `insert_only` mode (append_new write strategy): we leave
+  // existing objects untouched. `result.matched` already counted
+  // these PK collisions in Step C — that's the right telemetry for
+  // append_new ("rows we skipped because the PK already existed").
+  if (mode === 'upsert') {
+    for (let i = 0; i < updates.length; i += PARALLEL_UPDATES) {
+      const chunk = updates.slice(i, i + PARALLEL_UPDATES);
+      await Promise.all(chunk.map(u =>
+        supabaseAdmin
+          .from('objects')
+          .update({
+            name: u.name,
+            source_dataset_ids: u.source_dataset_ids,
+            property_overrides: u.property_overrides,
+          })
+          .eq('id', u.id)
+      ));
+    }
+    result.updated += updates.length;
   }
-  result.updated += updates.length;
 }

@@ -14,3 +14,5 @@ export * from './register-from-run';
 export * from './rbac';
 export * from './api-error';
 export * from './predict-helpers';
+export * from './upload-client';
+export * from './tags';

@@ -84,6 +84,12 @@ import {
   type WidgetState,
 } from '@/lib/pipelines/transformSpecs';
 import { splitHasAdvisories } from '@/lib/pipelines/splitSpec';
+import {
+  cleanupProducedArtifact,
+  deletionConfirmMessage,
+  inferProducedArtifact,
+  type ProducedArtifactDescriptor,
+} from '@/lib/pipelines/cleanup-produced-artifact';
 import PipelineNodeContextMenu, { type PipelineContextMenuItem } from './PipelineNodeContextMenu';
 import AddDataModal, { type SelectedDataset } from './AddDataModal';
 import AddDataToNodeModal from './AddDataToNodeModal';
@@ -130,10 +136,10 @@ const NODE_TYPES: NodeTypes = {
   // node with two source handles (matched / unmatched).
   pipeline_split: PipelineSplitNode,
   // Output endpoints — Foundry-style terminal nodes. One component
-  // handles all three kinds (dataset / object_type / time_series)
-  // discriminated by `data.kind`. Created via the hover island's
-  // outputs mode; persisted as part of `spec.nodes` so the canvas
-  // restores them on reload.
+  // handles both kinds (dataset / object_type) discriminated by
+  // `data.kind`. Created via the hover island's outputs mode;
+  // persisted as part of `spec.nodes` so the canvas restores them
+  // on reload.
   pipeline_output: PipelineOutputNode,
 };
 
@@ -193,19 +199,17 @@ export interface PipelineActions {
    *  flips into "outputs mode" when the user clicks Output, exposing
    *  these three actions. Each materialises a different downstream
    *  artefact from the source dataset:
-   *    - Dataset:   persists as a regular dataset on the canvas.
+   *    - Dataset:    persists as a regular dataset on the canvas.
    *    - ObjectType: opens the object-type builder pre-bound to the
    *                  dataset (column → property mapping starts there).
-   *    - TimeSeriesSync: spawns a time-series sink (ML subsystem).
    *  Optional — pipeline shells that don't surface outputs can omit
    *  them; the hover island gracefully no-ops when the callback is
    *  missing. */
   createDatasetOutput?:      (sourceNodeId: string, datasetId: string) => void;
   createObjectTypeOutput?:   (sourceNodeId: string, datasetId: string) => void;
-  createTimeSeriesOutput?:   (sourceNodeId: string, datasetId: string) => void;
   /** Re-open the detail view for an existing output node (typically
    *  on double-click of the canvas node). Currently only wired for
-   *  object_type — dataset / time_series builders are follow-ups. */
+   *  object_type — dataset builder is a follow-up. */
   openObjectTypeBuilder?:    (outputNodeId: string) => void;
   /** Open the Outputs rail panel directly on the detail view for the
    *  given output. Used by the Edit pill on dataset outputs — opens
@@ -880,7 +884,6 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
         const kindLabel: Record<PipelineOutputKind, string> = {
           dataset:     'dataset',
           object_type: 'object type',
-          time_series: 'time series',
         };
         const issues: PipelineIssue[] = [];
 
@@ -1785,7 +1788,6 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
     // refreshes restore the artefact.
     createDatasetOutput:    (sourceNodeId, datasetId) => spawnOutputNode('dataset', sourceNodeId, datasetId),
     createObjectTypeOutput: (sourceNodeId, datasetId) => spawnOutputNode('object_type', sourceNodeId, datasetId),
-    createTimeSeriesOutput: (sourceNodeId, datasetId) => spawnOutputNode('time_series', sourceNodeId, datasetId),
     openObjectTypeBuilder: (outputNodeId) => {
       const n = nodesRef.current.find((node) => node.id === outputNodeId);
       if (!n || n.type !== 'pipeline_output') return;
@@ -1989,9 +1991,37 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
   // Non-artifact nodes (dataset / source) live only in the persisted
   // `pipeline.spec`, so the local removal + the debounced auto-save
   // is enough to persist them.
+  //
+  // Pipeline_output nodes with a DEPLOYED artifact cascade further:
+  // the produced dataset / object_type lives in its own DB row +
+  // owns user-visible state (rows / objects), so silent removal
+  // would orphan it in the Files tab. We prompt the user, fire the
+  // existing artifact-DELETE endpoint, and roll back the optimistic
+  // node removal on failure — same pattern as the transform_path
+  // cleanup below.
   const handleRemoveNode = useCallback(async (nodeId: string) => {
     const node = (nodesRef.current ?? []).find((n) => n.id === nodeId);
     if (!node) return;
+
+    // ── Pipeline_output cascade gate ────────────────────────────
+    // Inferred descriptor is `null` for un-deployed outputs (no
+    // produced id stamped yet) — those need no cascade, the canvas
+    // auto-save handles spec.nodes removal on its own. For deployed
+    // outputs, confirm with the user before tearing down the
+    // dataset / object_type they can see in the Files tab.
+    let producedArtifact: ProducedArtifactDescriptor | null = null;
+    if (node.type === 'pipeline_output') {
+      producedArtifact = inferProducedArtifact(
+        node.data as Parameters<typeof inferProducedArtifact>[0],
+      );
+      if (producedArtifact) {
+        const outputName = (node.data as { name?: string })?.name ?? 'this output';
+        const confirmed = window.confirm(
+          deletionConfirmMessage(producedArtifact, outputName),
+        );
+        if (!confirmed) return;
+      }
+    }
 
     // Resolve which transform_paths rows back this node. Single-row
     // artifacts (transform_path / pipeline_join) carry one
@@ -2021,6 +2051,26 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
       return prev.filter((e) => e.source !== nodeId && e.target !== nodeId);
     });
     setNodes((prev) => prev.filter((n) => n.id !== nodeId));
+
+    // ── Produced artifact cleanup (pipeline_output) ────────────
+    // Mutually exclusive with the transform_path cleanup below —
+    // pipeline_output nodes have no `transformPathId` field. On
+    // failure we restore both the node and its edges, mirroring
+    // the transform_path rollback semantics.
+    if (producedArtifact) {
+      const result = await cleanupProducedArtifact(producedArtifact);
+      if (!result.ok) {
+        setNodes((prev) => [...prev, node]);
+        if (removedEdges.length > 0) {
+          setEdges((prev) => [...prev, ...removedEdges]);
+        }
+        console.error(
+          '[PipelineCanvas] cleanup produced artifact failed:',
+          result.error,
+        );
+      }
+      return;
+    }
 
     if (!isArtifact) return;
 

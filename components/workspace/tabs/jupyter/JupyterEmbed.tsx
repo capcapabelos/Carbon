@@ -33,6 +33,10 @@ interface JupyterEmbedProps {
   /** Forces remount of the iframe — pass the notebook id so going from
    *  notebook A → home → notebook B doesn't reuse A's bridge state. */
   embedKey?: string;
+  /** When set, the iframe lands on /lab/tree/<defaultTabPath> instead
+   *  of the file-browser root. Used by canvas-side "Analyze in Jupyter"
+   *  so the seeded `analysis.ipynb` opens directly. */
+  defaultTabPath?: string | null;
 
   /** Lifecycle status from useNotebookServerLifecycle. Drives which
    *  overlay (if any) is rendered on top of the iframe. */
@@ -46,7 +50,7 @@ interface JupyterEmbedProps {
 }
 
 export default function JupyterEmbed({
-  hubUrl, serverName, embedKey,
+  hubUrl, serverName, embedKey, defaultTabPath,
   lifecycleStatus, lifecycleError, onResume, onRetry,
 }: JupyterEmbedProps) {
   const { getToken } = useAuth();
@@ -111,8 +115,10 @@ export default function JupyterEmbed({
     return () => window.removeEventListener(NODE_IFRAME_RELOAD_EVENT, handler);
   }, []);
 
-  // Mint Clerk token + build URL. Re-runs when serverName changes,
-  // since the destination changes.
+  // Mint Clerk token + build URL. Re-runs when serverName or
+  // defaultTabPath changes — the latter is set on the deep-link path
+  // (canvas Analyze in Jupyter), so a deep-linked open and a manual
+  // home-grid open produce different iframe targets.
   useEffect(() => {
     let cancelled = false;
     setAuthLoading(true);
@@ -123,7 +129,12 @@ export default function JupyterEmbed({
       try {
         const token = await getToken();
         if (!token) throw new Error('No Clerk session token — please sign in again.');
-        const url = buildJupyterIframeUrl({ hubUrl, clerkToken: token, serverName });
+        const url = buildJupyterIframeUrl({
+          hubUrl,
+          clerkToken: token,
+          serverName,
+          ipynbPath: defaultTabPath ?? undefined,
+        });
         if (!cancelled) setIframeUrl(url);
       } catch (err) {
         if (!cancelled) {
@@ -135,7 +146,7 @@ export default function JupyterEmbed({
     })();
 
     return () => { cancelled = true; };
-  }, [hubUrl, serverName, getToken]);
+  }, [hubUrl, serverName, defaultTabPath, getToken]);
 
   // Detect down → running transitions and force-reload the iframe so
   // a stale "Server not running" page is replaced by a fresh /lab.

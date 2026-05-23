@@ -40,6 +40,13 @@ export interface BuildJupyterIframeUrlInput {
    *  to know the Hub username; the named server is spawned on demand
    *  by the platform service before the iframe loads. */
   serverName?: string;
+  /** When set alongside `serverName`, lands the iframe on a specific
+   *  .ipynb inside the named server (`/lab/tree/<path>`) instead of
+   *  the file-browser root. Used by canvas-side "Analyze in Jupyter"
+   *  so the seeded `analysis.ipynb` opens directly without the user
+   *  having to double-click it in the file browser. Ignored when
+   *  `serverName` is not set or when an explicit `next` overrides. */
+  ipynbPath?: string;
   /** Escape hatch: an explicit Hub-relative path to land on after auth
    *  (overrides serverName). Defaults to `/hub/spawn`.
    *
@@ -79,7 +86,7 @@ export function buildJupyterIframeUrl(input: BuildJupyterIframeUrlInput): string
   const next =
     input.next ??
     (input.serverName
-      ? jupyterNamedServerLandingPath(input.serverName)
+      ? jupyterNamedServerLandingPath(input.serverName, input.ipynbPath)
       : jupyterDefaultLandingPath());
 
   const params = new URLSearchParams();
@@ -114,8 +121,25 @@ export function jupyterDefaultLandingPath(): string {
  * but it's defense in depth in case the caller ever passes something
  * unexpected.
  */
-export function jupyterNamedServerLandingPath(serverName: string): string {
+export function jupyterNamedServerLandingPath(
+  serverName: string,
+  ipynbPath?: string,
+): string {
   const cleaned = serverName.replace(/^\/+/, '').replace(/\/+$/, '');
   if (!cleaned) return jupyterDefaultLandingPath();
-  return `/user-redirect/${encodeURIComponent(cleaned)}/lab/`;
+  const base = `/user-redirect/${encodeURIComponent(cleaned)}/lab/`;
+  if (!ipynbPath) return base;
+
+  // /lab/tree/<path> opens that .ipynb directly. We strip any leading
+  // slashes and `..` segments (defense in depth — the helper already
+  // exists, but a future caller might forget) then encode each segment
+  // while preserving the slashes between them, the same way
+  // `appendCellToNotebook` does for the contents API.
+  const cleanedPath = ipynbPath
+    .split('/')
+    .filter((s) => s.length > 0 && s !== '..')
+    .map(encodeURIComponent)
+    .join('/');
+  if (!cleanedPath) return base;
+  return `${base}tree/${cleanedPath}`;
 }

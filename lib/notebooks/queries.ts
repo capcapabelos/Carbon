@@ -141,6 +141,25 @@ export async function getNotebookById(
   return rowToNotebook(data);
 }
 
+/** Look up a notebook by its `(workspace_id, name)` pair — the same
+ *  shape as the UNIQUE index that drives `NOTEBOOK_NAME_TAKEN`. Returns
+ *  null instead of throwing on miss so callers can do an explicit
+ *  find-or-create branch without try/catch. */
+export async function findNotebookByName(
+  db: SupabaseClient,
+  input: { workspaceId: string; name: string },
+): Promise<Notebook | null> {
+  const { data, error } = await db
+    .from('notebooks')
+    .select(NOTEBOOK_COLS)
+    .eq('workspace_id', input.workspaceId)
+    .eq('name', input.name)
+    .maybeSingle<NotebookRow>();
+
+  if (error) throw new NotebookError('NOTEBOOK_LOOKUP_FAILED', error.message, error);
+  return data ? rowToNotebook(data) : null;
+}
+
 export interface ListNotebooksInput {
   workspaceId: string;
   state?: NotebookState;

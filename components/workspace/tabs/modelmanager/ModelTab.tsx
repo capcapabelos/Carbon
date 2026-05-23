@@ -218,9 +218,20 @@ export default function ModelTab() {
       setSelectedObjectNav(null);
       setSelectedLinkType(null);
     } else if (ds.objectTypeId) {
-      setSelectedObjectTypeId(ds.objectTypeId);
-      if (ds.objectId && ds.objectName) {
-        setSelectedObjectNav({ objectTypeId: ds.objectTypeId, objectId: ds.objectId, objectName: ds.objectName });
+      // Silent fail if the OT was deleted between when the caller
+      // captured the id (e.g., a deployed pipeline_output island in
+      // the canvas) and now. Falls through to the OT list view rather
+      // than mounting ObjectTypeView with a stale id that would
+      // 404 on its detail fetch.
+      const exists = objectTypes.some((ot) => ot.id === ds.objectTypeId);
+      if (exists) {
+        setSelectedObjectTypeId(ds.objectTypeId);
+        if (ds.objectId && ds.objectName) {
+          setSelectedObjectNav({ objectTypeId: ds.objectTypeId, objectId: ds.objectId, objectName: ds.objectName });
+        }
+      } else {
+        setSelectedObjectTypeId(null);
+        setSelectedObjectNav(null);
       }
       setSelectedActionType(null);
       setSelectedLinkType(null);

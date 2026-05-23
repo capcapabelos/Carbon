@@ -179,7 +179,7 @@ export default function StudioTab({ deepState }: { deepState?: Record<string, an
   const { trackRecent } = useWorkspace();
   const { darkMode } = useDarkMode();
 
-  const [topTab, setTopTab] = useState<TopTab>('models');
+  const [topTab, setTopTab] = useState<TopTab>('ml-classic');
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [runs, setRuns] = useState<TrainingRun[]>([]);
@@ -865,8 +865,8 @@ export default function StudioTab({ deepState }: { deepState?: Record<string, an
       <div className={styles.topNav}>
         <span className={styles.topNavLogo}>{renderIconByName('layers', 22, '#8B5CF6')}</span>
         {([
-          { id: 'models' as TopTab, label: 'Models' },
-          { id: 'ml-classic' as TopTab, label: 'ML Classic' },
+          { id: 'ml-classic' as TopTab, label: 'New model' },
+          { id: 'models' as TopTab, label: 'Fine tuning' },
         ]).map(tab => (
           <span
             key={tab.id}
@@ -1033,9 +1033,10 @@ export default function StudioTab({ deepState }: { deepState?: Record<string, an
         </>
       )}
 
-      {topTab === 'ml-classic' && (
+      {/* ML Classic stays mounted across tab switches so modal state persists */}
+      <div style={{ display: topTab === 'ml-classic' ? 'flex' : 'none', flex: 1, minHeight: 0, flexDirection: 'column' }}>
         <MLClassicTab userId={userId} />
-      )}
+      </div>
 
       {showWizard && (
         <TrainingWizard

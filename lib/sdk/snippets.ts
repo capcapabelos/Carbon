@@ -148,6 +148,34 @@ export function sanitizePythonIdentifier(value: string | undefined, fallback: st
   return fallback;
 }
 
+/**
+ * Lossy snake-case derivation: convert any user-supplied display name
+ * into a valid Python identifier. Used by the canvas-side "Analyze in
+ * Jupyter" affordance + the side-panel pickers (DatasetsPanel) so the
+ * generated snippet matches Foundry's pattern:
+ *
+ *     new_dataset_wed_may_20_2026_40738_pm = Dataset.get("…").read_table(…)
+ *
+ *   "New dataset (Wed May 20 2026)" → "new_dataset_wed_may_20_2026"
+ *
+ * Differs from ``sanitizePythonIdentifier`` (validate-or-fallback) by
+ * actively transforming the input — never returns the fallback unless
+ * the input has zero alphanumerics after stripping.
+ */
+export function derivePythonVarName(displayName: string | undefined, fallback = 'dataset'): string {
+  let out = (displayName ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (!out) return fallback;
+  // Python identifiers can't start with a digit; prefix with the
+  // fallback's "ds_" style marker so the result stays self-explanatory.
+  if (/^[0-9]/.test(out)) out = `ds_${out}`;
+  if (PY_RESERVED.has(out)) out = `${out}_`;
+  return out;
+}
+
 const VALID_FORMATS: ReadonlySet<SnippetDatasetFormat> = new Set(['pandas', 'polars']);
 function sanitizeFormat(raw: SnippetDatasetFormat | undefined): SnippetDatasetFormat {
   return raw && VALID_FORMATS.has(raw) ? raw : 'pandas';

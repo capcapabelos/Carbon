@@ -34,6 +34,37 @@ export const keys = {
       all: ['ml', 'runs'] as const,
       recent: (ws: string) => ['ml', 'runs', ws, 'recent'] as const,
     },
+    versions: {
+      all: ['ml', 'versions'] as const,
+      list: (modelNameOrId: string) =>
+        ['ml', 'versions', modelNameOrId] as const,
+      byNumber: (modelNameOrId: string, version: number) =>
+        ['ml', 'versions', modelNameOrId, version] as const,
+    },
+    aliases: {
+      all: ['ml', 'aliases'] as const,
+      list: (modelNameOrId: string) =>
+        ['ml', 'aliases', modelNameOrId] as const,
+      byAlias: (modelNameOrId: string, alias: string) =>
+        ['ml', 'aliases', modelNameOrId, alias] as const,
+    },
+    tags: {
+      all: ['ml', 'tags'] as const,
+      forModel: (modelNameOrId: string) =>
+        ['ml', 'tags', 'model', modelNameOrId] as const,
+      forVersion: (modelNameOrId: string, version: number) =>
+        ['ml', 'tags', 'version', modelNameOrId, version] as const,
+    },
+    inputExample: {
+      all: ['ml', 'input-example'] as const,
+      forVersion: (modelNameOrId: string, version: number) =>
+        ['ml', 'input-example', modelNameOrId, version] as const,
+    },
+    transitions: {
+      all: ['ml', 'transitions'] as const,
+      forModel: (modelNameOrId: string) =>
+        ['ml', 'transitions', modelNameOrId] as const,
+    },
   },
 
   // ── Notebooks (kernel status, file ops) ───────────────────────

@@ -10,8 +10,12 @@ export {
   snapshotManifestPath,
   artifactPrefix,
   artifactPath,
+  uploadStagingPrefix,
+  uploadStagingPath,
   modelVersionPrefix,
   modelArtifactPath,
+  modelInputExamplePath,
+  INPUT_EXAMPLE_FILENAME,
 } from './paths';
 
 export { signedDownloadUrl, signedDownloadUrls } from './sign';

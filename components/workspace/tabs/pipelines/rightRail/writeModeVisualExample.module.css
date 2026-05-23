@@ -1,0 +1,129 @@
+/* writeModeVisualExample.module.css
+ * ──────────────────────────────────────────────────────────────────
+ * 3-table + 2-arrow diagram inside the write-mode submenu's detail
+ * panel. CSS Grid lays the cells in a single row; tables flex to
+ * fill the available track and arrow cells sit in fixed narrow
+ * columns. Typography mirrors the parent popover's family (Inter
+ * + monospace for cell values).
+ */
+
+.diagram {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 18px 12px;
+  background: var(--ws-bg-subtle);
+  border: 1px solid var(--ws-border-subtle);
+  border-radius: 8px;
+}
+
+/* ── Table column ────────────────────────────────────────── */
+.tableCol {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  min-width: 0;
+}
+.tableTitle {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: var(--ws-text-secondary);
+  text-align: center;
+}
+
+.table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--ws-bg);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 5px;
+  overflow: hidden;
+  font-size: 10.5px;
+  table-layout: fixed;
+}
+
+.th {
+  padding: 5px 9px;
+  font-weight: 500;
+  font-size: 10px;
+  color: var(--ws-text-tertiary);
+  background: var(--ws-bg-subtle);
+  border-bottom: 1px solid var(--ws-border-subtle);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.thName {
+  display: inline-block;
+  vertical-align: middle;
+  letter-spacing: 0.1px;
+}
+.pkIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 5px;
+  vertical-align: middle;
+  line-height: 0;
+  /* Drop-shadow softens the gold key icon so it sits naturally on
+   * the muted header background without looking like a sticker. */
+  filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.04));
+}
+
+.td {
+  padding: 5px 9px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--ws-text);
+  border-top: 1px solid var(--ws-border-subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.table tbody tr:first-child .td { border-top: none; }
+
+.trHighlighted .td {
+  color: #1d4ed8;
+  background: rgba(59, 130, 246, 0.08);
+}
+
+/* ── Arrow cell ──────────────────────────────────────────── */
+.arrowCell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+  min-width: 62px;
+  /* Slight upward shift aligns the arrow visually with the table
+   * body rather than the title above. */
+  transform: translateY(8px);
+}
+.arrowSymbol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ws-text-tertiary);
+  /* Subtle circle background gives the arrow more presence against
+   * the muted diagram canvas. */
+  width: 26px;
+  height: 26px;
+  background: var(--ws-bg);
+  border: 1px solid var(--ws-border-subtle);
+  border-radius: 999px;
+}
+.arrowLabel {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--ws-text-tertiary);
+  text-align: center;
+  white-space: nowrap;
+  line-height: 1.3;
+}

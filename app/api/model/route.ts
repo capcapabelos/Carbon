@@ -37,6 +37,10 @@ import {
 } from '@/lib/datasets/schemaDependencies';
 import { refreshObjectTypeDependencies } from '@/lib/datasets/refreshObjectTypeDependencies';
 import { refreshLinkTypeDependencies } from '@/lib/datasets/refreshLinkTypeDependencies';
+import {
+  deleteObjectTypeCascade,
+  ObjectTypeNotFoundError,
+} from '@/lib/model/delete-object-type';
 
 // ─── Background dataset → objects sync ──────────────────────────────
 //
@@ -1250,77 +1254,17 @@ export async function DELETE(request: NextRequest) {
   // ObjectType delete — with full cascade of link_types & links
   // ══════════════════════════════════════════════════════════════
 
-  const { data: otData } = await supabaseRLS.from('object_types').select('id').eq('id', id).single();
-  if (!otData) return NextResponse.json({ error: 'Object type not found' }, { status: 404 });
-
-  // Step 1: Find ALL link_types where this OT is source, target, or backing OT.
-  // RLS on link_types already scopes this to the current workspace.
-  const { data: allUserLinks } = await supabaseRLS
-    .from('link_types')
-    .select('id, name, source_type_id, target_type_id, metadata, foreign_key_column');
-
-  // Filter: directly referenced as source/target, OR referenced as backing OT in metadata
-  const affectedLinks = (allUserLinks || []).filter(lt =>
-    lt.source_type_id === id ||
-    lt.target_type_id === id ||
-    (lt.metadata as any)?.backing_object_type_id === id
-  );
-
-  // Merge all affected link type IDs (deduplicate) + reverse/forward references
-  const allAffectedLinkIds = new Set<string>();
-  const allAffectedLinks: any[] = [];
-  for (const lt of affectedLinks) {
-    if (!allAffectedLinkIds.has(lt.id)) {
-      allAffectedLinkIds.add(lt.id);
-      allAffectedLinks.push(lt);
-      // Also collect reverse link IDs from metadata
-      const reverseId = (lt.metadata as any)?.reverse_link_id;
-      if (reverseId) allAffectedLinkIds.add(reverseId);
-      const forwardId = (lt.metadata as any)?.reverse_of;
-      if (forwardId) allAffectedLinkIds.add(forwardId);
+  try {
+    const result = await deleteObjectTypeCascade(supabaseRLS, id);
+    return NextResponse.json({
+      success: true,
+      deleted: id,
+      cascadedLinkTypes: result.cascadedLinkTypes,
+    });
+  } catch (err: any) {
+    if (err instanceof ObjectTypeNotFoundError) {
+      return NextResponse.json({ error: 'Object type not found' }, { status: 404 });
     }
+    return NextResponse.json({ error: err.message ?? 'Internal error' }, { status: 500 });
   }
-
-  const linkIdsToDelete = Array.from(allAffectedLinkIds);
-
-  // Step 2: Delete all object_links for affected link types
-  if (linkIdsToDelete.length > 0) {
-    await supabaseRLS.from('object_links').delete().in('link_type_id', linkIdsToDelete);
-  }
-
-  // Step 3: Delete project_files for affected link types
-  for (const ltId of linkIdsToDelete) {
-    await supabaseRLS.from('project_files').delete().eq('type', 'link_type').filter('metadata->>link_type_id', 'eq', ltId);
-  }
-
-  // Step 4: Delete all affected link types
-  if (linkIdsToDelete.length > 0) {
-    await supabaseRLS.from('link_types').delete().in('id', linkIdsToDelete);
-  }
-
-  // Step 5: Mark net as 'deleted' BEFORE any Supabase cascade.
-  // `net` has workspace_id and RLS; this is tenant-scoped.
-  await supabaseRLS.from('net').delete().eq('object_type_id', id);
-
-  // Step 7: Clean project_files for the object type and its objects
-  await supabaseRLS.from('project_files').delete().eq('type', 'object_type').filter('metadata->>objectTypeId', 'eq', id);
-  await supabaseRLS.from('project_files').delete().eq('type', 'object').filter('metadata->>objectTypeId', 'eq', id);
-
-  // Step 7b: Delete object_extractions referencing this object type (cascades via object_types RLS)
-  await supabaseRLS.from('object_extractions').delete().eq('object_type_id', id);
-
-  // Step 8: Delete the object type itself
-  const { error } = await supabaseRLS.from('object_types').delete().eq('id', id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-  // Phase 3: drop ALL schema dependencies for this object type. The
-  // ON DELETE CASCADE on dataset_id wouldn't fire here (the OT's
-  // dataset still exists); we clean explicitly per consumer_id.
-  await unregisterSchemaDependency('object_type', id);
-
-  return NextResponse.json({
-    success: true,
-    deleted: id,
-    cascadedLinkTypes: linkIdsToDelete.length,
-  });
 }

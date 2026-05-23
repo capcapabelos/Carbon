@@ -15,7 +15,6 @@ import {
 import type { PipelineOutputKind } from '../PipelineOutputNode';
 import type { RailPanelProps } from './panels';
 import { PipelineOutputDatasetDetail } from './PipelineOutputDatasetDetail';
-import { PipelineOutputTimeSeriesDetail } from './PipelineOutputTimeSeriesDetail';
 import { PipelineOutputObjectTypeDetail } from './PipelineOutputObjectTypeDetail';
 import styles from './pipelineOutputsPanel.module.css';
 
@@ -28,9 +27,8 @@ interface KindGlyph {
 // Mirrors PipelineOutputNode KIND_META so cards visually echo the
 // canvas nodes (same icon, same hue, same tint).
 const KIND_GLYPH: Record<PipelineOutputKind, KindGlyph> = {
-  dataset:     { icon: 'th-add',              color: '#2D8659', tint: 'rgba(45, 134, 89, 0.10)' },
-  object_type: { icon: 'cube-add',            color: '#E07B39', tint: 'rgba(224, 123, 57, 0.10)' },
-  time_series: { icon: 'timeline-line-chart', color: '#dc2626', tint: 'rgba(220, 38, 38, 0.10)' },
+  dataset:     { icon: 'th-add',   color: '#2D8659', tint: 'rgba(45, 134, 89, 0.10)' },
+  object_type: { icon: 'cube-add', color: '#E07B39', tint: 'rgba(224, 123, 57, 0.10)' },
 };
 
 export function PipelineOutputsPanel(_props: RailPanelProps) {
@@ -38,14 +36,13 @@ export function PipelineOutputsPanel(_props: RailPanelProps) {
   const { selected, setSelectedId } = useSelectedOutput();
   const [query, setQuery] = useState('');
 
-  // Detail view — per-kind subcomponent. All three output kinds
-  // have a rail-panel builder now; the legacy in-canvas object_type
-  // modal stays available via its own action but isn't the default
+  // Detail view — per-kind subcomponent. Both output kinds have a
+  // rail-panel builder; the legacy in-canvas object_type modal
+  // stays available via its own action but isn't the default
   // entry point anymore.
   if (selected) {
     const back = () => setSelectedId(null);
     if (selected.kind === 'dataset')     return <PipelineOutputDatasetDetail    output={selected} onBack={back} />;
-    if (selected.kind === 'time_series') return <PipelineOutputTimeSeriesDetail output={selected} onBack={back} />;
     if (selected.kind === 'object_type') return <PipelineOutputObjectTypeDetail output={selected} onBack={back} />;
   }
 
@@ -104,6 +101,15 @@ export function PipelineOutputsPanel(_props: RailPanelProps) {
 
 function OutputCard({ output, onOpen }: { output: PipelineOutputSummary; onOpen: () => void }) {
   const glyph = KIND_GLYPH[output.kind];
+  // Object-type outputs let the user pick a custom icon + colour
+  // through the detail view's IconColorPicker. When set, those wins
+  // over the kind's default glyph here, on the canvas node, and on
+  // every other surface that renders the output.
+  const customIcon  = output.kind === 'object_type' ? output.iconName  : null;
+  const customColor = output.kind === 'object_type' ? output.iconColor : null;
+  const effectiveIcon  = customIcon  ?? glyph.icon;
+  const effectiveColor = customColor ?? glyph.color;
+  const effectiveTint  = customColor ? `${customColor}1A` : glyph.tint;
   const deployed = output.status === 'deployed';
   // Every output kind has a rail-panel detail view.
   const clickable = true;
@@ -115,8 +121,8 @@ function OutputCard({ output, onOpen }: { output: PipelineOutputSummary; onOpen:
       tabIndex={clickable ? 0 : undefined}
     >
       <div className={styles.cardTop}>
-        <span className={styles.iconBox} style={{ background: glyph.tint }}>
-          {renderIconByName(glyph.icon, 16, glyph.color)}
+        <span className={styles.iconBox} style={{ background: effectiveTint }}>
+          {renderIconByName(effectiveIcon, 16, effectiveColor)}
         </span>
         <span className={styles.nameField} title={output.name}>
           {output.name}

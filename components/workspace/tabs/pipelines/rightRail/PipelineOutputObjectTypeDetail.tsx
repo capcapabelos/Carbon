@@ -9,13 +9,15 @@
 // secondary indexes) ships in follow-ups — this scaffold lays out
 // the affordances Foundry surfaces, gated to viewable-only.
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, Crosshair, MoreHorizontal, ChevronDown, ChevronRight, Search,
+  ArrowLeft, Crosshair, MoreHorizontal, ChevronRight, Search,
   Check, Plus, X, Settings,
-  AlertCircle, AlertTriangle, FileText, Shield, Lock,
+  AlertCircle, AlertTriangle, FileText,
 } from 'lucide-react';
-import { renderIconByName } from '../../modelmanager/objecttype/IconColorPicker';
+import IconColorPicker, {
+  renderIconByName,
+} from '../../modelmanager/objecttype/IconColorPicker';
 import { PK_GOLD, TITLE_BLUE } from '../../modelmanager/objecttype/PropertyRoleBadges';
 import Tooltip from '@/components/ui/Tooltip';
 import {
@@ -33,12 +35,21 @@ import {
   countMappedColumns,
 } from './columnValidation';
 import { detectPrimaryKeyIndex } from '@/lib/schema/detectPrimaryKey';
+import { ConfigureWriteModePopover } from './ConfigureWriteModePopover';
+import { writeModeLabel } from '@/lib/pipelines/writeMode';
 import styles from './pipelineOutputObjectTypeDetail.module.css';
 
 interface Props {
   output: PipelineOutputSummary;
   onBack: () => void;
 }
+
+/** Fallback icon + colour for object_type outputs the user hasn't
+ *  customised. Matches the family hue PipelineOutputNode uses for
+ *  the pending-state cube-add icon, so a brand-new output reads as
+ *  amber by default and only changes once the user picks. */
+export const OBJECT_TYPE_DEFAULT_ICON  = 'cube';
+export const OBJECT_TYPE_DEFAULT_COLOR = '#E07B39';
 
 interface ConfigSection {
   id: string;
@@ -47,10 +58,7 @@ interface ConfigSection {
 }
 
 const SECTIONS: ConfigSection[] = [
-  { id: 'expectations',     label: 'Configure expectations',     icon: <AlertCircle size={13} /> },
-  { id: 'writeMode',        label: 'Configure write mode',       icon: <FileText size={13} /> },
-  { id: 'markings',         label: 'Configure markings',         icon: <Shield size={13} /> },
-  { id: 'granularSecurity', label: 'Configure granular security', icon: <Lock size={13} /> },
+  { id: 'writeMode', label: 'Configure write mode', icon: <FileText size={13} /> },
 ];
 
 export function PipelineOutputObjectTypeDetail({ output, onBack }: Props) {
@@ -62,16 +70,27 @@ export function PipelineOutputObjectTypeDetail({ output, onBack }: Props) {
   const loading = cachedSchema === undefined;
   const error: string | null = null;
 
-  const [name, setName] = useState(output.name);
-  const [pluralName, setPluralName] = useState(`${output.name}s`);
   const [allowEdits, setAllowEdits] = useState(false);
   const [query, setQuery] = useState('');
-  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
+  // Write-mode config opens as a floating popover anchored to the
+  // section row, not as an inline expanded body — mirrors the
+  // dataset detail's pattern + Foundry parity.
+  const [writeModeOpen, setWriteModeOpen] = useState(false);
+  const writeModeBtnRef = useRef<HTMLButtonElement>(null);
 
   // Same persistence pattern as the dataset detail — overrides +
   // exclusions ride the canvas spec auto-save, so the panel keeps
   // zero parallel state and reloads restore the user's edits.
   const update = useUpdateOutputData(output.outputId);
+
+  // Name + plural + icon + colour all persist via the same patcher.
+  // No local mirror state — render straight off the summary so a
+  // reload picks up whatever the autosave landed. Defaults kick in
+  // for legacy outputs that don't carry the new fields yet.
+  const name = output.name;
+  const pluralName = output.pluralName ?? `${output.name}s`;
+  const iconName = output.iconName ?? OBJECT_TYPE_DEFAULT_ICON;
+  const iconColor = output.iconColor ?? OBJECT_TYPE_DEFAULT_COLOR;
   const typeOverrides = output.typeOverrides;
   const excludedColumns = useMemo(
     () => new Set(output.excludedColumns),
@@ -176,16 +195,28 @@ export function PipelineOutputObjectTypeDetail({ output, onBack }: Props) {
 
       <div className={styles.body}>
         {/* ── Name + icon ───────────────────────────────────── */}
+        {/* The IconColorPicker renders its own 36×36 trigger button +
+         *  popover (icons + colour palette). Selections fire
+         *  onChangeIcon / onChangeColor synchronously so the canvas
+         *  spec auto-save persists them on the next tick — propagation
+         *  to the artifact node + outputs/deploy panels + the
+         *  materialiser is automatic from there.
+         *  Name + plural are controlled inputs bound to the same
+         *  patcher so a single canvas survives reloads + post-deploy
+         *  reflects every UI choice. */}
         <div className={styles.formField}>
           <label className={styles.fieldLabel}>Name and icon</label>
           <div className={styles.nameRow}>
-            <button type="button" className={styles.iconPickBtn} aria-label="Pick icon">
-              {renderIconByName('cube', 16, '#3b82f6')}
-            </button>
+            <IconColorPicker
+              icon={iconName}
+              color={iconColor}
+              onChangeIcon={(next) => update({ iconName: next })}
+              onChangeColor={(next) => update({ iconColor: next })}
+            />
             <input
               className={styles.input}
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => update({ name: e.target.value })}
               spellCheck={false}
             />
           </div>
@@ -196,7 +227,7 @@ export function PipelineOutputObjectTypeDetail({ output, onBack }: Props) {
           <input
             className={styles.input}
             value={pluralName}
-            onChange={(e) => setPluralName(e.target.value)}
+            onChange={(e) => update({ pluralName: e.target.value })}
             spellCheck={false}
           />
         </div>
@@ -260,28 +291,53 @@ export function PipelineOutputObjectTypeDetail({ output, onBack }: Props) {
         {/* ── Config sections ─────────────────────────────── */}
         <div className={styles.sections}>
           {SECTIONS.map((s) => {
-            const open = openSections[s.id] ?? false;
+            if (s.id !== 'writeMode') return null;
+            // Section label flips from "Configure write mode" to the
+            // chosen mode's name once the user commits something
+            // other than `default`. Mirrors the dataset detail —
+            // action-oriented copy until configured, state-oriented
+            // after.
+            const isConfigured = output.writeMode !== 'default';
+            const label = isConfigured
+              ? writeModeLabel(output.writeMode)
+              : 'Configure write mode';
             return (
               <div key={s.id} className={styles.section}>
                 <button
+                  ref={writeModeBtnRef}
                   type="button"
                   className={styles.sectionHeader}
-                  onClick={() => setOpenSections((p) => ({ ...p, [s.id]: !open }))}
-                  aria-expanded={open}
+                  onClick={() => setWriteModeOpen((v) => !v)}
+                  aria-haspopup="dialog"
+                  aria-expanded={writeModeOpen}
                 >
                   <span className={styles.sectionIcon}>{s.icon}</span>
-                  <span className={styles.sectionLabel}>{s.label}</span>
-                  {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  <span
+                    className={`${styles.sectionLabel} ${isConfigured ? styles.sectionLabelConfigured : ''}`}
+                  >
+                    {label}
+                  </span>
+                  <ChevronRight size={13} />
                 </button>
-                {open && (
-                  <div className={styles.sectionBody}>
-                    <span className={styles.placeholder}>Coming soon</span>
-                  </div>
-                )}
               </div>
             );
           })}
         </div>
+
+        <ConfigureWriteModePopover
+          open={writeModeOpen}
+          anchorEl={writeModeBtnRef.current}
+          initialMode={output.writeMode}
+          initialPrimaryKeys={output.writeModePrimaryKeys}
+          columns={columns}
+          columnsLoading={loading}
+          outputKind="object_type"
+          onApply={(next) => update({
+            writeMode: next.writeMode,
+            writeModePrimaryKeys: next.writeModePrimaryKeys,
+          })}
+          onClose={() => setWriteModeOpen(false)}
+        />
 
         {/* ── Properties toolbar ──────────────────────────── */}
         <div className={styles.propertiesToolbar}>

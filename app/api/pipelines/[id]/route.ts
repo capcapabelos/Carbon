@@ -12,6 +12,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
+import {
+  deleteDatasetCascade,
+  DatasetNotFoundError,
+} from '@/lib/datasets/delete-dataset';
+import {
+  deleteObjectTypeCascade,
+  ObjectTypeNotFoundError,
+} from '@/lib/model/delete-object-type';
 
 const KINDS = ['batch', 'streaming'] as const;
 const COMPUTES = ['standard', 'faster', 'external'] as const;
@@ -127,17 +135,28 @@ export async function DELETE(
     const { id } = await params;
     if (!id) return NextResponse.json({ error: 'id_required' }, { status: 400 });
 
-    // Look up file_id BEFORE delete so we can cascade through project_files.
+    // Pull file_id + spec BEFORE delete. The spec lets us cascade the
+    // produced datasets / object_types so deleting a pipeline doesn't
+    // leave orphan artifacts in the Files tab and the ontology — same
+    // story the canvas-side single-node delete uses (see
+    // lib/pipelines/cleanup-produced-artifact.ts).
     const { data: existing } = await supabaseRLS
       .from('pipelines')
-      .select('file_id')
+      .select('file_id, spec')
       .eq('id', id)
-      .maybeSingle<{ file_id: string }>();
+      .maybeSingle<{ file_id: string; spec: any }>();
 
     if (!existing) return NextResponse.json({ error: 'pipeline_not_found' }, { status: 404 });
 
-    // Deleting the file_id row cascades to pipelines via the FK ON DELETE
-    // CASCADE — keeps audit invariants consistent with the satellite shape.
+    // Iterate pipeline_output nodes and capture every deployed artifact.
+    // Iteration is order-insensitive — produced datasets and object_types
+    // are independent. We swallow per-artifact NotFoundError because the
+    // artifact may have been deleted manually from the Files tab between
+    // pipeline deploy and pipeline delete; the goal is "no orphans", not
+    // "every produced artifact existed at delete time".
+    const cascade = await cascadeProducedArtifacts(existing.spec);
+
+    // Now delete the project_file → pipelines row cascades via FK.
     const { error: fileErr } = await supabaseRLS
       .from('project_files')
       .delete()
@@ -147,6 +166,44 @@ export async function DELETE(
       return NextResponse.json({ error: 'pipeline_delete_failed', message: fileErr.message }, { status: 500 });
     }
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({
+      ok: true,
+      cascadedDatasets: cascade.deletedDatasets,
+      cascadedObjectTypes: cascade.deletedObjectTypes,
+      cascadeErrors: cascade.errors.length > 0 ? cascade.errors : undefined,
+    });
   });
+}
+
+interface CascadeSummary {
+  deletedDatasets: number;
+  deletedObjectTypes: number;
+  errors: Array<{ kind: 'dataset' | 'object_type'; id: string; message: string }>;
+}
+
+async function cascadeProducedArtifacts(spec: any): Promise<CascadeSummary> {
+  const summary: CascadeSummary = { deletedDatasets: 0, deletedObjectTypes: 0, errors: [] };
+  const nodes = Array.isArray(spec?.nodes) ? spec.nodes : [];
+  for (const node of nodes) {
+    if (node?.type !== 'pipeline_output') continue;
+    const data = node.data ?? {};
+    if (data.kind === 'dataset' && typeof data.producedDatasetId === 'string' && data.producedDatasetId) {
+      try {
+        await deleteDatasetCascade(supabaseRLS, data.producedDatasetId);
+        summary.deletedDatasets += 1;
+      } catch (err: any) {
+        if (err instanceof DatasetNotFoundError) continue;
+        summary.errors.push({ kind: 'dataset', id: data.producedDatasetId, message: err?.message ?? 'unknown' });
+      }
+    } else if (data.kind === 'object_type' && typeof data.producedObjectTypeId === 'string' && data.producedObjectTypeId) {
+      try {
+        await deleteObjectTypeCascade(supabaseRLS, data.producedObjectTypeId);
+        summary.deletedObjectTypes += 1;
+      } catch (err: any) {
+        if (err instanceof ObjectTypeNotFoundError) continue;
+        summary.errors.push({ kind: 'object_type', id: data.producedObjectTypeId, message: err?.message ?? 'unknown' });
+      }
+    }
+  }
+  return summary;
 }

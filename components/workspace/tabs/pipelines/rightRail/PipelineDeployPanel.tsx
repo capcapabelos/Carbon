@@ -10,7 +10,7 @@
 // the canvas exactly without a parallel fetch.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Loader2, Check } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2, Check, Wrench } from 'lucide-react';
 import { renderIconByName } from '../../modelmanager/objecttype/IconColorPicker';
 import Tooltip from '@/components/ui/Tooltip';
 import {
@@ -18,6 +18,7 @@ import {
   useOutputDataUpdater,
   usePipelineId,
   usePipelineOutputs,
+  useSelectedOutput,
   type PipelineOutputSummary,
 } from '../pipelineCanvasContext';
 import type { PipelineOutputKind } from '../PipelineOutputNode';
@@ -43,6 +44,37 @@ interface DeployTask {
    *  "Deployed and built" without a reload. */
   producedDatasetId?: string;
   producedObjectTypeId?: string;
+  /** Row counts the write strategy produced. Set on `done` tasks
+   *  only — the panel renders these as compact chips so the user
+   *  can read the row breakdown ("written · skipped · preserved")
+   *  without diving into worker logs. */
+  writeResult?: {
+    rowsWritten: number;
+    rowsSkipped: number;
+    rowsPreserved: number;
+  };
+  /** Mode the strategy actually ran. Captured for the panel to
+   *  label the chips ("23 skipped — append_new dropped PK
+   *  collisions") and for telemetry parity with the structured
+   *  worker log line. */
+  writeMode?: string;
+  /** Machine-readable `WriteModeConfigError` code (e.g.
+   *  `'missing_primary_keys'`, `'pk_column_not_in_projection'`,
+   *  `'primary_key_column_changed'`). When present, the panel
+   *  renders an actionable "Fix in popover" CTA on the failed task
+   *  instead of the generic infrastructure-error treatment. */
+  errorCode?: string;
+  /** PK columns implicated by the config error. Passed to the
+   *  popover so it can highlight them when the user clicks the
+   *  CTA — "this is the column to re-pick". */
+  errorColumns?: string[];
+  /** Set when materialise succeeded but the spec-patch step (RMW the
+   *  pipeline's JSONB to stamp `producedXId` / `status='deployed'`
+   *  fields) failed terminally. The artifact exists on the server,
+   *  but the canvas's local node `data` is stale — we render an
+   *  amber "Reload" chip so the user knows to refresh rather than
+   *  re-deploy. */
+  specPatchFailed?: boolean;
 }
 
 interface LastDeployment {
@@ -64,13 +96,18 @@ type DeployState =
 interface KindGlyph { icon: string; color: string; }
 
 const KIND_GLYPH: Record<PipelineOutputKind, KindGlyph> = {
-  dataset:     { icon: 'th-add',              color: '#2D8659' },
-  object_type: { icon: 'cube-add',            color: '#E07B39' },
-  time_series: { icon: 'timeline-line-chart', color: '#dc2626' },
+  dataset:     { icon: 'th-add',   color: '#2D8659' },
+  object_type: { icon: 'cube-add', color: '#E07B39' },
 };
 
 export function PipelineDeployPanel(_props: RailPanelProps) {
   const outputs = usePipelineOutputs();
+  // `setSelectedId` drives the rail's master navigation — when a
+  // failed task's config-error CTA fires, we land on that output's
+  // detail view so the user can re-pick PKs / re-pick write mode in
+  // the popover. Reading from the canvas context (not threading a
+  // prop down) keeps the deploy panel self-contained.
+  const { setSelectedId: navigateToOutput } = useSelectedOutput();
   const [activeTab, setActiveTab] = useState<TabId>('settings');
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
@@ -303,13 +340,27 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
       ],
     });
 
+    // Two distinct failure paths, surfaced separately so the user
+    // knows whether to fix their connection / RLS (flush failed) or
+    // retry the deploy (POST failed). Conflating them under one
+    // catch made the panel show "Failed to start deploy" even when
+    // the actual issue was the autosave never landing.
+    let failureLabel: string | null = null;
     try {
       // Race prevention — flush the canvas's debounced spec save
       // BEFORE the POST so the worker reads a spec that matches
       // what's currently on screen. Without this, output ids added
       // within the 400ms autosave window are missing from BD and
       // the deploy endpoint rejects with `unknown_outputs`.
-      await flushPendingSave();
+      try {
+        await flushPendingSave();
+      } catch (saveErr: unknown) {
+        const detail = saveErr instanceof Error ? saveErr.message : String(saveErr);
+        throw new Error(
+          `Couldn't save your canvas changes before deploy: ${detail}. ` +
+          `Check your connection and retry.`,
+        );
+      }
 
       const idsToShip = outputsToShip.map((o) => o.outputId);
       const r = await fetch(`/api/pipelines/${pipelineId}/deploy`, {
@@ -323,13 +374,17 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
       }
       const j = (await r.json()) as { deploymentId: string };
       setDeploymentId(j.deploymentId);
-    } catch (err: any) {
-      // POST /deploy failed before the SSE could open, so the
-      // server-driven "terminal status" branch never fires. Clear
-      // every artifact we optimistically flipped to `buildState:
-      // 'running'` above — otherwise their canvas footers stay
-      // stuck on "Deploying…" forever even though the build never
-      // started.
+    } catch (err: unknown) {
+      failureLabel = err instanceof Error ? err.message : 'Failed to start deploy';
+    }
+
+    if (failureLabel) {
+      // POST /deploy (or the pre-flight flush) failed before the SSE
+      // could open, so the server-driven "terminal status" branch
+      // never fires. Clear every artifact we optimistically flipped
+      // to `buildState: 'running'` above — otherwise their canvas
+      // footers stay stuck on "Deploying…" forever even though the
+      // build never started.
       for (const o of outputsToShip) {
         updateOutputData(o.outputId, { buildState: null });
       }
@@ -339,7 +394,7 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
         finishedAt: Date.now(),
         tasks: [{
           id: 'logic',
-          label: err?.message ?? 'Failed to start deploy',
+          label: failureLabel,
           state: 'failed',
         }],
       });
@@ -391,6 +446,7 @@ export function PipelineDeployPanel(_props: RailPanelProps) {
           setDeployState({ status: 'idle' });
           setDeploymentId(null);
         }}
+        onNavigateToOutput={navigateToOutput}
       />
     );
   }
@@ -657,6 +713,14 @@ function OutputLeaf({
   disabled?: boolean;
 }) {
   const glyph = KIND_GLYPH[output.kind];
+  // Object-type outputs honour the user-picked icon + colour from
+  // the detail view. Falls back to the kind's family glyph for
+  // dataset outputs and for object_type outputs the user hasn't
+  // customised yet.
+  const customIcon  = output.kind === 'object_type' ? output.iconName  : null;
+  const customColor = output.kind === 'object_type' ? output.iconColor : null;
+  const effectiveIcon  = customIcon  ?? glyph.icon;
+  const effectiveColor = customColor ?? glyph.color;
   // Deployed outputs render a green tick-circle ahead of the kind
   // icon — same visual the canvas node + DeployingView use, so the
   // "this is built" signal is consistent across surfaces.
@@ -698,7 +762,7 @@ function OutputLeaf({
         </Tooltip>
       )}
       <span className={styles.leafIcon}>
-        {renderIconByName(glyph.icon, 13, glyph.color)}
+        {renderIconByName(effectiveIcon, 13, effectiveColor)}
       </span>
       <span className={styles.treeLabel} title={output.name}>
         {output.name}
@@ -820,9 +884,13 @@ interface DeployingViewProps {
   nowTick: number;
   onCancel: () => void;
   onClose: () => void;
+  /** Invoked when the user clicks a config-error CTA chip on a failed
+   *  task — navigates the rail to that output's detail view so they
+   *  can re-pick PKs / re-pick the write mode. */
+  onNavigateToOutput: (outputId: string) => void;
 }
 
-function DeployingView({ state, nowTick, onCancel, onClose }: DeployingViewProps) {
+function DeployingView({ state, nowTick, onCancel, onClose, onNavigateToOutput }: DeployingViewProps) {
   const isRunning = state.status === 'running';
   const isDone = state.status === 'done';
   const isCancelled = state.status === 'cancelled';
@@ -882,6 +950,25 @@ function DeployingView({ state, nowTick, onCancel, onClose }: DeployingViewProps
                   </span>
                 )}
                 <span className={styles.deployingTaskLabel}>{t.label}</span>
+                {t.state === 'done' && t.writeResult && (
+                  <WriteResultChips
+                    writeResult={t.writeResult}
+                    writeMode={t.writeMode}
+                  />
+                )}
+                {t.state === 'done' && t.specPatchFailed && (
+                  <SpecPatchFailedChip />
+                )}
+                {t.state === 'failed' && t.errorCode && (
+                  <ConfigErrorChip
+                    code={t.errorCode}
+                    columns={t.errorColumns ?? []}
+                    onClick={() => {
+                      const outputId = extractOutputIdFromTaskId(t.id);
+                      if (outputId) onNavigateToOutput(outputId);
+                    }}
+                  />
+                )}
               </li>
             );
           })}
@@ -927,6 +1014,127 @@ function TaskBullet({
     return <span className={styles.taskBulletPlaceholder} aria-hidden />;
   }
   return <span className={styles.taskBulletPending} />;
+}
+
+// ── Telemetry chips (done tasks) ─────────────────────────────────
+// Surfaces the WriteResult counters the worker stamped on the task.
+// Each chip renders only when its value > 0 so a "wrote 1k rows but
+// nothing skipped" deploy stays clean (just one chip), and the
+// chip-row collapses to zero width when the strategy reports all
+// zeros (rare — happens on no-op deploys).
+
+function WriteResultChips({
+  writeResult, writeMode,
+}: { writeResult: NonNullable<DeployTask['writeResult']>; writeMode?: string }) {
+  const { rowsWritten, rowsSkipped, rowsPreserved } = writeResult;
+  if (rowsWritten === 0 && rowsSkipped === 0 && rowsPreserved === 0) return null;
+  // Mode label shows up in tooltips so the user can correlate
+  // "23 skipped" with "ah right, append_new dropped PK collisions".
+  const modeLabel = writeMode ? ` (${writeMode})` : '';
+  return (
+    <span className={styles.taskChips}>
+      {rowsWritten > 0 && (
+        <Tooltip content={`${rowsWritten.toLocaleString()} rows written${modeLabel}`} placement="top">
+          <span className={`${styles.taskChip} ${styles.taskChipWritten}`}>
+            {formatCount(rowsWritten)}
+          </span>
+        </Tooltip>
+      )}
+      {rowsSkipped > 0 && (
+        <Tooltip content={`${rowsSkipped.toLocaleString()} rows skipped${modeLabel}`} placement="top">
+          <span className={`${styles.taskChip} ${styles.taskChipSkipped}`}>
+            {formatCount(rowsSkipped)} skipped
+          </span>
+        </Tooltip>
+      )}
+      {rowsPreserved > 0 && (
+        <Tooltip content={`${rowsPreserved.toLocaleString()} rows preserved${modeLabel}`} placement="top">
+          <span className={`${styles.taskChip} ${styles.taskChipPreserved}`}>
+            {formatCount(rowsPreserved)} preserved
+          </span>
+        </Tooltip>
+      )}
+    </span>
+  );
+}
+
+// ── Config error chip (failed tasks with WriteModeConfigError) ───
+// Renders an amber actionable chip instead of the generic red error
+// treatment when the failure is the user's config (missing PK,
+// PK column missing from projection, PK changed mid-flight). Click
+// jumps the rail to that output's detail view so the user can fix
+// the popover settings without hunting through the canvas.
+
+function ConfigErrorChip({
+  code, columns, onClick,
+}: { code: string; columns: string[]; onClick: () => void }) {
+  const label = CONFIG_ERROR_LABEL[code] ?? 'Fix configuration';
+  const tooltip = columns.length > 0
+    ? `${label} — affected: ${columns.map((c) => `"${c}"`).join(', ')}. Click to open the output's settings.`
+    : `${label}. Click to open the output's settings.`;
+  return (
+    <Tooltip content={tooltip} placement="top" maxWidth={320}>
+      <button
+        type="button"
+        className={styles.taskChipConfigError}
+        onClick={onClick}
+        aria-label={label}
+      >
+        <Wrench size={11} />
+        <span>{label}</span>
+      </button>
+    </Tooltip>
+  );
+}
+
+/** Human labels for each `WriteModeConfigErrorCode`. Keys match the
+ *  union in `lib/workers/pipelines/dataset-write-strategies/errors.ts`.
+ *  Unknown codes fall through to the chip's default fallback so
+ *  forward-compat doesn't break the panel. */
+const CONFIG_ERROR_LABEL: Record<string, string> = {
+  missing_primary_keys:         'Pick a primary key',
+  pk_column_not_in_projection:  'Primary key column missing',
+  primary_key_column_changed:   'Primary key changed',
+};
+
+// ── Spec-patch failed chip (done tasks where worker couldn't stamp
+//    the canvas spec post-deploy) ─────────────────────────────────
+// The artifact exists on the server (materialise committed) but the
+// canvas node's `data.producedXId` / `status='deployed'` fields are
+// stale. The user just needs to reload — re-deploying would create a
+// duplicate. Amber + warning glyph, no click target (the action is
+// "refresh"; we don't trigger a hard reload from inside the panel).
+
+function SpecPatchFailedChip() {
+  return (
+    <Tooltip
+      content="Deployed successfully, but the canvas couldn't refresh. Reload the page to see the new state."
+      placement="top"
+      maxWidth={320}
+    >
+      <span
+        className={`${styles.taskChip} ${styles.taskChipSkipped}`}
+        aria-label="Canvas out of sync"
+      >
+        Reload to see state
+      </span>
+    </Tooltip>
+  );
+}
+
+/** Compact number formatter — `1234` → `"1.2k"`, `1500000` → `"1.5M"`.
+ *  Below 1000 stays as-is so the chip doesn't say "0.9k" for 900. */
+function formatCount(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, '')}k`;
+  return `${(n / 1_000_000).toFixed(n < 10_000_000 ? 1 : 0).replace(/\.0$/, '')}M`;
+}
+
+/** `"output:abc123"` → `"abc123"`. Returns null for non-output task
+ *  ids (e.g. the leading `logic` row). */
+function extractOutputIdFromTaskId(taskId: string): string | null {
+  const prefix = 'output:';
+  return taskId.startsWith(prefix) ? taskId.slice(prefix.length) : null;
 }
 
 function formatStartTime(ts: number): string {

@@ -27,6 +27,7 @@ import {
   registryErrorResponse,
   resolveAlias,
 } from '@/lib/ml/registry';
+import type { ExternalConfig } from '@/lib/ml/registry';
 import { predictViaPython } from '@/lib/ml/runner/python/predict';
 import {
   RunnerAbortError,
@@ -121,6 +122,29 @@ export async function POST(
     }
     const { model, version, algorithm } = resolution;
 
+    // ── 4b. External-source fork (Phase 7) ───────────────────
+    // Versions registered as external endpoints don't go through the
+    // Python runner. We proxy the request body verbatim to the
+    // configured URL, attach auth headers, and pass the response back
+    // wrapped in our standard registry envelope.
+    if (version.sourceType === 'external') {
+      if (!version.externalConfig?.url) {
+        return NextResponse.json(
+          { error: 'EXTERNAL_CONFIG_MISSING', message: 'version has source_type=external but no external_config' },
+          { status: 500 },
+        );
+      }
+      return proxyExternal({
+        modelName: model.name,
+        modelId: model.id,
+        versionId: version.id,
+        versionNumber: version.version,
+        alias,
+        body,
+        cfg: version.externalConfig,
+      });
+    }
+
     // ── 5. Bridge call ───────────────────────────────────────
     const task = deriveTaskFromAlgorithm(algorithm);
     try {
@@ -171,6 +195,98 @@ export async function POST(
 // ──────────────────────────────────────────────────────────────────
 // Bridge error → HTTP mapping
 // ──────────────────────────────────────────────────────────────────
+
+
+// ──────────────────────────────────────────────────────────────────
+// External proxy (Phase 7.3)
+// ──────────────────────────────────────────────────────────────────
+
+interface ProxyExternalInput {
+  modelName: string;
+  modelId: string;
+  versionId: string;
+  versionNumber: number;
+  alias: string;
+  /** Original request body — forwarded verbatim. */
+  body: unknown;
+  cfg: ExternalConfig;
+}
+
+/** Forwards the predict body to the configured external endpoint with
+ *  auth + custom headers applied, then wraps the upstream response in
+ *  our standard `{alias, model, version, ...}` envelope.
+ *
+ *  Security: auth tokens never leave the Node process — they're read
+ *  from the DB row and written into the outbound headers here. The
+ *  caller (whoever has the Clerk JWT) never sees them. */
+async function proxyExternal(input: ProxyExternalInput): Promise<NextResponse> {
+  const { cfg, modelName, modelId, versionId, versionNumber, alias, body } = input;
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(cfg.headers ?? {}),
+  };
+  if (cfg.authType === 'bearer' && cfg.authToken) {
+    headers['Authorization'] = `Bearer ${cfg.authToken}`;
+  } else if (cfg.authType === 'basic' && cfg.authToken) {
+    headers['Authorization'] = `Basic ${cfg.authToken}`;
+  }
+
+  const method = cfg.method ?? 'POST';
+  // 30s budget — same order of magnitude as the Python /predict
+  // bridge; tweak per-endpoint via headers if a customer needs more.
+  const ctrl = new AbortController();
+  const timeoutId = setTimeout(() => ctrl.abort(), 30_000);
+
+  let upstreamStatus = 0;
+  let upstreamBody: unknown = null;
+  let upstreamText: string | null = null;
+  try {
+    const res = await fetch(cfg.url, {
+      method,
+      headers,
+      body: method === 'GET' ? undefined : JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    upstreamStatus = res.status;
+    try {
+      upstreamBody = await res.json();
+    } catch {
+      // Non-JSON body — capture as text for forensics.
+      upstreamText = await res.text().catch(() => null);
+    }
+  } catch (err) {
+    clearTimeout(timeoutId);
+    const aborted = (err as { name?: string }).name === 'AbortError';
+    return NextResponse.json(
+      {
+        error: aborted ? 'EXTERNAL_TIMEOUT' : 'EXTERNAL_NETWORK_ERROR',
+        message: err instanceof Error ? err.message : 'unknown network error',
+      },
+      { status: aborted ? 504 : 502 },
+    );
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
+  if (upstreamStatus < 200 || upstreamStatus >= 300) {
+    return NextResponse.json(
+      {
+        error: `EXTERNAL_HTTP_${upstreamStatus}`,
+        message: `external endpoint returned ${upstreamStatus}`,
+        upstream: upstreamBody ?? upstreamText ?? null,
+      },
+      { status: 502 },
+    );
+  }
+
+  return NextResponse.json({
+    alias,
+    model: { id: modelId, name: modelName },
+    version: { id: versionId, number: versionNumber, sourceType: 'external' },
+    upstream: upstreamBody,
+  });
+}
 
 
 function predictBridgeErrorResponse(err: unknown): NextResponse {

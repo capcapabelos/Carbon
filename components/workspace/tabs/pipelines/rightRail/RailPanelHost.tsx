@@ -57,6 +57,7 @@ export function RailPanelHost({ panel, onClose }: Props) {
     <div
       className={`${styles.host} ${isOpen ? styles.hostOpen : ''}`}
       aria-hidden={!isOpen}
+      data-rail-host
     >
       <div className={styles.inner}>
         <rendered.Component onClose={onClose} />

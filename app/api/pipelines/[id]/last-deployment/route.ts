@@ -28,6 +28,12 @@ interface DeployedRow {
   finished_at: string | null;
   created_at: string;
   error_message: string | null;
+  /** Per-task snapshot the worker stamped — write results, error
+   *  codes, specPatchFailed flags. Surfacing this lets the panel
+   *  render the full chip state on cold-load (page refresh after
+   *  the SSE stream closed) rather than collapsing to just the
+   *  status badge. JSONB array on `deployed_pipelines.tasks`. */
+  tasks: unknown;
 }
 
 export async function GET(
@@ -65,7 +71,7 @@ export async function GET(
 
     const { data: rows, error: dErr } = await supabaseRLS
       .from('deployed_pipelines')
-      .select('id, status, started_at, finished_at, created_at, error_message')
+      .select('id, status, started_at, finished_at, created_at, error_message, tasks')
       .eq('pipeline_id', pipelineId)
       .order('created_at', { ascending: false })
       .limit(1);
@@ -90,6 +96,7 @@ export async function GET(
         finishedAt: row.finished_at,
         createdAt: row.created_at,
         errorMessage: row.error_message,
+        tasks: Array.isArray(row.tasks) ? row.tasks : [],
       },
     });
   });

@@ -104,13 +104,18 @@ def _task_for(algorithm: str) -> str:
 
 _RESOLVE_SQL = """
 SELECT
-    v.id                            AS version_id,
-    v.version                       AS version_number,
-    v.artifact_uri                  AS artifact_uri,
-    v.artifact_hash                 AS artifact_hash,
-    v.signature                     AS signature,
-    r.config ->> 'algorithm'        AS algorithm,
-    m.id                            AS model_id
+    v.id                                          AS version_id,
+    v.version                                     AS version_number,
+    v.artifact_uri                                AS artifact_uri,
+    v.artifact_hash                               AS artifact_hash,
+    v.signature                                   AS signature,
+    -- Phase 5.5: prefer the column on the version row (stamped by the
+    -- validate-artifact worker for upload-derived versions) and fall
+    -- back to the training-run config for run-derived versions. This
+    -- lets `/predict/alias` dispatch to an adapter regardless of how
+    -- the version was created.
+    COALESCE(v.algorithm, r.config ->> 'algorithm') AS algorithm,
+    m.id                                          AS model_id
 FROM  public.ml_registered_models  m
 JOIN  public.ml_model_aliases      a ON a.model_id   = m.id
 JOIN  public.ml_model_versions     v ON v.id          = a.version_id

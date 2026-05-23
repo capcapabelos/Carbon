@@ -24,6 +24,7 @@ export {
 
 export {
   createNotebook,
+  findNotebookByName,
   getNotebookById,
   listNotebooks,
   updateNotebook,

@@ -26,12 +26,19 @@ import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import {
   createNotebook,
+  findNotebookByName,
   listNotebooks,
   notebookErrorResponse,
+  pullNotebookDataset,
   validateNotebookName,
 } from '@/lib/notebooks';
 import type { NotebookState } from '@/lib/notebooks';
-import { provisionNotebookServer } from '@/lib/notebooks/jupyterContents';
+import {
+  appendCellToNotebook,
+  provisionNotebookServer,
+  writeSeededNotebookFile,
+} from '@/lib/notebooks/jupyterContents';
+import { derivePythonVarName } from '@/lib/sdk/snippets';
 import { HubError } from '@/lib/notebooks/jupyterContents.errors';
 import {
   enqueueBuild,
@@ -80,13 +87,73 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'invalid_json' }, { status: 400 });
     }
 
-    const projectId = typeof body?.projectId === 'string' ? body.projectId.trim() : '';
-    if (!projectId) {
-      return NextResponse.json({ error: 'projectId_required' }, { status: 400 });
+    // Resolution path A: caller passes `fromDatasetId` — we resolve the
+    // notebook's project + parent folder from the dataset's
+    // `project_files` row. Used by canvas-side "Analyze in Jupyter"
+    // affordances on deployed pipeline outputs so the user doesn't
+    // have to pick a project + folder in a modal first; the notebook
+    // lands next to the dataset it was launched from.
+    let projectId: string;
+    let folderId: string | null;
+    // Captured here so both the find-or-append branch and the create
+    // branch can register the notebook ↔ dataset binding via
+    // `pullNotebookDataset` further down. Without the binding, the
+    // notebook's Datasets side-panel renders empty even though the
+    // seeded cell references the dataset by name — UX disconnect.
+    let fromDatasetName: string | null = null;
+
+    const fromDatasetId = typeof body?.fromDatasetId === 'string' && body.fromDatasetId.trim() !== ''
+      ? body.fromDatasetId.trim()
+      : '';
+
+    if (fromDatasetId) {
+      const { data: ds, error: dsErr } = await supabaseRLS
+        .from('datasets')
+        .select('project_id, file_id, name, display_name')
+        .eq('id', fromDatasetId)
+        .maybeSingle<{
+          project_id: string;
+          file_id: string | null;
+          name: string | null;
+          display_name: string | null;
+        }>();
+
+      if (dsErr) {
+        return NextResponse.json(
+          { error: 'dataset_lookup_failed', message: dsErr.message },
+          { status: 500 },
+        );
+      }
+      if (!ds) {
+        return NextResponse.json({ error: 'source_dataset_not_found' }, { status: 404 });
+      }
+      projectId = ds.project_id;
+      fromDatasetName = ds.display_name ?? ds.name ?? null;
+
+      if (ds.file_id) {
+        const { data: file } = await supabaseRLS
+          .from('project_files')
+          .select('parent_id')
+          .eq('id', ds.file_id)
+          .maybeSingle<{ parent_id: string | null }>();
+        // Missing parent_id → dataset sits at the project root; notebook
+        // joins it there. Soft fall-through preserves the principle
+        // "land next to the dataset".
+        folderId = file?.parent_id ?? null;
+      } else {
+        folderId = null;
+      }
+    } else {
+      // Resolution path B: explicit projectId + optional folderId
+      // (Files-tab "New notebook" / explicit modal path).
+      projectId = typeof body?.projectId === 'string' ? body.projectId.trim() : '';
+      if (!projectId) {
+        return NextResponse.json({ error: 'projectId_required' }, { status: 400 });
+      }
+      folderId = typeof body?.folderId === 'string' && body.folderId.trim() !== ''
+        ? body.folderId.trim()
+        : null;
     }
-    const folderId = typeof body?.folderId === 'string' && body.folderId.trim() !== ''
-      ? body.folderId.trim()
-      : null;
 
     try {
       const name = validateNotebookName(body?.name);
@@ -97,6 +164,121 @@ export async function POST(request: NextRequest) {
       const userMetadata = body?.metadata && typeof body.metadata === 'object' && !Array.isArray(body.metadata)
         ? body.metadata as Record<string, unknown>
         : {};
+
+      // Pre-read the seed code once so both the find-or-append branch
+      // (existing notebook) and the create-and-seed branch (new
+      // notebook) can use it. Type-narrow up front so each branch
+      // doesn't have to redo the runtime checks.
+      const seedCellCode = typeof body?.seedCellCode === 'string' && body.seedCellCode
+        ? body.seedCellCode
+        : null;
+
+      // Resolve the .ipynb filename once so both branches agree. We
+      // derive it from the dataset name (when `fromDatasetId` is set)
+      // so the file in JupyterLab's file browser reads the same as
+      // the artifact tab — "new_dataset_tue_may_19_2026.ipynb" next
+      // to the artifact "New dataset Tue, May 19, 2026". Falls back
+      // to "analysis.ipynb" for the manual path (no fromDatasetId)
+      // or when the dataset has no name (defensive).
+      const ipynbName = fromDatasetId && fromDatasetName
+        ? `${derivePythonVarName(fromDatasetName, 'analysis')}.ipynb`
+        : 'analysis.ipynb';
+
+      // ── Find-or-append branch (canvas "Analyze in Jupyter") ──
+      // When the caller is the canvas-side affordance (signal: it
+      // passed `fromDatasetId`), and a notebook with this name
+      // already exists in the workspace, we treat the click as
+      // "open + add another read cell" rather than failing with 409.
+      // The user's mental model is "I want to look at this dataset
+      // in Jupyter"; whether they did it before is implementation
+      // detail. The notebook artifact + Hub server are already
+      // provisioned, so we skip those steps and just append a cell
+      // to the existing `analysis.ipynb` (or seed a fresh one if
+      // they deleted it from the file browser).
+      if (fromDatasetId) {
+        const existing = await findNotebookByName(supabaseRLS, {
+          workspaceId: ctx.workspaceId,
+          name,
+        });
+        if (existing) {
+          // Re-register the binding even on reuse. `pullNotebookDataset`
+          // is idempotent so this is a no-op if the binding already
+          // exists (the common case), but covers the edge where the
+          // user pulled the notebook earlier without going through
+          // "Analyze in Jupyter" and the binding is missing.
+          if (fromDatasetName) {
+            try {
+              await pullNotebookDataset(supabaseRLS, {
+                workspaceId: ctx.workspaceId,
+                notebookId: existing.id,
+                datasetId: fromDatasetId,
+                sourceName: fromDatasetName,
+                createdBy: ctx.userId ?? null,
+              });
+            } catch (bindErr) {
+              console.warn(
+                '[notebooks] dataset binding failed (reuse path; non-fatal):',
+                existing.id, bindErr instanceof Error ? bindErr.message : bindErr,
+              );
+            }
+          }
+
+          let defaultTabPath: string | null = null;
+          let seedError: string | null = null;
+          if (seedCellCode) {
+            try {
+              await appendCellToNotebook({
+                clerkUserId: ctx.userId,
+                notebookId: existing.id,
+                ipynbPath: ipynbName,
+                code: seedCellCode,
+              });
+              defaultTabPath = ipynbName;
+            } catch (appendErr) {
+              // The .ipynb might not exist (user deleted it in Lab) —
+              // fall back to seeding fresh rather than 502'ing the
+              // whole request. Other Hub errors propagate as soft
+              // warnings via `seedError`.
+              const msg = appendErr instanceof Error ? appendErr.message : String(appendErr);
+              const looksLikeMissingFile = /404|not[_ ]?found|no such file/i.test(msg);
+              if (looksLikeMissingFile) {
+                try {
+                  await writeSeededNotebookFile({
+                    clerkUserId: ctx.userId,
+                    notebookId: existing.id,
+                    ipynbName,
+                    code: seedCellCode,
+                  });
+                  defaultTabPath = ipynbName;
+                } catch (seedErr) {
+                  seedError = seedErr instanceof Error ? seedErr.message : 'seed_failed';
+                }
+              } else {
+                seedError = msg;
+              }
+            }
+          }
+          // Resolve the project_files row so the canvas can recreate
+          // the same `{ notebook, file }` shape it gets from the
+          // create branch — keeps the client-side response handling
+          // uniform across both paths.
+          const { data: file } = await supabaseRLS
+            .from('project_files')
+            .select('*')
+            .eq('id', existing.fileId)
+            .maybeSingle();
+          return NextResponse.json(
+            {
+              notebook: existing,
+              file,
+              defaultTabPath,
+              seedError,
+              reused: true,
+            },
+            { status: 200 },
+          );
+        }
+      }
 
       const id = randomUUID();
 
@@ -227,6 +409,63 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      // ── Step 4.5: optional seeded .ipynb (canvas "Analyze in Jupyter") ──
+      // When a caller passes `seedCellCode` (the canvas-side affordance
+      // does this with a `buildDatasetReadSnippet` output), we drop a
+      // single-cell `analysis.ipynb` into the workspace dir so the
+      // iframe can land directly on /lab/tree/analysis.ipynb. Without
+      // this, the user would see an empty file browser and have to
+      // create the notebook + paste the snippet manually.
+      //
+      // Best-effort: failure here does NOT roll back the notebook
+      // artifact — the user still has a fully functional empty
+      // notebook they can populate via the side-panel pickers. We
+      // surface the issue via `seedError` in the response so the
+      // client can show a soft warning toast rather than treating
+      // the whole create as failed.
+      let defaultTabPath: string | null = null;
+      let seedError: string | null = null;
+      if (seedCellCode) {
+        try {
+          await writeSeededNotebookFile({
+            clerkUserId: ctx.userId,
+            notebookId: notebook.id,
+            ipynbName,
+            code: seedCellCode,
+          });
+          defaultTabPath = ipynbName;
+        } catch (seedErr) {
+          seedError = seedErr instanceof Error ? seedErr.message : 'seed_failed';
+          console.warn(
+            '[notebooks] seed cell write failed (notebook still usable):',
+            notebook.id, seedError,
+          );
+        }
+      }
+
+      // ── Step 4.6: register notebook ↔ dataset binding ──
+      // Mirrors the side-panel "drop a dataset" flow so the new
+      // notebook's Datasets panel is populated from first open. The
+      // seeded cell already references the dataset by name; the
+      // binding row makes the picker show it as bound + lets
+      // downstream affordances (re-pull / write back) light up.
+      if (fromDatasetId && fromDatasetName) {
+        try {
+          await pullNotebookDataset(supabaseRLS, {
+            workspaceId: ctx.workspaceId,
+            notebookId: notebook.id,
+            datasetId: fromDatasetId,
+            sourceName: fromDatasetName,
+            createdBy: ctx.userId ?? null,
+          });
+        } catch (bindErr) {
+          console.warn(
+            '[notebooks] dataset binding failed (create path; non-fatal):',
+            notebook.id, bindErr instanceof Error ? bindErr.message : bindErr,
+          );
+        }
+      }
+
       // ── Step 5: auto-build the per-notebook environment ──
       // Foundry-style: notebook creation triggers the first build
       // automatically. By the time the user opens the notebook the
@@ -287,7 +526,10 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      return NextResponse.json({ notebook, file }, { status: 201 });
+      return NextResponse.json(
+        { notebook, file, defaultTabPath, seedError },
+        { status: 201 },
+      );
     } catch (err) {
       return notebookErrorResponse(err);
     }

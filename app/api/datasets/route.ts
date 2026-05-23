@@ -32,6 +32,10 @@ import {
   findOrphanCandidates,
   enrichDatasetsWithOrphanFlag,
 } from '@/lib/datasets/orphan-rebirth';
+import {
+  deleteDatasetCascade,
+  DatasetNotFoundError,
+} from '@/lib/datasets/delete-dataset';
 
 // ============================================================================
 // CONFIG
@@ -422,7 +426,6 @@ async function handleDELETE(request: NextRequest) {
   try {
     const ctx = await requirePermission('write');
     if (!ctx.ok) return ctx.response;
-    const { userId, workspaceId } = ctx;
 
     const { datasetId } = await request.json();
 
@@ -430,60 +433,12 @@ async function handleDELETE(request: NextRequest) {
       return NextResponse.json({ error: 'datasetId required' }, { status: 400 });
     }
 
-    // Verify ownership
-    const { data: dataset, error: dsErr } = await supabaseAdmin
-      .from('datasets')
-      .select('id, file_id')
-      .eq('id', datasetId)
-      
-      .single();
-
-    if (dsErr || !dataset) {
+    const result = await deleteDatasetCascade(supabaseAdmin, datasetId);
+    return NextResponse.json({ success: true, archivedObjects: result.archivedObjects });
+  } catch (err: any) {
+    if (err instanceof DatasetNotFoundError) {
       return NextResponse.json({ error: 'Dataset not found' }, { status: 404 });
     }
-
-    // 1. Archive linked objects (mark as archived, don't delete)
-    const { data: linkedObjects } = await supabaseAdmin
-      .from('objects')
-      .select('id')
-      .contains('source_dataset_ids', [datasetId]);
-
-    if (linkedObjects && linkedObjects.length > 0) {
-      await supabaseAdmin
-        .from('objects')
-        .update({ status: 'archived' })
-        .in('id', linkedObjects.map(o => o.id));
-    }
-
-    // 2. Remove object_type_datasets links
-    await supabaseAdmin
-      .from('object_type_datasets')
-      .delete()
-      .eq('dataset_id', datasetId)
-      .then(() => {});
-
-    // 3. Clear dataset_id reference on object_types
-    await supabaseAdmin
-      .from('object_types')
-      .update({ dataset_id: null, dataset_name: null })
-      .eq('dataset_id', datasetId);
-
-    // 3. Delete rows
-    await supabaseAdmin.from('dataset_rows').delete().eq('dataset_id', datasetId);
-
-    // 4. Delete transactions
-    await supabaseAdmin.from('dataset_transactions').delete().eq('dataset_id', datasetId);
-
-    // 5. Delete dataset
-    await supabaseAdmin.from('datasets').delete().eq('id', datasetId);
-
-    // 6. Delete project_file
-    if (dataset.file_id) {
-      await supabaseAdmin.from('project_files').delete().eq('id', dataset.file_id);
-    }
-
-    return NextResponse.json({ success: true, archivedObjects: linkedObjects?.length || 0 });
-  } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }

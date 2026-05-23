@@ -210,7 +210,19 @@
 }
 .sectionHeader:hover { background: var(--ws-bg-hover); }
 .sectionIcon { display: inline-flex; color: var(--ws-text-tertiary); flex-shrink: 0; }
-.sectionLabel { flex: 1; }
+.sectionLabel {
+  flex: 1;
+  transition: color 0.14s cubic-bezier(0.32, 0.72, 0, 1),
+              font-weight 0.14s cubic-bezier(0.32, 0.72, 0, 1);
+}
+/* Once a non-default mode is committed, the label stops reading as
+ * an action ("Configure …") and starts reading as a state ("Snapshot
+ * replace"). Same elegant shift as the dataset detail row. */
+.sectionLabelConfigured {
+  color: var(--ws-text);
+  font-weight: 600;
+  letter-spacing: -0.1px;
+}
 .sectionBody {
   padding: 6px 10px 8px 30px;
   border-top: 1px solid var(--ws-border-subtle);

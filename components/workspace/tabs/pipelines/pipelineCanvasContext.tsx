@@ -16,6 +16,7 @@ import type {
   AddedColumn,
 } from './PipelineOutputNode';
 import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
+import { resolveWriteMode, type WriteMode } from '@/lib/pipelines/writeMode';
 import { validateColumn } from './rightRail/columnValidation';
 
 export type { AddedColumn };
@@ -67,6 +68,15 @@ export interface PipelineOutputSummary {
   /** Object-type id this output produced. Same lifecycle as
    *  `producedDatasetId` but for `kind === 'object_type'` outputs. */
   producedObjectTypeId: string | null;
+  /** User-picked icon + colour for `kind === 'object_type'` outputs
+   *  (set via the IconColorPicker in the detail view). `null` for
+   *  dataset outputs and for object_type outputs the user hasn't
+   *  customised — callers fall back to the kind's default. */
+  iconName: string | null;
+  iconColor: string | null;
+  /** Plural-form name for `kind === 'object_type'` outputs. `null`
+   *  when the user hasn't customised; default is `${name}s`. */
+  pluralName: string | null;
   /** ISO timestamp of the last successful deploy for this output.
    *  Drives the "Deployed and built" footer + the green tick badge
    *  the deploy panel's tree row shows next to deployed outputs. */
@@ -75,6 +85,14 @@ export interface PipelineOutputSummary {
    *  THIS output (set by the deploy panel's SSE handler), `null`
    *  otherwise. Drives the artifact's "Deploying…" footer + spinner. */
   buildState: 'running' | null;
+  /** Write mode the deploy worker will use to commit this output's
+   *  rows. Resolved through `resolveWriteMode` so legacy / unknown
+   *  stored values land here as `'default'`. */
+  writeMode: WriteMode;
+  /** Upstream column names picked as the primary key for write modes
+   *  that need one. Empty array when none chosen yet (or when the
+   *  mode doesn't require PKs). */
+  writeModePrimaryKeys: string[];
 }
 
 /** Fields a detail view may update on an output node. PK / kind /
@@ -87,6 +105,9 @@ export type OutputDataPatch = Partial<
   Pick<
     PipelineOutputNodeData,
     | 'name'
+    | 'pluralName'
+    | 'iconName'
+    | 'iconColor'
     | 'typeOverrides'
     | 'excludedColumns'
     | 'columnNames'
@@ -97,6 +118,8 @@ export type OutputDataPatch = Partial<
     | 'producedObjectTypeId'
     | 'deployedAt'
     | 'buildState'
+    | 'writeMode'
+    | 'writeModePrimaryKeys'
   >
 >;
 
@@ -201,8 +224,17 @@ export function PipelineCanvasProvider({
         hasWarning,
         producedDatasetId: d.producedDatasetId ?? null,
         producedObjectTypeId: d.producedObjectTypeId ?? null,
+        iconName: d.iconName ?? null,
+        iconColor: d.iconColor ?? null,
+        pluralName: d.pluralName ?? null,
         deployedAt: d.deployedAt ?? null,
         buildState: d.buildState ?? null,
+        // Pass `d.kind` so legacy / mid-migration specs that stored
+        // a dataset-only mode (e.g. `append_always`) on an object_type
+        // output get downgraded to `default` here instead of leaking
+        // into the popover's draft + the worker's strategy dispatch.
+        writeMode: resolveWriteMode(d.writeMode, d.kind),
+        writeModePrimaryKeys: d.writeModePrimaryKeys ?? [],
       });
     }
     return out;

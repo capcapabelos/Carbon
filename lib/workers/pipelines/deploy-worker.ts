@@ -5,9 +5,9 @@
 //   2. Load the pipeline spec, extract the selected output node specs
 //      ("Deploy logic" task — the conceptual prep step).
 //   3. Per output, dispatch by kind:
-//        dataset      → real INSERT-SELECT materialisation
-//        object_type  → not yet — surfaces as task failure
-//        time_series  → not yet — surfaces as task failure
+//        dataset      → INSERT-SELECT into a new/reused dataset
+//        object_type  → ontology materialisation (object_types +
+//                        properties + objects via syncDatasetToObjects)
 //      Each materialise runs in its own transaction so a partial deploy
 //      leaves earlier outputs committed at their new state. Tick the
 //      "Build outputs" progress after each.
@@ -36,6 +36,10 @@ import {
   materialiseObjectTypeOutput,
   type ObjectTypeOutputNodeSpec,
 } from './object-type-output-materialiser';
+import { WriteModeConfigError } from './dataset-write-strategies/errors';
+import { assertWorkspaceMatch } from './workspace-guards';
+import { runWithPatchRetry } from './spec-patch';
+import { errorContext } from './error-context';
 
 export interface PipelineDeployJobData {
   deploymentId: string;
@@ -60,7 +64,7 @@ interface DeployTask {
   /** Discriminator + kind for output rows; absent on the leading
    *  `logic` row. Carried through verbatim so the SSE snapshots
    *  reach the panel with everything it needs to render. */
-  outputKind?: 'dataset' | 'object_type' | 'time_series';
+  outputKind?: 'dataset' | 'object_type';
   /** Set on `output:<outputId>` rows once the worker has finished
    *  materialising them. One of:
    *    `producedDatasetId`    → set when the output's kind was 'dataset'
@@ -71,6 +75,38 @@ interface DeployTask {
    *  goes `done`. */
   producedDatasetId?: string;
   producedObjectTypeId?: string;
+  /** Telemetry triple set on `done` tasks (dataset + object_type).
+   *  Surfaced by the panel as chips so the user can read the row
+   *  breakdown without diving into worker logs. Absent on failed /
+   *  pending / running. */
+  writeResult?: {
+    rowsWritten: number;
+    rowsSkipped: number;
+    rowsPreserved: number;
+  };
+  /** The mode the strategy actually ran. May differ from the spec's
+   *  `writeMode` if `resolveWriteMode` downgraded a kind-incompatible
+   *  / legacy value. Useful for the panel to label the counter chips
+   *  ("23 skipped (append_new) — PK collisions"). */
+  writeMode?: string;
+  /** Machine-readable code from `WriteModeConfigError`. Drives the
+   *  panel's actionable error chip: when present, the row is treated
+   *  as a "fix your config" failure (CTA back to the Configure write
+   *  mode popover) rather than the generic red-error treatment used
+   *  for infrastructure / SQL failures. */
+  errorCode?: string;
+  /** Columns the user picked that triggered the config error. The
+   *  panel can highlight them in the popover when the user clicks the
+   *  CTA, so the fix path is "click → see exactly what to repick". */
+  errorColumns?: string[];
+  /** Set when the worker materialised the artifact successfully but
+   *  the post-deploy spec-patch step exhausted retries. The artifact
+   *  exists (deploy succeeded) yet the canvas's `data.producedXId`
+   *  field is stale, so the panel renders a "deployed but canvas is
+   *  stale — reload" chip rather than a green check. Reload pulls
+   *  the spec from the DB, where this field is updated on the next
+   *  successful deploy. */
+  specPatchFailed?: boolean;
 }
 
 function outputTaskId(outputId: string): string {
@@ -109,7 +145,7 @@ interface PipelineSpecNode {
 
 interface PipelineOutputNodeSpecData {
   outputId: string;
-  kind: 'dataset' | 'object_type' | 'time_series';
+  kind: 'dataset' | 'object_type';
   name: string;
   sourceDatasetId: string;
   typeOverrides?: Record<string, string>;
@@ -118,6 +154,22 @@ interface PipelineOutputNodeSpecData {
   addedColumns?: Array<{ name: string; type: string }>;
   producedDatasetId?: string | null;
   producedObjectTypeId?: string | null;
+  /** User-customised display fields for object_type outputs.
+   *  Threaded through to the materialiser → `object_types` row
+   *  → Model Manager / Files tab views. */
+  iconName?: string | null;
+  iconColor?: string | null;
+  pluralName?: string | null;
+  /** Write-mode selection for dataset outputs (snapshot_replace,
+   *  append_new, append_always, default). Stored as a free string on
+   *  the canvas spec; the materialiser resolves it through
+   *  `resolveWriteMode` so unknown / legacy values land as
+   *  `'default'`. Ignored entirely by object_type outputs. */
+  writeMode?: string;
+  /** Upstream column names that compose the primary key for write
+   *  modes that need one (`snapshot_replace`, `append_new`). Order
+   *  matters — used in Phase B for deterministic ON CONFLICT clauses. */
+  writeModePrimaryKeys?: string[];
   status?: 'pending' | 'deployed';
   [k: string]: unknown;
 }
@@ -253,6 +305,12 @@ function toDatasetOutputSpec(node: PipelineSpecNode): DatasetOutputNodeSpec {
     columnNames: d.columnNames,
     addedColumns: d.addedColumns,
     producedDatasetId: d.producedDatasetId ?? null,
+    // Pass `writeMode` through as the raw string and let the
+    // materialiser resolve it via `resolveWriteMode` — keeps the
+    // worker tolerant of future / legacy values without coupling
+    // this extractor to the catalog.
+    writeMode: d.writeMode as DatasetOutputNodeSpec['writeMode'],
+    writeModePrimaryKeys: d.writeModePrimaryKeys,
   };
 }
 
@@ -267,6 +325,16 @@ function toObjectTypeOutputSpec(node: PipelineSpecNode): ObjectTypeOutputNodeSpe
     columnNames: d.columnNames,
     addedColumns: d.addedColumns,
     producedObjectTypeId: d.producedObjectTypeId ?? null,
+    iconName:    d.iconName    ?? null,
+    iconColor:   d.iconColor   ?? null,
+    pluralName:  d.pluralName  ?? null,
+    // Same pass-through pattern as dataset: thread the raw string so
+    // the materialiser can `resolveWriteMode(raw, 'object_type')` —
+    // legacy specs storing `append_always` (dataset-only) on an
+    // object_type get downgraded to `default` there without coupling
+    // this extractor to the catalog.
+    writeMode: d.writeMode as ObjectTypeOutputNodeSpec['writeMode'],
+    writeModePrimaryKeys: d.writeModePrimaryKeys,
   };
 }
 
@@ -358,14 +426,38 @@ async function publishSnapshot(
   row: DeployedRow | null,
 ): Promise<void> {
   if (!pub || !row) return;
-  try {
-    await pub.publish(`deploy:${deploymentId}`, JSON.stringify(snapshot(row)));
-  } catch (e: any) {
-    workerLogger.warn(
-      { deploymentId, error: e?.message },
-      '[PipelineDeploy] publish failed (snapshot lost; SSE will recover via DB read)',
-    );
+  await publishWithRetry(pub, deploymentId, snapshot(row));
+}
+
+/** Retry the SSE publish on transient Redis failures (network blip,
+ *  brief Redis restart). The DB row IS the source of truth — SSE
+ *  consumers can resync via the GET endpoint — but losing transient
+ *  publishes makes the UI look frozen until the next event. Three
+ *  fast attempts (50ms / 150ms / 400ms ≈ 600ms total) recover from
+ *  almost every blip without delaying the deploy step. */
+async function publishWithRetry(
+  pub: Redis,
+  deploymentId: string,
+  payload: ReturnType<typeof snapshot>,
+): Promise<void> {
+  const delays = [50, 150, 400];
+  const channel = `deploy:${deploymentId}`;
+  const body = JSON.stringify(payload);
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+    try {
+      await pub.publish(channel, body);
+      return;
+    } catch (e) {
+      lastError = e;
+      if (attempt === delays.length) break;
+      await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+    }
   }
+  workerLogger.warn(
+    { deploymentId, ...errorContext(lastError) },
+    '[PipelineDeploy] publish failed after retries (snapshot lost; SSE will recover via DB read)',
+  );
 }
 
 
@@ -373,11 +465,47 @@ async function publishSnapshot(
 // Per-output materialise dispatch
 // ──────────────────────────────────────────────────────────────────
 
+/** Extract structured fields from a thrown `WriteModeConfigError`
+ *  so the SSE task can render an actionable CTA instead of an opaque
+ *  red string. Returns `null` for any other error — those follow the
+ *  generic infrastructure-failure path. Duck-typing the `name` field
+ *  as a fallback covers cross-module identity edge cases (test
+ *  reloads, transpiler quirks) without sacrificing safety. */
+function extractConfigError(err: unknown):
+  | { code: string; columns: string[] }
+  | null {
+  if (err instanceof WriteModeConfigError) {
+    return { code: err.code, columns: err.columns };
+  }
+  if (
+    err && typeof err === 'object'
+    && (err as { name?: unknown }).name === 'WriteModeConfigError'
+    && typeof (err as { code?: unknown }).code === 'string'
+  ) {
+    const e = err as { code: string; columns?: string[] };
+    return { code: e.code, columns: e.columns ?? [] };
+  }
+  return null;
+}
+
 interface MaterialiseResult {
   /** Set for `kind='dataset'` — the new/reused dataset row id. */
   producedDatasetId?: string;
   /** Set for `kind='object_type'` — the new/reused object_type id. */
   producedObjectTypeId?: string;
+  /** Row breakdown from the write strategy. Always present on a
+   *  successful materialise (both dataset + object_type paths); the
+   *  caller stamps it onto the matching DeployTask so the panel can
+   *  surface it as chips. */
+  writeResult: {
+    rowsWritten: number;
+    rowsSkipped: number;
+    rowsPreserved: number;
+  };
+  /** Effective write mode the strategy ran (post-`resolveWriteMode`
+   *  downgrade). String-typed at this boundary to keep the worker
+   *  free of the catalog import. */
+  writeMode: string;
 }
 
 async function materialiseOneOutput(
@@ -387,11 +515,6 @@ async function materialiseOneOutput(
   outputData: PipelineOutputNodeSpecData,
   outputFolderId: string | null | undefined,
 ): Promise<MaterialiseResult> {
-  if (outputData.kind === 'time_series') {
-    throw new Error(
-      `Output "${outputData.name}": time series deploys are not yet supported (Phase C).`,
-    );
-  }
   if (outputData.kind !== 'dataset' && outputData.kind !== 'object_type') {
     throw new Error(`Output "${outputData.name}": unknown output kind "${outputData.kind}"`);
   }
@@ -425,7 +548,27 @@ async function materialiseOneOutput(
           outputParentId: outputFolderId,
         });
         await client.query('COMMIT');
-        return { producedDatasetId: result.producedDatasetId };
+        // Surface the write-strategy outcome at the deploy-worker
+        // level (the materialiser already emits a per-strategy log;
+        // this one ties the row breakdown back to the deploy task so
+        // operators can grep by `[PipelineDeploy] output materialised`
+        // and find which mode ran with what numbers per deploy.
+        workerLogger.info(
+          {
+            outputId: spec.outputId,
+            outputName: spec.name,
+            writeMode: result.effectiveWriteMode,
+            rowsWritten: result.writeResult.rowsWritten,
+            rowsSkipped: result.writeResult.rowsSkipped,
+            rowsPreserved: result.writeResult.rowsPreserved,
+          },
+          '[PipelineDeploy] output materialised',
+        );
+        return {
+          producedDatasetId: result.producedDatasetId,
+          writeResult: result.writeResult,
+          writeMode: result.effectiveWriteMode,
+        };
       }
 
       // kind === 'object_type'
@@ -438,7 +581,22 @@ async function materialiseOneOutput(
         output: spec,
       });
       await client.query('COMMIT');
-      return { producedObjectTypeId: result.producedObjectTypeId };
+      workerLogger.info(
+        {
+          outputId: spec.outputId,
+          outputName: spec.name,
+          writeMode: result.effectiveWriteMode,
+          rowsWritten: result.writeResult.rowsWritten,
+          rowsSkipped: result.writeResult.rowsSkipped,
+          rowsPreserved: result.writeResult.rowsPreserved,
+        },
+        '[PipelineDeploy] output materialised',
+      );
+      return {
+        producedObjectTypeId: result.producedObjectTypeId,
+        writeResult: result.writeResult,
+        writeMode: result.effectiveWriteMode,
+      };
     } catch (err) {
       await client.query('ROLLBACK').catch(() => { /* best-effort */ });
       throw err;
@@ -492,9 +650,9 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
       });
       await pub.connect();
     }
-  } catch (e: any) {
+  } catch (e: unknown) {
     workerLogger.warn(
-      { deploymentId, error: e?.message },
+      { deploymentId, ...errorContext(e) },
       '[PipelineDeploy] publisher init failed (continuing without live publish)',
     );
     pub = null;
@@ -526,9 +684,18 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
     {
       const pipelineRow = await loadPipelineRow(pipelineId);
       if (!pipelineRow) throw new Error('Pipeline not found');
-      if (pipelineRow.workspace_id !== workspaceId) {
-        throw new Error('Pipeline does not belong to this workspace');
-      }
+      // Defense-in-depth: the HTTP route already validated workspace
+      // before enqueueing this job, but the worker re-checks here so
+      // a hostile or stale job payload (replay, mis-routed retry)
+      // never reaches the materialisers with a workspace it doesn't
+      // own. Throws `WorkspaceMismatchError` which the catch block
+      // below treats like any other infra failure for now — Phase 4
+      // could route these to a dedicated security log channel.
+      assertWorkspaceMatch(
+        pipelineRow.workspace_id,
+        workspaceId,
+        'pipeline',
+      );
       pipelineProjectId = pipelineRow.project_id;
 
       const byOutputId = extractOutputNodes(pipelineRow.spec);
@@ -539,9 +706,19 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
         else resolvedOutputs.push(found.node.data!);
       }
       if (missing.length > 0) {
+        // The user selected outputs whose spec entries can't be
+        // found at deploy time — usually means the canvas auto-save
+        // hadn't flushed when they hit Deploy, or another tab
+        // overwrote the spec mid-flight. List the missing ids
+        // explicitly (truncated past 3 with a "+N more" tail) so
+        // the deploy panel's failure label points the user at the
+        // right outputs, plus a "reload the canvas" hint as the
+        // canonical recovery action.
+        const head = missing.slice(0, 3).join(', ');
+        const tail = missing.length > 3 ? ` (+${missing.length - 3} more)` : '';
         throw new Error(
-          `Pipeline spec missing output nodes: ${missing.slice(0, 3).join(', ')}` +
-          (missing.length > 3 ? ` (+${missing.length - 3} more)` : ''),
+          `Pipeline spec out of sync — outputs not found: ${head}${tail}. ` +
+          `Reload the canvas and try again.`,
         );
       }
 
@@ -571,12 +748,23 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
           '[PipelineDeploy] Cancelled during build loop',
         );
         // Persist whatever did succeed so the canvas reflects partial
-        // state on next reload.
+        // state on next reload. Same retry policy as the success path —
+        // cancellation is racy by nature, so transient lock contention
+        // is normal here.
         if (deployedPatches.length > 0) {
-          await applyDeployedPatches(pipelineId, deployedPatches).catch((e) =>
+          await runWithPatchRetry(
+            () => applyDeployedPatches(pipelineId, deployedPatches),
+            {
+              pipelineId,
+              onRetry: (attempt, err) => workerLogger.warn(
+                { deploymentId, attempt, ...errorContext(err) },
+                '[PipelineDeploy] spec-patch retry (cancel path)',
+              ),
+            },
+          ).catch((e) =>
             workerLogger.warn(
-              { deploymentId, error: e?.message },
-              '[PipelineDeploy] applyDeployedPatches (cancel path) failed',
+              { deploymentId, ...errorContext(e) },
+              '[PipelineDeploy] applyDeployedPatches (cancel path) failed after retries',
             ),
           );
         }
@@ -593,9 +781,36 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
       row = await writeTasks(deploymentId, tasks);
       await publishSnapshot(pub, deploymentId, row);
 
-      const { producedDatasetId, producedObjectTypeId } = await materialiseOneOutput(
-        workspaceId, pipelineProjectId, deployedBy, output, job.data.outputFolderId,
-      );
+      let mResult: MaterialiseResult;
+      try {
+        mResult = await materialiseOneOutput(
+          workspaceId, pipelineProjectId, deployedBy, output, job.data.outputFolderId,
+        );
+      } catch (err) {
+        // Surface `WriteModeConfigError` (and any future config-tier
+        // error) as structured task fields so the panel can render
+        // an actionable "Fix in popover" CTA. Anything else falls
+        // through to the outer catch block where it becomes a
+        // generic infrastructure failure (deploy = failed).
+        const cfg = extractConfigError(err);
+        if (cfg) {
+          tasks = tasks.map((t) =>
+            t.id === taskId
+              ? {
+                  ...t,
+                  state: 'failed' as const,
+                  errorCode: cfg.code,
+                  errorColumns: cfg.columns,
+                }
+              : t,
+          );
+          row = await writeTasks(deploymentId, tasks);
+          await publishSnapshot(pub, deploymentId, row);
+        }
+        throw err;
+      }
+
+      const { producedDatasetId, producedObjectTypeId, writeResult, writeMode } = mResult;
       deployedPatches.push({
         outputId: output.outputId,
         producedDatasetId,
@@ -605,7 +820,14 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
 
       tasks = tasks.map((t) =>
         t.id === taskId
-          ? { ...t, state: 'done', producedDatasetId, producedObjectTypeId }
+          ? {
+              ...t,
+              state: 'done',
+              producedDatasetId,
+              producedObjectTypeId,
+              writeResult,
+              writeMode,
+            }
           : t,
       );
       row = await writeTasks(deploymentId, tasks);
@@ -615,8 +837,35 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
     // 4. Stamp the canvas spec with the deployed state for every output
     //    we just built. Single short tx with FOR UPDATE on pipelines so
     //    the user's autosave queues behind it instead of clobbering the
-    //    patched fields.
-    await applyDeployedPatches(pipelineId, deployedPatches);
+    //    patched fields. Wrapped in bounded exponential backoff so a
+    //    transient deadlock with the user's autosave PATCH doesn't lose
+    //    the deployed-state stamps. On terminal failure the artifacts
+    //    still exist (materialise committed before we got here); we
+    //    flag the tasks so the panel can warn the user.
+    try {
+      await runWithPatchRetry(
+        () => applyDeployedPatches(pipelineId, deployedPatches),
+        {
+          pipelineId,
+          onRetry: (attempt, err) => workerLogger.warn(
+            { deploymentId, attempt, ...errorContext(err) },
+            '[PipelineDeploy] spec-patch retry',
+          ),
+        },
+      );
+    } catch (patchErr: unknown) {
+      workerLogger.error(
+        { deploymentId, ...errorContext(patchErr) },
+        '[PipelineDeploy] spec-patch failed after retries — artifacts exist but spec is stale',
+      );
+      const patchedOutputIds = new Set(deployedPatches.map((p) => p.outputId));
+      tasks = tasks.map((t) => {
+        if (t.state !== 'done') return t;
+        const outputId = t.id.startsWith('output:') ? t.id.slice('output:'.length) : null;
+        if (!outputId || !patchedOutputIds.has(outputId)) return t;
+        return { ...t, specPatchFailed: true };
+      });
+    }
 
     // 5. Finalise — tasks are already at their per-output `done` state.
     row = await finalise(deploymentId, 'success', tasks, null);
@@ -625,10 +874,10 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
       { deploymentId, outputs: deployedPatches.length },
       '[PipelineDeploy] ✅ Success',
     );
-  } catch (err: any) {
+  } catch (err: unknown) {
     // Failure path — try to write a coherent final snapshot.
     workerLogger.error(
-      { deploymentId, error: err?.message },
+      { deploymentId, ...errorContext(err) },
       '[PipelineDeploy] Failed',
     );
     try {
@@ -637,7 +886,7 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
         const tasks = (current.tasks ?? []).map((t) =>
           t.state === 'running' || t.state === 'pending' ? { ...t, state: 'failed' as const } : t,
         );
-        const final = await finalise(deploymentId, 'failed', tasks, err?.message ?? 'Deploy failed');
+        const final = await finalise(deploymentId, 'failed', tasks, errorContext(err).errorMessage || 'Deploy failed');
         await publishSnapshot(pub, deploymentId, final);
       }
     } catch {
@@ -673,7 +922,7 @@ export function startDeployWorker(): Worker {
 
   deployWorker.on('failed', (job, err) => {
     workerLogger.error(
-      { jobId: job?.id, error: err.message },
+      { jobId: job?.id, ...errorContext(err) },
       '[PipelineDeploy] Job failed',
     );
   });

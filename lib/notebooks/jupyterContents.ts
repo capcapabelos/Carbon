@@ -20,6 +20,8 @@
 // per-user auth, because it triggers the authenticator and persists
 // auth_state for the spawn that follows.
 
+import { randomUUID } from 'node:crypto';
+
 import {
   HubAuthError,
   HubError,
@@ -27,6 +29,61 @@ import {
   HubServerSpawnError,
   HubUnreachableError,
 } from './jupyterContents.errors';
+
+// ─────────────────────────────────────────────────────────────────
+// Canonical nbformat scaffolding
+// ─────────────────────────────────────────────────────────────────
+//
+// Mirrors what JupyterLab emits when you click "+ New notebook → Python 3"
+// inside the file browser. Two pieces matter:
+//
+//   1. `metadata.kernelspec` + `metadata.language_info` — without these,
+//      JupyterLab can't tell the file is Python, so syntax highlighting
+//      stays off until a kernel is attached (cells render as plain text).
+//      Side-panel pushes inherit this metadata from the user-created
+//      notebook they append to; our seed creates from scratch and has
+//      to set it explicitly.
+//
+//   2. `cells[].id` — nbformat 4.5 (`nbformat_minor: 5`) REQUIRES a
+//      per-cell id. Without it the snippet-bridge can't reference the
+//      cell (it positions inserts relative to existing ids), so the
+//      seeded cell appears invisible to downstream pushes. JupyterLab
+//      tolerates the omission but auto-fixes only on save — until then
+//      the cell is "orphan" from collaboration's perspective.
+
+const PY3_KERNELSPEC = {
+  display_name: 'Python 3 (ipykernel)',
+  language: 'python',
+  name: 'python3',
+} as const;
+
+const PY3_LANGUAGE_INFO = {
+  name: 'python',
+  version: '3.11',
+  mimetype: 'text/x-python',
+  // CodeMirror picks up `codemirror_mode` for highlighting in the
+  // editor cell. Without it the editor falls back to "no language" =
+  // plain monochrome text, which is what reports back as "no colour".
+  codemirror_mode: { name: 'ipython', version: 3 },
+  pygments_lexer: 'ipython3',
+  nbconvert_exporter: 'python',
+  file_extension: '.py',
+} as const;
+
+/** Build a single code cell that matches what JupyterLab emits — id,
+ *  empty outputs, null execution_count. Exposed so other helpers
+ *  (`appendCellToNotebook`) can share the shape rather than each
+ *  emitting its own slightly-different version. */
+export function buildCanonicalCodeCell(source: string): Record<string, unknown> {
+  return {
+    cell_type: 'code',
+    id: randomUUID(),
+    source,
+    metadata: {},
+    execution_count: null,
+    outputs: [],
+  };
+}
 
 // ─────────────────────────────────────────────────────────────────
 // Config — env-driven
@@ -836,21 +893,18 @@ export async function appendCellToNotebook(input: {
   }
 
   // 2. Append a fresh cell. Source as a plain string is valid in
-  // nbformat 4 — the notebook server normalises it on read.
+  // nbformat 4 — the notebook server normalises it on read. We stamp
+  // a UUID `id` so nbformat-4.5 notebooks (which require one) accept
+  // the cell and the snippet-bridge can address it for future inserts.
   const cellType = input.cellType ?? 'code';
   const newCell: Record<string, unknown> = cellType === 'markdown'
     ? {
         cell_type: 'markdown',
+        id: randomUUID(),
         source: input.code,
         metadata: {},
       }
-    : {
-        cell_type: 'code',
-        source: input.code,
-        metadata: {},
-        execution_count: null,
-        outputs: [],
-      };
+    : buildCanonicalCodeCell(input.code);
 
   const cells = [...(file.content.cells ?? []), newCell];
 
@@ -884,6 +938,82 @@ export async function appendCellToNotebook(input: {
     cellIndex: cells.length - 1,
     totalCells: cells.length,
   };
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Seeded notebook creation — used by canvas-side "Analyze in Jupyter"
+// ─────────────────────────────────────────────────────────────────
+//
+// Difference from `appendCellToNotebook`: that helper READ-MODIFY-WRITES
+// an EXISTING .ipynb. This one CREATES a fresh .ipynb with a single
+// pre-baked code cell, in one PUT. The two halves were never combined
+// into a single helper because the canvas affordance ("Analyze in
+// Jupyter") explicitly wants a fresh file at a known path so we can
+// land the iframe directly on it via /lab/tree/<path> — appending to
+// the user's existing notebooks would be presumptuous.
+//
+// The notebook artifact's workspace dir is empty by default (see the
+// comment on `provisionNotebookServer`), so creating `analysis.ipynb`
+// here is the FIRST .ipynb in that artifact — no overwrite risk.
+
+export async function writeSeededNotebookFile(input: {
+  clerkUserId: string;
+  notebookId: string;
+  /** Filename relative to the named server's notebook_dir. Must end in
+   *  `.ipynb`. Typical value: `analysis.ipynb`. */
+  ipynbName: string;
+  /** Python source for the single seed cell. */
+  code: string;
+}): Promise<void> {
+  if (!input.ipynbName.endsWith('.ipynb')) {
+    throw new HubError(
+      'HUB_USER_CONTENTS_FAILED',
+      `writeSeededNotebookFile: ipynbName must end in .ipynb (got '${input.ipynbName}')`,
+    );
+  }
+
+  const username = clerkIdToHubUsername(input.clerkUserId);
+  const encodedPath = encodeURIComponent(input.ipynbName);
+  const userBase =
+    `/user/${encodeURIComponent(username)}` +
+    `/${encodeURIComponent(input.notebookId)}` +
+    `/api/contents/${encodedPath}`;
+
+  // Canonical nbformat-4.5 notebook — same shape JupyterLab itself
+  // emits when the user clicks "+ → Python 3". The kernelspec +
+  // language_info stamps tell JupyterLab to apply Python highlighting
+  // on first load (without them the editor renders cells as plain
+  // text until a kernel attaches). The `id` on the cell satisfies
+  // the nbformat_minor=5 requirement so the snippet-bridge can
+  // address it.
+  const notebookContent = {
+    cells: [buildCanonicalCodeCell(input.code)],
+    metadata: {
+      kernelspec: PY3_KERNELSPEC,
+      language_info: PY3_LANGUAGE_INFO,
+    },
+    nbformat: 4,
+    nbformat_minor: 5,
+  };
+
+  const res = await hubFetch(userBase, {
+    method: 'PUT',
+    timeoutMs: 20_000,
+    body: {
+      type: 'notebook',
+      format: 'json',
+      content: notebookContent,
+    },
+  });
+
+  if (!res.ok) {
+    throw new HubError(
+      'HUB_USER_CONTENTS_FAILED',
+      `writeSeededNotebookFile PUT ${userBase} returned ${res.status}: ${await res
+        .text()
+        .catch(() => '')}`,
+    );
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────

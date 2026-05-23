@@ -1,0 +1,321 @@
+/* primaryKeyMultiPicker.module.css
+ * ──────────────────────────────────────────────────────────────────
+ * Inline multi-column picker rendered inside ConfigureWriteModePopover
+ * when the active mode requires primary keys. Closed state is just
+ * label + search; the search input acts as the trigger for the
+ * portalled `.dropdown` panel that holds the counter, filter pills,
+ * bulk actions and the scrollable column list.
+ *
+ * Motion language matches the parent popover: 0.10s for hover, 0.14s
+ * for opens, cubic-bezier(0.32, 0.72, 0, 1) as the shared curve.
+ */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.label {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: -0.05px;
+  color: var(--ws-text-secondary);
+}
+.requiredMark {
+  color: #dc2626;
+  margin-left: 2px;
+}
+
+/* ── Selected pills row (above the search input) ─────────── */
+/* `align-items: flex-start` keeps the trailing clear-all button
+ * pinned to the top when many pills wrap into 2-3 rows. Without it,
+ * the button would float to the vertical centre of a tall scroll
+ * area and feel disconnected from the pills it acts on. */
+.pillsRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 6px;
+  background: var(--ws-bg);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 5px;
+}
+/* Scrolls vertically once the pills wrap past ~3 rows — important
+ * when the user picks a composite PK across many columns (a 100-PK
+ * dataset is unusual but possible) so the popover doesn't balloon. */
+.pillsScroll {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  max-height: 96px;
+  overflow-y: auto;
+  padding: 2px 0;
+  scrollbar-width: thin;
+}
+.pillsScroll::-webkit-scrollbar         { width: 6px; }
+.pillsScroll::-webkit-scrollbar-thumb   { background: rgba(15, 23, 42, 0.14); border-radius: 999px; }
+.pillsScroll::-webkit-scrollbar-thumb:hover { background: rgba(15, 23, 42, 0.22); }
+.pillsScroll::-webkit-scrollbar-track   { background: transparent; }
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 4px 0 6px;
+  font-size: 11.5px;
+  color: var(--ws-text);
+  background: var(--ws-bg-subtle);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  max-width: 180px;
+  transition: border-color 0.10s ease;
+}
+.pill:hover { border-color: rgba(59, 130, 246, 0.45); }
+.pillType {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  padding: 0 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--ws-text-tertiary);
+  background: var(--ws-bg);
+  border-radius: 2px;
+}
+.pillName {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pillRemove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  background: transparent;
+  border: none;
+  border-radius: 2px;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  transition: background 0.10s ease, color 0.10s ease;
+}
+.pillRemove:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+.clearAllBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.10s ease, color 0.10s ease;
+}
+.clearAllBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+/* ── Search input — also the dropdown trigger ────────────── */
+.searchRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.searchIcon {
+  position: absolute;
+  left: 9px;
+  color: var(--ws-text-tertiary);
+  pointer-events: none;
+}
+.searchInput {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px 0 28px;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--ws-text);
+  background: var(--ws-bg);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 5px;
+  outline: none;
+  cursor: text;
+  transition: border-color 0.12s ease, box-shadow 0.14s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.searchInput::placeholder { color: var(--ws-text-tertiary); }
+.searchInput:focus {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
+}
+
+/* ── Dropdown panel — portalled below the search input ──── */
+/* Max-height kept in sync with the JS `DROPDOWN_MAX_HEIGHT` constant
+ * — the positioning logic uses that value to flip the panel above
+ * the input when there isn't enough room below. If the two drift,
+ * the flip-up math breaks and the panel can clip past the viewport. */
+.dropdown {
+  position: fixed;
+  z-index: 10001;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 440px;
+  padding: 10px 10px 8px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  box-shadow:
+    0 16px 40px rgba(15, 23, 42, 0.22),
+    0 2px 8px rgba(15, 23, 42, 0.10);
+  animation: pkDropdownIn 0.14s cubic-bezier(0.32, 0.72, 0, 1);
+}
+@keyframes pkDropdownIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0);    }
+}
+
+/* ── Stats + filter pills row ────────────────────────────── */
+.statsRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 2px;
+}
+.statsCount {
+  font-size: 10.5px;
+  color: var(--ws-text-tertiary);
+}
+.filterPills {
+  display: inline-flex;
+  gap: 4px;
+}
+.filterPill {
+  height: 22px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 10.5px;
+  color: var(--ws-text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background 0.10s ease, color 0.10s ease, border-color 0.10s ease;
+}
+.filterPill:hover { background: var(--ws-bg-hover); }
+.filterPill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: transparent;
+}
+.filterPillOn {
+  color: #1d4ed8;
+  background: rgba(59, 130, 246, 0.10);
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+/* ── Bulk actions ────────────────────────────────────────── */
+.bulkRow {
+  display: flex;
+  gap: 14px;
+  padding: 0 2px 2px;
+}
+.bulkBtn {
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  color: #2563eb;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  transition: color 0.10s ease;
+}
+.bulkBtn:hover:not(:disabled) {
+  color: #1d4ed8;
+  text-decoration: underline;
+}
+.bulkBtn:disabled {
+  color: var(--ws-text-tertiary);
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* ── Column list ─────────────────────────────────────────── */
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 2px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  scrollbar-width: thin;
+}
+.list::-webkit-scrollbar         { width: 6px; }
+.list::-webkit-scrollbar-thumb   { background: rgba(15, 23, 42, 0.14); border-radius: 999px; }
+.list::-webkit-scrollbar-thumb:hover { background: rgba(15, 23, 42, 0.22); }
+.list::-webkit-scrollbar-track   { background: transparent; }
+
+.empty {
+  padding: 14px 8px;
+  font-size: 11px;
+  color: var(--ws-text-tertiary);
+  text-align: center;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 9px;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--ws-text);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.10s ease, color 0.10s ease;
+}
+.row:hover { background: var(--ws-bg-hover); }
+.rowOn {
+  color: #1d4ed8;
+  background: rgba(59, 130, 246, 0.08);
+  font-weight: 500;
+}
+.rowOn:hover {
+  background: rgba(59, 130, 246, 0.14);
+}
+.rowName {
+  flex: 1 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rowType {
+  padding: 1px 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  color: var(--ws-text-tertiary);
+  background: var(--ws-bg-subtle);
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+.rowCheck {
+  color: #2563eb;
+  flex-shrink: 0;
+}

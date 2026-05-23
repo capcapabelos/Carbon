@@ -9,13 +9,17 @@ export type RegistryErrorCode =
   | 'MODEL_NOT_FOUND'
   | 'MODEL_NAME_TAKEN'
   | 'MODEL_INSERT_FAILED'
+  | 'MODEL_UPDATE_FAILED'
   | 'MODEL_LOOKUP_FAILED'
   | 'MODEL_LIST_FAILED'
   | 'VERSION_NOT_FOUND'
   | 'VERSION_INSERT_FAILED'
+  | 'VERSION_UPDATE_FAILED'
   | 'VERSION_LOOKUP_FAILED'
   | 'VERSION_LIST_FAILED'
   | 'VERSION_RACE_EXHAUSTED'
+  | 'STAGING_LOOKUP_FAILED'
+  | 'CONFIG_MISSING'
   | 'STAGE_INVALID'
   | 'STAGE_TRANSITION_FAILED'
   | 'STAGE_AUDIT_FAILED'
@@ -34,6 +38,13 @@ export type RegistryErrorCode =
   | 'MODEL_ARTIFACT_LOOKUP_FAILED'
   | 'ARTIFACT_COPY_FAILED'
   | 'SIGNATURE_INFERENCE_FAILED'
+  | 'TAG_INVALID'
+  | 'TAG_NOT_FOUND'
+  | 'TAG_UPSERT_FAILED'
+  | 'TAG_DELETE_FAILED'
+  | 'TAG_LIST_FAILED'
+  | 'TAG_LOOKUP_FAILED'
+  | 'EXTERNAL_CONFIG_INVALID'
   | 'INSUFFICIENT_ROLE';
 
 export class RegistryError extends Error {
@@ -122,6 +133,18 @@ export class ModelArtifactMissingError extends RegistryError {
       'MODEL_ARTIFACT_MISSING',
       `run ${runId} has no model.joblib in ml_run_artifacts`,
     );
+  }
+}
+
+export class TagInvalidError extends RegistryError {
+  constructor(field: 'key' | 'value', reason: string) {
+    super('TAG_INVALID', `invalid tag ${field}: ${reason}`);
+  }
+}
+
+export class TagNotFoundError extends RegistryError {
+  constructor(detail: string) {
+    super('TAG_NOT_FOUND', `tag not found: ${detail}`);
   }
 }
 

@@ -2,19 +2,16 @@
 
 // components/workspace/tabs/pipelines/PipelineOutputNode.tsx
 // ═══════════════════════════════════════════════════════════════════
-// Output artifact — the canvas endpoint of a pipeline. Three flavours
+// Output artifact — the canvas endpoint of a pipeline. Two flavours
 // share this component, discriminated by `data.kind`:
 //
 //   dataset       → "New dataset <when>"       — green BP `th-add` icon
 //   object_type   → "New object type"          — amber BP `cube-add` icon
-//   time_series   → "New time series sync …"   — red BP `timeline-line-chart` icon
 //
 // Outputs are what eventually gets DEPLOYED — they're the terminal
-// node every chain (transforms / joins / splits) flows into. Until
-// the deploy pipeline is wired, the node sits at status='pending'
-// and shows "Not yet deployed" in the meta row. The pipeline's
-// auto-save persists the node as part of `spec.nodes` so a refresh
-// brings it back; no separate DB table needed for the MVP.
+// node every chain (transforms / joins / splits) flows into. The
+// pipeline's auto-save persists the node as part of `spec.nodes`
+// so a refresh brings it back; no separate DB table needed.
 //
 // Composes the canonical ArtifactCard so the chrome (geometry, state
 // rings, badge slot, footer) matches every other artifact family on
@@ -30,9 +27,10 @@ import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import Tooltip from '@/components/ui/Tooltip';
 import ArtifactEditPill from './ArtifactEditPill';
 import ArtifactCard, { ArtifactFooterDot } from './artifact/ArtifactCard';
+import OutputDeployedActions from './OutputDeployedActions';
 import styles from './pipelineCanvas.module.css';
 
-export type PipelineOutputKind = 'dataset' | 'object_type' | 'time_series';
+export type PipelineOutputKind = 'dataset' | 'object_type';
 
 export interface PipelineOutputNodeData {
   outputId: string;
@@ -90,6 +88,19 @@ export interface PipelineOutputNodeData {
    *  into this id on re-deploys to preserve any inbound links and
    *  the Model Manager's view of the type. */
   producedObjectTypeId?: string | null;
+  /** User-chosen icon + colour for `kind === 'object_type'` outputs.
+   *  Picked via the IconColorPicker in the detail view, persisted
+   *  through the canvas spec auto-save, propagated everywhere the
+   *  output is rendered (canvas node, outputs panel, deploy panel)
+   *  and written to the `object_types` row on deploy so the Model
+   *  Manager picks them up too. `undefined` falls back to the
+   *  object-type family defaults (`cube` + amber #E07B39). */
+  iconName?: string;
+  iconColor?: string;
+  /** Plural-form name for `kind === 'object_type'` outputs.
+   *  Persisted alongside `name`; written to `object_types.plural_name`
+   *  on deploy. `undefined` falls back to `${name}s`. */
+  pluralName?: string;
   /** ISO timestamp of the last successful deploy of THIS output. Lets
    *  the canvas surface "Deployed 3m ago" instead of just "Deployed",
    *  and tells downstream views when the produced dataset was last
@@ -103,6 +114,17 @@ export interface PipelineOutputNodeData {
    *  build is happening, then transitions to "Deployed and built"
    *  the moment the worker finishes. */
   buildState?: 'running' | null;
+  /** How the deploy materialiser commits this output's rows on top
+   *  of the previous build. See `lib/pipelines/writeMode.ts` for the
+   *  full catalog. Missing / unknown values resolve to `'default'`. */
+  writeMode?: import('@/lib/pipelines/writeMode').WriteMode;
+  /** Upstream column names that act as the primary key for write
+   *  modes that need one (`snapshot_replace`, `append_new`). The list
+   *  is ordered as the user picked them, which lets the materialiser
+   *  emit a deterministic `ON CONFLICT (...)` / `GROUP BY` clause.
+   *  Ignored by modes that don't need PKs — kept around so toggling
+   *  the user's chosen mode doesn't lose their picks. */
+  writeModePrimaryKeys?: string[];
 }
 
 export interface AddedColumn {
@@ -134,7 +156,6 @@ interface KindMeta {
 // bare equivalent ("this IS an X") once the artefact is materialised:
 //   dataset     → green  #2D8659  `th-add`     → `th`              (Datasets-tab regular icon)
 //   object_type → amber  #E07B39  `cube-add`   → `cube`            (ObjectType-tab regular icon)
-//   time_series → red    #dc2626  `timeline-line-chart` (same in both states — no `+` variant)
 const KIND_META: Record<PipelineOutputKind, KindMeta> = {
   dataset: {
     iconPending:  renderIconByName('th-add', 18, '#2D8659'),
@@ -148,21 +169,15 @@ const KIND_META: Record<PipelineOutputKind, KindMeta> = {
     color: '#E07B39',
     tint:  'rgba(224, 123, 57, 0.10)',
   },
-  time_series: {
-    iconPending:  renderIconByName('timeline-line-chart', 18, '#dc2626'),
-    iconDeployed: renderIconByName('timeline-line-chart', 18, '#dc2626'),
-    color: '#dc2626',
-    tint:  'rgba(220, 38, 38, 0.10)',
-  },
 };
 
 const DEPLOYED_GREEN = '#2D8659';
 const DEPLOYING_BLUE = '#2563eb';
 
 /** Human-readable default name per output kind. Matches the Foundry
- *  pattern — the dataset / time-series variants get a date suffix so
- *  consecutive creates don't collide; object types stay bare and the
- *  user is expected to rename. */
+ *  pattern — the dataset variant gets a date suffix so consecutive
+ *  creates don't collide; object types stay bare and the user is
+ *  expected to rename. */
 export function makeDefaultOutputName(kind: PipelineOutputKind, now: Date = new Date()): string {
   const fmt = now.toLocaleString('en-US', {
     weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
@@ -170,15 +185,36 @@ export function makeDefaultOutputName(kind: PipelineOutputKind, now: Date = new 
   switch (kind) {
     case 'dataset':     return `New dataset ${fmt}`;
     case 'object_type': return 'New object type';
-    case 'time_series': return `New time series sync ${fmt}`;
   }
 }
 
 function PipelineOutputNodeImpl({ id, data, selected }: NodeProps<PipelineOutputNodeData>) {
-  const meta = KIND_META[data.kind];
+  // Defensive lookup — a canvas spec persisted under an older
+  // taxonomy (e.g. a deprecated `time_series` kind) lands here with
+  // an unknown `data.kind`. Render nothing instead of crashing —
+  // the user can right-click the orphan node and remove it from
+  // the spec, then the next autosave drops it for good.
+  const meta = KIND_META[data.kind as PipelineOutputKind];
   const { openId, setOpenId } = useHoverIsland();
   const actions = usePipelineActions();
   const islandOpen = openId === id;
+  if (!meta) {
+    return (
+      <div className={styles.tpNodeWrapper} title={`Unsupported output kind "${data.kind}" — remove this node.`}>
+        <ArtifactCard
+          selected={selected}
+          compact
+          state="error"
+          icon={renderIconByName('warning-sign', 18, '#b45309')}
+          iconTint="rgba(245, 158, 11, 0.10)"
+          iconColor="#b45309"
+          title={data.name || 'Unsupported output'}
+          meta={<span style={{ color: '#b45309' }}>Unsupported — remove this node</span>}
+          handles={<Handle type="target" position={Position.Left} className={styles.handle} />}
+        />
+      </div>
+    );
+  }
 
   // Issue detection lives in the canvas-wide provider — every
   // surface (deploy panel, bottom-panel errors, this border) reads
@@ -196,7 +232,7 @@ function PipelineOutputNodeImpl({ id, data, selected }: NodeProps<PipelineOutput
       : undefined;
 
   // Open the rail-panel detail for this output. Uniform across
-  // dataset / object_type / time_series — every kind has its own
+  // dataset / object_type — every kind has its own
   // subcomponent under `rightRail/`. The legacy in-canvas
   // `openObjectTypeBuilder` action still exists (other surfaces may
   // use it) but isn't the Edit-pill entry point anymore.
@@ -215,7 +251,20 @@ function PipelineOutputNodeImpl({ id, data, selected }: NodeProps<PipelineOutput
   // "in progress" even though the previous build is still on disk.
   const isDeploying = data.buildState === 'running';
   const isDeployed  = !isDeploying && data.status === 'deployed';
-  const iconElement = isDeployed ? meta.iconDeployed : meta.iconPending;
+
+  // Per-output customisation for object_type artifacts: the user can
+  // pick a custom icon + colour from the detail view's IconColorPicker.
+  // When set, they override the kind's family defaults across the
+  // whole node chrome (icon glyph + iconBox tint + iconColor).
+  // Dataset outputs always read from KIND_META — no per-output icon
+  // customisation surfaces in the dataset detail view.
+  const customIcon  = data.kind === 'object_type' ? data.iconName  : undefined;
+  const customColor = data.kind === 'object_type' ? data.iconColor : undefined;
+  const effectiveColor = customColor ?? meta.color;
+  const effectiveTint  = customColor ? `${customColor}1A` : meta.tint; // 10% alpha hex suffix
+  const iconElement   = customIcon
+    ? renderIconByName(customIcon, 18, effectiveColor)
+    : (isDeployed ? meta.iconDeployed : meta.iconPending);
 
   return (
     <div className={styles.tpNodeWrapper}>
@@ -224,8 +273,8 @@ function PipelineOutputNodeImpl({ id, data, selected }: NodeProps<PipelineOutput
         compact
         state={issueState}
         icon={iconElement}
-        iconTint={meta.tint}
-        iconColor={meta.color}
+        iconTint={effectiveTint}
+        iconColor={effectiveColor}
         title={data.name}
         meta={
           isDeploying ? (
@@ -266,9 +315,24 @@ function PipelineOutputNodeImpl({ id, data, selected }: NodeProps<PipelineOutput
         }
       />
 
+      {/* Post-deploy action island — same visual idiom as the
+       *  HoverActionIsland datasets use (compact icon strip → expand
+       *  on hover to show labels, slides in from the right). Only
+       *  mounts when the artifact is deployed AND the user is
+       *  hovering the node, so it shares the same gating as the
+       *  Edit pill below. Items are visual stubs for now. */}
+      {isDeployed && islandOpen && (
+        <OutputDeployedActions
+          kind={data.kind}
+          outputName={data.name}
+          producedObjectTypeId={data.producedObjectTypeId}
+          producedDatasetId={data.producedDatasetId}
+        />
+      )}
+
       {/* Edit pill — same canonical affordance the artifact nodes
-       *  (transform / split / join) use. All three output kinds now
-       *  have a builder, so the pill is always actionable. */}
+       *  (transform / split / join) use. Both output kinds have a
+       *  builder, so the pill is always actionable. */}
       {islandOpen && <ArtifactEditPill onClick={handleOpen} />}
     </div>
   );

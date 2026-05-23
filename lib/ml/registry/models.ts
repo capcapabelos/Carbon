@@ -71,6 +71,40 @@ export async function createModel(
   return rowToModel(data);
 }
 
+export interface UpdateModelInput {
+  modelId: string;
+  description?: string | null;
+  // (name rename intentionally NOT exposed — would break aliases /
+  // dependents that reference the model by name. Add a dedicated
+  // rename op later if real demand surfaces.)
+}
+
+/** Partial update of a model row. Only `description` is mutable today.
+ *  Used by the markdown description editor in the model detail sidebar. */
+export async function updateModel(
+  db: SupabaseClient,
+  input: UpdateModelInput,
+): Promise<RegisteredModel> {
+  const patch: Record<string, unknown> = {};
+  if (input.description !== undefined) patch.description = input.description;
+
+  if (Object.keys(patch).length === 0) {
+    // Nothing to update — read back so caller still gets the row.
+    return getModelById(db, input.modelId);
+  }
+
+  const { data, error } = await db
+    .from('ml_registered_models')
+    .update(patch)
+    .eq('id', input.modelId)
+    .select(MODEL_COLS)
+    .maybeSingle<ModelRow>();
+
+  if (error) throw new RegistryError('MODEL_UPDATE_FAILED', error.message, error);
+  if (!data) throw new ModelNotFoundError(`id=${input.modelId}`);
+  return rowToModel(data);
+}
+
 export async function getModelById(
   db: SupabaseClient,
   modelId: string,
@@ -86,20 +120,43 @@ export async function getModelById(
   return rowToModel(data);
 }
 
+// All API routes use the path segment `[nameOrId]` and expect this
+// helper to resolve either a UUID or a workspace-scoped name. Older
+// callers that only ever pass names still work because the UUID
+// branch is skipped when the input doesn't match the canonical
+// v1-v5 UUID shape.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 export async function getModelByName(
   db: SupabaseClient,
   workspaceId: string,
-  name: string,
+  nameOrId: string,
 ): Promise<RegisteredModel> {
+  // If the segment looks like a UUID, look up by id (with an explicit
+  // workspace check so a UUID from another workspace 404s instead of
+  // silently leaking). Otherwise fall through to the name path.
+  if (UUID_RE.test(nameOrId)) {
+    const { data, error } = await db
+      .from('ml_registered_models')
+      .select(MODEL_COLS)
+      .eq('workspace_id', workspaceId)
+      .eq('id', nameOrId)
+      .maybeSingle<ModelRow>();
+
+    if (error) throw new RegistryError('MODEL_LOOKUP_FAILED', error.message, error);
+    if (!data) throw new ModelNotFoundError(`workspace=${workspaceId} id=${nameOrId}`);
+    return rowToModel(data);
+  }
+
   const { data, error } = await db
     .from('ml_registered_models')
     .select(MODEL_COLS)
     .eq('workspace_id', workspaceId)
-    .eq('name', name)
+    .eq('name', nameOrId)
     .maybeSingle<ModelRow>();
 
   if (error) throw new RegistryError('MODEL_LOOKUP_FAILED', error.message, error);
-  if (!data) throw new ModelNotFoundError(`workspace=${workspaceId} name=${name}`);
+  if (!data) throw new ModelNotFoundError(`workspace=${workspaceId} name=${nameOrId}`);
   return rowToModel(data);
 }
 

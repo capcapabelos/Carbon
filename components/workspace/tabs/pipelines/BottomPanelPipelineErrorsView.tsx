@@ -57,10 +57,10 @@ export interface PipelineErrorEntry {
   nodeId: string;
   kind: 'split' | 'transform' | 'join' | 'output';
   /** When `kind === 'output'`, the sub-kind drives the icon
-   *  (dataset / object_type / time_series) so the bottom-panel row
-   *  visually matches the output node on the canvas. Unused for
-   *  the artifact kinds. */
-  outputKind?: 'dataset' | 'object_type' | 'time_series';
+   *  (dataset / object_type) so the bottom-panel row visually
+   *  matches the output node on the canvas. Unused for the
+   *  artifact kinds. */
+  outputKind?: 'dataset' | 'object_type';
   label: string;
   /** Top-level message persisted on the row when the artifact was
    *  flagged status='error'. Surfaced when no per-widget detail
@@ -102,10 +102,9 @@ function getKindIcon(entry: PipelineErrorEntry): React.ReactNode {
     case 'join':      return renderIconByName('join-table',    14, '#14B8A6');
     case 'output':
       switch (entry.outputKind) {
-        case 'object_type': return renderIconByName('cube-add',              14, '#E07B39');
-        case 'time_series': return renderIconByName('timeline-line-chart',   14, '#dc2626');
+        case 'object_type': return renderIconByName('cube-add', 14, '#E07B39');
         case 'dataset':
-        default:            return renderIconByName('th-add',                14, '#2D8659');
+        default:            return renderIconByName('th-add',   14, '#2D8659');
       }
   }
 }

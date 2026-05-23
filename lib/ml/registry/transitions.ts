@@ -213,3 +213,53 @@ export async function listTransitions(
   if (error) throw new RegistryError('STAGE_TRANSITION_FAILED', error.message, error);
   return (data ?? []).map(rowToTransition);
 }
+
+
+// ──────────────────────────────────────────────────────────────────
+// Activity timeline (Tier 2.3)
+// ──────────────────────────────────────────────────────────────────
+
+export interface ModelTransitionEntry extends StageTransition {
+  /** Joined from ml_model_versions so the UI can show "v3 archived"
+   *  without an extra round-trip per row. */
+  versionNumber: number;
+}
+
+export interface ListModelTransitionsInput {
+  modelId: string;
+  limit?: number;
+}
+
+interface ModelTransitionRow extends TransitionRow {
+  // PostgREST embedded resource — typed as { version: int } since we
+  // ask for ml_model_versions(version) below.
+  ml_model_versions: { version: number } | null;
+}
+
+/** All stage transitions for any version of a model, ordered most-
+ *  recent-first. Powers the Activity timeline in Live deployment.
+ *
+ *  Implementation: PostgREST embedded resource via the FK on
+ *  ml_model_stage_transitions.version_id → ml_model_versions.id,
+ *  filtered by ml_model_versions.model_id = $modelId. RLS chains
+ *  through versions → models, so the caller only sees rows for
+ *  models in their workspace. */
+export async function listModelTransitions(
+  db: SupabaseClient,
+  input: ListModelTransitionsInput,
+): Promise<ModelTransitionEntry[]> {
+  const limit = Math.min(Math.max(input.limit ?? 100, 1), 500);
+  const { data, error } = await db
+    .from('ml_model_stage_transitions')
+    .select(`${TRANSITION_COLS}, ml_model_versions!inner(version, model_id)`)
+    .eq('ml_model_versions.model_id', input.modelId)
+    .order('performed_at', { ascending: false })
+    .limit(limit)
+    .returns<ModelTransitionRow[]>();
+
+  if (error) throw new RegistryError('STAGE_TRANSITION_FAILED', error.message, error);
+  return (data ?? []).map((row) => ({
+    ...rowToTransition(row),
+    versionNumber: row.ml_model_versions?.version ?? 0,
+  }));
+}

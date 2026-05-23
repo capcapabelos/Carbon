@@ -17,7 +17,7 @@
 
 'use client';
 
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   Settings,
@@ -73,7 +73,7 @@ interface JupyterTabProps {
   deepState?: Record<string, unknown>;
 }
 
-export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
+export default function JupyterTab({ deepState }: JupyterTabProps) {
   const { user, isLoaded: userLoaded } = useUser();
   const { organization, membership, isLoaded: orgLoaded } = useOrganization();
 
@@ -88,9 +88,48 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
     : '';
 
   const [selected, setSelected] = useState<Notebook | null>(null);
+  /** Set alongside `selected` when the caller pre-baked a seeded
+   *  .ipynb (canvas "Analyze in Jupyter" path). When present, the
+   *  iframe lands on /lab/tree/<defaultTabPath> instead of the file-
+   *  browser root, so the user sees the seeded cell immediately. */
+  const [defaultTabPath, setDefaultTabPath] = useState<string | null>(null);
   const [activePanel, setActivePanel] = useState<RailPanelId | null>(null);
   const [branchesOpen, setBranchesOpen] = useState(false);
   const [pullRequestsOpen, setPullRequestsOpen] = useState(false);
+
+  // ── Deep navigation: open a specific notebook on mount ──
+  // Called from "Analyze in Jupyter" on a deployed dataset output
+  // (lands here right after POST /api/notebooks created the notebook
+  // and the canvas navigateTo'd). We fetch the full Notebook object
+  // by id and select it. A ref sentinel prevents re-firing if the
+  // user clicks the rail's Jupyter icon while still on the same
+  // deep-linked notebook.
+  const consumedDeepNotebookId = useRef<string | null>(null);
+  useEffect(() => {
+    const ds = deepState as { notebookId?: string; defaultTabPath?: string | null } | undefined;
+    const targetId = typeof ds?.notebookId === 'string' ? ds.notebookId : null;
+    const targetTab = typeof ds?.defaultTabPath === 'string' && ds.defaultTabPath
+      ? ds.defaultTabPath
+      : null;
+    if (!targetId) return;
+    if (consumedDeepNotebookId.current === targetId) return;
+    consumedDeepNotebookId.current = targetId;
+
+    // Silent fail if the notebook was deleted between create + nav
+    // (e.g., user double-clicked + the other tab raced ahead). Falls
+    // back to the home grid rather than a half-broken embed.
+    fetch(`/api/notebooks/${targetId}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { notebook?: Notebook } | null) => {
+        if (body?.notebook) {
+          setSelected(body.notebook);
+          setDefaultTabPath(targetTab);
+        }
+      })
+      .catch((err) => {
+        console.warn('[JupyterTab] deep-link notebook fetch failed', err);
+      });
+  }, [deepState]);
 
   // Real lifecycle: GET /api/notebooks/:id/server with adaptive
   // polling + visibility-based check. Drives the iframe overlay +
@@ -110,6 +149,11 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
 
   const handleOpen = useCallback((notebook: Notebook) => {
     setSelected(notebook);
+    // Manual open from the home grid never carries a default tab —
+    // only the deep-link path sets one. Clear stale state in case the
+    // user opened a seeded notebook before, went back, and is now
+    // opening a different (un-seeded) one from the grid.
+    setDefaultTabPath(null);
     // Fire-and-forget: stamp last_opened_at server-side.
     fetch(`/api/notebooks/${notebook.id}`, {
       method: 'PATCH',
@@ -120,6 +164,7 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
 
   const handleBack = useCallback(() => {
     setSelected(null);
+    setDefaultTabPath(null);
     closePanel();
     setBranchesOpen(false);
     setPullRequestsOpen(false);
@@ -219,6 +264,7 @@ export default function JupyterTab({ deepState: _deepState }: JupyterTabProps) {
                     hubUrl={hubUrl}
                     serverName={selected.id}
                     embedKey={selected.id}
+                    defaultTabPath={defaultTabPath}
                     lifecycleStatus={lifecycle.status}
                     lifecycleError={lifecycle.error}
                     onResume={lifecycle.resume}

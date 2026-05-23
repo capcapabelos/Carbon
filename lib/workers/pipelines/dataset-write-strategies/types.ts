@@ -1,0 +1,74 @@
+// lib/workers/pipelines/dataset-write-strategies/types.ts
+// ═══════════════════════════════════════════════════════════════════
+// Shared interfaces for the dataset write-strategy family. Each
+// strategy implements `apply(ctx)` against the same WriteContext
+// shape — the strategy decides HOW the rows land (full snapshot,
+// merge by PK, append only, …) while the materialiser around it
+// keeps owning everything else (schema resolution, dataset creation
+// / lookup, metadata bookkeeping).
+//
+// Phase A scope: every strategy delegates to the canonical
+// `snapshot_replace` implementation so behavior matches the legacy
+// TRUNCATE+INSERT path. Phase B replaces three of the four with
+// their real semantics.
+// ═══════════════════════════════════════════════════════════════════
+
+import type { PoolClient } from 'pg';
+import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
+import type { DatasetOutputNodeSpec } from '../dataset-output-materialiser';
+
+export interface WriteContext {
+  /** PG client bound to the caller's transaction / SAVEPOINT. Strategies
+   *  MUST NOT open their own transactions — every write lives inside
+   *  the materialiser's atomic envelope. */
+  client: PoolClient;
+  /** The produced dataset id (already created or reused by the
+   *  materialiser). All rows written by the strategy land here. */
+  targetDatasetId: string;
+  /** The upstream dataset id. Strategies that need to READ rows
+   *  (e.g. to merge with previous) query `dataset_rows WHERE
+   *  dataset_id = $sourceDatasetId`. */
+  sourceDatasetId: string;
+  /** User-picked primary key columns (output-side names — post-rename).
+   *  Empty for modes that don't need PKs (`default`, `append_always`).
+   *  For `snapshot_replace` / `append_new` the materialiser validates
+   *  these against the projected schema before invoking the strategy. */
+  primaryKeys: string[];
+  /** Transaction id stamped on each newly-written row. Stable per
+   *  strategy invocation so a single deploy lands as one logical
+   *  txn even if the strategy issues multiple statements. */
+  transactionId: string;
+  /** Upstream schema BEFORE user edits — used by strategies to build
+   *  the JSONB → typed-columns CTE projection. */
+  upstreamSchema: SchemaColumn[];
+  /** Output schema AFTER user edits (rename + type override + exclude
+   *  + added cols). Names match what the projection produces; types
+   *  match what the SQL casts to. Strategies use it to look up the
+   *  type of each PK column when building the `(data->>'pk')::T`
+   *  extraction tuple — the SchemaColumn lookup is cheap and removes
+   *  any guesswork about how the PK should be cast. */
+  outputSchema: SchemaColumn[];
+  /** Full output spec with user edits (excludedColumns / columnNames
+   *  / typeOverrides / addedColumns). Strategies pass it through to
+   *  the projection-sql helpers to compute the final SELECT. */
+  output: DatasetOutputNodeSpec;
+}
+
+export interface WriteResult {
+  /** Rows the strategy committed to the target during this invocation.
+   *  For snapshot_replace this is the FULL output size (merge result).
+   *  For append modes it's the count of newly-inserted rows. */
+  rowsWritten: number;
+  /** Rows the strategy intentionally dropped. `append_new` reports
+   *  the PK-collision count here; others always 0. */
+  rowsSkipped: number;
+  /** Rows from the previous output that the strategy preserved
+   *  alongside the new write. `snapshot_replace` reports the count
+   *  of non-conflicting previous rows; `append_*` modes always 0
+   *  (they keep previous wholesale, not "preserved" in this sense). */
+  rowsPreserved: number;
+}
+
+export interface WriteStrategy {
+  apply(ctx: WriteContext): Promise<WriteResult>;
+}

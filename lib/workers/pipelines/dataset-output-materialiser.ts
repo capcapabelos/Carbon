@@ -20,8 +20,19 @@
 
 import type { PoolClient } from 'pg';
 import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
-import { SQL_CAST, JSONB_BASE_TYPES } from '@/lib/pipelines/sourceCte';
+import { workerLogger } from '@/lib/logger';
+import {
+  resolveWriteMode,
+  writeModeRequiresPrimaryKeys,
+  type WriteMode,
+} from '@/lib/pipelines/writeMode';
+import { resolveStrategy } from './dataset-write-strategies';
+import type { WriteResult } from './dataset-write-strategies/types';
+import { validatePkColumns } from './dataset-write-strategies/pk-validation';
+import { assertWorkspaceMatch } from './workspace-guards';
+import { reconcileDatasetSchema } from './schema-reconcile';
 
 export interface DatasetOutputNodeSpec {
   outputId: string;
@@ -35,6 +46,16 @@ export interface DatasetOutputNodeSpec {
    *  When present + still resolvable, it's truncated and re-filled;
    *  when null / missing, a fresh row is created. */
   producedDatasetId?: string | null;
+  /** How the strategy commits rows on top of the previous build.
+   *  See `lib/pipelines/writeMode.ts`. Unset / unknown values land
+   *  as `'default'` via `resolveWriteMode` so legacy specs keep
+   *  working without migration. */
+  writeMode?: WriteMode;
+  /** Upstream column names that act as the primary key for write
+   *  modes that need one (`snapshot_replace`, `append_new`).
+   *  Ignored by `default` / `append_always`. Order matters — the
+   *  Phase B SQL uses it to emit deterministic ON CONFLICT clauses. */
+  writeModePrimaryKeys?: string[];
 }
 
 export interface MaterialiseDatasetOutputInput {
@@ -63,7 +84,19 @@ export interface MaterialiseDatasetOutputInput {
 export interface MaterialiseDatasetOutputResult {
   producedDatasetId: string;
   outputSchema: SchemaColumn[];
+  /** Equal to `writeResult.rowsWritten`; kept for backwards-compat
+   *  with the deploy worker's existing `rowCount` field. New callers
+   *  should prefer `writeResult` for the full breakdown. */
   rowCount: number;
+  /** Mode that ran + counts of rows written, skipped (PK-collision
+   *  drops for `append_new`, intra-source dedup for `snapshot_replace`)
+   *  and preserved (previous target rows the strategy kept). Surfaced
+   *  for logging + future SSE telemetry. */
+  writeResult: WriteResult;
+  /** Resolved write mode the strategy executed. May differ from
+   *  `output.writeMode` if the spec carried a legacy / unknown value
+   *  that `resolveWriteMode` collapsed to `'default'`. */
+  effectiveWriteMode: WriteMode;
 }
 
 interface DatasetRow {
@@ -92,15 +125,26 @@ export async function materialiseDatasetOutput(
     throw new Error(`Output "${output.name}": no source dataset wired`);
   }
 
-  // 1. Load the source dataset row (workspace check + project_id +
-  //    file_id for the create path + schema as fallback).
-  const sourceDataset = await loadSourceDataset(client, output.sourceDatasetId);
+  // 1. Load the source dataset row. The loader filters by
+  //    `workspace_id` at SELECT time (defense-in-depth layer 1 —
+  //    a cross-workspace source id surfaces as `null` here without
+  //    ever leaving the DB). `assertWorkspaceMatch` below is the
+  //    redundant belt — fires loudly if the SELECT filter is ever
+  //    refactored away by mistake.
+  const sourceDataset = await loadSourceDataset(
+    client, output.sourceDatasetId, workspaceId,
+  );
   if (!sourceDataset) {
-    throw new Error(`Output "${output.name}": source dataset not found`);
+    throw new Error(
+      `Output "${output.name}": source dataset not found (or not in this workspace)`,
+    );
   }
-  if (sourceDataset.workspace_id !== workspaceId) {
-    throw new Error(`Output "${output.name}": source dataset is cross-workspace`);
-  }
+  assertWorkspaceMatch(
+    sourceDataset.workspace_id,
+    workspaceId,
+    'source dataset',
+    output.name,
+  );
 
   // 2. Resolve the effective upstream schema. Mirrors the rule used by
   //    /api/datasets/<id>/effective-schema: prefer transform_paths.
@@ -161,52 +205,88 @@ export async function materialiseDatasetOutput(
     );
   }
 
-  // 5. Refresh schema on the dataset row + truncate previous rows.
-  //    The caller's SAVEPOINT rolls these back if the INSERT fails,
-  //    so the previous materialisation survives a re-deploy crash.
+  // 5. Refresh schema on the dataset row. The caller's SAVEPOINT
+  //    rolls this back along with the row-write below if anything
+  //    explodes, so the previous materialisation survives a
+  //    re-deploy crash.
   await client.query(
     `UPDATE datasets SET schema = $1::jsonb, column_count = $2 WHERE id = $3`,
     [JSON.stringify(outputSchema), outputSchema.length, producedDatasetId],
   );
-  await client.query(
-    `DELETE FROM dataset_rows WHERE dataset_id = $1`,
-    [producedDatasetId],
+
+  // 6. Resolve write mode + validate PK selection. Modes that need
+  //    PKs (`snapshot_replace`, `append_new`) fail-fast here with a
+  //    user-actionable message if any picked column is missing from
+  //    the projection — better to crash the deploy task than to
+  //    issue malformed SQL or silently merge by an empty key. Modes
+  //    that don't need PKs (`default`, `append_always`) skip the
+  //    check entirely.
+  const effectiveWriteMode = resolveWriteMode(output.writeMode);
+  const primaryKeys = output.writeModePrimaryKeys ?? [];
+  if (writeModeRequiresPrimaryKeys(effectiveWriteMode)) {
+    validatePkColumns(primaryKeys, outputSchema, output.name);
+  }
+
+  // 7. Dispatch the row-write to the resolved strategy. The strategy
+  //    owns DELETE/INSERT/MERGE per its mode; the materialiser stays
+  //    generic. All strategies run inside the caller's SAVEPOINT so
+  //    a throw rolls back the schema update from step 5 too.
+  //    Wrapping in a perf timer lets us emit a single observability
+  //    line per output with mode + counts + duration — the deploy
+  //    worker propagates it further into the structured worker log
+  //    so operators can grep by `[dataset-write-strategy]`.
+  const strategy = resolveStrategy(effectiveWriteMode);
+  const t0 = performance.now();
+  const writeResult = await strategy.apply({
+    client,
+    targetDatasetId: producedDatasetId,
+    sourceDatasetId: output.sourceDatasetId,
+    primaryKeys,
+    transactionId: randomUUID(),
+    upstreamSchema,
+    outputSchema,
+    output,
+  });
+  const durationMs = Math.round(performance.now() - t0);
+  workerLogger.info(
+    {
+      outputId: output.outputId,
+      outputName: output.name,
+      writeMode: effectiveWriteMode,
+      primaryKeys,
+      rowsWritten: writeResult.rowsWritten,
+      rowsSkipped: writeResult.rowsSkipped,
+      rowsPreserved: writeResult.rowsPreserved,
+      durationMs,
+    },
+    '[dataset-write-strategy] applied',
   );
 
-  // 6. INSERT-SELECT via the JSONB projection. Two CTEs:
-  //    __source__ unpacks upstream JSONB → typed columns; __final__
-  //    selects them under their renamed identifiers (so to_jsonb()
-  //    emits the renamed keys directly). Single statement → single
-  //    Postgres snapshot, so concurrent writes to the upstream don't
-  //    leak partial data into the output.
-  const sourceProjections = upstreamSchema
-    .map((c) => sourceProjection(c))
-    .join(',\n    ');
-  const outputProjections = buildOutputProjection(upstreamSchema, output);
-
-  const txnId = randomUUID();
-  const fullSql =
-    `WITH __source__ AS (\n` +
-    `  SELECT\n    ${sourceProjections}\n` +
-    `  FROM dataset_rows\n` +
-    `  WHERE dataset_id = $1\n` +
-    `),\n` +
-    `__final__ AS (\n` +
-    `  SELECT\n    ${outputProjections}\n` +
-    `  FROM __source__\n` +
-    `)\n` +
-    `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)\n` +
-    `SELECT $2::uuid, $3::uuid,\n` +
-    `       (row_number() OVER () - 1)::int,\n` +
-    `       to_jsonb(__final__.*)\n` +
-    `FROM __final__`;
-
-  const insertRes = await client.query(fullSql, [
-    output.sourceDatasetId,
+  // 7.5 Reconcile JSONB keys with the current output schema. Strips
+  //     keys left behind by prior deploys whose projection contained
+  //     columns the user has since excluded / renamed. No-op on first
+  //     deploys (rows are all freshly-written, clean JSONB) and on
+  //     re-deploys where the schema didn't change (the SQL predicate
+  //     skips any row whose key-set is already a subset). See
+  //     `lib/workers/pipelines/schema-reconcile.ts` for the rationale.
+  const expectedKeys = outputSchema.map((c) => c.name);
+  const reconcileResult = await reconcileDatasetSchema(
+    client,
     producedDatasetId,
-    txnId,
-  ]);
-  const rowCount = insertRes.rowCount ?? 0;
+    expectedKeys,
+  );
+  if (reconcileResult.rowsReconciled > 0) {
+    workerLogger.info(
+      {
+        outputId: output.outputId,
+        outputName: output.name,
+        rowsReconciled: reconcileResult.rowsReconciled,
+      },
+      '[dataset-schema-reconcile] stripped stale JSONB keys',
+    );
+  }
+
+  const rowCount = writeResult.rowsWritten;
 
   // Bring the dataset to the same "fresh + active" state ingest /
   // polling-sync use, so the Datasets tab freshness indicator and
@@ -223,7 +303,13 @@ export async function materialiseDatasetOutput(
     [rowCount, producedDatasetId],
   );
 
-  return { producedDatasetId, outputSchema, rowCount };
+  return {
+    producedDatasetId,
+    outputSchema,
+    rowCount,
+    writeResult,
+    effectiveWriteMode,
+  };
 }
 
 
@@ -231,15 +317,22 @@ export async function materialiseDatasetOutput(
 // Schema resolution
 // ──────────────────────────────────────────────────────────────────
 
+/** Load the source dataset only if it belongs to the deploy's
+ *  workspace. The `AND workspace_id = $2` filter is the first layer
+ *  of defense-in-depth: a cross-workspace source id never even
+ *  surfaces in worker memory. The caller still asserts via
+ *  `assertWorkspaceMatch` as a belt-and-suspenders check in case
+ *  this query is ever refactored without keeping the filter. */
 async function loadSourceDataset(
   client: PoolClient,
   sourceDatasetId: string,
+  workspaceId: string,
 ): Promise<DatasetRow | null> {
   const { rows } = await client.query<DatasetRow>(
     `SELECT id, workspace_id, project_id, file_id, schema
        FROM datasets
-      WHERE id = $1`,
-    [sourceDatasetId],
+      WHERE id = $1 AND workspace_id = $2`,
+    [sourceDatasetId, workspaceId],
   );
   return rows[0] ?? null;
 }
@@ -298,94 +391,33 @@ export function applySchemaEdits(
   return result;
 }
 
-function buildOutputProjection(
-  upstream: SchemaColumn[],
-  output: DatasetOutputNodeSpec,
-): string {
-  const excluded = new Set(output.excludedColumns ?? []);
-  const renames = output.columnNames ?? {};
-  const overrides = output.typeOverrides ?? {};
-  const added = output.addedColumns ?? [];
-
-  const parts: string[] = [];
-  for (const col of upstream) {
-    if (excluded.has(col.name)) continue;
-    const renamed = (renames[col.name] ?? '').trim();
-    const outName = renamed || col.name;
-    const outType = overrides[col.name] ?? col.type;
-    parts.push(passthroughProjection(col.name, outName, outType));
-  }
-  for (const add of added) {
-    if (!add?.name) continue;
-    if (excluded.has(add.name)) continue;
-    parts.push(nullProjection(add.name, add.type || 'String'));
-  }
-  return parts.join(',\n    ');
-}
-
-/** Project an upstream column into the output. The source CTE
- *  (`__source__`) already projects upstream JSONB → typed columns
- *  under their UPSTREAM names; here we just alias to the output
- *  name (rename) and optionally re-cast (type override). */
-function passthroughProjection(
-  upstreamName: string,
-  outName: string,
-  outType: string,
-): string {
-  const srcIdent = quoteIdent(upstreamName);
-  const outIdent = quoteIdent(outName);
-  if (JSONB_BASE_TYPES.has(outType)) {
-    return `${srcIdent} AS ${outIdent}`;
-  }
-  const cast = SQL_CAST[outType];
-  if (!cast) {
-    // Unknown / unmodelled type — leave untouched. The downstream
-    // to_jsonb() will still serialise it; we don't want to error
-    // out a deploy because we can't recognise a parametric type.
-    return `${srcIdent} AS ${outIdent}`;
-  }
-  return `${srcIdent}::${cast} AS ${outIdent}`;
-}
-
-function nullProjection(name: string, type: string): string {
-  const ident = quoteIdent(name);
-  if (JSONB_BASE_TYPES.has(type)) {
-    return `NULL::jsonb AS ${ident}`;
-  }
-  const cast = SQL_CAST[type] ?? 'text';
-  return `NULL::${cast} AS ${ident}`;
-}
-
-function sourceProjection(col: SchemaColumn): string {
-  const ident = quoteIdent(col.name);
-  const safeKey = col.name.replace(/'/g, "''");
-  if (JSONB_BASE_TYPES.has(col.type)) {
-    return `(data->'${safeKey}') AS ${ident}`;
-  }
-  const cast = SQL_CAST[col.type] ?? 'text';
-  return `(data->>'${safeKey}')::${cast} AS ${ident}`;
-}
-
-function quoteIdent(name: string): string {
-  return `"${name.replace(/"/g, '""')}"`;
-}
+// Projection SQL helpers (sourceProjection / buildOutputProjection /
+// quoteIdent / cast tables) live in `./dataset-write-strategies/
+// projection-sql.ts` so every strategy can compose the same CTE
+// without duplicating cast logic. `applySchemaEdits` above stays here
+// because it produces the SchemaColumn[] persisted on `datasets.schema`
+// — that's metadata, not SQL.
 
 
 // ──────────────────────────────────────────────────────────────────
 // Output dataset create / lookup
 // ──────────────────────────────────────────────────────────────────
 
+/** Does this dataset exist AND belong to the given workspace?
+ *  Workspace filter is at SELECT time — a cross-workspace `datasetId`
+ *  surfaces here as `false`, never as a row in worker memory. Used
+ *  by the re-deploy idempotency check to decide whether to reuse the
+ *  previously-produced dataset id or create a new one. */
 async function datasetExists(
   client: PoolClient,
   datasetId: string,
   workspaceId: string,
 ): Promise<boolean> {
-  const { rows } = await client.query<{ workspace_id: string }>(
-    `SELECT workspace_id FROM datasets WHERE id = $1`,
-    [datasetId],
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id FROM datasets WHERE id = $1 AND workspace_id = $2`,
+    [datasetId, workspaceId],
   );
-  const row = rows[0];
-  return !!row && row.workspace_id === workspaceId;
+  return rows.length > 0;
 }
 
 async function createOutputDataset(

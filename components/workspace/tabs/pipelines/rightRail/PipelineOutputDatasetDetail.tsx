@@ -1,13 +1,13 @@
 // components/workspace/tabs/pipelines/rightRail/PipelineOutputDatasetDetail.tsx
 // Detail view for a dataset-kind pipeline output. Lists the upstream
-// dataset's columns + collapsible config sections (expectations,
-// write mode, write format, markings). Mounted from PipelineOutputsPanel
-// when `selectedOutputId` matches a dataset output.
+// dataset's columns + a single "Configure write mode" config section.
+// Mounted from PipelineOutputsPanel when `selectedOutputId` matches
+// a dataset output.
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, Crosshair, MoreHorizontal, Search, ChevronDown, ChevronRight,
-  Check, X, GripVertical, Plus, Trash2, AlertCircle, AlertTriangle, Edit3, FileText, Tag,
+  ArrowLeft, Crosshair, MoreHorizontal, Search, ChevronRight,
+  Check, X, GripVertical, Plus, Trash2, AlertCircle, AlertTriangle, FileText,
 } from 'lucide-react';
 import { renderIconByName } from '../../modelmanager/objecttype/IconColorPicker';
 import { PK_GOLD, TITLE_BLUE } from '../../modelmanager/objecttype/PropertyRoleBadges';
@@ -27,6 +27,8 @@ import {
   countMappedColumns,
 } from './columnValidation';
 import { detectPrimaryKeyIndex } from '@/lib/schema/detectPrimaryKey';
+import { ConfigureWriteModePopover } from './ConfigureWriteModePopover';
+import { writeModeLabel } from '@/lib/pipelines/writeMode';
 import styles from './pipelineOutputDatasetDetail.module.css';
 
 interface Props {
@@ -41,10 +43,7 @@ interface ConfigSection {
 }
 
 const SECTIONS: ConfigSection[] = [
-  { id: 'expectations', label: 'Configure expectations',  icon: <AlertCircle size={13} /> },
-  { id: 'writeMode',    label: 'Configure write mode',    icon: <FileText size={13} /> },
-  { id: 'writeFormat',  label: 'Configure write format',  icon: <Edit3 size={13} /> },
-  { id: 'markings',     label: 'Configure markings',      icon: <Tag size={13} /> },
+  { id: 'writeMode', label: 'Configure write mode', icon: <FileText size={13} /> },
 ];
 
 export function PipelineOutputDatasetDetail({ output, onBack }: Props) {
@@ -60,7 +59,11 @@ export function PipelineOutputDatasetDetail({ output, onBack }: Props) {
 
   const [query, setQuery] = useState('');
   const [errorsOnly, setErrorsOnly] = useState(false);
-  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
+  // Each config-section row drives its own floating popover instead
+  // of unfurling an inline body. The ref + open flag are paired so
+  // the popover can anchor against the actual row the user clicked.
+  const [writeModeOpen, setWriteModeOpen] = useState(false);
+  const writeModeBtnRef = useRef<HTMLButtonElement>(null);
 
   // Persistence — read overrides + exclusions straight from the
   // canvas node via context, write through the same channel. The
@@ -235,28 +238,54 @@ export function PipelineOutputDatasetDetail({ output, onBack }: Props) {
 
         <div className={styles.sections}>
           {SECTIONS.map((s) => {
-            const open = openSections[s.id] ?? false;
+            if (s.id !== 'writeMode') return null;
+            // Once the user commits a non-default mode, the row stops
+            // saying "Configure write mode" and starts displaying the
+            // chosen mode itself ("Snapshot replace", "Append only
+            // new rows", …). The icon stays the same so the section
+            // is still recognisable, the label just shifts from
+            // action-oriented to state-oriented.
+            const isConfigured = output.writeMode !== 'default';
+            const label = isConfigured
+              ? writeModeLabel(output.writeMode)
+              : 'Configure write mode';
             return (
               <div key={s.id} className={styles.section}>
                 <button
+                  ref={writeModeBtnRef}
                   type="button"
                   className={styles.sectionHeader}
-                  onClick={() => setOpenSections((p) => ({ ...p, [s.id]: !open }))}
-                  aria-expanded={open}
+                  onClick={() => setWriteModeOpen((v) => !v)}
+                  aria-haspopup="dialog"
+                  aria-expanded={writeModeOpen}
                 >
                   <span className={styles.sectionIcon}>{s.icon}</span>
-                  <span className={styles.sectionLabel}>{s.label}</span>
-                  {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  <span
+                    className={`${styles.sectionLabel} ${isConfigured ? styles.sectionLabelConfigured : ''}`}
+                  >
+                    {label}
+                  </span>
+                  <ChevronRight size={13} />
                 </button>
-                {open && (
-                  <div className={styles.sectionBody}>
-                    <span className={styles.sectionPlaceholder}>Coming soon</span>
-                  </div>
-                )}
               </div>
             );
           })}
         </div>
+
+        <ConfigureWriteModePopover
+          open={writeModeOpen}
+          anchorEl={writeModeBtnRef.current}
+          initialMode={output.writeMode}
+          initialPrimaryKeys={output.writeModePrimaryKeys}
+          columns={columns}
+          columnsLoading={loading}
+          outputKind="dataset"
+          onApply={(next) => update({
+            writeMode: next.writeMode,
+            writeModePrimaryKeys: next.writeModePrimaryKeys,
+          })}
+          onClose={() => setWriteModeOpen(false)}
+        />
 
         <div className={styles.columnsToolbar}>
           <div className={styles.searchRow}>

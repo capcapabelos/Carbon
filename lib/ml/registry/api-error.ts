@@ -16,6 +16,7 @@ const STATUS_BY_CODE: Record<RegistryErrorCode, number> = {
   MODEL_NOT_FOUND:        404,
   VERSION_NOT_FOUND:      404,
   ALIAS_NOT_FOUND:        404,
+  TAG_NOT_FOUND:          404,
   RUN_NOT_FOUND:          404,
   SNAPSHOT_NOT_FOUND:     404,
   MODEL_ARTIFACT_MISSING: 404,
@@ -29,14 +30,18 @@ const STATUS_BY_CODE: Record<RegistryErrorCode, number> = {
   // 400 — caller-side validation / inputs that the system can't accept
   STAGE_INVALID:               400,
   ALIAS_INVALID:               400,
+  TAG_INVALID:                 400,
+  EXTERNAL_CONFIG_INVALID:     400,
   SIGNATURE_INFERENCE_FAILED:  400,
   RUN_NOT_ELIGIBLE:            400,
 
   // 500 — server-side failures (DB, storage, race exhaustion)
   MODEL_INSERT_FAILED:           500,
+  MODEL_UPDATE_FAILED:           500,
   MODEL_LOOKUP_FAILED:           500,
   MODEL_LIST_FAILED:             500,
   VERSION_INSERT_FAILED:         500,
+  VERSION_UPDATE_FAILED:         500,
   VERSION_LOOKUP_FAILED:         500,
   VERSION_LIST_FAILED:           500,
   VERSION_RACE_EXHAUSTED:        500,
@@ -50,6 +55,12 @@ const STATUS_BY_CODE: Record<RegistryErrorCode, number> = {
   SNAPSHOT_LOOKUP_FAILED:        500,
   MODEL_ARTIFACT_LOOKUP_FAILED:  500,
   ARTIFACT_COPY_FAILED:          500,
+  STAGING_LOOKUP_FAILED:         500,
+  CONFIG_MISSING:                500,
+  TAG_UPSERT_FAILED:             500,
+  TAG_DELETE_FAILED:             500,
+  TAG_LIST_FAILED:               500,
+  TAG_LOOKUP_FAILED:             500,
 };
 
 export function statusForRegistryCode(code: RegistryErrorCode): number {

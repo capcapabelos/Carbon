@@ -2,9 +2,9 @@
  *
  * Canonical visual language for pipeline canvas artifacts.
  *
- * Eight artifact kinds (source, dataset, transform_path, pipeline_join,
- * pipeline_split, pipeline_output:dataset/object_type/time_series) all
- * compose this card via the `ArtifactCard` component.
+ * Seven artifact kinds (source, dataset, transform_path, pipeline_join,
+ * pipeline_split, pipeline_output:dataset/object_type) all compose
+ * this card via the `ArtifactCard` component.
  *
  *   ┌────┬────────────────────────────────────┐
  *   │ ⌘  │  Title                  [badge]    │  ← .header (FIXED height — same across all artifacts)

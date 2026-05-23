@@ -34,12 +34,12 @@ import styles from './pipelineCanvas.module.css';
 const TRANSFORM_COLOR = '#7C3AED'; // violet-600
 const SPLIT_COLOR     = '#166534'; // green-800 ("verde bosque")
 const JOIN_COLOR      = '#14B8A6'; // teal-500 ("turquesa")
-// Output family — every output subkind (dataset / object_type /
-// time_series) shares the same gold while inside the island. The
-// kind-specific family colours kick in once the artifact lands on
-// the canvas (see PipelineOutputNode); inside the menu the gold reads
-// as "this is the output / sink area" without splintering into
-// three competing hues at this small size.
+// Output family — both output subkinds (dataset / object_type)
+// share the same gold while inside the island. The kind-specific
+// family colours kick in once the artifact lands on the canvas
+// (see PipelineOutputNode); inside the menu the gold reads as
+// "this is the output / sink area" without splintering into
+// competing hues at this small size.
 const OUTPUT_COLOR    = '#D97706'; // amber-600 ("dorado")
 
 type IslandMode = 'ops' | 'outputs';
@@ -150,9 +150,6 @@ export default function HoverActionIsland({
     { id: 'new-object-type', icon: renderIconByName('cube', 14, OUTPUT_COLOR), label: 'New object type',
       color: OUTPUT_COLOR,
       onClick: () => actions?.createObjectTypeOutput?.(sourceNodeId, datasetId) },
-    { id: 'new-time-series', icon: renderIconByName('timeline-line-chart', 14, OUTPUT_COLOR), label: 'New time series sync',
-      color: OUTPUT_COLOR,
-      onClick: () => actions?.createTimeSeriesOutput?.(sourceNodeId, datasetId) },
   ];
 
   const items = mode === 'ops' ? opsItems : outputsItems;

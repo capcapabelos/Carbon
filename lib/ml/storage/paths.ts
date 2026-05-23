@@ -110,6 +110,33 @@ export function artifactPath(
 }
 
 // ──────────────────────────────────────────────────────────────────
+// ml-artifacts/_uploads/ — staging area for user-initiated uploads
+// ──────────────────────────────────────────────────────────────────
+// Lives under a literal `_uploads` segment so it cannot collide with the
+// per-run artifact namespace (run IDs are UUIDs, never start with `_`).
+// Bytes are PUT here via a signed upload URL; on commit they are moved
+// to the canonical ml-models/<ws>/<model_id>/v<n>/ path. Stale entries
+// here are reaped by a sweeper that joins on ml_model_versions where
+// status='uploading' AND created_at < now() - interval '24h'.
+
+export function uploadStagingPrefix(workspaceId: string, uploadId: string): string {
+  assertSafeId(workspaceId, 'workspaceId');
+  assertSafeId(uploadId, 'uploadId');
+  return `${workspaceId}/_uploads/${uploadId}`;
+}
+
+export function uploadStagingPath(
+  workspaceId: string,
+  uploadId: string,
+  fileName: string,
+): string {
+  if (!/^[A-Za-z0-9._-]+$/.test(fileName)) {
+    throw new Error(`[ml-storage] invalid staging filename: ${fileName}`);
+  }
+  return `${uploadStagingPrefix(workspaceId, uploadId)}/${fileName}`;
+}
+
+// ──────────────────────────────────────────────────────────────────
 // ml-models — registry-owned model versions
 // ──────────────────────────────────────────────────────────────────
 // Dedicated bucket since PR5.6: lifecycle decoupled from per-run
@@ -142,4 +169,21 @@ export function modelArtifactPath(
     throw new Error(`[ml-storage] invalid artifact filename: ${fileName}`);
   }
   return `${modelVersionPrefix(workspaceId, modelId, version)}/${fileName}`;
+}
+
+/** Conventional sibling to model.joblib that holds a small (≤2KB)
+ *  serialized request body suitable for /predict. Used by:
+ *    - The Live deployment tab to render real curl examples
+ *    - (Future) The validate-artifact worker to run a smoke predict
+ *      and infer the output schema
+ *  See MLflow's `input_example.json` for the inspiration; we keep
+ *  the same filename + pandas-split orient. */
+export const INPUT_EXAMPLE_FILENAME = 'input_example.json';
+
+export function modelInputExamplePath(
+  workspaceId: string,
+  modelId: string,
+  version: number,
+): string {
+  return `${modelVersionPrefix(workspaceId, modelId, version)}/${INPUT_EXAMPLE_FILENAME}`;
 }
