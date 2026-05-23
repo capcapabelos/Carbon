@@ -7,7 +7,7 @@
 // verbatim into the output. The execution endpoint runs this SQL
 // under a least-privileged DB role scoped to the workspace's schema;
 // treat the compiled string as untrusted SQL with respect to the
-// broader database.
+// broader database..
 // ═══════════════════════════════════════════════════════════════════
 
 import { COMPILERS, getCompiler } from './compilers';
