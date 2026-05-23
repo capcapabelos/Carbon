@@ -63,8 +63,8 @@ export function makeMockClient(
  *  output stays short and easy to eyeball. */
 export function makeCtx(overrides: Partial<WriteContext> = {}): WriteContext {
   const upstreamSchema: SchemaColumn[] = overrides.upstreamSchema ?? [
-    { name: 'id',   type: 'Integer' },
-    { name: 'name', type: 'String'  },
+    { name: 'id',   type: 'Integer', nullable: false },
+    { name: 'name', type: 'String',  nullable: true  },
   ];
   const outputSchema: SchemaColumn[] = overrides.outputSchema ?? upstreamSchema;
   const output: DatasetOutputNodeSpec = overrides.output ?? {
