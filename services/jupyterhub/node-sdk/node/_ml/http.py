@@ -13,7 +13,7 @@ def _inject_external_source(metadata: dict[str, Any] | None) -> dict[str, Any]:
     """Attach external source tracking metadata to every request."""
     meta = dict(metadata or {})
     meta["_node_sdk_source"] = "jupyter"
-    meta["_node_sdk_version"] = "0.9.0"
+    meta["_node_sdk_version"] = "0.10.0"
     return meta
 
 

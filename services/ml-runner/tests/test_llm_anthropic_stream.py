@@ -239,6 +239,126 @@ async def test_request_body_shape() -> None:
     body = kwargs["json"]
     assert body["model"] == "claude-opus-4-7"
     assert body["stream"] is True
+    # Short system stays as a plain string (caching no-op below min size)
     assert body["system"] == "be terse"
     assert body["max_tokens"] == 512
     assert body["temperature"] == 0.5
+
+
+# ──────────────────────────────────────────────────────────────────
+# PR2.2 — Prompt caching
+# ──────────────────────────────────────────────────────────────────
+
+
+_LONG_SYSTEM = "You are an expert. " * 500   # ~9.5K chars
+_LONG_CONTEXT = "doc chunk. " * 900           # ~10K chars
+
+
+def _sse_ok() -> _FakeResponse:
+    sse = _sse_lines([
+        ("message_start", {"message": {"id": "m", "usage": {"input_tokens": 1}}}),
+        ("message_delta", {"delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 1}}),
+        ("message_stop", {}),
+    ])
+    return _FakeResponse(status_code=200, sse_lines=sse)
+
+
+@pytest.mark.asyncio
+async def test_caching_wraps_large_system_in_cache_control_block() -> None:
+    client = _FakeAsyncClient(_sse_ok())
+    inp = StreamCallInput(
+        model="claude-opus-4-7",
+        messages=[AnthropicMessage("user", "hi")],
+        system=_LONG_SYSTEM,
+        max_tokens=100,
+        temperature=None,
+        api_key="sk",
+        cache_system=True,
+    )
+    with patch("httpx.AsyncClient", return_value=client):
+        [ev async for ev in stream_anthropic(inp)]
+
+    body = client.calls[0][2]["json"]
+    assert isinstance(body["system"], list)
+    assert len(body["system"]) == 1
+    assert body["system"][0]["type"] == "text"
+    assert body["system"][0]["text"] == _LONG_SYSTEM
+    assert body["system"][0]["cache_control"] == {"type": "ephemeral"}
+
+
+@pytest.mark.asyncio
+async def test_caching_skips_when_system_below_min_size() -> None:
+    client = _FakeAsyncClient(_sse_ok())
+    inp = StreamCallInput(
+        model="claude-opus-4-7",
+        messages=[AnthropicMessage("user", "hi")],
+        system="Be terse.",  # 9 chars — far below threshold
+        max_tokens=100,
+        temperature=None,
+        api_key="sk",
+        cache_system=True,
+    )
+    with patch("httpx.AsyncClient", return_value=client):
+        [ev async for ev in stream_anthropic(inp)]
+    body = client.calls[0][2]["json"]
+    assert body["system"] == "Be terse."   # plain string, unchanged shape
+
+
+@pytest.mark.asyncio
+async def test_caching_explicit_opt_out_keeps_string() -> None:
+    client = _FakeAsyncClient(_sse_ok())
+    inp = StreamCallInput(
+        model="claude-opus-4-7",
+        messages=[AnthropicMessage("user", "hi")],
+        system=_LONG_SYSTEM,
+        max_tokens=100,
+        temperature=None,
+        api_key="sk",
+        cache_system=False,                  # explicit opt-out
+    )
+    with patch("httpx.AsyncClient", return_value=client):
+        [ev async for ev in stream_anthropic(inp)]
+    body = client.calls[0][2]["json"]
+    assert isinstance(body["system"], str)   # opted out → no block wrapping
+
+
+@pytest.mark.asyncio
+async def test_caching_second_breakpoint_for_cache_context() -> None:
+    client = _FakeAsyncClient(_sse_ok())
+    inp = StreamCallInput(
+        model="claude-opus-4-7",
+        messages=[AnthropicMessage("user", "hi")],
+        system=_LONG_SYSTEM,
+        max_tokens=100,
+        temperature=None,
+        api_key="sk",
+        cache_system=True,
+        cache_context=_LONG_CONTEXT,
+    )
+    with patch("httpx.AsyncClient", return_value=client):
+        [ev async for ev in stream_anthropic(inp)]
+
+    body = client.calls[0][2]["json"]
+    assert isinstance(body["system"], list)
+    assert len(body["system"]) == 2
+    assert body["system"][0]["text"] == _LONG_SYSTEM
+    assert body["system"][0]["cache_control"] == {"type": "ephemeral"}
+    assert body["system"][1]["text"] == _LONG_CONTEXT
+    assert body["system"][1]["cache_control"] == {"type": "ephemeral"}
+
+
+@pytest.mark.asyncio
+async def test_caching_omits_system_when_neither_set() -> None:
+    client = _FakeAsyncClient(_sse_ok())
+    inp = StreamCallInput(
+        model="claude-opus-4-7",
+        messages=[AnthropicMessage("user", "hi")],
+        system=None,
+        max_tokens=100,
+        temperature=None,
+        api_key="sk",
+    )
+    with patch("httpx.AsyncClient", return_value=client):
+        [ev async for ev in stream_anthropic(inp)]
+    body = client.calls[0][2]["json"]
+    assert "system" not in body

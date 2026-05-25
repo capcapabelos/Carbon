@@ -43,20 +43,104 @@ export interface LLMModelEntry {
 }
 
 
-// PR1: Anthropic-only, single model. PR2 onwards adds the rest.
-// Adding here is the only place the routing needs to learn a new
-// model — the SDK, the picker UI, and the rate limiter all dispatch
-// off `provider` returned by getModelEntry().
+// Adding a model is the only place routing needs an update — SDK,
+// picker UI, and rate limiter all dispatch off `provider` returned by
+// getModelEntry().
+//
+// User-facing ids stay stable across upstream model bumps. When OpenAI
+// ships an actual gpt-5.4 (today the catalogue calque names exceed
+// what they've shipped), bump the providerModelId here without
+// touching the SDK contract.
 const MODELS: LLMModelEntry[] = [
+  // ── Anthropic ──────────────────────────────────────────────
   {
     id: 'AnthropicClaude_Opus_4_7',
     provider: 'anthropic',
-    // Anthropic's canonical id for Opus 4.7. Bump in lockstep with
-    // their model lifecycle announcements; the user-facing id stays
-    // stable so notebooks don't break.
     providerModelId: 'claude-opus-4-7',
     maxOutputTokens: 32_000,
     contextWindow: 200_000,
+  },
+
+  // ── OpenAI ─────────────────────────────────────────────────
+  // Flagship → GPT-4o until OpenAI ships an actual 5.4. The catalogue
+  // entry naming (GPT_5_4) is Foundry-calque; what callers get behind
+  // the abstraction is the current best OpenAI multimodal model.
+  {
+    id: 'OpenAIGPT_5_4',
+    provider: 'openai',
+    providerModelId: 'gpt-4o',
+    maxOutputTokens: 16_384,
+    contextWindow: 128_000,
+  },
+  {
+    id: 'OpenAIGPT_5_4_mini',
+    provider: 'openai',
+    providerModelId: 'gpt-4o-mini',
+    maxOutputTokens: 16_384,
+    contextWindow: 128_000,
+  },
+  // Nano → same as mini for now; OpenAI has no nano tier today.
+  // Documented gap; bump separately when one ships.
+  {
+    id: 'OpenAIGPT_5_4_nano',
+    provider: 'openai',
+    providerModelId: 'gpt-4o-mini',
+    maxOutputTokens: 16_384,
+    contextWindow: 128_000,
+  },
+  // Codex slot → o1 reasoning model. Closer in spirit (deliberate
+  // multi-step thinking on code) than the older Codex completion API.
+  {
+    id: 'OpenAIGPT_5_3_Codex',
+    provider: 'openai',
+    providerModelId: 'o1',
+    maxOutputTokens: 32_768,
+    contextWindow: 200_000,
+  },
+
+  // ── xAI ────────────────────────────────────────────────────
+  // Grok 4.3 calque → grok-3 (xAI's current reasoning flagship).
+  {
+    id: 'xAIGrok_4_3',
+    provider: 'xai',
+    providerModelId: 'grok-3',
+    maxOutputTokens: 16_384,
+    contextWindow: 131_072,
+  },
+  // Grok 420 non-reasoning calque → grok-2-1212 (their fast tier).
+  {
+    id: 'xAIGrok_420_Non_Reasoning_Mode',
+    provider: 'xai',
+    providerModelId: 'grok-2-1212',
+    maxOutputTokens: 16_384,
+    contextWindow: 131_072,
+  },
+
+  // ── Google ─────────────────────────────────────────────────
+  // Gemini 3 Flash (Preview) calque → gemini-2.0-flash (current Flash).
+  {
+    id: 'GoogleGemini_3_Flash',
+    provider: 'google',
+    providerModelId: 'gemini-2.0-flash',
+    maxOutputTokens: 8_192,
+    contextWindow: 1_000_000,
+  },
+  // Gemini 3.1 Flash Lite calque → gemini-2.0-flash-lite (cheapest tier).
+  {
+    id: 'GoogleGemini_3_1_Flash_Lite',
+    provider: 'google',
+    providerModelId: 'gemini-2.0-flash-lite',
+    maxOutputTokens: 8_192,
+    contextWindow: 1_000_000,
+  },
+  // Gemini 3 Pro calque → gemini-2.0-pro (flagship reasoning, 2M context).
+  // New entry — also added to the picker catalogue in this PR.
+  {
+    id: 'GoogleGemini_3_Pro',
+    provider: 'google',
+    providerModelId: 'gemini-2.0-pro',
+    maxOutputTokens: 8_192,
+    contextWindow: 2_000_000,
   },
 ];
 

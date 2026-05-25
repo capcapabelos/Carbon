@@ -55,6 +55,20 @@ class GenericCompletionRequest:
         temperature: Sampling temperature in [0, 2]. Lower = more
             deterministic. Defaults to the provider's own default
             (typically 1.0) when omitted.
+        cache_system: Mark the ``system`` block as cacheable. Defaults
+            to True — Node-managed Phase 0 eats the bill, and Anthropic
+            charges 1.25× input on the first call but only 0.10× on
+            re-uses inside the 5-min TTL. Re-using even once is a net
+            win. Set False to opt out (e.g. when the system prompt
+            varies every call). Silently no-op if the system prompt is
+            below Anthropic's minimum cacheable size (2048 tokens for
+            Opus, ~8KB of chars).
+        cache_context: Optional extra cacheable block. Useful when the
+            "context" is a long document, retrieved chunks, or tool
+            descriptions that repeat across many turns. Travels as a
+            separate cache breakpoint so the system + context can hit
+            the cache independently. Same min-size gate as
+            ``cache_system``.
     """
 
     prompt: str | None = None
@@ -62,6 +76,8 @@ class GenericCompletionRequest:
     system: str | None = None
     max_tokens: int | None = None
     temperature: float | None = None
+    cache_system: bool = True
+    cache_context: str | None = None
 
     def __post_init__(self) -> None:
         if self.prompt is None and not self.messages:

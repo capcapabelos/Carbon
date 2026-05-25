@@ -178,6 +178,13 @@ def _serialise_request(
         body["max_tokens"] = req.max_tokens
     if req.temperature is not None:
         body["temperature"] = req.temperature
+    # Cache controls — only send when they differ from server defaults
+    # (cache_system=True, cache_context=None) so the wire payload stays
+    # minimal for callers who never touch the cache feature.
+    if not req.cache_system:
+        body["cache_system"] = False
+    if req.cache_context is not None:
+        body["cache_context"] = req.cache_context
     return body
 
 

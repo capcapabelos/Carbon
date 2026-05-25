@@ -29,6 +29,9 @@ import { mlErrorResponse } from '@/lib/ml/api-error';
 import { MLError } from '@/lib/ml/errors';
 import { getLLMModelEntry } from '@/lib/ml/llm/registry';
 import { callAnthropic, AnthropicError, type AnthropicMessage } from '@/lib/ml/llm/anthropic';
+import { callOpenAICompatible, OpenAIError } from '@/lib/ml/llm/openai-compatible';
+import { callGoogle, GoogleError } from '@/lib/ml/llm/google';
+import type { LLMCallResult } from '@/lib/ml/llm/types';
 import { computeCostUsd } from '@/lib/ml/llm/pricing';
 import { reserve, commit } from '@/lib/ml/llm/rate-limit';
 
@@ -54,20 +57,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (!entry) {
       throw new MLError('MODEL_NOT_FOUND', `unknown LLM model: "${body.model}"`);
     }
-    if (entry.provider !== 'anthropic') {
-      // PR1 ships Anthropic only; the registry shouldn't list non-
-      // anthropic models yet, but guard so a misconfig fails cleanly.
-      throw new MLError(
-        'INVALID_INPUT',
-        `provider ${entry.provider} not yet implemented`,
-      );
-    }
-
-    const apiKey = process.env.ANTHROPIC_API_KEY;
+    // Pick the upstream API key by provider. Each provider has its own
+    // env var on the server; absent ones fail with a clear MLError so
+    // operators see the misconfig rather than a 500 from the upstream.
+    const apiKey = apiKeyFor(entry.provider);
     if (!apiKey) {
       throw new MLError(
         'RUNNER_UNAVAILABLE',
-        'ANTHROPIC_API_KEY is not configured on the server',
+        `${envVarFor(entry.provider)} is not configured on the server`,
       );
     }
 
@@ -116,17 +113,60 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       );
     }
 
-    // ── 3. Call Anthropic ───────────────────────────────────
-    let result;
+    // ── 3. Dispatch to the right provider adapter ───────────
+    // Each adapter returns the shared LLMCallResult shape so the rest
+    // of the pipeline (rate-limit commit + usage persist) doesn't
+    // care which upstream answered.
+    let result: LLMCallResult;
     try {
-      result = await callAnthropic({
-        model: entry.providerModelId,
-        messages,
-        system: body.system,
-        maxTokens,
-        temperature: body.temperature,
-        apiKey,
-      });
+      if (entry.provider === 'anthropic') {
+        result = await callAnthropic({
+          model: entry.providerModelId,
+          messages,
+          system: body.system,
+          maxTokens,
+          temperature: body.temperature,
+          apiKey,
+          // Default ON: in Node-managed Phase 0 we eat the bill, so we
+          // always want caching when feasible. The adapter silently skips
+          // cache_control when the block is below Anthropic's min size.
+          cacheSystem: body.cache_system ?? true,
+          cacheContext: body.cache_context,
+        });
+      } else if (entry.provider === 'openai' || entry.provider === 'xai') {
+        // OpenAI-shaped path covers both providers — only baseURL +
+        // env var differ. cache_system / cache_context are SDK-level
+        // contract fields with no Anthropic-equivalent here; OpenAI
+        // auto-caches implicitly so the wire shape is identical.
+        result = await callOpenAICompatible({
+          provider: entry.provider,
+          model: entry.providerModelId,
+          messages,
+          system: body.system,
+          maxTokens,
+          temperature: body.temperature,
+          apiKey,
+        });
+      } else if (entry.provider === 'google') {
+        // Gemini's wire format is fully distinct (roles, parts,
+        // systemInstruction). The adapter handles the translation;
+        // caching fields are silent no-ops here because Gemini's
+        // caching uses a separate cachedContents resource API
+        // (deferred to a future PR).
+        result = await callGoogle({
+          model: entry.providerModelId,
+          messages,
+          system: body.system,
+          maxTokens,
+          temperature: body.temperature,
+          apiKey,
+        });
+      } else {
+        throw new MLError(
+          'INVALID_INPUT',
+          `provider ${entry.provider} not yet implemented`,
+        );
+      }
     } catch (err) {
       // Refund the reservation — no tokens were actually consumed.
       // We don't await commit() here; the API returns the error to
@@ -139,7 +179,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         costUsd: 0,
         latencyMs: Date.now() - startedAt,
         finishReason: null,
-        errorCode: err instanceof AnthropicError ? err.kind : 'UNKNOWN_UPSTREAM',
+        errorCode:
+          err instanceof AnthropicError ? err.kind
+          : err instanceof OpenAIError    ? err.kind
+          : err instanceof GoogleError    ? err.kind
+          : 'UNKNOWN_UPSTREAM',
       });
       throw err;  // Mapped to MLError below in the catch
     }
@@ -181,9 +225,28 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       },
     });
   } catch (err) {
-    if (err instanceof AnthropicError) return anthropicErrorResponse(err);
+    if (err instanceof AnthropicError) return providerErrorResponse(err.kind, err.message, err.status);
+    if (err instanceof OpenAIError)    return providerErrorResponse(err.kind, err.message, err.status);
+    if (err instanceof GoogleError)    return providerErrorResponse(err.kind, err.message, err.status);
     return mlErrorResponse(err);
   }
+}
+
+
+/** Map each provider to its env var. Centralised so adding a 4th
+ *  provider is a one-line addition rather than touching the route. */
+function envVarFor(provider: string): string {
+  switch (provider) {
+    case 'anthropic': return 'ANTHROPIC_API_KEY';
+    case 'openai':    return 'OPENAI_API_KEY';
+    case 'xai':       return 'XAI_API_KEY';
+    case 'google':    return 'GOOGLE_API_KEY';
+    default:          return `${provider.toUpperCase()}_API_KEY`;
+  }
+}
+
+function apiKeyFor(provider: string): string | undefined {
+  return process.env[envVarFor(provider)];
 }
 
 
@@ -199,6 +262,11 @@ interface RequestBody {
   system?: string;
   max_tokens?: number;
   temperature?: number;
+  /** Defaults to true at this layer when omitted. Pass false to opt out
+   *  of caching the system prompt (e.g. when system varies every call). */
+  cache_system?: boolean;
+  /** Optional extra cacheable block; counts as a separate breakpoint. */
+  cache_context?: string;
 }
 
 async function parseBody(req: NextRequest): Promise<RequestBody> {
@@ -224,6 +292,12 @@ async function parseBody(req: NextRequest): Promise<RequestBody> {
   }
   if (b.temperature !== undefined && (typeof b.temperature !== 'number' || b.temperature < 0 || b.temperature > 2)) {
     throw new MLError('INVALID_INPUT', 'temperature must be a number in [0, 2]');
+  }
+  if (b.cache_system !== undefined && typeof b.cache_system !== 'boolean') {
+    throw new MLError('INVALID_INPUT', 'cache_system must be a boolean');
+  }
+  if (b.cache_context !== undefined && typeof b.cache_context !== 'string') {
+    throw new MLError('INVALID_INPUT', 'cache_context must be a string');
   }
   if (b.messages !== undefined) {
     if (!Array.isArray(b.messages) || b.messages.length === 0) {
@@ -317,10 +391,16 @@ async function persistUsage(args: PersistUsageArgs): Promise<void> {
 // ──────────────────────────────────────────────────────────────────
 
 
-function anthropicErrorResponse(err: AnthropicError): NextResponse {
-  // Map AnthropicError.kind → HTTP status + MLErrorCode the SDK
-  // understands. The SDK has a default `InternalError` for codes it
-  // doesn't recognise, so even unknown kinds degrade gracefully.
+function providerErrorResponse(
+  kind: string,
+  message: string,
+  upstreamStatus: number,
+): NextResponse {
+  // Map either AnthropicError.kind or OpenAIError.kind → HTTP status
+  // + MLErrorCode. The two error vocabularies overlap heavily (both
+  // borrow from the OpenAI-style HTTP semantics), so a single table
+  // covers both. Provider-specific kinds (OVERLOAD for Anthropic
+  // only) just don't appear for the other provider.
   const map: Record<string, { status: number; code: string; message?: string }> = {
     INVALID_REQUEST:  { status: 400, code: 'INVALID_INPUT' },
     AUTH_FAILED:      { status: 503, code: 'RUNNER_UNAVAILABLE', message: 'upstream auth failure (server config issue)' },
@@ -331,13 +411,18 @@ function anthropicErrorResponse(err: AnthropicError): NextResponse {
     TIMEOUT:          { status: 504, code: 'INTERNAL_ERROR', message: 'upstream timed out' },
     NETWORK:          { status: 502, code: 'INTERNAL_ERROR' },
     INVALID_RESPONSE: { status: 502, code: 'INTERNAL_ERROR' },
+    // Gemini-specific: prompt was blocked for safety / recitation
+    // reasons. Surface as INVALID_INPUT (caller has to change the
+    // prompt) rather than RUNNER_UNAVAILABLE — it's not a transient
+    // failure they can retry.
+    BLOCKED:          { status: 400, code: 'INVALID_INPUT', message: 'prompt was blocked by upstream safety filters' },
   };
-  const m = map[err.kind] ?? { status: 500, code: 'INTERNAL_ERROR' };
+  const m = map[kind] ?? { status: 500, code: 'INTERNAL_ERROR' };
   return NextResponse.json(
     {
       error: m.code,
-      message: m.message ?? err.message,
-      details: { upstream_kind: err.kind, upstream_status: err.status },
+      message: m.message ?? message,
+      details: { upstream_kind: kind, upstream_status: upstreamStatus },
     },
     { status: m.status },
   );

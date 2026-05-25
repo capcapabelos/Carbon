@@ -30,10 +30,11 @@ const DEFAULT_TIMEOUT_MS = 120_000;
 // ──────────────────────────────────────────────────────────────────
 
 
-export interface AnthropicMessage {
-  role: 'user' | 'assistant';
-  content: string;
-}
+import type { LLMCallResult, LLMMessage } from './types';
+
+/** Back-compat alias for the shared shape. New code should import
+ *  ``LLMMessage`` from ``./types`` directly. */
+export type AnthropicMessage = LLMMessage;
 
 
 export interface AnthropicCallInput {
@@ -56,25 +57,31 @@ export interface AnthropicCallInput {
    *  module so it stays testable + the route can swap to a per-
    *  workspace key in the future without changes here. */
   apiKey: string;
+  /** Mark the system block as cacheable. Silently no-op when system
+   *  is below Anthropic's minimum cacheable size (see MIN_CACHE_CHARS).
+   *  Defaults to true at the endpoint layer; this struct mirrors what
+   *  the endpoint passes verbatim. */
+  cacheSystem?: boolean;
+  /** Extra cacheable block appended after the system prompt. Useful for
+   *  long static contexts (tool descriptions, doc dumps, few-shot
+   *  examples) the user wants reused across many calls. Counts as a
+   *  separate cache breakpoint — Anthropic allows up to 4 per request. */
+  cacheContext?: string;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
 
 
-export interface AnthropicCallResult {
-  /** Concatenated text from all text-block outputs. PR1 returns a
-   *  flat string for symmetry with the SDK's `response.text` field. */
-  text: string;
-  finishReason: string;
-  usage: {
-    promptTokens: number;
-    completionTokens: number;
-    cacheReadTokens: number;
-    cacheWriteTokens: number;
-  };
-  /** Raw upstream id — handy for forensics + audit linking. */
-  upstreamMessageId: string | null;
-}
+/** Minimum content size below which we skip the cache_control marker.
+ *  Anthropic's Opus 4.7 cache breakpoint requires 2048 tokens minimum;
+ *  the API errors otherwise. ~4 chars/token in English → 8192 chars
+ *  as a safety floor (smaller threshold = more frequent silent
+ *  rejections; larger = misses caching on borderline prompts). */
+const MIN_CACHE_CHARS = 8192;
+
+
+/** Back-compat alias. The shared shape lives in ./types now. */
+export type AnthropicCallResult = LLMCallResult;
 
 
 // ──────────────────────────────────────────────────────────────────
@@ -114,7 +121,7 @@ export class AnthropicError extends Error {
 
 export async function callAnthropic(
   input: AnthropicCallInput,
-): Promise<AnthropicCallResult> {
+): Promise<LLMCallResult> {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -131,7 +138,16 @@ export async function callAnthropic(
     messages: input.messages,
     max_tokens: input.maxTokens,
   };
-  if (input.system !== undefined)      body.system = input.system;
+  // Build the `system` field. Three shapes:
+  //   1. No system + no cache_context → omit entirely
+  //   2. system only, no caching, or too small → plain string (legacy)
+  //   3. caching applies → list of content blocks with cache_control
+  // Shape (3) is required to add a cache breakpoint — Anthropic's
+  // string-shaped system field can't carry cache_control.
+  const systemBlocks = buildSystemBlocks(input);
+  if (systemBlocks !== null) {
+    body.system = systemBlocks;
+  }
   if (input.temperature !== undefined) body.temperature = input.temperature;
 
   let response: Response;
@@ -188,6 +204,60 @@ export async function callAnthropic(
 
 
 // ──────────────────────────────────────────────────────────────────
+// Cache-aware system block construction
+// ──────────────────────────────────────────────────────────────────
+
+
+interface AnthropicSystemBlock {
+  type: 'text';
+  text: string;
+  cache_control?: { type: 'ephemeral' };
+}
+
+
+/** Build the `system` value for the Anthropic request body. Returns
+ *  null when the caller passed neither a system prompt nor a
+ *  cache_context — Anthropic accepts an omitted `system` field.
+ *
+ *  When the system prompt + cache_context are both provided, they get
+ *  separate cache breakpoints so future calls with the same system but
+ *  a different context can still hit the system cache. */
+function buildSystemBlocks(
+  input: AnthropicCallInput,
+): string | AnthropicSystemBlock[] | null {
+  const hasSystem = input.system !== undefined && input.system.length > 0;
+  const hasContext = input.cacheContext !== undefined && input.cacheContext.length > 0;
+
+  if (!hasSystem && !hasContext) return null;
+
+  // Fast path: no caching applies → keep the legacy string shape so
+  // we don't churn the wire format when caching isn't in use.
+  const cacheSystem = (input.cacheSystem ?? true)
+    && hasSystem
+    && (input.system!.length >= MIN_CACHE_CHARS);
+  const cacheContextActive = hasContext
+    && (input.cacheContext!.length >= MIN_CACHE_CHARS);
+
+  if (!cacheSystem && !cacheContextActive && hasSystem && !hasContext) {
+    return input.system!;
+  }
+
+  const blocks: AnthropicSystemBlock[] = [];
+  if (hasSystem) {
+    const block: AnthropicSystemBlock = { type: 'text', text: input.system! };
+    if (cacheSystem) block.cache_control = { type: 'ephemeral' };
+    blocks.push(block);
+  }
+  if (hasContext) {
+    const block: AnthropicSystemBlock = { type: 'text', text: input.cacheContext! };
+    if (cacheContextActive) block.cache_control = { type: 'ephemeral' };
+    blocks.push(block);
+  }
+  return blocks;
+}
+
+
+// ──────────────────────────────────────────────────────────────────
 // Wire shape (Anthropic Messages API response)
 // ──────────────────────────────────────────────────────────────────
 
@@ -212,7 +282,7 @@ interface AnthropicResponseShape {
 }
 
 
-function extractResult(parsed: AnthropicResponseShape): AnthropicCallResult {
+function extractResult(parsed: AnthropicResponseShape): LLMCallResult {
   // Anthropic returns content as an array of typed blocks. PR1 only
   // ships text-out — concatenate all text blocks (skipping unknown
   // types so a future tool_use block doesn't crash our parser).

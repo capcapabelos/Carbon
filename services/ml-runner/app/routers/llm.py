@@ -46,9 +46,17 @@ from fastapi.responses import StreamingResponse
 from ..config import get_settings
 from ..llm.anthropic import (
     AnthropicMessage,
-    StreamCallInput,
+    StreamCallInput as AnthropicStreamCallInput,
     StreamEvent,
     stream_anthropic,
+)
+from ..llm.openai_compatible import (
+    StreamCallInput as OpenAIStreamCallInput,
+    stream_openai_compatible,
+)
+from ..llm.google import (
+    StreamCallInput as GoogleStreamCallInput,
+    stream_google,
 )
 from ..llm.pricing import TokenUsage, compute_cost_usd
 from ..llm.rate_limit import (
@@ -140,8 +148,9 @@ async def post_stream(
     redis = getattr(request.app.state, "llm_redis", None)
     if redis is None:
         raise HTTPException(503, detail="redis_unavailable")
-    if not settings.anthropic_api_key:
-        raise HTTPException(503, detail="anthropic_api_key_unset")
+    # Per-provider key check happens after we resolve the entry below.
+    # (Pulling all keys upfront would force every deploy to set keys for
+    # every provider even when only one is used.)
 
     body = await request.json()
     if not isinstance(body, dict):
@@ -153,10 +162,20 @@ async def post_stream(
     entry = get_llm_model_entry(model_id)
     if entry is None:
         raise HTTPException(404, detail={"error": "MODEL_NOT_FOUND", "message": f'unknown LLM model: "{model_id}"'})
-    if entry.provider != "anthropic":
-        # PR2.1 covers Anthropic only. The route exists, but the registry
-        # shouldn't list non-anthropic models yet.
+    if entry.provider not in ("anthropic", "openai", "xai", "google"):
+        # Future providers will land here when added. Failing explicit
+        # beats a generic 500 from an unimplemented dispatch.
         raise _bad_request(f"provider {entry.provider} not yet implemented in streaming")
+
+    # Resolve the provider-specific API key. None means the operator
+    # didn't configure that provider on the server — bail before opening
+    # the SSE response so the client sees a clean 503.
+    provider_api_key = _api_key_for_provider(settings, entry.provider)
+    if not provider_api_key:
+        raise HTTPException(
+            503,
+            detail=f"{_env_var_for_provider(entry.provider)}_unset",
+        )
 
     prompt = body.get("prompt")
     raw_messages = body.get("messages")
@@ -169,6 +188,12 @@ async def post_stream(
     temperature = body.get("temperature")
     if temperature is not None and (not isinstance(temperature, (int, float)) or not 0 <= temperature <= 2):
         raise _bad_request("temperature must be a number in [0, 2]")
+    cache_system = body.get("cache_system", True)
+    if not isinstance(cache_system, bool):
+        raise _bad_request("cache_system must be a boolean")
+    cache_context = body.get("cache_context")
+    if cache_context is not None and not isinstance(cache_context, str):
+        raise _bad_request("cache_context must be a string")
 
     if prompt is None and raw_messages is None:
         raise _bad_request("provide either `prompt` or `messages`")
@@ -185,7 +210,11 @@ async def post_stream(
         int(max_tokens_req) if isinstance(max_tokens_req, (int, float)) else None,
         entry.max_output_tokens,
     )
-    prompt_char_count = sum(len(m.content) for m in messages) + (len(system) if system else 0)
+    prompt_char_count = (
+        sum(len(m.content) for m in messages)
+        + (len(system) if system else 0)
+        + (len(cache_context) if cache_context else 0)
+    )
 
     # ── Reserve budget ────────────────────────────────────────
     reservation = await rate_limit_reserve(
@@ -234,18 +263,46 @@ async def post_stream(
     # ── Build the SSE generator ──────────────────────────────
     started_at = time.monotonic()
 
+    # Build the right adapter iterator once — the per-event loop below
+    # is provider-neutral since both adapters yield the shared
+    # StreamEvent shape. Cache fields are Anthropic-only knobs; the
+    # OpenAI/xAI path doesn't take them (caching is implicit upstream).
+    if entry.provider == "anthropic":
+        stream_iter = stream_anthropic(AnthropicStreamCallInput(
+            model=entry.provider_model_id,
+            messages=messages,
+            system=system,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            api_key=provider_api_key,
+            cache_system=cache_system,
+            cache_context=cache_context,
+        ))
+    elif entry.provider in ("openai", "xai"):
+        stream_iter = stream_openai_compatible(OpenAIStreamCallInput(
+            provider=entry.provider,  # type: ignore[arg-type]
+            model=entry.provider_model_id,
+            messages=messages,
+            system=system,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            api_key=provider_api_key,
+        ))
+    else:  # google
+        stream_iter = stream_google(GoogleStreamCallInput(
+            model=entry.provider_model_id,
+            messages=messages,
+            system=system,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            api_key=provider_api_key,
+        ))
+
     async def event_stream() -> AsyncIterator[bytes]:
         completion_text_parts: list[str] = []
         final_event: StreamEvent | None = None
         try:
-            async for ev in stream_anthropic(StreamCallInput(
-                model=entry.provider_model_id,
-                messages=messages,
-                system=system,
-                max_tokens=max_tokens,
-                temperature=temperature,
-                api_key=settings.anthropic_api_key,  # type: ignore[arg-type]
-            )):
+            async for ev in stream_iter:
                 if ev.type == "start":
                     yield _sse("start", {
                         "prompt_tokens": ev.prompt_tokens,
@@ -338,3 +395,32 @@ async def post_stream(
             "Connection": "keep-alive",
         },
     )
+
+
+# ──────────────────────────────────────────────────────────────────
+# Per-provider env-key resolution
+# ──────────────────────────────────────────────────────────────────
+
+
+def _env_var_for_provider(provider: str) -> str:
+    """Symbolic env var name shown in error messages. Centralised so
+    adding a 4th provider is a one-line addition."""
+    return {
+        "anthropic": "ANTHROPIC_API_KEY",
+        "openai":    "OPENAI_API_KEY",
+        "xai":       "XAI_API_KEY",
+        "google":    "GOOGLE_API_KEY",
+    }.get(provider, f"{provider.upper()}_API_KEY")
+
+
+def _api_key_for_provider(settings: Any, provider: str) -> str | None:
+    """Pull the per-provider key from the Settings instance. Returns
+    None when the env var isn't set so the caller can surface a clear
+    503 instead of letting the upstream call fail with a 401."""
+    import os
+    # Anthropic key sits on the settings object (legacy from PR2.1);
+    # OpenAI + xAI read from process env directly — adding them to
+    # Settings is a follow-up bookkeeping change.
+    if provider == "anthropic":
+        return settings.anthropic_api_key
+    return os.environ.get(_env_var_for_provider(provider))

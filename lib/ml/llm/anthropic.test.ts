@@ -217,6 +217,142 @@ describe('callAnthropic — error mapping', () => {
 });
 
 
+describe('callAnthropic — prompt caching (PR2.2)', () => {
+  const LONG_SYSTEM = 'You are an expert. '.repeat(500); // ~9.5K chars
+
+  it('wraps a large system prompt in a cache_control block', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      makeFetchResponse(200, {
+        id: 'm', content: [{ type: 'text', text: 'ok' }], stop_reason: 'stop',
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+    );
+
+    await callAnthropic({
+      model: 'claude-opus-4-7',
+      messages: [{ role: 'user', content: 'hi' }],
+      system: LONG_SYSTEM,
+      maxTokens: 100,
+      apiKey: 'sk',
+      cacheSystem: true,
+    });
+
+    const init = fetchSpy.mock.calls[0][1];
+    const sentBody = JSON.parse((init?.body as string) ?? '{}');
+    expect(Array.isArray(sentBody.system)).toBe(true);
+    expect(sentBody.system).toHaveLength(1);
+    expect(sentBody.system[0]).toMatchObject({
+      type: 'text',
+      text: LONG_SYSTEM,
+      cache_control: { type: 'ephemeral' },
+    });
+    fetchSpy.mockRestore();
+  });
+
+  it('keeps system as a plain string when below min cache size', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      makeFetchResponse(200, {
+        id: 'm', content: [{ type: 'text', text: 'ok' }], stop_reason: 'stop',
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+    );
+
+    await callAnthropic({
+      model: 'claude-opus-4-7',
+      messages: [{ role: 'user', content: 'hi' }],
+      system: 'Be terse.',                // ~9 chars — well below 8192
+      maxTokens: 100,
+      apiKey: 'sk',
+      cacheSystem: true,                  // requested but doesn't apply
+    });
+
+    const init = fetchSpy.mock.calls[0][1];
+    const sentBody = JSON.parse((init?.body as string) ?? '{}');
+    expect(typeof sentBody.system).toBe('string');  // unchanged shape
+    expect(sentBody.system).toBe('Be terse.');
+    fetchSpy.mockRestore();
+  });
+
+  it('does not wrap when cacheSystem=false even on a large system', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      makeFetchResponse(200, {
+        id: 'm', content: [{ type: 'text', text: 'ok' }], stop_reason: 'stop',
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+    );
+
+    await callAnthropic({
+      model: 'claude-opus-4-7',
+      messages: [{ role: 'user', content: 'hi' }],
+      system: LONG_SYSTEM,
+      maxTokens: 100,
+      apiKey: 'sk',
+      cacheSystem: false,
+    });
+
+    const init = fetchSpy.mock.calls[0][1];
+    const sentBody = JSON.parse((init?.body as string) ?? '{}');
+    expect(typeof sentBody.system).toBe('string');
+    fetchSpy.mockRestore();
+  });
+
+  it('adds a second cache breakpoint for cache_context', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      makeFetchResponse(200, {
+        id: 'm', content: [{ type: 'text', text: 'ok' }], stop_reason: 'stop',
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+    );
+
+    const LONG_CONTEXT = 'doc chunk. '.repeat(900); // ~10K chars
+
+    await callAnthropic({
+      model: 'claude-opus-4-7',
+      messages: [{ role: 'user', content: 'hi' }],
+      system: LONG_SYSTEM,
+      cacheContext: LONG_CONTEXT,
+      maxTokens: 100,
+      apiKey: 'sk',
+    });
+
+    const init = fetchSpy.mock.calls[0][1];
+    const sentBody = JSON.parse((init?.body as string) ?? '{}');
+    expect(Array.isArray(sentBody.system)).toBe(true);
+    expect(sentBody.system).toHaveLength(2);
+    expect(sentBody.system[0]).toMatchObject({
+      type: 'text', text: LONG_SYSTEM,
+      cache_control: { type: 'ephemeral' },
+    });
+    expect(sentBody.system[1]).toMatchObject({
+      type: 'text', text: LONG_CONTEXT,
+      cache_control: { type: 'ephemeral' },
+    });
+    fetchSpy.mockRestore();
+  });
+
+  it('omits system entirely when neither system nor cache_context is set', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      makeFetchResponse(200, {
+        id: 'm', content: [{ type: 'text', text: 'ok' }], stop_reason: 'stop',
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+    );
+
+    await callAnthropic({
+      model: 'claude-opus-4-7',
+      messages: [{ role: 'user', content: 'hi' }],
+      maxTokens: 100,
+      apiKey: 'sk',
+    });
+
+    const init = fetchSpy.mock.calls[0][1];
+    const sentBody = JSON.parse((init?.body as string) ?? '{}');
+    expect(sentBody).not.toHaveProperty('system');
+    fetchSpy.mockRestore();
+  });
+});
+
+
 describe('callAnthropic — request shape', () => {
   it('omits system + temperature when not provided', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(

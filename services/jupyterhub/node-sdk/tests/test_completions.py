@@ -158,6 +158,32 @@ class TestCreateCompletion:
         assert "system" not in body
         assert "max_tokens" not in body
         assert "temperature" not in body
+        # Caching defaults are also omitted — server applies its own default
+        # (cache_system=True), no wire bandwidth wasted on the common case.
+        assert "cache_system" not in body
+        assert "cache_context" not in body
+
+    def test_sends_cache_system_false_explicitly(self) -> None:
+        """Only opting OUT travels on the wire — the True default is
+        implicit at the server. Mirrors how the SDK omits other defaults."""
+        m = GenericCompletionLanguageModel.get("AnthropicClaude_Opus_4_7")
+        with patch("node.models.request") as req:
+            req.return_value = _ok_response()
+            m.create_completion(GenericCompletionRequest(
+                prompt="hi", cache_system=False,
+            ))
+        body = req.call_args.kwargs["json"]
+        assert body["cache_system"] is False
+
+    def test_sends_cache_context_when_set(self) -> None:
+        m = GenericCompletionLanguageModel.get("AnthropicClaude_Opus_4_7")
+        with patch("node.models.request") as req:
+            req.return_value = _ok_response()
+            m.create_completion(GenericCompletionRequest(
+                prompt="hi", cache_context="<long doc dump>",
+            ))
+        body = req.call_args.kwargs["json"]
+        assert body["cache_context"] == "<long doc dump>"
 
 
 # ──────────────────────────────────────────────────────────────────
