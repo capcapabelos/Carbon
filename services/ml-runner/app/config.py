@@ -90,6 +90,28 @@ class Settings(BaseSettings):
     # cardinality while staying under 1MB resident.
     alias_cache_max_entries: int = 512
 
+    # ── Foundation-models PR2.1 — LLM streaming over SSE ────────
+    # The kernel calls ml-runner directly for streaming (skipping
+    # Vercel to avoid the function timeout). Railway validates the
+    # same Clerk-minted kernel JWT Vercel sees — same HS256 secret
+    # the Supabase template uses (per CLAUDE memory project_clerk_supabase_auth).
+    clerk_jwt_secret: str | None = None
+    # The token-bucket lives in the shared Redis instance — the same
+    # one BullMQ + Vercel already use. ml-runner becomes a third
+    # client; the bucket schema is shared so reservations from any
+    # side compose. Optional so the runner still boots when LLM
+    # serving is disabled.
+    redis_url: str | None = None
+    # Anthropic key for Node-managed Phase 0. Same env var the Vercel
+    # blocking endpoint uses — Railway sees a separate Settings instance
+    # but both point at the same secret in deploy config.
+    anthropic_api_key: str | None = None
+    # Per-user + per-workspace daily token caps. Defaults match the
+    # TS module in lib/ml/llm/rate-limit.ts so a reservation here
+    # composes with one from Vercel (shared Redis keys).
+    ml_llm_per_user_daily_tokens: int = 500_000
+    ml_llm_per_workspace_daily_tokens: int = 2_000_000
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

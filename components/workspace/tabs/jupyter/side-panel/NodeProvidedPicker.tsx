@@ -28,13 +28,16 @@ import s from './mlPanel.module.css';
 // Catalogue (cosmetic fixture)
 // ─────────────────────────────────────────────────────────────────
 
-type Provider = 'openai' | 'xai' | 'anthropic' | 'google';
+export type Provider = 'openai' | 'xai' | 'anthropic' | 'google';
 
-interface NodeModel {
+export interface NodeModel {
   id: string;
   name: string;
   provider: Provider;
   providerLabel: string;
+  /** One-liner shown on imported model cards (Foundry-style). Truncated
+   *  to ~3 lines visually via `-webkit-line-clamp` in mlPanel.module.css. */
+  description: string;
   contextShort: string;       // shown in list — e.g. "1.1M"
   capabilities: string;       // shown in list — e.g. "Text, Vision"
   modelClass: 'Lightweight' | 'Mid' | 'Large';
@@ -46,21 +49,23 @@ interface NodeModel {
   similar: string[];          // model IDs for similar-models section
 }
 
-const CATALOG: NodeModel[] = [
+export const CATALOG: NodeModel[] = [
   {
     id: 'gpt-5-4',
     name: 'GPT-5.4',
     provider: 'openai', providerLabel: 'OpenAI',
+    description: "OpenAI's flagship multimodal model. Handles long-context reasoning, vision inputs, and tool use across complex agentic workflows.",
     contextShort: '1.1M', capabilities: 'Text, Vision',
     modelClass: 'Large', cost: 'High', speed: 'Mid',
     contextWindow: '1.1M tokens', maxOutputTokens: '256K tokens',
     rateLimits: '500K TPM, 500 RPM',
-    similar: ['claude-sonnet-4-6', 'gemini-3-flash'],
+    similar: ['claude-opus-4-7', 'claude-sonnet-4-6', 'gemini-3-flash'],
   },
   {
     id: 'gpt-5-4-mini',
     name: 'GPT-5.4 mini',
     provider: 'openai', providerLabel: 'OpenAI',
+    description: "A lightweight version of OpenAI's GPT-5.4. Supports reasoning, vision inputs, and recommended for tasks which balance quality and cost.",
     contextShort: '400K', capabilities: 'Text, Vision',
     modelClass: 'Mid', cost: 'Mid', speed: 'High',
     contextWindow: '400K tokens', maxOutputTokens: '128K tokens',
@@ -71,6 +76,7 @@ const CATALOG: NodeModel[] = [
     id: 'gpt-5-4-nano',
     name: 'GPT-5.4 nano',
     provider: 'openai', providerLabel: 'OpenAI',
+    description: "OpenAI's smallest GPT-5.4 variant. Best for high-throughput, latency-sensitive tasks where cost matters more than peak reasoning.",
     contextShort: '400K', capabilities: 'Text, Vision',
     modelClass: 'Lightweight', cost: 'Low', speed: 'High',
     contextWindow: '400K tokens', maxOutputTokens: '128K tokens',
@@ -81,6 +87,7 @@ const CATALOG: NodeModel[] = [
     id: 'gpt-5-3-codex',
     name: 'GPT-5.3 Codex',
     provider: 'openai', providerLabel: 'OpenAI',
+    description: 'Code-specialised GPT-5.3 fine-tune. Strong on multi-file refactors, code review, and translating between languages with project context.',
     contextShort: '400K', capabilities: 'Text, Vision',
     modelClass: 'Mid', cost: 'Mid', speed: 'Mid',
     contextWindow: '400K tokens', maxOutputTokens: '128K tokens',
@@ -91,16 +98,18 @@ const CATALOG: NodeModel[] = [
     id: 'grok-4-3',
     name: 'Grok 4.3',
     provider: 'xai', providerLabel: 'xAI',
+    description: "xAI's general-purpose reasoning model with realtime knowledge access. Trained on a recent corpus; good for current-events queries.",
     contextShort: '1M', capabilities: 'Text, Vision',
     modelClass: 'Large', cost: 'Mid', speed: 'Mid',
     contextWindow: '1M tokens', maxOutputTokens: '128K tokens',
     rateLimits: '500K TPM, 500 RPM',
-    similar: ['claude-sonnet-4-6', 'gpt-5-4'],
+    similar: ['claude-opus-4-7', 'claude-sonnet-4-6', 'gpt-5-4'],
   },
   {
     id: 'grok-420-non-reasoning',
     name: 'Grok 420 Non-Reasoning Mode',
     provider: 'xai', providerLabel: 'xAI',
+    description: 'High-context Grok variant tuned for direct-response use cases. Skips the deliberation budget for lower latency at the cost of multi-step reasoning.',
     contextShort: '2M', capabilities: 'Text, Vision',
     modelClass: 'Large', cost: 'High', speed: 'Low',
     contextWindow: '2M tokens', maxOutputTokens: '128K tokens',
@@ -108,19 +117,43 @@ const CATALOG: NodeModel[] = [
     similar: ['gpt-5-4', 'claude-sonnet-4-6'],
   },
   {
+    id: 'claude-opus-4-7',
+    name: 'Claude Opus 4.7',
+    provider: 'anthropic', providerLabel: 'Anthropic',
+    description: "Anthropic's latest and most advanced model, with further improvements in agentic coding, complex reasoning, and knowledge work over Sonnet 4.6. Best for deep analysis, multi-step workflows, and high-stakes outputs.",
+    contextShort: '1M', capabilities: 'Text, Vision',
+    modelClass: 'Large', cost: 'High', speed: 'Mid',
+    contextWindow: '1M tokens', maxOutputTokens: '128K tokens',
+    rateLimits: '200K TPM, 200 RPM',
+    similar: ['gpt-5-4', 'claude-sonnet-4-6'],
+  },
+  {
+    id: 'claude-opus-4-1',
+    name: 'Claude Opus 4.1',
+    provider: 'anthropic', providerLabel: 'Anthropic',
+    description: "Upgraded variant of Anthropic's Opus 4 model, with improved agentic coding, multi-file refactoring, and reasoning capabilities. A step below 4.7 in raw quality, but with broader rate limits for production traffic.",
+    contextShort: '1M', capabilities: 'Text, Vision',
+    modelClass: 'Large', cost: 'High', speed: 'Mid',
+    contextWindow: '1M tokens', maxOutputTokens: '128K tokens',
+    rateLimits: '250K TPM, 250 RPM',
+    similar: ['claude-opus-4-7', 'claude-sonnet-4-6', 'gpt-5-4'],
+  },
+  {
     id: 'claude-sonnet-4-6',
     name: 'Claude Sonnet 4.6',
     provider: 'anthropic', providerLabel: 'Anthropic',
+    description: "Anthropic's balanced flagship. Strong on agentic coding, multi-file refactoring, and complex reasoning. Recommended for production workflows.",
     contextShort: '1M', capabilities: 'Text, Vision',
     modelClass: 'Mid', cost: 'Mid', speed: 'Mid',
     contextWindow: '1M tokens', maxOutputTokens: '64K tokens',
     rateLimits: '400K TPM, 400 RPM',
-    similar: ['gpt-5-4', 'gemini-3-flash'],
+    similar: ['claude-opus-4-7', 'gpt-5-4', 'gemini-3-flash'],
   },
   {
     id: 'claude-haiku-4-5',
     name: 'Claude Haiku 4.5',
     provider: 'anthropic', providerLabel: 'Anthropic',
+    description: "Anthropic's smallest 4-series model. Sub-second responses with most of Sonnet's tool-use capability; ideal for inline notebook assistance.",
     contextShort: '200K', capabilities: 'Text, Vision',
     modelClass: 'Lightweight', cost: 'Low', speed: 'High',
     contextWindow: '200K tokens', maxOutputTokens: '64K tokens',
@@ -131,6 +164,7 @@ const CATALOG: NodeModel[] = [
     id: 'gemini-3-flash',
     name: 'Gemini 3 Flash (Preview)',
     provider: 'google', providerLabel: 'Google',
+    description: "Google's mid-tier multimodal preview. 2M token context with native vision; best when you need to feed a whole codebase or PDF chapter in one pass.",
     contextShort: '2M', capabilities: 'Text, Vision',
     modelClass: 'Mid', cost: 'Low', speed: 'High',
     contextWindow: '2M tokens', maxOutputTokens: '64K tokens',
@@ -141,6 +175,7 @@ const CATALOG: NodeModel[] = [
     id: 'gemini-3-1-flash-lite',
     name: 'Gemini 3.1 Flash Lite',
     provider: 'google', providerLabel: 'Google',
+    description: "Google's cheapest Gemini 3 tier. Sub-cent per million tokens; well suited for high-volume classification, extraction, and summarisation pipelines.",
     contextShort: '1M', capabilities: 'Text, Vision',
     modelClass: 'Lightweight', cost: 'Low', speed: 'High',
     contextWindow: '1M tokens', maxOutputTokens: '32K tokens',
@@ -150,13 +185,15 @@ const CATALOG: NodeModel[] = [
 ];
 
 const SIMILAR_REASONS: Record<string, string> = {
-  'claude-haiku-4-5': 'Smaller context window, Similar cost',
-  'gemini-3-flash': 'Larger context window, Similar cost',
+  'claude-opus-4-7':       'Higher quality, Higher cost',
+  'claude-opus-4-1':       'Higher rate limit, Slightly lower quality',
+  'claude-sonnet-4-6':     'Lower cost, Similar context window',
+  'claude-haiku-4-5':      'Smaller context window, Similar cost',
+  'gemini-3-flash':        'Larger context window, Similar cost',
   'gemini-3-1-flash-lite': 'Larger context window, Lower cost',
-  'gpt-5-4-mini': 'Larger context window, Similar cost',
-  'gpt-5-4-nano': 'Similar context window, Lower cost',
-  'claude-sonnet-4-6': 'Larger context window, Higher cost',
-  'gpt-5-4': 'Larger context window, Higher cost',
+  'gpt-5-4-mini':          'Larger context window, Similar cost',
+  'gpt-5-4-nano':          'Similar context window, Lower cost',
+  'gpt-5-4':               'Similar quality tier, Different provider',
 };
 
 // Tighter dimensions — the original 720×480 dominated the screen
@@ -248,7 +285,12 @@ export default function NodeProvidedPicker({ anchorRect, onConfirm, onClose }: P
               key={m.id}
               type="button"
               className={`${s.npListItem} ${m.id === selectedId ? s.npListItemActive : ''}`}
-              onClick={() => setSelectedId(m.id)}
+              // Hover → preview in the right pane (no commitment).
+              // Click → import as artifact (commits via onConfirm).
+              // Focus also previews so keyboard nav (Tab) matches mouse.
+              onMouseEnter={() => setSelectedId(m.id)}
+              onFocus={() => setSelectedId(m.id)}
+              onClick={() => onConfirm(m)}
             >
               <ProviderIcon provider={m.provider} />
               <div className={s.npListItemText}>
@@ -308,7 +350,12 @@ export default function NodeProvidedPicker({ anchorRect, onConfirm, onClose }: P
                   key={sim.id}
                   type="button"
                   className={s.npSimilarItem}
-                  onClick={() => setSelectedId(sim.id)}
+                  // Same hover→preview / click→import pattern as the
+                  // main list — users wandering through "Similar" should
+                  // get the same affordance as the primary catalogue.
+                  onMouseEnter={() => setSelectedId(sim.id)}
+                  onFocus={() => setSelectedId(sim.id)}
+                  onClick={() => onConfirm(sim)}
                 >
                   <ProviderIcon provider={sim.provider} />
                   <div className={s.npSimilarText}>
@@ -351,24 +398,30 @@ function PropRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function ProviderIcon({ provider, size = 22 }: { provider: Provider; size?: number }) {
-  // Tinted circle + provider letter. Brand-neutral so we don't ship
-  // third-party trademarks in our calque.
-  const palette: Record<Provider, { bg: string; fg: string; letter: string }> = {
-    openai:    { bg: '#10a37f1a', fg: '#10a37f', letter: 'O' },
-    xai:       { bg: '#1c21271a', fg: '#1c2127', letter: 'X' },
-    anthropic: { bg: '#d97706' + '1a', fg: '#d97706', letter: 'A' },
-    google:    { bg: '#4285f41a', fg: '#4285f4', letter: 'G' },
-  };
-  const p = palette[provider];
+// Maps each catalogue provider to the brand asset shipped in
+// public/icons/. SVGs preferred (vector); Anthropic ships as PNG today
+// — swap to claude.svg here if/when one lands in /icons. The path is
+// served by Next.js as a static asset; <img> + object-fit handles the
+// per-asset aspect-ratio differences without per-provider styling.
+export const PROVIDER_ICONS: Record<Provider, { src: string; alt: string }> = {
+  openai:    { src: '/icons/openai.svg',   alt: 'OpenAI' },
+  xai:       { src: '/icons/grok.svg',     alt: 'xAI' },
+  anthropic: { src: '/icons/Anthropic.png', alt: 'Anthropic' },
+  google:    { src: '/icons/gemini.svg',   alt: 'Google' },
+};
+
+export function ProviderIcon({ provider, size = 22 }: { provider: Provider; size?: number }) {
+  const icon = PROVIDER_ICONS[provider];
   return (
-    <span
+    <img
+      src={icon.src}
+      alt={icon.alt}
+      width={size}
+      height={size}
       className={s.npProvIcon}
-      style={{ width: size, height: size, background: p.bg, color: p.fg }}
-      aria-hidden="true"
-    >
-      <span style={{ fontSize: Math.round(size * 0.55) }}>{p.letter}</span>
-    </span>
+      style={{ width: size, height: size, objectFit: 'contain' }}
+      draggable={false}
+    />
   );
 }
 

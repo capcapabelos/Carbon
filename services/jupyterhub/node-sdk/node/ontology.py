@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from ._client import client
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 _idempotency_cache: dict[str, str] = {}
 

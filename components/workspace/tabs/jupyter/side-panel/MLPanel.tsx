@@ -30,7 +30,8 @@ import s from './mlPanel.module.css';
 import type { RailPanelBodyProps } from './panels';
 import { keys } from '@/lib/query/keys';
 import AddModelMenu, { type AddMenuChoice } from './AddModelMenu';
-import NodeProvidedPicker from './NodeProvidedPicker';
+import NodeProvidedPicker, { type NodeModel } from './NodeProvidedPicker';
+import NodeProvidedModelCard from './NodeProvidedModelCard';
 import CreateModelModal from './CreateModelModal';
 import AliasSidebar from './AliasSidebar';
 import PublishSidebar from './PublishSidebar';
@@ -70,6 +71,52 @@ function slugForAlias(name: string): string {
   return s;
 }
 
+// localStorage persistence for the imported Node-provided models list.
+// Scoped per Clerk user id so two people sharing a browser don't see
+// each other's catalog. Versioned so we can ignore stale payloads when
+// the NodeModel shape changes — drift surfaces as a clean reset (empty
+// list) rather than a runtime crash when the card tries to read a
+// missing field.
+const IMPORTED_NODE_MODELS_KEY_PREFIX = 'node:ml:imported-node-models';
+const IMPORTED_NODE_MODELS_VERSION = 1;
+
+function loadImportedNodeModels(userId: string): NodeModel[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(`${IMPORTED_NODE_MODELS_KEY_PREFIX}:${userId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { version?: number; models?: unknown };
+    if (parsed?.version !== IMPORTED_NODE_MODELS_VERSION) return [];
+    if (!Array.isArray(parsed.models)) return [];
+    // Defensive shape check on each entry — required fields only. Extra
+    // fields pass through unchanged so we don't drop forward-compatible
+    // additions, and the picker writes the full NodeModel object so
+    // every required field is present.
+    return parsed.models.filter((m): m is NodeModel => (
+      m !== null
+      && typeof m === 'object'
+      && typeof (m as NodeModel).id === 'string'
+      && typeof (m as NodeModel).name === 'string'
+      && typeof (m as NodeModel).provider === 'string'
+    ));
+  } catch {
+    return [];
+  }
+}
+
+function saveImportedNodeModels(userId: string, models: NodeModel[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      `${IMPORTED_NODE_MODELS_KEY_PREFIX}:${userId}`,
+      JSON.stringify({ version: IMPORTED_NODE_MODELS_VERSION, models }),
+    );
+  } catch {
+    // localStorage quota / privacy-mode failures — silently degrade.
+    // The list still works in-memory; just won't survive a reload.
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────
 // Component
 // ─────────────────────────────────────────────────────────────────
@@ -91,6 +138,50 @@ export default function MLPanel({ notebookId }: RailPanelBodyProps) {
 
   // Single-expand pattern: only one row open at a time, like Foundry.
   const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  // Node-provided models — imported via NodeProvidedPicker, rendered
+  // as cards in the section below. Persisted in localStorage scoped
+  // per Clerk user id so the list survives reloads. Dedupe by id so
+  // re-importing the same model is a no-op.
+  //
+  // Hydration race: Clerk loads `user` async. We hold mutations until
+  // `hydrated` flips true to avoid writing the empty initial state
+  // over the real persisted payload during the brief window before
+  // user.id resolves.
+  const [importedNodeModels, setImportedNodeModels] = useState<NodeModel[]>([]);
+  const [expandedNodeId, setExpandedNodeId] = useState<string | null>(null);
+  const [hydratedNodeModels, setHydratedNodeModels] = useState(false);
+  const userId = user?.id;
+
+  useEffect(() => {
+    if (!userId) return;
+    if (hydratedNodeModels) return;
+    setImportedNodeModels(loadImportedNodeModels(userId));
+    setHydratedNodeModels(true);
+  }, [userId, hydratedNodeModels]);
+
+  useEffect(() => {
+    if (!userId) return;
+    if (!hydratedNodeModels) return;
+    saveImportedNodeModels(userId, importedNodeModels);
+  }, [userId, hydratedNodeModels, importedNodeModels]);
+
+  const handleNodeModelImported = useCallback((m: NodeModel) => {
+    setImportedNodeModels((prev) => {
+      if (prev.some((p) => p.id === m.id)) return prev;
+      return [...prev, m];
+    });
+    // Card lands collapsed — the expanded body holds executable snippets
+    // (Install + Initialize), which is a commitment the operator opts
+    // into by clicking Expand. Same pattern as Foundry's screenshot.
+    setImportRect(null);
+    toast.success(`Imported ${m.name}`, { duration: 1800 });
+  }, []);
+
+  const handleNodeModelRemoved = useCallback((modelId: string) => {
+    setImportedNodeModels((prev) => prev.filter((m) => m.id !== modelId));
+    setExpandedNodeId((cur) => (cur === modelId ? null : cur));
+  }, []);
 
   const addBtnRef = useRef<HTMLButtonElement>(null);
   const importBtnRef = useRef<HTMLButtonElement>(null);
@@ -301,7 +392,12 @@ export default function MLPanel({ notebookId }: RailPanelBodyProps) {
         {/* Node-provided models section */}
         <section className={s.section}>
           <div className={s.sectionHeader}>
-            <span className={s.sectionTitle}>Node-provided models</span>
+            <span className={s.sectionTitle}>
+              Node-provided models
+              {importedNodeModels.length > 0 && (
+                <span className={s.countChip}>{importedNodeModels.length}</span>
+              )}
+            </span>
             <div className={s.sectionActions}>
               <button
                 ref={importBtnRef}
@@ -325,20 +421,42 @@ export default function MLPanel({ notebookId }: RailPanelBodyProps) {
           </div>
 
           {providedOpen && (
-            <div className={s.empty}>
-              <span className={s.emptyIcon} aria-hidden="true">
-                {renderIconByName('learning', 44, '#8B5CF6')}
-              </span>
-              <p className={s.emptyDesc}>
-                Node provides a set of language and embedding models out-of-the-box.
-                See the{' '}
-                <button type="button" className={s.emptyDescLink}>documentation</button>
-                {' '}for details.
-              </p>
-              <button type="button" className={s.emptyCta}>
-                <PlusIcon /> Import a Node-provided model
-              </button>
-            </div>
+            importedNodeModels.length > 0 ? (
+              <div className={s.modelList}>
+                {importedNodeModels.map((m) => (
+                  <NodeProvidedModelCard
+                    key={m.id}
+                    model={m}
+                    expanded={expandedNodeId === m.id}
+                    bridge={bridge}
+                    notebookId={notebookId}
+                    onToggle={() =>
+                      setExpandedNodeId((cur) => (cur === m.id ? null : m.id))
+                    }
+                    onRemove={() => handleNodeModelRemoved(m.id)}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className={s.empty}>
+                <span className={s.emptyIcon} aria-hidden="true">
+                  {renderIconByName('learning', 44, '#8B5CF6')}
+                </span>
+                <p className={s.emptyDesc}>
+                  Node provides a set of language and embedding models out-of-the-box.
+                  See the{' '}
+                  <button type="button" className={s.emptyDescLink}>documentation</button>
+                  {' '}for details.
+                </p>
+                <button
+                  type="button"
+                  className={s.emptyCta}
+                  onClick={openImportPicker}
+                >
+                  <PlusIcon /> Import a Node-provided model
+                </button>
+              </div>
+            )
           )}
         </section>
 
@@ -366,7 +484,7 @@ export default function MLPanel({ notebookId }: RailPanelBodyProps) {
       {importRect && (
         <NodeProvidedPicker
           anchorRect={importRect}
-          onConfirm={() => setImportRect(null)}
+          onConfirm={handleNodeModelImported}
           onClose={() => setImportRect(null)}
         />
       )}

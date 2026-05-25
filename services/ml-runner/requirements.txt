@@ -44,3 +44,11 @@ catboost==1.2.7
 # M4.3 — Prometheus metrics for the serving layer.
 # prometheus_client ships generate_latest() and thread-safe Counter/Histogram.
 prometheus-client==0.21.1
+
+# Foundation-models PR2.1 — LLM streaming over SSE.
+# pyjwt validates kernel JWTs minted by the Hub (HS256 with the same
+# CLERK_JWT_SECRET that Vercel + Supabase share). redis-py drives the
+# token-bucket rate limiter on the same Redis BullMQ already uses, so
+# Vercel + Railway share keyspace and accounting.
+pyjwt==2.13.0
+redis==5.2.1

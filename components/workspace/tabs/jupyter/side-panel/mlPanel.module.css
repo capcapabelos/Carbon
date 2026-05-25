@@ -1612,15 +1612,333 @@
 :global(.dark) .npSimilarReason { color: #8a9ba8; }
 
 
-/* Shared provider-icon avatar (round, tinted). */
+/* Shared provider-icon image (brand SVG/PNG from /public/icons). The
+   <img> tag carries the size via width/height attrs; the rules here
+   keep the icon vertically aligned, prevent flex-collapse on narrow
+   list rows, and round the corners for icons that don't already ship
+   with a card shape (Anthropic.png is opaque, the SVGs are transparent). */
 .npProvIcon {
+  display: inline-block;
+  flex-shrink: 0;
+  border-radius: 5px;
+  object-fit: contain;
+  vertical-align: middle;
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════
+   NodeProvidedModelCard — Foundry-style card for an imported
+   node-provided model. Stacks inside .modelList in MLPanel after the
+   user picks a model from NodeProvidedPicker.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.npCard {
+  position: relative;
+  padding: 10px 12px 8px;
+  background: #ffffff;
+  border: 1px solid #d3d8de;
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+:global(.dark) .npCard {
+  background: #1c2127;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+/* Highlighted state when the card is the currently-expanded one — soft
+   inner shadow + accent left edge mirror Foundry's "active item" treatment. */
+.npCardExpanded {
+  border-color: #2d72d2;
+  box-shadow: 0 0 0 1px rgba(45, 114, 210, 0.18);
+}
+:global(.dark) .npCardExpanded {
+  border-color: #4c90f0;
+  box-shadow: 0 0 0 1px rgba(76, 144, 240, 0.22);
+}
+
+.npCardHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Title button — the blue link styling from the screenshot. Underline
+   shows on hover; resting state is plain so the card head stays calm. */
+.npCardTitle {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  background: none;
+  border: none;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  color: #2d72d2;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.npCardTitle:hover { text-decoration: underline; }
+:global(.dark) .npCardTitle { color: #6ba1ec; }
+
+/* Three-line clamp on description. Falls back gracefully on browsers
+   without -webkit-line-clamp (the text just runs full-height). */
+.npCardDesc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #404854;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+:global(.dark) .npCardDesc { color: #c0c5cd; }
+
+.npCardTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.npCardTag {
+  display: inline-block;
+  padding: 2px 7px;
+  background: #eff1f3;
+  color: #404854;
+  border-radius: 3px;
+  font-size: 10.5px;
+  font-weight: 500;
+}
+:global(.dark) .npCardTag {
+  background: rgba(255, 255, 255, 0.06);
+  color: #c0c5cd;
+}
+
+/* Expand button — bottom-anchored, full-width link styling like the
+   screenshot. Only visible when collapsed (it doubles as "Collapse"
+   when expanded). */
+.npCardExpand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin: 2px -12px -8px;
+  padding: 6px 0;
+  background: none;
+  border: none;
+  border-top: 1px solid #eff1f3;
+  font-size: 12px;
+  font-weight: 500;
+  color: #2d72d2;
+  cursor: pointer;
+}
+.npCardExpand:hover { background: #f6f7f9; }
+:global(.dark) .npCardExpand {
+  border-top-color: rgba(255, 255, 255, 0.05);
+  color: #6ba1ec;
+}
+:global(.dark) .npCardExpand:hover { background: rgba(255, 255, 255, 0.04); }
+
+.npCardExpandChev {
+  display: inline-flex;
+  transition: transform 0.15s ease;
+}
+.npCardExpandChevOpen { transform: rotate(180deg); }
+
+/* Expanded detail body — Foundry calque: an intro line that points at
+   the SDK package, then 2 stacked code cards (Install + Initialize).
+   The chip grid + prop list from the picker side-pane is intentionally
+   NOT here — pre-import the picker shows specs; post-import the card
+   shows runnable snippets. Separation by intent. */
+.npCardDetail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 0 4px;
+  border-top: 1px solid #eff1f3;
+}
+:global(.dark) .npCardDetail { border-top-color: rgba(255, 255, 255, 0.05); }
+
+/* "Using Node-provided models requires the `node-sdk` library to be
+   installed." — same prose role as Foundry's intro paragraph. The
+   inline-code chip carries the package name so it stays clickable-
+   looking in the future (linking to the SDK page). */
+.npCardSnippetIntro {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #404854;
+}
+:global(.dark) .npCardSnippetIntro { color: #c0c5cd; }
+
+.npCardInlineCode {
+  display: inline-block;
+  padding: 1px 5px;
+  background: #eff1f3;
+  color: #1c2127;
+  border-radius: 3px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+:global(.dark) .npCardInlineCode {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f5f6f7;
+}
+
+
+/* ── Snippet card ─────────────────────────────────────────────── */
+
+.npSnippetCard {
+  position: relative;
+  background: #fafbfc;
+  border: 1px solid #d3d8de;
+  border-radius: 5px;
+  overflow: hidden;
+}
+:global(.dark) .npSnippetCard {
+  background: rgba(255, 255, 255, 0.02);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.npSnippetHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  border-bottom: 1px solid #eff1f3;
+  background: #ffffff;
+}
+:global(.dark) .npSnippetHeader {
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom-color: rgba(255, 255, 255, 0.05);
+}
+
+.npSnippetTitle {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #1c2127;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:global(.dark) .npSnippetTitle { color: #f5f6f7; }
+
+.npSnippetActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.npSnippetIconBtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 50%;
-  font-weight: 700;
-  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  background: none;
+  border: none;
+  border-radius: 3px;
+  color: #5c7080;
+  cursor: pointer;
 }
+.npSnippetIconBtn:hover {
+  background: #eff1f3;
+  color: #1c2127;
+}
+:global(.dark) .npSnippetIconBtn { color: #8a9ba8; }
+:global(.dark) .npSnippetIconBtn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #f5f6f7;
+}
+
+/* Code block — overflow-x scrolls long imports horizontally instead
+   of wrapping (the Initialize snippet has very long lines that would
+   be unreadable wrapped). Mirrors the screenshot's scrollbar treatment. */
+.npSnippetCode {
+  margin: 0;
+  padding: 8px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #1c2127;
+  white-space: pre;
+  overflow-x: auto;
+}
+:global(.dark) .npSnippetCode { color: #f5f6f7; }
+
+
+/* ── Overflow menu (⋯) ──────────────────────────────────────── */
+
+/* Overflow menu (⋯) — small button + dropdown anchored to it. The
+   button intentionally has zero padding-bg in its resting state so it
+   sits flush against the card edge per the Foundry screenshot. */
+.npCardMenuWrap {
+  position: relative;
+}
+
+.npCardMenuBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  background: none;
+  border: none;
+  border-radius: 3px;
+  color: #5c7080;
+  cursor: pointer;
+}
+.npCardMenuBtn:hover {
+  background: #eff1f3;
+  color: #1c2127;
+}
+:global(.dark) .npCardMenuBtn { color: #8a9ba8; }
+:global(.dark) .npCardMenuBtn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #f5f6f7;
+}
+
+.npCardMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 50;
+  min-width: 160px;
+  padding: 4px;
+  background: #ffffff;
+  border: 1px solid #d3d8de;
+  border-radius: 5px;
+  box-shadow: 0 6px 20px rgba(17, 20, 24, 0.12);
+}
+:global(.dark) .npCardMenu {
+  background: #1c2127;
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+}
+
+.npCardMenuItem {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  background: none;
+  border: none;
+  border-radius: 3px;
+  text-align: left;
+  font-size: 12px;
+  color: #1c2127;
+  cursor: pointer;
+}
+.npCardMenuItem:hover { background: #eff1f3; }
+:global(.dark) .npCardMenuItem { color: #f5f6f7; }
+:global(.dark) .npCardMenuItem:hover { background: rgba(255, 255, 255, 0.06); }
 
 
 /* ═══════════════════════════════════════════════════════════════════

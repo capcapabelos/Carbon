@@ -23,6 +23,7 @@ from .logging_setup import setup_logging
 from .pg import AsyncPgClient, create_pg_pool
 from .routers import deploy as deploy_router
 from .routers import jobs as jobs_router
+from .routers import llm as llm_router
 from .routers import materialize as materialize_router
 from .routers import predict as predict_router
 from .routers import train as train_router
@@ -186,6 +187,31 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "invalidator are disabled; /predict/alias will return 503"
         )
 
+    # ── LLM streaming (Foundation-models PR2.1) ──────────────────
+    # Redis client for the token-bucket rate limiter. Shared keyspace
+    # with Vercel — reservations from /api/sdk/v1/ml/llm/completions
+    # (blocking) compose with those from /llm/completions/stream (this
+    # service). Optional so the runner still boots when LLM serving
+    # isn't configured yet.
+    llm_redis = None  # type: ignore[var-annotated]
+    if settings.redis_url:
+        try:
+            import redis.asyncio as redis_async
+            llm_redis = redis_async.from_url(
+                settings.redis_url,
+                decode_responses=False,  # Lua returns bytes for non-numeric
+                socket_timeout=10,
+                socket_connect_timeout=10,
+            )
+            await llm_redis.ping()
+            logger.info("llm redis connected")
+        except Exception as err:  # noqa: BLE001 — non-fatal; SSE endpoint will 503
+            logger.warning("llm redis init failed", extra={"err": str(err)})
+            llm_redis = None
+    else:
+        logger.info("REDIS_URL not set — /llm/completions/stream will 503")
+    app.state.llm_redis = llm_redis
+
     try:
         yield
     finally:
@@ -206,6 +232,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 logger.info("postgres pool closed")
             except Exception as err:  # noqa: BLE001
                 logger.warning("postgres pool close failed", extra={"err": str(err)})
+
+        # 3. Close the LLM redis client.
+        if llm_redis is not None:
+            try:
+                await llm_redis.close()
+                logger.info("llm redis closed")
+            except Exception as err:  # noqa: BLE001
+                logger.warning("llm redis close failed", extra={"err": str(err)})
+
         logger.info("ml-runner shutting down")
 
 
@@ -245,6 +280,7 @@ app.include_router(train_router.router)
 app.include_router(jobs_router.router)
 app.include_router(predict_router.router)
 app.include_router(deploy_router.router)
+app.include_router(llm_router.router)
 
 
 @app.get("/metrics")
