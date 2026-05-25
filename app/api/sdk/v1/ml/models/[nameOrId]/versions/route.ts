@@ -33,6 +33,7 @@ import {
 import {
   registerVersion as registryRegisterVersion,
 } from '@/lib/ml/registry/versions';
+import { ML_BUCKETS, modelArtifactPath } from '@/lib/ml/storage';
 import type { RegisterVersionResponse } from '@/lib/ml/types';
 
 interface RouteContext {
@@ -79,12 +80,19 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
 
     const artifactFile = formData.get('artifact');
     const metadataRaw = formData.get('metadata');
+    // Approach A — optional: user-defined BaseAdapter source code shipped
+    // alongside the model bytes. When present, metadata.adapterClass
+    // names the class within the file the runner should resolve.
+    const adapterSourceFile = formData.get('adapter_source');
 
     if (!artifactFile || !(artifactFile instanceof Blob)) {
       throw new MLError('INVALID_INPUT', 'Missing "artifact" file in form data');
     }
     if (!metadataRaw || typeof metadataRaw !== 'string') {
       throw new MLError('INVALID_INPUT', 'Missing "metadata" JSON string in form data');
+    }
+    if (adapterSourceFile !== null && !(adapterSourceFile instanceof Blob)) {
+      throw new MLError('INVALID_INPUT', '"adapter_source" must be a file when present');
     }
 
     let metadata: Record<string, unknown>;
@@ -99,6 +107,22 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
       : '';
     if (!artifactChecksum) {
       throw new MLError('INVALID_INPUT', 'metadata.artifactChecksum is required');
+    }
+
+    // Both-or-neither: adapter_source and metadata.adapterClass must
+    // travel together. Mirrors the DB CHECK constraint added in
+    // 20260902_ml_adapter_source.sql; failing fast here gives the SDK a
+    // clean INVALID_INPUT instead of a 500 from the registry layer.
+    const adapterClassName = typeof metadata.adapterClass === 'string'
+      ? metadata.adapterClass.trim()
+      : '';
+    const hasAdapterSource = adapterSourceFile instanceof Blob;
+    const hasAdapterClass = adapterClassName.length > 0;
+    if (hasAdapterSource !== hasAdapterClass) {
+      throw new MLError(
+        'INVALID_INPUT',
+        'adapter_source file and metadata.adapterClass must be sent together or both omitted',
+      );
     }
 
     // ── 2. Stage upload with checksum verification
@@ -128,10 +152,39 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
     );
     stagedPath = null; // moved — no cleanup needed
 
-    // ── 6. Update artifact_uri to canonical path
+    // ── 5b. (Approach A) Upload adapter.py if shipped. Sibling of
+    // model.joblib inside the same per-version directory. Done with a
+    // direct service-role upload — small (<1 MB) text file, no need
+    // for the staging + checksum dance the model bytes require.
+    let adapterSourcePath: string | null = null;
+    if (adapterSourceFile instanceof Blob) {
+      adapterSourcePath = modelArtifactPath(ws, model.id, version.version, 'adapter.py');
+      const sourceBytes = new Uint8Array(await adapterSourceFile.arrayBuffer());
+      const { error: uploadErr } = await supabaseAdmin.storage
+        .from(ML_BUCKETS.MODELS)
+        .upload(adapterSourcePath, sourceBytes, {
+          contentType: 'text/x-python',
+          upsert: true, // re-publishes overwrite — same version dir,
+                        // unlike model.joblib which is the staged-move dance.
+        });
+      if (uploadErr) {
+        throw new MLError(
+          'ARTIFACT_UPLOAD_FAILED',
+          `adapter.py upload failed: ${uploadErr.message}`,
+        );
+      }
+    }
+
+    // ── 6. Single UPDATE setting canonical artifact path + adapter
+    // metadata (when present). The both-or-neither invariant has
+    // already been validated above, so the DB CHECK won't fire.
     await supabaseAdmin
       .from('ml_model_versions')
-      .update({ artifact_uri: finalPath })
+      .update({
+        artifact_uri: finalPath,
+        adapter_source_path: adapterSourcePath,
+        adapter_class_name: adapterClassName || null,
+      })
       .eq('id', version.id);
 
     // ── 7. Re-fetch for clean DTO

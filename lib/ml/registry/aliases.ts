@@ -12,7 +12,12 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Role } from '@/lib/graphs/auth';
-import type { ModelAlias } from './types';
+import type {
+  DeploymentHealthStatus,
+  DeploymentResources,
+  DeploymentState,
+  ModelAlias,
+} from './types';
 import {
   AliasInvalidError,
   AliasNotFoundError,
@@ -21,8 +26,12 @@ import {
 } from './errors';
 import { canMutateAlias } from './rbac';
 
-const ALIAS_COLS =
-  'id, model_id, alias, version_id, created_by, created_at, updated_at';
+const ALIAS_COLS = `
+  id, model_id, alias, version_id, created_by, created_at, updated_at,
+  deployment_state, resources,
+  last_health_at, last_health_status, last_health_error,
+  disabled_at, disabled_by
+`;
 
 interface AliasRow {
   id: string;
@@ -32,9 +41,19 @@ interface AliasRow {
   created_by: string | null;
   created_at: string;
   updated_at: string;
+  // Deploy-parity columns (20260910). Default to 'ready'/{} on rows
+  // that pre-date the migration via the column default — we still
+  // narrow nullable→non-null here to keep callers simple.
+  deployment_state: DeploymentState | null;
+  resources: DeploymentResources | null;
+  last_health_at: string | null;
+  last_health_status: DeploymentHealthStatus | null;
+  last_health_error: string | null;
+  disabled_at: string | null;
+  disabled_by: string | null;
 }
 
-function rowToAlias(row: AliasRow): ModelAlias {
+export function rowToAlias(row: AliasRow): ModelAlias {
   return {
     id: row.id,
     modelId: row.model_id,
@@ -43,6 +62,13 @@ function rowToAlias(row: AliasRow): ModelAlias {
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    deploymentState: row.deployment_state ?? 'ready',
+    resources: row.resources ?? {},
+    lastHealthAt: row.last_health_at,
+    lastHealthStatus: row.last_health_status,
+    lastHealthError: row.last_health_error,
+    disabledAt: row.disabled_at,
+    disabledBy: row.disabled_by,
   };
 }
 

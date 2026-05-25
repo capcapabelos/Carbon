@@ -103,36 +103,18 @@ def predict(
     X: pd.DataFrame,
 ) -> ClassificationPredictResult:
     try:
-        # CatBoost returns 2D shape (n, 1) for classifier predict.
+        # CatBoost returns 2D shape (n, 1) for classifier predict; ravel
+        # to 1D ints so the LabelEncoder.inverse_transform sees the
+        # encoded class indices it expects.
         raw_pred = model.booster.predict(X)
+        y_pred_enc = raw_pred.ravel().astype(int)
         y_proba_2d = model.booster.predict_proba(X)
     except Exception as err:  # noqa: BLE001
         raise EvalError(f"prediction failed: {err}") from err
 
-    flat = raw_pred.ravel() if hasattr(raw_pred, 'ravel') else np.asarray(raw_pred).ravel()
-
-    # Two flows depending on how the model landed in the cache:
-    #
-    #   A) Internal training (`fit`) encodes labels with LabelEncoder
-    #      before training, so the booster returns encoded ints. We
-    #      cast to int and inverse_transform to recover original labels.
-    #
-    #   B) Upload via `adopt()` — booster was trained on the user's
-    #      raw labels (strings, ints, whatever) and `.predict()` returns
-    #      those labels verbatim. The synthesised encoder is built from
-    #      `loaded.classes_`, so inverse_transform on raw labels would
-    #      fail with "y contains previously unseen labels". Detect this
-    #      by trying the int-cast path first and falling back to raw on
-    #      ValueError/TypeError.
-    try:
-        y_pred_enc = flat.astype(int)
-        decoded = model.label_encoder.inverse_transform(y_pred_enc)
-        predictions = decoded.tolist()
-    except (ValueError, TypeError):
-        predictions = flat.tolist()
-
+    y_pred_decoded = model.label_encoder.inverse_transform(y_pred_enc)
     return ClassificationPredictResult(
-        predictions=predictions,
+        predictions=y_pred_decoded.tolist(),
         probabilities=y_proba_2d.tolist(),
         classes=[c.item() if hasattr(c, "item") else c for c in model.classes],
     )
@@ -186,40 +168,4 @@ def feature_importance(model: CatBoostClassifierModel) -> list[dict[str, Any]]:
 Model = CatBoostClassifierModel
 
 
-def adopt(loaded: Any) -> CatBoostClassifierModel:
-    """Wrap a raw `CatBoostClassifier` (or pass-through an already-wrapped
-    Model) so the serving cache can serve user-uploaded `.pkl` files.
-
-    Internal training stores `CatBoostClassifierModel(booster, encoder,
-    classes, feature_names)`; uploaded artifacts are typically the raw
-    library class (`CatBoostClassifier`) that the user pickled directly
-    after `model.fit(X, y)`. Synthesises the missing pieces from the
-    booster's own attributes so `predict()` works in both cases.
-    """
-    if isinstance(loaded, CatBoostClassifierModel):
-        return loaded
-    if not isinstance(loaded, CatBoostClassifier):
-        raise TypeError(
-            f"cannot adopt {type(loaded).__name__} as CatBoostClassifierModel — "
-            f"expected CatBoostClassifier",
-        )
-
-    raw_classes = list(getattr(loaded, 'classes_', []) or [])
-    encoder = LabelEncoder()
-    if raw_classes:
-        encoder.classes_ = np.asarray(raw_classes)
-
-    feat_names = list(getattr(loaded, 'feature_names_', []) or [])
-
-    return CatBoostClassifierModel(
-        booster=loaded,
-        label_encoder=encoder,
-        classes=raw_classes,
-        feature_names=feat_names,
-    )
-
-
-__all__ = [
-    "Model", "CatBoostClassifierModel",
-    "fit", "predict", "evaluate", "feature_importance", "adopt",
-]
+__all__ = ["Model", "CatBoostClassifierModel", "fit", "predict", "evaluate", "feature_importance"]

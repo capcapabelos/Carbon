@@ -84,7 +84,7 @@ export interface RegisteredModel {
   updatedAt: string;
 }
 
-export type ModelVersionSourceType = 'upload' | 'external';
+export type ModelVersionSourceType = 'external';
 
 export type ExternalAuthType = 'none' | 'bearer' | 'basic';
 
@@ -117,8 +117,6 @@ export interface ModelVersion {
   /** Adapter name in the runner registry (e.g. 'catboost_classifier').
    *  For run-derived versions this is null; serving falls back to
    *  `training_runs.config.algorithm` via COALESCE in the resolver.
-   *  For upload-derived versions, the validate-artifact worker stamps
-   *  this from the detected joblib class FQN.
    *  Always null for source_type='external'. */
   algorithm: string | null;
   /** XOR with externalConfig — see version_source_consistency CHECK
@@ -126,10 +124,45 @@ export interface ModelVersion {
   sourceType: ModelVersionSourceType;
   /** Set only when sourceType='external'. */
   externalConfig: ExternalConfig | null;
+  /** Storage path (ml-models bucket) to the .py shipped via SDK publish
+   *  for user-defined BaseAdapter subclasses (Approach A). NULL for
+   *  versions backed by built-in runner algorithms. Both this and
+   *  adapterClassName are NULL together or NOT NULL together — enforced
+   *  by ml_model_versions_adapter_source_consistency CHECK constraint
+   *  in 20260902_ml_adapter_source.sql. */
+  adapterSourcePath: string | null;
+  /** Class name within adapterSourcePath. The ml-runner resolves this
+   *  symbol after exec()ing the source. */
+  adapterClassName: string | null;
   description: string | null;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type DeploymentState =
+  | 'pending'
+  | 'starting'
+  | 'ready'
+  | 'degraded'
+  | 'disabled'
+  | 'failed';
+
+export const DEPLOYMENT_STATES: readonly DeploymentState[] = [
+  'pending', 'starting', 'ready', 'degraded', 'disabled', 'failed',
+] as const;
+
+export type DeploymentHealthStatus = 'ok' | 'failed' | 'timeout';
+
+/** Declarative resource declaration. NOT enforced by the single-runner
+ *  serving today — stored on the alias row so the SDK/UI contract is
+ *  preserved (cpu, memory, max_replicas) and so a future multi-runner
+ *  scheduler can read it without a schema bump. */
+export interface DeploymentResources {
+  cpu?: number;
+  memory?: string;
+  max_replicas?: number;
+  require_gpu?: boolean;
 }
 
 export interface ModelAlias {
@@ -140,6 +173,16 @@ export interface ModelAlias {
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Deployment state — populated by the migration's column default
+   *  ('ready' for back-compat with pre-deploy-parity rows). The serving
+   *  layer gates /predict on this. */
+  deploymentState: DeploymentState;
+  resources: DeploymentResources;
+  lastHealthAt: string | null;
+  lastHealthStatus: DeploymentHealthStatus | null;
+  lastHealthError: string | null;
+  disabledAt: string | null;
+  disabledBy: string | null;
 }
 
 export interface StageTransition {

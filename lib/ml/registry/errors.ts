@@ -45,7 +45,14 @@ export type RegistryErrorCode =
   | 'TAG_LIST_FAILED'
   | 'TAG_LOOKUP_FAILED'
   | 'EXTERNAL_CONFIG_INVALID'
-  | 'INSUFFICIENT_ROLE';
+  | 'ADAPTER_SOURCE_INVALID'
+  | 'INSUFFICIENT_ROLE'
+  // Deploy parity (Fase 1-4)
+  | 'DEPLOY_FAILED'
+  | 'DEPLOY_DISABLED'
+  | 'DEPLOY_NOT_READY'
+  | 'DEPLOY_PROBE_FAILED'
+  | 'DEPLOY_LOOKUP_FAILED';
 
 export class RegistryError extends Error {
   readonly code: RegistryErrorCode;

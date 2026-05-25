@@ -1,0 +1,570 @@
+/* ═══════════════════════════════════════════════════════════════════
+   experimentsDetails.module.css
+
+   Styling for the Experiments + Details top-tabs of MLModelDetail.
+   Both empty-state surfaces — visual scaffolding that mirrors the
+   final layout so the user can see what's coming once data flows in.
+   ═══════════════════════════════════════════════════════════════════ */
+
+
+/* ═══════════════════════════════════════════════════════════════════
+   ExperimentsTab — left sidebar (branch picker + empty list) +
+   right pane (Visualize training metrics card).
+   ═══════════════════════════════════════════════════════════════════ */
+
+.expTab {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--ws-bg);
+}
+
+.expSidebar {
+  flex: 0 0 280px;
+  border-right: 1px solid #dce0e5;
+  padding: 14px 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  overflow-y: auto;
+  background: #fff;
+}
+:global(.dark) .expSidebar {
+  border-right-color: rgba(255, 255, 255, 0.08);
+  background: #1c2127;
+}
+
+.expSidebarHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.expSidebarLabel {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .expSidebarLabel { color: #f5f6f7; }
+
+.expBranchPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  background: #f6f7f9;
+  color: #1c2127;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.expBranchPill svg { color: #5c7080; }
+:global(.dark) .expBranchPill {
+  background: #14181d;
+  border-color: rgba(255, 255, 255, 0.10);
+  color: #f5f6f7;
+}
+:global(.dark) .expBranchPill svg { color: #8a9ba8; }
+
+.expSidebarBranchRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.expSidebarEmpty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 32px 12px;
+  text-align: center;
+}
+.expSidebarEmptyIcon { color: #b6bcc4; }
+:global(.dark) .expSidebarEmptyIcon { color: rgba(255, 255, 255, 0.20); }
+.expSidebarEmptyText {
+  font-size: 12.5px;
+  color: #5c7080;
+}
+:global(.dark) .expSidebarEmptyText { color: #8a9ba8; }
+
+
+.expMain {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 32px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.expVisCard {
+  width: 100%;
+  max-width: 760px;
+  background: #fff;
+  border: 1px solid #dce0e5;
+  border-radius: 6px;
+  overflow: hidden;
+}
+:global(.dark) .expVisCard {
+  background: #1c2127;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.expVisHeader {
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.expVisHeaderTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.expVisTitle {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .expVisTitle { color: #f5f6f7; }
+
+.expVisDesc {
+  margin: 0;
+  font-size: 12.5px;
+  color: #5c7080;
+  line-height: 1.55;
+}
+:global(.dark) .expVisDesc { color: #8a9ba8; }
+
+.expVisLearnMore {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border: 1px solid #dce0e5;
+  background: #fff;
+  color: #2d72d2;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  border-radius: 3px;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color .12s, background .12s;
+}
+.expVisLearnMore:hover { border-color: #2d72d2; background: #f0f6ff; }
+:global(.dark) .expVisLearnMore {
+  background: #1c2127;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #4c90f0;
+}
+:global(.dark) .expVisLearnMore:hover { background: rgba(76, 144, 240, 0.08); }
+
+
+/* Accordion (Log metrics / View metrics) inside the Visualize card */
+
+.expAcc {
+  border-top: 1px solid #eff1f3;
+}
+:global(.dark) .expAcc { border-top-color: rgba(255, 255, 255, 0.05); }
+
+.expAccSummary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 22px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1c2127;
+}
+.expAccSummary::-webkit-details-marker { display: none; }
+:global(.dark) .expAccSummary { color: #f5f6f7; }
+
+.expAccChevron {
+  color: #5c7080;
+  transition: transform .15s ease;
+}
+:global(.dark) .expAccChevron { color: #8a9ba8; }
+.expAcc[open] .expAccChevron { transform: rotate(180deg); }
+
+.expAccBody {
+  padding: 0 22px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.expAccBodyDesc {
+  font-size: 12.5px;
+  color: #5c7080;
+  line-height: 1.55;
+}
+:global(.dark) .expAccBodyDesc { color: #8a9ba8; }
+
+/* Inline code chip used inside the description (`Experiment`, `palantir_models`) */
+.expCodeChip {
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  padding: 1px 6px;
+  background: #fef0f0;
+  color: #c23030;
+  border-radius: 3px;
+  border: 1px solid #fad1d1;
+}
+:global(.dark) .expCodeChip {
+  background: rgba(220, 96, 80, 0.10);
+  color: #f06868;
+  border-color: rgba(220, 96, 80, 0.25);
+}
+
+
+/* Sub-tabs: Code Repositories / Jupyter Code Workspace */
+
+.expSubTabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid #dce0e5;
+}
+:global(.dark) .expSubTabs { border-bottom-color: rgba(255, 255, 255, 0.10); }
+
+.expSubTab {
+  position: relative;
+  padding: 8px 16px 9px;
+  border: none;
+  background: transparent;
+  color: #5c7080;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color .12s ease;
+}
+.expSubTab:hover { color: #1c2127; }
+:global(.dark) .expSubTab { color: #8a9ba8; }
+:global(.dark) .expSubTab:hover { color: #f5f6f7; }
+
+.expSubTabActive {
+  color: #2d72d2;
+}
+.expSubTabActive::after {
+  content: '';
+  position: absolute;
+  left: 12px; right: 12px; bottom: -1px;
+  height: 2px;
+  background: #2d72d2;
+  border-radius: 2px;
+}
+:global(.dark) .expSubTabActive { color: #4c90f0; }
+:global(.dark) .expSubTabActive::after { background: #4c90f0; }
+
+
+/* Code snippet block */
+
+.expCodeWrap {
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #fff;
+}
+:global(.dark) .expCodeWrap {
+  background: #14181d;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.expCodeHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: #f6f7f9;
+  border-bottom: 1px solid #dce0e5;
+}
+:global(.dark) .expCodeHeader {
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+.expCodeHeaderLabel {
+  font-size: 12px;
+  color: #5c7080;
+}
+:global(.dark) .expCodeHeaderLabel { color: #8a9ba8; }
+
+.expCodeCopyBtn {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: #5c7080;
+  padding: 4px;
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  transition: background .12s, color .12s;
+}
+.expCodeCopyBtn:hover { background: #e8eaed; color: #1c2127; }
+:global(.dark) .expCodeCopyBtn { color: #8a9ba8; }
+:global(.dark) .expCodeCopyBtn:hover { background: rgba(255, 255, 255, 0.06); color: #f5f6f7; }
+
+.expCodeBody {
+  margin: 0;
+  padding: 14px 16px;
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: #1c2127;
+  line-height: 1.55;
+  white-space: pre;
+  overflow-x: auto;
+}
+:global(.dark) .expCodeBody { color: #d4d7dc; }
+
+/* Python syntax accents */
+.expPyKw  { color: #2d72d2; }
+.expPyStr { color: #1c8f5a; }
+.expPyNum { color: #c87600; }
+.expPyCmt { color: #8a9ba8; font-style: italic; }
+.expPyDec { color: #7c3aed; }
+.expPyFn  { color: #c23030; }
+:global(.dark) .expPyKw  { color: #4c90f0; }
+:global(.dark) .expPyStr { color: #43c87f; }
+:global(.dark) .expPyNum { color: #f5a429; }
+:global(.dark) .expPyCmt { color: #7a8a96; font-style: italic; }
+:global(.dark) .expPyDec { color: #b388ff; }
+:global(.dark) .expPyFn  { color: #f06868; }
+
+
+/* ═══════════════════════════════════════════════════════════════════
+   DetailsMain — main pane of the Details top-tab.
+   Reuses the Overview's About/Schedules sidebar.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.detMain {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 24px 28px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: var(--ws-bg);
+}
+
+.detResourceCard {
+  background: #fff;
+  border: 1px solid #dce0e5;
+  border-radius: 6px;
+  overflow: hidden;
+}
+:global(.dark) .detResourceCard {
+  background: #1c2127;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.detResourceHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  border-bottom: 1px solid #eff1f3;
+}
+:global(.dark) .detResourceHeader { border-bottom-color: rgba(255, 255, 255, 0.05); }
+
+.detResourceTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .detResourceTitle { color: #f5f6f7; }
+
+.detResourceActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.detDateRangePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 8px;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  background: #fff;
+  color: #1c2127;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .12s, border-color .12s;
+}
+.detDateRangePill:hover { background: #f0f1f2; border-color: #8a9ba8; }
+:global(.dark) .detDateRangePill {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #f5f6f7;
+}
+:global(.dark) .detDateRangePill:hover { background: rgba(255, 255, 255, 0.05); }
+
+.detResourceLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #2d72d2;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.detResourceLink:hover { text-decoration: underline; }
+:global(.dark) .detResourceLink { color: #4c90f0; }
+
+.detResourceCollapseBtn {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: #5c7080;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
+}
+:global(.dark) .detResourceCollapseBtn { color: #8a9ba8; }
+
+.detResourceBody {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* Inner panels: Transforms, Live deployments. Each is a labeled chart
+   slot that today renders an empty state. */
+.detPanel {
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  overflow: hidden;
+}
+:global(.dark) .detPanel { border-color: rgba(255, 255, 255, 0.08); }
+
+.detPanelHeader {
+  padding: 8px 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1c2127;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid #eff1f3;
+  background: #fafbfc;
+}
+:global(.dark) .detPanelHeader {
+  color: #f5f6f7;
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom-color: rgba(255, 255, 255, 0.05);
+}
+.detPanelHeaderInfo {
+  color: #8a9ba8;
+  cursor: help;
+}
+
+.detPanelEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 64px 16px 56px;
+  text-align: center;
+}
+.detPanelEmptyIcon { color: #b6bcc4; }
+:global(.dark) .detPanelEmptyIcon { color: rgba(255, 255, 255, 0.18); }
+.detPanelEmptyTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .detPanelEmptyTitle { color: #f5f6f7; }
+.detPanelEmptyDesc {
+  margin: 0;
+  font-size: 12px;
+  color: #5c7080;
+}
+:global(.dark) .detPanelEmptyDesc { color: #8a9ba8; }
+
+
+/* Job spec accordion (collapsed by default) */
+
+.detJobAcc {
+  background: #fff;
+  border: 1px solid #dce0e5;
+  border-radius: 6px;
+  overflow: hidden;
+}
+:global(.dark) .detJobAcc {
+  background: #1c2127;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.detJobAccSummary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1c2127;
+}
+.detJobAccSummary::-webkit-details-marker { display: none; }
+:global(.dark) .detJobAccSummary { color: #f5f6f7; }
+
+.detJobAccLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.detJobAccLeftInfo {
+  color: #8a9ba8;
+  cursor: help;
+}
+
+.detJobAccRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  color: #5c7080;
+}
+:global(.dark) .detJobAccRight { color: #8a9ba8; }
+
+.detJobAccChevron {
+  transition: transform .15s ease;
+}
+.detJobAcc[open] .detJobAccChevron { transform: rotate(180deg); }
+
+.detJobAccBody {
+  padding: 14px 18px 18px;
+  border-top: 1px solid #eff1f3;
+  font-size: 12.5px;
+  color: #5c7080;
+}
+:global(.dark) .detJobAccBody {
+  color: #8a9ba8;
+  border-top-color: rgba(255, 255, 255, 0.05);
+}

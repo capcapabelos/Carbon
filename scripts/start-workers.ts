@@ -119,10 +119,6 @@ import {
   startMLTrainingWorker,
   stopMLTrainingWorker,
 } from '../lib/workers/ml/ml-training-worker';
-import {
-  startValidateArtifactWorker,
-  stopValidateArtifactWorker,
-} from '../lib/workers/ml/validate-artifact-worker';
 
 // ============================================================================
 // PIPELINE DEPLOY WORKER (Phase A) — drives deployed_pipelines state machine
@@ -207,9 +203,6 @@ const CONFIG = {
   // ML Training Worker (PR3 — ON by default)
   ENABLE_ML_TRAINING: process.env.ENABLE_ML_TRAINING !== 'false',
 
-  // ML Validate Artifact Worker (user-driven upload flow — ON by default)
-  ENABLE_ML_VALIDATE_ARTIFACT: process.env.ENABLE_ML_VALIDATE_ARTIFACT !== 'false',
-
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
   POLLING_SCHEDULER_CRON: process.env.POLLING_SCHEDULER_CRON || '* * * * *',
@@ -234,7 +227,6 @@ let studioPairWorkerInstance: Worker | null = null;
 let trainingStatusWorkerInstance: Worker | null = null;
 let graphImportWorkerInstance: Worker | null = null;
 let mlTrainingWorkerInstance: Worker | null = null;
-let validateArtifactWorkerInstance: Worker | null = null;
 let pipelineDeployWorkerInstance: Worker | null = null;
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
@@ -381,17 +373,6 @@ async function startWorkers(): Promise<void> {
       }
     }
 
-    // ── ML VALIDATE ARTIFACT WORKER (user-driven upload flow) ──
-    if (CONFIG.ENABLE_ML_VALIDATE_ARTIFACT) {
-      console.log('\n🧪 Starting ML Validate Artifact Worker...');
-      try {
-        validateArtifactWorkerInstance = startValidateArtifactWorker();
-        workerLogger.info('ML Validate Artifact Worker started');
-      } catch (err: any) {
-        workerLogger.error({ error: err.message }, 'Failed to start ML Validate Artifact Worker');
-      }
-    }
-
     // ── PIPELINE DEPLOY WORKER (Phase A) ──
     console.log('\n🚀 Starting Pipeline Deploy Worker...');
     try {
@@ -502,14 +483,6 @@ async function shutdown(): Promise<void> {
       await stopMLTrainingWorker();
       mlTrainingWorkerInstance = null;
       workerLogger.info('ML Training Worker stopped');
-    }
-
-    // ML Validate Artifact Worker
-    if (validateArtifactWorkerInstance) {
-      workerLogger.info('Shutting down ML Validate Artifact Worker...');
-      await stopValidateArtifactWorker();
-      validateArtifactWorkerInstance = null;
-      workerLogger.info('ML Validate Artifact Worker stopped');
     }
 
     // Pipeline Deploy Worker (Phase A)

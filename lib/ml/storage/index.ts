@@ -10,17 +10,17 @@ export {
   snapshotManifestPath,
   artifactPrefix,
   artifactPath,
-  uploadStagingPrefix,
-  uploadStagingPath,
   modelVersionPrefix,
   modelArtifactPath,
-  modelInputExamplePath,
-  INPUT_EXAMPLE_FILENAME,
 } from './paths';
 
 export { signedDownloadUrl, signedDownloadUrls } from './sign';
 export type { SignedDownloadOptions } from './sign';
 
+// Signed upload URLs are used by the hosted-training path (materialize +
+// train write intermediate parquet artifacts to ml-artifacts). The
+// artifact-paradigm flow that used to mint upload URLs for user .pkl
+// drops was removed; the helper stays because training still needs it.
 export { signedUploadUrl, signedUploadUrls } from './upload';
 export type { SignedUploadUrl } from './upload';
 

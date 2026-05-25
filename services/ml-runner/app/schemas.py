@@ -554,14 +554,35 @@ class PredictResponseAnomaly(BaseModel):
     is_anomaly: list[bool]
 
 
+class PredictResponseCustom(BaseModel):
+    """Response shape for user-supplied adapters (Approach A — Phase 2).
+
+    Returned when the version ships its own ``adapter.py`` via SDK
+    ``publish()``. The adapter's ``predict()`` is contractually
+    ``Any -> Any`` so we serialise whatever it returned under
+    ``predictions`` and let the caller branch on ``task='custom'``.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    task: Literal["custom"]
+    n_instances: int = Field(..., ge=0)
+    model: PredictModelInfo
+    cache: PredictCacheInfo
+    predictions: Any
+
+
 PredictResponse = (
     PredictResponseClassification
     | PredictResponseRegression
     | PredictResponseClustering
     | PredictResponseAnomaly
+    | PredictResponseCustom
 )
-"""Union of the four per-task response shapes. The router selects the
-right one based on the result type from the adapter's ``predict()``."""
+"""Union of the per-task response shapes plus the ``custom`` variant
+for user-shipped adapters. The router selects the right one based on
+the result type from the adapter's ``predict()`` (or on
+``ResolvedAlias.has_user_adapter`` for the user-adapter branch)."""
 
 
 class PredictErrorBody(BaseModel):
@@ -571,3 +592,105 @@ class PredictErrorBody(BaseModel):
 
     code: str
     message: str
+
+
+# ──────────────────────────────────────────────────────────────────
+# Deploy probe — Foundry-parity Fase 2
+# ──────────────────────────────────────────────────────────────────
+
+
+class DeployProbeRequest(BaseModel):
+    """Request body for ``POST /deploy/probe``.
+
+    Node calls this synchronously after ``ml_deploy_version`` flips the
+    alias to ``deployment_state='starting'``. The runner:
+      1. Loads the adapter via the same ModelCache as /predict (so the
+         first real request after probe success is warm).
+      2. If ``signature_inputs`` is non-empty, synthesises a single
+         zero-valued row matching the schema and calls ``adapter.predict``.
+      3. Returns ``{status:'ok' | 'failed' | 'timeout', error?}``.
+
+    The result is fed back into ``ml_record_deployment_health`` so the
+    alias transitions to ``ready`` or ``failed`` atomically.
+
+    For user-shipped adapters (Approach A), pass ``adapter_source_url``
+    + ``adapter_class_name`` instead of ``algorithm``. Both-or-neither
+    enforced by the model validator.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    workspace_id: UUID
+    model_id: UUID
+    version: int = Field(..., ge=1)
+
+    # Built-in adapter dispatch (XOR with user-adapter fields below).
+    algorithm: SupportedAlgorithm | None = None
+    task: SupportedTask | None = None
+
+    # Model artifact location + integrity check.
+    model_download_url: str = Field(..., min_length=1)
+    expected_sha256: str | None = None
+
+    # Input schema used to synthesise a single probe row. Empty list
+    # means "skip the predict step, validate load only".
+    signature_inputs: list[PredictSignatureField] = Field(default_factory=list)
+
+    # User-adapter (Approach A) path — both set together.
+    adapter_source_url: str | None = None
+    adapter_class_name: str | None = None
+
+    timeout_seconds: float = Field(default=30.0, gt=0.0, le=300.0)
+
+    @model_validator(mode="after")
+    def _adapter_branch_consistency(self) -> "DeployProbeRequest":
+        has_user_adapter = bool(self.adapter_source_url) and bool(self.adapter_class_name)
+        has_partial_user_adapter = (
+            bool(self.adapter_source_url) != bool(self.adapter_class_name)
+        )
+        if has_partial_user_adapter:
+            raise ValueError(
+                "adapter_source_url and adapter_class_name must be set together",
+            )
+        if has_user_adapter:
+            # User-adapter path doesn't need built-in algorithm dispatch.
+            if self.algorithm is not None or self.task is not None:
+                raise ValueError(
+                    "algorithm/task must be None when adapter_source_url is set",
+                )
+        else:
+            # Built-in adapter path requires both.
+            if self.algorithm is None or self.task is None:
+                raise ValueError(
+                    "algorithm and task are required when not using a user adapter",
+                )
+        return self
+
+
+class DeployProbeResponse(BaseModel):
+    """Result of a deploy probe.
+
+    ``status``
+        ``'ok'`` if load + (optional) predict succeeded; ``'failed'`` on
+        any exception; ``'timeout'`` if the wall clock exceeded
+        ``timeout_seconds``.
+    ``error``
+        Human-readable failure summary (first 500 chars of the exception).
+        ``None`` on success.
+    ``stage``
+        Where the probe got to — useful for narrowing root cause in the
+        UI without parsing the error string.
+    ``latency_ms``
+        Wall-clock duration of the probe handler.
+    ``cache_hit``
+        Whether the model was already in the LRU cache. Useful for
+        operators inspecting cold-start behaviour.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    status: Literal["ok", "failed", "timeout"]
+    error: str | None = None
+    stage: Literal["adapter_resolve", "download", "load", "predict", "complete"]
+    latency_ms: int = Field(..., ge=0)
+    cache_hit: bool = False

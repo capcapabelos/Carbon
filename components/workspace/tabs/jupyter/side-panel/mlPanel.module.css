@@ -1,0 +1,2203 @@
+/* ═══════════════════════════════════════════════════════════════════
+   mlPanel.module.css
+
+   ML side-panel surface. Visual language calques Foundry's Models
+   panel: light-default cards with dark-mode overrides, blue accent
+   for inline actions (Add / Import / documentation links), purple
+   `learning` glyph for model rows + empty states, sticky workflow
+   footer card.
+
+   Spacing scale (use these, don't invent new ones):
+     4 / 6 / 8 / 10 / 12 / 14 / 16 / 18 / 20
+   Radius scale:
+     3px  → chips, inline buttons, alias badges
+     4px  → row cards, inputs, snippet items
+     6px  → modal cards, footer card
+   Transitions:
+     .12s ease → hover bg/border (interactive feedback)
+     .15s ease → state changes (e.g. collapse rotation, save button)
+     .2s  cubic-bezier(.16,1,.3,1) → entry animations
+   ═══════════════════════════════════════════════════════════════════ */
+
+
+/* ─── Root layout ─────────────────────────────────────────────────── */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: #fafbfc;
+  color: #1c2127;
+  font-size: 13px;
+}
+:global(.dark) .root {
+  background: #14181d;
+  color: #f5f6f7;
+}
+
+
+/* ─── Panel header ────────────────────────────────────────────────── */
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px 12px;
+  flex-shrink: 0;
+  border-bottom: 1px solid #eff1f3;
+}
+:global(.dark) .header {
+  border-bottom-color: rgba(255, 255, 255, 0.05);
+}
+
+.headerTitle {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .headerTitle { color: #f5f6f7; }
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.experimentsLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  padding: 3px 6px;
+  margin: -3px -6px;
+  border-radius: 3px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #2d72d2;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background .12s ease;
+}
+.experimentsLink:hover { background: rgba(45, 114, 210, 0.08); }
+.experimentsLink:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.30);
+}
+:global(.dark) .experimentsLink { color: #4c90f0; }
+:global(.dark) .experimentsLink:hover { background: rgba(76, 144, 240, 0.12); }
+
+.experimentsIcon { color: #8B5CF6; }
+
+.helpBtn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #5c7080;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease;
+}
+.helpBtn:hover {
+  background: rgba(17, 20, 24, 0.06);
+  color: #1c2127;
+}
+.helpBtn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.30);
+}
+:global(.dark) .helpBtn { color: #8a9ba8; }
+:global(.dark) .helpBtn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d7dc;
+}
+
+
+/* ─── Scrollable body ─────────────────────────────────────────────── */
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0;
+}
+
+
+/* ─── Section ─────────────────────────────────────────────────────── */
+
+.section {
+  padding: 0;
+  border-bottom: 1px solid #eff1f3;
+}
+.section:last-of-type {
+  border-bottom: none;
+}
+:global(.dark) .section {
+  border-bottom-color: rgba(255, 255, 255, 0.05);
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px 10px;
+}
+
+.sectionTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .sectionTitle { color: #f5f6f7; }
+
+/* Count pill next to the section title — gray rounded chip matching
+   the "Models 1" badge in Foundry's mock. */
+.countChip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: #eef0f3;
+  color: #5c7080;
+  font-size: 11px;
+  font-weight: 600;
+}
+:global(.dark) .countChip {
+  background: rgba(255, 255, 255, 0.08);
+  color: #8a9ba8;
+}
+
+.sectionActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* "Add" dropdown button — blue text + chevron. */
+.addDropdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: none;
+  border: none;
+  padding: 4px 8px;
+  border-radius: 3px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #2d72d2;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background .12s ease;
+}
+.addDropdown:hover { background: rgba(45, 114, 210, 0.08); }
+.addDropdown:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.30);
+}
+:global(.dark) .addDropdown { color: #4c90f0; }
+:global(.dark) .addDropdown:hover { background: rgba(76, 144, 240, 0.12); }
+
+/* "Import" link with download icon — blue. */
+.importLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: none;
+  border: none;
+  padding: 4px 8px;
+  border-radius: 3px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #2d72d2;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background .12s ease;
+}
+.importLink:hover { background: rgba(45, 114, 210, 0.08); }
+.importLink:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.30);
+}
+:global(.dark) .importLink { color: #4c90f0; }
+:global(.dark) .importLink:hover { background: rgba(76, 144, 240, 0.12); }
+
+/* Section collapse chevron. Rotates to point up when the section
+   is collapsed, so the affordance reads "click to expand". */
+.collapseBtn {
+  width: 24px;
+  height: 24px;
+  border-radius: 3px;
+  background: none;
+  border: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #5c7080;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease, transform .15s ease;
+}
+.collapseBtn:hover {
+  background: rgba(17, 20, 24, 0.06);
+  color: #1c2127;
+}
+.collapseBtn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.30);
+}
+:global(.dark) .collapseBtn { color: #8a9ba8; }
+:global(.dark) .collapseBtn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d7dc;
+}
+.collapseBtnRotated { transform: rotate(180deg); }
+
+
+/* ─── Models list (shown when section has >= 1 model) ─────────────── */
+
+.modelList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 16px 16px;
+}
+
+.modelListStatus {
+  padding: 10px 16px 14px;
+  font-size: 12px;
+  font-style: italic;
+  color: #5c7080;
+  text-align: center;
+}
+:global(.dark) .modelListStatus { color: #8a9ba8; }
+
+/* Card wrapper — div container that hosts two interactive children:
+   `.modelRowExpander` (covers most of the card; clicking expands the
+   row) and `.modelRowMenu` (ellipsis, opens a contextual menu — wiring
+   pending). Wrapper handles the visual chrome; children stay button-
+   semantic for proper a11y (no nested <button>s). `:focus-within`
+   forwards keyboard focus visuals from either child to the wrapper. */
+.modelRow {
+  display: flex;
+  align-items: center;
+  background: #fff;
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  overflow: hidden;
+  transition: border-color .12s ease, background .12s ease, box-shadow .12s ease;
+}
+.modelRow:hover {
+  border-color: #a7b6c2;
+  box-shadow: 0 1px 3px rgba(17, 20, 24, 0.06);
+}
+.modelRow:focus-within {
+  border-color: #2d72d2;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.18);
+}
+:global(.dark) .modelRow {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.10);
+}
+:global(.dark) .modelRow:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+/* The big clickable region inside the row card. Sized flex:1 so it
+   takes all the row width up to the menu button. Visually transparent
+   — the wrapping .modelRow owns the card chrome. */
+.modelRowExpander {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: transparent;
+  border: none;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.modelRowExpander:focus-visible {
+  outline: none;
+  /* Inner focus indicator handled by .modelRow's :focus-within above. */
+}
+
+.modelRowIcon {
+  color: #b6bcc4;
+  flex-shrink: 0;
+}
+:global(.dark) .modelRowIcon { color: rgba(255, 255, 255, 0.30); }
+
+.modelRowText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+}
+
+.modelRowName {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1c2127;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:global(.dark) .modelRowName { color: #f5f6f7; }
+
+.modelRowAs {
+  font-size: 12px;
+  color: #5c7080;
+  flex-shrink: 0;
+}
+:global(.dark) .modelRowAs { color: #8a9ba8; }
+
+/* Monospace chip for the alias — mirrors Foundry's `yesdvvp` badge. */
+.modelRowAlias {
+  display: inline-block;
+  padding: 1px 6px;
+  background: #f0f2f5;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  color: #1c2127;
+  flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:global(.dark) .modelRowAlias {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.10);
+  color: #d4d7dc;
+}
+
+.modelRowMenu {
+  width: 26px;
+  height: 26px;
+  margin: 0 6px 0 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #5c7080;
+  border-radius: 3px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background .12s ease, color .12s ease;
+  font-family: inherit;
+}
+.modelRowMenu:hover {
+  background: rgba(17, 20, 24, 0.06);
+  color: #1c2127;
+}
+.modelRowMenu:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.30);
+}
+:global(.dark) .modelRowMenu { color: #8a9ba8; }
+:global(.dark) .modelRowMenu:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d7dc;
+}
+
+
+/* ─── Expanded model card ─────────────────────────────────────────── */
+
+/* Expand/collapse animation lives on the wrapping .cardWrap (grid-
+   template-rows trick, same technique as the accordion subsections).
+   The card itself is just static visual chrome. */
+
+.modelCardExpanded {
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid #2d72d2;
+  border-radius: 4px;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.10);
+  overflow: hidden;
+}
+:global(.dark) .modelCardExpanded {
+  background: #1a1f28;
+  border-color: #4c90f0;
+  box-shadow: 0 0 0 2px rgba(76, 144, 240, 0.16);
+}
+
+/* Slot wrapper around the expanded card. ModelSlot toggles
+   .cardWrapOpen to animate the grid row template 0fr ↔ 1fr — same
+   pattern as `.pubAccCollapse` inside the accordion subsections so the
+   parent card and its sub-sections share one consistent feel. */
+.cardWrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.cardWrapOpen { grid-template-rows: 1fr; }
+.cardWrapInner { overflow: hidden; min-height: 0; }
+
+/* Same flex layout as .modelRow but no border (parent has it) and no
+   button affordance (this is just a header now). */
+.modelCardHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+
+/* Tabs row — Foundry-style pill underline with the active tab on a
+   white pill + subtle shadow. */
+.modelTabs {
+  display: flex;
+  gap: 6px;
+  padding: 0 12px 10px;
+}
+
+.modelTab {
+  flex: 1;
+  padding: 6px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 3px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #5c7080;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease, box-shadow .12s ease;
+}
+.modelTab:hover { color: #1c2127; }
+:global(.dark) .modelTab { color: #8a9ba8; }
+:global(.dark) .modelTab:hover { color: #d4d7dc; }
+
+.modelTabActive,
+.modelTabActive:hover {
+  background: #fff;
+  color: #1c2127;
+  box-shadow: 0 1px 3px rgba(17, 20, 24, 0.10), 0 0 0 1px #dce0e5;
+}
+:global(.dark) .modelTabActive,
+:global(.dark) .modelTabActive:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #f5f6f7;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.10);
+}
+
+.modelTabBody {
+  padding: 0 12px 12px;
+}
+
+.modelTab:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.30);
+}
+
+
+/* ─── Snippet picker (dropdown) ───────────────────────────────────── */
+
+.snippetPickerWrap {
+  position: relative;
+}
+
+.snippetPickerBtn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  background: #fff;
+  border: 1px solid #2d72d2;
+  border-radius: 3px;
+  font-size: 12.5px;
+  font-family: inherit;
+  color: #1c2127;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color .12s ease, box-shadow .12s ease;
+}
+.snippetPickerBtn:hover { border-color: #215db0; }
+.snippetPickerBtn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.22);
+}
+:global(.dark) .snippetPickerBtn {
+  background: #14181d;
+  color: #f5f6f7;
+  border-color: #4c90f0;
+}
+
+.snippetPickerPlaceholder { color: #5c7080; }
+:global(.dark) .snippetPickerPlaceholder { color: #8a9ba8; }
+
+.snippetPickerValue {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Portal-rendered dropdown — escapes the expanded card's overflow:hidden
+   so the menu is never clipped. Position is computed from the trigger
+   button's getBoundingClientRect() in JS. */
+.snippetMenuFloating {
+  position: fixed;
+  z-index: 10000;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: #fff;
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  box-shadow: 0 8px 24px rgba(17, 20, 24, 0.16);
+  animation: snippetMenuIn 120ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+:global(.dark) .snippetMenuFloating {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.10);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+@keyframes snippetMenuIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.snippetMenuItem {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 3px;
+  font-size: 12.5px;
+  color: #1c2127;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: background .12s ease;
+}
+.snippetMenuItem:hover { background: #f0f2f5; }
+:global(.dark) .snippetMenuItem { color: #d4d7dc; }
+:global(.dark) .snippetMenuItem:hover { background: rgba(255, 255, 255, 0.06); }
+
+.snippetMenuItemActive,
+.snippetMenuItemActive:hover {
+  background: #e6f0ff;
+  color: #2d72d2;
+  font-weight: 600;
+}
+:global(.dark) .snippetMenuItemActive,
+:global(.dark) .snippetMenuItemActive:hover {
+  background: rgba(76, 144, 240, 0.14);
+  color: #4c90f0;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   PublishAccordionView — three independent collapsibles that render
+   under the SnippetPicker when "Publish model version" is selected.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.pubAccordion {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+}
+
+
+/* ─── "For version:" row (Download view, above the accordions) ───── */
+
+.downloadVersionRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 6px 0;
+}
+
+.downloadVersionLabel {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #1c2127;
+  flex-shrink: 0;
+}
+:global(.dark) .downloadVersionLabel { color: #f5f6f7; }
+
+.downloadVersionPicker {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  max-width: 200px;
+}
+
+/* Narrower visual variant of .snippetPickerBtn — same border + chevron
+   pattern but compact for the inline version field. */
+.downloadVersionBtn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  background: #fff;
+  border: 1px solid #2d72d2;
+  border-radius: 3px;
+  font-size: 12px;
+  font-family: inherit;
+  color: #1c2127;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color .12s ease, box-shadow .12s ease;
+}
+.downloadVersionBtn:hover { border-color: #215db0; }
+.downloadVersionBtn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.22);
+}
+:global(.dark) .downloadVersionBtn {
+  background: #14181d;
+  color: #f5f6f7;
+  border-color: #4c90f0;
+}
+
+.downloadVersionValue {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Version metadata line shown under the Get-reference card:
+   "v3 · 124 MB · sha256: a7f3…" — tabular-nums so multi-row context
+   feels uniform; the sha256 prefix has title="…" with the full hash. */
+.downloadVersionMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0 2px;
+  font-size: 11px;
+  color: #5c7080;
+  font-variant-numeric: tabular-nums;
+}
+:global(.dark) .downloadVersionMeta { color: #8a9ba8; }
+
+.downloadVersionMetaDot {
+  color: #b6bcc4;
+}
+
+/* Browser-side direct download CTA inside the Download accordion.
+   Sits between the snippet card and the "initialize adapter" guidance
+   so the user has the choice: snippet for kernel workflows, button
+   for ad-hoc inspection on their own machine. */
+.downloadDirectRow {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.downloadDirectBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: transparent;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  color: #2d72d2;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .12s ease, border-color .12s ease;
+}
+.downloadDirectBtn:hover:not(:disabled) {
+  background: #f0f6ff;
+  border-color: #2d72d2;
+}
+.downloadDirectBtn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.30);
+}
+.downloadDirectBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+:global(.dark) .downloadDirectBtn {
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #4c90f0;
+}
+:global(.dark) .downloadDirectBtn:hover:not(:disabled) {
+  background: rgba(76, 144, 240, 0.10);
+  border-color: #4c90f0;
+}
+
+.pubAccItem {
+  border-top: 1px solid #eff1f3;
+}
+.pubAccItem:last-child { border-bottom: 1px solid #eff1f3; }
+:global(.dark) .pubAccItem { border-top-color: rgba(255, 255, 255, 0.06); }
+:global(.dark) .pubAccItem:last-child { border-bottom-color: rgba(255, 255, 255, 0.06); }
+
+.pubAccHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 10px 4px;
+  background: transparent;
+  border: none;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1c2127;
+  text-align: left;
+  cursor: pointer;
+  transition: color .12s ease;
+}
+.pubAccHeader:hover { color: #2d72d2; }
+.pubAccHeader:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.30);
+  border-radius: 2px;
+}
+:global(.dark) .pubAccHeader { color: #f5f6f7; }
+:global(.dark) .pubAccHeader:hover { color: #4c90f0; }
+
+.pubAccItemOpen .pubAccHeader { color: #1c2127; }
+:global(.dark) .pubAccItemOpen .pubAccHeader { color: #f5f6f7; }
+
+.pubAccTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Inline monospace chip inside the header — "Install [node-sdk]". */
+.pubAccChip {
+  display: inline-block;
+  padding: 1px 6px;
+  background: #f0f2f5;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  color: #1c2127;
+}
+:global(.dark) .pubAccChip {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.10);
+  color: #d4d7dc;
+}
+
+.pubAccHeaderRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Green completion badge — appears after the Install step is run. */
+.pubAccCheckBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #1c8f5a;
+}
+:global(.dark) .pubAccCheckBadge { color: #43c87f; }
+
+.pubAccChevron {
+  color: #5c7080;
+  transition: transform .15s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.pubAccChevronOpen { transform: rotate(180deg); }
+:global(.dark) .pubAccChevron { color: #8a9ba8; }
+
+/* Smooth expand/collapse via the CSS Grid `grid-template-rows` trick:
+   transition 0fr → 1fr on the wrapper animates the row's measured
+   height. The body stays in the DOM the whole time (no remount per
+   toggle) and the inner overflow:hidden clips content while the row
+   collapses. Works in all modern browsers without JS measurement. */
+.pubAccCollapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.pubAccCollapseOpen { grid-template-rows: 1fr; }
+
+.pubAccCollapseInner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* Body opacity animates in tandem so collapsed content is fully
+   transparent — avoids any flash while the row reaches 0fr. */
+.pubAccBody {
+  padding: 0 4px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  opacity: 0;
+  transition: opacity 180ms ease 40ms;
+}
+.pubAccCollapseOpen .pubAccBody {
+  opacity: 1;
+}
+
+.pubAccText {
+  margin: 0;
+  font-size: 12.5px;
+  color: #5c7080;
+  line-height: 1.55;
+}
+:global(.dark) .pubAccText { color: #8a9ba8; }
+
+.pubAccInlineCode {
+  display: inline-block;
+  padding: 1px 5px;
+  background: #f0f2f5;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  color: #1c2127;
+}
+:global(.dark) .pubAccInlineCode {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.10);
+  color: #d4d7dc;
+}
+
+/* Clickable file chip — opens <alias>_adapter.py in JupyterLab on click. */
+.pubAccFileChip {
+  display: inline-block;
+  padding: 1px 5px;
+  background: #f0f2f5;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  color: #1c2127;
+  cursor: pointer;
+  transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+.pubAccFileChip:hover {
+  background: #e6f0ff;
+  border-color: #2d72d2;
+  color: #2d72d2;
+}
+.pubAccFileChip:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.30);
+}
+:global(.dark) .pubAccFileChip {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.10);
+  color: #d4d7dc;
+}
+:global(.dark) .pubAccFileChip:hover {
+  background: rgba(76, 144, 240, 0.12);
+  border-color: #4c90f0;
+  color: #4c90f0;
+}
+
+.pubAccLink {
+  color: #2d72d2;
+  font-weight: 500;
+  text-decoration: none;
+}
+.pubAccLink:hover { text-decoration: underline; }
+:global(.dark) .pubAccLink { color: #4c90f0; }
+
+
+/* Code card — title bar + python/bash block. Visually echoes the
+   PublishSidebar code cards but tighter (designed for narrow sidebar). */
+.pubAccCodeCard {
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  overflow: hidden;
+  background: #fafbfc;
+}
+:global(.dark) .pubAccCodeCard {
+  background: #14181d;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.pubAccCodeHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-bottom: 1px solid #eff1f3;
+}
+:global(.dark) .pubAccCodeHeader { border-bottom-color: rgba(255, 255, 255, 0.06); }
+
+.pubAccCodeTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1c2127;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:global(.dark) .pubAccCodeTitle { color: #f5f6f7; }
+
+.pubAccCodeActions { display: inline-flex; gap: 2px; }
+
+.pubAccIconBtn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: #5c7080;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .12s ease, color .12s ease;
+}
+.pubAccIconBtn:hover { background: rgba(17, 20, 24, 0.06); color: #1c2127; }
+.pubAccIconBtn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.30);
+}
+:global(.dark) .pubAccIconBtn { color: #8a9ba8; }
+:global(.dark) .pubAccIconBtn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d7dc;
+}
+
+.pubAccCodeBlock {
+  margin: 0;
+  padding: 10px 12px;
+  background: transparent;
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  color: #1c2127;
+  white-space: pre;
+  overflow-x: auto;
+  line-height: 1.5;
+}
+:global(.dark) .pubAccCodeBlock { color: #d4d7dc; }
+
+
+/* Greyed-out option (e.g. Download for containerised models). Hover
+   override prevents the regular hover bg from kicking in. */
+.snippetMenuItemDisabled,
+.snippetMenuItemDisabled:hover {
+  color: #a7b6c2;
+  background: transparent;
+  cursor: not-allowed;
+}
+:global(.dark) .snippetMenuItemDisabled,
+:global(.dark) .snippetMenuItemDisabled:hover {
+  color: rgba(255, 255, 255, 0.30);
+  background: transparent;
+}
+
+
+/* ─── Deployments empty state ─────────────────────────────────────── */
+
+.deploymentsEmpty {
+  margin: 8px 4px 4px;
+  font-size: 12px;
+  color: #5c7080;
+  line-height: 1.55;
+}
+:global(.dark) .deploymentsEmpty { color: #8a9ba8; }
+
+
+/* ─── Collapse footer ─────────────────────────────────────────────── */
+
+.collapseFooter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 10px;
+  background: #f8f9fa;
+  border: none;
+  border-top: 1px solid #eff1f3;
+  color: #2d72d2;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .12s ease;
+}
+.collapseFooter:hover { background: #eff2f5; }
+:global(.dark) .collapseFooter {
+  background: rgba(255, 255, 255, 0.02);
+  border-top-color: rgba(255, 255, 255, 0.05);
+  color: #4c90f0;
+}
+:global(.dark) .collapseFooter:hover { background: rgba(255, 255, 255, 0.04); }
+
+
+/* ─── Section empty state ─────────────────────────────────────────── */
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 16px 24px 24px;
+  gap: 14px;
+}
+
+.emptyIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #b6bcc4;
+  opacity: 0.9;
+}
+:global(.dark) .emptyIcon { color: rgba(255, 255, 255, 0.20); }
+
+.emptyDesc {
+  margin: 0;
+  font-size: 12.5px;
+  color: #5c7080;
+  line-height: 1.55;
+}
+:global(.dark) .emptyDesc { color: #8a9ba8; }
+
+.emptyDescLink {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #2d72d2;
+  font-size: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  border-radius: 2px;
+}
+.emptyDescLink:hover { text-decoration: underline; }
+.emptyDescLink:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.30);
+}
+:global(.dark) .emptyDescLink { color: #4c90f0; }
+
+/* Outlined "Add model" / "Import a Node-provided model" CTA — blue
+   border + blue text, white fill, plus-icon prefix. Subtle lift on
+   hover so the button reads as the primary affordance in the empty
+   state. */
+.emptyCta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border: 1px solid #2d72d2;
+  background: #fff;
+  color: #2d72d2;
+  border-radius: 3px;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .12s ease, box-shadow .12s ease, transform .12s ease;
+}
+.emptyCta:hover {
+  background: #f0f6ff;
+  box-shadow: 0 1px 3px rgba(45, 114, 210, 0.18);
+}
+.emptyCta:active { transform: translateY(1px); }
+.emptyCta:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.30);
+}
+:global(.dark) .emptyCta {
+  background: transparent;
+  border-color: #4c90f0;
+  color: #4c90f0;
+}
+:global(.dark) .emptyCta:hover {
+  background: rgba(76, 144, 240, 0.08);
+  box-shadow: 0 1px 3px rgba(76, 144, 240, 0.24);
+}
+
+
+/* ─── Footer card (sticky, decorative) ────────────────────────────── */
+
+.footer {
+  flex-shrink: 0;
+  margin: 12px 14px 14px;
+  padding: 12px 14px;
+  background: #fff;
+  border: 1px solid #dce0e5;
+  border-radius: 6px;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.6) inset,
+    0 4px 12px rgba(17, 20, 24, 0.06);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  position: relative;
+  overflow: hidden;
+}
+:global(.dark) .footer {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.04) inset,
+    0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.footerLeft {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 1;
+}
+
+.footerTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1c2127;
+  line-height: 1.3;
+}
+:global(.dark) .footerTitle { color: #f5f6f7; }
+
+.footerCta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 6px 12px;
+  border: 1px solid #dce0e5;
+  background: #fff;
+  color: #1c2127;
+  border-radius: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .12s ease, border-color .12s ease;
+}
+.footerCta:hover { background: #f0f2f5; border-color: #a7b6c2; }
+.footerCta:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.30);
+}
+:global(.dark) .footerCta {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #d4d7dc;
+}
+:global(.dark) .footerCta:hover {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.footerIllo {
+  flex-shrink: 0;
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════
+   AddModelMenu — small 2-option popover anchored under the "Add ▾"
+   button. Right-aligned to the trigger.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.popMenu {
+  position: fixed;
+  z-index: 10000;
+  background: #fff;
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  box-shadow: 0 8px 24px rgba(17, 20, 24, 0.18);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  animation: popMenuIn 120ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+:global(.dark) .popMenu {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.10);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+@keyframes popMenuIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.popMenuItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 3px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #1c2127;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  transition: background .12s ease;
+}
+.popMenuItem:hover { background: #f0f2f5; }
+:global(.dark) .popMenuItem { color: #d4d7dc; }
+:global(.dark) .popMenuItem:hover { background: rgba(255, 255, 255, 0.06); }
+
+
+/* ═══════════════════════════════════════════════════════════════════
+   NodeProvidedPicker — big 2-column popover (catalogue + detail).
+   ═══════════════════════════════════════════════════════════════════ */
+
+.npPicker {
+  position: fixed;
+  z-index: 10000;
+  display: flex;
+  background: #fff;
+  border: 1px solid #dce0e5;
+  border-radius: 6px;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.6) inset,
+    0 12px 36px rgba(17, 20, 24, 0.18),
+    0 2px 6px rgba(17, 20, 24, 0.08);
+  overflow: hidden;
+  animation: popMenuIn 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+:global(.dark) .npPicker {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.10);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.04) inset,
+    0 12px 36px rgba(0, 0, 0, 0.55),
+    0 2px 6px rgba(0, 0, 0, 0.30);
+}
+
+
+/* ─── Left pane: search + list ─── */
+.npList {
+  width: 220px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid #eff1f3;
+  background: #fafbfc;
+}
+:global(.dark) .npList {
+  background: #14181d;
+  border-right-color: rgba(255, 255, 255, 0.06);
+}
+
+.npSearch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 12px;
+  border-bottom: 1px solid #eff1f3;
+  color: #5c7080;
+}
+:global(.dark) .npSearch {
+  border-bottom-color: rgba(255, 255, 255, 0.05);
+  color: #8a9ba8;
+}
+.npSearch input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  font-size: 12px;
+  color: #1c2127;
+  font-family: inherit;
+}
+.npSearch input::placeholder { color: #8a9ba8; }
+:global(.dark) .npSearch input { color: #f5f6f7; }
+
+.npListBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 0 6px;
+}
+
+.npGroupLabel {
+  padding: 8px 12px 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #8a9ba8;
+}
+:global(.dark) .npGroupLabel { color: #5c7080; }
+
+.npListItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 12px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background .1s ease;
+}
+.npListItem:hover { background: rgba(17, 20, 24, 0.04); }
+:global(.dark) .npListItem:hover { background: rgba(255, 255, 255, 0.04); }
+
+.npListItemActive,
+.npListItemActive:hover {
+  background: #e6f0ff;
+}
+:global(.dark) .npListItemActive,
+:global(.dark) .npListItemActive:hover {
+  background: rgba(76, 144, 240, 0.14);
+}
+
+.npListItemText {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.npListItemName {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1c2127;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:global(.dark) .npListItemName { color: #f5f6f7; }
+
+.npListItemMeta {
+  font-size: 11px;
+  color: #5c7080;
+}
+:global(.dark) .npListItemMeta { color: #8a9ba8; }
+
+.npDot { color: #b6bcc4; margin: 0 2px; }
+
+.npListEmpty {
+  padding: 18px 14px;
+  font-size: 12px;
+  color: #8a9ba8;
+  text-align: center;
+}
+
+
+/* ─── Right pane: detail ─── */
+.npDetail {
+  flex: 1;
+  min-width: 0;
+  padding: 14px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.npDetailHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.npDetailHeaderText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.npDetailName {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1c2127;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:global(.dark) .npDetailName { color: #f5f6f7; }
+
+.npDetailProvider {
+  font-size: 11px;
+  color: #5c7080;
+}
+:global(.dark) .npDetailProvider { color: #8a9ba8; }
+
+.npDetailLink {
+  width: 26px;
+  height: 26px;
+  border-radius: 3px;
+  background: transparent;
+  border: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #2d72d2;
+  cursor: pointer;
+  transition: background .12s ease;
+}
+.npDetailLink:hover { background: rgba(45, 114, 210, 0.08); }
+.npDetailLink:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.30);
+}
+:global(.dark) .npDetailLink { color: #4c90f0; }
+:global(.dark) .npDetailLink:hover { background: rgba(76, 144, 240, 0.12); }
+
+
+/* Chip grid — Model Class / Cost / Speed columns. Tighter padding so
+   the spec sheet fits comfortably under the header. */
+.npChipGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 0;
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  overflow: hidden;
+}
+:global(.dark) .npChipGrid { border-color: rgba(255, 255, 255, 0.08); }
+
+.npChipCol {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 6px;
+  border-right: 1px solid #eff1f3;
+}
+.npChipCol:last-child { border-right: none; }
+:global(.dark) .npChipCol { border-right-color: rgba(255, 255, 255, 0.05); }
+
+.npChipLabel {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #5c7080;
+}
+:global(.dark) .npChipLabel { color: #8a9ba8; }
+
+.npChip {
+  display: inline-block;
+  padding: 2px 9px;
+  background: #e6f4ec;
+  color: #1c8f5a;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+}
+:global(.dark) .npChip {
+  background: rgba(34, 197, 94, 0.16);
+  color: #43c87f;
+}
+
+
+/* Property rows — label left, value right. Slimmer rows + monospace
+   value so context-window numbers align neatly. */
+.npPropList {
+  display: flex;
+  flex-direction: column;
+}
+.npPropRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 0;
+  font-size: 12px;
+  border-bottom: 1px solid #eff1f3;
+}
+.npPropRow:last-child { border-bottom: none; }
+:global(.dark) .npPropRow { border-bottom-color: rgba(255, 255, 255, 0.05); }
+
+.npPropLabel { color: #5c7080; }
+:global(.dark) .npPropLabel { color: #8a9ba8; }
+
+.npPropValue {
+  color: #1c2127;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+:global(.dark) .npPropValue { color: #f5f6f7; }
+
+
+/* Similar models list. */
+.npSimilarTitle {
+  margin: 4px 0 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .npSimilarTitle { color: #f5f6f7; }
+
+.npSimilarList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.npSimilarItem {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 8px;
+  background: transparent;
+  border: none;
+  border-radius: 3px;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background .1s ease;
+}
+.npSimilarItem:hover { background: rgba(17, 20, 24, 0.04); }
+.npSimilarItem:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.30);
+}
+:global(.dark) .npSimilarItem:hover { background: rgba(255, 255, 255, 0.04); }
+
+.npSimilarText {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.npSimilarName {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .npSimilarName { color: #f5f6f7; }
+
+.npSimilarReason {
+  font-size: 11px;
+  color: #5c7080;
+}
+:global(.dark) .npSimilarReason { color: #8a9ba8; }
+
+
+/* Shared provider-icon avatar (round, tinted). */
+.npProvIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════
+   CreateModelModal — Foundry-style "Create model" dialog.
+   Posts to POST /api/ml/models (same endpoint as MLClassicTab).
+   ═══════════════════════════════════════════════════════════════════ */
+
+.cmOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(17, 20, 24, 0.45);
+  z-index: 10001;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  animation: cmOverlayIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes cmOverlayIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.cmCard {
+  width: 520px;
+  max-width: 100%;
+  max-height: 90vh;
+  background: #fff;
+  border-radius: 4px;
+  box-shadow: 0 16px 48px rgba(17, 20, 24, 0.30);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: cmCardIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+:global(.dark) .cmCard {
+  background: #1a1f28;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
+}
+
+@keyframes cmCardIn {
+  from { opacity: 0; transform: translateY(-6px) scale(0.99); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.cmHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid #eff1f3;
+}
+:global(.dark) .cmHeader { border-bottom-color: rgba(255, 255, 255, 0.05); }
+
+.cmTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .cmTitle { color: #f5f6f7; }
+
+.cmClose {
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: transparent;
+  color: #5c7080;
+  cursor: pointer;
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .12s ease, color .12s ease;
+}
+.cmClose:hover:not(:disabled) {
+  background: rgba(17, 20, 24, 0.06);
+  color: #1c2127;
+}
+.cmClose:disabled { opacity: 0.4; cursor: not-allowed; }
+:global(.dark) .cmClose { color: #8a9ba8; }
+:global(.dark) .cmClose:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d7dc;
+}
+
+
+/* ─── Body ─── */
+.cmBody {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.cmField { display: flex; flex-direction: column; gap: 6px; }
+
+.cmLabel {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .cmLabel { color: #f5f6f7; }
+
+/* Input row — mountain icon prefix + name field, focus ring matches
+   Foundry's blue-glow outline. */
+.cmInputRow {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 0 10px;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  background: #fff;
+  transition: border-color .12s ease, box-shadow .12s ease;
+}
+.cmInputRow:focus-within {
+  border-color: #2d72d2;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.18);
+}
+:global(.dark) .cmInputRow {
+  background: #14181d;
+  border-color: rgba(255, 255, 255, 0.10);
+}
+:global(.dark) .cmInputRow:focus-within {
+  border-color: #4c90f0;
+  box-shadow: 0 0 0 2px rgba(76, 144, 240, 0.22);
+}
+
+.cmInputIcon {
+  color: #8B5CF6;
+  flex-shrink: 0;
+  margin-right: 8px;
+}
+
+.cmInput {
+  flex: 1;
+  padding: 8px 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #1c2127;
+  font-size: 13px;
+  font-family: inherit;
+}
+.cmInput::placeholder { color: #8a9ba8; }
+:global(.dark) .cmInput { color: #f5f6f7; }
+
+.cmError {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #c23030;
+}
+:global(.dark) .cmError { color: #f06868; }
+
+
+/* Location row — disabled-looking picker + Browse button. */
+.cmLocationRow {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.cmLocationPicker {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  background: #fff;
+  color: #1c2127;
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color .12s ease, box-shadow .12s ease;
+}
+.cmLocationPicker:hover:not(:disabled) {
+  border-color: #a7b6c2;
+}
+.cmLocationPicker:focus-visible {
+  outline: none;
+  border-color: #2d72d2;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.18);
+}
+.cmLocationPicker:disabled {
+  background: #f6f7f9;
+  cursor: not-allowed;
+}
+:global(.dark) .cmLocationPicker {
+  background: #14181d;
+  border-color: rgba(255, 255, 255, 0.10);
+  color: #f5f6f7;
+}
+:global(.dark) .cmLocationPicker:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.20);
+}
+
+.cmLocationValue {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmLocationPlaceholder {
+  flex: 1;
+  color: #8a9ba8;
+  font-style: italic;
+}
+
+.cmBrowseBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid #dce0e5;
+  background: #fff;
+  color: #1c2127;
+  border-radius: 3px;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .12s ease;
+}
+.cmBrowseBtn:hover:not(:disabled) { background: #f0f2f5; }
+.cmBrowseBtn:disabled { opacity: 0.55; cursor: not-allowed; }
+:global(.dark) .cmBrowseBtn {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.10);
+  color: #d4d7dc;
+}
+
+
+/* ─── Footer ─── */
+.cmFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid #eff1f3;
+  background: #fafbfc;
+}
+:global(.dark) .cmFooter {
+  border-top-color: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.cmCancelBtn {
+  padding: 7px 16px;
+  border-radius: 3px;
+  border: 1px solid #dce0e5;
+  background: #fff;
+  color: #1c2127;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .12s ease;
+}
+.cmCancelBtn:hover:not(:disabled) { background: #f0f2f5; }
+.cmCancelBtn:disabled { opacity: 0.5; cursor: not-allowed; }
+:global(.dark) .cmCancelBtn {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.10);
+  color: #d4d7dc;
+}
+:global(.dark) .cmCancelBtn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+/* Save — green primary action matching Foundry's mock. Disabled state
+   is the desaturated mint pill shown when the name is empty. */
+.cmSaveBtn {
+  padding: 7px 22px;
+  border: none;
+  border-radius: 3px;
+  background: #1c8f5a;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .15s ease;
+}
+.cmSaveBtn:hover:not(:disabled) { background: #157048; }
+.cmSaveBtn:disabled {
+  background: #b9dec9;
+  color: #fff;
+  cursor: not-allowed;
+}
+:global(.dark) .cmSaveBtn:disabled {
+  background: rgba(34, 197, 94, 0.30);
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* Modal-over-modal layer for the location picker. Higher z-index than
+   the create-model overlay so it eats clicks while the picker is open. */
+.cmPickerLayer {
+  position: fixed;
+  inset: 0;
+  z-index: 10100;
+}
+
+
+/* ─── Step 2/3 shared header (Back chevron, no X) ─── */
+.cmStepHeader {
+  display: flex;
+  align-items: center;
+  padding: 12px 18px 4px;
+  border-bottom: 1px solid #eff1f3;
+}
+:global(.dark) .cmStepHeader { border-bottom-color: rgba(255, 255, 255, 0.05); }
+
+.cmBackBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 2px;
+  margin: 0;
+  background: none;
+  border: none;
+  color: #2d72d2;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  border-radius: 3px;
+}
+.cmBackBtn:hover { text-decoration: underline; }
+:global(.dark) .cmBackBtn { color: #4c90f0; }
+
+.cmStepTitle {
+  margin: 0 0 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .cmStepTitle { color: #f5f6f7; }
+
+.cmStepFooter {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+/* Plain text input (no icon prefix) — used by the alias step. */
+.cmPlainInput {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #2d72d2;
+  border-radius: 3px;
+  background: #fff;
+  color: #1c2127;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.14);
+  box-sizing: border-box;
+}
+:global(.dark) .cmPlainInput {
+  background: #14181d;
+  color: #f5f6f7;
+  border-color: #4c90f0;
+  box-shadow: 0 0 0 2px rgba(76, 144, 240, 0.22);
+}
+
+.cmHelp {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #5c7080;
+  line-height: 1.45;
+}
+:global(.dark) .cmHelp { color: #8a9ba8; }
+
+/* Generic blue primary used by Create (alias step) and Done (publish step). */
+.cmPrimaryBtn {
+  padding: 7px 22px;
+  border: none;
+  border-radius: 3px;
+  background: #2d72d2;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .15s ease;
+}
+.cmPrimaryBtn:hover:not(:disabled) { background: #215db0; }
+.cmPrimaryBtn:disabled {
+  background: rgba(45, 114, 210, 0.35);
+  cursor: not-allowed;
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════
+   Publish step — 3 sub-sections with code-snippet cards.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.cmPublishBody { gap: 18px; }
+
+.cmPublishTitleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cmShareBtn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: #5c7080;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .12s ease, color .12s ease;
+}
+.cmShareBtn:hover { background: rgba(17, 20, 24, 0.06); color: #1c2127; }
+:global(.dark) .cmShareBtn { color: #8a9ba8; }
+:global(.dark) .cmShareBtn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d7dc;
+}
+
+.cmPubStep { display: flex; flex-direction: column; gap: 8px; }
+
+.cmPubStepTitle {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .cmPubStepTitle { color: #f5f6f7; }
+
+.cmPubText {
+  margin: 0;
+  font-size: 12.5px;
+  color: #1c2127;
+  line-height: 1.55;
+}
+:global(.dark) .cmPubText { color: #d4d7dc; }
+
+.cmInlineCode {
+  display: inline-block;
+  padding: 1px 6px;
+  background: #f0f2f5;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  color: #1c2127;
+  vertical-align: baseline;
+}
+:global(.dark) .cmInlineCode {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.10);
+  color: #d4d7dc;
+}
+
+/* Clickable variant — opens the file in JupyterLab on click. */
+.cmInlineCodeBtn {
+  display: inline-block;
+  padding: 1px 6px;
+  background: #f0f2f5;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  color: #1c2127;
+  vertical-align: baseline;
+  cursor: pointer;
+  transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+.cmInlineCodeBtn:hover {
+  background: #e6f0ff;
+  border-color: #2d72d2;
+  color: #2d72d2;
+}
+:global(.dark) .cmInlineCodeBtn {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.10);
+  color: #d4d7dc;
+}
+:global(.dark) .cmInlineCodeBtn:hover {
+  background: rgba(76, 144, 240, 0.12);
+  border-color: #4c90f0;
+  color: #4c90f0;
+}
+
+.cmPubLink {
+  color: #2d72d2;
+  font-weight: 500;
+  text-decoration: none;
+}
+.cmPubLink:hover { text-decoration: underline; }
+:global(.dark) .cmPubLink { color: #4c90f0; }
+
+
+/* ─── Snippet card (header + code block) ─── */
+.cmCodeCard {
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  overflow: hidden;
+  background: #fafbfc;
+}
+:global(.dark) .cmCodeCard {
+  background: #14181d;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.cmCodeCardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid #eff1f3;
+}
+:global(.dark) .cmCodeCardHeader { border-bottom-color: rgba(255, 255, 255, 0.06); }
+
+.cmCodeCardTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .cmCodeCardTitle { color: #f5f6f7; }
+
+.cmCodeCardActions { display: inline-flex; gap: 2px; }
+
+.cmIconBtn {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: #5c7080;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .12s ease, color .12s ease;
+}
+.cmIconBtn:hover { background: rgba(17, 20, 24, 0.06); color: #1c2127; }
+:global(.dark) .cmIconBtn { color: #8a9ba8; }
+:global(.dark) .cmIconBtn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d7dc;
+}
+
+.cmCodeBlock {
+  margin: 0;
+  padding: 12px 14px;
+  background: transparent;
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: #1c2127;
+  white-space: pre;
+  overflow-x: auto;
+  line-height: 1.5;
+}
+:global(.dark) .cmCodeBlock { color: #d4d7dc; }
+
+
+/* Python syntax accents — match the other code blocks in the app. */
+.cmPyKw  { color: #2d72d2; font-weight: 500; }
+.cmPyStr { color: #1c8f5a; }
+.cmPyCmt { color: #5c7080; font-style: italic; }
+.cmPyDec { color: #8B5CF6; }
+:global(.dark) .cmPyKw  { color: #4c90f0; }
+:global(.dark) .cmPyStr { color: #43c87f; }
+:global(.dark) .cmPyCmt { color: #8a9ba8; }
+:global(.dark) .cmPyDec { color: #a89ff7; }

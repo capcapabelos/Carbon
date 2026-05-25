@@ -113,19 +113,4 @@ def feature_importance(model: XGBoostRegressorModel) -> list[dict[str, Any]]:
 Model = XGBoostRegressorModel
 
 
-def adopt(loaded: Any) -> XGBoostRegressorModel:
-    """Wrap a raw ``XGBRegressor`` into the registry's wrapper."""
-    if isinstance(loaded, XGBoostRegressorModel):
-        return loaded
-    from ._adopt_helpers import ensure_or_typeerror, extract_feature_names
-    ensure_or_typeerror(loaded, XGBRegressor, "XGBoostRegressorModel")
-    return XGBoostRegressorModel(
-        booster=loaded,
-        feature_names=extract_feature_names(loaded),
-    )
-
-
-__all__ = [
-    "Model", "XGBoostRegressorModel",
-    "fit", "predict", "evaluate", "feature_importance", "adopt",
-]
+__all__ = ["Model", "XGBoostRegressorModel", "fit", "predict", "evaluate", "feature_importance"]

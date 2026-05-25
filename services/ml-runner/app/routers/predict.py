@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import time
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -41,6 +42,7 @@ from ..schemas import (
     PredictResponseAnomaly,
     PredictResponseClassification,
     PredictResponseClustering,
+    PredictResponseCustom,
     PredictResponseRegression,
     SupportedAlgorithm,
     SupportedTask,
@@ -62,8 +64,9 @@ from ..serving.errors import (
     TaskMismatchError,
     UnknownAlgorithmError,
 )
-from ..serving.alias_resolver import AliasResolver
+from ..serving.alias_resolver import AliasResolver, ResolvedAlias
 from ..serving.model_cache import ModelCache, ModelCacheKey
+from ..serving.user_adapter import UserAdapterLoadError, load_user_adapter
 from ..serving.schema_validator import SchemaMismatchError as ValidatorSchemaMismatch
 from ..serving.schema_validator import ValidationMode, validate_instances
 from ..serving.signed_url import SignedUrlError, mint_signed_download_url
@@ -111,6 +114,35 @@ class _AliasReq:
 
 
 # ──────────────────────────────────────────────────────────────────
+# User-adapter cache (Approach A — Phase 2)
+# ──────────────────────────────────────────────────────────────────
+#
+# Module-level dict keyed on ``(workspace_id, model_id, version_number)``.
+# Values are loaded ``BaseAdapter`` instances ready to ``.predict()``.
+#
+# Why a plain dict instead of going through ModelCache:
+#   * Loading a user adapter is a download (.py + bytes) + exec() +
+#     deserialize() — a different shape than ModelCache's single-file
+#     download + joblib.load(). Reusing ModelCache would require either
+#     a second method on it or extending the load_fn protocol.
+#   * The number of distinct user-adapter versions in any one runner is
+#     small in practice (one per published notebook). LRU eviction
+#     isn't the dominant concern — correctness of invalidation on
+#     re-publish or archival is.
+#   * Easy to swap to a proper LRU + invalidator hookup later without
+#     touching consumers — this is intentionally a thin contract.
+_user_adapter_cache: dict[tuple[str, str, int], Any] = {}
+
+
+def _evict_user_adapter_cache_for_version(version_id: str) -> None:  # noqa: ARG001 — exposed for future invalidator hookup
+    """Placeholder hook so :class:`CacheInvalidator` can clear stale
+    user adapters when a version is archived. The current cache is
+    keyed on ``(workspace_id, model_id, version_number)`` not
+    ``version_id``, so a full scan is required; defer wiring until the
+    invalidator surface is touched."""
+
+
+# ──────────────────────────────────────────────────────────────────
 # HTTP status mapping
 # ──────────────────────────────────────────────────────────────────
 
@@ -125,6 +157,8 @@ _STATUS_BY_CODE: dict[str, int] = {
     # M4 additions
     "ALIAS_NOT_FOUND":        404,
     "SCHEMA_MISMATCH":        400,
+    # Approach A — user-adapter path
+    "USER_ADAPTER_LOAD_FAILED": 500,
 }
 
 
@@ -410,7 +444,6 @@ async def post_predict(body: PredictRequest, request: Request) -> Any:
             signed_url=body.model_download_url,
             expected_sha256=body.expected_sha256,
             expected_class=expected_class,
-            adopt_fn=getattr(adapter, "adopt", None),
         )
     except StorageDownloadError as err:
         return _error_response(ModelDownloadFailedError(str(err)))
@@ -468,6 +501,186 @@ async def post_predict(body: PredictRequest, request: Request) -> Any:
 # ──────────────────────────────────────────────────────────────────
 # M4 — POST /predict/alias
 # ──────────────────────────────────────────────────────────────────
+
+
+# ──────────────────────────────────────────────────────────────────
+# Approach A — Phase 2: user-adapter predict helper
+# ──────────────────────────────────────────────────────────────────
+
+
+async def _predict_user_adapter(
+    *,
+    body: PredictByAliasRequest,
+    resolved: ResolvedAlias,
+    settings: Any,
+    start_time: float,
+    alias_label: str,
+) -> JSONResponse:
+    """Predict path for versions that shipped a user-defined adapter.
+
+    Flow (cache miss):
+      1. Mint signed URLs for adapter.py + model bytes.
+      2. Download both to deterministic local files.
+      3. ``load_user_adapter()`` exec's source + deserialises bytes.
+      4. Cache the resulting instance in ``_user_adapter_cache``.
+      5. Invoke ``instance.predict(body.instances)``.
+      6. Wrap result in :class:`PredictResponseCustom`.
+
+    Cache hit short-circuits steps 1-4. Errors at any step return the
+    appropriate ``_error_response`` and leave the cache untouched.
+
+    Schema validation is intentionally bypassed here: user adapters
+    declare their own input shape in ``adapter.schema()`` and the
+    contract is ``Any -> Any``. Adding it back is a follow-up that
+    requires reading the registry's stored signature_inputs for the
+    user-adapter path and threading it through.
+    """
+    assert resolved.adapter_source_path is not None  # has_user_adapter guard
+    assert resolved.adapter_class_name is not None
+
+    cache_key = (
+        str(body.workspace_id),
+        resolved.model_id,
+        resolved.version_number,
+    )
+
+    adapter_instance = _user_adapter_cache.get(cache_key)
+    cache_hit = adapter_instance is not None
+
+    if adapter_instance is None:
+        # Mint signed URLs — adapter.py is small, model bytes are
+        # checksum-verified against resolved.artifact_hash.
+        if not settings.supabase_url or not settings.supabase_service_role_key:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "code": "SERVICE_UNAVAILABLE",
+                    "message": (
+                        "SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are not set. "
+                        "Cannot mint download URL for user adapter."
+                    ),
+                },
+            )
+
+        try:
+            source_signed_url = await mint_signed_download_url(
+                supabase_url=settings.supabase_url,
+                service_key=settings.supabase_service_role_key,
+                bucket=settings.ml_models_bucket,
+                object_path=resolved.adapter_source_path,
+                ttl_seconds=settings.signed_url_ttl_seconds,
+            )
+            model_signed_url = await mint_signed_download_url(
+                supabase_url=settings.supabase_url,
+                service_key=settings.supabase_service_role_key,
+                bucket=settings.ml_models_bucket,
+                object_path=resolved.artifact_uri,
+                ttl_seconds=settings.signed_url_ttl_seconds,
+            )
+        except SignedUrlError as err:
+            return _error_response(ModelDownloadFailedError(
+                f"Failed to mint download URL for user adapter: {err}",
+            ))
+
+        # Local file paths — deterministic so a future LRU sweep can
+        # find them. Prefixed `user__` to keep them out of the
+        # ModelCache's filename namespace.
+        cache_dir = Path(settings.model_cache_dir)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        slug = f"user__{cache_key[0]}__{cache_key[1]}__v{cache_key[2]}"
+        source_path = cache_dir / f"{slug}.adapter.py"
+        model_path = cache_dir / f"{slug}.bin"
+
+        try:
+            from ..storage import download_file_from_signed_url
+            await download_file_from_signed_url(source_signed_url, source_path)
+            await download_file_from_signed_url(
+                model_signed_url,
+                model_path,
+                expected_sha256=resolved.artifact_hash,
+            )
+        except StorageDownloadError as err:
+            return _error_response(ModelDownloadFailedError(str(err)))
+
+        try:
+            adapter_instance = load_user_adapter(
+                source_path=source_path,
+                model_path=model_path,
+                class_name=resolved.adapter_class_name,
+            )
+        except UserAdapterLoadError as err:
+            logger.error(
+                "user adapter load failed",
+                extra={
+                    "model_name": body.model_name,
+                    "alias": body.alias,
+                    "class_name": resolved.adapter_class_name,
+                    "err": str(err),
+                },
+            )
+            predict_requests.labels(
+                path="alias", task="custom", code="USER_ADAPTER_LOAD_FAILED",
+            ).inc()
+            predict_latency.labels(path="alias").observe(time.monotonic() - start_time)
+            return _error_response(
+                ModelLoadFailedError(f"user adapter load failed: {err}"),
+            )
+
+        _user_adapter_cache[cache_key] = adapter_instance
+
+    # ── Invoke .predict(instances) ──
+    # The BaseAdapter contract is Any -> Any. We pass the raw instances
+    # list and let the user adapter shape its own input handling.
+    try:
+        raw_predictions = adapter_instance.predict(list(body.instances))
+    except Exception as err:  # noqa: BLE001 — adapter is user code
+        logger.exception(
+            "user adapter.predict failed",
+            extra={
+                "model_name": body.model_name,
+                "alias": body.alias,
+                "class_name": resolved.adapter_class_name,
+            },
+        )
+        predict_requests.labels(
+            path="alias", task="custom", code="PREDICT_FAILED",
+        ).inc()
+        predict_latency.labels(path="alias").observe(time.monotonic() - start_time)
+        return _error_response(PredictDispatchError(str(err)))
+
+    metrics_cache_hit.labels(hit="true" if cache_hit else "false").inc()
+
+    elapsed = time.monotonic() - start_time
+    predict_requests.labels(path="alias", task="custom", code="ok").inc()
+    predict_latency.labels(path="alias").observe(elapsed)
+
+    body_obj = PredictResponseCustom(
+        task="custom",
+        n_instances=len(body.instances),
+        model=PredictModelInfo(
+            id=resolved.model_id,  # type: ignore[arg-type]
+            version=resolved.version_number,
+            sha256=resolved.artifact_hash or "",
+            size_bytes=0,
+        ),
+        cache=PredictCacheInfo(hit=cache_hit),
+        predictions=raw_predictions,
+    )
+
+    duration_ms = round(elapsed * 1000)
+    return JSONResponse(
+        status_code=200,
+        content=body_obj.model_dump(mode="json"),
+        headers={
+            "X-Model-Name": body.model_name,
+            "X-Model-Version": str(resolved.version_number),
+            "X-Model-Alias": alias_label,
+            "X-Model-Adapter": resolved.adapter_class_name,
+            "X-Cache-Hit": "true" if cache_hit else "false",
+            "X-Predict-Duration-Ms": str(duration_ms),
+            "X-User-Adapter": "true",
+        },
+    )
 
 
 @router.post(
@@ -553,6 +766,22 @@ async def predict_via_alias(
             f"Alias '{body.alias}' not found for model '{body.model_name}' "
             f"in workspace '{body.workspace_id}'."
         ))
+
+    # ── 1b. Approach A — user-adapter branch ─────────────────────────
+    # Versions published via SDK publish() with a notebook-developed
+    # BaseAdapter subclass live entirely outside the algorithm registry.
+    # We download adapter.py + model bytes, exec() the source, and
+    # invoke instance.predict(instances) directly. Response shape is
+    # the generic "custom" variant — adapters return Any so there is
+    # no task↔result type check to perform.
+    if resolved.has_user_adapter:
+        return await _predict_user_adapter(
+            body=body,
+            resolved=resolved,
+            settings=settings,
+            start_time=_start,
+            alias_label=alias_label,
+        )
 
     # ── 2. Schema validation (signature-aware) ───────────────────────
     # M4 §8: read validation mode from X-ML-Validate header first;
@@ -662,7 +891,6 @@ async def predict_via_alias(
             signed_url=signed_url,
             expected_sha256=resolved.artifact_hash,
             expected_class=expected_class,
-            adopt_fn=getattr(adapter, "adopt", None),
             version_id=resolved.version_id,   # threads through for evict_by_version_id
         )
     except StorageDownloadError as err:

@@ -21,11 +21,11 @@ from .config import get_settings
 from .jobs import JobRegistry
 from .logging_setup import setup_logging
 from .pg import AsyncPgClient, create_pg_pool
+from .routers import deploy as deploy_router
 from .routers import jobs as jobs_router
 from .routers import materialize as materialize_router
 from .routers import predict as predict_router
 from .routers import train as train_router
-from .routers import validate as validate_router
 from .serving.alias_resolver import AliasResolver
 from fastapi.responses import PlainTextResponse
 from .serving.invalidator import CacheInvalidator
@@ -244,7 +244,7 @@ app.include_router(materialize_router.router)
 app.include_router(train_router.router)
 app.include_router(jobs_router.router)
 app.include_router(predict_router.router)
-app.include_router(validate_router.router)
+app.include_router(deploy_router.router)
 
 
 @app.get("/metrics")

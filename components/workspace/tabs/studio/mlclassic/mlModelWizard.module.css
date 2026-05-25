@@ -1328,6 +1328,7 @@
   transition: background .12s ease, color .12s ease;
 }
 .detailSidebarSubTab:hover { color: #1c2127; }
+:global(.dark) .detailSidebarSubTab:hover { color: #f5f6f7; }
 .detailSidebarSubTabActive {
   background: #fff;
   color: #1c2127;
@@ -1751,6 +1752,7 @@
 :global(.dark) .overviewRunsRow { border-bottom-color: rgba(255, 255, 255, 0.04); }
 :global(.dark) .overviewRunsRow:hover { background: rgba(255, 255, 255, 0.03); }
 :global(.dark) .overviewRunsRowActive { background: rgba(76, 144, 240, 0.10); }
+:global(.dark) .overviewRunsRowActive:hover { background: rgba(76, 144, 240, 0.16); }
 
 .overviewRunsCell {
   font-size: 13px;
@@ -2770,6 +2772,35 @@
   color: #f5f6f7;
 }
 :global(.dark) .detailVersionsAddBtn:hover { background: rgba(255, 255, 255, 0.05); }
+
+/* ── Sidebar "Create new version" CTA ──
+   Appears under the versions dropdown once a source has been picked
+   (container today). Same visual treatment as .detailVersionsAddBtn
+   but full-width to fit the narrow sidebar column. */
+.detailSidebarCreateBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin-top: 6px;
+  padding: 7px 12px;
+  border: 1px solid #c5cbd3;
+  background: #fff;
+  color: #1c2127;
+  border-radius: 3px;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .12s ease, border-color .12s ease;
+}
+.detailSidebarCreateBtn:hover { background: #f0f1f2; border-color: #8a9ba8; }
+:global(.dark) .detailSidebarCreateBtn {
+  background: #1c2127;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #f5f6f7;
+}
+:global(.dark) .detailSidebarCreateBtn:hover { background: rgba(255, 255, 255, 0.05); }
 
 /* ═══════════════════════════════════════════════════════════════════
    AddModelVersionModal — choose source for a new model version

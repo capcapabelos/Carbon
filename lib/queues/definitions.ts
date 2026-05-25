@@ -38,13 +38,6 @@ export const QUEUE_NAMES = {
   CHAIN_DISPATCH: 'chain-dispatch',
   // ML training (PR3 of ML infra rebuild) — submission API enqueues, worker delegates to runner.
   ML_TRAINING: 'ml-training',
-  // ML artifact validation (user-driven upload flow): upload-commit
-  // enqueues here; the validate-artifact worker calls ml-runner's
-  // /validate-artifact smoke-test then flips the version row to
-  // ready (or failed). attempts:3 because failures are typically
-  // transient (network, ml-runner restart) — a corrupt upload still
-  // ends in NOT_LOADABLE on every retry and lands as failed.
-  ML_VALIDATE_ARTIFACT: 'ml-validate-artifact',
   // Pipeline deploy (Phase A) — POST /deploy enqueues; deploy-worker
   // progresses tasks JSONB on `deployed_pipelines` and publishes
   // updates to Redis channel `deploy:<deploymentId>` for SSE.
@@ -79,16 +72,13 @@ const chainDispatchQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAM
 // ML training queue — runs can be long (minutes to hours). attempts:1 because the worker handles its own state machine via ml_training_runs.status; BullMQ retries would just confuse it. Failed runs surface as status='failed' with error filled in. Manual replay via /scripts/dlq-inspector.ts if needed.
 const mlTrainingQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.ML_TRAINING), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.ML_TRAINING).defaultJobOptions, attempts: 1, backoff: { type: 'fixed', delay: 5000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 24 * 3600, count: 500 }, removeOnFail: { age: 30 * 24 * 3600, count: 500 } } };
 
-// ML validate-artifact queue — short jobs (download + joblib.load, <30s typical). attempts:3 with backoff so transient ml-runner restarts / signed-URL flapping retry cleanly. Permanent failures (corrupt joblib) still write `status='failed'` after the BullMQ retries are exhausted via the worker's own try/catch path.
-const mlValidateArtifactQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.ML_VALIDATE_ARTIFACT), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.ML_VALIDATE_ARTIFACT).defaultJobOptions, attempts: 3, backoff: { type: 'exponential', delay: 4000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 24 * 3600, count: 500 }, removeOnFail: { age: 7 * 24 * 3600, count: 500 } } };
-
 // Pipeline deploy queue — same reasoning as ML: long-running runs whose canonical state lives in `deployed_pipelines.status`. attempts:1 so a BullMQ retry doesn't spawn a second materialisation against the same outputs (would create duplicate datasets). Failed deploys land as status='failed' with `error_message` filled in; replay via the UI (the user clicks Deploy again).
 const pipelineDeployQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.PIPELINE_DEPLOY), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.PIPELINE_DEPLOY).defaultJobOptions, attempts: 1, backoff: { type: 'fixed', delay: 5000 }, priority: JobPriority.HIGH, removeOnComplete: { age: 24 * 3600, count: 500 }, removeOnFail: { age: 7 * 24 * 3600, count: 500 } } };
 
 // QUEUE SINGLETONS
 let outlookWebhooksQueue: Queue | null = null; let persistenceQueue: Queue | null = null; let dataIngestionQueue: Queue | null = null; let workflowExecutionQueue: Queue | null = null; let profileSyncQueue: Queue | null = null; let hubspotPollingQueue: Queue | null = null;
 // let positionIngestionQueue: Queue | null = null; // no borrar
-let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null; let canvasWorkflowExecutionQueue: Queue | null = null; let graphImportQueue: Queue | null = null; let actionTypeExecutionQueue: Queue | null = null; let chainDispatchQueue: Queue | null = null; let mlTrainingQueue: Queue | null = null; let mlValidateArtifactQueue: Queue | null = null; let pipelineDeployQueue: Queue | null = null;
+let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null; let canvasWorkflowExecutionQueue: Queue | null = null; let graphImportQueue: Queue | null = null; let actionTypeExecutionQueue: Queue | null = null; let chainDispatchQueue: Queue | null = null; let mlTrainingQueue: Queue | null = null; let pipelineDeployQueue: Queue | null = null;
 
 // QUEUE GETTERS
 export const getProfileSyncQueue = (): Queue => { if (!profileSyncQueue) { profileSyncQueue = new Queue(QUEUE_NAMES.PROFILE_SYNC, profileSyncQueueConfig); profileSyncQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue initialized'); } return profileSyncQueue; };
@@ -111,7 +101,6 @@ export const getActionTypeExecutionQueue = (): Queue => { if (!actionTypeExecuti
 // Fase 6 — chain dispatch queue (event-driven action_type triggers).
 export const getChainDispatchQueue = (): Queue => { if (!chainDispatchQueue) { chainDispatchQueue = new Queue(QUEUE_NAMES.CHAIN_DISPATCH, chainDispatchQueueConfig); chainDispatchQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.CHAIN_DISPATCH }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.CHAIN_DISPATCH }, 'Queue initialized (Chain Dispatch)'); } return chainDispatchQueue; };
 export const getMLTrainingQueue = (): Queue => { if (!mlTrainingQueue) { mlTrainingQueue = new Queue(QUEUE_NAMES.ML_TRAINING, mlTrainingQueueConfig); mlTrainingQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.ML_TRAINING }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.ML_TRAINING }, 'Queue initialized (ML Training)'); } return mlTrainingQueue; };
-export const getMLValidateArtifactQueue = (): Queue => { if (!mlValidateArtifactQueue) { mlValidateArtifactQueue = new Queue(QUEUE_NAMES.ML_VALIDATE_ARTIFACT, mlValidateArtifactQueueConfig); mlValidateArtifactQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.ML_VALIDATE_ARTIFACT }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.ML_VALIDATE_ARTIFACT }, 'Queue initialized (ML Validate Artifact)'); } return mlValidateArtifactQueue; };
 export const getPipelineDeployQueue = (): Queue => { if (!pipelineDeployQueue) { pipelineDeployQueue = new Queue(QUEUE_NAMES.PIPELINE_DEPLOY, pipelineDeployQueueConfig); pipelineDeployQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.PIPELINE_DEPLOY }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.PIPELINE_DEPLOY }, 'Queue initialized (Pipeline Deploy)'); } return pipelineDeployQueue; };
 
 // AGGREGATE
@@ -125,7 +114,6 @@ export const getAllQueues = (): Queue[] => [
   getCanvasWorkflowExecutionQueue(), getGraphImportQueue(),
   getActionTypeExecutionQueue(),
   getMLTrainingQueue(),
-  getMLValidateArtifactQueue(),
   getPipelineDeployQueue(),
 ];
 
@@ -139,7 +127,7 @@ export const closeAllQueues = async (): Promise<void> => {
     neo4jSyncQueue, digitalTwinQueue,
     studioDigestQueue, studioTrainingPairsQueue, studioTrainingStatusQueue,
     canvasWorkflowExecutionQueue, graphImportQueue, actionTypeExecutionQueue,
-    mlTrainingQueue, mlValidateArtifactQueue, pipelineDeployQueue,
+    mlTrainingQueue, pipelineDeployQueue,
   ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
@@ -157,7 +145,6 @@ export const closeAllQueues = async (): Promise<void> => {
   studioDigestQueue = null; studioTrainingPairsQueue = null; studioTrainingStatusQueue = null;
   canvasWorkflowExecutionQueue = null; graphImportQueue = null;
   actionTypeExecutionQueue = null; mlTrainingQueue = null;
-  mlValidateArtifactQueue = null;
   pipelineDeployQueue = null;
 };
 
@@ -179,7 +166,6 @@ const getQueueMap = (): Record<string, () => Queue> => ({
   [QUEUE_NAMES.GRAPH_IMPORT]: getGraphImportQueue,
   [QUEUE_NAMES.ACTION_TYPE_EXECUTION]: getActionTypeExecutionQueue,
   [QUEUE_NAMES.ML_TRAINING]: getMLTrainingQueue,
-  [QUEUE_NAMES.ML_VALIDATE_ARTIFACT]: getMLValidateArtifactQueue,
   [QUEUE_NAMES.PIPELINE_DEPLOY]: getPipelineDeployQueue,
 });
 

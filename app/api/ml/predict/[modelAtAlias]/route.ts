@@ -144,7 +144,58 @@ export async function POST(
     } catch (err) {
       return registryErrorResponse(err);
     }
-    const { model, version, algorithm } = resolution;
+    const { model, aliasRow, version, algorithm } = resolution;
+
+    // ── 4a. Deployment-state gate (Foundry-parity Fase 4) ─────
+    // The alias row now carries a lifecycle state. /predict is only
+    // allowed when the deployment has been probed successfully. Any
+    // other state returns a precise error so the SDK + UI can react:
+    //
+    //   starting | pending  → 503 + Retry-After:5  (caller should poll)
+    //   disabled            → 503 + DEPLOYMENT_DISABLED  (operator killed)
+    //   failed              → 503 + DEPLOYMENT_FAILED    (probe error)
+    //   degraded            → serve (transient blip from re-probe; the
+    //                                next ok probe restores 'ready')
+    //   ready               → serve
+    //
+    // We surface last_health_error on failed so the caller doesn't have
+    // to make a second round-trip to /deploy/health for the diagnostic.
+    const state = aliasRow.deploymentState;
+    if (state === 'starting' || state === 'pending') {
+      return NextResponse.json(
+        {
+          error: 'DEPLOYMENT_NOT_READY',
+          message: `deployment is ${state} — probe in flight`,
+          deployment_state: state,
+        },
+        { status: 503, headers: { 'Retry-After': '5' } },
+      );
+    }
+    if (state === 'disabled') {
+      return NextResponse.json(
+        {
+          error: 'DEPLOYMENT_DISABLED',
+          message: 'deployment was disabled by an operator',
+          deployment_state: state,
+          disabled_at: aliasRow.disabledAt,
+          disabled_by: aliasRow.disabledBy,
+        },
+        { status: 503 },
+      );
+    }
+    if (state === 'failed') {
+      return NextResponse.json(
+        {
+          error: 'DEPLOYMENT_FAILED',
+          message: aliasRow.lastHealthError
+            ?? 'deployment probe failed and no diagnostic was recorded',
+          deployment_state: state,
+          last_health_at: aliasRow.lastHealthAt,
+          last_health_status: aliasRow.lastHealthStatus,
+        },
+        { status: 503 },
+      );
+    }
 
     // ── 4b. External-source fork (Phase 7) ───────────────────
     // Versions registered as external endpoints don't go through the

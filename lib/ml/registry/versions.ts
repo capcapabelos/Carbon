@@ -27,7 +27,9 @@ import {
 const VERSION_COLS = `
   id, model_id, version, run_id, artifact_uri, artifact_hash, size_bytes,
   signature, metrics, stage, status, failure_reason, algorithm,
-  source_type, external_config, description,
+  source_type, external_config,
+  adapter_source_path, adapter_class_name,
+  description,
   created_by, created_at, updated_at
 `;
 
@@ -47,6 +49,8 @@ interface VersionRow {
   algorithm: string | null;
   source_type: ModelVersionSourceType;
   external_config: ExternalConfig | null;
+  adapter_source_path: string | null;
+  adapter_class_name: string | null;
   description: string | null;
   created_by: string | null;
   created_at: string;
@@ -68,8 +72,10 @@ function rowToVersion(row: VersionRow): ModelVersion {
     status: row.status ?? 'ready',
     failureReason: row.failure_reason,
     algorithm: row.algorithm,
-    sourceType: row.source_type ?? 'upload',
+    sourceType: row.source_type ?? 'external',
     externalConfig: row.external_config,
+    adapterSourcePath: row.adapter_source_path,
+    adapterClassName: row.adapter_class_name,
     description: row.description,
     createdBy: row.created_by,
     createdAt: row.created_at,
@@ -80,8 +86,7 @@ function rowToVersion(row: VersionRow): ModelVersion {
 export interface RegisterVersionInput {
   modelId: string;
   runId?: string | null;
-  /** Required when sourceType='upload' (or undefined → defaults to upload).
-   *  Must be `null` when sourceType='external' (enforced by the
+  /** Must be `null` when sourceType='external' (enforced by the
    *  version_source_consistency CHECK constraint in 20260825). */
   artifactUri: string | null;
   artifactHash?: string | null;
@@ -90,14 +95,21 @@ export interface RegisterVersionInput {
   metrics?: Record<string, number>;
   description?: string;
   createdBy?: string;
-  /** Optional initial status. Defaults to `'ready'` so the existing
-   *  run→registry path (which writes fully-validated rows) keeps its
-   *  semantics. The upload flow passes `'uploading'`. */
+  /** Optional initial status. Defaults to `'ready'` so the run-derived
+   *  registry path (which writes fully-validated rows) keeps its
+   *  semantics. */
   status?: ModelVersionStatus;
-  /** Defaults to 'upload' to preserve the run-derived + upload paths. */
+  /** Defaults to 'external' for the proxy path. */
   sourceType?: ModelVersionSourceType;
   /** Required when sourceType='external', null otherwise. */
   externalConfig?: ExternalConfig | null;
+  /** Approach A — Phase 1. Both adapterSourcePath and adapterClassName
+   *  are set together or omitted together (DB CHECK enforces this).
+   *  When set, the ml-runner exec's the source on load and instantiates
+   *  the class instead of dispatching through its built-in adapter
+   *  registry. */
+  adapterSourcePath?: string | null;
+  adapterClassName?: string | null;
 }
 
 export const MAX_VERSION_RACE_ATTEMPTS = 5;
@@ -145,6 +157,18 @@ export async function registerVersionWithNumber(
   | { ok: true; version: ModelVersion }
   | { ok: false; conflict: true }
 > {
+  // Both-or-neither validation matches the DB CHECK constraint added
+  // in 20260902_ml_adapter_source.sql. Fail fast here so callers get a
+  // clear RegistryError instead of a generic 23514.
+  const hasSource = !!input.adapterSourcePath;
+  const hasClass = !!input.adapterClassName;
+  if (hasSource !== hasClass) {
+    throw new RegistryError(
+      'ADAPTER_SOURCE_INVALID',
+      'adapterSourcePath and adapterClassName must be set together or both omitted',
+    );
+  }
+
   const { data, error } = await db
     .from('ml_model_versions')
     .insert({
@@ -158,8 +182,10 @@ export async function registerVersionWithNumber(
       metrics: input.metrics ?? {},
       stage: 'none' as ModelStage,
       status: (input.status ?? 'ready') as ModelVersionStatus,
-      source_type: (input.sourceType ?? 'upload') as ModelVersionSourceType,
+      source_type: (input.sourceType ?? 'external') as ModelVersionSourceType,
       external_config: input.externalConfig ?? null,
+      adapter_source_path: input.adapterSourcePath ?? null,
+      adapter_class_name: input.adapterClassName ?? null,
       description: input.description ?? null,
       created_by: input.createdBy ?? null,
     })
@@ -257,82 +283,6 @@ export async function listVersions(
 }
 
 // ──────────────────────────────────────────────────────────────────
-// Upload lifecycle transitions (see 20260822 migration)
-// ──────────────────────────────────────────────────────────────────
-
-export interface MarkValidatingInput {
-  versionId: string;
-  sizeBytes: number;
-  /** Optional at commit time — the validation worker computes and
-   *  stamps it once it downloads the bytes for the smoke test. */
-  artifactHash?: string;
-}
-
-/** Called from upload-commit after the staged blob has been moved into
- *  ml-models. Atomically flips uploading → validating and stamps size
- *  (and hash, if available). */
-export async function markVersionValidating(
-  db: SupabaseClient,
-  input: MarkValidatingInput,
-): Promise<ModelVersion> {
-  const patch: Record<string, unknown> = {
-    status: 'validating' as ModelVersionStatus,
-    size_bytes: input.sizeBytes,
-  };
-  if (input.artifactHash) patch.artifact_hash = input.artifactHash;
-
-  const { data, error } = await db
-    .from('ml_model_versions')
-    .update(patch)
-    .eq('id', input.versionId)
-    .eq('status', 'uploading')   // guard against double-commit
-    .select(VERSION_COLS)
-    .maybeSingle<VersionRow>();
-
-  if (error) throw new RegistryError('VERSION_UPDATE_FAILED', error.message, error);
-  if (!data) throw new VersionNotFoundError(`id=${input.versionId} (or not in 'uploading')`);
-  return rowToVersion(data);
-}
-
-export interface MarkReadyInput {
-  versionId: string;
-  /** SHA256 the validation worker measured streaming the bytes. */
-  artifactHash?: string;
-  signature?: ModelSignature;
-  /** Algorithm name in the runner registry (e.g. 'catboost_classifier').
-   *  Stamped by the validation worker after detecting the joblib class. */
-  algorithm?: string;
-}
-
-/** Validation worker success path. Lifts validating → ready and
- *  records the hash + algorithm + optional signature the smoke-test
- *  produced. */
-export async function markVersionReady(
-  db: SupabaseClient,
-  input: MarkReadyInput,
-): Promise<ModelVersion> {
-  const patch: Record<string, unknown> = {
-    status: 'ready' as ModelVersionStatus,
-    failure_reason: null,
-  };
-  if (input.artifactHash) patch.artifact_hash = input.artifactHash;
-  if (input.signature) patch.signature = input.signature;
-  if (input.algorithm) patch.algorithm = input.algorithm;
-
-  const { data, error } = await db
-    .from('ml_model_versions')
-    .update(patch)
-    .eq('id', input.versionId)
-    .eq('status', 'validating')
-    .select(VERSION_COLS)
-    .maybeSingle<VersionRow>();
-
-  if (error) throw new RegistryError('VERSION_UPDATE_FAILED', error.message, error);
-  if (!data) throw new VersionNotFoundError(`id=${input.versionId} (or not in 'validating')`);
-  return rowToVersion(data);
-}
-
-// ──────────────────────────────────────────────────────────────────
 // External-source version creation (Phase 7)
 // ──────────────────────────────────────────────────────────────────
 
@@ -345,14 +295,12 @@ export interface RegisterExternalVersionInput {
 
 /** Create a new version backed by an external HTTP endpoint instead of
  *  a stored artifact. Allocates a monotonically increasing version
- *  number (same retry-on-collision pattern as the upload path), sets
- *  source_type='external', artifact_uri=null, and lands the row in
- *  status='validating' so the external-validate worker can ping the
- *  endpoint before flipping to 'ready' or 'failed'.
- *
- *  The validator runs separately; this function only persists the
- *  intent. Returns the inserted row including version_id which the
- *  caller hands to BullMQ. */
+ *  number (same retry-on-collision pattern as run-derived versions),
+ *  sets source_type='external', artifact_uri=null, and lands the row
+ *  in status='ready' — there's no validation queue for external rows;
+ *  the URL is effectively probed every time /predict proxies to it,
+ *  and a broken endpoint surfaces a 502 to the caller.
+ */
 export async function registerExternalVersion(
   db: SupabaseClient,
   input: RegisterExternalVersionInput,
@@ -373,7 +321,7 @@ export async function registerExternalVersion(
       artifactUri: null,
       sourceType: 'external',
       externalConfig: input.externalConfig,
-      status: 'validating',
+      status: 'ready',
       description: input.description,
       createdBy: input.createdBy,
     });
@@ -385,30 +333,3 @@ export async function registerExternalVersion(
 }
 
 
-export interface MarkFailedInput {
-  versionId: string;
-  reason: string;
-}
-
-/** Validation worker failure path. Lifts uploading|validating → failed
- *  with a short human-readable reason. The artifact bytes stay around
- *  for forensics; a later GC pass evicts them. */
-export async function markVersionFailed(
-  db: SupabaseClient,
-  input: MarkFailedInput,
-): Promise<ModelVersion> {
-  const { data, error } = await db
-    .from('ml_model_versions')
-    .update({
-      status: 'failed' as ModelVersionStatus,
-      failure_reason: input.reason.slice(0, 1000),
-    })
-    .eq('id', input.versionId)
-    .in('status', ['uploading', 'validating'])
-    .select(VERSION_COLS)
-    .maybeSingle<VersionRow>();
-
-  if (error) throw new RegistryError('VERSION_UPDATE_FAILED', error.message, error);
-  if (!data) throw new VersionNotFoundError(`id=${input.versionId} (or already terminal)`);
-  return rowToVersion(data);
-}

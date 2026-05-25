@@ -181,3 +181,66 @@ export async function listModels(
   if (error) throw new RegistryError('MODEL_LIST_FAILED', error.message, error);
   return (data ?? []).map(rowToModel);
 }
+
+// PostgREST embed: fetch each model with its aliases and version
+// summaries in one round-trip (vs. N+1 follow-up queries per model).
+const MODEL_LIST_DETAIL_COLS =
+  'id, workspace_id, name, description, created_by, created_at, updated_at, ' +
+  'ml_model_versions(id, version, stage, signature), ' +
+  'ml_model_aliases(alias, version_id)';
+
+interface VersionSummaryRow {
+  id: string;
+  version: number;
+  stage: string;
+  signature: { framework_hint?: string } & Record<string, unknown>;
+}
+
+interface AliasSummaryRow {
+  alias: string;
+  version_id: string;
+}
+
+interface ModelDetailListRow extends ModelRow {
+  ml_model_versions: VersionSummaryRow[];
+  ml_model_aliases: AliasSummaryRow[];
+}
+
+export interface RegisteredModelWithDetails extends RegisteredModel {
+  frameworkHint: string | null;
+  aliases: { alias: string; versionId: string }[];
+  latestVersion: { id: string; versionNumber: number; status: string } | null;
+}
+
+export async function listModelsWithDetails(
+  db: SupabaseClient,
+  input: ListModelsInput,
+): Promise<RegisteredModelWithDetails[]> {
+  const limit = Math.min(Math.max(input.limit ?? 100, 1), 500);
+  const { data, error } = await db
+    .from('ml_registered_models')
+    .select(MODEL_LIST_DETAIL_COLS)
+    .eq('workspace_id', input.workspaceId)
+    .order('updated_at', { ascending: false })
+    .limit(limit)
+    .returns<ModelDetailListRow[]>();
+
+  if (error) throw new RegistryError('MODEL_LIST_FAILED', error.message, error);
+
+  return (data ?? []).map((row) => {
+    const versions = (row.ml_model_versions ?? []).slice().sort((a, b) => b.version - a.version);
+    const latest = versions[0];
+    return {
+      ...rowToModel(row),
+      frameworkHint:
+        (latest?.signature?.framework_hint as string | undefined) ?? null,
+      aliases: (row.ml_model_aliases ?? []).map((a) => ({
+        alias: a.alias,
+        versionId: a.version_id,
+      })),
+      latestVersion: latest
+        ? { id: latest.id, versionNumber: latest.version, status: latest.stage }
+        : null,
+    };
+  });
+}

@@ -111,19 +111,6 @@ def feature_importance(
 Model = SklearnRandomForestRegressorModel
 
 
-def adopt(loaded: Any) -> SklearnRandomForestRegressorModel:
-    """Wrap a raw ``RandomForestRegressor`` into the registry's wrapper."""
-    if isinstance(loaded, SklearnRandomForestRegressorModel):
-        return loaded
-    from ._adopt_helpers import ensure_or_typeerror, extract_feature_names
-    ensure_or_typeerror(loaded, RandomForestRegressor, "SklearnRandomForestRegressorModel")
-    return SklearnRandomForestRegressorModel(
-        estimator=loaded,
-        feature_names=extract_feature_names(loaded),
-        sampled=False,
-    )
-
-
 __all__ = [
     "Model",
     "SklearnRandomForestRegressorModel",
@@ -131,5 +118,4 @@ __all__ = [
     "predict",
     "evaluate",
     "feature_importance",
-    "adopt",
 ]

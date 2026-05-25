@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
+from pathlib import Path
 from typing import Any
 
 from node._ml.http import request, _inject_external_source
@@ -46,6 +48,15 @@ def publish(
     # 3. Schema from adapter
     schema = adapter.schema()
 
+    # 3b. (Approach A) Try to capture the adapter source so the runner
+    # can exec the user-defined class on load instead of needing it
+    # baked-in. We skip uploading source for SDK built-in adapters
+    # (sklearn/pytorch/xgboost/custom) since the runner already has
+    # equivalent classes in its algorithm registry — uploading them
+    # would just shadow built-ins and shift the runner onto the exec
+    # path unnecessarily.
+    adapter_source_bytes = _capture_user_adapter_source(adapter)
+
     # 4. Register version via multipart endpoint
     version = Model.register_version(
         name,
@@ -58,6 +69,7 @@ def publish(
         schema_output=schema.get("output", {}),
         metadata=metadata,
         run_id=run_id,
+        adapter_source_bytes=adapter_source_bytes,
         idempotency_key=idempotency_key,
     )
 
@@ -96,3 +108,52 @@ def publish(
             )
 
     return version
+
+
+# ──────────────────────────────────────────────────────────────────
+# Helpers
+# ──────────────────────────────────────────────────────────────────
+
+# Built-in adapter modules — when the adapter's class lives under one
+# of these prefixes we skip the source-upload path. The runner already
+# knows how to load these via its algorithm registry, and shipping
+# source for them would just bloat storage + shadow built-ins.
+_BUILTIN_ADAPTER_MODULE_PREFIXES = (
+    "node.adapters.",
+    "node._ml.adapters.",
+)
+
+
+def _capture_user_adapter_source(adapter: BaseAdapter) -> bytes | None:
+    """Read the .py source for a user-defined BaseAdapter subclass.
+
+    Returns ``None`` when:
+      * the adapter is one of the SDK built-ins (sklearn/pytorch/xgboost/
+        custom) — the runner ships those itself,
+      * ``inspect`` can't locate the source (interactive REPL, exec'd
+        string, frozen module, etc.).
+
+    The runner will execute whatever bytes we send here in a fresh
+    module namespace at predict-time, so the file must be self-contained
+    (imports OK, but globals from the notebook are not in scope).
+    """
+    cls = adapter.__class__
+    module_name = getattr(cls, "__module__", "")
+
+    # Built-in adapter — fall through to the algorithm-registry path
+    # in the runner.
+    if module_name.startswith(_BUILTIN_ADAPTER_MODULE_PREFIXES):
+        return None
+
+    try:
+        source_file = inspect.getsourcefile(cls)
+    except (TypeError, OSError):
+        return None
+
+    if not source_file:
+        return None
+
+    try:
+        return Path(source_file).read_bytes()
+    except OSError:
+        return None

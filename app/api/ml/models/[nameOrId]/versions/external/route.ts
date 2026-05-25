@@ -20,8 +20,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
-import { getMLValidateArtifactQueue } from '@/lib/queues/definitions';
-import { workerLogger } from '@/lib/logger';
 import {
   getModelByName,
   registerExternalVersion,
@@ -132,37 +130,16 @@ export async function POST(
 
     try {
       const model = await getModelByName(supabaseRLS, ctx.workspaceId, nameOrId);
+      // registerExternalVersion lands the row directly in status='ready'.
+      // External endpoints aren't pre-validated by a background worker;
+      // the /predict proxy effectively probes the URL on every call and
+      // surfaces a 502 if it's broken.
       const version = await registerExternalVersion(supabaseRLS, {
         modelId: model.id,
         externalConfig,
         description,
         createdBy: ctx.userId,
       });
-
-      // Reuse the existing validate-artifact queue — the worker
-      // discriminates by source_type, so external rows take the HEAD
-      // ping path instead of the joblib download. jobId = versionId
-      // dedups double-submits the same way upload-commit does.
-      try {
-        await getMLValidateArtifactQueue().add(
-          'validate',
-          {
-            workspaceId: ctx.workspaceId,
-            modelId: version.modelId,
-            versionId: version.id,
-            version: version.version,
-            filename: '',          // n/a for external
-            sourceType: 'external', // worker dispatches on this
-          },
-          { jobId: `validate-${version.id}` },
-        );
-      } catch (err) {
-        workerLogger.error(
-          { versionId: version.id, error: err instanceof Error ? err.message : String(err) },
-          '[external] failed to enqueue validate job — row left in validating',
-        );
-      }
-
       return NextResponse.json({ version }, { status: 201 });
     } catch (err) {
       return registryErrorResponse(err);

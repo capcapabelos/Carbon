@@ -10,7 +10,8 @@
 }
 
 /* Dev-only: shown while the scratch model is being fetched/created
- * on first mount. Falls back to an error panel if the bootstrap fails. */
+ * on first mount. Falls back to an error panel if the bootstrap fails.
+ * Uses --ws-* tokens so it auto-switches with the theme. */
 .devBootstrap {
   flex: 1;
   display: flex;
@@ -19,21 +20,23 @@
   justify-content: center;
   gap: 10px;
   padding: 32px;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   font-size: 13px;
   text-align: center;
 }
-.devBootstrap strong { color: #c23030; font-weight: 600; }
+.devBootstrap strong {
+  color: var(--ws-accent-error);
+  font-weight: 600;
+}
 .devBootstrap pre {
   margin: 0;
   padding: 10px 14px;
-  background: rgba(194, 48, 48, 0.06);
-  border: 1px solid rgba(194, 48, 48, 0.2);
+  background: var(--ws-accent-error-soft);
+  border: 1px solid var(--ws-accent-error-border);
   border-radius: 3px;
   font-family: 'SF Mono', 'Monaco', 'Source Code Pro', Menlo, Consolas, monospace;
   font-size: 11.5px;
-  color: #c23030;
+  color: var(--ws-accent-error);
   max-width: 600px;
   white-space: pre-wrap;
 }
-:global(.dark) .devBootstrap { color: #8a9ba8; }

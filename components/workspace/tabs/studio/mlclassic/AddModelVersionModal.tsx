@@ -10,14 +10,14 @@ import s from './mlModelWizard.module.css';
 // model detail page. Lets the user choose where the next version's
 // bytes come from.
 //
-// Two sources:
-//   • upload   — user uploads a serialized artifact (.joblib/.pkl/.onnx)
-//   • external — proxy an externally hosted model endpoint (Phase 4+)
+// Two sources today:
+//   • external  — proxy an externally hosted model endpoint
+//   • container — push a containerized model (image + entrypoint)
 //
 // Cancel closes; Next hands the chosen source up to the parent.
 // ─────────────────────────────────────────────────────────────────────
 
-export type ModelVersionSource = 'external' | 'upload';
+export type ModelVersionSource = 'external' | 'container';
 
 function CylinderIcon() {
   return (
@@ -29,12 +29,13 @@ function CylinderIcon() {
   );
 }
 
-function PackageIcon() {
+function ContainerIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#5c7080" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-      <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
-      <line x1="12" y1="22.08" x2="12" y2="12" />
+      {/* Box / shipping-container outline: top + body + center divider */}
+      <path d="M3 7l9-4 9 4" />
+      <rect x="3" y="7" width="18" height="13" rx="1" />
+      <line x1="12" y1="7" x2="12" y2="20" />
     </svg>
   );
 }
@@ -46,16 +47,16 @@ const OPTIONS: Array<{
   icon: React.ReactNode;
 }> = [
   {
-    id: 'upload',
-    title: 'Upload model artifact',
-    description: 'Upload a serialized model file (.joblib, .pkl, .onnx)',
-    icon: <PackageIcon />,
-  },
-  {
     id: 'external',
     title: 'Connect an externally hosted model',
     description: 'Create a Node Model to proxy an externally hosted model',
     icon: <CylinderIcon />,
+  },
+  {
+    id: 'container',
+    title: 'Import containerized model',
+    description: 'Push a containerized model',
+    icon: <ContainerIcon />,
   },
 ];
 
@@ -68,7 +69,7 @@ interface Props {
 
 export default function AddModelVersionModal({
   saving,
-  initialSource = 'upload',
+  initialSource = 'external',
   onConfirm,
   onCancel,
 }: Props) {

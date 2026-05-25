@@ -1,0 +1,778 @@
+/* ═══════════════════════════════════════════════════════════════════
+   containerImages.module.css
+
+   Styles for the container-paradigm UI surfaces:
+   - ContainerImagesTab (push to registry + configure images)
+   - LiveDeploymentContainerEmpty (loading scaffolding when no version
+     has been pushed yet)
+
+   Visual language: matches the existing Live deployment + Overview
+   Foundry-flavoured sections (var(--ws-bg*), light cards with subtle
+   borders, monospace code blocks).
+   ═══════════════════════════════════════════════════════════════════ */
+
+
+/* ─── Shared layout ───────────────────────────────────────────────── */
+
+.tab {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 32px 48px;
+  background: var(--ws-bg);
+}
+
+.section {
+  max-width: 920px;
+  margin: 0 auto 28px;
+}
+
+.sectionTitle {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .sectionTitle { color: #f5f6f7; }
+
+.sectionDesc {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  color: #5c7080;
+  line-height: 1.5;
+}
+:global(.dark) .sectionDesc { color: #8a9ba8; }
+
+
+/* ─── Card chrome (used by both tabs) ─────────────────────────────── */
+
+.card {
+  background: #fff;
+  border: 1px solid #dce0e5;
+  border-radius: 6px;
+  overflow: hidden;
+}
+:global(.dark) .card {
+  background: #1c2127;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.cardPadded { padding: 18px 20px; }
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid #eff1f3;
+}
+:global(.dark) .cardHeader { border-bottom-color: rgba(255, 255, 255, 0.05); }
+
+.cardHeaderTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .cardHeaderTitle { color: #f5f6f7; }
+
+.cardHeaderTitleMuted {
+  color: #5c7080;
+  font-weight: 500;
+}
+:global(.dark) .cardHeaderTitleMuted { color: #8a9ba8; }
+
+.cardHeaderCount {
+  margin-left: 4px;
+  color: #8a9ba8;
+  font-weight: 500;
+}
+
+
+/* ─── Generate-token row ──────────────────────────────────────────── */
+
+.tokenBlockTitle {
+  margin: 0 0 3px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .tokenBlockTitle { color: #f5f6f7; }
+
+.tokenBlockSubtitle {
+  margin: 0 0 12px;
+  font-size: 12px;
+  font-style: italic;
+  color: #5c7080;
+}
+:global(.dark) .tokenBlockSubtitle { color: #8a9ba8; }
+
+.tokenRow {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  overflow: hidden;
+}
+:global(.dark) .tokenRow { border-color: rgba(255, 255, 255, 0.10); }
+
+.tokenInput {
+  flex: 1;
+  padding: 8px 12px;
+  border: none;
+  outline: none;
+  background: #f6f7f9;
+  color: #1c2127;
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  font-style: italic;
+}
+.tokenInput::placeholder {
+  color: #8a9ba8;
+  font-style: italic;
+}
+:global(.dark) .tokenInput {
+  background: #14181d;
+  color: #f5f6f7;
+}
+
+.tokenBtn {
+  padding: 0 16px;
+  border: none;
+  background: #2d72d2;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .12s ease;
+  white-space: nowrap;
+}
+.tokenBtn:hover:not(:disabled) { background: #215db0; }
+.tokenBtn:disabled {
+  background: #d8e1ea;
+  color: #8a9ba8;
+  cursor: not-allowed;
+}
+:global(.dark) .tokenBtn:disabled {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.35);
+}
+
+/* Inline clipboard button that lives flush with the token input on the
+   right. Visually neutral so the primary "Generate token" CTA still
+   carries the action weight. */
+.tokenIconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  border: none;
+  border-left: 1px solid #dce0e5;
+  background: #f6f7f9;
+  color: #5c7080;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease;
+}
+.tokenIconBtn:hover:not(:disabled) { background: #eef0f3; color: #1c2127; }
+.tokenIconBtn:disabled { opacity: 0.4; cursor: not-allowed; }
+:global(.dark) .tokenIconBtn {
+  background: #14181d;
+  border-left-color: rgba(255, 255, 255, 0.10);
+  color: #8a9ba8;
+}
+:global(.dark) .tokenIconBtn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.04);
+  color: #d4d7dc;
+}
+
+/* Validity countdown — green confirmation line under the token row.
+   Matches the Foundry "valid for X minutes" affordance. */
+.tokenValidity {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #1c8f5a;
+}
+:global(.dark) .tokenValidity { color: #43c87f; }
+
+.tokenValidityExpired {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #c23030;
+}
+:global(.dark) .tokenValidityExpired { color: #f06868; }
+
+
+/* ─── Instructions block ──────────────────────────────────────────── */
+
+.instructionsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 18px 0 6px;
+}
+
+.instructionsTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .instructionsTitle { color: #f5f6f7; }
+
+.instructionsLink {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #2d72d2;
+  text-decoration: none;
+}
+.instructionsLink:hover { text-decoration: underline; }
+:global(.dark) .instructionsLink { color: #4c90f0; }
+
+/* Wrapper lets the clipboard button float over the top-right corner of
+   the code block without affecting its scroll geometry. */
+.codeBlockWrap {
+  position: relative;
+}
+
+.codeBlockCopy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  color: #5c7080;
+  cursor: pointer;
+  border-radius: 3px;
+  transition: background .12s ease, color .12s ease;
+}
+.codeBlockCopy:hover { background: rgba(17, 20, 24, 0.06); color: #1c2127; }
+:global(.dark) .codeBlockCopy { color: #8a9ba8; }
+:global(.dark) .codeBlockCopy:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d7dc;
+}
+
+.codeBlock {
+  margin: 0;
+  padding: 12px 14px;
+  background: #f6f7f9;
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: #1c2127;
+  white-space: pre;
+  overflow-x: auto;
+  line-height: 1.55;
+}
+:global(.dark) .codeBlock {
+  background: #14181d;
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #d4d7dc;
+}
+
+/* Light syntax accents — keep subtle so the prose-style block stays
+   readable on both light and dark themes. */
+.codeBlock .kw    { color: #2d72d2; }
+.codeBlock .str   { color: #1c8f5a; }
+.codeBlock .ph    { color: #c23030; }
+:global(.dark) .codeBlock .kw  { color: #4c90f0; }
+:global(.dark) .codeBlock .str { color: #43c87f; }
+:global(.dark) .codeBlock .ph  { color: #f06868; }
+
+
+/* ─── Configure container images: header + empty list ─────────────── */
+
+.cardHeaderCta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: none;
+  background: #2d72d2;
+  color: #fff;
+  border-radius: 3px;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .12s ease;
+}
+.cardHeaderCta:hover { background: #215db0; }
+
+.imagesEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 44px 16px;
+  background: #f8f9fa;
+}
+:global(.dark) .imagesEmpty {
+  background: rgba(255, 255, 255, 0.02);
+}
+.imagesEmptyIcon {
+  color: #b6bcc4;
+}
+:global(.dark) .imagesEmptyIcon {
+  color: rgba(255, 255, 255, 0.18);
+}
+.imagesEmptyText {
+  margin: 0;
+  font-size: 12px;
+  color: #5c7080;
+  font-style: italic;
+  text-align: center;
+  max-width: 520px;
+}
+:global(.dark) .imagesEmptyText { color: #8a9ba8; }
+
+
+/* ═══════════════════════════════════════════════════════════════════
+   LiveDeploymentContainerEmpty — empty/loading scaffolding shown in
+   the Live deployment tab while no container has been pushed yet.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.deployTab {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 32px 48px;
+  background: var(--ws-bg);
+}
+
+.deployCard {
+  max-width: 920px;
+  margin: 0 auto 14px;
+  background: #fff;
+  border: 1px solid #dce0e5;
+  border-radius: 6px;
+  overflow: hidden;
+}
+:global(.dark) .deployCard {
+  background: #1c2127;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.deployCardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  border-bottom: 1px solid #eff1f3;
+}
+:global(.dark) .deployCardHeader { border-bottom-color: rgba(255, 255, 255, 0.05); }
+
+.deployCardTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .deployCardTitle { color: #f5f6f7; }
+
+.deployCardInfoIcon {
+  color: #8a9ba8;
+  cursor: help;
+}
+
+/* Toggle that lives in the top-right of "Deployment details". Disabled
+   while loading; kept visually as a switch so the layout matches the
+   final state. */
+.toggleTrack {
+  display: inline-block;
+  width: 38px;
+  height: 20px;
+  border-radius: 999px;
+  background: #dce0e5;
+  position: relative;
+  transition: background .15s ease;
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+.toggleTrack::after {
+  content: '';
+  position: absolute;
+  top: 2px; left: 2px;
+  width: 16px; height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.15);
+  transition: transform .15s ease;
+}
+:global(.dark) .toggleTrack { background: rgba(255, 255, 255, 0.10); }
+
+
+.deployCardBody {
+  padding: 14px 18px;
+}
+
+.detailGrid {
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  row-gap: 12px;
+  column-gap: 16px;
+  align-items: center;
+}
+
+.detailLabel {
+  font-size: 12.5px;
+  color: #5c7080;
+}
+:global(.dark) .detailLabel { color: #8a9ba8; }
+
+.detailValue {
+  font-size: 12.5px;
+  color: #1c2127;
+}
+:global(.dark) .detailValue { color: #f5f6f7; }
+
+/* Skeleton-style placeholder bar for RIDs that don't exist yet. */
+.skel {
+  display: inline-block;
+  width: 240px;
+  height: 12px;
+  background: #eef0f3;
+  border-radius: 3px;
+}
+:global(.dark) .skel { background: rgba(255, 255, 255, 0.06); }
+
+
+/* Live Inference — centered spinner. */
+.inferenceCenter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 56px 16px;
+}
+.spinner {
+  width: 36px;
+  height: 36px;
+  border: 3px solid #dce0e5;
+  border-top-color: #5c7080;
+  border-radius: 50%;
+  animation: deploySpin 0.85s linear infinite;
+}
+:global(.dark) .spinner {
+  border-color: rgba(255, 255, 255, 0.08);
+  border-top-color: rgba(255, 255, 255, 0.45);
+}
+.inferenceLabel {
+  font-size: 13px;
+  color: #5c7080;
+}
+:global(.dark) .inferenceLabel { color: #8a9ba8; }
+@keyframes deploySpin {
+  to { transform: rotate(360deg); }
+}
+
+
+/* Accordions for Replicas / Logs / Usage — kept collapsed for the empty
+   state. Native <details> + custom chevron. */
+.accordion {
+  max-width: 920px;
+  margin: 0 auto 12px;
+  background: #fff;
+  border: 1px solid #dce0e5;
+  border-radius: 6px;
+  overflow: hidden;
+}
+:global(.dark) .accordion {
+  background: #1c2127;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+.accordionSummary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1c2127;
+  user-select: none;
+}
+.accordionSummary::-webkit-details-marker { display: none; }
+:global(.dark) .accordionSummary { color: #f5f6f7; }
+
+.accordionChevron {
+  color: #5c7080;
+  transition: transform .15s ease;
+}
+:global(.dark) .accordionChevron { color: #8a9ba8; }
+.accordion[open] .accordionChevron { transform: rotate(180deg); }
+
+.accordionBody {
+  padding: 12px 18px 18px;
+  font-size: 12.5px;
+  color: #5c7080;
+  border-top: 1px solid #eff1f3;
+}
+:global(.dark) .accordionBody {
+  color: #8a9ba8;
+  border-top-color: rgba(255, 255, 255, 0.05);
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════
+   CreateModelVersionModal — "Create new version" two-step wizard
+   reached from the "+ Create model version" CTA. Visual language
+   intentionally mirrors the Foundry mock down to the pale-blue Next
+   pill and the muted Step 2 row.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.cvOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(17, 20, 24, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10000;
+  padding: 24px;
+}
+
+.cvCard {
+  background: #fff;
+  border-radius: 4px;
+  box-shadow: 0 16px 48px rgba(17, 20, 24, 0.30);
+  width: 720px;
+  max-width: 100%;
+  height: 560px;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+:global(.dark) .cvCard {
+  background: #1a1f28;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+}
+
+.cvHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  background: #f0f2f5;
+  border-bottom: 1px solid #dce0e5;
+  flex-shrink: 0;
+}
+:global(.dark) .cvHeader {
+  background: #14181d;
+  border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+
+.cvTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .cvTitle { color: #f5f6f7; }
+
+.cvClose {
+  width: 22px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  color: #5c7080;
+  cursor: pointer;
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .12s ease, color .12s ease;
+}
+.cvClose:hover { background: rgba(17, 20, 24, 0.06); color: #1c2127; }
+:global(.dark) .cvClose { color: #8a9ba8; }
+:global(.dark) .cvClose:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d7dc;
+}
+
+.cvBody {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* ── Steps sidebar ── */
+.cvSteps {
+  width: 200px;
+  flex-shrink: 0;
+  padding: 18px 14px;
+  border-right: 1px solid #eff1f3;
+  background: #fff;
+  overflow-y: auto;
+}
+:global(.dark) .cvSteps {
+  background: #1a1f28;
+  border-right-color: rgba(255, 255, 255, 0.05);
+}
+
+.cvStepRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 3px;
+  font-size: 13px;
+  color: #5c7080;
+}
+:global(.dark) .cvStepRow { color: #8a9ba8; }
+
+.cvStepRowActive { color: #2d72d2; font-weight: 600; }
+:global(.dark) .cvStepRowActive { color: #4c90f0; }
+
+.cvStepRowMuted { color: #8a9ba8; }
+:global(.dark) .cvStepRowMuted { color: #5c7080; }
+
+.cvStepBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: #d8e1ea;
+  color: #5c7080;
+  flex-shrink: 0;
+}
+.cvStepRowActive .cvStepBadge {
+  background: #2d72d2;
+  color: #fff;
+}
+:global(.dark) .cvStepBadge {
+  background: rgba(255, 255, 255, 0.08);
+  color: #8a9ba8;
+}
+:global(.dark) .cvStepRowActive .cvStepBadge {
+  background: #2d72d2;
+  color: #fff;
+}
+
+.cvStepLabel { line-height: 1; }
+
+
+/* ── Step content ── */
+.cvContent {
+  flex: 1;
+  min-width: 0;
+  padding: 22px 26px;
+  overflow-y: auto;
+  background: #fff;
+}
+:global(.dark) .cvContent { background: #1a1f28; }
+
+.cvContentTitle {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1c2127;
+}
+:global(.dark) .cvContentTitle { color: #f5f6f7; }
+
+.cvContentDesc {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  color: #5c7080;
+  line-height: 1.5;
+}
+:global(.dark) .cvContentDesc { color: #8a9ba8; }
+
+/* Disabled-looking placeholder dropdown for "Select model version..." */
+.cvSelect {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  background: #fff;
+  color: #5c7080;
+  font-size: 12.5px;
+  cursor: not-allowed;
+}
+:global(.dark) .cvSelect {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.10);
+  color: #8a9ba8;
+}
+
+.cvSelectPlaceholder { font-style: italic; }
+
+.cvSubDesc {
+  margin: 14px 0 14px;
+  font-size: 12.5px;
+  color: #5c7080;
+}
+:global(.dark) .cvSubDesc { color: #8a9ba8; }
+
+/* Empty state: file icon + label, vertically centered in remaining
+   space inside the content pane. */
+.cvEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 60px 16px 40px;
+  color: #b6bcc4;
+}
+:global(.dark) .cvEmpty { color: rgba(255, 255, 255, 0.20); }
+
+.cvEmptyLabel {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #5c7080;
+}
+:global(.dark) .cvEmptyLabel { color: #8a9ba8; }
+
+
+/* ── Footer ── */
+.cvFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 12px 18px;
+  border-top: 1px solid #eff1f3;
+  background: #fafbfc;
+  flex-shrink: 0;
+}
+:global(.dark) .cvFooter {
+  border-top-color: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.cvNextBtn {
+  padding: 7px 22px;
+  border: none;
+  border-radius: 3px;
+  background: #2d72d2;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .15s ease;
+}
+.cvNextBtn:hover:not(:disabled) { background: #215db0; }
+.cvNextBtn:disabled {
+  background: rgba(45, 114, 210, 0.35);
+  cursor: not-allowed;
+}

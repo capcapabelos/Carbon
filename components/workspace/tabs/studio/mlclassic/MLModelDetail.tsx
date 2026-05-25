@@ -1,21 +1,19 @@
 'use client';
 
 import React, { useState, useCallback, useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useUser } from '@clerk/nextjs';
 import type { CreatedMLModel } from './CreateMLModelModal';
 import { getPurpose } from './mlPurposes';
 import AddModelVersionModal, { type ModelVersionSource } from './AddModelVersionModal';
+import ContainerImagesTab from './ContainerImagesTab';
+import DetailsMain from './DetailsMain';
+import ExperimentsTab from './ExperimentsTab';
 import ExternalEndpointModal from './ExternalEndpointModal';
-import UploadArtifactTab from './UploadArtifactTab';
-import LiveDeploymentTab from './LiveDeploymentTab';
+import LiveDeploymentContainerEmpty from './LiveDeploymentContainerEmpty';
 import TagsPanel from './TagsPanel';
 import MarkdownDescription from './MarkdownDescription';
 import { useModelTags } from './useRegistryTags';
-import VersionsList from './VersionsList';
-import { keys } from '@/lib/query/keys';
-import type { ModelVersion } from '@/lib/ml/registry';
 import s from './mlModelWizard.module.css';
 
 // ─────────────────────────────────────────────────────────────────────
@@ -24,15 +22,18 @@ import s from './mlModelWizard.module.css';
 // Live deployment / Experiments / Details) plus an About / Schedules
 // sidebar on the left and the main version surface on the right.
 //
-// versionSource decides whether an extra source-specific top tab is
-// surfaced and how the Overview empty state guides the user:
-//   'none'     → generic "Add model version" CTA on Overview
-//   'upload'   → "Artifact upload" tab + 3-step guide on Overview
-//   'external' → reserved for Phase 4 (currently shown as a toast)
+// versionSource decides how the Overview empty state guides the user
+// once they've started an Add-version flow.
+//   'none'      → generic "Add model version" CTA on Overview
+//   'external'  → opens ExternalEndpointModal
+//   'container' → swaps Overview to the 3-step container guide
+//                 (push image → configure → view). Sidebar surfaces a
+//                 "Create new version" button. The push pipeline lands
+//                 in the next chunk of work.
 // ─────────────────────────────────────────────────────────────────────
 
-type VersionSource = 'none' | 'upload' | 'external';
-type TopTab = 'overview' | 'artifact-upload' | 'live-deployment' | 'experiments' | 'details';
+type VersionSource = 'none' | 'external' | 'container';
+type TopTab = 'overview' | 'container-images' | 'live-deployment' | 'experiments' | 'details';
 type SidebarTab = 'about' | 'schedules';
 
 interface Props {
@@ -117,10 +118,9 @@ export default function MLModelDetail({ model, onBack }: Props) {
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('about');
   const [addVersionModalOpen, setAddVersionModalOpen] = useState(false);
   const [externalModalOpen, setExternalModalOpen] = useState(false);
-  // 'upload' once the user picks "Upload model artifact" in
-  // AddModelVersionModal. Unlocks the Artifact upload top tab + the
-  // guided 3-step empty state on Overview. External is gated to a
-  // toast until Phase 4 lands its own schema + serving path.
+  // Set to 'external' once the user picks "Connect an externally hosted
+  // model" in AddModelVersionModal. Drives the Overview empty-state
+  // copy after a flow has been initiated.
   const [versionSource, setVersionSource] = useState<VersionSource>('none');
 
   const { user } = useUser();
@@ -128,22 +128,11 @@ export default function MLModelDetail({ model, onBack }: Props) {
   const authorName = user?.fullName || user?.username || 'You';
   const created = relativeTime(model.createdAt);
 
-  // Drive Overview's main-pane choice (empty-state-guide vs versions list).
-  // Reuses the same fetch VersionsList does so cache hits are free.
-  const versionsQuery = useQuery({
-    queryKey: keys.ml.versions.list(model.id),
-    enabled: !!model.id && model.id !== 'dev-stub',
-    staleTime: 5_000,
-    queryFn: async (): Promise<ModelVersion[]> => {
-      const res = await fetch(`/api/ml/models/${encodeURIComponent(model.id)}/versions`);
-      if (res.status === 404) return [];
-      if (!res.ok) throw new Error(`versions list failed (${res.status})`);
-      const data = await res.json();
-      return data.versions ?? [];
-    },
-  });
-  const versions = versionsQuery.data ?? [];
-  const hasVersions = versions.length > 0;
+  // Versions list intentionally not fetched while the container build
+  // pipeline is in flight. The artifact-paradigm version rows (legacy)
+  // would otherwise surface in this UI even though they belong to a
+  // retired flow. Re-wire to the container registry once available.
+  const hasVersions = false;
 
   // Model-level tags (sidebar About panel).
   const { tags: modelTags, setTag: setModelTag, deleteTag: deleteModelTag, isMutating: tagsMutating } =
@@ -178,13 +167,15 @@ export default function MLModelDetail({ model, onBack }: Props) {
 
   const handleAddVersionConfirm = useCallback((source: ModelVersionSource) => {
     setAddVersionModalOpen(false);
-    if (source === 'upload') {
-      setVersionSource('upload');
-      setTopTab('artifact-upload');
+    // Container source — switches Overview to the 3-step guide. The
+    // actual push pipeline (registry + entrypoint contract + builder)
+    // lands next; the Push button in step 1 is a placeholder for now.
+    if (source === 'container') {
+      setVersionSource('container');
       return;
     }
-    // External path (Phase 7): block the dev stub since there's no
-    // real model row to attach the new version to.
+    // External path: block the dev stub since there's no real model
+    // row to attach the new version to.
     if (model.id === 'dev-stub') {
       toast.info('External endpoint registration requires a real model', {
         description: 'Flip DEV_SKIP_CREATE_MODAL=false to use the real create flow.',
@@ -192,8 +183,10 @@ export default function MLModelDetail({ model, onBack }: Props) {
       });
       return;
     }
-    setVersionSource('external');
-    setExternalModalOpen(true);
+    if (source === 'external') {
+      setVersionSource('external');
+      setExternalModalOpen(true);
+    }
   }, [model.id]);
 
   return (
@@ -206,11 +199,13 @@ export default function MLModelDetail({ model, onBack }: Props) {
           </button>
         )}
         {([
-          { id: 'overview',        label: 'Overview',        visible: true },
-          { id: 'artifact-upload', label: 'Artifact upload', visible: versionSource === 'upload' },
-          { id: 'live-deployment', label: 'Live deployment', visible: true },
-          { id: 'experiments',     label: 'Experiments',     visible: true },
-          { id: 'details',         label: 'Details',         visible: true },
+          { id: 'overview',         label: 'Overview',         visible: true },
+          // Container source replaces Experiments with Container images.
+          // Experiments stays in the default/external flow.
+          { id: 'container-images', label: 'Container images', visible: versionSource === 'container' },
+          { id: 'live-deployment',  label: 'Live deployment',  visible: true },
+          { id: 'experiments',      label: 'Experiments',      visible: versionSource !== 'container' },
+          { id: 'details',          label: 'Details',          visible: true },
         ] as Array<{ id: TopTab; label: string; visible: boolean }>)
           .filter(t => t.visible)
           .map((t) => (
@@ -228,9 +223,11 @@ export default function MLModelDetail({ model, onBack }: Props) {
       {/* ── Body ── */}
       <div className={s.detailBody}>
 
-        {topTab === 'overview' && (
+        {(topTab === 'overview' || topTab === 'details') && (
           <>
-            {/* ── Left sidebar ── */}
+            {/* ── Left sidebar ──
+                Overview AND Details share the About/Schedules sidebar.
+                Only the main pane swaps depending on topTab. */}
             <aside className={s.detailSidebar}>
               <div className={s.detailSidebarIdentity}>
                 <span style={{ color: purposeDef.color, display: 'flex', width: 18, height: 18 }}>{purposeDef.icon}</span>
@@ -293,26 +290,33 @@ export default function MLModelDetail({ model, onBack }: Props) {
                       <ChevronDown />
                     </button>
 
-                    {/* Version selector */}
+                    {/* Version selector — always reads "No model
+                        versions available" while the container build
+                        pipeline is in flight (see hasVersions). */}
                     <button
                       type="button"
-                      className={`${s.detailDropdown} ${hasVersions ? '' : s.detailDropdownMuted}`}
-                      disabled={!hasVersions}
-                      title={hasVersions ? `Latest: v${versions[0].version}` : ''}
+                      className={`${s.detailDropdown} ${s.detailDropdownMuted}`}
+                      disabled
                     >
-                      {hasVersions ? (
-                        <>
-                          <span className={s.detailDropdownLabel}>v{versions[0].version}</span>
-                          <span className={s.detailKvAuthor}>({versions.length} total)</span>
-                        </>
-                      ) : (
-                        <>
-                          <WarnIcon size={13} />
-                          <span className={s.detailDropdownLabel}>No model versions available</span>
-                        </>
-                      )}
+                      <WarnIcon size={13} />
+                      <span className={s.detailDropdownLabel}>No model versions available</span>
                       <ChevronDown />
                     </button>
+
+                    {/* "Create new version" CTA — appears once a source
+                        has been picked (container today). Lives under the
+                        version selector so it reads as the next action
+                        after seeing "no versions yet". */}
+                    {!hasVersions && versionSource === 'container' && (
+                      <button
+                        type="button"
+                        className={s.detailSidebarCreateBtn}
+                        onClick={() => setTopTab('container-images')}
+                      >
+                        <PlusIcon size={11} />
+                        <span style={{ marginLeft: 6 }}>Create new version</span>
+                      </button>
+                    )}
 
                     {/* Function block */}
                     <div className={s.detailSection}>
@@ -338,67 +342,55 @@ export default function MLModelDetail({ model, onBack }: Props) {
               </div>
             </aside>
 
-            {/* ── Main pane ── */}
+            {/* ── Main pane ──
+                Details uses the same sidebar but a different right pane
+                (Resource usage metrics + Job spec). Switch on topTab. */}
             <main className={s.detailMain}>
-              {hasVersions ? (
-                <div className={s.detailVersionsHost}>
-                  <div className={s.detailVersionsHeader}>
-                    <h3 className={s.detailVersionsTitle}>Versions</h3>
-                    <button
-                      type="button"
-                      className={s.detailVersionsAddBtn}
-                      onClick={() => setAddVersionModalOpen(true)}
-                    >
-                      <PlusIcon size={11} />
-                      <span style={{ marginLeft: 6 }}>Add version</span>
-                    </button>
-                  </div>
-                  <VersionsList modelNameOrId={model.id} bare />
-                </div>
-              ) : versionSource === 'upload' ? (
-                /* 3-step guide once the user picked "Upload" but no
-                   version has been pushed yet. Mirrors the original
-                   container-images guide but rewritten for upload. */
+              {topTab === 'details' ? (
+                <DetailsMain />
+              ) : versionSource === 'container' ? (
+                /* Container 3-step guide once the user picked "Import
+                   containerized model". The Push button is a placeholder
+                   until the container import pipeline (registry +
+                   entrypoint contract + builder) lands. */
                 <div className={s.detailEmptyState}>
                   <MountainEmptyIcon />
                   <h3 className={s.detailEmptyTitle}>No model versions</h3>
-                  <p className={s.detailEmptyDesc}>Upload a model artifact to create your first version</p>
+                  <p className={s.detailEmptyDesc}>Configure model images to create a model version</p>
 
                   <div className={s.detailStepsCard}>
                     <div className={s.detailStep}>
                       <span className={s.detailStepNumber}>1</span>
                       <div className={s.detailStepContent}>
-                        <span className={s.detailStepTitle}>Upload model artifact</span>
+                        <span className={s.detailStepTitle}>Push model image to repository</span>
                         <p className={s.detailStepDesc}>
-                          In the <em>Artifact upload</em> tab, drop your serialized model file
-                          (.joblib, .pkl, .onnx).
+                          In the <em>Container images</em> tab, push your model image(s) to the
+                          repo associated with this model.
                         </p>
                         <button
                           type="button"
                           className={s.detailStepBtn}
-                          onClick={() => setTopTab('artifact-upload')}
+                          onClick={() => setTopTab('container-images')}
                         >
-                          Upload artifact
+                          Push image
                         </button>
                       </div>
                     </div>
                     <div className={s.detailStep}>
                       <span className={s.detailStepNumber}>2</span>
                       <div className={s.detailStepContent}>
-                        <span className={s.detailStepTitle}>Wait for validation</span>
+                        <span className={s.detailStepTitle}>Configure model image</span>
                         <p className={s.detailStepDesc}>
-                          We smoke-test that the artifact loads in our runtime (~10 seconds).
+                          Configure your model image to create a model version.
                         </p>
                       </div>
                     </div>
                     <div className={s.detailStep}>
                       <span className={s.detailStepNumber}>3</span>
                       <div className={s.detailStepContent}>
-                        <span className={s.detailStepTitle}>Promote to alias</span>
+                        <span className={s.detailStepTitle}>View your model versions</span>
                         <p className={s.detailStepDesc}>
-                          Your new version will appear{' '}
-                          <a href="#" className={s.docLink} onClick={(e) => e.preventDefault()}>here</a>.
-                          Promote it to <code>@production</code> to start serving predictions.
+                          Your model version will appear here.
                         </p>
                       </div>
                     </div>
@@ -422,19 +414,25 @@ export default function MLModelDetail({ model, onBack }: Props) {
           </>
         )}
 
-        {topTab === 'artifact-upload' && (
-          <UploadArtifactTab modelNameOrId={model.id} modelPurpose={model.purpose} />
+        {topTab === 'container-images' && (
+          <ContainerImagesTab modelNameOrId={model.id} />
         )}
 
         {topTab === 'live-deployment' && (
-          <LiveDeploymentTab modelNameOrId={model.id} modelName={model.name} />
+          /* Legacy LiveDeploymentTab (aliases + curl snippets +
+             activity timeline) belonged to the deprecated artifact
+             paradigm. While the container deploy pipeline is being
+             built, this tab unconditionally shows the empty-state
+             scaffolding (deployment details + live inference
+             loading + accordions). Wire to live data once the
+             container build/deploy backend lands. */
+          <LiveDeploymentContainerEmpty />
         )}
         {topTab === 'experiments' && (
-          <div className={s.detailPlaceholder}>Experiments — training runs list lives here.</div>
+          <ExperimentsTab />
         )}
-        {topTab === 'details' && (
-          <div className={s.detailPlaceholder}>Details — coming next.</div>
-        )}
+        {/* topTab === 'details' rendered above inside the shared
+            overview/details sidebar+main block. */}
 
       </div>
 

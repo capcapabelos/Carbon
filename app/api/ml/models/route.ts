@@ -13,7 +13,7 @@ import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import {
   createModel,
-  listModels,
+  listModelsWithDetails,
   registryErrorResponse,
 } from '@/lib/ml/registry';
 
@@ -26,10 +26,20 @@ export async function GET(request: NextRequest) {
     const limit = limitParam ? Math.min(Math.max(Number(limitParam), 1), 500) : undefined;
 
     try {
-      const models = await listModels(supabaseRLS, {
+      const rows = await listModelsWithDetails(supabaseRLS, {
         workspaceId: ctx.workspaceId,
         limit,
       });
+      const models = rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        displayName: null,
+        description: r.description,
+        frameworkHint: r.frameworkHint,
+        isArchived: false,
+        aliases: r.aliases,
+        latestVersion: r.latestVersion,
+      }));
       return NextResponse.json({ models });
     } catch (err) {
       return registryErrorResponse(err);

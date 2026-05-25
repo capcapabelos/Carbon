@@ -32,6 +32,7 @@ const STATUS_BY_CODE: Record<RegistryErrorCode, number> = {
   ALIAS_INVALID:               400,
   TAG_INVALID:                 400,
   EXTERNAL_CONFIG_INVALID:     400,
+  ADAPTER_SOURCE_INVALID:      400,
   SIGNATURE_INFERENCE_FAILED:  400,
   RUN_NOT_ELIGIBLE:            400,
 
@@ -61,6 +62,20 @@ const STATUS_BY_CODE: Record<RegistryErrorCode, number> = {
   TAG_DELETE_FAILED:             500,
   TAG_LIST_FAILED:               500,
   TAG_LOOKUP_FAILED:             500,
+
+  // 503 — deployment lifecycle states that block /predict and the
+  // deploy/health surface. 503 ("service unavailable") communicates
+  // that the request would have succeeded against a healthy
+  // deployment, just not this one right now.
+  DEPLOY_FAILED:        500,  // RPC failed at the DB layer
+  DEPLOY_PROBE_FAILED:  500,  // probe transport / runner failure
+  DEPLOY_LOOKUP_FAILED: 500,  // SELECT on the alias row failed
+
+  // These two are surfaced directly from /predict gating, never via
+  // RegistryError throws — included for completeness so the type
+  // exhaustiveness check passes.
+  DEPLOY_DISABLED:      503,
+  DEPLOY_NOT_READY:     503,
 };
 
 export function statusForRegistryCode(code: RegistryErrorCode): number {

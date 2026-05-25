@@ -7,7 +7,6 @@ import { keys } from '@/lib/query/keys';
 import type { ModelAlias, ModelVersion } from '@/lib/ml/registry';
 import type { ApiKey } from '@/lib/api-keys/types';
 import { useModelAliases } from './useModelAliases';
-import { useInputExample } from './useInputExample';
 import AliasChip from './AliasChip';
 import ActivityTimeline from './ActivityTimeline';
 import ApiKeyPicker from './ApiKeyPicker';
@@ -223,24 +222,35 @@ export default function LiveDeploymentTab({ modelNameOrId, modelName }: Props) {
         )}
       </div>
 
-      {/* ── Predict endpoint ── */}
-      <h3 className={s.sourceSectionTitle}>Predict endpoint</h3>
+      {/* ── API keys ──
+          Promoted to a top-level section (peer of Active aliases /
+          Predict endpoint / Activity) because authentication is its
+          own concern: it doesn't depend on what alias you're calling.
+          The picker still drives the bearer rendered in the snippets
+          below; the visual hierarchy just teaches the concept once,
+          here, instead of burying it under "Predict endpoint". */}
+      <h3 className={s.sourceSectionTitle}>API keys</h3>
       <p className={s.sourceSectionDesc}>
-        POST instances against any active alias. The runner streams the model from the registry on
-        first request, caches it, and serves subsequent calls from memory.
+        Workspace-scoped tokens that let your backend, cron, or any external
+        integration call <code>/predict</code> without a browser session.
+        Tokens are shown <strong>once at creation</strong> — copy and store
+        in your secret manager. Revoke any time; revoked keys start
+        returning 401 immediately.
       </p>
-
-      {/* API key picker — populates the Bearer header in the curl
-          examples. Just-created keys get auto-filled with the real
-          plaintext; pre-existing keys show a "paste your secret"
-          placeholder. The picker reads `realToken` to switch between
-          its READY (green card with copyable token) and LINKED states. */}
       <ApiKeyPicker
         selectedKeyId={selectedKeyId}
         realToken={realTokenForSelected}
         onSelect={handlePickerSelect}
         onKeyCreated={handleKeyCreated}
       />
+
+      {/* ── Predict endpoint ── */}
+      <h3 className={s.sourceSectionTitle}>Predict endpoint</h3>
+      <p className={s.sourceSectionDesc}>
+        POST instances against any active alias. The runner streams the model from the registry on
+        first request, caches it, and serves subsequent calls from memory. Pick a key above to
+        embed the Bearer header automatically.
+      </p>
 
       {aliases.length === 0 ? (
         <div className={s.liveDeployCard}>
@@ -255,10 +265,8 @@ export default function LiveDeploymentTab({ modelNameOrId, modelName }: Props) {
             return (
               <AliasCurlBlock
                 key={al.id}
-                modelNameOrId={modelNameOrId}
                 modelName={modelName}
                 alias={al.alias}
-                versionNumber={v?.version ?? null}
                 origin={origin}
                 externalUrl={v?.sourceType === 'external' ? v.externalConfig?.url ?? null : null}
                 apiKey={selectedKey}
@@ -284,16 +292,14 @@ export default function LiveDeploymentTab({ modelNameOrId, modelName }: Props) {
 
 
 // ─────────────────────────────────────────────────────────────────────
-// Sub-component so the per-alias `useInputExample` hook obeys rules.
-// One curl block per alias, fetches the version's input_example.json
-// if attached (else falls back to the placeholder body).
+// One curl block per alias. The snippet body uses the placeholder
+// example shape — version-specific input schemas will be surfaced in
+// a future iteration when the container paradigm lands.
 // ─────────────────────────────────────────────────────────────────────
 
 interface AliasCurlBlockProps {
-  modelNameOrId: string;
   modelName: string;
   alias: string;
-  versionNumber: number | null;
   origin: string;
   /** Non-null when the resolved version is source_type='external'.
    *  Surfaced under the curl as "Proxies to X" so the operator can
@@ -312,10 +318,9 @@ interface AliasCurlBlockProps {
 }
 
 function AliasCurlBlock({
-  modelNameOrId, modelName, alias, versionNumber, origin, externalUrl,
+  modelName, alias, origin, externalUrl,
   apiKey, realToken, plaintextRevision,
 }: AliasCurlBlockProps) {
-  const { inputExample, isLoading } = useInputExample(modelNameOrId, versionNumber);
   const [copied, setCopied] = useState(false);
 
   // Preferred language persists across visits — read at mount, write
@@ -335,10 +340,10 @@ function AliasCurlBlock({
   // the underlying useRef wouldn't trigger one.
   const snippet = useMemo(
     () => buildSnippet(lang, {
-      origin, modelName, alias, inputExample, apiKey, realToken,
+      origin, modelName, alias, inputExample: null, apiKey, realToken,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [lang, origin, modelName, alias, inputExample, apiKey, realToken, plaintextRevision],
+    [lang, origin, modelName, alias, apiKey, realToken, plaintextRevision],
   );
 
   const handleCopy = useCallback(async () => {
@@ -413,21 +418,6 @@ function AliasCurlBlock({
           ))}
         </div>
 
-        {isLoading && (
-          <span className={s.liveDeployCurlBodySource} title="Fetching example…">
-            …
-          </span>
-        )}
-        {!isLoading && inputExample && (
-          <span className={s.liveDeployCurlBodySource} title="Using attached input_example.json">
-            real example
-          </span>
-        )}
-        {!isLoading && !inputExample && (
-          <span className={s.liveDeployCurlBodySource} title="No input_example attached — using placeholder">
-            placeholder
-          </span>
-        )}
         {realToken && (
           <span className={a.pickerSessionTag} title="Real token in clipboard memory (this session only)">
             ready

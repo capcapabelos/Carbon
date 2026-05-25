@@ -16,7 +16,6 @@
 // Hierarchical keys allow granular cache control:
 //   keys.ml.all          → wipe everything ML-related
 //   keys.ml.models.all   → wipe all model queries
-//   keys.ml.runs.recent  → wipe only recent-runs for a workspace
 
 export const keys = {
   // ── ML ────────────────────────────────────────────────────────
@@ -27,12 +26,6 @@ export const keys = {
       byWorkspace: (ws: string) => ['ml', 'models', ws] as const,
       detail: (ws: string, name: string) =>
         ['ml', 'models', ws, name] as const,
-      checkName: (ws: string, name: string) =>
-        ['ml', 'models', ws, 'check-name', name] as const,
-    },
-    runs: {
-      all: ['ml', 'runs'] as const,
-      recent: (ws: string) => ['ml', 'runs', ws, 'recent'] as const,
     },
     versions: {
       all: ['ml', 'versions'] as const,
@@ -54,11 +47,6 @@ export const keys = {
         ['ml', 'tags', 'model', modelNameOrId] as const,
       forVersion: (modelNameOrId: string, version: number) =>
         ['ml', 'tags', 'version', modelNameOrId, version] as const,
-    },
-    inputExample: {
-      all: ['ml', 'input-example'] as const,
-      forVersion: (modelNameOrId: string, version: number) =>
-        ['ml', 'input-example', modelNameOrId, version] as const,
     },
     transitions: {
       all: ['ml', 'transitions'] as const,

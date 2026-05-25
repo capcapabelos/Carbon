@@ -115,6 +115,12 @@ SELECT
     -- lets `/predict/alias` dispatch to an adapter regardless of how
     -- the version was created.
     COALESCE(v.algorithm, r.config ->> 'algorithm') AS algorithm,
+    -- Approach A — Phase 2. NULL for built-in algorithm versions; set
+    -- when the SDK shipped a user-defined adapter.py alongside the
+    -- model bytes. When set, the runner exec()s the file and resolves
+    -- adapter_class_name as the class to instantiate.
+    v.adapter_source_path                         AS adapter_source_path,
+    v.adapter_class_name                          AS adapter_class_name,
     m.id                                          AS model_id
 FROM  public.ml_registered_models  m
 JOIN  public.ml_model_aliases      a ON a.model_id   = m.id
@@ -145,6 +151,14 @@ class ResolvedAlias:
 
     Kept immutable (``frozen=True``) so entries in the LRU can't be
     accidentally mutated by caller code.
+
+    Approach A — Phase 2: ``adapter_source_path`` and
+    ``adapter_class_name`` are populated when the version was published
+    via the SDK with a user-defined :class:`node.adapters.base.BaseAdapter`
+    subclass. The predict path branches on
+    ``has_user_adapter`` to take the ``exec()``-the-source route instead
+    of dispatching through the built-in algorithm registry. Both are
+    None for run-derived / built-in versions.
     """
     model_id: str
     version_id: str
@@ -154,6 +168,14 @@ class ResolvedAlias:
     artifact_uri: str
     artifact_hash: str | None
     signature_inputs: list[dict[str, Any]] = field(default_factory=list)
+    adapter_source_path: str | None = None
+    adapter_class_name: str | None = None
+
+    @property
+    def has_user_adapter(self) -> bool:
+        """True iff the version ships a user-defined adapter the runner
+        must exec() rather than dispatch through the built-in registry."""
+        return bool(self.adapter_source_path) and bool(self.adapter_class_name)
 
 
 @dataclass
@@ -609,6 +631,8 @@ LIMIT 1
             artifact_hash,
             signature_raw,
             algorithm,
+            adapter_source_path,
+            adapter_class_name,
             model_id,
         ) = row
 
@@ -627,6 +651,8 @@ LIMIT 1
             artifact_uri=artifact_uri or "",
             artifact_hash=artifact_hash,
             signature_inputs=signature_inputs,
+            adapter_source_path=adapter_source_path,
+            adapter_class_name=adapter_class_name,
         )
 
     def _evict_if_needed(self) -> None:

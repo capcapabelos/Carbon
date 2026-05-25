@@ -210,6 +210,8 @@ export type MLErrorCode =
   | 'MODEL_NAME_TAKEN'
   | 'VERSION_NOT_FOUND'
   | 'VERSION_NOT_PUBLISHED'
+  | 'VERSION_NOT_READY'
+  | 'VERSION_ARCHIVED'
   | 'VERSION_HAS_ALIASES'
   | 'RUN_NOT_FOUND'
   | 'EXPERIMENT_NOT_FOUND'
@@ -219,8 +221,16 @@ export type MLErrorCode =
   | 'ARTIFACT_TOO_LARGE'
   | 'ARTIFACT_CHECKSUM_MISMATCH'
   | 'ARTIFACT_UPLOAD_FAILED'
+  | 'ADAPTER_SOURCE_NOT_FOUND'
   | 'WORKSPACE_MISMATCH'
-  | 'INTERNAL_ERROR';
+  | 'INTERNAL_ERROR'
+  // Deploy parity (Fase 6 — SDK surface)
+  | 'ALIAS_NOT_FOUND'
+  | 'DEPLOY_FAILED'
+  | 'DEPLOY_DISABLED'
+  | 'DEPLOY_NOT_READY'
+  | 'DEPLOY_FAILED_PROBE'
+  | 'RUNNER_UNAVAILABLE';
 
 // ─────────────────────────────────────────────────────────────────
 // Request / Response shapes
