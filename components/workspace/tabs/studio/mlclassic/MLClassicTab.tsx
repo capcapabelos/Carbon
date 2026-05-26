@@ -1,11 +1,91 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { keys } from '@/lib/query/keys';
+import { useWorkspaceRuns } from '@/lib/ml/runs/use-workspace-runs';
+import type { RunSummaryWire } from '@/lib/ml/runs/types-detail';
 import CreateMLModelModal, { type CreatedMLModel } from './CreateMLModelModal';
+import { DEFAULT_COLUMN_MAPPING } from './TrainingDatasetCard';
+import {
+  DEFAULT_CLASSIFICATION_CONFIG,
+  DEFAULT_FORECAST_CONFIG,
+  DEFAULT_REGRESSION_CONFIG,
+} from './TrainingConfigStep';
+import { DEFAULT_RESOURCE_CONFIG } from './ResourceConfigStep';
 import MLModelWizard from './MLModelWizard';
-import MLModelOverview, { type TrainingRun } from './MLModelOverview';
+import MLModelOverview, {
+  type TrainingRun,
+  type TrainingRunStatus,
+} from './MLModelOverview';
 import MLModelDetail from './MLModelDetail';
+import type { MLPurpose } from './mlPurposes';
 import styles from './mlclassic.module.css';
+
+
+// ─────────────────────────────────────────────────────────────────
+// Phase 5.2 — server-driven TrainingRun rehydration.
+// `useWorkspaceRuns` returns flat `RunSummaryWire` rows; this adapter
+// fills in the rich shape that `MLModelOverview` expects, reading the
+// purpose-specific configs from the `config jsonb` blob. The browsed
+// dataset objects are dropped (`trainingDataset` → null) because the
+// server only carries dataset IDs, not the user-facing `BrowsedItem`
+// payloads — the sidebar gracefully shows "—" for those slots.
+// ─────────────────────────────────────────────────────────────────
+
+const SERVER_TO_VIEW_STATUS: Record<string, TrainingRunStatus> = {
+  pending: 'queued',
+  running: 'running',
+  succeeded: 'succeeded',
+  failed: 'failed',
+  cancelled: 'failed', // surface cancellations under the same red badge
+};
+
+function summaryToTrainingRun(summary: RunSummaryWire): TrainingRun {
+  const cfg = (summary.config ?? {}) as Record<string, any>;
+  const purpose: MLPurpose = (summary.purpose ?? 'classification') as MLPurpose;
+
+  const columnMapping = (() => {
+    if (purpose === 'forecast' && cfg.forecastColumnMapping) {
+      return {
+        ...DEFAULT_COLUMN_MAPPING,
+        targetCol: cfg.forecastColumnMapping.target_col ?? null,
+        timestampCol: cfg.forecastColumnMapping.timestamp_col ?? null,
+        itemIdCol: cfg.forecastColumnMapping.item_id_col ?? null,
+        knownCovariates: cfg.forecastColumnMapping.known_covariates ?? [],
+        columnSelectionMode: cfg.forecastColumnMapping.column_selection_mode ?? 'include',
+        columnSelection: cfg.forecastColumnMapping.column_selection ?? [],
+      };
+    }
+    if (cfg.tabularColumnMapping) {
+      return {
+        ...DEFAULT_COLUMN_MAPPING,
+        targetCol: cfg.tabularColumnMapping.target_col ?? null,
+        excludedFromTraining: cfg.tabularColumnMapping.excluded_from_training ?? [],
+        columnSelectionMode: cfg.tabularColumnMapping.column_selection_mode ?? 'include',
+        columnSelection: cfg.tabularColumnMapping.column_selection ?? [],
+      };
+    }
+    return DEFAULT_COLUMN_MAPPING;
+  })();
+
+  return {
+    id: summary.id,
+    versionName: summary.name,
+    description: summary.description ?? '',
+    startedAt: summary.started_at ?? summary.created_at,
+    status: SERVER_TO_VIEW_STATUS[summary.status] ?? 'queued',
+    configurationVersion: summary.config_version,
+    purpose,
+    trainingDataset: null,
+    secondaryDataset: null,
+    columnMapping,
+    forecastConfig:       cfg.forecastTrainingConfig       ?? (purpose === 'forecast'       ? DEFAULT_FORECAST_CONFIG       : undefined),
+    regressionConfig:     cfg.regressionTrainingConfig     ?? (purpose === 'regression'     ? DEFAULT_REGRESSION_CONFIG     : undefined),
+    classificationConfig: cfg.classificationTrainingConfig ?? (purpose === 'classification' ? DEFAULT_CLASSIFICATION_CONFIG : undefined),
+    resourceConfig:       cfg.resourceConfig               ?? DEFAULT_RESOURCE_CONFIG,
+  };
+}
 
 
 interface MLClassicTabProps {
@@ -130,11 +210,43 @@ async function ensureDevScratchModel(): Promise<CreatedMLModel> {
 
 export default function MLClassicTab({ userId }: MLClassicTabProps) {
   const [currentModel, setCurrentModel] = useState<CreatedMLModel | null>(null);
-  const [trainingRuns, setTrainingRuns] = useState<TrainingRun[]>([]);
+  // Local "rich" runs — populated by the wizard submit handler. These
+  // keep the user-facing dataset BrowsedItem payloads that don't live
+  // server-side. When the same id is also returned by the workspace
+  // runs query, the local copy wins (richer data).
+  const [richRuns, setRichRuns] = useState<TrainingRun[]>([]);
   const [showWizard, setShowWizard] = useState(false);
   const [showModelDetail, setShowModelDetail] = useState(false);
   const [devError, setDevError] = useState<string | null>(null);
   const devScratchRef = useRef<CreatedMLModel | null>(null);
+  const qc = useQueryClient();
+
+  // Phase 5.2: server-driven runs list. Polls every 5s while mounted
+  // so a run that flips status (running → succeeded) on the backend
+  // refreshes the table without manual re-fetch. The poll stops on
+  // unmount automatically.
+  const { runs: serverRuns } = useWorkspaceRuns(
+    { limit: 50 },
+    { pollIntervalMs: 5000 },
+  );
+
+  // Merge: server is the source of truth for which runs exist + their
+  // current status; local rich state takes priority for the rows the
+  // wizard authored (so dataset names + browsed metadata stay visible).
+  const trainingRuns = useMemo<TrainingRun[]>(() => {
+    if (serverRuns.length === 0) return richRuns;
+    const localById = new Map(richRuns.map((r) => [r.id, r] as const));
+    return serverRuns.map((s) => {
+      const local = localById.get(s.id);
+      if (!local) return summaryToTrainingRun(s);
+      // Override status from the server so a wizard-authored run that
+      // started 'queued' updates to 'running' / 'succeeded' in the UI.
+      return {
+        ...local,
+        status: SERVER_TO_VIEW_STATUS[s.status] ?? local.status,
+      };
+    });
+  }, [serverRuns, richRuns]);
 
   // Dev shortcut: pull (or create) the scratch model on first mount.
   useEffect(() => {
@@ -163,16 +275,20 @@ export default function MLClassicTab({ userId }: MLClassicTabProps) {
     // through the modal. In prod, fall back to null so the
     // CreateMLModelModal re-opens.
     setCurrentModel(DEV_SKIP_CREATE_MODAL ? devScratchRef.current : null);
-    setTrainingRuns([]);
+    setRichRuns([]);
     setShowWizard(false);
     setShowModelDetail(false);
   }, []);
 
   const handleRunSubmitted = useCallback((run: TrainingRun) => {
-    setTrainingRuns((prev) => [run, ...prev]);
+    setRichRuns((prev) => [run, ...prev]);
+    // Phase 5.2 — invalidate the workspace-runs cache so the next
+    // refetch picks up the newly-inserted row and the server status
+    // takes over from the optimistic local one.
+    qc.invalidateQueries({ queryKey: keys.ml.runs.all });
     setShowWizard(false);
     setShowModelDetail(false);
-  }, []);
+  }, [qc]);
 
   if (DEV_SKIP_CREATE_MODAL && !currentModel) {
     return (

@@ -21,6 +21,11 @@
 // "which pills are done?" logic is testable without a hook.
 
 import React, { useMemo } from 'react';
+import { toast } from 'sonner';
+import {
+  CancelRunError,
+  useCancelRun,
+} from '@/lib/ml/runs/use-cancel-run';
 import {
   useRunEvents,
   type RunSseError,
@@ -157,6 +162,7 @@ export default function PhaseTimeline({ runId, knownTerminal }: PhaseTimelinePro
   const { events, terminal, error, isStreaming } = useRunEvents(runId, {
     enabled: !knownTerminal,
   });
+  const cancelMutation = useCancelRun();
 
   const phases = useMemo(
     () => derivePhaseStatuses(events, terminal, error),
@@ -166,6 +172,28 @@ export default function PhaseTimeline({ runId, knownTerminal }: PhaseTimelinePro
   // Suppress entirely on succeeded — the cards below already convey
   // the result, the pill row would be redundant.
   if (knownTerminal || terminal?.status === 'succeeded') return null;
+
+  const handleCancel = () => {
+    cancelMutation.mutate(runId, {
+      onSuccess: () => {
+        toast.success('Run cancelled');
+      },
+      onError: (err) => {
+        if (err instanceof CancelRunError && err.code === 'run_already_terminal') {
+          toast.info('Run already finished before the cancel reached the server.');
+        } else {
+          toast.error('Cancel failed', {
+            description: err instanceof Error ? err.message : 'Unknown error',
+          });
+        }
+      },
+    });
+  };
+
+  // A run is "cancellable" while we still believe it's mid-flight:
+  // no terminal yet from SSE, no SSE-level error, and the mutation
+  // isn't already pending.
+  const canCancel = !terminal && !error && !cancelMutation.isPending;
 
   return (
     <section
@@ -197,6 +225,27 @@ export default function PhaseTimeline({ runId, knownTerminal }: PhaseTimelinePro
         {isStreaming && (
           <span style={{ color: '#8a9ba8', fontSize: 12 }}>· streaming live</span>
         )}
+        <span style={{ marginLeft: 'auto' }}>
+          {canCancel && (
+            <button
+              type="button"
+              onClick={handleCancel}
+              disabled={cancelMutation.isPending}
+              style={{
+                fontSize: 12,
+                padding: '4px 12px',
+                background: 'transparent',
+                color: '#d33',
+                border: '1px solid #d33',
+                borderRadius: 4,
+                cursor: cancelMutation.isPending ? 'wait' : 'pointer',
+                fontWeight: 500,
+              }}
+            >
+              {cancelMutation.isPending ? 'Cancelling…' : 'Cancel run'}
+            </button>
+          )}
+        </span>
       </div>
       <div style={stylePillRow}>
         {phases.map((p, idx) => (
