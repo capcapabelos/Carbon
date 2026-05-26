@@ -225,9 +225,13 @@ export default function MLClassicTab({ userId }: MLClassicTabProps) {
   // so a run that flips status (running → succeeded) on the backend
   // refreshes the table without manual re-fetch. The poll stops on
   // unmount automatically.
+  // Phase 7.4 — scope the recent-runs table to the model the user is
+  // currently editing. Without this filter MLClassicTab mixed in runs
+  // from other models of the same workspace into the "Recent training
+  // runs" card. Enabled only once a model context exists.
   const { runs: serverRuns } = useWorkspaceRuns(
-    { limit: 50 },
-    { pollIntervalMs: 5000 },
+    { limit: 50, modelId: currentModel?.id ?? null },
+    { pollIntervalMs: 5000, enabled: currentModel != null },
   );
 
   // Merge: server is the source of truth for which runs exist + their

@@ -154,11 +154,43 @@ export async function processTrainingRun(
     if (!claimed) return { status: 'skipped', runId, durationMs: 0 };
   }
 
+  // Phase 7.3 — AbortController e2e for cancel propagation.
+  //
+  // The DELETE /api/ml/runs/:id endpoint flips ml_training_runs.status
+  // to 'cancelled' from a different process (Vercel function) — it
+  // has no in-memory handle to the AbortController this worker owns.
+  // We bridge the gap with a status-poll loop: every 3 s while the
+  // runner is mid-fit, we re-read the run row; if it transitioned to
+  // 'cancelled' (or the row vanished), we abort the controller. The
+  // signal propagates through PythonRunnerV2 → trainViaPythonV2 →
+  // postAndStreamSse → fetch AbortSignal, which closes the SSE
+  // connection. The Python /train/v2 handler already cancels its
+  // pipeline_task on client disconnect, so the subprocess actually
+  // stops mid-fit instead of running to completion with a wasted
+  // result. Pre-7.3 behaviour was that the DB row flipped but the
+  // Python kept running.
+  const cancelController = new AbortController();
+  let cancelPoll: ReturnType<typeof setInterval> | null = null;
+  if (externalLifecycle && typeof setInterval === 'function') {
+    cancelPoll = setInterval(async () => {
+      try {
+        const latest = await deps.fetchRun(runId);
+        if (!latest || latest.status === 'cancelled') {
+          cancelController.abort();
+        }
+      } catch {
+        // Polling errors are tolerable — we'll catch the next tick or
+        // the runner itself will surface a clean failure.
+      }
+    }, 3000);
+  }
+
   const input: RunnerInput = {
     runId,
     workspaceId: run.workspace_id,
     config: run.config,
     datasetSnapshot: snapshotRowToType(snapshot),
+    signal: cancelController.signal,
     onProgress: async (event) => {
       // v1 path: stream metric events into ml_run_metrics.
       if (event.kind === 'metric' && !externalLifecycle) {
@@ -181,12 +213,17 @@ export async function processTrainingRun(
   try {
     result = await runner.run(input);
   } catch (err: unknown) {
+    if (cancelPoll !== null) clearInterval(cancelPoll);
     return await handleRunnerFailure(runId, err, {
       externalLifecycle,
       start,
       now,
       deps,
     });
+  } finally {
+    // Stop the cancel poll regardless of outcome; nothing further to
+    // detect once runner.run() returned (or threw).
+    if (cancelPoll !== null) clearInterval(cancelPoll);
   }
 
   if (!externalLifecycle) {

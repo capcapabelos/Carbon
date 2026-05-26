@@ -36,8 +36,8 @@ def get_trainer(purpose: Purpose) -> "BaseTrainer":
     """Return a fresh :class:`BaseTrainer` instance for ``purpose``.
 
     For tabular purposes (regression, classification) the AutoGluon
-    Tabular wrapper is constructed. For forecast, the TimeSeries
-    wrapper — added in Phase 6, today raises NotImplementedError.
+    Tabular wrapper is constructed. For forecast (Phase 7.1) the
+    AutoGluon TimeSeries wrapper is constructed.
 
     A new instance is returned per call (trainers are stateful after
     fit). The factory does not memoise.
@@ -54,10 +54,19 @@ def get_trainer(purpose: Purpose) -> "BaseTrainer":
         return TabularTrainer()
 
     if purpose == "forecast":
-        raise TrainerNotAvailableError(
-            "purpose='forecast' arrives in Phase 6 (Node Trainer roadmap); "
-            "today only 'regression' and 'classification' are wired",
-        )
+        # Phase 7.1 — TimeSeriesTrainer is now wired. Same lazy-import
+        # pattern as the tabular branch so environments without
+        # autogluon.timeseries surface a clean ENGINE_UNAVAILABLE
+        # instead of crashing the runner at module-load time.
+        try:
+            from .timeseries import TimeSeriesTrainer
+        except ImportError as err:
+            raise TrainerNotAvailableError(
+                "autogluon.timeseries is not installed; "
+                "run `pip install autogluon.timeseries` in the ml-runner venv "
+                "or rebuild the Docker image with the updated requirements.txt",
+            ) from err
+        return TimeSeriesTrainer()
 
     raise ValueError(f"unknown purpose: {purpose!r}")
 

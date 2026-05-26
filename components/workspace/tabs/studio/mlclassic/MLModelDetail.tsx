@@ -548,7 +548,10 @@ export default function MLModelDetail({ model, onBack }: Props) {
           <LiveDeploymentContainerEmpty />
         )}
         {topTab === 'experiments' && (
-          <ExperimentsTab />
+          // Phase 7.4 — scope the sidebar to runs spawned from this
+          // specific model. The id resolution mirrors how the rest
+          // of MLModelDetail consumes the model context.
+          <ExperimentsTab modelNameOrId={model.id} />
         )}
         {/* topTab === 'details' rendered above inside the shared
             overview/details sidebar+main block. */}

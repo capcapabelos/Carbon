@@ -58,13 +58,14 @@ export const keys = {
     // distinct filters cache independently.
     runs: {
       all: ['ml', 'runs'] as const,
-      list: (filters: { status?: string | null; limit?: number } = {}) =>
+      list: (filters: { status?: string | null; limit?: number; modelId?: string | null } = {}) =>
         [
           'ml',
           'runs',
           'list',
           filters.status ?? null,
           filters.limit ?? 50,
+          filters.modelId ?? null,
         ] as const,
       detail: (runId: string) => ['ml', 'runs', 'detail', runId] as const,
       events: (runId: string) => ['ml', 'runs', 'events', runId] as const,

@@ -67,3 +67,15 @@ python-multipart==0.0.20
 # — those require GPU and ship in Phase 8 with the Modal runtime.
 # AutoGluon TimeSeries lands in Phase 6 as a separate dep.
 autogluon.tabular==1.4.0
+
+# Node Trainer Phase 7.1 — AutoGluon TimeSeries for forecast purpose.
+# Same major as autogluon.tabular above (must stay aligned — they
+# share autogluon-core internals). ~500MB additional disk + boot.
+autogluon.timeseries==1.4.0
+
+# Node Trainer Phase 7.2 — SHAP attributions.
+# Optional at the wizard level (`shapExplanations` flag in the
+# training config); when enabled, _compute_shap() in tabular.py uses
+# KernelExplainer to produce per-feature contributions. ~500KB dep,
+# numpy + scipy already pulled by sklearn / pandas above.
+shap==0.48.0

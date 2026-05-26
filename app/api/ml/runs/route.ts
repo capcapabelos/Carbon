@@ -86,10 +86,14 @@ export async function POST(request: NextRequest) {
     // ── v2 — Node Trainer (purpose-shaped wizard payload) ──────
     if (configVersion === 2) {
       try {
+        const modelId = typeof body?.modelId === 'string' && body.modelId.length > 0
+          ? body.modelId
+          : null;
         const result = await createTrainingRunV2(supabaseRLS, {
           workspaceId, userId, name, description, datasetId,
           config: body?.config,
           idempotencyKey,
+          modelId,
         });
         return NextResponse.json(result, { status: result.reused ? 200 : 202 });
       } catch (err: any) {
@@ -144,13 +148,19 @@ export async function GET(request: NextRequest) {
     const limit = Math.min(Math.max(Number(sp.get('limit') ?? 50), 1), 200);
     const statusParam = sp.get('status');
     const status = statusParam && (VALID_STATUSES as string[]).includes(statusParam) ? statusParam : null;
+    // Phase 7.4 — workspace-global by default; if model_id is passed,
+    // filter to runs spawned from that specific model. Empty string
+    // is treated as "no filter" so callers don't have to branch.
+    const modelIdParam = sp.get('model_id');
+    const modelId = modelIdParam && modelIdParam.length > 0 ? modelIdParam : null;
 
     let q = supabaseRLS
       .from('ml_training_runs')
-      .select('id, name, description, status, config, purpose, config_version, dataset_snapshot_id, started_at, finished_at, duration_ms, error, created_at, updated_at')
+      .select('id, name, description, status, config, purpose, config_version, dataset_snapshot_id, model_id, started_at, finished_at, duration_ms, error, created_at, updated_at')
       .order('created_at', { ascending: false })
       .limit(limit);
     if (status) q = q.eq('status', status);
+    if (modelId) q = q.eq('model_id', modelId);
 
     const { data, error } = await q;
     if (error) return NextResponse.json({ error: 'list_failed', message: error.message }, { status: 500 });

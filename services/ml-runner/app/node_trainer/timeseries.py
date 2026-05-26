@@ -1,0 +1,507 @@
+"""TimeSeriesTrainer — AutoGluon TimeSeries wrapper.
+
+Concrete :class:`BaseTrainer` for the forecast purpose. Wraps
+:class:`autogluon.timeseries.TimeSeriesPredictor` so the orchestrator
+treats forecast runs identically to tabular ones — the only difference
+is the data shape (long-format multi-series Parquet vs flat tabular).
+
+Phase 7.1 — completes the forecast purpose that's been UI-only since
+Phase 4.2. The wizard captures 17 forecast fields; this trainer
+honours every one of them through :mod:`.mapping`.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import tarfile
+import tempfile
+from io import BytesIO
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from app.contracts.train_v2 import (
+    ForecastTrainingConfig,
+    TrainRequestV2,
+)
+
+from .base import (
+    BaseTrainer,
+    LeaderboardEntry,
+    PredictResult,
+    ProgressCallback,
+    PurposeNotSupportedError,
+    TrainerCapabilities,
+    TrainResult,
+)
+from .mapping import (
+    forecast_columns_to_kwargs,
+    forecast_config_to_fit_kwargs,
+)
+
+if TYPE_CHECKING:  # pragma: no cover
+    import pandas as pd
+    from autogluon.timeseries import TimeSeriesDataFrame, TimeSeriesPredictor
+
+logger = logging.getLogger(__name__)
+
+# ───────────────────────────────────────────────────────────────────────
+# Capability declaration
+# ───────────────────────────────────────────────────────────────────────
+
+_TIMESERIES_CAPABILITIES = TrainerCapabilities(
+    supported_purposes=frozenset({"forecast"}),
+    supports_predict_proba=False,
+    supports_shap=False,
+    supports_feature_importance=False,  # AG TimeSeries doesn't expose FI uniformly
+    supports_quantile_forecast=True,
+    supports_refit_on_full_data=False,
+    requires_gpu=False,  # CPU-only model subset by default; GPU models are gris-out
+)
+
+
+# ───────────────────────────────────────────────────────────────────────
+# Helpers
+# ───────────────────────────────────────────────────────────────────────
+
+
+def _check_duplicates_ratio(
+    df: "pd.DataFrame",
+    *,
+    timestamp_col: str,
+    item_id_col: str | None,
+    max_ratio: float,
+) -> None:
+    """Phase 7.1c — pre-fit validation of the `maxAllowedDuplicatesRatio`
+    wizard knob.
+
+    Counts rows whose (timestamp, item_id) pair occurs more than once.
+    The ratio is `duplicate_rows / total_rows`; we abort the run when
+    it exceeds the user's tolerance because duplicated keys usually
+    mean the wrong `item_id` column was picked (the most common cause
+    per the wizard's tooltip).
+
+    No-op when `max_ratio >= 1.0` — the user explicitly opted out.
+    No-op when the dataset has 0 rows (validate_schema already failed).
+    """
+    if max_ratio >= 1.0 or len(df) == 0:
+        return
+    keys = [timestamp_col] + ([item_id_col] if item_id_col else [])
+    duplicate_mask = df.duplicated(subset=keys, keep=False)
+    duplicate_count = int(duplicate_mask.sum())
+    ratio = duplicate_count / len(df)
+    if ratio > max_ratio:
+        raise ValueError(
+            f"duplicates_ratio={ratio:.4f} exceeds max_allowed_duplicates_ratio="
+            f"{max_ratio:.4f} (duplicates={duplicate_count}, total={len(df)}). "
+            f"Likely the item_id column is wrong; check the wizard's Inputs tab.",
+        )
+
+
+def _build_timeseries_df(
+    df: "pd.DataFrame",
+    *,
+    target_col: str,
+    timestamp_col: str,
+    item_id_col: str | None,
+) -> "TimeSeriesDataFrame":
+    """Convert a wide pandas DataFrame into AutoGluon's
+    :class:`TimeSeriesDataFrame` shape.
+
+    When `item_id_col` is None the dataset has a single series — we
+    synthesise an `item_id='series_0'` column so AutoGluon's API
+    expectations are met without forcing the wizard to declare an
+    item id for single-series cases.
+    """
+    from autogluon.timeseries import TimeSeriesDataFrame
+
+    work_df = df.copy()
+    effective_item_id = item_id_col
+    if effective_item_id is None:
+        work_df["item_id"] = "series_0"
+        effective_item_id = "item_id"
+
+    return TimeSeriesDataFrame.from_data_frame(
+        work_df,
+        id_column=effective_item_id,
+        timestamp_column=timestamp_col,
+    )
+
+
+def _split_holdout_ts(
+    ts_df: "TimeSeriesDataFrame",
+    *,
+    prediction_length: int,
+) -> "tuple[TimeSeriesDataFrame, TimeSeriesDataFrame]":
+    """Hold-out split for forecast: reserve the last `prediction_length`
+    timesteps per series as the test set, the rest as train.
+
+    AutoGluon's :meth:`split_before` is the canonical helper; using it
+    here keeps the semantics consistent with what AG itself uses
+    internally for backtesting.
+    """
+    # AG's split_before returns (train, test) where test is the
+    # withheld future window.
+    train_ts, test_ts = ts_df.split_before(
+        ts_df.num_timesteps_per_item().min() - prediction_length
+        if hasattr(ts_df, "num_timesteps_per_item")
+        else len(ts_df) - prediction_length,
+    )
+    return train_ts, test_ts
+
+
+# ───────────────────────────────────────────────────────────────────────
+# Trainer
+# ───────────────────────────────────────────────────────────────────────
+
+
+class TimeSeriesTrainer(BaseTrainer):
+    """AutoGluon TimeSeries wrapper for the forecast purpose."""
+
+    capabilities = _TIMESERIES_CAPABILITIES
+
+    _RUNTIME_CONFIG_FILENAME = "runtime_config.json"
+
+    def __init__(self) -> None:
+        self._predictor: "TimeSeriesPredictor | None" = None
+        self._predictor_dir: Path | None = None
+        self._engine_version: str = ""
+        self._prediction_length: int = 0
+        self._target_col: str | None = None
+        self._timestamp_col: str | None = None
+        self._item_id_col: str | None = None
+
+    @property
+    def engine(self) -> str:
+        return "autogluon-timeseries"
+
+    @property
+    def engine_version(self) -> str:
+        return self._engine_version
+
+    # ── fit ───────────────────────────────────────────────────────────
+
+    async def fit(
+        self,
+        request: TrainRequestV2,
+        dataset_path: Path,
+        *,
+        work_dir: Path,
+        progress: ProgressCallback | None = None,
+    ) -> TrainResult:
+        self.assert_supports(request.purpose)
+        if request.forecast_column_mapping is None or request.forecast_training_config is None:
+            raise ValueError(
+                "TimeSeriesTrainer requires forecast_column_mapping + forecast_training_config",
+            )
+
+        # ── 1. Engine import (lazy) ────────────────────────────────────
+        from autogluon.timeseries import TimeSeriesPredictor
+
+        try:
+            import autogluon  # type: ignore[import-not-found]
+            self._engine_version = getattr(autogluon, "__version__", "")
+        except ImportError:
+            self._engine_version = ""
+
+        import pandas as pd
+
+        # ── 2. Load parquet ────────────────────────────────────────────
+        if progress is not None:
+            await progress({"phase": "load"})
+        df = pd.read_parquet(dataset_path)
+        if len(df) == 0:
+            raise ValueError("dataset is empty (0 rows)")
+        all_columns: list[str] = list(df.columns)
+
+        col_mapping = request.forecast_column_mapping
+        fc_config: ForecastTrainingConfig = request.forecast_training_config
+
+        # ── 3. Column kwargs validation + extraction ──────────────────
+        column_kwargs = forecast_columns_to_kwargs(
+            col_mapping,
+            all_columns=all_columns,
+        )
+
+        self._target_col = column_kwargs["target"]
+        self._timestamp_col = column_kwargs["timestamp_column"]
+        self._item_id_col = column_kwargs.get("id_column")
+        self._prediction_length = fc_config.forecast_horizon
+
+        # ── 4. Phase 7.1c — duplicates pre-fit validation ────────────
+        _check_duplicates_ratio(
+            df,
+            timestamp_col=self._timestamp_col,
+            item_id_col=self._item_id_col,
+            max_ratio=fc_config.max_allowed_duplicates_ratio,
+        )
+
+        # ── 5. Build TimeSeriesDataFrame + train/test split ──────────
+        ts_df = _build_timeseries_df(
+            df,
+            target_col=self._target_col,
+            timestamp_col=self._timestamp_col,
+            item_id_col=self._item_id_col,
+        )
+
+        try:
+            train_ts, test_ts = _split_holdout_ts(
+                ts_df, prediction_length=self._prediction_length,
+            )
+        except Exception:  # noqa: BLE001 — fallback when series too short to split
+            logger.warning(
+                "TimeSeriesDataFrame too short to carve a hold-out window; "
+                "training on full series without test split",
+            )
+            train_ts, test_ts = ts_df, None
+
+        n_train = len(train_ts) if hasattr(train_ts, "__len__") else 0
+        n_test = len(test_ts) if test_ts is not None and hasattr(test_ts, "__len__") else 0
+
+        if progress is not None:
+            await progress({"phase": "split", "n_train": n_train, "n_test": n_test})
+
+        # ── 6. Build fit kwargs from the wizard config ──────────────
+        fit_kwargs = forecast_config_to_fit_kwargs(
+            fc_config,
+            cpu_only=not request.resource_config.enable_gpu,
+        )
+
+        # ── 7. Predictor + fit ───────────────────────────────────────
+        predictor_dir = work_dir / "ag_ts_predictor"
+        predictor_dir.mkdir(parents=True, exist_ok=True)
+        self._predictor_dir = predictor_dir
+
+        if progress is not None:
+            await progress({"phase": "fit", "engine": self.engine})
+
+        # TimeSeriesPredictor constructor — pop the constructor-bound
+        # kwargs from the fit kwargs dict.
+        eval_metric = fit_kwargs.pop("eval_metric", "MASE")
+        prediction_length = fit_kwargs.pop("prediction_length", self._prediction_length)
+
+        predictor = TimeSeriesPredictor(
+            target=column_kwargs["target"],
+            prediction_length=prediction_length,
+            path=str(predictor_dir),
+            eval_metric=eval_metric,
+            known_covariates_names=column_kwargs.get("known_covariates_names"),
+        )
+        predictor.fit(train_data=train_ts, **fit_kwargs)
+        self._predictor = predictor
+
+        # ── 8. Evaluate + leaderboard ────────────────────────────────
+        if progress is not None:
+            await progress({"phase": "eval"})
+
+        if test_ts is not None:
+            leaderboard_df = predictor.leaderboard(test_ts, silent=True)
+        else:
+            leaderboard_df = predictor.leaderboard(silent=True)
+
+        leaderboard = self._leaderboard_to_entries(leaderboard_df)
+
+        val_metrics = self._extract_metrics_from_leaderboard(leaderboard_df, scope="val")
+        test_metrics = self._extract_metrics_from_leaderboard(leaderboard_df, scope="test")
+
+        # ── 9. Persist runtime config + tarball ──────────────────────
+        _write_runtime_config(
+            predictor_dir,
+            target_col=self._target_col,
+            timestamp_col=self._timestamp_col,
+            item_id_col=self._item_id_col,
+            prediction_length=self._prediction_length,
+        )
+
+        if progress is not None:
+            await progress({"phase": "persist"})
+
+        model_bytes = self._tarball_dir(predictor_dir)
+        best_model = leaderboard[0].model if leaderboard else None
+
+        n_features = len(all_columns) - 1  # all except target
+        return TrainResult(
+            model_bytes=model_bytes,
+            leaderboard=leaderboard,
+            val_metrics=val_metrics,
+            test_metrics=test_metrics,
+            feature_importance=None,  # not surfaced for TS
+            shap_json=None,
+            predictions_json=None,
+            n_train=n_train,
+            n_val=0,
+            n_test=n_test,
+            n_features=n_features,
+            best_model=best_model,
+            engine=self.engine,
+            engine_version=self._engine_version,
+        )
+
+    # ── predict ───────────────────────────────────────────────────────
+
+    def predict(
+        self,
+        instances: list[dict[str, Any]],
+        *,
+        with_probabilities: bool = False,
+    ) -> PredictResult:
+        """Run a forecast over `instances` cast as historical context.
+
+        For a multi-series forecast each row in `instances` is one
+        observation point; the user is expected to supply at least
+        `prediction_length` timesteps per series. AutoGluon predicts
+        the next `prediction_length` steps per item_id.
+        """
+        if self._predictor is None:
+            raise RuntimeError("predict() called before fit() / deserialize()")
+        if self._target_col is None or self._timestamp_col is None:
+            raise RuntimeError("trainer missing target/timestamp columns; was deserialize() run?")
+
+        import pandas as pd
+
+        df = pd.DataFrame(instances)
+        ts_df = _build_timeseries_df(
+            df,
+            target_col=self._target_col,
+            timestamp_col=self._timestamp_col,
+            item_id_col=self._item_id_col,
+        )
+        preds_df = self._predictor.predict(ts_df)
+        # AG TimeSeries returns a multi-index DataFrame (item_id,
+        # timestamp); flatten to records so the JSON wire stays simple.
+        preds_records = preds_df.reset_index().to_dict(orient="records")
+
+        return PredictResult(
+            task="forecast",
+            predictions=preds_records,
+        )
+
+    # ── serialize / deserialize ───────────────────────────────────────
+
+    def serialize(self) -> bytes:
+        if self._predictor_dir is None:
+            raise RuntimeError("serialize() called before fit()")
+        return self._tarball_dir(self._predictor_dir)
+
+    @classmethod
+    def deserialize(cls, blob: bytes) -> "TimeSeriesTrainer":
+        from autogluon.timeseries import TimeSeriesPredictor
+
+        inst = cls()
+        tmp = Path(tempfile.mkdtemp(prefix="ag_ts_predictor_"))
+        with tarfile.open(fileobj=BytesIO(blob), mode="r:gz") as tar:
+            tar.extractall(tmp, filter="data")  # type: ignore[arg-type]
+        inner = next((p for p in tmp.iterdir() if p.is_dir()), None)
+        if inner is None:
+            raise ValueError("deserialized tarball did not contain a predictor directory")
+        inst._predictor_dir = inner
+        inst._predictor = TimeSeriesPredictor.load(str(inner))
+        try:
+            import autogluon  # type: ignore[import-not-found]
+            inst._engine_version = getattr(autogluon, "__version__", "")
+        except ImportError:
+            inst._engine_version = ""
+        rc = _read_runtime_config(inner)
+        if rc is not None:
+            inst._target_col = rc.get("target_col")
+            inst._timestamp_col = rc.get("timestamp_col")
+            inst._item_id_col = rc.get("item_id_col")
+            inst._prediction_length = int(rc.get("prediction_length", 0))
+        return inst
+
+    # ── internal helpers ──────────────────────────────────────────────
+
+    @staticmethod
+    def _leaderboard_to_entries(df: "pd.DataFrame") -> list[LeaderboardEntry]:
+        """AutoGluon TimeSeries leaderboard columns: ``model``, ``score_val``,
+        ``score_test``, ``pred_time_val``, ``pred_time_test``, ``fit_time_marginal``."""
+        entries: list[LeaderboardEntry] = []
+        for _, row in df.iterrows():
+            entries.append(
+                LeaderboardEntry(
+                    model=str(row.get("model", "")),
+                    score_val=_safe_float(row.get("score_val")),
+                    score_test=_safe_float(row.get("score_test")),
+                    pred_time_val=_safe_float(row.get("pred_time_val")),
+                    pred_time_test=_safe_float(row.get("pred_time_test")),
+                    fit_time=_safe_float(
+                        row.get("fit_time_marginal") or row.get("fit_time"),
+                    ),
+                    stack_level=None,
+                    can_infer=True,
+                ),
+            )
+        return entries
+
+    @staticmethod
+    def _extract_metrics_from_leaderboard(
+        df: "pd.DataFrame", *, scope: str,
+    ) -> dict[str, float]:
+        if len(df) == 0:
+            return {}
+        top = df.iloc[0]
+        key = f"score_{scope}"
+        val = _safe_float(top.get(key))
+        return {"score": val} if val is not None else {}
+
+    @staticmethod
+    def _tarball_dir(directory: Path) -> bytes:
+        buf = BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            tar.add(str(directory), arcname=directory.name)
+        return buf.getvalue()
+
+
+# ───────────────────────────────────────────────────────────────────────
+# Runtime config sidecar — mirrors the tabular pattern but stores TS
+# column mapping (forecast trainer needs them at predict time).
+# ───────────────────────────────────────────────────────────────────────
+
+
+def _write_runtime_config(
+    predictor_dir: Path,
+    *,
+    target_col: str | None,
+    timestamp_col: str | None,
+    item_id_col: str | None,
+    prediction_length: int,
+) -> None:
+    payload = {
+        "target_col": target_col,
+        "timestamp_col": timestamp_col,
+        "item_id_col": item_id_col,
+        "prediction_length": prediction_length,
+        "schema_version": 1,
+    }
+    (predictor_dir / TimeSeriesTrainer._RUNTIME_CONFIG_FILENAME).write_text(
+        json.dumps(payload, indent=2), encoding="utf-8",
+    )
+
+
+def _read_runtime_config(predictor_dir: Path) -> dict[str, Any] | None:
+    target = predictor_dir / TimeSeriesTrainer._RUNTIME_CONFIG_FILENAME
+    if not target.exists():
+        return None
+    try:
+        return json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        logger.warning(
+            "TS runtime_config.json present but unreadable; falling back to defaults",
+            extra={"path": str(target)},
+        )
+        return None
+
+
+def _safe_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    if f != f:  # NaN
+        return None
+    return f
+
+
+__all__ = ["TimeSeriesTrainer"]

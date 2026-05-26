@@ -38,6 +38,13 @@ export interface CreateRunV2Input {
   /** Wizard payload — TrainV2Config-shaped. Validated with Zod here. */
   config: unknown;
   idempotencyKey?: string;
+  /**
+   * Phase 7.4 — the ml_models row that owns this run. Null means
+   * "unattached" (legacy / smoke tests / future container push flow).
+   * The Experiments sidebar filters by this when the user is viewing
+   * a specific model.
+   */
+  modelId?: string | null;
 }
 
 export interface CreateRunV2Result {
@@ -197,6 +204,10 @@ export async function createTrainingRunV2(
       status: 'pending' as RunStatus,
       idempotency_key: idempotencyKey,
       initiated_by: input.userId,
+      // Phase 7.4 — record the originating model when known.
+      // Migration 20261103 added this column nullable with ON DELETE
+      // SET NULL, so passing undefined / null is safe.
+      model_id: input.modelId ?? null,
     })
     .select(RUN_COLUMNS)
     .single<RunRow>();

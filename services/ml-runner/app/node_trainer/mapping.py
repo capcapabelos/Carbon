@@ -34,6 +34,7 @@ from typing import Any
 
 from app.contracts.train_v2 import (
     ClassificationTrainingConfig,
+    ForecastColumnMapping,
     ForecastTrainingConfig,
     RegressionTrainingConfig,
     ResampleConfig,
@@ -182,7 +183,11 @@ def regression_config_to_fit_kwargs(
         "presets": cfg.training_preset,
         "eval_metric": cfg.evaluation_metric,
         "excluded_model_types": sorted(excluded),
-        "verbosity": 2 if cfg.enable_verbose_logging else 1,
+        # AutoGluon verbosity is 0–4 (0=silent, 1=warnings, 2=info,
+        # 3=info+model_summary, 4=debug). Phase 6.1d: bump the "on"
+        # value from 2→3 so the user gets per-model summaries when
+        # they ticked Advanced → Enable verbose logging.
+        "verbosity": 3 if cfg.enable_verbose_logging else 1,
         "fit_weighted_ensemble": cfg.fit_weighted_ensemble,
         "fit_full_last_level_weighted_ensemble": cfg.fit_last_ensemble_with_all_models,
         "full_weighted_ensemble_additionally": cfg.fit_additional_ensemble,
@@ -225,7 +230,11 @@ def classification_config_to_fit_kwargs(
         "presets": cfg.training_preset,
         "eval_metric": cfg.evaluation_metric,
         "excluded_model_types": sorted(excluded),
-        "verbosity": 2 if cfg.enable_verbose_logging else 1,
+        # AutoGluon verbosity is 0–4 (0=silent, 1=warnings, 2=info,
+        # 3=info+model_summary, 4=debug). Phase 6.1d: bump the "on"
+        # value from 2→3 so the user gets per-model summaries when
+        # they ticked Advanced → Enable verbose logging.
+        "verbosity": 3 if cfg.enable_verbose_logging else 1,
         "fit_weighted_ensemble": cfg.fit_weighted_ensemble,
         "fit_full_last_level_weighted_ensemble": cfg.fit_last_ensemble_with_all_models,
         "full_weighted_ensemble_additionally": cfg.fit_additional_ensemble,
@@ -243,7 +252,64 @@ def classification_config_to_fit_kwargs(
 
 
 # ───────────────────────────────────────────────────────────────────────
-# Forecast → TimeSeriesPredictor.fit kwargs (used by Phase 6)
+# Forecast column mapping → TimeSeriesPredictor constructor kwargs
+# ───────────────────────────────────────────────────────────────────────
+
+
+def forecast_columns_to_kwargs(
+    mapping: ForecastColumnMapping,
+    *,
+    all_columns: list[str],
+) -> dict[str, Any]:
+    """Translate the wizard's :class:`ForecastColumnMapping` to the
+    AutoGluon ``TimeSeriesPredictor`` constructor kwargs + the
+    :class:`TimeSeriesDataFrame.from_data_frame` builder args.
+
+    Returns a dict with keys aligned to AutoGluon's API:
+      - ``target``                  → required, label column
+      - ``timestamp_column``        → required, datetime column
+      - ``id_column``               → optional, multi-series identifier
+      - ``known_covariates_names``  → optional, features known at predict time
+
+    Raises ``ValueError`` if a required column isn't present in the
+    actual dataset — surfaces upstream as a TrainingError so the run
+    fails fast at load() instead of mid-fit.
+    """
+    if mapping.target_col not in all_columns:
+        raise ValueError(
+            f"target_col={mapping.target_col!r} not found in dataset columns "
+            f"({sorted(all_columns)})",
+        )
+    if mapping.timestamp_col not in all_columns:
+        raise ValueError(
+            f"timestamp_col={mapping.timestamp_col!r} not found in dataset columns "
+            f"({sorted(all_columns)})",
+        )
+    if mapping.item_id_col is not None and mapping.item_id_col not in all_columns:
+        raise ValueError(
+            f"item_id_col={mapping.item_id_col!r} not found in dataset columns "
+            f"({sorted(all_columns)})",
+        )
+    for covariate in mapping.known_covariates:
+        if covariate not in all_columns:
+            raise ValueError(
+                f"known_covariate {covariate!r} not found in dataset columns "
+                f"({sorted(all_columns)})",
+            )
+
+    kwargs: dict[str, Any] = {
+        "target": mapping.target_col,
+        "timestamp_column": mapping.timestamp_col,
+    }
+    if mapping.item_id_col is not None:
+        kwargs["id_column"] = mapping.item_id_col
+    if mapping.known_covariates:
+        kwargs["known_covariates_names"] = list(mapping.known_covariates)
+    return kwargs
+
+
+# ───────────────────────────────────────────────────────────────────────
+# Forecast → TimeSeriesPredictor.fit kwargs
 # ───────────────────────────────────────────────────────────────────────
 
 
@@ -292,11 +358,15 @@ def forecast_config_to_fit_kwargs(
         "eval_metric": cfg.evaluation_metric,
         "prediction_length": cfg.forecast_horizon,
         "excluded_model_types": sorted(excluded),
-        "verbosity": 2 if cfg.enable_verbose_logging else 1,
+        # AutoGluon verbosity is 0–4 (0=silent, 1=warnings, 2=info,
+        # 3=info+model_summary, 4=debug). Phase 6.1d: bump the "on"
+        # value from 2→3 so the user gets per-model summaries when
+        # they ticked Advanced → Enable verbose logging.
+        "verbosity": 3 if cfg.enable_verbose_logging else 1,
         "enable_ensemble": cfg.enable_ensemble,
         # max_allowed_duplicates_ratio is a pre-fit validation we own,
         # not an AutoGluon fit kwarg. It's surfaced separately in the
-        # trainer's data-prep step (Phase 6).
+        # trainer's data-prep step (Phase 7 — see TimeSeriesTrainer).
     }
     if cfg.time_limit_seconds is not None:
         kwargs["time_limit"] = cfg.time_limit_seconds
@@ -304,6 +374,13 @@ def forecast_config_to_fit_kwargs(
         kwargs["quantile_levels"] = list(cfg.quantile_levels)
     if cfg.missing_value_fill_strategy is not None:
         kwargs["missing_value_fill_strategy"] = cfg.missing_value_fill_strategy
+
+    # Phase 6.1c — wire the resample card. When enabled, the four
+    # required sub-fields are guaranteed by the Pydantic invariant
+    # (see ForecastTrainingConfig._resample_consistency); we trust it
+    # here and merge the freq + agg kwargs into the fit surface.
+    if cfg.resample_enabled:
+        kwargs.update(resample_config_to_kwargs(cfg.resample_config))
 
     # Backtesting kwargs are nullable in the wizard; only forward the
     # set ones so AutoGluon's defaults stand for the rest.

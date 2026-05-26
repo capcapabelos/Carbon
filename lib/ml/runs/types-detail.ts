@@ -22,6 +22,8 @@ export interface RunSummaryWire {
   purpose: 'forecast' | 'regression' | 'classification' | null;
   config_version: number;
   dataset_snapshot_id: string;
+  /** Phase 7.4 — model the run was spawned from. Null = unattached. */
+  model_id: string | null;
   started_at: string | null;
   finished_at: string | null;
   duration_ms: number | null;

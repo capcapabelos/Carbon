@@ -338,6 +338,88 @@ describe('processTrainingRun — python mode (runner manages lifecycle)', () => 
     expect(spies.stubMaterializeForMock).not.toHaveBeenCalled();
   });
 
+  // Phase 7.3 — abort propagation. When the DELETE endpoint flips
+  // ml_training_runs.status to 'cancelled' while the runner is mid
+  // fit, processTrainingRun's cancel-poll loop must abort the
+  // AbortController it passes via RunnerInput.signal. The signal
+  // propagates through PythonRunnerV2 → SSE close → Python pipeline
+  // task cancellation.
+  it('aborts the runner signal when status flips to cancelled mid-run (python mode)', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let runnerResolve: (() => void) | undefined;
+
+    const runner: Runner = {
+      name: 'python',
+      managesLifecycle: true,
+      async run(input) {
+        capturedSignal = input.signal;
+        // Block until the test releases us, but also surface the
+        // abort by rejecting if the signal fires (mirrors what
+        // postAndStreamSse does in production).
+        await new Promise<void>((resolve, reject) => {
+          runnerResolve = resolve;
+          input.signal?.addEventListener('abort', () => {
+            reject(new Error('aborted'));
+          }, { once: true });
+        });
+        return emptyRunnerOutput();
+      },
+    };
+
+    // First fetchRun returns the original row; subsequent calls
+    // (the cancel-poll loop) see 'cancelled'.
+    let calls = 0;
+    const fetchRun = vi.fn(async () => {
+      calls += 1;
+      return runRow({ status: calls === 1 ? 'pending' : 'cancelled' });
+    });
+    const { deps } = makeDeps({ fetchRun, getRunner: () => runner });
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const result = processTrainingRun('run-1', deps);
+
+    // Let the runner start + register its signal listener.
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Drive the 3s cancel-poll tick.
+    await vi.advanceTimersByTimeAsync(3500);
+
+    // The poll loop should have aborted the controller.
+    expect(capturedSignal?.aborted).toBe(true);
+
+    // Unblock the runner so the test resolves.
+    runnerResolve?.();
+    await result.catch(() => {/* expected — runner throws on abort */});
+
+    vi.useRealTimers();
+  });
+
+  // The cancel-poll does NOT run in mock mode (managesLifecycle:false)
+  // — only when the runner owns the lifecycle. Verifies we don't
+  // create stray timers for legacy paths.
+  it('does NOT start the cancel-poll in mock mode', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    const runner: Runner = {
+      name: 'mock',
+      managesLifecycle: false,
+      async run(input) {
+        capturedSignal = input.signal;
+        return emptyRunnerOutput();
+      },
+    };
+    const fetchRun = vi.fn(async () => runRow());
+    const { deps } = makeDeps({ fetchRun, getRunner: () => runner });
+
+    await processTrainingRun('run-1', deps);
+
+    // Signal still passed through (cheap, no harm) — but the poll
+    // didn't fire any extra fetchRun calls.
+    expect(capturedSignal).toBeDefined();
+    expect(fetchRun).toHaveBeenCalledTimes(1); // initial fetch only
+    expect(capturedSignal?.aborted).toBe(false);
+  });
+
   it('does NOT call logMetric for metric progress events (python writes them)', async () => {
     const runner: Runner = {
       name: 'python',

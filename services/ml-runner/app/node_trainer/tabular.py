@@ -28,6 +28,7 @@ need the heavy dep. The factory checks for availability eagerly.
 
 from __future__ import annotations
 
+import json
 import logging
 import shutil
 import tarfile
@@ -151,11 +152,23 @@ class TabularTrainer(BaseTrainer):
 
     capabilities = _TABULAR_CAPABILITIES
 
+    # Filename for the runtime config embedded inside the predictor
+    # tarball. Phase 6.1: persists `prediction_column_name` +
+    # `predict_probabilities` so `predict()` honours the wizard's
+    # toggles after a `deserialize()`. Self-contained — no DB lookup.
+    _RUNTIME_CONFIG_FILENAME = "runtime_config.json"
+
     def __init__(self) -> None:
         self._predictor: "TabularPredictor | None" = None
         self._predictor_dir: Path | None = None
         self._problem_type: str | None = None
         self._engine_version: str = ""
+        # Phase 6.1a — set by fit() / deserialize() from the wizard
+        # config. Non-empty string → rename the predict output column.
+        self._output_column_name: str | None = None
+        # Phase 6.1b — when True and task is classification, predict()
+        # returns probabilities by default (not class labels).
+        self._predict_probabilities_default: bool = False
 
     # ── identity ──────────────────────────────────────────────────────
 
@@ -261,6 +274,25 @@ class TabularTrainer(BaseTrainer):
 
         self._predictor = predictor
 
+        # ── 9b. Persist runtime knobs into the tarball (Phase 6.1) ──
+        # `prediction_column_name` + `predict_probabilities` are wizard
+        # fields that drive the predict() shape, not the fit(). We
+        # embed them in a sidecar JSON inside the predictor dir so a
+        # later deserialize() round-trips them — keeps the trainer
+        # self-contained, no DB lookups at predict time.
+        self._output_column_name = (
+            getattr(cfg, "prediction_column_name", "") or None
+        )
+        self._predict_probabilities_default = bool(
+            getattr(cfg, "predict_probabilities", False),
+        )
+        _write_runtime_config(
+            predictor_dir,
+            output_column_name=self._output_column_name,
+            predict_probabilities_default=self._predict_probabilities_default,
+            problem_type=problem_type,
+        )
+
         # ── 10. Evaluate + leaderboard + feature_importance ───────────
         if progress is not None:
             await progress({"phase": "eval"})
@@ -286,6 +318,32 @@ class TabularTrainer(BaseTrainer):
         else:
             feature_importance = None
 
+        # ── 10b. Persist predictions for the Plots subtab (Phase 7.5) ──
+        # The frontend's purpose-specific charts (residuals_diagnostics,
+        # confusion_matrix, roc_curve) derive everything they need
+        # from y_true + y_pred (+ y_proba for classification). We hand
+        # them over via the predictions.json artifact so the Plots
+        # subtab can render real visuals instead of placeholders.
+        predictions_json: dict[str, Any] | None = None
+        try:
+            features_test = test_df.drop(columns=[target_col])
+            y_true = test_df[target_col].tolist()
+            y_pred = predictor.predict(features_test).tolist()
+            predictions_payload: dict[str, Any] = {
+                "task": problem_type,
+                "target_col": target_col,
+                "y_true": y_true,
+                "y_pred": y_pred,
+            }
+            if problem_type in ("binary", "multiclass"):
+                proba_df = predictor.predict_proba(features_test)
+                predictions_payload["y_proba"] = proba_df.values.tolist()
+                predictions_payload["classes"] = [str(c) for c in proba_df.columns]
+            predictions_json = predictions_payload
+        except Exception:  # noqa: BLE001 — predictions are best-effort
+            logger.warning("predictions persistence failed", exc_info=True)
+            predictions_json = None
+
         # ── 11. Optional SHAP attributions ────────────────────────────
         shap_json: dict[str, Any] | None = None
         if getattr(cfg, "shap_explanations", False):
@@ -310,7 +368,7 @@ class TabularTrainer(BaseTrainer):
             test_metrics=test_metrics,
             feature_importance=feature_importance,
             shap_json=shap_json,
-            predictions_json=None,
+            predictions_json=predictions_json,
             n_train=len(train_df),
             n_val=0,  # AutoGluon owns the val split internally; surfaced via leaderboard
             n_test=len(test_df),
@@ -332,11 +390,20 @@ class TabularTrainer(BaseTrainer):
             raise RuntimeError("predict() called before fit() / deserialize()")
         import pandas as pd
 
+        # Phase 6.1b — honor the wizard's `predict_probabilities`
+        # toggle as a default. The caller's explicit `with_probabilities=True`
+        # still wins; we only flip the default from False → True when
+        # the model was fit with that flag set and the task supports it.
+        effective_with_proba = with_probabilities or (
+            self._predict_probabilities_default
+            and self._problem_type in ("binary", "multiclass")
+        )
+
         df = pd.DataFrame(instances)
         preds = self._predictor.predict(df)
         predictions: list[Any] = preds.tolist()
 
-        if with_probabilities and self._problem_type in ("binary", "multiclass"):
+        if effective_with_proba and self._problem_type in ("binary", "multiclass"):
             proba_df = self._predictor.predict_proba(df)
             classes = list(proba_df.columns)
             probabilities = proba_df.values.tolist()
@@ -349,6 +416,18 @@ class TabularTrainer(BaseTrainer):
 
         task = self._problem_type or "regression"
         return PredictResult(task=task, predictions=predictions)
+
+    # ── Phase 6.1a — expose the wizard's prediction_column_name ──
+    @property
+    def output_column_name(self) -> str | None:
+        """The custom output column the wizard asked for, or None.
+
+        Batch inference (Phase 7) will use this to rename the
+        target-named column on the produced DataFrame. The live
+        `predict()` flow above returns a `predictions: list[Any]` so
+        the name is not surfaced — but it round-trips via the tarball
+        so the model carries its own naming preference."""
+        return self._output_column_name
 
     # ── serialize / deserialize ───────────────────────────────────────
 
@@ -380,6 +459,15 @@ class TabularTrainer(BaseTrainer):
             inst._engine_version = getattr(autogluon, "__version__", "")
         except ImportError:
             inst._engine_version = ""
+        # Phase 6.1 — restore runtime knobs persisted into the tarball.
+        rc = _read_runtime_config(inner)
+        if rc is not None:
+            inst._output_column_name = rc.get("output_column_name") or None
+            inst._predict_probabilities_default = bool(
+                rc.get("predict_probabilities_default", False),
+            )
+            # problem_type from the JSON is informational — the loaded
+            # predictor is the authoritative source (already set above).
         return inst
 
     # ── internal helpers ──────────────────────────────────────────────
@@ -483,28 +571,116 @@ class TabularTrainer(BaseTrainer):
         predictor: "TabularPredictor",
         sample_df: "pd.DataFrame",
     ) -> dict[str, Any] | None:
-        """Best-effort SHAP computation.
+        """Phase 7.2 — real SHAP attributions via :class:`shap.KernelExplainer`.
 
-        AutoGluon ships SHAP via ``predictor.predict_proba(... ,
-        as_pandas=True)`` combined with the ``shap`` library; the
-        full plumbing lands in Phase 4. For Phase 1 we surface the
-        feature_importance dict as a SHAP-shaped payload so the
-        artifact upload target is exercised but with a placeholder
-        when SHAP isn't yet wired.
+        KernelExplainer is model-agnostic so it works with AutoGluon's
+        ensemble (we don't know which underlying model wins). The
+        background set is drawn from `sample_df` (the test split) to
+        keep predict cost proportional to dataset shape.
+
+        Sample sizes are conservative defaults — KernelExplainer is
+        O(N_background × N_explain × N_features) in predict calls:
+          - background N=50 (smaller summary set via shap.sample)
+          - explain   N=20 (rows we actually attribute)
+        On a 12-feature model this is ~12k predict calls — minutes,
+        not hours. The user opted in via `shapExplanations=True`, so
+        the latency is acceptable; the trainer's progress callback
+        already emits a `phase=eval, stage=shap` event before this.
+
+        Payload schema (consumed by the Experiments → Plots subtab
+        in Phase 7.5):
+          {
+            "method": "shap.KernelExplainer",
+            "base_value": float | list[float],   # expected model output
+            "feature_names": list[str],
+            "values": list[list[float]],         # [n_explain × n_features]
+            "samples": list[dict[str, Any]],     # the explained rows
+            "expected_class": str | None,        # classif → which proba
+          }
+
+        Returns ``None`` if SHAP isn't installed or any step errors —
+        the wizard's request still succeeds, the artifact just isn't
+        produced (caller already handles `shap_json is None`).
         """
         try:
-            fi_df = predictor.feature_importance(sample_df, silent=True)
-        except Exception:  # noqa: BLE001
-            logger.warning("SHAP placeholder failed; returning empty", exc_info=True)
+            import shap  # type: ignore[import-not-found]
+        except ImportError:
+            logger.warning("shap library not installed; skipping SHAP attribution")
             return None
-        return {
-            "method": "feature_importance_placeholder",
-            "note": "Real SHAP attributions land in Phase 4.",
-            "values": {
-                str(k): _safe_float(v.get("importance"))
-                for k, v in fi_df.iterrows()
-            },
-        }
+
+        try:
+            label = predictor.label
+            problem_type = predictor.problem_type
+            # Features only — KernelExplainer expects the input shape
+            # the model was trained on. Drop the label column.
+            feature_df = sample_df.drop(columns=[label], errors="ignore")
+            if feature_df.empty:
+                return None
+
+            # Build a model-agnostic predict callable. For classification
+            # we explain the probability of the first non-baseline class
+            # (column 1 when binary) to keep the shape unambiguous.
+            if problem_type in ("binary", "multiclass"):
+                explained_class_index = 1 if problem_type == "binary" else 0
+                def predict_fn(X):
+                    proba_df = predictor.predict_proba(X)
+                    return proba_df.iloc[:, explained_class_index].to_numpy()
+                expected_class = str(
+                    predictor.predict_proba(feature_df.head(1)).columns[explained_class_index]
+                )
+            else:
+                def predict_fn(X):
+                    return predictor.predict(X).to_numpy()
+                expected_class = None
+
+            # Background + explain windows. shap.sample picks a kmeans-
+            # style summary of the background so KernelExplainer stays
+            # bounded on big datasets.
+            background_size = min(50, len(feature_df))
+            explain_size = min(20, len(feature_df))
+            background = shap.sample(feature_df, background_size, random_state=42)
+            explain_rows = feature_df.head(explain_size)
+
+            explainer = shap.KernelExplainer(predict_fn, background)
+            # `silent=True` suppresses the per-row progress bar in stdout.
+            shap_values = explainer.shap_values(explain_rows, silent=True)
+
+            # KernelExplainer.shap_values returns:
+            #   - ndarray [n_samples × n_features] for single-output
+            #   - list of ndarrays for multi-output (one per class)
+            # We've already collapsed classification to a single class
+            # via predict_fn, so the shape is always 2D here.
+            if hasattr(shap_values, "tolist"):
+                values_payload = shap_values.tolist()
+            else:
+                # Defensive: if a future shap version returns a list,
+                # take the first (we explained one class anyway).
+                first = shap_values[0] if isinstance(shap_values, list) else shap_values
+                values_payload = first.tolist() if hasattr(first, "tolist") else first
+
+            base = explainer.expected_value
+            base_payload: Any
+            if hasattr(base, "tolist"):
+                base_payload = base.tolist()
+            else:
+                base_payload = float(base) if isinstance(base, (int, float)) else base
+
+            return {
+                "method": "shap.KernelExplainer",
+                "base_value": base_payload,
+                "feature_names": list(feature_df.columns),
+                "values": values_payload,
+                "samples": explain_rows.to_dict(orient="records"),
+                "expected_class": expected_class,
+                "background_size": background_size,
+                "explain_size": explain_size,
+            }
+        except Exception:  # noqa: BLE001 — SHAP is best-effort
+            logger.warning(
+                "SHAP computation failed; continuing without it",
+                exc_info=True,
+            )
+            return None
 
     @staticmethod
     def _tarball_dir(directory: Path) -> bytes:
@@ -536,6 +712,50 @@ def _safe_float(value: Any) -> float | None:
     if f != f:  # NaN
         return None
     return f
+
+
+# Phase 6.1 — runtime config sidecar inside the predictor tarball ────
+
+_RUNTIME_CONFIG_FILENAME = TabularTrainer._RUNTIME_CONFIG_FILENAME  # type: ignore[attr-defined]
+
+
+def _write_runtime_config(
+    predictor_dir: Path,
+    *,
+    output_column_name: str | None,
+    predict_probabilities_default: bool,
+    problem_type: str,
+) -> None:
+    """Write `runtime_config.json` next to the AutoGluon predictor
+    files. The tarball includes everything under `predictor_dir`, so
+    this lands in the artifact automatically without changing the
+    serialize path."""
+    payload = {
+        "output_column_name": output_column_name,
+        "predict_probabilities_default": predict_probabilities_default,
+        "problem_type": problem_type,
+        "schema_version": 1,
+    }
+    target = predictor_dir / _RUNTIME_CONFIG_FILENAME
+    target.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+def _read_runtime_config(predictor_dir: Path) -> dict[str, Any] | None:
+    """Read `runtime_config.json` from a deserialised predictor dir.
+    Returns ``None`` when the file is missing (older tarballs that
+    pre-date Phase 6.1) — the trainer falls back to defaults that
+    match the wizard's pre-6.1 behaviour."""
+    target = predictor_dir / _RUNTIME_CONFIG_FILENAME
+    if not target.exists():
+        return None
+    try:
+        return json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        logger.warning(
+            "runtime_config.json present but unreadable; falling back to defaults",
+            extra={"path": str(target)},
+        )
+        return None
 
 
 def _safe_int(value: Any) -> int | None:

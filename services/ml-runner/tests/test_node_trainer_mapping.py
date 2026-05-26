@@ -194,7 +194,11 @@ class TestRegressionConfigToFitKwargs:
         assert out["time_limit"] == 900
         assert out["infer_limit"] == 10
         assert "GBM" in out["excluded_model_types"]
-        assert out["verbosity"] == 2
+        # Phase 6.1d — "verbose ON" maps to AutoGluon verbosity=3
+        # (info + per-model summary). Previously this was 2; bumping
+        # surfaces the model-by-model details the user actually wanted
+        # when they ticked the box.
+        assert out["verbosity"] == 3
         assert out["fit_weighted_ensemble"] is False
         assert out["fit_full_last_level_weighted_ensemble"] is False
         assert out["full_weighted_ensemble_additionally"] is True
@@ -262,6 +266,33 @@ class TestForecastConfigToFitKwargs:
         assert out["eval_metric"] == "MASE"
         assert out["presets"] == "fast_training"
         assert out["enable_ensemble"] is True
+
+    # Phase 6.1c — when resample_enabled=True the four required
+    # ResampleConfig fields must surface as AutoGluon fit kwargs.
+    # Pre-6.1 this card was a UI-only orphan; the audit caught it.
+    def test_resample_enabled_merges_freq_and_agg_kwargs(self) -> None:
+        from app.contracts.train_v2 import ResampleConfig
+        cfg = ForecastTrainingConfig(
+            forecast_horizon=14,
+            resample_enabled=True,
+            resample_config=ResampleConfig(
+                frequency_value=1,
+                frequency_unit="D",
+                numeric_agg="mean",
+                categorical_agg="first",
+            ),
+        )
+        out = forecast_config_to_fit_kwargs(cfg)
+        assert out["freq"] == "1D"
+        assert out["numeric_agg"] == "mean"
+        assert out["categorical_agg"] == "first"
+
+    def test_resample_disabled_omits_freq_and_agg_kwargs(self) -> None:
+        cfg = ForecastTrainingConfig(forecast_horizon=7, resample_enabled=False)
+        out = forecast_config_to_fit_kwargs(cfg)
+        assert "freq" not in out
+        assert "numeric_agg" not in out
+        assert "categorical_agg" not in out
 
     def test_quantile_levels_forwarded_when_set(self) -> None:
         cfg = ForecastTrainingConfig(

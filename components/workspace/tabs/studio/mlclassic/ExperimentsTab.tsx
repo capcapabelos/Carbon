@@ -55,6 +55,12 @@ import {
   type PlotSpec,
 } from '@/lib/ml/ui/purpose-catalogs';
 import PlotShell from './experiments/PlotShell';
+import {
+  ConfusionMatrixChart,
+  PredictedVsActualChart,
+  ResidualsDiagnosticsChart,
+  ROCCurveChart,
+} from './experiments/PurposePlots';
 import e from './experimentsDetails.module.css';
 
 // ─────────────────────────────────────────────────────────────────
@@ -146,14 +152,28 @@ type Subtab = 'metrics' | 'plots' | 'tables';
 
 interface ExperimentsTabProps {
   branchName?: string;
+  /**
+   * Phase 7.4 — model id whose runs populate the sidebar. When
+   * omitted (or empty string), the sidebar shows every workspace
+   * run (pre-7.4 behaviour). Production callers (MLModelDetail)
+   * always pass a real id so the user sees only this model's
+   * history.
+   */
+  modelNameOrId?: string;
 }
 
 // ─────────────────────────────────────────────────────────────────
 // Main component
 // ─────────────────────────────────────────────────────────────────
 
-export default function ExperimentsTab({ branchName = 'master' }: ExperimentsTabProps) {
-  const { runs, isLoading: runsLoading, isError: runsError } = useWorkspaceRuns({ limit: 50 });
+export default function ExperimentsTab({
+  branchName = 'master',
+  modelNameOrId,
+}: ExperimentsTabProps) {
+  const { runs, isLoading: runsLoading, isError: runsError } = useWorkspaceRuns({
+    limit: 50,
+    modelId: modelNameOrId,
+  });
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [subtab, setSubtab] = useState<Subtab>('metrics');
 
@@ -590,12 +610,20 @@ function PlotCard({ plot, detail }: { plot: PlotSpec; detail: RunDetailResponse 
 }
 
 function PlotBody({ plot, detail }: { plot: PlotSpec; detail: RunDetailResponse }) {
-  // Phase 4.4 ships feature_importance with real data; the rest are
-  // placeholders awaiting Phase 4.5 plotly integration.
-  if (plot.kind === 'feature_importance') {
-    return <FeatureImportanceBars detail={detail} />;
+  // Phase 4.4 — feature_importance (real, all purposes).
+  // Phase 7.5 — purpose-specific plots driven by predictions.json
+  //              (residuals + predicted_vs_actual for regression,
+  //               confusion_matrix + roc_curve for classification).
+  // The remaining catalog entries (model_ensemble, forecast_vs_actual,
+  // quantile_bands) still placeholder until their data is persisted.
+  switch (plot.kind) {
+    case 'feature_importance':    return <FeatureImportanceBars detail={detail} />;
+    case 'residuals_diagnostics': return <ResidualsDiagnosticsChart detail={detail} />;
+    case 'predicted_vs_actual':   return <PredictedVsActualChart detail={detail} />;
+    case 'confusion_matrix':      return <ConfusionMatrixChart detail={detail} />;
+    case 'roc_curve':             return <ROCCurveChart detail={detail} />;
+    default:                       return <PlotPlaceholder kind={plot.kind} />;
   }
-  return <PlotPlaceholder kind={plot.kind} />;
 }
 
 function FeatureImportanceBars({ detail }: { detail: RunDetailResponse }) {

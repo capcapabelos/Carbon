@@ -165,6 +165,10 @@ export default function MLModelWizard({ userId, model, onDiscard, onRunSubmitted
           name: versionName,
           description,
           datasetId: trainingDataset.id,
+          // Phase 7.4 — record which model spawned this run so the
+          // Experiments sidebar can scope the list to just this
+          // model's history (migration 20261103 added the FK column).
+          modelId: model.id,
           config_version: 2,
           config,
         }),
@@ -318,6 +322,9 @@ export default function MLModelWizard({ userId, model, onDiscard, onRunSubmitted
                           className={s.dropdownMenu}
                         >
                           {PURPOSES.map(p => (
+                            // Phase 7.1 — all three purposes are now live
+                            // (TimeSeriesTrainer landed). Previous gray-out
+                            // removed in this iteration.
                             <button
                               key={p.id}
                               type="button"

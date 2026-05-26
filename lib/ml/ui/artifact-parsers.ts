@@ -143,6 +143,68 @@ export function parseFeatureImportanceArtifact(
 }
 
 // ─────────────────────────────────────────────────────────────────
+// predictions.json — y_true + y_pred (+ y_proba for classification)
+// Phase 7.5: written by pipeline_v2 / tabular trainer for the
+// purpose-specific plots (residuals, ROC, confusion matrix).
+// ─────────────────────────────────────────────────────────────────
+
+export interface PredictionsArtifact {
+  task: 'regression' | 'binary' | 'multiclass';
+  target_col: string;
+  y_true: number[];
+  y_pred: number[];
+  /** Classification only: per-row probabilities, one column per class. */
+  y_proba?: number[][];
+  /** Classification only: ordered class labels matching y_proba columns. */
+  classes?: string[];
+}
+
+function asNumberArray(value: unknown): number[] {
+  if (!Array.isArray(value)) return [];
+  const out: number[] = [];
+  for (const v of value) {
+    if (typeof v === 'number' && Number.isFinite(v)) out.push(v);
+    else if (typeof v === 'string' && Number.isFinite(Number(v))) out.push(Number(v));
+  }
+  return out;
+}
+
+export function parsePredictionsArtifact(raw: unknown): PredictionsArtifact | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const task = obj.task;
+  if (task !== 'regression' && task !== 'binary' && task !== 'multiclass') return null;
+  const targetCol = asStringOrNull(obj.target_col);
+  if (!targetCol) return null;
+
+  const yTrue = asNumberArray(obj.y_true);
+  const yPred = asNumberArray(obj.y_pred);
+  if (yTrue.length === 0 || yPred.length === 0) return null;
+
+  const result: PredictionsArtifact = {
+    task,
+    target_col: targetCol,
+    y_true: yTrue,
+    y_pred: yPred,
+  };
+
+  if ((task === 'binary' || task === 'multiclass') && Array.isArray(obj.y_proba)) {
+    const yProba: number[][] = [];
+    for (const row of obj.y_proba as unknown[]) {
+      const parsed = asNumberArray(row);
+      if (parsed.length > 0) yProba.push(parsed);
+    }
+    if (yProba.length > 0) result.y_proba = yProba;
+    if (Array.isArray(obj.classes)) {
+      result.classes = (obj.classes as unknown[])
+        .map((c) => (typeof c === 'string' ? c : String(c)));
+    }
+  }
+
+  return result;
+}
+
+// ─────────────────────────────────────────────────────────────────
 // Helpers — find an artifact id in run.artifacts by canonical kind
 // ─────────────────────────────────────────────────────────────────
 

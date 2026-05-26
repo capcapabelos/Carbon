@@ -32,6 +32,7 @@ const DEFAULT_STALE_TIME_MS = 10_000;
 export interface FetchWorkspaceRunsArgs {
   status?: RunStatus | null;
   limit?: number;
+  modelId?: string | null;
 }
 
 /**
@@ -44,9 +45,11 @@ export async function fetchWorkspaceRuns(
 ): Promise<RunsListResponse> {
   const limit = args.limit ?? DEFAULT_LIMIT;
   const status = args.status ?? null;
+  const modelId = args.modelId && args.modelId.length > 0 ? args.modelId : null;
   const params = new URLSearchParams();
   params.set('limit', String(limit));
   if (status) params.set('status', status);
+  if (modelId) params.set('model_id', modelId);
   const res = await fetch(`/api/ml/runs?${params.toString()}`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({} as any));
@@ -66,6 +69,13 @@ export interface UseWorkspaceRunsFilters {
   status?: RunStatus | null;
   /** Cap the page size (server clamps to 1–200). Defaults to 50. */
   limit?: number;
+  /**
+   * Phase 7.4 — restrict to runs spawned from this model id. Null /
+   * undefined returns every workspace run. Empty string is treated
+   * the same as null so callers can pass `selectedModel?.id ?? ''`
+   * without conditional wiring.
+   */
+  modelId?: string | null;
 }
 
 export interface UseWorkspaceRunsOptions {
@@ -95,14 +105,19 @@ export function useWorkspaceRuns(
 ): UseWorkspaceRunsResult {
   const limit = filters.limit ?? DEFAULT_LIMIT;
   const status = filters.status ?? null;
+  // Treat empty string the same as null so callers can pass
+  // `selectedModel?.id ?? ''` without conditional wiring.
+  const modelId = filters.modelId && filters.modelId.length > 0
+    ? filters.modelId
+    : null;
   const pollIntervalMs = options.pollIntervalMs ?? false;
 
   const query = useQuery<RunsListResponse, Error>({
-    queryKey: keys.ml.runs.list({ status, limit }),
+    queryKey: keys.ml.runs.list({ status, limit, modelId }),
     enabled: options.enabled ?? true,
     staleTime: DEFAULT_STALE_TIME_MS,
     refetchInterval: pollIntervalMs === false ? false : pollIntervalMs,
-    queryFn: () => fetchWorkspaceRuns({ status, limit }),
+    queryFn: () => fetchWorkspaceRuns({ status, limit, modelId }),
   });
 
   return {
