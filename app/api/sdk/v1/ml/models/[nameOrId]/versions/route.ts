@@ -33,6 +33,7 @@ import {
 import {
   registerVersion as registryRegisterVersion,
 } from '@/lib/ml/registry/versions';
+import { recordNotebookAdapter } from '@/lib/notebooks/adapters';
 import { ML_BUCKETS, modelArtifactPath } from '@/lib/ml/storage';
 import type { RegisterVersionResponse } from '@/lib/ml/types';
 
@@ -186,6 +187,29 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
         adapter_class_name: adapterClassName || null,
       })
       .eq('id', version.id);
+
+    // ── 6b. Secondary writer for the notebook's adapter pointer.
+    // If the publish carried an adapter source, mirror the class +
+    // file name onto notebooks.adapter_class / .adapter_file_name
+    // (the columns the Training Studio picker reads). This catches
+    // users who created the .py manually outside AliasSidebar — the
+    // first publish becomes the moment the DB learns about it. The
+    // notebook id comes from the kernel JWT (`nb` claim).
+    if (adapterClassName && auth.claims.nb) {
+      try {
+        const fileNameGuess = `${adapterClassName.replace(/Adapter$/, '').toLowerCase()}_adapter.py`;
+        await recordNotebookAdapter(supabaseAdmin, {
+          notebookIdOrFileId: auth.claims.nb,
+          className: adapterClassName,
+          fileName: fileNameGuess,
+        });
+      } catch (err) {
+        // Non-fatal: the version is registered regardless. The picker
+        // self-heal will still catch the adapter at the next scan.
+        // eslint-disable-next-line no-console
+        console.warn('[ml/versions] secondary adapter pointer write failed', err);
+      }
+    }
 
     // ── 7. Re-fetch for clean DTO
     const freshVersion = await getVersionById(supabaseAdmin, version.id);

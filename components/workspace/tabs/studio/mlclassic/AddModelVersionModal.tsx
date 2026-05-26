@@ -7,24 +7,32 @@ import s from './mlModelWizard.module.css';
 
 // ─────────────────────────────────────────────────────────────────────
 // AddModelVersionModal — opens from the "Add model version" CTA on the
-// model detail page. Lets the user choose where the next version's
-// bytes come from.
+// model detail page. The menu is conceptually IMPORT: the user has a
+// trained model somewhere (notebook kernel, Docker image) and wants
+// to bring it into Node as a new version.
 //
 // Two sources today:
-//   • external  — proxy an externally hosted model endpoint
-//   • container — push a containerized model (image + entrypoint)
+//   • notebook  — load the fitted model in a workspace notebook and
+//                 register it as a version. The SDK auto-detects
+//                 framework type (sklearn / XGBoost / PyTorch) and
+//                 wraps in the built-in adapter — no user-written
+//                 adapter code required for the common case.
+//   • container — push a Docker image that contains the model + a
+//                 predict server, then attach it as a version.
 //
-// Cancel closes; Next hands the chosen source up to the parent.
+// Cancel closes; Next hands the chosen source up to the parent, which
+// opens NotebookImportModal (notebook) or routes into the container
+// 3-step guide.
 // ─────────────────────────────────────────────────────────────────────
 
-export type ModelVersionSource = 'external' | 'container';
+export type ModelVersionSource = 'notebook' | 'container';
 
-function CylinderIcon() {
+function NotebookIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#5c7080" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <ellipse cx="12" cy="5" rx="9" ry="3" />
-      <path d="M3 5v6c0 1.66 4.03 3 9 3s9-1.34 9-3V5" />
-      <path d="M3 11v6c0 1.66 4.03 3 9 3s9-1.34 9-3v-6" />
+      <path d="M4 4h12a4 4 0 0 1 4 4v12H8a4 4 0 0 1-4-4z" />
+      <path d="M8 4v16" />
+      <path d="M12 9h4M12 13h4M12 17h2" />
     </svg>
   );
 }
@@ -47,15 +55,15 @@ const OPTIONS: Array<{
   icon: React.ReactNode;
 }> = [
   {
-    id: 'external',
-    title: 'Connect an externally hosted model',
-    description: 'Create a Node Model to proxy an externally hosted model',
-    icon: <CylinderIcon />,
+    id: 'notebook',
+    title: 'Import from a notebook',
+    description: 'Pick a workspace notebook with a fitted model and import it as a new version. Works with scikit-learn, XGBoost, PyTorch, or a custom BaseAdapter subclass.',
+    icon: <NotebookIcon />,
   },
   {
     id: 'container',
-    title: 'Import containerized model',
-    description: 'Push a containerized model',
+    title: 'Import a containerized model',
+    description: 'Push a Docker image with your model and predict server, then attach it as a new version.',
     icon: <ContainerIcon />,
   },
 ];
@@ -69,7 +77,7 @@ interface Props {
 
 export default function AddModelVersionModal({
   saving,
-  initialSource = 'external',
+  initialSource = 'notebook',
   onConfirm,
   onCancel,
 }: Props) {

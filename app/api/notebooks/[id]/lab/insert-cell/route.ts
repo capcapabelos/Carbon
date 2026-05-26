@@ -32,9 +32,18 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
-import { getNotebookById, notebookErrorResponse } from '@/lib/notebooks';
-import { appendCellToNotebook } from '@/lib/notebooks/jupyterContents';
-import { HubError } from '@/lib/notebooks/jupyterContents.errors';
+import { notebookErrorResponse } from '@/lib/notebooks';
+import { getNotebookByIdOrFileId } from '@/lib/notebooks/queries';
+import {
+  appendCellToNotebook,
+  fileExistsInNotebook,
+  writeSeededNotebookFile,
+} from '@/lib/notebooks/jupyterContents';
+import {
+  HubError,
+  HubServerNotRunningError,
+} from '@/lib/notebooks/jupyterContents.errors';
+import { derivePythonVarName } from '@/lib/sdk/snippets';
 
 // Caps:
 //   · MAX_CODE_BYTES — single cell payload upper bound. The kernel
@@ -50,8 +59,11 @@ const TAB_PATH_RE = /^[A-Za-z0-9_./\- ]{1,512}\.ipynb$/;
 
 interface InsertCellRequestBody {
   /** Workspace-relative path to the target .ipynb. Must end in
-   *  ``.ipynb`` and not contain ``..`` segments. */
-  tabPath: string;
+   *  ``.ipynb`` and not contain ``..`` segments. Optional — when
+   *  omitted, the endpoint defaults to the notebook's canonical
+   *  `path` field (the primary .ipynb provisioned with the artifact).
+   *  Callers that want to target a non-default tab still pass it. */
+  tabPath?: string;
   /** Python source for the new cell. UTF-8, ≤ 64 KB. */
   code: string;
 }
@@ -59,7 +71,9 @@ interface InsertCellRequestBody {
 function isInsertCellBody(value: unknown): value is InsertCellRequestBody {
   if (!value || typeof value !== 'object') return false;
   const v = value as Record<string, unknown>;
-  return typeof v.tabPath === 'string' && typeof v.code === 'string';
+  if (typeof v.code !== 'string') return false;
+  if (v.tabPath !== undefined && typeof v.tabPath !== 'string') return false;
+  return true;
 }
 
 function bytesOf(s: string): number {
@@ -91,22 +105,7 @@ export async function POST(
       );
     }
 
-    const tabPath = body.tabPath.trim();
     const code = body.code;
-
-    if (!tabPath) {
-      return NextResponse.json({ error: 'tabPath_required' }, { status: 400 });
-    }
-    if (tabPath.includes('..') || !TAB_PATH_RE.test(tabPath)) {
-      return NextResponse.json(
-        {
-          error: 'tabPath_invalid',
-          message:
-            'tabPath must be a workspace-relative .ipynb path with no parent traversal',
-        },
-        { status: 400 },
-      );
-    }
     if (!code) {
       return NextResponse.json({ error: 'code_required' }, { status: 400 });
     }
@@ -121,11 +120,80 @@ export async function POST(
       );
     }
 
+    // Declared outside the try so the catch-block log statements can
+    // include the resolved path. Filled in below once we have the
+    // notebook row + canonical-path default.
+    let tabPath = '';
     try {
-      const notebook = await getNotebookById(supabaseRLS, id);
+      // Accept either notebooks.id or project_files.id (= file_id).
+      // FileBrowserModal-driven flows hand us the file row's id; older
+      // server-to-server callers hand notebooks.id. Both resolve to
+      // the same row here.
+      const notebook = await getNotebookByIdOrFileId(supabaseRLS, id);
+      // Resolve a usable tabPath in priority order:
+      //   1. caller's explicit body.tabPath
+      //   2. notebook.path (legacy single-.ipynb pointer; nullable in
+      //      Phase 3.4+ so commonly empty for modern rows)
+      //   3. derive a slug from the notebook name + ".ipynb"
+      // The third branch lets brand-new notebooks (no path tracked,
+      // no .ipynb on disk yet) bootstrap themselves on first insert.
+      tabPath = (body.tabPath?.trim() || notebook.path || '').trim();
+      if (!tabPath) {
+        const slug = derivePythonVarName(notebook.name, 'analysis');
+        tabPath = `${slug}.ipynb`;
+      }
+      if (tabPath.includes('..') || !TAB_PATH_RE.test(tabPath)) {
+        return NextResponse.json(
+          {
+            error: 'tabPath_invalid',
+            message: 'tabPath must be a workspace-relative .ipynb path with no parent traversal',
+          },
+          { status: 400 },
+        );
+      }
       // Ownership: the named server is owned by the artifact's
       // creator; falls back to the current viewer for legacy rows.
       const owner = notebook.createdBy ?? ctx.userId;
+
+      // If the target .ipynb doesn't exist yet, seed it with the
+      // publish cell as cell #0 instead of appending. Matches the
+      // mental model "Open in JupyterLab → I see my cell ready to
+      // run" even for never-touched notebook artifacts.
+      const exists = await fileExistsInNotebook({
+        clerkUserId: owner,
+        notebookId: notebook.id,
+        path: tabPath,
+      }).catch((err) => {
+        // Re-throw server-down errors so the outer catch surfaces a
+        // clean 409 — exists-check failures we just treat as "no" and
+        // let the seed attempt below decide.
+        if (err instanceof HubServerNotRunningError) throw err;
+        return false;
+      });
+
+      if (!exists) {
+        // eslint-disable-next-line no-console
+        console.info('[insert-cell] → seeding fresh .ipynb', {
+          notebookId: notebook.id,
+          tabPath,
+          owner,
+          codeBytes: codeSize,
+        });
+        await writeSeededNotebookFile({
+          clerkUserId: owner,
+          notebookId: notebook.id,
+          ipynbName: tabPath,
+          code,
+        });
+        return NextResponse.json({
+          ok: true,
+          notebookId: notebook.id,
+          tabPath,
+          cellIndex: 0,
+          totalCells: 1,
+          seeded: true,
+        });
+      }
 
       // eslint-disable-next-line no-console
       console.info('[insert-cell] → request', {
@@ -135,22 +203,35 @@ export async function POST(
         codeBytes: codeSize,
       });
 
+      // Use the resolved notebooks.id (not the URL param, which may
+      // be a project_files.id) — the JupyterHub named server is keyed
+      // by notebooks.id, so passing the file row's id here would 404
+      // even when the row exists.
       const result = await appendCellToNotebook({
         clerkUserId: owner,
-        notebookId: id,
+        notebookId: notebook.id,
         ipynbPath: tabPath,
         code,
       });
 
       // eslint-disable-next-line no-console
       console.info('[insert-cell] ✓ success', {
-        notebookId: id,
+        notebookId: notebook.id,
         tabPath,
         ...result,
       });
 
-      return NextResponse.json({ ok: true, ...result });
+      return NextResponse.json({ ok: true, notebookId: notebook.id, ...result });
     } catch (err) {
+      if (err instanceof HubServerNotRunningError) {
+        return NextResponse.json(
+          {
+            error: 'server_not_running',
+            message: 'Notebook server is paused. Open the notebook tab once to spawn it, then retry.',
+          },
+          { status: 409 },
+        );
+      }
       if (err instanceof HubError) {
         // eslint-disable-next-line no-console
         console.error('[insert-cell] ✗ HubError', {

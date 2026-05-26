@@ -1,12 +1,13 @@
-// app/api/ml/models/[name]/versions/route.ts
+// app/api/ml/models/[nameOrId]/versions/route.ts
 //
-// Versions of a registered model — list + register from run.
-//
-// GET  /api/ml/models/:name/versions?stage=staging&limit=50
+// GET /api/ml/models/:nameOrId/versions?stage=staging&limit=50
 //   → { versions: ModelVersion[] }
-// POST /api/ml/models/:name/versions
-//   body: { runId, description? }
-//   → 201 { version }
+//
+// The legacy POST (registerVersionFromRun) and the external-source
+// counterpart at /versions/external were retired together with the
+// artifact-from-training-run paradigm. New versions are created
+// exclusively via the notebook-publish flow at
+// POST /api/sdk/v1/ml/models/:nameOrId/versions (multipart upload).
 
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
@@ -15,7 +16,6 @@ import {
   MODEL_STAGES,
   getModelByName,
   listVersions,
-  registerVersionFromRun,
   registryErrorResponse,
   type ModelStage,
 } from '@/lib/ml/registry';
@@ -38,50 +38,17 @@ export async function GET(
 
     try {
       const model = await getModelByName(supabaseRLS, ctx.workspaceId, nameOrId);
+      // requireAdapterClass=true filters out residue rows from the
+      // retired artifact-from-training-run paradigm. Rows without an
+      // adapter class can't be executed by the new serving stack
+      // anyway, so showing them in the UI is just noise.
       const versions = await listVersions(supabaseRLS, {
         modelId: model.id,
         stage,
         limit,
+        requireAdapterClass: true,
       });
       return NextResponse.json({ versions });
-    } catch (err) {
-      return registryErrorResponse(err);
-    }
-  });
-}
-
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ nameOrId: string }> },
-) {
-  return withRLSContext(async () => {
-    const ctx = await requirePermission('write');
-    if (!ctx.ok) return ctx.response;
-
-    const { nameOrId } = await params;
-
-    let body: any;
-    try { body = await request.json(); } catch {
-      return NextResponse.json({ error: 'invalid_json' }, { status: 400 });
-    }
-
-    const runId = typeof body?.runId === 'string' ? body.runId : '';
-    if (!runId) return NextResponse.json({ error: 'runId_required' }, { status: 400 });
-    const description = typeof body?.description === 'string' ? body.description : undefined;
-
-    try {
-      const model = await getModelByName(supabaseRLS, ctx.workspaceId, nameOrId);
-      const version = await registerVersionFromRun(
-        { db: supabaseRLS },
-        {
-          modelId: model.id,
-          workspaceId: ctx.workspaceId,
-          runId,
-          description,
-          createdBy: ctx.userId,
-        },
-      );
-      return NextResponse.json({ version }, { status: 201 });
     } catch (err) {
       return registryErrorResponse(err);
     }

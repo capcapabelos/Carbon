@@ -8,11 +8,12 @@ from typing import Any
 
 from node._ml.http import request, _inject_external_source
 from node._ml.model import Model, ModelVersion
+from node.adapters import wrap_model
 from node.adapters.base import BaseAdapter
 
 
 def publish(
-    adapter: BaseAdapter,
+    model: Any,
     name: str,
     *,
     description: str | None = None,
@@ -28,17 +29,36 @@ def publish(
     """Serialize a model, checksum it, register a new version, and
     attach lineage + evaluation metadata.
 
-    Usage:
-        from node.ml import SklearnAdapter, publish
+    ``model`` may be either a raw fitted model (scikit-learn, XGBoost,
+    PyTorch — anything ``wrap_model`` knows about) or an explicit
+    BaseAdapter subclass for advanced cases. Raw models get
+    auto-wrapped in the matching built-in adapter so the common path
+    is a one-liner:
+
+        from sklearn.linear_model import LogisticRegression
+        from node._ml import publish
+
+        clf = LogisticRegression().fit(X, y)
+        version = publish(clf, "churn-classifier")
+
+    Power-user form with custom adapter + lineage:
+
+        from node.adapters import BaseAdapter
+        class MyAdapter(BaseAdapter): ...
 
         version = publish(
-            SklearnAdapter(clf),
+            MyAdapter(thing),
             "churn-classifier",
             run_id=run.id,
             training_dataset="customers",
             evaluation_metrics={"auc": 0.87, "accuracy": 0.85},
         )
     """
+    # 0. Resolve to a BaseAdapter. Raises UnsupportedModelError with a
+    #    clear pointer at the BaseAdapter escape hatch for unknown
+    #    framework types — we never silently pickle.
+    adapter: BaseAdapter = wrap_model(model)
+
     # 1. Serialize
     artifact_bytes = adapter.serialize()
 

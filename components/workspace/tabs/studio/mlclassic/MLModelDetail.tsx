@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useUser } from '@clerk/nextjs';
 import type { CreatedMLModel } from './CreateMLModelModal';
@@ -9,11 +10,14 @@ import AddModelVersionModal, { type ModelVersionSource } from './AddModelVersion
 import ContainerImagesTab from './ContainerImagesTab';
 import DetailsMain from './DetailsMain';
 import ExperimentsTab from './ExperimentsTab';
-import ExternalEndpointModal from './ExternalEndpointModal';
 import LiveDeploymentContainerEmpty from './LiveDeploymentContainerEmpty';
+import NotebookImportModal from './NotebookImportModal';
 import TagsPanel from './TagsPanel';
 import MarkdownDescription from './MarkdownDescription';
+import VersionsList from './VersionsList';
 import { useModelTags } from './useRegistryTags';
+import { keys } from '@/lib/query/keys';
+import type { ModelVersion } from '@/lib/ml/registry';
 import s from './mlModelWizard.module.css';
 
 // ─────────────────────────────────────────────────────────────────────
@@ -25,14 +29,18 @@ import s from './mlModelWizard.module.css';
 // versionSource decides how the Overview empty state guides the user
 // once they've started an Add-version flow.
 //   'none'      → generic "Add model version" CTA on Overview
-//   'external'  → opens ExternalEndpointModal
+//   'notebook'  → opens NotebookImportModal (notebook adapter import,
+//                 the canonical path replacing the retired external-
+//                 HTTP-proxy flow). User picks a workspace notebook +
+//                 Studio hands off to JupyterLab with the right
+//                 publish() snippet pre-filled.
 //   'container' → swaps Overview to the 3-step container guide
 //                 (push image → configure → view). Sidebar surfaces a
 //                 "Create new version" button. The push pipeline lands
 //                 in the next chunk of work.
 // ─────────────────────────────────────────────────────────────────────
 
-type VersionSource = 'none' | 'external' | 'container';
+type VersionSource = 'none' | 'notebook' | 'container';
 type TopTab = 'overview' | 'container-images' | 'live-deployment' | 'experiments' | 'details';
 type SidebarTab = 'about' | 'schedules';
 
@@ -117,10 +125,13 @@ export default function MLModelDetail({ model, onBack }: Props) {
   const [topTab, setTopTab] = useState<TopTab>('overview');
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('about');
   const [addVersionModalOpen, setAddVersionModalOpen] = useState(false);
-  const [externalModalOpen, setExternalModalOpen] = useState(false);
-  // Set to 'external' once the user picks "Connect an externally hosted
-  // model" in AddModelVersionModal. Drives the Overview empty-state
-  // copy after a flow has been initiated.
+  // Open after the user picks "Import from a notebook" in
+  // AddModelVersionModal — drives the hand-off to JupyterLab with a
+  // pre-filled publish() snippet.
+  const [notebookImportOpen, setNotebookImportOpen] = useState(false);
+  // Set to 'notebook' once the user picks the notebook flow in
+  // AddModelVersionModal, or 'container' for the containerized path.
+  // Drives the Overview empty-state copy after a flow has been initiated.
   const [versionSource, setVersionSource] = useState<VersionSource>('none');
 
   const { user } = useUser();
@@ -128,11 +139,38 @@ export default function MLModelDetail({ model, onBack }: Props) {
   const authorName = user?.fullName || user?.username || 'You';
   const created = relativeTime(model.createdAt);
 
-  // Versions list intentionally not fetched while the container build
-  // pipeline is in flight. The artifact-paradigm version rows (legacy)
-  // would otherwise surface in this UI even though they belong to a
-  // retired flow. Re-wire to the container registry once available.
-  const hasVersions = false;
+  // Versions feed: shared across the sidebar version selector and the
+  // main-pane VersionsList (dedupes via the same query key). Polled by
+  // VersionsList while any row is `uploading | validating`. The
+  // notebook hand-off in NotebookImportModal pokes invalidation on a
+  // 3 s cadence so freshly-published versions land here without a
+  // refresh.
+  const versionsQuery = useQuery({
+    queryKey: keys.ml.versions.list(model.id),
+    enabled: model.id !== 'dev-stub',
+    staleTime: 1_000,
+    queryFn: async (): Promise<ModelVersion[]> => {
+      const res = await fetch(
+        `/api/ml/models/${encodeURIComponent(model.id)}/versions`,
+      );
+      if (res.status === 404) return [];
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({} as any));
+        throw new Error(body?.message || `versions list failed (${res.status})`);
+      }
+      const data = await res.json();
+      return (data.versions ?? []) as ModelVersion[];
+    },
+  });
+  const allVersions = versionsQuery.data ?? [];
+  // Latest non-archived version drives the sidebar selector label.
+  // Archived rows live forever but shouldn't surface as "the" version.
+  const latestVersion = useMemo(() => {
+    const active = allVersions.filter((v) => v.stage !== 'archived');
+    if (active.length === 0) return null;
+    return active.reduce((a, b) => (b.version > a.version ? b : a));
+  }, [allVersions]);
+  const hasVersions = latestVersion !== null;
 
   // Model-level tags (sidebar About panel).
   const { tags: modelTags, setTag: setModelTag, deleteTag: deleteModelTag, isMutating: tagsMutating } =
@@ -174,18 +212,18 @@ export default function MLModelDetail({ model, onBack }: Props) {
       setVersionSource('container');
       return;
     }
-    // External path: block the dev stub since there's no real model
-    // row to attach the new version to.
+    // Notebook path: dev stub can't actually publish a version (no
+    // real model row to attach to). Block early with a clear toast.
     if (model.id === 'dev-stub') {
-      toast.info('External endpoint registration requires a real model', {
+      toast.info('Notebook import requires a real model', {
         description: 'Flip DEV_SKIP_CREATE_MODAL=false to use the real create flow.',
         duration: 4000,
       });
       return;
     }
-    if (source === 'external') {
-      setVersionSource('external');
-      setExternalModalOpen(true);
+    if (source === 'notebook') {
+      setVersionSource('notebook');
+      setNotebookImportOpen(true);
     }
   }, [model.id]);
 
@@ -201,7 +239,7 @@ export default function MLModelDetail({ model, onBack }: Props) {
         {([
           { id: 'overview',         label: 'Overview',         visible: true },
           // Container source replaces Experiments with Container images.
-          // Experiments stays in the default/external flow.
+          // Experiments stays in the default / notebook flow.
           { id: 'container-images', label: 'Container images', visible: versionSource === 'container' },
           { id: 'live-deployment',  label: 'Live deployment',  visible: true },
           { id: 'experiments',      label: 'Experiments',      visible: versionSource !== 'container' },
@@ -290,16 +328,19 @@ export default function MLModelDetail({ model, onBack }: Props) {
                       <ChevronDown />
                     </button>
 
-                    {/* Version selector — always reads "No model
-                        versions available" while the container build
-                        pipeline is in flight (see hasVersions). */}
+                    {/* Version selector — disabled today (no per-version
+                        routing in Studio yet), but labelled with the
+                        latest non-archived version when one exists so
+                        the user can confirm a publish landed. */}
                     <button
                       type="button"
-                      className={`${s.detailDropdown} ${s.detailDropdownMuted}`}
+                      className={`${s.detailDropdown} ${!hasVersions ? s.detailDropdownMuted : ''}`}
                       disabled
                     >
                       <WarnIcon size={13} />
-                      <span className={s.detailDropdownLabel}>No model versions available</span>
+                      <span className={s.detailDropdownLabel}>
+                        {hasVersions ? `v${latestVersion!.version}` : 'No model versions available'}
+                      </span>
                       <ChevronDown />
                     </button>
 
@@ -348,6 +389,12 @@ export default function MLModelDetail({ model, onBack }: Props) {
             <main className={s.detailMain}>
               {topTab === 'details' ? (
                 <DetailsMain />
+              ) : hasVersions ? (
+                // Real versions exist (typically from a notebook
+                // publish that just landed via the modal hand-off
+                // poll). Drop the empty state and surface the full
+                // list with status badges, aliases, promote/archive.
+                <VersionsList modelNameOrId={model.id} />
               ) : versionSource === 'container' ? (
                 /* Container 3-step guide once the user picked "Import
                    containerized model". The Push button is a placeholder
@@ -436,7 +483,7 @@ export default function MLModelDetail({ model, onBack }: Props) {
 
       </div>
 
-      {/* ── Add model version modal (External / Upload) ── */}
+      {/* ── Add model version source picker (Notebook / Container) ── */}
       {addVersionModalOpen && (
         <AddModelVersionModal
           onConfirm={handleAddVersionConfirm}
@@ -444,11 +491,13 @@ export default function MLModelDetail({ model, onBack }: Props) {
         />
       )}
 
-      {/* ── External endpoint form (Phase 7) ── */}
-      {externalModalOpen && (
-        <ExternalEndpointModal
+      {/* ── Notebook adapter import (notebook source path) ── */}
+      {notebookImportOpen && (
+        <NotebookImportModal
+          userId={user?.id ?? ''}
+          modelName={model.name}
           modelNameOrId={model.id}
-          onClose={() => setExternalModalOpen(false)}
+          onClose={() => setNotebookImportOpen(false)}
         />
       )}
     </div>

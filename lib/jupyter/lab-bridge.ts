@@ -49,6 +49,12 @@ interface JupyterIframeRegistration {
 
 let registered: JupyterIframeRegistration | null = null;
 let snippetBridgeReady = false;
+
+// Callbacks queued via `whenBridgeReady` that haven't fired yet.
+// Drained when `snippet-bridge-ready` arrives, then reset to []. Cleared
+// on iframe unregister so a stale callback can't fire against the next
+// iframe instance (could happen on navigation between tabs).
+let bridgeReadyQueue: Array<() => void> = [];
 const pendingReplies = new Map<string, ReturnType<typeof setTimeout>>();
 
 // Phase 5 — env-bridge subscribers. Notified when the iframe pushes
@@ -104,6 +110,9 @@ export function registerJupyterIframe(window: Window | null, origin: string | nu
   registered = window && origin ? { window, origin } : null;
   if (!registered) {
     snippetBridgeReady = false;
+    // Drop any queued bridge-ready callbacks — they were waiting for
+    // the iframe that just went away, not the next one.
+    bridgeReadyQueue = [];
     // Drop the cache silently — subscribers are NOT notified of the
     // reset. The next iframe will push a fresh snapshot; until then,
     // any newly-mounted hook bootstraps via HTTP.
@@ -125,6 +134,31 @@ export function getRegisteredJupyterIframe(): JupyterIframeRegistration | null {
  */
 export function isSnippetBridgeReady(): boolean {
   return snippetBridgeReady;
+}
+
+/**
+ * Defer a callback until the snippet-bridge announces it's ready.
+ *
+ * Two paths:
+ *   • if the bridge is already up, fires on the next microtask (still
+ *     async, so callers don't have to branch on the return value)
+ *   • otherwise queues the callback; the inbound `snippet-bridge-ready`
+ *     handler drains the queue in arrival order.
+ *
+ * Used by cross-tab handoffs (e.g. Studio → Jupyter): we `navigateTo`
+ * the Jupyter tab, then `whenBridgeReady(() => sendSnippetToTab(...))`.
+ * The iframe mounts at its own pace; once the bridge fires the snippet
+ * lands without the parent having to poll.
+ *
+ * Iframe unregister clears the queue, so callbacks queued for an
+ * iframe that disappears never fire against a different one.
+ */
+export function whenBridgeReady(callback: () => void): void {
+  if (snippetBridgeReady) {
+    queueMicrotask(callback);
+    return;
+  }
+  bridgeReadyQueue.push(callback);
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -209,6 +243,17 @@ function installBridgeListeners(): void {
       console.info('%c[lab-bridge] ✓ snippet-bridge-ready', 'color:#22c55e;font-weight:bold', {
         origin: event.origin,
       });
+      // Drain any queued callbacks (e.g. a Studio handoff that fired
+      // before the iframe finished booting). Reset first so a callback
+      // that itself enqueues another doesn't re-enter this batch.
+      const drain = bridgeReadyQueue;
+      bridgeReadyQueue = [];
+      for (const cb of drain) {
+        try { cb(); } catch (err) {
+          // eslint-disable-next-line no-console
+          console.warn('[lab-bridge] bridge-ready callback threw:', err);
+        }
+      }
       return;
     }
 

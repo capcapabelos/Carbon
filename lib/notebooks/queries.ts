@@ -17,6 +17,7 @@ const NOTEBOOK_COLS = `
   id, workspace_id, project_id, file_id, name, description, path,
   kernel_spec, state, last_opened_at, last_executed_at, cell_count,
   size_bytes, fingerprint, tags, metadata, current_branch_id,
+  adapter_class, adapter_file_name, adapter_last_verified_at,
   created_by, created_at, updated_at
 `.replace(/\s+/g, ' ').trim();
 
@@ -41,6 +42,12 @@ interface NotebookRow {
   metadata: Record<string, unknown> | null;
   // Branches paradigm (migration 20260653) — NOT NULL after backfill.
   current_branch_id: string;
+  // Adapter state (migration 20260926) — both-or-neither per DB CHECK.
+  // Populated by AliasSidebar after it writes the .py, and by the
+  // publish endpoint when a version lands with an adapter source.
+  adapter_class: string | null;
+  adapter_file_name: string | null;
+  adapter_last_verified_at: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -65,6 +72,9 @@ function rowToNotebook(row: NotebookRow): Notebook {
     tags: row.tags ?? [],
     metadata: row.metadata ?? {},
     currentBranchId: row.current_branch_id,
+    adapterClass: row.adapter_class,
+    adapterFileName: row.adapter_file_name,
+    adapterLastVerifiedAt: row.adapter_last_verified_at,
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -138,6 +148,27 @@ export async function getNotebookById(
 
   if (error) throw new NotebookError('NOTEBOOK_LOOKUP_FAILED', error.message, error);
   if (!data) throw new NotebookNotFoundError(`id=${id}`);
+  return rowToNotebook(data);
+}
+
+/** Look up a notebook by EITHER its `notebooks.id` OR its `file_id`
+ *  (= `project_files.id`). UI surfaces like FileBrowserModal hand back
+ *  the file row's id (which is what project_files.id contains), while
+ *  server-side helpers historically take notebooks.id. Accepting both
+ *  here means callers don't need to do a separate roundtrip just to
+ *  translate ids before issuing a notebook-scoped request. */
+export async function getNotebookByIdOrFileId(
+  db: SupabaseClient,
+  id: string,
+): Promise<Notebook> {
+  const { data, error } = await db
+    .from('notebooks')
+    .select(NOTEBOOK_COLS)
+    .or(`id.eq.${id},file_id.eq.${id}`)
+    .maybeSingle<NotebookRow>();
+
+  if (error) throw new NotebookError('NOTEBOOK_LOOKUP_FAILED', error.message, error);
+  if (!data) throw new NotebookNotFoundError(`id_or_file_id=${id}`);
   return rowToNotebook(data);
 }
 

@@ -26,6 +26,7 @@ import {
   HubAuthError,
   HubError,
   HubNotFoundError,
+  HubServerNotRunningError,
   HubServerSpawnError,
   HubUnreachableError,
 } from './jupyterContents.errors';
@@ -727,6 +728,11 @@ export async function readUserNotebookFile(input: {
       `File ${input.path} not found in ${username}/${input.notebookId}`,
     );
   }
+  if (res.status === 302 || res.status === 303) {
+    throw new HubServerNotRunningError(
+      `Named server ${username}/${input.notebookId} is not running`,
+    );
+  }
   if (!res.ok) {
     throw new HubError(
       'HUB_USER_CONTENTS_FAILED',
@@ -751,6 +757,127 @@ export async function readUserNotebookFile(input: {
     );
   }
   return body.content;
+}
+
+
+/**
+ * Read a binary file from the user's named server filesystem.
+ *
+ * The Contents API serialises binary content as base64 when called
+ * with `format=base64`. We decode here so callers see a clean
+ * Uint8Array (Studio's headless-import flow uses this to pull the
+ * `_model.pkl` and forward it to ml-runner without ever materialising
+ * the bytes on the Next side).
+ */
+export async function readUserNotebookFileBinary(input: {
+  clerkUserId: string;
+  notebookId: string;
+  /** Path relative to the named server's notebook_dir. */
+  path: string;
+}): Promise<Uint8Array> {
+  const username = clerkIdToHubUsername(input.clerkUserId);
+  const encodedPath = input.path
+    .split('/')
+    .filter((s) => s.length > 0)
+    .map(encodeURIComponent)
+    .join('/');
+  const url =
+    `/user/${encodeURIComponent(username)}` +
+    `/${encodeURIComponent(input.notebookId)}` +
+    `/api/contents/${encodedPath}?content=1&format=base64`;
+
+  const res = await hubFetch(url, { timeoutMs: 60_000 });
+  if (res.status === 404) {
+    throw new HubNotFoundError(
+      `File ${input.path} not found in ${username}/${input.notebookId}`,
+    );
+  }
+  if (res.status === 302 || res.status === 303) {
+    throw new HubServerNotRunningError(
+      `Named server ${username}/${input.notebookId} is not running`,
+    );
+  }
+  if (!res.ok) {
+    throw new HubError(
+      'HUB_USER_CONTENTS_FAILED',
+      `GET ${url} returned ${res.status}: ${await res.text().catch(() => '')}`,
+    );
+  }
+
+  const body = (await res.json()) as { content?: unknown; format?: string };
+  if (typeof body.content !== 'string') {
+    throw new HubError(
+      'HUB_USER_CONTENTS_FAILED',
+      `Path ${input.path} content is not base64-encoded`,
+    );
+  }
+  // Buffer.from is base64-tolerant of whitespace, but the API emits
+  // clean payloads — this just normalises the contract.
+  return new Uint8Array(Buffer.from(body.content, 'base64'));
+}
+
+
+/**
+ * List the contents of a directory inside the user's named server.
+ *
+ * Used by the ML "scan adapter" flow to discover .ipynb and *_adapter.py
+ * files at the notebook root without forcing the caller to guess
+ * filenames. Returns the same shape Jupyter emits — caller filters by
+ * type/name.
+ */
+export async function listUserNotebookDir(input: {
+  clerkUserId: string;
+  notebookId: string;
+  /** Path relative to notebook_dir. Empty / undefined = root. */
+  path?: string;
+}): Promise<Array<{ name: string; path: string; type: string; size: number | null }>> {
+  const username = clerkIdToHubUsername(input.clerkUserId);
+  const segs = (input.path ?? '')
+    .split('/')
+    .filter((s) => s.length > 0)
+    .map(encodeURIComponent);
+  const encodedPath = segs.join('/');
+  const url =
+    `/user/${encodeURIComponent(username)}` +
+    `/${encodeURIComponent(input.notebookId)}` +
+    `/api/contents/${encodedPath}?content=1`;
+
+  const res = await hubFetch(url, { timeoutMs: 15_000 });
+  if (res.status === 404) {
+    throw new HubNotFoundError(
+      `Directory ${input.path ?? '/'} not found in ${username}/${input.notebookId}`,
+    );
+  }
+  // Hub redirects (302) when the named server isn't spawned. Caller
+  // decides whether to spawn-then-retry or surface "open it first".
+  if (res.status === 302 || res.status === 303) {
+    throw new HubServerNotRunningError(
+      `Named server ${username}/${input.notebookId} is not running`,
+    );
+  }
+  if (!res.ok) {
+    throw new HubError(
+      'HUB_USER_CONTENTS_FAILED',
+      `GET ${url} returned ${res.status}: ${await res.text().catch(() => '')}`,
+    );
+  }
+
+  const body = (await res.json()) as {
+    type?: string;
+    content?: Array<{ name: string; path: string; type: string; size?: number | null }>;
+  };
+  if (body.type !== 'directory') {
+    throw new HubError(
+      'HUB_USER_CONTENTS_FAILED',
+      `Path ${input.path ?? '/'} is not a directory (type=${body.type})`,
+    );
+  }
+  return (body.content ?? []).map((item) => ({
+    name: item.name,
+    path: item.path,
+    type: item.type,
+    size: item.size ?? null,
+  }));
 }
 
 
@@ -795,6 +922,11 @@ export async function writeUserNotebookFile(input: {
     },
   });
 
+  if (res.status === 302 || res.status === 303) {
+    throw new HubServerNotRunningError(
+      `Named server ${username}/${input.notebookId} is not running`,
+    );
+  }
   if (!res.ok) {
     throw new HubError(
       'HUB_USER_CONTENTS_FAILED',
@@ -873,6 +1005,11 @@ export async function appendCellToNotebook(input: {
   const getRes = await hubFetch(`${userBase}?content=1`, { timeoutMs: 20_000 });
   // eslint-disable-next-line no-console
   console.info('[appendCell] GET response', { status: getRes.status, ok: getRes.ok });
+  if (getRes.status === 302 || getRes.status === 303) {
+    throw new HubServerNotRunningError(
+      `Named server ${username}/${input.notebookId} is not running`,
+    );
+  }
   if (!getRes.ok) {
     throw new HubError(
       'HUB_USER_CONTENTS_FAILED',
@@ -927,6 +1064,11 @@ export async function appendCellToNotebook(input: {
   });
   // eslint-disable-next-line no-console
   console.info('[appendCell] PUT response', { status: putRes.status, ok: putRes.ok });
+  if (putRes.status === 302 || putRes.status === 303) {
+    throw new HubServerNotRunningError(
+      `Named server ${username}/${input.notebookId} is not running`,
+    );
+  }
   if (!putRes.ok) {
     throw new HubError(
       'HUB_USER_CONTENTS_FAILED',

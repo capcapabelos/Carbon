@@ -113,7 +113,6 @@ Open the Vercel preview / staging URL → Jupyter tab → open any notebook:
 
 ```bash
 # From the repo root with .env.local set:
-npm run ml:smoke-registry    # CRUD on the registry
 npm run ml:smoke-predict     # Legacy /predict path
 
 # M4 alias-based path (manual):

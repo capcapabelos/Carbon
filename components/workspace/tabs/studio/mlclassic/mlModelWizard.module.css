@@ -1546,6 +1546,8 @@
   transition: background .15s ease;
 }
 .detailEmptyCta:hover { background: #215db0; }
+:global(.dark) .detailEmptyCta { background: #4c90f0; }
+:global(.dark) .detailEmptyCta:hover { background: #6ba5f5; }
 
 /* ═══════════════════════════════════════════════════════════════════
    MLModelOverview — post-submit view (header + recent runs + sidebar)
@@ -1714,6 +1716,8 @@
   transition: background .15s ease;
 }
 .overviewBtnPrimary:hover { background: #215db0; }
+:global(.dark) .overviewBtnPrimary { background: #4c90f0; }
+:global(.dark) .overviewBtnPrimary:hover { background: #6ba5f5; }
 
 /* ── Runs table ── */
 .overviewRunsTable {
@@ -2156,6 +2160,8 @@
   transition: background .15s ease;
 }
 .detailStepBtn:hover { background: #215db0; }
+:global(.dark) .detailStepBtn { background: #4c90f0; }
+:global(.dark) .detailStepBtn:hover { background: #6ba5f5; }
 
 /* ═══════════════════════════════════════════════════════════════════
    Source-specific tabs (UploadArtifactTab, future ExternalProxyTab)
@@ -2281,6 +2287,7 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+:global(.dark) .uploadDropZoneBrowse { color: #4c90f0; }
 
 .uploadDropZoneMeta {
   margin-top: 2px;
@@ -2961,6 +2968,160 @@
 .addVersionModalOptionLink:hover { text-decoration: underline; }
 :global(.dark) .addVersionModalOptionLink { color: #4c90f0; }
 
+
+/* ═══════════════════════════════════════════════════════════════════
+   NotebookImportModal — stage 2 styles (post-pick: name + adapter
+   input + snippet preview). Shares the .addVersionModal* shell with
+   stage 1 so the modal swaps content without remounting.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.nbImportSelected {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nbImportSelectedHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: #f6f7f9;
+  border: 1px solid #d3d8de;
+  border-radius: 6px;
+}
+:global(.dark) .nbImportSelectedHeader {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.nbImportSelectedText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nbImportSelectedName {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1c2127;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:global(.dark) .nbImportSelectedName { color: #f5f6f7; }
+
+.nbImportSelectedProject {
+  font-size: 11.5px;
+  color: #5c7080;
+}
+:global(.dark) .nbImportSelectedProject { color: #8a9ba8; }
+
+.nbImportChangeBtn {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #2d72d2;
+  background: none;
+  border: 1px solid #d3d8de;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.nbImportChangeBtn:hover:not(:disabled) {
+  background: #eff1f3;
+}
+.nbImportChangeBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+:global(.dark) .nbImportChangeBtn {
+  color: #6ba1ec;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+:global(.dark) .nbImportChangeBtn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.nbImportFieldLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #404854;
+}
+:global(.dark) .nbImportFieldLabel { color: #c0c5cd; }
+
+.nbImportInput {
+  padding: 7px 10px;
+  font-size: 13px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #1c2127;
+  background: #ffffff;
+  border: 1px solid #d3d8de;
+  border-radius: 4px;
+  outline: none;
+}
+.nbImportInput:focus {
+  border-color: #2d72d2;
+  box-shadow: 0 0 0 1px rgba(45, 114, 210, 0.2);
+}
+:global(.dark) .nbImportInput {
+  background: #1c2127;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #f5f6f7;
+}
+:global(.dark) .nbImportInput:focus {
+  border-color: #4c90f0;
+}
+
+.nbImportInputInvalid {
+  border-color: #d9483a;
+}
+:global(.dark) .nbImportInputInvalid {
+  border-color: #ef7568;
+}
+
+.nbImportFieldError {
+  font-size: 11.5px;
+  color: #d9483a;
+  margin-top: 2px;
+}
+:global(.dark) .nbImportFieldError { color: #ef7568; }
+
+.nbImportSnippetLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: #404854;
+  margin-top: 4px;
+}
+:global(.dark) .nbImportSnippetLabel { color: #c0c5cd; }
+
+.nbImportSnippet {
+  margin: 0;
+  padding: 10px 12px;
+  background: #fafbfc;
+  border: 1px solid #d3d8de;
+  border-radius: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #1c2127;
+  overflow-x: auto;
+  white-space: pre;
+  max-height: 240px;
+  overflow-y: auto;
+}
+:global(.dark) .nbImportSnippet {
+  background: rgba(255, 255, 255, 0.02);
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #f5f6f7;
+}
+
+
 /* ─── Review Configuration Modal (Save changes and run) ─── */
 .reviewModalOverlay {
   position: fixed;
@@ -3208,6 +3369,9 @@
   background: rgba(45, 114, 210, 0.35);
   cursor: not-allowed;
 }
+:global(.dark) .reviewModalConfirmBtn { background: #4c90f0; }
+:global(.dark) .reviewModalConfirmBtn:hover:not(:disabled) { background: #6ba5f5; }
+:global(.dark) .reviewModalConfirmBtn:disabled { background: rgba(76, 144, 240, 0.35); }
 
 /* ─── Resource configuration step (2-col grid) ─── */
 .resourceGrid {

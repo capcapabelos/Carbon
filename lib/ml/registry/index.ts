@@ -11,7 +11,6 @@ export * from './transitions';
 export * from './aliases';
 export * from './deployments';
 export * from './signature';
-export * from './register-from-run';
 export * from './rbac';
 export * from './api-error';
 export * from './predict-helpers';

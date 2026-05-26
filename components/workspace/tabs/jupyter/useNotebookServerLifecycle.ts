@@ -190,20 +190,59 @@ export function useNotebookServerLifecycle(
     }
   }, [fetchStatus]);
 
-  // ── Mount + notebookId change: kick off initial check ────
-  // The user just navigated into this notebook, so a 'paused' result
-  // here should auto-resume — they're entering with intent to use,
-  // not to inspect. The polling cadence later, by contrast, won't
-  // pass the flag and will respect any manual pause.
+  // ── Mount + notebookId change: optimistic-resume on entry ─
+  // The user just navigated into this notebook with intent to use it.
+  // We POST /server straight away instead of GET-then-maybe-POST so
+  // the iframe shows a spinner the instant the tab mounts rather than
+  // flashing the "Server paused" overlay during the status roundtrip.
+  //
+  // POST /server is idempotent on the Hub side:
+  //   • already running → response carries status='running', we land
+  //     there without any spawn cost
+  //   • paused          → kicks off spawn, response carries
+  //     status='resuming', polling later flips to 'running'
+  //
+  // Visibility refresh + cadence polling below still detect drift
+  // (idle-culler, external pause); this branch just removes the
+  // mount-time GET that was making "instant open" feel laggy.
   useEffect(() => {
     if (!notebookId) {
       setState({ status: 'checking', error: null });
       return;
     }
-    setState({ status: 'checking', error: null });
-    autoResumeInflightRef.current = false;
-    refresh({ autoResumeIfPaused: true });
-    // refresh closes over activeNotebookIdRef which we just updated above
+    setState({ status: 'resuming', error: null });
+    autoResumeInflightRef.current = true;
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+
+    fetch(`/api/notebooks/${notebookId}/server`, {
+      method: 'POST',
+      cache: 'no-store',
+      signal: ctrl.signal,
+    })
+      .then(async (res) => {
+        const body = await res.json().catch(() => ({} as Record<string, unknown>));
+        if (!res.ok) {
+          const msg = typeof body.message === 'string' ? body.message
+            : typeof body.error === 'string' ? body.error
+            : `HTTP ${res.status}`;
+          throw new Error(msg);
+        }
+        return body as NamedServerInfo;
+      })
+      .then((info) => {
+        if (!mountedRef.current || activeNotebookIdRef.current !== notebookId) return;
+        setState({ status: info.status, error: null });
+      })
+      .catch((err: unknown) => {
+        if ((err as { name?: string })?.name === 'AbortError') return;
+        if (!mountedRef.current || activeNotebookIdRef.current !== notebookId) return;
+        setState({
+          status: 'error',
+          error: err instanceof Error ? err.message : 'Resume failed',
+        });
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notebookId]);
 

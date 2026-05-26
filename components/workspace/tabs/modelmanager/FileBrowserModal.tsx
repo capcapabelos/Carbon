@@ -19,6 +19,7 @@ import styles from './modelmanager.module.css';
 import { renderIconByName } from './objecttype/IconColorPicker';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import { FileTypeIcon } from '@/components/workspace/tabs/projects/FileTypeIcon';
+import Tooltip from '@/components/ui/Tooltip';
 
 // ============================================================================
 // TYPES
@@ -48,8 +49,20 @@ interface FileBrowserModalProps {
   selectableTypes?: string[];
   excludeIds?: string[];
   initialSelection?: BrowsedItem[];
+  /** Informational content-scan mode. When `'adapter'`, the modal
+   *  POSTs each visible notebook id to `/api/ml/notebooks/:id/scan`
+   *  and renders a "✓ Ready" pill on rows where the scan detected
+   *  signals (BaseAdapter subclass, publish() call, or a framework
+   *  import). The badge is a hint only — selection is NOT gated. */
+  scanContent?: 'adapter';
   onConfirm: (items: BrowsedItem[]) => void;
   onClose: () => void;
+}
+
+interface AdapterScanResult {
+  status: 'ready' | 'no-adapter' | 'server-not-running' | 'unknown';
+  adapterClass?: string;
+  adapterFile?: string;
 }
 
 interface ProjectItem { id: string; name: string; description?: string; space?: string; }
@@ -98,12 +111,43 @@ function typeLabel(type: string): string {
   return map[type] || type;
 }
 
+/** Inline indicator next to a notebook row when scanContent='adapter'.
+ *  We only show feedback while the scan is IN FLIGHT — once it
+ *  resolves, the row's clickability (enabled vs disabled) carries the
+ *  signal on its own. No noisy "✓ ready" pill on every selectable row. */
+function AdapterScanBadge({
+  scanning,
+}: { scanning: boolean; result: AdapterScanResult | undefined }) {
+  if (!scanning) return null;
+  return (
+    <span style={{
+      display: 'inline-flex', alignItems: 'center', gap: 3,
+      fontSize: 10.5, padding: '1px 6px', borderRadius: 9,
+      background: 'rgba(138,155,168,0.15)', color: 'var(--ws-text-tertiary, #5c7080)',
+      fontWeight: 500, letterSpacing: 0.1, whiteSpace: 'nowrap',
+    }}>
+      Scanning…
+    </span>
+  );
+}
+
+/** Tooltip copy for non-ready notebooks. Centralised so search +
+ *  browse use identical wording. The picker reads adapter state from
+ *  DB (populated by AliasSidebar when the user creates one), so the
+ *  fix is always the same regardless of the underlying scan status —
+ *  no need to surface infra details (Hub running / paused / etc) to
+ *  the user. */
+function adapterGateTooltip(_result: AdapterScanResult | undefined, scanning: boolean): string {
+  if (scanning) return 'Scanning notebook for a model adapter…';
+  return 'No model adapter registered for this notebook. Open it in Jupyter and create one from the ML side panel (Models → Create new model).';
+}
+
 // ============================================================================
 // COMPONENT
 // ============================================================================
 
 export default function FileBrowserModal({
-  userId, mode, title, confirmLabel, selectableTypes, excludeIds, initialSelection, onConfirm, onClose,
+  userId, mode, title, confirmLabel, selectableTypes, excludeIds, initialSelection, scanContent, onConfirm, onClose,
 }: FileBrowserModalProps) {
   const selectable = selectableTypes || ['dataset', 'file', 'page'];
   const defaultTitle = mode === 'single' ? 'Select a data source' : 'Select data sources';
@@ -131,6 +175,16 @@ export default function FileBrowserModal({
   const [selected, setSelected] = useState<Map<string, BrowsedItem>>(
     () => new Map((initialSelection || []).map(i => [i.id, i]))
   );
+
+  // ════════════════════════════════════════════════════════════════════
+  // ADAPTER-SCAN LAYER (scanContent === 'adapter')
+  // ════════════════════════════════════════════════════════════════════
+  // Informational: POST each visible notebook id to /api/ml/notebooks/
+  // <id>/scan and cache the result. A "ready" status surfaces as a
+  // green ✓ pill next to the row name. Picker stays permissive — rows
+  // with status='unknown' (or no scan yet) are still clickable.
+  const [adapterScans, setAdapterScans] = useState<Map<string, AdapterScanResult>>(new Map());
+  const [adapterScanning, setAdapterScanning] = useState<Set<string>>(new Set());
 
   // ════════════════════════════════════════════════════════════════════
   // ORPHAN-AWARENESS LAYER
@@ -273,6 +327,73 @@ export default function FileBrowserModal({
     window.addEventListener('node:dataset-rebirth', handler);
     return () => window.removeEventListener('node:dataset-rebirth', handler);
   }, [refreshOrphanFlags, isInSearch, searchQuery, navProjectId, folderStack, fetchFiles, fetchProjects, doSearch]);
+
+  // Fire adapter scans for every notebook id that becomes visible in
+  // either browse or search. Skip ids already cached or in-flight. The
+  // map is intentionally never cleared — adapter state is sticky for
+  // the lifetime of the picker session.
+  useEffect(() => {
+    if (scanContent !== 'adapter') return;
+    const ids: string[] = [];
+    if (isInSearch) {
+      for (const r of searchResults) if (r.type === 'notebook') ids.push(r.id);
+    } else {
+      for (const f of files) if (f.type === 'notebook') ids.push(f.id);
+    }
+    const toScan = ids.filter((id) => !adapterScans.has(id) && !adapterScanning.has(id));
+    if (toScan.length === 0) return;
+
+    setAdapterScanning((prev) => {
+      const next = new Set(prev);
+      for (const id of toScan) next.add(id);
+      return next;
+    });
+
+    for (const id of toScan) {
+      fetch(`/api/ml/notebooks/${encodeURIComponent(id)}/scan`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          // Trust the four well-known statuses from the scan endpoint;
+          // anything else (network blip, malformed body) lands in
+          // 'unknown' so the gate stays strict by default.
+          const known: ReadonlyArray<AdapterScanResult['status']> = [
+            'ready', 'no-adapter', 'server-not-running', 'unknown',
+          ];
+          const status: AdapterScanResult['status'] =
+            data?.status && (known as string[]).includes(data.status)
+              ? data.status
+              : 'unknown';
+          setAdapterScans((prev) => {
+            const next = new Map(prev);
+            next.set(id, {
+              status,
+              adapterClass: data?.adapterClass,
+              adapterFile: data?.adapterFile,
+            });
+            return next;
+          });
+        })
+        .catch(() => {
+          setAdapterScans((prev) => {
+            const next = new Map(prev);
+            next.set(id, { status: 'unknown' });
+            return next;
+          });
+        })
+        .finally(() => {
+          setAdapterScanning((prev) => {
+            const next = new Set(prev);
+            next.delete(id);
+            return next;
+          });
+        });
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- adapterScans/Scanning are intentionally derived
+  }, [scanContent, isInSearch, files, searchResults]);
 
   // ── Navigation ──
   const openProject = (p: ProjectItem) => {
@@ -434,17 +555,27 @@ export default function FileBrowserModal({
               searchResults.map(r => {
                 const canSelect = selectable.includes(r.type);
                 const isSel = isItemSelected(r.id);
-                const isDisabled = r.type === 'project' || (!canSelect && r.type !== 'folder');
+                // Foundry-strict gate: notebooks are unclickable until
+                // scan confirms a sibling _adapter.py with a BaseAdapter
+                // subclass. Scanning-in-flight + any non-ready state
+                // both fall here — the row stays disabled, the tooltip
+                // tells the user what to do.
+                const isUnreadyNotebook =
+                  scanContent === 'adapter' && r.type === 'notebook'
+                    && adapterScans.get(r.id)?.status !== 'ready';
+                const isDisabled = r.type === 'project'
+                  || (!canSelect && r.type !== 'folder')
+                  || isUnreadyNotebook;
 
-                return (
+                const row = (
                   <div
-                    key={r.id}
                     className={[
                       styles.fbRow,
                       isSel ? styles.fbRowSelected : '',
                       isDisabled ? styles.fbRowDisabled : '',
                     ].join(' ')}
                     onClick={() => {
+                      if (isDisabled) return;
                       if (r.type === 'project') {
                         openProject({ id: r.id, name: r.name });
                       } else if (canSelect) {
@@ -462,6 +593,12 @@ export default function FileBrowserModal({
                       <span className={styles.fbRowName} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         {r.name}
                         <OrphanIndicator orphaned={isItemOrphaned(r)} size={12} />
+                        {scanContent === 'adapter' && r.type === 'notebook' && (
+                          <AdapterScanBadge
+                            scanning={adapterScanning.has(r.id)}
+                            result={adapterScans.get(r.id)}
+                          />
+                        )}
                       </span>
                       <span className={styles.fbRowPath}>{r.path || typeLabel(r.type)}</span>
                     </div>
@@ -477,6 +614,27 @@ export default function FileBrowserModal({
                     )}
                   </div>
                 );
+
+                // Wrap blocked notebook rows in the app's dark-pill
+                // tooltip so the user immediately sees WHY the row is
+                // disabled. wrapperStyle 'block' keeps the row at
+                // full width (the tooltip wrapper is inline-flex by
+                // default, which would collapse the row).
+                if (isUnreadyNotebook) {
+                  return (
+                    <Tooltip
+                      key={r.id}
+                      content={adapterGateTooltip(adapterScans.get(r.id), adapterScanning.has(r.id))}
+                      placement="left"
+                      maxWidth={300}
+                      gap={10}
+                      wrapperStyle={{ display: 'block' }}
+                    >
+                      {row}
+                    </Tooltip>
+                  );
+                }
+                return <React.Fragment key={r.id}>{row}</React.Fragment>;
               })
             )
           ) : (
@@ -510,17 +668,23 @@ export default function FileBrowserModal({
                   || (fMeta?.datasetId ? excludeSet.has(fMeta.datasetId) : false)
                   || (fMeta?.dataset_id ? excludeSet.has(fMeta.dataset_id) : false);
                 const isSel = isItemSelected(f.id);
-                const isDisabled = (!isFolder && !canSelect) || isExcluded;
+                const isUnreadyNotebook =
+                  scanContent === 'adapter' && f.type === 'notebook'
+                    && adapterScans.get(f.id)?.status !== 'ready';
+                const isDisabled = (!isFolder && !canSelect) || isExcluded || isUnreadyNotebook;
 
-                return (
+                const row = (
                   <div
-                    key={f.id}
                     className={[
                       styles.fbRow,
                       isSel ? styles.fbRowSelected : '',
                       isDisabled ? styles.fbRowDisabled : '',
                     ].join(' ')}
-                    onClick={() => isFolder ? openFolder(f) : (canSelect && !isExcluded) ? toggleFileSelect(f) : null}
+                    onClick={() => {
+                      if (isDisabled) return;
+                      if (isFolder) openFolder(f);
+                      else if (canSelect && !isExcluded) toggleFileSelect(f);
+                    }}
                   >
                     {!isFolder && canSelect && !isExcluded && (
                       <span className={`${styles.fbCheck} ${isSel ? styles.fbCheckActive : ''}`}>
@@ -532,6 +696,12 @@ export default function FileBrowserModal({
                       <span className={styles.fbRowName} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         {f.display_name || f.name}
                         <OrphanIndicator orphaned={isItemOrphaned(f)} size={12} />
+                        {scanContent === 'adapter' && f.type === 'notebook' && (
+                          <AdapterScanBadge
+                            scanning={adapterScanning.has(f.id)}
+                            result={adapterScans.get(f.id)}
+                          />
+                        )}
                       </span>
                       <span className={styles.fbRowType}>{isExcluded ? 'Already linked' : typeLabel(f.type)}</span>
                     </div>
@@ -547,6 +717,22 @@ export default function FileBrowserModal({
                     )}
                   </div>
                 );
+
+                if (isUnreadyNotebook) {
+                  return (
+                    <Tooltip
+                      key={f.id}
+                      content={adapterGateTooltip(adapterScans.get(f.id), adapterScanning.has(f.id))}
+                      placement="left"
+                      maxWidth={300}
+                      gap={10}
+                      wrapperStyle={{ display: 'block' }}
+                    >
+                      {row}
+                    </Tooltip>
+                  );
+                }
+                return <React.Fragment key={f.id}>{row}</React.Fragment>;
               })
             )
           )}

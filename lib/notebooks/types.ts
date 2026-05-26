@@ -70,6 +70,21 @@ export interface Notebook {
    */
   currentBranchId: string;
 
+  /**
+   * Adapter-state snapshot (migration 20260926). Both fields are
+   * non-null together or null together — the DB CHECK constraint
+   * enforces that invariant. Populated by AliasSidebar after it
+   * materialises `<alias>_adapter.py` and by the publish endpoint
+   * when a version lands with an uploaded adapter source.
+   *
+   * The Training Studio "Import from a notebook" picker reads these
+   * three fields to gate selection without having to list the
+   * named-server filesystem (which would require the Hub to be up).
+   */
+  adapterClass: string | null;
+  adapterFileName: string | null;
+  adapterLastVerifiedAt: string | null;
+
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;

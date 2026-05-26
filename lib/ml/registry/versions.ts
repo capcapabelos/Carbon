@@ -260,6 +260,13 @@ export interface ListVersionsInput {
   modelId: string;
   stage?: ModelStage;
   limit?: number;
+  /** When true, only return rows whose `adapter_class_name` is populated
+   *  — the marker for the notebook-publish flow. Hides residue from the
+   *  retired artifact-from-training-run paradigm (registerVersionFromRun
+   *  used to insert rows with null adapter_class_name + a run_id, which
+   *  the new serving stack can't execute anyway since it dispatches
+   *  through the adapter class). The API endpoint defaults to true. */
+  requireAdapterClass?: boolean;
 }
 
 export async function listVersions(
@@ -276,60 +283,10 @@ export async function listVersions(
     .limit(limit);
 
   if (input.stage) query = query.eq('stage', input.stage);
+  if (input.requireAdapterClass) query = query.not('adapter_class_name', 'is', null);
 
   const { data, error } = await query.returns<VersionRow[]>();
   if (error) throw new RegistryError('VERSION_LIST_FAILED', error.message, error);
   return (data ?? []).map(rowToVersion);
 }
-
-// ──────────────────────────────────────────────────────────────────
-// External-source version creation (Phase 7)
-// ──────────────────────────────────────────────────────────────────
-
-export interface RegisterExternalVersionInput {
-  modelId: string;
-  externalConfig: ExternalConfig;
-  description?: string;
-  createdBy?: string;
-}
-
-/** Create a new version backed by an external HTTP endpoint instead of
- *  a stored artifact. Allocates a monotonically increasing version
- *  number (same retry-on-collision pattern as run-derived versions),
- *  sets source_type='external', artifact_uri=null, and lands the row
- *  in status='ready' — there's no validation queue for external rows;
- *  the URL is effectively probed every time /predict proxies to it,
- *  and a broken endpoint surfaces a 502 to the caller.
- */
-export async function registerExternalVersion(
-  db: SupabaseClient,
-  input: RegisterExternalVersionInput,
-): Promise<ModelVersion> {
-  if (!input.externalConfig?.url) {
-    throw new RegistryError(
-      'EXTERNAL_CONFIG_INVALID',
-      'externalConfig.url is required',
-    );
-  }
-
-  for (let attempt = 1; attempt <= MAX_VERSION_RACE_ATTEMPTS; attempt += 1) {
-    const version = await nextVersionNumber(db, input.modelId);
-    const result = await registerVersionWithNumber(db, {
-      modelId: input.modelId,
-      version,
-      runId: null,
-      artifactUri: null,
-      sourceType: 'external',
-      externalConfig: input.externalConfig,
-      status: 'ready',
-      description: input.description,
-      createdBy: input.createdBy,
-    });
-    if (result.ok) return result.version;
-    // 23505 collision — re-pick. Cheap retry, no side effects to undo.
-  }
-
-  throw new VersionRaceExhaustedError(input.modelId, MAX_VERSION_RACE_ATTEMPTS);
-}
-
 

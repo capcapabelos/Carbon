@@ -29,7 +29,8 @@ export type HubErrorCode =
   | 'HUB_FS_DELETE_FAILED'
   | 'HUB_FS_ENSURE_FAILED'
   | 'HUB_USER_SESSIONS_FAILED'
-  | 'HUB_USER_CONTENTS_FAILED';
+  | 'HUB_USER_CONTENTS_FAILED'
+  | 'HUB_SERVER_NOT_RUNNING';
 
 export class HubError extends Error {
   readonly code: HubErrorCode;
@@ -57,4 +58,14 @@ export class HubServerSpawnError extends HubError {
 
 export class HubNotFoundError extends HubError {
   constructor(message: string) { super('HUB_USER_NOT_FOUND', message); }
+}
+
+/** Hub returns 302 on a per-user Contents API call when the named server
+ *  for that notebook isn't currently spawned — it tries to redirect the
+ *  caller to the spawn page. Since our server-to-server bridge can't
+ *  follow that flow, we surface it as a typed error so callers can
+ *  decide: permissive read paths (scan) treat it as "no data yet";
+ *  write paths can spawn-then-retry or surface a clear message. */
+export class HubServerNotRunningError extends HubError {
+  constructor(message: string) { super('HUB_SERVER_NOT_RUNNING', message); }
 }

@@ -32,6 +32,11 @@ interface TooltipProps {
   gap?: number;
   /** When false, the tooltip never shows but the child still renders. */
   enabled?: boolean;
+  /** Override the wrapper's CSS — by default it's `inline-flex` which
+   *  works for icons/chips but collapses full-width children like table
+   *  rows. Pass `{ display: 'block' }` (or similar) when wrapping
+   *  larger containers so they keep their layout. */
+  wrapperStyle?: React.CSSProperties;
   children: React.ReactElement;
 }
 
@@ -53,6 +58,7 @@ export default function Tooltip({
   maxWidth = 240,
   gap = 8,
   enabled = true,
+  wrapperStyle,
   children,
 }: TooltipProps) {
   const wrapRef = useRef<HTMLSpanElement>(null);
@@ -131,7 +137,7 @@ export default function Tooltip({
     <>
       <span
         ref={wrapRef}
-        style={{ display: 'inline-flex' }}
+        style={{ display: 'inline-flex', ...wrapperStyle }}
         onMouseEnter={show}
         onMouseLeave={hide}
         onFocus={show}

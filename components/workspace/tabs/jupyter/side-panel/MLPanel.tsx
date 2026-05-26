@@ -267,6 +267,7 @@ export default function MLPanel({ notebookId }: RailPanelBodyProps) {
         alias={alias}
         setAlias={setAlias}
         bridge={bridge}
+        notebookId={notebookId}
         onBack={resetWizard}
         onCreate={() => setView('publish')}
       />

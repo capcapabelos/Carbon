@@ -66,13 +66,6 @@ export async function POST(
       );
     }
 
-    if (!body?.branchId || typeof body.branchId !== 'string') {
-      return NextResponse.json(
-        { error: 'INVALID_INPUT', message: 'branchId is required' },
-        { status: 400 },
-      );
-    }
-
     const trigger: SnapshotTrigger =
       body.trigger && ALLOWED_TRIGGERS.includes(body.trigger)
         ? body.trigger
@@ -80,10 +73,6 @@ export async function POST(
 
     try {
       const nb = await resolveNotebookForBranches(supabaseRLS, notebookId, ctx);
-      // Tenancy gate on the branch — surfaces a clean 404 if the
-      // caller tries to snapshot under a branch they don't see.
-      await resolveBranchInNotebook(supabaseRLS, body.branchId, nb);
-
       // We need the .ipynb path. getNotebookById returns it on the
       // resolved row (NotebookContext doesn't carry it because most
       // branch handlers don't need the path).
@@ -95,9 +84,26 @@ export async function POST(
         );
       }
 
+      // Default branchId to the notebook's current branch — the
+      // common case is "snapshot the branch I'm working on". Caller
+      // can still pin a specific branch (manual UI testing, PR open).
+      // Tenancy gate on the branch — surfaces a clean 404 if the
+      // caller tries to snapshot under a branch they don't see.
+      const branchId =
+        (body?.branchId && typeof body.branchId === 'string')
+          ? body.branchId
+          : notebook.currentBranchId;
+      if (!branchId) {
+        return NextResponse.json(
+          { error: 'INVALID_INPUT', message: 'no branchId in body and notebook has no current_branch_id' },
+          { status: 400 },
+        );
+      }
+      await resolveBranchInNotebook(supabaseRLS, branchId, nb);
+
       const snapshot = await captureSnapshot(supabaseAdmin, {
         notebookId,
-        branchId: body.branchId,
+        branchId,
         actorClerkId: nb.actor,
         notebookPath: notebook.path,
         trigger,

@@ -1329,7 +1329,46 @@ if _allowed_ancestors:
         f"os.environ['NODE_THEME_BRIDGE_ORIGINS'] = {','.join(_allowed_ancestors)!r}\n"
         f"os.environ['STORELY_THEME_BRIDGE_ORIGINS'] = {','.join(_allowed_ancestors)!r}\n"
         f"os.environ['NODE_SNIPPET_BRIDGE_ORIGINS'] = {','.join(_allowed_ancestors)!r}\n"
-        f"os.environ['STORELY_SNIPPET_BRIDGE_ORIGINS'] = {','.join(_allowed_ancestors)!r}\n",
+        f"os.environ['STORELY_SNIPPET_BRIDGE_ORIGINS'] = {','.join(_allowed_ancestors)!r}\n"
+        # ── Phase 4.x: Node snapshot post-save hook ──
+        # Fires after every .ipynb save. POSTs to the SDK snapshot
+        # endpoint so the Training Studio picker's adapter scan stays
+        # in sync with the user's latest edits without requiring them
+        # to trigger anything manually. Reads NODE_NOTEBOOK_ID /
+        # NODE_API_BASE / NODE_API_TOKEN / NODE_BRANCH_ID from env
+        # (pre_spawn_hook injects them). Best-effort: any failure is
+        # logged and swallowed so the save itself never breaks.
+        "\n"
+        "def _node_post_save_hook(model=None, os_path=None, contents_manager=None, **kwargs):\n"
+        "    if not model or model.get('type') != 'notebook':\n"
+        "        return\n"
+        "    import os as _os, json as _json, urllib.request as _ur\n"
+        "    nb_id = _os.environ.get('NODE_NOTEBOOK_ID')\n"
+        "    api   = _os.environ.get('NODE_API_BASE')\n"
+        "    tok   = _os.environ.get('NODE_API_TOKEN')\n"
+        "    br_id = _os.environ.get('NODE_BRANCH_ID')\n"
+        "    if not (nb_id and api and tok):\n"
+        "        return\n"
+        "    payload = {'trigger': 'save_hook'}\n"
+        "    if br_id:\n"
+        "        payload['branchId'] = br_id\n"
+        "    try:\n"
+        "        req = _ur.Request(\n"
+        "            api.rstrip('/') + '/api/sdk/v1/notebooks/' + nb_id + '/snapshot',\n"
+        "            data=_json.dumps(payload).encode('utf-8'),\n"
+        "            method='POST',\n"
+        "            headers={\n"
+        "                'Authorization': 'Bearer ' + tok,\n"
+        "                'Content-Type':  'application/json',\n"
+        "            },\n"
+        "        )\n"
+        "        with _ur.urlopen(req, timeout=5):\n"
+        "            pass\n"
+        "    except Exception as _e:\n"
+        "        if contents_manager is not None:\n"
+        "            contents_manager.log.warning('[node] snapshot push failed for %s: %s', nb_id, _e)\n"
+        "\n"
+        "c.FileContentsManager.post_save_hook = _node_post_save_hook\n",
         encoding="utf-8",
     )
     # World-readable so the unprivileged spawned user can load it.

@@ -23,6 +23,7 @@ import {
   updateNotebook,
   validateNotebookName,
 } from '@/lib/notebooks';
+import { getNotebookByIdOrFileId } from '@/lib/notebooks/queries';
 import {
   deleteNotebookWorkspaceDir,
   stopNotebookServer,
@@ -41,7 +42,11 @@ export async function GET(
     if (!id) return NextResponse.json({ error: 'id_required' }, { status: 400 });
 
     try {
-      const notebook = await getNotebookById(supabaseRLS, id);
+      // GET accepts either notebooks.id or project_files.id (file_id).
+      // The picker / files tab / project detail all hand back the file
+      // row's id; this used to silently 404 those callers. Mutation
+      // routes below (PATCH/DELETE) still require the canonical id.
+      const notebook = await getNotebookByIdOrFileId(supabaseRLS, id);
       return NextResponse.json({ notebook });
     } catch (err) {
       return notebookErrorResponse(err);
