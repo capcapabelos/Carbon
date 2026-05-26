@@ -74,17 +74,22 @@ describe('runner factory', () => {
     expect(a).toBe(b);
   });
 
-  it('resetRunnerCache lets the env switch take effect', () => {
+  it('caches by (engine, configVersion); env switch produces a fresh runner', () => {
+    // Phase 3: the factory keys its cache by `${engine}:${configVersion}`,
+    // so switching ML_RUNNER between calls creates a new entry rather
+    // than being shadowed by the first one. resetRunnerCache() still
+    // wipes everything for test isolation.
     expect(getRunner()).toBeInstanceOf(MockRunner);
 
     process.env.ML_RUNNER = 'python';
     process.env.ML_RUNNER_URL = 'http://r';
     process.env.ML_RUNNER_TOKEN = 't';
 
-    // Without resetting, the cached MockRunner is still returned.
-    expect(getRunner()).toBeInstanceOf(MockRunner);
+    // New env on a fresh cache key ('python:1') yields the python runner.
+    expect(getRunner()).toBeInstanceOf(PythonRunner);
 
     resetRunnerCache();
+    // After reset + same env, still python.
     expect(getRunner()).toBeInstanceOf(PythonRunner);
   });
 });

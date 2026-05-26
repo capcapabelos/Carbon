@@ -22,6 +22,7 @@ import ResourceConfigStep, {
 import ReviewConfigModal from './ReviewConfigModal';
 import type { TrainingRun } from './MLModelOverview';
 import { PopoverMenu } from './wizardPopover';
+import { buildTrainV2Config } from './buildTrainV2Config';
 import wiz from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import s from './mlModelWizard.module.css';
 
@@ -130,24 +131,79 @@ export default function MLModelWizard({ userId, model, onDiscard, onRunSubmitted
     setReviewModalOpen(true);
   }, [canStartTraining]);
 
-  // Modal Save → snapshot the current wizard state into a TrainingRun and
-  // hand it to the parent (which appends to the list and switches view to
-  // the overview). Backend submission is the parent's concern.
+  // Modal Save → submit to POST /api/ml/runs (config_version=2).
+  //
+  // The backend orchestrator:
+  //   1. validates the TrainV2Config payload with Zod
+  //   2. resolves or creates a snapshot for the dataset (cache reuse)
+  //   3. inserts the ml_training_runs row with config_version=2
+  //   4. enqueues the BullMQ ML_TRAINING job (deterministic jobId)
+  //   5. returns { run, reused, snapshotReused }
+  //
+  // 409 WORKSPACE_TRAINING_BUSY surfaces as a typed toast — the
+  // workspace already has an active run (Phase 0 concurrency cap = 1).
   const handleConfirmTraining = useCallback(async (versionName: string, description: string) => {
+    if (!trainingDataset) {
+      toast.error('Failed to queue training', { description: 'No training dataset selected.' });
+      return;
+    }
     setSubmittingTraining(true);
     try {
-      // Simulate latency so the "Saving…" state is visible.
-      await new Promise((r) => setTimeout(r, 400));
+      const config = buildTrainV2Config({
+        purpose,
+        columnMapping,
+        forecastConfig,
+        regressionConfig,
+        classificationConfig,
+        resourceConfig,
+      });
 
+      const res = await fetch('/api/ml/runs', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: versionName,
+          description,
+          datasetId: trainingDataset.id,
+          config_version: 2,
+          config,
+        }),
+      });
+
+      const body = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        const code: string = body?.error ?? 'submission_failed';
+        const message: string = body?.message ?? `HTTP ${res.status}`;
+        if (code === 'WORKSPACE_TRAINING_BUSY') {
+          toast.error('Workspace busy', {
+            description: 'Another training run is already in progress. Wait for it to finish before starting a new one.',
+            duration: 6000,
+          });
+        } else {
+          toast.error('Failed to queue training', {
+            description: `${code}: ${message}`,
+            duration: 6000,
+          });
+        }
+        return;
+      }
+
+      // Build the local TrainingRun view-model so the parent can
+      // append to the list + switch to the overview tab. The id comes
+      // from the server so polling endpoints match.
       const run: TrainingRun = {
-        id: (typeof crypto !== 'undefined' && 'randomUUID' in crypto)
-          ? crypto.randomUUID()
-          : `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        id: body?.run?.id ?? '',
         versionName,
         description,
-        startedAt: new Date().toISOString(),
-        status: 'queued',
-        configurationVersion: 1,
+        startedAt: body?.run?.created_at ?? new Date().toISOString(),
+        // Map the DB status (pending|running|succeeded|failed|cancelled)
+        // onto the wizard's view-model status enum. Submission always
+        // lands as 'pending' on the server, which we render as 'queued'.
+        status: (body?.run?.status === 'succeeded' || body?.run?.status === 'running' || body?.run?.status === 'failed')
+          ? body.run.status
+          : 'queued',
+        configurationVersion: 2,
         purpose,
         trainingDataset,
         secondaryDataset: testDataset,
@@ -159,8 +215,8 @@ export default function MLModelWizard({ userId, model, onDiscard, onRunSubmitted
       };
 
       onRunSubmitted?.(run);
-      toast.success(`Training queued for "${model.name}"`, {
-        description: `Version "${versionName}". Backend integration pending — captured locally.`,
+      toast.success(`Training started for "${model.name}"`, {
+        description: `Version "${versionName}" queued${body?.snapshotReused ? ' (snapshot reused)' : ''}.`,
         duration: 4000,
       });
       setReviewModalOpen(false);

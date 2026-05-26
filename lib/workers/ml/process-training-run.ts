@@ -28,7 +28,6 @@ import type {
   DatasetColumn,
   DatasetSnapshot,
   RunArtifact,
-  TrainingRunConfig,
 } from '@/lib/ml/types';
 
 
@@ -41,8 +40,13 @@ export interface RunRow {
   id: string;
   workspace_id: string;
   status: string;
-  config: TrainingRunConfig;
+  /** v1 = TrainingRunConfig; v2 = TrainV2Config. Runners narrow internally. */
+  config: unknown;
   dataset_snapshot_id: string;
+  /** Set on v2 rows ('forecast'|'regression'|'classification'); null on v1. */
+  purpose: string | null;
+  /** 1 = legacy, 2 = Node Trainer. Routes the runner factory. */
+  config_version: number;
 }
 
 
@@ -84,7 +88,22 @@ export interface ProcessTrainingRunDeps {
     step: number,
   ) => Promise<void>;
   logArtifact: (runId: string, artifact: RunArtifact) => Promise<void>;
-  getRunner: () => Runner;
+  /**
+   * Append a structured event to ml_run_events. Only invoked for v2
+   * runs whose runner emits `kind: 'event'` progress payloads.
+   */
+  logEvent: (
+    runId: string,
+    workspaceId: string,
+    phase: string,
+    payload: Record<string, unknown>,
+  ) => Promise<void>;
+  /**
+   * Factory receives the run's config_version so v1 rows route to
+   * PythonRunner and v2 rows route to PythonRunnerV2. The MockRunner
+   * is contract-agnostic and shared across versions.
+   */
+  getRunner: (configVersion: number) => Runner;
   /** Optional clock for deterministic tests. */
   now?: () => number;
 }
@@ -119,7 +138,10 @@ export async function processTrainingRun(
     return { status: 'failed', runId, durationMs: now() - start };
   }
 
-  const runner = deps.getRunner();
+  // Route by config_version: v1 → PythonRunner, v2 → PythonRunnerV2.
+  // MockRunner ignores the version (contract-agnostic).
+  const configVersion = run.config_version ?? 1;
+  const runner = deps.getRunner(configVersion);
   const externalLifecycle = runner.managesLifecycle === true;
 
   if (!externalLifecycle && snapshot.status === 'pending') {
@@ -138,9 +160,20 @@ export async function processTrainingRun(
     config: run.config,
     datasetSnapshot: snapshotRowToType(snapshot),
     onProgress: async (event) => {
+      // v1 path: stream metric events into ml_run_metrics.
       if (event.kind === 'metric' && !externalLifecycle) {
         await deps.logMetric(runId, event.key, event.value, event.step);
+        return;
       }
+      // v2 path: persist structured events into ml_run_events. The
+      // runner emits `kind: 'event'` for every SSE phase; this is the
+      // append-only timeline the frontend tails for live UI.
+      if (event.kind === 'event') {
+        await deps.logEvent(runId, run.workspace_id, event.phase, event.payload);
+        return;
+      }
+      // 'log' events are intentionally not persisted — they're for
+      // BullMQ stdout / Sentry breadcrumbs only.
     },
   };
 
@@ -167,7 +200,9 @@ export async function processTrainingRun(
         hash: result.modelArtifact.hash,
         sizeBytes: result.modelArtifact.sizeBytes,
         contentType: 'application/octet-stream',
-        artifactKind: 'other',
+        // Phase 0 migration widened ml_run_artifacts.artifact_kind with
+        // 'model'; safe to emit here for v1 mock runs too.
+        artifactKind: 'model',
       });
     }
     await deps.markSucceeded(runId, now() - start);

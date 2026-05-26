@@ -31,11 +31,30 @@ import {
 
 async function fetchRun(runId: string): Promise<RunRow | null> {
   const { rows } = await workerDb.query<RunRow>(
-    `SELECT id, workspace_id, status, config, dataset_snapshot_id
+    `SELECT id, workspace_id, status, config, dataset_snapshot_id,
+            purpose, config_version
        FROM public.ml_training_runs WHERE id = $1`,
     [runId],
   );
   return rows[0] ?? null;
+}
+
+
+async function logEvent(
+  runId: string,
+  workspaceId: string,
+  phase: string,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  // Append to ml_run_events. workspace_id is denormalized for RLS so
+  // tail-and-follow reads don't have to subquery ml_training_runs.
+  // The Phase 0 migration created this table with a serial id + index
+  // on (run_id, id) for ORDER BY-friendly streaming.
+  await workerDb.query(
+    `INSERT INTO public.ml_run_events (run_id, workspace_id, phase, payload)
+     VALUES ($1, $2, $3, $4::jsonb)`,
+    [runId, workspaceId, phase, JSON.stringify(payload)],
+  );
 }
 
 
@@ -113,6 +132,7 @@ const productionDeps: ProcessTrainingRunDeps = {
   stubMaterializeForMock,
   logMetric,
   logArtifact,
+  logEvent,
   getRunner,
 };
 
@@ -155,8 +175,11 @@ export function startMLTrainingWorker(): Worker {
     );
   });
 
+  // Default v1 runner is constructed eagerly for the startup log; v2
+  // runners are lazily resolved per-run in processTrainingRun via the
+  // config_version argument to getRunner(...).
   workerLogger.info(
-    { runner: getRunner().name },
+    { runner: getRunner(1).name },
     '🧪 [MLTraining] Worker started',
   );
   return mlTrainingWorker;

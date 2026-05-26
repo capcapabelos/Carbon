@@ -278,6 +278,36 @@ class AsyncPgClient:
                     rows,
                 )
 
+    async def bulk_log_params(
+        self,
+        run_id: UUID,
+        params: list["ParamEntry"],
+    ) -> None:
+        """Append run-level identity params to ``ml_run_params``.
+
+        Used by pipeline_v2 at run end to persist best_model, engine,
+        engine_version, sample counts, etc. MLflow-style: every value
+        is stored as TEXT so the frontend's :func:`deriveBestModel` +
+        :func:`deriveEngineIdentity` (Phase 4.3) can read them without
+        per-key type negotiation.
+
+        Composite PK is ``(run_id, key)`` — ON CONFLICT DO NOTHING so
+        a retry on the same run doesn't break, the first write wins.
+
+        Requires GRANT INSERT (Phase 4.5 migration 20261102).
+        """
+        if not params:
+            return
+        rows = [(run_id, p.key, p.value) for p in params]
+        async with self._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.executemany(
+                    "INSERT INTO public.ml_run_params (run_id, key, value) "
+                    "VALUES (%s, %s, %s) "
+                    "ON CONFLICT (run_id, key) DO NOTHING",
+                    rows,
+                )
+
     async def bulk_log_artifacts(
         self,
         run_id: UUID,
@@ -324,6 +354,18 @@ class MetricEntry:
     value: float
     timestamp_ms: int
     step: int = 0
+
+
+@dataclass(frozen=True)
+class ParamEntry:
+    """One row to insert into ``ml_run_params``.
+
+    Both fields are TEXT in the DB; numeric values must be stringified
+    by the caller (matches MLflow Tracking semantics).
+    """
+
+    key: str
+    value: str
 
 
 @dataclass(frozen=True)

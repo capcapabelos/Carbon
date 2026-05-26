@@ -82,7 +82,12 @@ export interface RunArtifact {
   hash?: string;
   sizeBytes?: number;
   contentType?: string;
-  artifactKind: 'log' | 'plot' | 'metric' | 'report' | 'eval' | 'other';
+  // Phase 0 migration 20261101 widened the DB enum with the five
+  // Node Trainer kinds (model, leaderboard, shap, feature_importance,
+  // predictions). The TS type mirrors that so v2 artifacts type-check.
+  artifactKind:
+    | 'log' | 'plot' | 'metric' | 'report' | 'eval' | 'other'
+    | 'model' | 'leaderboard' | 'shap' | 'feature_importance' | 'predictions';
 }
 
 export interface MLTrainingJobData {

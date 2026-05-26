@@ -8,12 +8,21 @@
 // PR3 ships a MockRunner (Node-side stub). PR4 swaps in a PythonRunner
 // that talks to the Python container hosting sklearn/XGBoost/LightGBM.
 
-import type { DatasetSnapshot, TrainingRunConfig, RunArtifact } from '../types';
+import type { DatasetSnapshot, RunArtifact } from '../types';
 
 export interface RunnerInput {
   runId: string;
   workspaceId: string;
-  config: TrainingRunConfig;
+  /**
+   * Runner config blob. Shape depends on the run's `config_version`:
+   *   - v1 → `TrainingRunConfig` (algorithm + ml_task + hyperparams)
+   *   - v2 → `TrainV2Config`     (purpose + mappings + per-purpose configs)
+   *
+   * Typed as `unknown` so the runtime factory can hand both legacy and
+   * Node Trainer rows to the same `Runner` interface. Each runner narrows
+   * via its own helper (`asTrainV2Config`, or v1 builds via train-adapter).
+   */
+  config: unknown;
   datasetSnapshot: DatasetSnapshot;
   signal?: AbortSignal;
   onProgress?: (event: RunnerProgressEvent) => void | Promise<void>;
@@ -21,7 +30,13 @@ export interface RunnerInput {
 
 export type RunnerProgressEvent =
   | { kind: 'metric'; key: string; value: number; step: number }
-  | { kind: 'log'; message: string };
+  | { kind: 'log'; message: string }
+  /**
+   * Structured event payload emitted by externally-managed runners (v2)
+   * so the worker can persist a full timeline into `ml_run_events`.
+   * The worker is free to ignore this for runners it doesn't recognise.
+   */
+  | { kind: 'event'; phase: string; payload: Record<string, unknown> };
 
 export interface RunnerOutput {
   metrics: Record<string, number>;        // final aggregate metrics (frozen at end)

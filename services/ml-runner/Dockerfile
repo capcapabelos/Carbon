@@ -24,11 +24,13 @@ ENV PYTHONUNBUFFERED=1 \
     PORT=8000 \
     PATH="/opt/venv/bin:$PATH"
 
-# curl  — Docker / Railway healthcheck against /health
-# libgomp1 — OpenMP runtime required by LightGBM (and used by XGBoost
-#            / sklearn n_jobs parallelism); missing from python:3.12-slim
+# curl       — Docker / Railway healthcheck against /health
+# libgomp1   — OpenMP runtime required by LightGBM, XGBoost, sklearn n_jobs;
+#              missing from python:3.12-slim
+# libstdc++6 — C++ runtime needed by CatBoost + some AutoGluon native ops
+# libgcc-s1  — companion to libstdc++6
 RUN apt-get update \
- && apt-get install -y --no-install-recommends curl libgomp1 \
+ && apt-get install -y --no-install-recommends curl libgomp1 libstdc++6 libgcc-s1 \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

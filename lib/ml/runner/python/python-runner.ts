@@ -74,8 +74,13 @@ export class PythonRunner implements Runner {
     });
 
     // ── 2. Drive /train end-to-end. ─────────────────────────────
+    // RunnerInput.config is `unknown` so v1 + v2 share the interface;
+    // here we narrow to the legacy TrainingRunConfig shape that v1
+    // expects (config_version=1 rows; new wizard rows go to v2).
+    const v1Config = input.config as import('../types').RunnerInput['config'] as
+      import('@/lib/ml/types').TrainingRunConfig;
     const done = await trainFn(
-      { runId: input.runId, snapshot: ready, config: input.config },
+      { runId: input.runId, snapshot: ready, config: v1Config },
       {
         runnerUrl: this.opts.runnerUrl,
         token: this.opts.token,

@@ -9,7 +9,21 @@ import type { CreatedMLModel } from './CreateMLModelModal';
 import type { ColumnMapping } from './TrainingDatasetCard';
 import type { ForecastTrainingConfig, RegressionTrainingConfig, ClassificationTrainingConfig } from './TrainingConfigStep';
 import type { ResourceConfig } from './ResourceConfigStep';
+import RunResultsPanel from './overview/RunResultsPanel';
 import s from './mlModelWizard.module.css';
+
+// IDs that aren't real server-side ml_training_runs.id values; we
+// skip the detail fetch for these so the local-only / mock rows
+// don't generate 404s in the network panel.
+const SYNTHETIC_RUN_ID_RE = /^run-\d+-/;
+function isServerSideRunId(id: string): boolean {
+  if (!id) return false;
+  if (SYNTHETIC_RUN_ID_RE.test(id)) return false; // legacy crypto.randomUUID fallback
+  // The wizard now stamps real server ids; everything else (mock UUIDs
+  // generated client-side, dev stubs) just renders the existing
+  // sidebar tabs without the detail panel.
+  return true;
+}
 
 // ─────────────────────────────────────────────────────────────────────
 // TrainingRun snapshot — captured at submission time and frozen so that
@@ -437,6 +451,14 @@ export default function MLModelOverview({ model, runs, onEditConfiguration, onSt
             )}
           </div>
         </div>
+
+        {/* Foundry-parity results panel: 6 cards driven by GET
+            /api/ml/runs/:runId. Only mounted when the selected row
+            carries a server-side run id (skips synthetic / mock
+            rows from older wizard versions). */}
+        {selectedRun && isServerSideRunId(selectedRun.id) && (
+          <RunResultsPanel runId={selectedRun.id} />
+        )}
       </main>
 
       {/* ── Right sidebar ── */}

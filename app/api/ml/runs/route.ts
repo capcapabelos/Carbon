@@ -3,10 +3,26 @@
 // ML training runs — submission + listing.
 //
 // POST /api/ml/runs
-//   Body: { name, description?, datasetId, config: TrainingRunConfig, idempotencyKey? }
-//   → 202 Accepted with { run, reused }
-//   Reused=true means an earlier submission with the same idempotencyKey
-//   (or the auto-derived dataset+config hash) already exists.
+//   v1 body (legacy):
+//     { name, description?, datasetId,
+//       config: TrainingRunConfig,  // { algorithm, ml_task, ... }
+//       idempotencyKey? }
+//   v2 body (Node Trainer — wizard):
+//     { name, description?, datasetId, config_version: 2,
+//       config: TrainV2Config,      // { purpose, mappings, configs, resourceConfig }
+//       idempotencyKey? }
+//
+//   The handler branches on `body.config_version`:
+//     - missing or `1` → createTrainingRun  (legacy 12-algorithm path)
+//     - `2`            → createTrainingRunV2 (Node Trainer / AutoGluon)
+//
+//   → 202 Accepted with { run, reused, snapshotReused }
+//   Reused=true means an earlier submission with the same
+//   idempotencyKey (or auto-derived dataset+config hash) already
+//   exists.
+//
+//   → 409 WORKSPACE_TRAINING_BUSY when the workspace already has an
+//   active run (Phase 0 partial-UNIQUE-index concurrency cap = 1).
 //
 // GET /api/ml/runs?limit=50&status=running
 //   → { runs: TrainingRun[] }
@@ -15,6 +31,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { createTrainingRun } from '@/lib/ml/runs/create';
+import {
+  createTrainingRunV2,
+  CreateRunV2ValidationError,
+  WorkspaceTrainingBusyError,
+} from '@/lib/ml/runs/create-v2';
 import type { TrainingRunConfig, RunStatus } from '@/lib/ml/types';
 
 const VALID_STATUSES: RunStatus[] = ['pending', 'running', 'succeeded', 'failed', 'cancelled'];
@@ -58,18 +79,49 @@ export async function POST(request: NextRequest) {
     const datasetId = typeof body?.datasetId === 'string' ? body.datasetId : '';
     if (!datasetId) return NextResponse.json({ error: 'datasetId_required' }, { status: 400 });
 
+    const configVersion = Number(body?.config_version ?? 1);
+    const description = typeof body?.description === 'string' ? body.description : undefined;
+    const idempotencyKey = typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : undefined;
+
+    // ── v2 — Node Trainer (purpose-shaped wizard payload) ──────
+    if (configVersion === 2) {
+      try {
+        const result = await createTrainingRunV2(supabaseRLS, {
+          workspaceId, userId, name, description, datasetId,
+          config: body?.config,
+          idempotencyKey,
+        });
+        return NextResponse.json(result, { status: result.reused ? 200 : 202 });
+      } catch (err: any) {
+        if (err instanceof WorkspaceTrainingBusyError) {
+          return NextResponse.json(
+            { error: err.code, message: err.message },
+            { status: 409 },
+          );
+        }
+        if (err instanceof CreateRunV2ValidationError) {
+          return NextResponse.json(
+            { error: 'invalid_config', message: err.message, issues: err.issues },
+            { status: 400 },
+          );
+        }
+        const message = err?.message ?? 'unknown';
+        if (message === 'dataset_not_found') return NextResponse.json({ error: message }, { status: 404 });
+        if (message === 'dataset_schema_empty') return NextResponse.json({ error: message }, { status: 400 });
+        console.error('[ml/runs v2] POST error:', message);
+        return NextResponse.json({ error: 'submission_failed', message }, { status: 500 });
+      }
+    }
+
+    // ── v1 — legacy 12-algorithm contract (unchanged) ──────────
     const validated = validateConfig(body?.config);
     if (!validated.ok) return NextResponse.json({ error: validated.error }, { status: 400 });
 
     try {
       const result = await createTrainingRun(supabaseRLS, {
-        workspaceId,
-        userId,
-        name,
-        description: typeof body?.description === 'string' ? body.description : undefined,
-        datasetId,
+        workspaceId, userId, name, description, datasetId,
         config: validated.config,
-        idempotencyKey: typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : undefined,
+        idempotencyKey,
       });
 
       return NextResponse.json(result, { status: result.reused ? 200 : 202 });
@@ -95,7 +147,7 @@ export async function GET(request: NextRequest) {
 
     let q = supabaseRLS
       .from('ml_training_runs')
-      .select('id, name, description, status, config, dataset_snapshot_id, started_at, finished_at, duration_ms, error, created_at, updated_at')
+      .select('id, name, description, status, config, purpose, config_version, dataset_snapshot_id, started_at, finished_at, duration_ms, error, created_at, updated_at')
       .order('created_at', { ascending: false })
       .limit(limit);
     if (status) q = q.eq('status', status);

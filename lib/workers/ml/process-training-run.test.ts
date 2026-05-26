@@ -34,6 +34,8 @@ function runRow(overrides: Partial<RunRow> = {}): RunRow {
       target_column: 'label',
     },
     dataset_snapshot_id: 'snap-1',
+    purpose: null,
+    config_version: 1,
     ...overrides,
   };
 }
@@ -93,7 +95,8 @@ function makeDeps(overrides: Partial<ProcessTrainingRunDeps> = {}): {
   const stubMaterializeForMock = vi.fn(async () => {});
   const logMetric = vi.fn(async () => {});
   const logArtifact = vi.fn(async () => {});
-  const getRunner = vi.fn(() => fakeRunner({ managesLifecycle: false }));
+  const logEvent = vi.fn(async () => {});
+  const getRunner = vi.fn((_v: number) => fakeRunner({ managesLifecycle: false }));
 
   const deps: ProcessTrainingRunDeps = {
     fetchRun,
@@ -104,6 +107,7 @@ function makeDeps(overrides: Partial<ProcessTrainingRunDeps> = {}): {
     stubMaterializeForMock,
     logMetric,
     logArtifact,
+    logEvent,
     getRunner,
     now: () => 1_000_000,
     ...overrides,
@@ -119,6 +123,7 @@ function makeDeps(overrides: Partial<ProcessTrainingRunDeps> = {}): {
       stubMaterializeForMock,
       logMetric,
       logArtifact,
+      logEvent,
       getRunner,
     },
   };
@@ -266,7 +271,9 @@ describe('processTrainingRun — mock mode (worker manages lifecycle)', () => {
     );
     expect(spies.logArtifact).toHaveBeenCalledWith(
       'run-1',
-      expect.objectContaining({ name: 'model', artifactKind: 'other' }),
+      // Phase 0 migration widened the enum; the worker now stamps
+      // model artifacts with the 'model' kind directly.
+      expect.objectContaining({ name: 'model', artifactKind: 'model' }),
     );
   });
 

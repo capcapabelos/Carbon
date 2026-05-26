@@ -28,6 +28,7 @@ from .routers import llm as llm_router
 from .routers import materialize as materialize_router
 from .routers import predict as predict_router
 from .routers import train as train_router
+from .routers import train_v2 as train_v2_router
 from .serving.alias_resolver import AliasResolver
 from fastapi.responses import PlainTextResponse
 from .serving.invalidator import CacheInvalidator
@@ -278,6 +279,7 @@ app = FastAPI(
 
 app.include_router(materialize_router.router)
 app.include_router(train_router.router)
+app.include_router(train_v2_router.router)
 app.include_router(jobs_router.router)
 app.include_router(predict_router.router)
 app.include_router(deploy_router.router)

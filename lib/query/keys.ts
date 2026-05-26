@@ -53,6 +53,24 @@ export const keys = {
       forModel: (modelNameOrId: string) =>
         ['ml', 'transitions', modelNameOrId] as const,
     },
+    // Training runs (Phase 3: API endpoints, Phase 4.1: hooks).
+    // `list(filters)` keys on the filter shape so two callers with
+    // distinct filters cache independently.
+    runs: {
+      all: ['ml', 'runs'] as const,
+      list: (filters: { status?: string | null; limit?: number } = {}) =>
+        [
+          'ml',
+          'runs',
+          'list',
+          filters.status ?? null,
+          filters.limit ?? 50,
+        ] as const,
+      detail: (runId: string) => ['ml', 'runs', 'detail', runId] as const,
+      events: (runId: string) => ['ml', 'runs', 'events', runId] as const,
+      artifact: (runId: string, artifactId: string) =>
+        ['ml', 'runs', 'artifact', runId, artifactId] as const,
+    },
   },
 
   // ── Notebooks (kernel status, file ops) ───────────────────────

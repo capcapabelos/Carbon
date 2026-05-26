@@ -25,7 +25,7 @@ export async function GET(
 
     const { data: run, error: runErr } = await supabaseRLS
       .from('ml_training_runs')
-      .select('id, workspace_id, name, description, dataset_snapshot_id, config, status, error, error_code, bullmq_job_id, idempotency_key, started_at, finished_at, duration_ms, initiated_by, created_at, updated_at')
+      .select('id, workspace_id, name, description, dataset_snapshot_id, config, purpose, config_version, status, error, error_code, bullmq_job_id, idempotency_key, started_at, finished_at, duration_ms, initiated_by, created_at, updated_at')
       .eq('id', runId)
       .maybeSingle();
 

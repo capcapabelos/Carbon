@@ -28,9 +28,13 @@ export class MockRunner implements Runner {
   async run(input: RunnerInput): Promise<RunnerOutput> {
     const epochs = this.opts.epochs ?? DEFAULT_EPOCHS;
     const delay = this.opts.stepDelayMs ?? DEFAULT_STEP_DELAY_MS;
-    const task = input.config.ml_task;
+    // RunnerInput.config is `unknown` so we narrow to the legacy v1
+    // TrainingRunConfig shape the mock expects. v2 configs will route
+    // through PythonRunnerV2 in production; the mock is v1-only.
+    const config = input.config as import('@/lib/ml/types').TrainingRunConfig;
+    const task = config.ml_task;
 
-    await input.onProgress?.({ kind: 'log', message: `[mock] starting (algorithm=${input.config.algorithm}, task=${task}, rows=${input.datasetSnapshot.rowCount})` });
+    await input.onProgress?.({ kind: 'log', message: `[mock] starting (algorithm=${config.algorithm}, task=${task}, rows=${input.datasetSnapshot.rowCount})` });
 
     let finalMetrics: Record<string, number> = {};
 
@@ -67,10 +71,10 @@ export class MockRunner implements Runner {
         uri: `placeholder://mock-runner/run/${input.runId}/model.bin`,
         signature: {
           inputs: input.datasetSnapshot.columns
-            .filter((c) => c.name !== input.config.target_column)
+            .filter((c) => c.name !== config.target_column)
             .map((c) => ({ name: c.name, type: c.type })),
-          outputs: input.config.target_column
-            ? [{ name: input.config.target_column, type: 'number' }]
+          outputs: config.target_column
+            ? [{ name: config.target_column, type: 'number' }]
             : [{ name: 'output', type: 'number' }],
         },
       },

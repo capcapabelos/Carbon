@@ -58,3 +58,12 @@ redis==5.2.1
 # time when the multipart parser is missing, so the app fails the
 # healthcheck on startup without this dep.
 python-multipart==0.0.20
+
+# Node Trainer Phase 1 — AutoGluon Tabular as the regression +
+# classification engine. Pulls scikit-learn/pandas/numpy/xgboost/
+# lightgbm/catboost (most already pinned above; AG picks them up).
+# Pinned to 1.4.x: latest stable family supporting Python 3.11–3.13.
+# Excludes deep-learning extras (NN_TORCH / FASTAI / FT_TRANSFORMER)
+# — those require GPU and ship in Phase 8 with the Modal runtime.
+# AutoGluon TimeSeries lands in Phase 6 as a separate dep.
+autogluon.tabular==1.4.0
