@@ -52,3 +52,9 @@ prometheus-client==0.21.1
 # Vercel + Railway share keyspace and accounting.
 pyjwt==2.13.0
 redis==5.2.1
+
+# Headless-import PR — multipart parser for FastAPI's File/Form/UploadFile.
+# Required by app/routers/import_headless.py; FastAPI raises at import
+# time when the multipart parser is missing, so the app fails the
+# healthcheck on startup without this dep.
+python-multipart==0.0.20

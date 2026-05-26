@@ -345,9 +345,12 @@ export default function MLModelDetail({ model, onBack }: Props) {
                     </button>
 
                     {/* "Create new version" CTA — appears once a source
-                        has been picked (container today). Lives under the
-                        version selector so it reads as the next action
-                        after seeing "no versions yet". */}
+                        has been picked. Lives under the version selector
+                        so it reads as the next action after seeing "no
+                        versions yet". Container routes the user into the
+                        in-Studio push guide; notebook re-opens the import
+                        modal (the actual notebook work lives in the
+                        Jupyter app-tab, not inside Studio). */}
                     {!hasVersions && versionSource === 'container' && (
                       <button
                         type="button"
@@ -356,6 +359,16 @@ export default function MLModelDetail({ model, onBack }: Props) {
                       >
                         <PlusIcon size={11} />
                         <span style={{ marginLeft: 6 }}>Create new version</span>
+                      </button>
+                    )}
+                    {!hasVersions && versionSource === 'notebook' && (
+                      <button
+                        type="button"
+                        className={s.detailSidebarCreateBtn}
+                        onClick={() => setNotebookImportOpen(true)}
+                      >
+                        <PlusIcon size={11} />
+                        <span style={{ marginLeft: 6 }}>Import from notebook</span>
                       </button>
                     )}
 
@@ -439,6 +452,65 @@ export default function MLModelDetail({ model, onBack }: Props) {
                         <p className={s.detailStepDesc}>
                           Your model version will appear here.
                         </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : versionSource === 'notebook' ? (
+                /* Notebook 3-step guide — analog to the container one
+                   but pointing at the Jupyter-side flow. The work
+                   itself happens outside Studio (in the Jupyter app
+                   tab), so step buttons link there or pop the import
+                   modal. Once the user has imported at least one
+                   version, this branch is bypassed by `hasVersions`. */
+                <div className={s.detailEmptyState}>
+                  <MountainEmptyIcon />
+                  <h3 className={s.detailEmptyTitle}>No model versions</h3>
+                  <p className={s.detailEmptyDesc}>
+                    Set up your notebook adapter, save the trained model, then import.
+                  </p>
+
+                  <div className={s.detailStepsCard}>
+                    <div className={s.detailStep}>
+                      <span className={s.detailStepNumber}>1</span>
+                      <div className={s.detailStepContent}>
+                        <span className={s.detailStepTitle}>Create a model adapter</span>
+                        <p className={s.detailStepDesc}>
+                          Open your notebook in Jupyter, open the ML side panel and
+                          click <em>Create new model</em>. Studio scaffolds{' '}
+                          <code>&lt;alias&gt;_adapter.py</code> with the{' '}
+                          <code>BaseAdapter</code> contract.
+                        </p>
+                      </div>
+                    </div>
+                    <div className={s.detailStep}>
+                      <span className={s.detailStepNumber}>2</span>
+                      <div className={s.detailStepContent}>
+                        <span className={s.detailStepTitle}>Save your trained model</span>
+                        <p className={s.detailStepDesc}>
+                          At the end of your training cell, persist the fitted model
+                          next to the adapter:{' '}
+                          <code>joblib.dump(model, &quot;&lt;alias&gt;_model.pkl&quot;)</code>.
+                          Studio reads this file during import.
+                        </p>
+                      </div>
+                    </div>
+                    <div className={s.detailStep}>
+                      <span className={s.detailStepNumber}>3</span>
+                      <div className={s.detailStepContent}>
+                        <span className={s.detailStepTitle}>Import as a version</span>
+                        <p className={s.detailStepDesc}>
+                          Pick the notebook below — Studio reads the adapter + model,
+                          runs <code>load()</code> + <code>serialize()</code> on
+                          ml-runner, and registers a new version.
+                        </p>
+                        <button
+                          type="button"
+                          className={s.detailStepBtn}
+                          onClick={() => setNotebookImportOpen(true)}
+                        >
+                          Import from notebook
+                        </button>
                       </div>
                     </div>
                   </div>
