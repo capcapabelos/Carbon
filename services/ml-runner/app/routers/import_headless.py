@@ -33,6 +33,8 @@ import importlib.util
 import logging
 import sys
 import tempfile
+import types
+from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +45,57 @@ from ..auth import require_token
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/import", tags=["import"])
+
+
+def _ensure_node_sdk_shim() -> None:
+    """Register a minimal `node.adapters.base.BaseAdapter` in sys.modules
+    so user adapters that do `from node.adapters.base import BaseAdapter`
+    can be imported here without the real node-sdk package installed.
+
+    The Railway build context for ml-runner is services/ml-runner only,
+    so we can't pip-install the SDK that lives under
+    services/jupyterhub/node-sdk. The user's load() + serialize() don't
+    actually need any SDK runtime — they just need BaseAdapter to exist
+    as a subclassable marker. This shim makes that work end-to-end.
+    """
+    if "node.adapters.base" in sys.modules:
+        return
+
+    class BaseAdapter(ABC):
+        adapter_class: str = ""
+        framework_hint: str = "custom"
+
+        @abstractmethod
+        def serialize(self) -> bytes: ...
+
+        @abstractmethod
+        def schema(self) -> dict[str, Any]: ...
+
+        @abstractmethod
+        def predict(self, input: Any) -> Any: ...
+
+        @classmethod
+        @abstractmethod
+        def deserialize(cls, data: bytes) -> "BaseAdapter": ...
+
+        @classmethod
+        def load(cls) -> "BaseAdapter":
+            raise NotImplementedError(
+                f"{cls.__name__}.load() is not implemented."
+            )
+
+    node_pkg = types.ModuleType("node")
+    node_pkg.__path__ = []  # mark as package
+    adapters_pkg = types.ModuleType("node.adapters")
+    adapters_pkg.__path__ = []
+    base_mod = types.ModuleType("node.adapters.base")
+    base_mod.BaseAdapter = BaseAdapter
+    adapters_pkg.base = base_mod
+    node_pkg.adapters = adapters_pkg
+
+    sys.modules["node"] = node_pkg
+    sys.modules["node.adapters"] = adapters_pkg
+    sys.modules["node.adapters.base"] = base_mod
 
 # Cap the inbound payload size so a runaway upload can't OOM the
 # runner. 200 MB covers any reasonable single-model artifact + its
@@ -101,6 +154,8 @@ async def serialize_from_notebook(
     )
     if not adapter_file_name.endswith("_adapter.py"):
         adapter_file_name = f"{adapter_file_name.removesuffix('.py')}_adapter.py"
+
+    _ensure_node_sdk_shim()
 
     with tempfile.TemporaryDirectory(prefix="_node_import_") as tmp:
         tmp_path = Path(tmp)
