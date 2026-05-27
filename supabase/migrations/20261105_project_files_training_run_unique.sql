@@ -41,7 +41,7 @@
 --
 -- Rollback: DROP INDEX IF EXISTS ux_project_files_training_run_path;
 --           Renames are not auto-undone (they're plain UPDATEs);
---           if you need the old names back, restore from a backup.
+--           if you need the old names back, restore from a backup..
 -- ═══════════════════════════════════════════════════════════════════
 
 
