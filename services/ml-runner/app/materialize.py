@@ -424,7 +424,21 @@ def _flush_batch(
     try:
         coerced = [_coerce_row(r, arrow_schema) for r in rows]
         batch = pa.RecordBatch.from_pylist(coerced, schema=arrow_schema)
-    except (pa.ArrowInvalid, pa.ArrowTypeError) as err:
+    except (pa.ArrowInvalid, pa.ArrowTypeError, TypeError) as err:
+        # Log the first offending row for diagnosis
+        for i, row in enumerate(coerced):
+            for field in arrow_schema:
+                v = row.get(field.name)
+                if v is not None and not isinstance(v, (int, float, str, bool)):
+                    logger.error(
+                        "parquet coercion failed",
+                        extra={
+                            "row_idx": i, "column": field.name,
+                            "expected": str(field.type),
+                            "actual_type": type(v).__name__,
+                            "actual_value": repr(v)[:200],
+                        },
+                    )
         raise WriteError(f"row batch failed schema validation: {err}") from err
 
     try:
