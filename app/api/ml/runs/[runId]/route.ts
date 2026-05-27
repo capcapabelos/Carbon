@@ -62,22 +62,12 @@ export async function GET(
         .order('created_at'),
     ]);
 
-    const _debug = {
-      metricsError: metricsRes.error?.message ?? null,
-      metricsCount: metricsRes.data?.length ?? 0,
-      artifactsError: artifactsRes.error?.message ?? null,
-      artifactsCount: artifactsRes.data?.length ?? 0,
-      paramsError: paramsRes.error?.message ?? null,
-      paramsCount: paramsRes.data?.length ?? 0,
-    };
-
     return NextResponse.json({
       run,
       snapshot: snapshotRes.data ?? null,
       params: paramsRes.data ?? [],
       metrics: metricsRes.data ?? [],
       artifacts: artifactsRes.data ?? [],
-      _debug,
     });
   });
 }

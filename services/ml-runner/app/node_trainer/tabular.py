@@ -213,6 +213,11 @@ class TabularTrainer(BaseTrainer):
         df = pd.read_parquet(dataset_path)
         if len(df) == 0:
             raise ValueError("dataset is empty (0 rows)")
+        if len(df) < 10:
+            raise ValueError(
+                f"dataset has only {len(df)} rows — AutoGluon needs at least "
+                f"10 rows to train (20+ recommended for meaningful results)"
+            )
         all_columns: list[str] = list(df.columns)
 
         # ── 3. Resolve column kwargs (label + ignored_columns) ────────
@@ -222,15 +227,29 @@ class TabularTrainer(BaseTrainer):
         )
         target_col: str = column_kwargs["label"]
 
+        # ── 3b. Validate target column quality ───────────────────────
+        target_series = df[target_col]
+        n_valid = int(target_series.dropna().nunique())
+        if n_valid == 0:
+            raise ValueError(
+                f"target column '{target_col}' has no valid (non-null) values"
+            )
+        if request.purpose == "classification" and n_valid < 2:
+            raise ValueError(
+                f"target column '{target_col}' has only {n_valid} unique value — "
+                f"classification requires at least 2 distinct classes"
+            )
+
         # ── 4. Decide problem_type from purpose + target cardinality ──
-        problem_type = _detect_problem_type(request, df[target_col])
+        problem_type = _detect_problem_type(request, target_series)
         self._problem_type = problem_type
 
         # ── 5. Hold-out split for diagnostic leaderboard.score_test ──
         stratify_col = target_col if problem_type in ("binary", "multiclass") else None
+        test_fraction = 0.2 if len(df) >= 25 else max(1 / len(df), 0.1)
         train_df, test_df = _split_holdout(
             df,
-            test_size=0.2,
+            test_size=test_fraction,
             seed=42,
             stratify_col=stratify_col,
         )
@@ -352,7 +371,7 @@ class TabularTrainer(BaseTrainer):
 
         # ── 11. Optional SHAP attributions ────────────────────────────
         shap_json: dict[str, Any] | None = None
-        if getattr(cfg, "shap_explanations", False):
+        if getattr(cfg, "shap_explanations", False) and len(test_df) >= 5:
             if progress is not None:
                 await progress({"phase": "eval", "stage": "shap"})
             shap_json = self._compute_shap(predictor, test_df.sample(

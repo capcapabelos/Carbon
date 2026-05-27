@@ -341,6 +341,31 @@ async def _stream_rows_to_parquet(
     return rows_read
 
 
+def _coerce_row(row: dict, arrow_schema: pa.Schema) -> dict:
+    """Coerce non-primitive values to types PyArrow can handle.
+
+    - dicts / lists / sets / tuples → JSON string
+    - bytes-like left as-is
+    - other exotic types → str()
+    """
+    import json as _json
+    _PRIMITIVES = (str, int, float, bool, bytes, bytearray, memoryview)
+    out = row
+    for field in arrow_schema:
+        val = row.get(field.name)
+        if val is None:
+            continue
+        if isinstance(val, _PRIMITIVES):
+            continue
+        if out is row:
+            out = dict(row)
+        if isinstance(val, (dict, list, tuple, set)):
+            out[field.name] = _json.dumps(val, default=str)
+        else:
+            out[field.name] = str(val)
+    return out
+
+
 def _flush_batch(
     writer: pq.ParquetWriter,
     rows: list[dict],
@@ -349,7 +374,8 @@ def _flush_batch(
     """Convert a list of dicts to a RecordBatch and write it. Wraps
     pyarrow's :class:`pa.ArrowInvalid` in :class:`WriteError`."""
     try:
-        batch = pa.RecordBatch.from_pylist(rows, schema=arrow_schema)
+        coerced = [_coerce_row(r, arrow_schema) for r in rows]
+        batch = pa.RecordBatch.from_pylist(coerced, schema=arrow_schema)
     except (pa.ArrowInvalid, pa.ArrowTypeError) as err:
         raise WriteError(f"row batch failed schema validation: {err}") from err
 

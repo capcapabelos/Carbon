@@ -374,9 +374,14 @@ function SidebarRunRow({
       }}
     >
       <span style={{ fontSize: 12.5, color: '#1c2127', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 6 }}>
-        <StatusDot status={run.status} />
+        <StatusDot status={run.status} error={run.error} />
         {run.name}
       </span>
+      {run.status === 'failed' && run.error && (
+        <span style={{ fontSize: 10.5, color: '#d33', lineHeight: 1.3, marginTop: 1 }}>
+          {humanizeRunError(run.error).replace('Training failed: ', '')}
+        </span>
+      )}
       <span style={{ fontSize: 11, color: '#8a9ba8' }}>
         {formatSidebarDate(run.created_at)}
       </span>
@@ -390,7 +395,7 @@ function SidebarRunRow({
   );
 }
 
-function StatusDot({ status }: { status: RunSummaryWire['status'] }) {
+function StatusDot({ status, error }: { status: RunSummaryWire['status']; error?: string | null }) {
   const color = {
     pending: '#8a9ba8',
     running: '#f59e0b',
@@ -398,12 +403,43 @@ function StatusDot({ status }: { status: RunSummaryWire['status'] }) {
     failed: '#d33',
     cancelled: '#5c7080',
   }[status] ?? '#8a9ba8';
+
+  const tooltip = status === 'failed' && error
+    ? humanizeRunError(error)
+    : status === 'running' ? 'Training in progress…'
+    : status === 'pending' ? 'Queued — waiting to start'
+    : status === 'cancelled' ? 'Cancelled by user'
+    : status === 'succeeded' ? 'Completed successfully'
+    : undefined;
+
   return (
-    <span style={{
-      width: 8, height: 8, borderRadius: '50%',
-      background: color, display: 'inline-block', flexShrink: 0,
-    }} />
+    <span
+      title={tooltip}
+      style={{
+        width: 8, height: 8, borderRadius: '50%',
+        background: color, display: 'inline-block', flexShrink: 0,
+        cursor: tooltip ? 'help' : undefined,
+      }}
+    />
   );
+}
+
+function humanizeRunError(raw: string): string {
+  if (raw.includes('No models were trained successfully'))
+    return 'Training failed: No models could be trained. This usually means the dataset is too small or the target column has too few valid values. Try a larger dataset.';
+  if (raw.includes('Object not found') || raw.includes('does not exist'))
+    return 'Training failed: The dataset file was not found in storage. Try creating a new version.';
+  if (raw.includes('ignored_columns'))
+    return 'Training failed: Internal configuration error with column mapping. Please update the runner.';
+  if (raw.includes('timeout') || raw.includes('TIMEOUT'))
+    return 'Training failed: The training job exceeded the time limit. Increase the time_limit or use a smaller dataset.';
+  if (raw.includes('out of memory') || raw.includes('OOM'))
+    return 'Training failed: Ran out of memory. Try reducing the dataset size or increasing compute resources.';
+  if (raw.includes('PERSIST_ERROR') || raw.includes('tracking insert'))
+    return 'Training completed but results could not be saved. This is a database issue — please retry.';
+  if (raw.length > 120)
+    return `Training failed: ${raw.slice(0, 120)}…`;
+  return `Training failed: ${raw}`;
 }
 
 function formatSidebarDate(iso: string): string {
@@ -430,31 +466,6 @@ function EmptyMainState() {
       <div style={{ fontSize: 13, color: '#8a9ba8' }}>
         Pick a run from the sidebar to compare metrics, plots, and artifacts.
       </div>
-    </div>
-  );
-}
-
-function DebugBanner({ detail }: { detail: RunDetailResponse }) {
-  const d = (detail as any)._debug;
-  return (
-    <div style={{
-      padding: '8px 12px', background: '#fffbe6', border: '1px solid #ffe58f',
-      borderRadius: 4, fontSize: 11, fontFamily: 'monospace', color: '#614700',
-      display: 'flex', gap: 16, flexWrap: 'wrap',
-    }}>
-      <span>status: <b>{detail.run.status}</b></span>
-      <span>purpose: <b>{detail.run.purpose ?? 'null'}</b></span>
-      <span>metrics: <b>{detail.metrics.length}</b></span>
-      <span>artifacts: <b>{detail.artifacts.length}</b> [{detail.artifacts.map(a => a.artifact_kind).join(',')}]</span>
-      <span>params: <b>{detail.params.length}</b></span>
-      <span>keys: {detail.metrics.map((m: any) => m.key).join(' | ')}</span>
-      {d && (
-        <>
-          {d.metricsError && <span style={{ color: '#d33' }}>metricsErr: {d.metricsError}</span>}
-          {d.artifactsError && <span style={{ color: '#d33' }}>artifactsErr: {d.artifactsError}</span>}
-          {d.paramsError && <span style={{ color: '#d33' }}>paramsErr: {d.paramsError}</span>}
-        </>
-      )}
     </div>
   );
 }
@@ -506,8 +517,19 @@ function SelectedRunPanel({
         </div>
       </div>
 
-      {/* Diagnostic banner — remove after confirming metrics flow works */}
-      <DebugBanner detail={detail} />
+      {detail.run.status === 'failed' && detail.run.error && (
+        <div style={{
+          padding: '12px 16px', background: 'rgba(211, 51, 51, 0.06)',
+          border: '1px solid rgba(211, 51, 51, 0.2)', borderRadius: 4,
+          display: 'flex', gap: 10, alignItems: 'flex-start',
+        }}>
+          <span style={{ color: '#d33', fontSize: 16, lineHeight: 1, flexShrink: 0 }}>⚠</span>
+          <div style={{ fontSize: 13, color: '#8b2020', lineHeight: 1.5 }}>
+            <div style={{ fontWeight: 600, marginBottom: 2 }}>Run failed</div>
+            {humanizeRunError(detail.run.error)}
+          </div>
+        </div>
+      )}
 
       {subtab === 'metrics' && <MetricsSubtab detail={detail} purpose={purpose} summary={summary} layout={metricLayout} />}
       {subtab === 'images'  && <ImagesSubtab />}
