@@ -377,7 +377,7 @@ def _coerce_row(row: dict, arrow_schema: pa.Schema) -> dict:
                 _log_coercion(field.name, field.type, type(val).__name__)
                 try:
                     out[field.name] = int(float(val))
-                except (ValueError, TypeError):
+                except Exception:
                     out[field.name] = None
         elif pa.types.is_floating(field.type):
             if isinstance(val, (int, float)) and not isinstance(val, bool):
@@ -386,7 +386,7 @@ def _coerce_row(row: dict, arrow_schema: pa.Schema) -> dict:
                 _log_coercion(field.name, field.type, type(val).__name__)
                 try:
                     out[field.name] = float(val)
-                except (ValueError, TypeError):
+                except Exception:
                     out[field.name] = None
         elif pa.types.is_string(field.type) or pa.types.is_large_string(field.type):
             out[field.name] = str(val) if not isinstance(val, str) else val
