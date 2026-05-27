@@ -255,8 +255,14 @@ class TabularTrainer(BaseTrainer):
         if progress is not None:
             await progress({"phase": "fit", "engine": self.engine})
 
-        # `label` and `path` aren't fit kwargs — they're constructor kwargs.
         label = fit_kwargs.pop("label")
+        ignored = fit_kwargs.pop("ignored_columns", [])
+
+        if ignored:
+            train_df = train_df.drop(columns=[c for c in ignored if c in train_df.columns])
+            if test_df is not None:
+                test_df = test_df.drop(columns=[c for c in ignored if c in test_df.columns])
+
         predictor = TabularPredictor(
             label=label,
             path=str(predictor_dir),
