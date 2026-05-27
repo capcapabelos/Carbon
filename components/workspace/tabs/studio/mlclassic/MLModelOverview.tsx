@@ -9,21 +9,7 @@ import type { CreatedMLModel } from './CreateMLModelModal';
 import type { ColumnMapping } from './TrainingDatasetCard';
 import type { ForecastTrainingConfig, RegressionTrainingConfig, ClassificationTrainingConfig } from './TrainingConfigStep';
 import type { ResourceConfig } from './ResourceConfigStep';
-import RunResultsPanel from './overview/RunResultsPanel';
 import s from './mlModelWizard.module.css';
-
-// IDs that aren't real server-side ml_training_runs.id values; we
-// skip the detail fetch for these so the local-only / mock rows
-// don't generate 404s in the network panel.
-const SYNTHETIC_RUN_ID_RE = /^run-\d+-/;
-function isServerSideRunId(id: string): boolean {
-  if (!id) return false;
-  if (SYNTHETIC_RUN_ID_RE.test(id)) return false; // legacy crypto.randomUUID fallback
-  // The wizard now stamps real server ids; everything else (mock UUIDs
-  // generated client-side, dev stubs) just renders the existing
-  // sidebar tabs without the detail panel.
-  return true;
-}
 
 // ─────────────────────────────────────────────────────────────────────
 // TrainingRun snapshot — captured at submission time and frozen so that
@@ -359,15 +345,38 @@ interface Props {
   model: CreatedMLModel;
   runs: TrainingRun[];
   onEditConfiguration: () => void;
+  /** Blue button. Parent submits the run directly using the latest saved
+   *  configuration — no modal in between. */
   onStartNewRun: () => void;
+  /** While the parent's POST /api/ml/runs is in flight. Disables the
+   *  button and swaps the label to "Starting…" so the user knows the
+   *  click registered. */
+  startingRun?: boolean;
+  /** When false the blue button is disabled (no configuration saved or
+   *  another submission in flight). */
+  canStartRun?: boolean;
+  /** Synthesised TrainingRun-shaped view-model built from the latest
+   *  saved configuration. Used by the right sidebar when there are no
+   *  real runs yet, so the user can still inspect what they just saved
+   *  (inputs/parameters/resources/changelog tabs stay populated). */
+  configPreview?: TrainingRun | null;
   /** Called when the user clicks "View model" — parent swaps the
    *  overview for the model-artifact detail page. */
   onViewModel?: () => void;
 }
 
-export default function MLModelOverview({ model, runs, onEditConfiguration, onStartNewRun, onViewModel }: Props) {
+export default function MLModelOverview({
+  model, runs,
+  onEditConfiguration, onStartNewRun,
+  startingRun = false, canStartRun = true,
+  configPreview = null,
+  onViewModel,
+}: Props) {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(runs[0]?.id ?? null);
-  const selectedRun = runs.find(r => r.id === selectedRunId) || runs[0];
+  // Sidebar source of truth: a real selected run when one exists, the
+  // first run as a fallback, otherwise the latest saved configuration
+  // rendered as a preview so the right pane is never empty.
+  const selectedRun = runs.find(r => r.id === selectedRunId) || runs[0] || configPreview || null;
   const purposeDef = getPurpose(model.purpose);
   const modelPath = `${model.location.folderPath || ''}/${model.name}`.replace(/\/+/g, '/');
 
@@ -404,11 +413,16 @@ export default function MLModelOverview({ model, runs, onEditConfiguration, onSt
                 </svg>
                 Edit configuration
               </button>
-              <button type="button" className={s.overviewBtnPrimary} onClick={onStartNewRun}>
+              <button
+                type="button"
+                className={s.overviewBtnPrimary}
+                onClick={onStartNewRun}
+                disabled={!canStartRun || startingRun}
+              >
                 <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" style={{ marginRight: 6 }}>
                   <path d="M4 2l10 6-10 6V2z" />
                 </svg>
-                Start training run
+                {startingRun ? 'Starting…' : 'Start training run'}
               </button>
             </div>
           </div>
@@ -452,13 +466,6 @@ export default function MLModelOverview({ model, runs, onEditConfiguration, onSt
           </div>
         </div>
 
-        {/* Foundry-parity results panel: 6 cards driven by GET
-            /api/ml/runs/:runId. Only mounted when the selected row
-            carries a server-side run id (skips synthetic / mock
-            rows from older wizard versions). */}
-        {selectedRun && isServerSideRunId(selectedRun.id) && (
-          <RunResultsPanel runId={selectedRun.id} />
-        )}
       </main>
 
       {/* ── Right sidebar ── */}

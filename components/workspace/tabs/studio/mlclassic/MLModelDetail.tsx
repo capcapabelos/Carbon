@@ -11,10 +11,13 @@ import ContainerImagesTab from './ContainerImagesTab';
 import DetailsMain from './DetailsMain';
 import ExperimentsTab from './ExperimentsTab';
 import LiveDeploymentContainerEmpty from './LiveDeploymentContainerEmpty';
+import LiveDeploymentPanel from './LiveDeploymentPanel';
 import NotebookImportModal from './NotebookImportModal';
+import RunResultsPanel from './overview/RunResultsPanel';
 import TagsPanel from './TagsPanel';
 import MarkdownDescription from './MarkdownDescription';
 import VersionsList from './VersionsList';
+import { useWorkspaceRuns } from '@/lib/ml/runs/use-workspace-runs';
 import { useModelTags } from './useRegistryTags';
 import { keys } from '@/lib/query/keys';
 import type { ModelVersion } from '@/lib/ml/registry';
@@ -171,6 +174,36 @@ export default function MLModelDetail({ model, onBack }: Props) {
     return active.reduce((a, b) => (b.version > a.version ? b : a));
   }, [allVersions]);
   const hasVersions = latestVersion !== null;
+
+  // Latest training run for this model — drives the Overview tab when no
+  // notebook/container versions exist. The canonical MLModelOverview
+  // table stays clean; the actual run detail (phase timeline, metrics,
+  // model API, inference, SHAP) lives here.
+  //
+  // Resolve the canonical ml_registered_models.id first. model.id is
+  // a project_files.id under the new paradigm and would never match a
+  // run's model_id (FK to ml_registered_models). The configurations
+  // GET surfaces the canonical id on each row.
+  const configurationsQuery = useQuery<{
+    configurations: Array<{ id: string; modelId: string }>;
+  }>({
+    queryKey: ['ml', 'models', model.id, 'configurations'],
+    enabled: model.id !== 'dev-stub',
+    staleTime: 5_000,
+    queryFn: async () => {
+      const res = await fetch(`/api/ml/models/${encodeURIComponent(model.id)}/configurations?limit=1`);
+      if (!res.ok) return { configurations: [] };
+      return res.json();
+    },
+  });
+  const canonicalModelId = configurationsQuery.data?.configurations?.[0]?.modelId ?? null;
+  const { runs: modelRuns } = useWorkspaceRuns(
+    { limit: 10, modelId: canonicalModelId },
+    { pollIntervalMs: 5000, enabled: canonicalModelId != null },
+  );
+  const TERMINAL_STATUSES = new Set(['succeeded', 'failed', 'cancelled']);
+  const latestTerminalRun = modelRuns.find((r) => TERMINAL_STATUSES.has(r.status));
+  const latestRunId = latestTerminalRun?.id ?? null;
 
   // Model-level tags (sidebar About panel).
   const { tags: modelTags, setTag: setModelTag, deleteTag: deleteModelTag, isMutating: tagsMutating } =
@@ -402,6 +435,13 @@ export default function MLModelDetail({ model, onBack }: Props) {
             <main className={s.detailMain}>
               {topTab === 'details' ? (
                 <DetailsMain />
+              ) : latestRunId ? (
+                // The model has at least one training run — show its full
+                // results panel (phase timeline, metrics, model API,
+                // inference, SHAP, created-from). This is the canonical
+                // "what does the model look like" surface for the tabular
+                // trainer flow, behind the View model button.
+                <RunResultsPanel runId={latestRunId} />
               ) : hasVersions ? (
                 // Real versions exist (typically from a notebook
                 // publish that just landed via the modal hand-off
@@ -538,14 +578,15 @@ export default function MLModelDetail({ model, onBack }: Props) {
         )}
 
         {topTab === 'live-deployment' && (
-          /* Legacy LiveDeploymentTab (aliases + curl snippets +
-             activity timeline) belonged to the deprecated artifact
-             paradigm. While the container deploy pipeline is being
-             built, this tab unconditionally shows the empty-state
-             scaffolding (deployment details + live inference
-             loading + accordions). Wire to live data once the
-             container build/deploy backend lands. */
-          <LiveDeploymentContainerEmpty />
+          /* Foundry-parity Live deployment tab — three cards
+             (Deployment details / Live Inference / Model API)
+             driven by the latest training run for this model. Falls
+             back to a "no run yet" empty state until the first run
+             succeeds. The legacy container-empty scaffolding stays
+             available for the registry/notebook-publish flow. */
+          latestRunId
+            ? <LiveDeploymentPanel runId={latestRunId} />
+            : <LiveDeploymentContainerEmpty />
         )}
         {topTab === 'experiments' && (
           // Phase 7.4 — scope the sidebar to runs spawned from this

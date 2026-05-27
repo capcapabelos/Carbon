@@ -346,7 +346,7 @@ async def health(request: Request) -> dict[str, object]:
         "cache": {
             "alias_resolver": {
                 "size": resolver.size() if resolver else 0,
-                "max": resolver._cache_max_size if resolver else 512,  # type: ignore[attr-defined]
+                "max": resolver.max_entries if resolver else 512,
                 "hit_rate_5m": resolver_stats.hit_rate() if resolver_stats else 0.0,
             },
             "model_cache": {

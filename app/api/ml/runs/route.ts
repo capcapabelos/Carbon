@@ -89,11 +89,15 @@ export async function POST(request: NextRequest) {
         const modelId = typeof body?.modelId === 'string' && body.modelId.length > 0
           ? body.modelId
           : null;
+        const configurationId = typeof body?.configurationId === 'string' && body.configurationId.length > 0
+          ? body.configurationId
+          : null;
         const result = await createTrainingRunV2(supabaseRLS, {
           workspaceId, userId, name, description, datasetId,
           config: body?.config,
           idempotencyKey,
           modelId,
+          configurationId,
         });
         return NextResponse.json(result, { status: result.reused ? 200 : 202 });
       } catch (err: any) {
@@ -156,7 +160,7 @@ export async function GET(request: NextRequest) {
 
     let q = supabaseRLS
       .from('ml_training_runs')
-      .select('id, name, description, status, config, purpose, config_version, dataset_snapshot_id, model_id, started_at, finished_at, duration_ms, error, created_at, updated_at')
+      .select('id, name, description, status, config, purpose, config_version, configuration_id, dataset_snapshot_id, model_id, started_at, finished_at, duration_ms, error, created_at, updated_at')
       .order('created_at', { ascending: false })
       .limit(limit);
     if (status) q = q.eq('status', status);

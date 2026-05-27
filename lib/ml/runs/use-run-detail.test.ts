@@ -61,7 +61,7 @@ describe('fetchRunDetail', () => {
       status: 'succeeded',
       error: null,
       error_code: null,
-      bullmq_job_id: 'ml-run:run-1',
+      bullmq_job_id: 'ml-run-run-1',
       idempotency_key: null,
       started_at: '2026-05-26T00:00:00Z',
       finished_at: '2026-05-26T00:01:00Z',

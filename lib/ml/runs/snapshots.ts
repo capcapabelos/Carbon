@@ -14,6 +14,7 @@
 
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { resolveDatasetId } from '@/lib/datasets/resolveDatasetId';
 import type { DatasetColumn, DatasetSnapshot, SnapshotStatus } from '../types';
 
 export interface CreateSnapshotInput {
@@ -199,17 +200,24 @@ export async function findOrCreateSnapshot(
   db: SupabaseClient,
   input: CreateSnapshotInput,
 ): Promise<{ snapshot: DatasetSnapshot; reused: boolean }> {
-  const schema = await resolveDatasetSchema(db, input.datasetId);
+  // Pickers across the app (FileBrowserModal, search) hand over a
+  // `project_files.id` instead of the underlying `datasets.id`.
+  // Canonicalize at the entry so every downstream query uses the real id.
+  const resolvedDatasetId = await resolveDatasetId(input.datasetId);
+  if (!resolvedDatasetId) throw new Error('dataset_not_found');
+  const canonicalInput: CreateSnapshotInput = { ...input, datasetId: resolvedDatasetId };
+
+  const schema = await resolveDatasetSchema(db, canonicalInput.datasetId);
 
   const reusable = await findReusableSnapshot(
     db,
-    input.workspaceId,
-    input.datasetId,
+    canonicalInput.workspaceId,
+    canonicalInput.datasetId,
     schema.schemaHash,
   );
   if (reusable) return { snapshot: reusable, reused: true };
 
-  const created = await createPendingSnapshot(db, input, schema);
+  const created = await createPendingSnapshot(db, canonicalInput, schema);
   return { snapshot: created, reused: false };
 }
 
@@ -222,6 +230,10 @@ export async function forceCreateNewSnapshot(
   db: SupabaseClient,
   input: CreateSnapshotInput,
 ): Promise<DatasetSnapshot> {
-  const schema = await resolveDatasetSchema(db, input.datasetId);
-  return createPendingSnapshot(db, input, schema);
+  const resolvedDatasetId = await resolveDatasetId(input.datasetId);
+  if (!resolvedDatasetId) throw new Error('dataset_not_found');
+  const canonicalInput: CreateSnapshotInput = { ...input, datasetId: resolvedDatasetId };
+
+  const schema = await resolveDatasetSchema(db, canonicalInput.datasetId);
+  return createPendingSnapshot(db, canonicalInput, schema);
 }

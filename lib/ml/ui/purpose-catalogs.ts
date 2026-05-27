@@ -552,11 +552,18 @@ export function groupMetricsByPurpose(
   const buckets = new Map<string, RawMetricRow>();
   for (const row of rawMetrics) {
     const parsed = parseMetricKey(row.key);
-    if (parsed.scope !== 'val' && parsed.scope !== 'test') continue;
-    const bucketKey = `${parsed.scope}::${parsed.key}`;
-    const incumbent = buckets.get(bucketKey);
-    if (!incumbent || (row.step ?? 0) >= (incumbent.step ?? 0)) {
-      buckets.set(bucketKey, row);
+    if (parsed.scope === 'val' || parsed.scope === 'test') {
+      const bucketKey = `${parsed.scope}::${parsed.key}`;
+      const incumbent = buckets.get(bucketKey);
+      if (!incumbent || (row.step ?? 0) >= (incumbent.step ?? 0)) {
+        buckets.set(bucketKey, row);
+      }
+    } else if (parsed.scope === null) {
+      // Un-scoped metrics (legacy / MockRunner): treat as val
+      const bucketKey = `val::${parsed.key}`;
+      if (!buckets.has(bucketKey)) {
+        buckets.set(bucketKey, row);
+      }
     }
   }
 

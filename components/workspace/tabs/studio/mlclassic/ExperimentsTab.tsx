@@ -32,6 +32,7 @@
 // Adding a new metric / plot kind is one diff to the catalog.
 
 import React, { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import type { Purpose } from '@/lib/ml/contracts/train-v2';
 import { useRunArtifactJson } from '@/lib/ml/runs/use-run-artifact';
 import { useRunDetail } from '@/lib/ml/runs/use-run-detail';
@@ -68,18 +69,34 @@ import e from './experimentsDetails.module.css';
 // to the CSS module if the patterns stabilise).
 // ─────────────────────────────────────────────────────────────────
 
+// Page wrapper. ExperimentsTab renders directly inside `.detailBody`
+// (a flex row with NO padding and NO justify-content), unlike Overview
+// which lives inside `.detailMain` (centered + padded). So we have to
+// self-center via margin-inline:auto AND provide our own padding so the
+// content doesn't sit flush against the sidebar of the workspace shell.
 const stylePage: React.CSSProperties = {
   display: 'grid',
   gridTemplateColumns: '240px 1fr',
-  gap: 16,
+  gap: 24,
   alignItems: 'flex-start',
+  width: '100%',
+  maxWidth: 1400,
+  marginInline: 'auto',
+  alignSelf: 'stretch',
+  padding: '32px 48px',
+  overflowY: 'auto',
+  minHeight: 0,
+  boxSizing: 'border-box',
 };
 
+// Sidebar / card visuals borrowed from the wizard's wizCard tokens:
+// border 1px #dce0e5, radius 4, background #fff. No internal header
+// separator — the title carries its own bottom margin instead.
 const styleSidebar: React.CSSProperties = {
   background: '#fff',
   border: '1px solid #dce0e5',
-  borderRadius: 6,
-  padding: 12,
+  borderRadius: 4,
+  padding: 16,
   display: 'flex',
   flexDirection: 'column',
   gap: 8,
@@ -94,21 +111,23 @@ const styleMain: React.CSSProperties = {
 const styleCard: React.CSSProperties = {
   background: '#fff',
   border: '1px solid #dce0e5',
-  borderRadius: 6,
-  overflow: 'hidden',
+  borderRadius: 4,
+  padding: 24,
 };
 
+// Section title inside a wizCard-shaped block. Same typography as
+// wiz.wizCardHeading — 14px / 600 / margin-bottom 16.
 const styleCardHeader: React.CSSProperties = {
-  padding: '12px 16px',
-  borderBottom: '1px solid #eff1f3',
+  fontSize: 14,
   fontWeight: 600,
-  fontSize: 13,
   color: '#1c2127',
+  marginBottom: 16,
 };
 
-const styleCardBody: React.CSSProperties = {
-  padding: 16,
-};
+// The card already owns the 24px padding. styleCardBody stays as an
+// empty object so the existing JSX (`<div style={styleCardBody}>…`)
+// keeps working while contributing no extra padding.
+const styleCardBody: React.CSSProperties = {};
 
 const styleSubtabs: React.CSSProperties = {
   display: 'flex',
@@ -130,25 +149,58 @@ const styleSubtab = (active: boolean): React.CSSProperties => ({
 
 const styleMetricGrid: React.CSSProperties = {
   display: 'grid',
-  gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-  gap: 12,
+  gridTemplateColumns: '1fr 1fr',
+  gap: 16,
 };
 
 const styleMetricCard: React.CSSProperties = {
   background: '#fff',
   border: '1px solid #dce0e5',
-  borderRadius: 6,
-  padding: '12px 14px',
+  borderRadius: 4,
+  padding: 20,
   display: 'flex',
   flexDirection: 'column',
-  gap: 4,
+  gap: 12,
+};
+
+const styleMetricCardHeader: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 12,
+};
+
+const styleMetricCardTitle: React.CSSProperties = {
+  fontSize: 13,
+  fontWeight: 600,
+  color: '#1c2127',
+  letterSpacing: 0.1,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+};
+
+const styleExpandBtn: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  width: 24,
+  height: 24,
+  padding: 0,
+  border: 'none',
+  background: 'transparent',
+  color: '#5c7080',
+  cursor: 'pointer',
+  borderRadius: 3,
+  flexShrink: 0,
 };
 
 // ─────────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────────
 
-type Subtab = 'metrics' | 'plots' | 'tables';
+type Subtab = 'metrics' | 'images' | 'plots' | 'tables';
+type MetricLayout = 'grid' | 'wide';
 
 interface ExperimentsTabProps {
   branchName?: string;
@@ -170,15 +222,36 @@ export default function ExperimentsTab({
   branchName = 'master',
   modelNameOrId,
 }: ExperimentsTabProps) {
+  // Resolve canonical ml_registered_models.id. Under the new paradigm
+  // modelNameOrId is the project_files.id passed from MLModelDetail;
+  // runs are stored with model_id = ml_registered_models.id. Without
+  // this hop the workspace-runs filter never matches anything and the
+  // sidebar list stays empty even though the runs exist.
+  const configurationsQuery = useQuery<{
+    configurations: Array<{ id: string; modelId: string }>;
+  }>({
+    queryKey: ['ml', 'models', modelNameOrId, 'configurations'],
+    enabled: !!modelNameOrId,
+    staleTime: 5_000,
+    queryFn: async () => {
+      const res = await fetch(`/api/ml/models/${encodeURIComponent(modelNameOrId!)}/configurations?limit=1`);
+      if (!res.ok) return { configurations: [] };
+      return res.json();
+    },
+  });
+  const canonicalModelId =
+    configurationsQuery.data?.configurations?.[0]?.modelId ?? modelNameOrId;
   const { runs, isLoading: runsLoading, isError: runsError } = useWorkspaceRuns({
     limit: 50,
-    modelId: modelNameOrId,
+    modelId: canonicalModelId,
   });
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [subtab, setSubtab] = useState<Subtab>('metrics');
+  const [metricLayout, setMetricLayout] = useState<MetricLayout>('grid');
 
-  // Default-select the most recent run once the list loads.
-  const effectiveSelectedId = selectedRunId ?? runs[0]?.id ?? null;
+  const TERMINAL = new Set(['succeeded', 'failed', 'cancelled']);
+  const terminalRuns = runs.filter((r) => TERMINAL.has(r.status));
+  const effectiveSelectedId = selectedRunId ?? terminalRuns[0]?.id ?? null;
   const selectedSummary = runs.find((r) => r.id === effectiveSelectedId) ?? null;
 
   return (
@@ -200,6 +273,8 @@ export default function ExperimentsTab({
             summary={selectedSummary}
             subtab={subtab}
             onSubtab={setSubtab}
+            metricLayout={metricLayout}
+            onMetricLayout={setMetricLayout}
           />
         )}
       </main>
@@ -298,14 +373,18 @@ function SidebarRunRow({
         gap: 2,
       }}
     >
-      <span style={{ fontSize: 12.5, color: '#1c2127', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+      <span style={{ fontSize: 12.5, color: '#1c2127', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 6 }}>
+        <StatusDot status={run.status} />
         {run.name}
       </span>
-      <span style={{ fontSize: 11, color: '#8a9ba8', display: 'flex', alignItems: 'center', gap: 6 }}>
-        <StatusDot status={run.status} />
-        <span>{run.purpose ?? 'v1'}</span>
-        <span>·</span>
-        <span>{relativeTime(run.created_at)}</span>
+      <span style={{ fontSize: 11, color: '#8a9ba8' }}>
+        {formatSidebarDate(run.created_at)}
+      </span>
+      <span style={{ fontSize: 11, color: '#8a9ba8', display: 'flex', alignItems: 'center', gap: 5 }}>
+        <BranchIcon />
+        <span>master</span>
+        <span style={{ margin: '0 1px' }}>·</span>
+        <span>Node</span>
       </span>
     </button>
   );
@@ -327,14 +406,14 @@ function StatusDot({ status }: { status: RunSummaryWire['status'] }) {
   );
 }
 
-function relativeTime(iso: string): string {
+function formatSidebarDate(iso: string): string {
   try {
-    const then = new Date(iso).getTime();
-    const diff = Date.now() - then;
-    if (diff < 60_000) return 'just now';
-    if (diff < 3600_000) return `${Math.floor(diff / 60_000)}m ago`;
-    if (diff < 86_400_000) return `${Math.floor(diff / 3600_000)}h ago`;
-    return `${Math.floor(diff / 86_400_000)}d ago`;
+    const d = new Date(iso);
+    return d.toLocaleDateString(undefined, {
+      month: 'short', day: 'numeric', year: 'numeric',
+    }) + ', ' + d.toLocaleTimeString(undefined, {
+      hour: 'numeric', minute: '2-digit',
+    });
   } catch { return iso; }
 }
 
@@ -355,13 +434,40 @@ function EmptyMainState() {
   );
 }
 
+function DebugBanner({ detail }: { detail: RunDetailResponse }) {
+  const d = (detail as any)._debug;
+  return (
+    <div style={{
+      padding: '8px 12px', background: '#fffbe6', border: '1px solid #ffe58f',
+      borderRadius: 4, fontSize: 11, fontFamily: 'monospace', color: '#614700',
+      display: 'flex', gap: 16, flexWrap: 'wrap',
+    }}>
+      <span>status: <b>{detail.run.status}</b></span>
+      <span>purpose: <b>{detail.run.purpose ?? 'null'}</b></span>
+      <span>metrics: <b>{detail.metrics.length}</b></span>
+      <span>artifacts: <b>{detail.artifacts.length}</b> [{detail.artifacts.map(a => a.artifact_kind).join(',')}]</span>
+      <span>params: <b>{detail.params.length}</b></span>
+      <span>keys: {detail.metrics.map((m: any) => m.key).join(' | ')}</span>
+      {d && (
+        <>
+          {d.metricsError && <span style={{ color: '#d33' }}>metricsErr: {d.metricsError}</span>}
+          {d.artifactsError && <span style={{ color: '#d33' }}>artifactsErr: {d.artifactsError}</span>}
+          {d.paramsError && <span style={{ color: '#d33' }}>paramsErr: {d.paramsError}</span>}
+        </>
+      )}
+    </div>
+  );
+}
+
 function SelectedRunPanel({
-  runId, summary, subtab, onSubtab,
+  runId, summary, subtab, onSubtab, metricLayout, onMetricLayout,
 }: {
   runId: string;
   summary: RunSummaryWire | null;
   subtab: Subtab;
   onSubtab: (s: Subtab) => void;
+  metricLayout: MetricLayout;
+  onMetricLayout: (l: MetricLayout) => void;
 }) {
   const { data: detail, isLoading, isError, error } = useRunDetail(runId);
   const purpose: Purpose | null = detail?.run.purpose ?? null;
@@ -384,16 +490,139 @@ function SelectedRunPanel({
 
   return (
     <>
-      <div style={styleSubtabs}>
-        <button type="button" style={styleSubtab(subtab === 'metrics')} onClick={() => onSubtab('metrics')}>Metrics</button>
-        <button type="button" style={styleSubtab(subtab === 'plots')}   onClick={() => onSubtab('plots')}>Plots</button>
-        <button type="button" style={styleSubtab(subtab === 'tables')}  onClick={() => onSubtab('tables')}>Tables</button>
+      <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', borderBottom: '1px solid #dce0e5' }}>
+        <div style={{ ...styleSubtabs, borderBottom: 'none' }}>
+          <button type="button" style={styleSubtab(subtab === 'metrics')} onClick={() => onSubtab('metrics')}>Metrics</button>
+          <button type="button" style={styleSubtab(subtab === 'images')}  onClick={() => onSubtab('images')}>Images</button>
+          <button type="button" style={styleSubtab(subtab === 'plots')}   onClick={() => onSubtab('plots')}>Plots</button>
+          <button type="button" style={styleSubtab(subtab === 'tables')}  onClick={() => onSubtab('tables')}>Tables</button>
+        </div>
+        <div style={{ paddingBottom: 8 }}>
+          <ActionBar
+            subtab={subtab}
+            metricLayout={metricLayout}
+            onMetricLayout={onMetricLayout}
+          />
+        </div>
       </div>
 
-      {subtab === 'metrics' && <MetricsSubtab detail={detail} purpose={purpose} summary={summary} />}
+      {/* Diagnostic banner — remove after confirming metrics flow works */}
+      <DebugBanner detail={detail} />
+
+      {subtab === 'metrics' && <MetricsSubtab detail={detail} purpose={purpose} summary={summary} layout={metricLayout} />}
+      {subtab === 'images'  && <ImagesSubtab />}
       {subtab === 'plots'   && <PlotsSubtab   detail={detail} purpose={purpose} />}
       {subtab === 'tables'  && <TablesSubtab  detail={detail} />}
     </>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Action bar — "Summarize with AI", "+ Add", Grid/Wide toggle
+// ─────────────────────────────────────────────────────────────────
+
+const styleActionBar: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  flexShrink: 0,
+};
+
+const styleActionBtn: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 6,
+  padding: '5px 12px',
+  border: '1px solid #dce0e5',
+  borderRadius: 4,
+  background: '#fff',
+  color: '#1c2127',
+  fontSize: 12,
+  fontWeight: 500,
+  fontFamily: 'inherit',
+  cursor: 'pointer',
+  whiteSpace: 'nowrap',
+};
+
+const styleToggleGroup: React.CSSProperties = {
+  display: 'inline-flex',
+  border: '1px solid #dce0e5',
+  borderRadius: 4,
+  overflow: 'hidden',
+};
+
+const styleToggleBtn = (active: boolean): React.CSSProperties => ({
+  padding: '5px 10px',
+  border: 'none',
+  background: active ? '#e8eaed' : '#fff',
+  color: active ? '#1c2127' : '#5c7080',
+  fontSize: 12,
+  fontWeight: 500,
+  fontFamily: 'inherit',
+  cursor: 'pointer',
+});
+
+function ActionBar({
+  subtab, metricLayout, onMetricLayout,
+}: {
+  subtab: Subtab;
+  metricLayout: MetricLayout;
+  onMetricLayout: (l: MetricLayout) => void;
+}) {
+  return (
+    <div style={styleActionBar}>
+      <button type="button" style={{ ...styleActionBtn, color: '#2d72d2', borderColor: '#2d72d2' }}>
+        <SummarizeIcon />
+        Summarize with AI
+      </button>
+      <button type="button" style={styleActionBtn}>
+        <span style={{ fontSize: 14, fontWeight: 600 }}>+</span>
+        Add
+      </button>
+      {subtab === 'metrics' && (
+        <div style={styleToggleGroup}>
+          <button
+            type="button"
+            style={styleToggleBtn(metricLayout === 'grid')}
+            onClick={() => onMetricLayout('grid')}
+          >
+            Grid
+          </button>
+          <button
+            type="button"
+            style={styleToggleBtn(metricLayout === 'wide')}
+            onClick={() => onMetricLayout('wide')}
+          >
+            Wide
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SummarizeIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 2v2M8 12v2M2 8h2M12 8h2M4.2 4.2l1.4 1.4M10.4 10.4l1.4 1.4M11.8 4.2l-1.4 1.4M5.6 10.4l-1.4 1.4" />
+    </svg>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Images subtab (placeholder — Foundry parity)
+// ─────────────────────────────────────────────────────────────────
+
+function ImagesSubtab() {
+  return (
+    <div style={{ ...styleCard, padding: 48, textAlign: 'center' }}>
+      <div style={{ fontSize: 14, color: '#1c2127', fontWeight: 600, marginBottom: 8 }}>
+        No images logged
+      </div>
+      <div style={{ fontSize: 13, color: '#8a9ba8' }}>
+        Images logged during training will appear here.
+      </div>
+    </div>
   );
 }
 
@@ -402,16 +631,17 @@ function SelectedRunPanel({
 // ─────────────────────────────────────────────────────────────────
 
 function MetricsSubtab({
-  detail, purpose, summary,
+  detail, purpose, summary, layout,
 }: {
   detail: RunDetailResponse;
   purpose: Purpose | null;
   summary: RunSummaryWire | null;
+  layout: MetricLayout;
 }) {
   return (
     <>
       <ParametersCard detail={detail} purpose={purpose} summary={summary} />
-      {purpose && <MetricCardsGrid detail={detail} purpose={purpose} />}
+      {purpose && <MetricCardsGrid detail={detail} purpose={purpose} layout={layout} />}
       <LeaderboardCard detail={detail} />
     </>
   );
@@ -451,17 +681,21 @@ function ParametersCard({
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
           <thead>
             <tr style={{ textAlign: 'left', color: '#8a9ba8', fontWeight: 600, fontSize: 11, letterSpacing: 0.4 }}>
-              <th style={tableTh}>EXPERIMENT NAME</th>
-              <th style={tableTh}>PRESETS</th>
-              <th style={tableTh}>EVAL_METRIC</th>
-              <th style={tableTh}>TIME_LIMIT</th>
-              <th style={tableTh}>BEST_MODEL</th>
-              <th style={tableTh}>PROBLEM_TYPE</th>
+              <th style={{ ...tableTh, width: 24 }}></th>
+              <th style={tableTh}>Experiment name</th>
+              <th style={tableTh}>presets</th>
+              <th style={tableTh}>eval_metric</th>
+              <th style={tableTh}>time_limit</th>
+              <th style={tableTh}>best_model</th>
+              <th style={tableTh}>problem_type</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td style={tableTd}><span style={{ color: '#2d72d2', fontFamily: 'ui-monospace, monospace', fontSize: 12 }}>{summary?.name ?? detail.run.name}</span></td>
+              <td style={{ ...tableTd, width: 24, paddingRight: 0 }}>
+                <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#2d72d2', display: 'inline-block' }} />
+              </td>
+              <td style={tableTd}><span style={{ color: '#1c2127', fontFamily: 'ui-monospace, monospace', fontSize: 12 }}>{summary?.name ?? detail.run.name}</span></td>
               <td style={tableTd}>{preset}</td>
               <td style={tableTd}>{evalMetric}</td>
               <td style={tableTd}>{timeLimit != null ? `${timeLimit}` : '—'}</td>
@@ -478,10 +712,39 @@ function ParametersCard({
 const tableTh: React.CSSProperties = { padding: '0 12px 8px 0', borderBottom: '1px solid #eff1f3' };
 const tableTd: React.CSSProperties = { padding: '10px 12px 10px 0', color: '#1c2127' };
 
-function MetricCardsGrid({ detail, purpose }: { detail: RunDetailResponse; purpose: Purpose }) {
+function metricsFromArtifact(artifact: MetricsArtifact | null): { key: string; value: number; step: number }[] {
+  if (!artifact) return [];
+  const rows: { key: string; value: number; step: number }[] = [];
+  for (const [k, v] of Object.entries(artifact.val)) {
+    rows.push({ key: `val.${k}`, value: v, step: 0 });
+  }
+  for (const [k, v] of Object.entries(artifact.test)) {
+    rows.push({ key: `test.${k}`, value: v, step: 0 });
+  }
+  return rows;
+}
+
+function MetricCardsGrid({ detail, purpose, layout }: { detail: RunDetailResponse; purpose: Purpose; layout: MetricLayout }) {
+  const metricsArtifactId =
+    findArtifactByKind(detail.artifacts, 'metrics') ??
+    findArtifactByKind(detail.artifacts, 'metric');
+  const needsFallback = detail.metrics.length === 0 && metricsArtifactId != null;
+  const { data: rawMetricsJson } = useRunArtifactJson<unknown>(
+    detail.run.id,
+    needsFallback ? metricsArtifactId : null,
+  );
+  const parsedArtifact = useMemo(
+    () => (needsFallback ? parseMetricsArtifact(rawMetricsJson) : null),
+    [rawMetricsJson, needsFallback],
+  );
+
+  const effectiveMetrics = detail.metrics.length > 0
+    ? detail.metrics
+    : metricsFromArtifact(parsedArtifact);
+
   const grouped = useMemo(
-    () => groupMetricsByPurpose(purpose, detail.metrics),
-    [detail.metrics, purpose],
+    () => groupMetricsByPurpose(purpose, effectiveMetrics),
+    [effectiveMetrics, purpose],
   );
 
   if (grouped.length === 0) {
@@ -495,12 +758,118 @@ function MetricCardsGrid({ detail, purpose }: { detail: RunDetailResponse; purpo
     );
   }
 
+  const gridStyle: React.CSSProperties = layout === 'wide'
+    ? { display: 'flex', flexDirection: 'column', gap: 16 }
+    : styleMetricGrid;
+
   return (
-    <div style={styleMetricGrid}>
+    <div style={gridStyle}>
       {grouped.map((g) => (
         <MetricCard key={g.spec.key} spec={g.spec} val={g.val} test={g.test} />
       ))}
     </div>
+  );
+}
+
+// Compute a "nice" upper bound + tick set that brackets the value
+// without ever clipping the bar. Mirrors what plotly's auto-scaler does
+// for a single-value axis. Returns (max, ticks-from-top-to-bottom).
+function niceScale(value: number): { max: number; ticks: number[] } {
+  const abs = Math.abs(value);
+  if (abs === 0) return { max: 1, ticks: [1, 0.8, 0.6, 0.4, 0.2, 0] };
+  // Pick a step that gives ~5 segments above value.
+  const magnitude = Math.pow(10, Math.floor(Math.log10(abs)));
+  const normalized = abs / magnitude; // 1..10
+  let step: number;
+  if (normalized <= 2) step = 0.4 * magnitude;
+  else if (normalized <= 5) step = magnitude;
+  else step = 2 * magnitude;
+  const max = Math.ceil(abs / step) * step;
+  const ticks: number[] = [];
+  for (let t = max; t >= -0.0001; t -= step / 5 || max / 5) {
+    ticks.push(Number(t.toFixed(6)));
+  }
+  // Fallback: 6 evenly-spaced ticks 0..max.
+  if (ticks.length < 4) {
+    ticks.length = 0;
+    for (let i = 5; i >= 0; i -= 1) ticks.push((max * i) / 5);
+  }
+  return { max, ticks };
+}
+
+function MetricBarChart({
+  value, format,
+}: { value: number; format: (v: number) => string }) {
+  const { max, ticks } = niceScale(value);
+  // Pick 5-tick visualisation (top to bottom). Use the coarser of the
+  // two — niceScale gives us 5-step OR 25-step depending on path.
+  const visibleTicks = ticks.length > 6
+    ? [ticks[0], ticks[Math.floor(ticks.length * 0.2)], ticks[Math.floor(ticks.length * 0.4)],
+       ticks[Math.floor(ticks.length * 0.6)], ticks[Math.floor(ticks.length * 0.8)], ticks[ticks.length - 1]]
+    : ticks;
+  const heightPct = max === 0 ? 0 : (value / max) * 100;
+
+  return (
+    <div style={{ display: 'flex', gap: 8, height: 200 }}>
+      {/* Y-axis tick labels */}
+      <div style={{
+        display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
+        fontSize: 11, color: '#8a9ba8', textAlign: 'right', width: 40,
+        fontVariantNumeric: 'tabular-nums',
+      }}>
+        {visibleTicks.map((t, i) => (
+          <span key={i}>{t.toLocaleString(undefined, { maximumFractionDigits: 4 })}</span>
+        ))}
+      </div>
+      {/* Chart area with gridlines and the bar */}
+      <div style={{
+        flex: 1, position: 'relative',
+        borderLeft: '1px solid #dce0e5',
+        borderBottom: '1px solid #dce0e5',
+      }}>
+        {/* Horizontal gridlines aligned to each tick */}
+        {visibleTicks.map((_, i) => (
+          <div
+            key={i}
+            style={{
+              position: 'absolute', left: 0, right: 0,
+              top: `${(i / (visibleTicks.length - 1)) * 100}%`,
+              borderTop: '1px solid #f0f3f5',
+            }}
+          />
+        ))}
+        {/* Single bar — centered horizontally, height proportional to value */}
+        <div
+          style={{
+            position: 'absolute',
+            bottom: 0,
+            left: '15%',
+            right: '15%',
+            height: `${heightPct}%`,
+            background: '#4a7eff',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: '#fff',
+            fontSize: 13,
+            fontWeight: 500,
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
+          {format(value)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ExpandIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 9v4h4" />
+      <path d="M13 7V3H9" />
+      <path d="M13 3L8 8M3 13l5-5" />
+    </svg>
   );
 }
 
@@ -512,17 +881,22 @@ function MetricCard({
   const display = test != null
     ? { scope: 'test' as const, value: test }
     : { scope: 'val' as const, value: val };
+  const formatted = (v: number) => formatMetric(spec, v);
   return (
     <div style={styleMetricCard}>
-      <div style={{ fontSize: 11, fontWeight: 600, color: '#5c7080', letterSpacing: 0.3 }}>
-        {display.scope}/{spec.key}
+      <div style={styleMetricCardHeader}>
+        <span style={styleMetricCardTitle}>{display.scope}/{spec.key}</span>
+        <button type="button" style={styleExpandBtn} title="Expand">
+          <ExpandIcon />
+        </button>
       </div>
-      <div style={{ fontSize: 22, fontWeight: 600, color: '#1c2127', fontVariantNumeric: 'tabular-nums' }}>
-        {formatMetric(spec, display.value)}
-      </div>
-      <div style={{ fontSize: 11, color: '#8a9ba8' }}>
-        {spec.label} · {spec.direction === 'higher_is_better' ? '↑ higher better' : '↓ lower better'}
-      </div>
+      {display.value == null ? (
+        <div style={{ height: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#8a9ba8', fontSize: 12 }}>
+          No value
+        </div>
+      ) : (
+        <MetricBarChart value={display.value} format={formatted} />
+      )}
     </div>
   );
 }
@@ -596,15 +970,20 @@ function PlotsSubtab({ detail, purpose }: { detail: RunDetailResponse; purpose: 
 }
 
 function PlotCard({ plot, detail }: { plot: PlotSpec; detail: RunDetailResponse }) {
+  // Same chrome as MetricCard: header row with title (left) + expand
+  // icon (right), chart fills the rest. The plot.description (catalog
+  // copy) used to render between title and chart — Foundry doesn't, so
+  // we drop it for the canonical layout and surface it as the icon's
+  // hover tooltip instead.
   return (
     <div style={styleCard}>
-      <div style={styleCardHeader}>{plot.label}</div>
-      <div style={styleCardBody}>
-        <div style={{ fontSize: 12, color: '#8a9ba8', marginBottom: 12 }}>
-          {plot.description}
-        </div>
-        <PlotBody plot={plot} detail={detail} />
+      <div style={styleMetricCardHeader}>
+        <span style={styleMetricCardTitle}>{plot.label}</span>
+        <button type="button" style={styleExpandBtn} title={plot.description}>
+          <ExpandIcon />
+        </button>
       </div>
+      <PlotBody plot={plot} detail={detail} />
     </div>
   );
 }
@@ -637,11 +1016,11 @@ function FeatureImportanceBars({ detail }: { detail: RunDetailResponse }) {
   );
 
   if (artifactId == null) {
-    return <div style={{ fontSize: 13, color: '#8a9ba8' }}>Feature importance not emitted by this run.</div>;
+    return <PlotEmpty>Feature importance not emitted by this run — re-run training to populate.</PlotEmpty>;
   }
-  if (isLoading) return <div style={{ fontSize: 13, color: '#8a9ba8' }}>Loading feature importance…</div>;
-  if (isError) return <div style={{ fontSize: 13, color: '#d33' }}>Failed to fetch feature importance.</div>;
-  if (entries.length === 0) return <div style={{ fontSize: 13, color: '#8a9ba8' }}>No features in the artifact.</div>;
+  if (isLoading) return <PlotEmpty>Loading feature importance…</PlotEmpty>;
+  if (isError) return <PlotEmpty error>Failed to fetch feature importance.</PlotEmpty>;
+  if (entries.length === 0) return <PlotEmpty>No features in the artifact.</PlotEmpty>;
 
   // Plotly horizontal bar — Foundry-parity look. We sort ascending so
   // the highest |importance| sits at the top (plotly draws from the
@@ -681,15 +1060,40 @@ function FeatureImportanceBars({ detail }: { detail: RunDetailResponse }) {
 function PlotPlaceholder({ kind }: { kind: string }) {
   return (
     <div style={{
-      padding: 32,
+      height: 200,
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
       background: 'repeating-linear-gradient(45deg, #f6f7f9, #f6f7f9 6px, #eff1f3 6px, #eff1f3 12px)',
       borderRadius: 4,
       textAlign: 'center',
-      fontSize: 12,
+      fontSize: 12.5,
       color: '#5c7080',
+      lineHeight: 1.5,
     }}>
-      <code style={{ background: '#fff', padding: '2px 6px', borderRadius: 3 }}>{kind}</code>
-      {' '}plot lands in Phase 4.5 (plotly integration). The trainer-side data is already persisted.
+      <span>
+        <code style={{ background: '#fff', padding: '2px 6px', borderRadius: 3, marginRight: 6 }}>{kind}</code>
+        plot pending — trainer-side data is captured but the visualisation isn't wired yet.
+      </span>
+    </div>
+  );
+}
+
+function PlotEmpty({ children, error }: { children: React.ReactNode; error?: boolean }) {
+  return (
+    <div style={{
+      height: 200,
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      background: error ? 'rgba(211, 51, 51, 0.06)' : '#f7f8fa',
+      borderRadius: 4,
+      fontSize: 13,
+      color: error ? '#d33' : '#5c7080',
+      textAlign: 'center',
+      padding: 16,
+    }}>
+      {children}
     </div>
   );
 }

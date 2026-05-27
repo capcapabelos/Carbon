@@ -299,7 +299,8 @@ CREATE TABLE IF NOT EXISTS public.ml_run_artifacts (
   size_bytes    bigint,
   content_type  text,                             -- MIME type
   artifact_kind text        NOT NULL DEFAULT 'other'
-                CHECK (artifact_kind IN ('log','plot','metric','report','eval','other')),
+                CHECK (artifact_kind IN ('log','plot','metric','metrics','report','eval','other',
+                       'model','leaderboard','shap','feature_importance','predictions')),
 
   created_at    timestamptz NOT NULL DEFAULT now()
 );

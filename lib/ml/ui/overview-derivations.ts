@@ -94,8 +94,12 @@ export interface HeadlineMetric {
 export function deriveHeadlineMetric(
   detail: RunDetailResponse,
   purpose: Purpose,
+  metricsOverride?: readonly RawMetricRow[],
 ): HeadlineMetric | null {
-  const grouped = groupMetricsByPurpose(purpose, detail.metrics as RawMetricRow[]);
+  const rawMetrics = (metricsOverride && metricsOverride.length > 0)
+    ? metricsOverride
+    : detail.metrics as RawMetricRow[];
+  const grouped = groupMetricsByPurpose(purpose, rawMetrics);
 
   // 1. User's chosen evaluation_metric, if it lives in the catalog.
   const chosen = readEvaluationMetric(detail.run.config, purpose);

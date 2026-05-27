@@ -7,8 +7,9 @@
 // Idempotency lives at two levels:
 //   1. ml_training_runs UNIQUE (workspace_id, idempotency_key) — DB-level.
 //      A retry with the same key returns the existing run, never two.
-//   2. BullMQ jobId = `ml-run:${runId}` — queue-level. Re-enqueueing the
-//      same run is a no-op.
+//   2. BullMQ jobId = `ml-run-${runId}` — queue-level. Re-enqueueing the
+//      same run is a no-op. ('-' separator, not ':' — BullMQ 5.x rejects
+//      colons in custom jobIds unless they split into exactly 3 parts.)
 
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -136,7 +137,7 @@ export async function createTrainingRun(
 
   // Enqueue BullMQ job. jobId is deterministic so retries from the API don't double-enqueue.
   const queue = getMLTrainingQueue();
-  const jobId = `ml-run:${inserted.id}`;
+  const jobId = `ml-run-${inserted.id}`;
   await queue.add('train', { runId: inserted.id }, { jobId });
 
   // Stamp the run with its BullMQ job_id for traceability.
@@ -160,7 +161,7 @@ export async function createTrainingRun(
     workspaceId: input.workspaceId,
     consumerKind: 'ml_training_run',
     consumerId: inserted.id,
-    datasetId: input.datasetId,
+    datasetId: snapshot.datasetId,
     columnRefs: [...features, ...target],
     followMode: 'auto_head',
     metadata: {

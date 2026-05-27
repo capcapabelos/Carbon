@@ -21,6 +21,9 @@ export interface RunSummaryWire {
   config: unknown;
   purpose: 'forecast' | 'regression' | 'classification' | null;
   config_version: number;
+  /** ml_model_configurations row this run references. Null on legacy
+   *  runs and on runs submitted outside the configuration-version flow. */
+  configuration_id: string | null;
   dataset_snapshot_id: string;
   /** Phase 7.4 — model the run was spawned from. Null = unattached. */
   model_id: string | null;

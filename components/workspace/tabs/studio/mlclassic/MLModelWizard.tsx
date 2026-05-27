@@ -38,12 +38,18 @@ interface Props {
   userId: string;
   model: CreatedMLModel;
   onDiscard: () => void;
-  /** Called after the user confirms the review modal — parent owns the
-   *  run list and decides what view to show next (typically the overview). */
-  onRunSubmitted?: (run: TrainingRun) => void;
-  /** Existing run names (most-recent-first). Forwarded to the review modal
-   *  so it can pre-fill a unique suggestion + block duplicates inline. */
+  /** Called after the user confirms the review modal — the wizard has
+   *  persisted a new ml_model_configurations row server-side. The parent
+   *  swaps back to the overview where the blue button can now start a
+   *  run using the newly-saved version. */
+  onConfigurationSaved?: (info: { version: number; name: string }) => void;
+  /** Existing configuration version names (most-recent-first). Forwarded
+   *  to the review modal so it can pre-fill a unique suggestion + block
+   *  duplicates inline. */
   existingVersionNames?: string[];
+  /** Latest saved configuration for this model — used to hydrate the
+   *  wizard form. Pass null when there's no saved config yet. */
+  initialConfig?: Record<string, any> | null;
 }
 
 function Chevron({ up }: { up: boolean }) {
@@ -54,20 +60,136 @@ function Chevron({ up }: { up: boolean }) {
   );
 }
 
-export default function MLModelWizard({ userId, model, onDiscard, onRunSubmitted, existingVersionNames }: Props) {
+// Re-hydrate a ColumnMapping view-model from a saved TrainV2Config blob.
+// Mirrors the inverse of buildTrainV2Config; falls back to DEFAULT when
+// the blob doesn't carry the matching shape (e.g. cross-purpose edits).
+function deriveColumnMappingFromConfig(
+  cfg: Record<string, any> | null | undefined,
+  purpose: MLPurpose,
+): ColumnMapping {
+  if (!cfg) return DEFAULT_COLUMN_MAPPING;
+  if (purpose === 'forecast' && cfg.forecastColumnMapping) {
+    const m = cfg.forecastColumnMapping;
+    return {
+      ...DEFAULT_COLUMN_MAPPING,
+      targetCol: m.target_col ?? null,
+      timestampCol: m.timestamp_col ?? null,
+      itemIdCol: m.item_id_col ?? null,
+      knownCovariates: m.known_covariates ?? [],
+      columnSelectionMode: m.column_selection_mode ?? 'include',
+      columnSelection: m.column_selection ?? [],
+    };
+  }
+  if (cfg.tabularColumnMapping) {
+    const m = cfg.tabularColumnMapping;
+    return {
+      ...DEFAULT_COLUMN_MAPPING,
+      targetCol: m.target_col ?? null,
+      excludedFromTraining: m.excluded_from_training ?? [],
+      columnSelectionMode: m.column_selection_mode ?? 'include',
+      columnSelection: m.column_selection ?? [],
+    };
+  }
+  return DEFAULT_COLUMN_MAPPING;
+}
+
+function hydrateForecastConfig(raw: Record<string, any> | undefined): ForecastTrainingConfig {
+  if (!raw) return DEFAULT_FORECAST_CONFIG;
+  return {
+    forecastHorizon: raw.forecast_horizon ?? DEFAULT_FORECAST_CONFIG.forecastHorizon,
+    evaluationMetric: raw.evaluation_metric ?? DEFAULT_FORECAST_CONFIG.evaluationMetric,
+    timeLimitSeconds: raw.time_limit_seconds ?? DEFAULT_FORECAST_CONFIG.timeLimitSeconds,
+    trainingPreset: raw.training_preset ?? DEFAULT_FORECAST_CONFIG.trainingPreset,
+    quantileLevels: raw.quantile_levels ?? DEFAULT_FORECAST_CONFIG.quantileLevels,
+    resampleEnabled: raw.resample_enabled ?? DEFAULT_FORECAST_CONFIG.resampleEnabled,
+    resampleConfig: raw.resample_config
+      ? {
+          frequencyValue: raw.resample_config.frequency_value ?? null,
+          frequencyUnit: raw.resample_config.frequency_unit ?? null,
+          numericAgg: raw.resample_config.numeric_agg ?? null,
+          categoricalAgg: raw.resample_config.categorical_agg ?? null,
+        }
+      : DEFAULT_FORECAST_CONFIG.resampleConfig,
+    missingValueFillStrategy: raw.missing_value_fill_strategy ?? DEFAULT_FORECAST_CONFIG.missingValueFillStrategy,
+    enableEnsemble: raw.enable_ensemble ?? DEFAULT_FORECAST_CONFIG.enableEnsemble,
+    excludedModelTypes: raw.excluded_model_types ?? DEFAULT_FORECAST_CONFIG.excludedModelTypes,
+    enableVerboseLogging: raw.enable_verbose_logging ?? DEFAULT_FORECAST_CONFIG.enableVerboseLogging,
+    backtestingValidationWindows: raw.backtesting_validation_windows ?? DEFAULT_FORECAST_CONFIG.backtestingValidationWindows,
+    backtestingStepSize: raw.backtesting_step_size ?? DEFAULT_FORECAST_CONFIG.backtestingStepSize,
+    backtestingRefitFrequency: raw.backtesting_refit_frequency ?? DEFAULT_FORECAST_CONFIG.backtestingRefitFrequency,
+    maxAllowedDuplicatesRatio: raw.max_allowed_duplicates_ratio ?? DEFAULT_FORECAST_CONFIG.maxAllowedDuplicatesRatio,
+    hyperparameters: raw.hyperparameters ?? DEFAULT_FORECAST_CONFIG.hyperparameters,
+    ensembleHyperparameters: raw.ensemble_hyperparameters ?? DEFAULT_FORECAST_CONFIG.ensembleHyperparameters,
+  };
+}
+
+function hydrateTabularConfig<T extends RegressionTrainingConfig | ClassificationTrainingConfig>(
+  raw: Record<string, any> | undefined,
+  defaults: T,
+): T {
+  if (!raw) return defaults;
+  return {
+    ...defaults,
+    evaluationMetric: raw.evaluation_metric ?? defaults.evaluationMetric,
+    trainingPreset: raw.training_preset ?? defaults.trainingPreset,
+    trainingTimeLimitSeconds: raw.training_time_limit_seconds ?? defaults.trainingTimeLimitSeconds,
+    inferenceTimeLimitSeconds: raw.inference_time_limit_seconds ?? defaults.inferenceTimeLimitSeconds,
+    excludedModelTypes: raw.excluded_model_types ?? defaults.excludedModelTypes,
+    predictionColumnName: raw.prediction_column_name ?? defaults.predictionColumnName,
+    refitOnFullData: raw.refit_on_full_data ?? defaults.refitOnFullData,
+    enableVerboseLogging: raw.enable_verbose_logging ?? defaults.enableVerboseLogging,
+    fitWeightedEnsemble: raw.fit_weighted_ensemble ?? defaults.fitWeightedEnsemble,
+    fitLastEnsembleWithAllModels: raw.fit_last_ensemble_with_all_models ?? defaults.fitLastEnsembleWithAllModels,
+    fitAdditionalEnsemble: raw.fit_additional_ensemble ?? defaults.fitAdditionalEnsemble,
+    shapExplanations: raw.shap_explanations ?? defaults.shapExplanations,
+    hyperparameters: raw.hyperparameters ?? defaults.hyperparameters,
+    ...('predictProbabilities' in defaults ? { predictProbabilities: raw.predict_probabilities ?? (defaults as any).predictProbabilities } : {}),
+  } as T;
+}
+
+export default function MLModelWizard({
+  userId, model, onDiscard, onConfigurationSaved,
+  existingVersionNames, initialConfig,
+}: Props) {
+  // Initial values: hydrate from initialConfig when present (the user has
+  // already saved at least one config for this model and is editing).
+  // Otherwise fall back to the model's purpose + DEFAULT_* shapes.
+  const initialPurpose: MLPurpose =
+    (initialConfig?.purpose as MLPurpose | undefined) ?? model.purpose;
+
   const [step, setStep] = useState<Step>('inputs');
-  const [purpose, setPurpose] = useState<MLPurpose>(model.purpose);
+  const [purpose, setPurpose] = useState<MLPurpose>(initialPurpose);
   const [purposeMenuOpen, setPurposeMenuOpen] = useState(false);
   const [trainExpanded, setTrainExpanded] = useState(true);
   const [testExpanded, setTestExpanded] = useState(false);
-  const [trainingDataset, setTrainingDataset] = useState<BrowsedItem | null>(null);
-  const [testDataset, setTestDataset] = useState<BrowsedItem | null>(null);
+  const [trainingDataset, setTrainingDataset] = useState<BrowsedItem | null>(
+    (initialConfig?.datasetSnapshot as BrowsedItem | undefined) ?? null,
+  );
+  const [testDataset, setTestDataset] = useState<BrowsedItem | null>(
+    (initialConfig?.testDatasetSnapshot as BrowsedItem | undefined) ?? null,
+  );
   const [pickerOpen, setPickerOpen] = useState<null | 'train' | 'test'>(null);
-  const [columnMapping, setColumnMapping] = useState<ColumnMapping>(DEFAULT_COLUMN_MAPPING);
-  const [forecastConfig, setForecastConfig] = useState<ForecastTrainingConfig>(DEFAULT_FORECAST_CONFIG);
-  const [regressionConfig, setRegressionConfig] = useState<RegressionTrainingConfig>(DEFAULT_REGRESSION_CONFIG);
-  const [classificationConfig, setClassificationConfig] = useState<ClassificationTrainingConfig>(DEFAULT_CLASSIFICATION_CONFIG);
-  const [resourceConfig, setResourceConfig] = useState<ResourceConfig>(DEFAULT_RESOURCE_CONFIG);
+  const [columnMapping, setColumnMapping] = useState<ColumnMapping>(
+    () => deriveColumnMappingFromConfig(initialConfig, initialPurpose),
+  );
+  const [forecastConfig, setForecastConfig] = useState<ForecastTrainingConfig>(
+    () => hydrateForecastConfig(initialConfig?.forecastTrainingConfig),
+  );
+  const [regressionConfig, setRegressionConfig] = useState<RegressionTrainingConfig>(
+    () => hydrateTabularConfig(initialConfig?.regressionTrainingConfig, DEFAULT_REGRESSION_CONFIG),
+  );
+  const [classificationConfig, setClassificationConfig] = useState<ClassificationTrainingConfig>(
+    () => hydrateTabularConfig(initialConfig?.classificationTrainingConfig, DEFAULT_CLASSIFICATION_CONFIG),
+  );
+  const [resourceConfig, setResourceConfig] = useState<ResourceConfig>(() => {
+    const raw = initialConfig?.resourceConfig;
+    if (!raw) return DEFAULT_RESOURCE_CONFIG;
+    return {
+      vcpuCores: raw.vcpu_cores ?? raw.vcpuCores ?? DEFAULT_RESOURCE_CONFIG.vcpuCores,
+      memoryGb: raw.memory_gb ?? raw.memoryGb ?? DEFAULT_RESOURCE_CONFIG.memoryGb,
+      enableGpu: raw.enable_gpu ?? raw.enableGpu ?? DEFAULT_RESOURCE_CONFIG.enableGpu,
+    };
+  });
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const [submittingTraining, setSubmittingTraining] = useState(false);
 
@@ -131,20 +253,15 @@ export default function MLModelWizard({ userId, model, onDiscard, onRunSubmitted
     setReviewModalOpen(true);
   }, [canStartTraining]);
 
-  // Modal Save → submit to POST /api/ml/runs (config_version=2).
+  // Modal Save → persist a new ml_model_configurations version.
   //
-  // The backend orchestrator:
-  //   1. validates the TrainV2Config payload with Zod
-  //   2. resolves or creates a snapshot for the dataset (cache reuse)
-  //   3. inserts the ml_training_runs row with config_version=2
-  //   4. enqueues the BullMQ ML_TRAINING job (deterministic jobId)
-  //   5. returns { run, reused, snapshotReused }
-  //
-  // 409 WORKSPACE_TRAINING_BUSY surfaces as a typed toast — the
-  // workspace already has an active run (Phase 0 concurrency cap = 1).
-  const handleConfirmTraining = useCallback(async (versionName: string, description: string) => {
+  // This used to POST /api/ml/runs (Save + Run as one action). That's
+  // not Foundry-parity: Save should only freeze the configuration. The
+  // blue "Start training run" button on the overview is what actually
+  // submits the run, using the latest configuration we just persisted.
+  const handleSaveConfiguration = useCallback(async (versionName: string, description: string) => {
     if (!trainingDataset) {
-      toast.error('Failed to queue training', { description: 'No training dataset selected.' });
+      toast.error('Failed to save configuration', { description: 'No training dataset selected.' });
       return;
     }
     setSubmittingTraining(true);
@@ -158,79 +275,85 @@ export default function MLModelWizard({ userId, model, onDiscard, onRunSubmitted
         resourceConfig,
       });
 
-      const res = await fetch('/api/ml/runs', {
+      // datasetSnapshot carries enough BrowsedItem metadata that on
+      // refresh the wizard can reconstruct the picker pill (name, type,
+      // project) without re-fetching from /api/projects.
+      const datasetSnapshot = {
+        id: trainingDataset.id,
+        name: trainingDataset.name,
+        displayName: trainingDataset.displayName,
+        type: trainingDataset.type,
+        projectId: trainingDataset.projectId,
+        projectName: trainingDataset.projectName,
+        sourceId: trainingDataset.sourceId,
+        metadata: trainingDataset.metadata ?? null,
+      };
+      const testDatasetSnapshot = testDataset ? {
+        id: testDataset.id,
+        name: testDataset.name,
+        displayName: testDataset.displayName,
+        type: testDataset.type,
+        projectId: testDataset.projectId,
+        projectName: testDataset.projectName,
+        sourceId: testDataset.sourceId,
+        metadata: testDataset.metadata ?? null,
+      } : null;
+
+      const res = await fetch(`/api/ml/models/${encodeURIComponent(model.id)}/configurations`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           name: versionName,
           description,
-          datasetId: trainingDataset.id,
-          // Phase 7.4 — record which model spawned this run so the
-          // Experiments sidebar can scope the list to just this
-          // model's history (migration 20261103 added the FK column).
-          modelId: model.id,
-          config_version: 2,
-          config,
+          config: {
+            ...config,
+            datasetId: trainingDataset.id,
+            datasetSnapshot,
+            testDatasetSnapshot,
+          },
         }),
       });
 
       const body = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        const code: string = body?.error ?? 'submission_failed';
+        const code: string = body?.error ?? 'configuration_save_failed';
         const message: string = body?.message ?? `HTTP ${res.status}`;
-        if (code === 'WORKSPACE_TRAINING_BUSY') {
-          toast.error('Workspace busy', {
-            description: 'Another training run is already in progress. Wait for it to finish before starting a new one.',
-            duration: 6000,
-          });
-        } else {
-          toast.error('Failed to queue training', {
-            description: `${code}: ${message}`,
-            duration: 6000,
-          });
-        }
+        toast.error('Failed to save configuration', {
+          description: `${code}: ${message}`,
+          duration: 6000,
+        });
         return;
       }
 
-      // Build the local TrainingRun view-model so the parent can
-      // append to the list + switch to the overview tab. The id comes
-      // from the server so polling endpoints match.
-      const run: TrainingRun = {
-        id: body?.run?.id ?? '',
-        versionName,
-        description,
-        startedAt: body?.run?.created_at ?? new Date().toISOString(),
-        // Map the DB status (pending|running|succeeded|failed|cancelled)
-        // onto the wizard's view-model status enum. Submission always
-        // lands as 'pending' on the server, which we render as 'queued'.
-        status: (body?.run?.status === 'succeeded' || body?.run?.status === 'running' || body?.run?.status === 'failed')
-          ? body.run.status
-          : 'queued',
-        configurationVersion: 2,
-        purpose,
-        trainingDataset,
-        secondaryDataset: testDataset,
-        columnMapping,
-        forecastConfig:       purpose === 'forecast'       ? forecastConfig       : undefined,
-        regressionConfig:     purpose === 'regression'     ? regressionConfig     : undefined,
-        classificationConfig: purpose === 'classification' ? classificationConfig : undefined,
-        resourceConfig,
-      };
+      const saved = body?.configuration;
+      const savedVersion: number = typeof saved?.version === 'number' ? saved.version : 1;
+      const runWarning = body?.runWarning;
 
-      onRunSubmitted?.(run);
-      toast.success(`Training started for "${model.name}"`, {
-        description: `Version "${versionName}" queued${body?.snapshotReused ? ' (snapshot reused)' : ''}.`,
-        duration: 4000,
-      });
+      onConfigurationSaved?.({ version: savedVersion, name: versionName });
+      if (runWarning) {
+        // Config saved, but the queued run row couldn't be inserted.
+        // Surface a warning so the user knows why the overview table
+        // is empty after Save (typically another run is already in
+        // flight in this workspace).
+        toast.warning('Configuration saved (no queued run)', {
+          description: `${runWarning.code}: ${runWarning.message}`,
+          duration: 7000,
+        });
+      } else {
+        toast.success(`Configuration saved`, {
+          description: `Version "${versionName}" (v${savedVersion}). Click "Start training run" to train.`,
+          duration: 4000,
+        });
+      }
       setReviewModalOpen(false);
     } catch (e: any) {
-      toast.error('Failed to queue training', { description: e?.message || 'Unknown error' });
+      toast.error('Failed to save configuration', { description: e?.message || 'Unknown error' });
     } finally {
       setSubmittingTraining(false);
     }
   }, [
-    model.name, onRunSubmitted, purpose,
+    model.id, onConfigurationSaved, purpose,
     trainingDataset, testDataset, columnMapping,
     forecastConfig, regressionConfig, classificationConfig, resourceConfig,
   ]);
@@ -458,7 +581,7 @@ export default function MLModelWizard({ userId, model, onDiscard, onRunSubmitted
           modelName={model.name}
           existingVersionNames={existingVersionNames}
           saving={submittingTraining}
-          onConfirm={handleConfirmTraining}
+          onConfirm={handleSaveConfiguration}
           onCancel={() => { if (!submittingTraining) setReviewModalOpen(false); }}
         />
       )}

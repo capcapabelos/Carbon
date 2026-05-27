@@ -45,6 +45,19 @@ export interface CreateRunV2Input {
    * a specific model.
    */
   modelId?: string | null;
+  /**
+   * The ml_model_configurations row this run was spawned from. Set by
+   * the overview's blue button; null when a run is submitted outside
+   * the configuration-version flow.
+   */
+  configurationId?: string | null;
+  /**
+   * When false, the run row is inserted with status='pending' but no
+   * BullMQ job is enqueued — the worker won't pick it up. Used by the
+   * configurations endpoint to create a "queued" placeholder that the
+   * overview's blue button later starts. Default true (back-compat).
+   */
+  enqueueBullmq?: boolean;
 }
 
 export interface CreateRunV2Result {
@@ -208,6 +221,10 @@ export async function createTrainingRunV2(
       // Migration 20261103 added this column nullable with ON DELETE
       // SET NULL, so passing undefined / null is safe.
       model_id: input.modelId ?? null,
+      // Migration 20261104 — link the run to the immutable configuration
+      // snapshot it was spawned from so the overview can render the
+      // real version number in the CONFIGURATION VERSION column.
+      configuration_id: input.configurationId ?? null,
     })
     .select(RUN_COLUMNS)
     .single<RunRow>();
@@ -226,20 +243,32 @@ export async function createTrainingRunV2(
   // The worker reads config_version off the row and dispatches to
   // getRunner(2) → PythonRunnerV2. Deterministic jobId so retries
   // from the API don't double-enqueue.
-  const queue = getMLTrainingQueue();
-  const jobId = `ml-run:${inserted.id}`;
-  await queue.add('train', { runId: inserted.id }, { jobId });
-
-  // ── Stamp bullmq_job_id for traceability ────────────────────
-  await db.from('ml_training_runs').update({ bullmq_job_id: jobId }).eq('id', inserted.id);
+  //
+  // Skip when `enqueueBullmq === false` — caller wants a queued
+  // placeholder (configurations endpoint creates these on Save, the
+  // overview's blue button enqueues them later).
+  // BullMQ 5.x rejects jobIds containing ':' unless they split into
+  // exactly 3 parts (legacy repeatable-job format). Use '-' as the
+  // separator so the validation passes cleanly.
+  const shouldEnqueue = input.enqueueBullmq !== false;
+  const jobId = shouldEnqueue ? `ml-run-${inserted.id}` : null;
+  if (shouldEnqueue && jobId) {
+    const queue = getMLTrainingQueue();
+    await queue.add('train', { runId: inserted.id }, { jobId });
+    // Stamp bullmq_job_id for traceability.
+    await db.from('ml_training_runs').update({ bullmq_job_id: jobId }).eq('id', inserted.id);
+  }
 
   // ── Schema dependency for impact analysis ───────────────────
+  // Use the canonical dataset_id from the snapshot — input.datasetId may
+  // be a project_files.id (the FileBrowserModal hands those over), which
+  // findOrCreateSnapshot resolves on entry.
   const columnRefs = deriveColumnRefs(config);
   await registerSchemaDependency({
     workspaceId: input.workspaceId,
     consumerKind: 'ml_training_run',
     consumerId: inserted.id,
-    datasetId: input.datasetId,
+    datasetId: snapshot.datasetId,
     columnRefs,
     followMode: 'auto_head',
     metadata: {

@@ -685,11 +685,16 @@ export default function ProjectDetailView({
       return;
     }
 
-    // ── Training run / trained model → open Studio tab with this run selected ──
+    // ── Training run / trained model → open Studio (ML Classic) with this model ──
     if (file.type === 'training_run' || file.type === 'trained_model') {
-      const ds = { runId: file.id };
-      ws.navigateTo({ type: 'studio', label: 'Training Studio', deepState: ds });
-      track('studio', 'studio', ds, undefined, '#8B5CF6');
+      const ds = {
+        mlModelFileId: file.id,
+        mlModelName: file.name,
+        mlModelProjectId: file.project_id,
+        mlModelMetadata: file.metadata,
+      };
+      ws.navigateTo({ type: 'studio', label: file.name, deepState: ds });
+      track('studio', 'studio', ds, 'learning', '#8B5CF6');
       return;
     }
 

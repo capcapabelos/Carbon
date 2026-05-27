@@ -62,14 +62,19 @@ export default function ReviewConfigModal({
   const [description, setDescription] = useState('');
 
   const trimmedName = versionName.trim();
-  const existingSet = React.useMemo(() => new Set(existingVersionNames), [existingVersionNames]);
-  const isDuplicate = trimmedName.length > 0 && existingSet.has(trimmedName);
+  // Case-insensitive comparison so "yes" / "Yes" / "YES" all collide.
+  // Trim both sides for the same reason ("yes " vs "yes").
+  const existingSet = React.useMemo(
+    () => new Set(existingVersionNames.map((n) => n.trim().toLowerCase())),
+    [existingVersionNames],
+  );
+  const isDuplicate = trimmedName.length > 0 && existingSet.has(trimmedName.toLowerCase());
   const canSave = trimmedName.length > 0 && !isDuplicate && !saving;
 
   const handleSave = useCallback(() => {
-    if (!canSave) return;
+    if (!canSave || isDuplicate) return;
     onConfirm(trimmedName, description.trim());
-  }, [canSave, trimmedName, description, onConfirm]);
+  }, [canSave, isDuplicate, trimmedName, description, onConfirm]);
 
   // Esc closes the modal.
   useEffect(() => {
@@ -166,7 +171,7 @@ export default function ReviewConfigModal({
             disabled={!canSave}
           >
             <PlayIcon />
-            <span style={{ marginLeft: 6 }}>{saving ? 'Saving…' : 'Save changes and run'}</span>
+            <span style={{ marginLeft: 6 }}>{saving ? 'Saving…' : 'Save changes'}</span>
           </button>
         </div>
 

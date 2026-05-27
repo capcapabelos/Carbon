@@ -483,6 +483,10 @@ export default function FilesTab() {
                             navigateTo({ type: 'jupyter', label: item.name, deepState: { notebookId: item.id, notebookName: item.name, projectId: item.projectId } });
                             return;
                           }
+                          if (item.type === 'training_run' || item.type === 'trained_model') {
+                            navigateTo({ type: 'studio', label: item.name, deepState: { mlModelFileId: item.id, mlModelName: item.name, mlModelProjectId: item.projectId, mlModelMetadata: meta } });
+                            return;
+                          }
                           // Default: project or folder navigation
                           let targetFolderId: string | null = null;
                           if (item.type === 'folder') targetFolderId = item.id;

@@ -22,6 +22,7 @@
 // us at all (only when run.status is non-empty and selected).
 
 import React from 'react';
+import wiz from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import { useRunDetail } from '@/lib/ml/runs/use-run-detail';
 import {
   findMetricSpec,
@@ -49,37 +50,80 @@ import s from '../mlModelWizard.module.css';
 // the layouts stay stable across the rebuild.
 // ─────────────────────────────────────────────────────────────────
 
+// Wrapping container — sits inside `.detailMain` (flex centered with
+// 48px padding). Visual contract:
+//   - Horizontally centered as a 1040px column (parent's
+//     justify-content + our max-width).
+//   - align-self:stretch overrides parent's align-items:center so we
+//     claim full vertical height instead of being vertically centered.
+//   - overflow-y:auto + min-height:0 puts the scrollbar INSIDE this
+//     wrapper rather than on the page — the surrounding chrome (top
+//     tabs, sidebar) stays put while cards scroll.
 const stylePanel: React.CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
   gap: 16,
-  marginTop: 20,
+  width: '100%',
+  maxWidth: 1400,
+  alignSelf: 'stretch',
+  overflowY: 'auto',
+  minHeight: 0,
 };
 
 const stylePairGrid: React.CSSProperties = {
   display: 'grid',
   gridTemplateColumns: '1fr 1fr',
-  gap: 12,
+  gap: 24,
 };
 
-const styleCardBody: React.CSSProperties = {
-  padding: '16px 20px',
+// ── Foundry-style schema list ───────────────────────────────────
+// Card chrome around the parent + child rows so the table reads as a
+// single bordered group. Children are indented; the parent uses a
+// chevron + Dataset type tag + Required pill.
+const styleSchemaCard: React.CSSProperties = {
+  border: '1px solid #dce0e5',
+  borderRadius: 4,
+  background: '#fff',
+  overflow: 'hidden',
 };
 
-const styleSchemaList: React.CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 6,
-};
-
-const styleSchemaRow: React.CSSProperties = {
+const styleSchemaParentRow: React.CSSProperties = {
   display: 'grid',
-  gridTemplateColumns: '1fr auto auto',
+  gridTemplateColumns: '20px 1fr auto auto',
   gap: 12,
   alignItems: 'center',
-  padding: '6px 0',
-  borderBottom: '1px solid rgba(127, 127, 127, 0.08)',
+  padding: '10px 14px',
+  borderBottom: '1px solid #eff1f3',
   fontSize: 13,
+  fontWeight: 500,
+  color: '#1c2127',
+};
+
+const styleSchemaChildRow: React.CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: '20px 1fr auto auto',
+  gap: 12,
+  alignItems: 'center',
+  padding: '8px 14px',
+  borderBottom: '1px solid #eff1f3',
+  fontSize: 13,
+  color: '#1c2127',
+};
+
+const styleSchemaTypeMuted: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 6,
+  fontSize: 12.5,
+  color: '#5c7080',
+};
+
+const styleSchemaBullet: React.CSSProperties = {
+  width: 4,
+  height: 4,
+  borderRadius: '50%',
+  background: '#8a9ba8',
+  display: 'inline-block',
 };
 
 const styleTag: React.CSSProperties = {
@@ -119,18 +163,21 @@ function Card({
   hint?: React.ReactNode;
   children: React.ReactNode;
 }) {
+  // Visual contract: borrow the wizard's card chrome (wizCard +
+  // wizCardHeaderRow + wizCardHeading) so every overview surface
+  // shares the same border / padding / radius / dark-mode treatment.
   return (
-    <section className={s.overviewRunsSection}>
-      <div className={s.overviewRunsHeader}>
-        <div style={{ display: 'flex', flexDirection: 'column' }}>
-          <h3 className={s.overviewRunsTitle}>{title}</h3>
+    <section className={wiz.wizCard}>
+      <div className={wiz.wizCardHeaderRow}>
+        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
+          <h3 className={wiz.wizCardHeading}>{title}</h3>
           {hint && (
             <span style={{ fontSize: 12, color: '#8a9ba8', marginTop: 2 }}>{hint}</span>
           )}
         </div>
         {action}
       </div>
-      <div style={styleCardBody}>{children}</div>
+      {children}
     </section>
   );
 }
@@ -139,50 +186,82 @@ function Card({
 // 1. Using this model — 2 CTAs (Batch + Live inference)
 // ─────────────────────────────────────────────────────────────────
 
+type InferenceMode = 'batch' | 'live';
+
+const BATCH_ICON = (
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#5c7080" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 7h18M3 12h18M3 17h18" />
+  </svg>
+);
+const LIVE_ICON = (
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#5c7080" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 12h4l3-9 4 18 3-9h4" />
+  </svg>
+);
+
 function UsingThisModelCard() {
+  // Foundry-parity: one of the two inference modes is always selected,
+  // and the expanded section below the grid swaps content (Pipeline
+  // builder / Python transforms tabs for batch; Query live deployment
+  // for live). Default to batch — the canonical "next action" after a
+  // run finishes.
+  const [mode, setMode] = React.useState<InferenceMode>('batch');
+
   return (
     <Card title="Using this model">
       <div style={stylePairGrid}>
         <UsageCta
-          icon={
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#5c7080" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 7h18M3 12h18M3 17h18" />
-            </svg>
-          }
+          icon={BATCH_ICON}
           title="Batch inference"
           description="Run inference on the entire dataset. Select input data and output destination to process all rows in a single operation."
+          selected={mode === 'batch'}
+          onSelect={() => setMode('batch')}
         />
         <UsageCta
-          icon={
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#5c7080" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 12h4l3-9 4 18 3-9h4" />
-            </svg>
-          }
+          icon={LIVE_ICON}
           title="Live inference"
           description="Deploy as an HTTP endpoint for real-time predictions in production applications."
+          selected={mode === 'live'}
+          onSelect={() => setMode('live')}
         />
+      </div>
+
+      <div style={{ marginTop: 16 }}>
+        {mode === 'batch' ? <BatchInferencePanel /> : <LiveInferenceQueryPanel />}
       </div>
     </Card>
   );
 }
 
 function UsageCta({
-  icon, title, description,
+  icon, title, description, selected, onSelect,
 }: {
   icon: React.ReactNode;
   title: string;
   description: string;
+  selected: boolean;
+  onSelect: () => void;
 }) {
   return (
-    <div
+    <button
+      type="button"
+      onClick={onSelect}
       style={{
         display: 'flex',
         alignItems: 'flex-start',
         gap: 12,
-        padding: '16px 18px',
-        border: '1px solid rgba(127, 127, 127, 0.18)',
-        borderRadius: 6,
-        cursor: 'default',
+        padding: '14px 16px',
+        border: selected ? '2px solid #2d72d2' : '1px solid #dce0e5',
+        // Inset 1px when not selected so total height matches the
+        // selected card (2px border). Otherwise the row would shift
+        // visually on toggle.
+        margin: selected ? 0 : 1,
+        borderRadius: 4,
+        background: '#fff',
+        cursor: 'pointer',
+        textAlign: 'left',
+        fontFamily: 'inherit',
+        transition: 'border-color 0.12s ease',
       }}
     >
       <div style={{ flexShrink: 0, marginTop: 2 }}>{icon}</div>
@@ -190,7 +269,174 @@ function UsageCta({
         <div style={{ fontWeight: 600, fontSize: 13.5, color: '#1c2127', marginBottom: 4 }}>{title}</div>
         <div style={{ fontSize: 12, color: '#5c7080', lineHeight: 1.5 }}>{description}</div>
       </div>
+    </button>
+  );
+}
+
+// ── Batch inference expansion ───────────────────────────────────
+type BatchSubtab = 'pipeline' | 'python';
+
+function BatchInferencePanel() {
+  const [tab, setTab] = React.useState<BatchSubtab>('pipeline');
+  return (
+    <div style={{ border: '1px solid #dce0e5', borderRadius: 4, background: '#fff', overflow: 'hidden' }}>
+      {/* Subtab strip */}
+      <div style={{ display: 'flex', gap: 0, borderBottom: '1px solid #dce0e5' }}>
+        <BatchSubtabButton active={tab === 'pipeline'} onClick={() => setTab('pipeline')}>
+          Pipeline builder
+        </BatchSubtabButton>
+        <BatchSubtabButton active={tab === 'python'} onClick={() => setTab('python')}>
+          Python transforms
+        </BatchSubtabButton>
+      </div>
+
+      {/* Body */}
+      <div style={{
+        padding: '36px 24px 32px',
+        display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+        gap: 8, textAlign: 'center',
+      }}>
+        {tab === 'pipeline' ? <PipelineNodesIcon /> : <PythonIcon />}
+        <div style={{ fontSize: 14, fontWeight: 600, color: '#1c2127', marginTop: 4 }}>
+          {tab === 'pipeline' ? 'Run this model in pipeline builder' : 'Run this model in Python transforms'}
+        </div>
+        <div style={{ fontSize: 12.5, color: '#5c7080', maxWidth: 580, lineHeight: 1.5 }}>
+          {tab === 'pipeline'
+            ? <>Configure and run batch inference with drag-and-drop column mapping and resource controls. <a href="#" onClick={(e) => e.preventDefault()} style={{ color: '#2d72d2', textDecoration: 'underline' }}>Learn more.</a></>
+            : <>Author a Python transform that imports the model artifact and runs predictions over the input dataset. <a href="#" onClick={(e) => e.preventDefault()} style={{ color: '#2d72d2', textDecoration: 'underline' }}>Learn more.</a></>
+          }
+        </div>
+        <button
+          type="button"
+          style={{
+            marginTop: 14,
+            padding: '7px 14px',
+            border: '1px solid #c5cbd3',
+            background: '#fff',
+            color: '#1c2127',
+            borderRadius: 3,
+            fontSize: 12.5,
+            fontWeight: 500,
+            cursor: 'pointer',
+            display: 'inline-flex', alignItems: 'center', gap: 6,
+            fontFamily: 'inherit',
+          }}
+        >
+          {tab === 'pipeline' ? 'Create a pipeline' : 'Create a transform'}
+          <ExternalIcon />
+        </button>
+      </div>
     </div>
+  );
+}
+
+function BatchSubtabButton({
+  active, onClick, children,
+}: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={{
+        padding: '10px 16px',
+        background: 'transparent',
+        border: 'none',
+        borderBottom: active ? '2px solid #2d72d2' : '2px solid transparent',
+        marginBottom: -1,
+        fontFamily: 'inherit',
+        fontSize: 12.5,
+        fontWeight: active ? 600 : 500,
+        color: active ? '#2d72d2' : '#5c7080',
+        cursor: 'pointer',
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+// ── Live inference expansion ────────────────────────────────────
+
+function LiveInferenceQueryPanel() {
+  return (
+    <div style={{
+      border: '1px solid #dce0e5',
+      borderRadius: 4,
+      background: '#f6f7f9',
+      padding: '14px 18px',
+      display: 'flex',
+      alignItems: 'center',
+      gap: 16,
+    }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 13.5, fontWeight: 600, color: '#1c2127', marginBottom: 2 }}>
+          Query live deployment
+        </div>
+        <div style={{ fontSize: 12, color: '#5c7080', lineHeight: 1.5 }}>
+          Send requests to the live deployment endpoint to generate real-time predictions.
+        </div>
+      </div>
+      <button
+        type="button"
+        style={{
+          padding: '7px 14px',
+          border: '1px solid #c5cbd3',
+          background: '#fff',
+          color: '#1c2127',
+          borderRadius: 3,
+          fontSize: 12.5,
+          fontWeight: 500,
+          cursor: 'pointer',
+          display: 'inline-flex', alignItems: 'center', gap: 6,
+          fontFamily: 'inherit',
+          flexShrink: 0,
+        }}
+      >
+        Set up live deployment
+        <ArrowRightIcon />
+      </button>
+    </div>
+  );
+}
+
+// ── Inline icons ────────────────────────────────────────────────
+
+function PipelineNodesIcon() {
+  return (
+    <svg width="56" height="40" viewBox="0 0 56 40" fill="none" stroke="#8a9ba8" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="14" width="14" height="12" rx="2" />
+      <rect x="21" y="4" width="14" height="12" rx="2" />
+      <rect x="21" y="24" width="14" height="12" rx="2" />
+      <rect x="39" y="14" width="14" height="12" rx="2" />
+      <path d="M17 20l4 -10M17 20l4 10M35 10l4 10M35 30l4 -10" />
+    </svg>
+  );
+}
+
+function PythonIcon() {
+  return (
+    <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#8a9ba8" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9 3h6a3 3 0 013 3v5H9a3 3 0 00-3 3v3H6a3 3 0 01-3-3V6a3 3 0 013-3z" />
+      <path d="M15 21H9a3 3 0 01-3-3v-5h9a3 3 0 003-3V7h0a3 3 0 013 3v8a3 3 0 01-3 3z" />
+      <circle cx="9" cy="7" r="0.6" fill="#8a9ba8" />
+      <circle cx="15" cy="17" r="0.6" fill="#8a9ba8" />
+    </svg>
+  );
+}
+
+function ExternalIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 13L13 3M7 3h6v6" />
+    </svg>
+  );
+}
+
+function ArrowRightIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 8h10M9 4l4 4-4 4" />
+    </svg>
   );
 }
 
@@ -212,35 +458,115 @@ function ModelApiCard({ detail }: { detail: RunDetailResponse }) {
   return (
     <Card title="Model API">
       <div style={stylePairGrid}>
-        <SchemaColumn label={`Inputs (${api.inputs.length})`} columns={api.inputs} kindHint="Dataset" />
-        <SchemaColumn label={`Outputs (${api.outputs.length})`} columns={api.outputs} kindHint="Dataset" />
+        <SchemaColumn
+          label={`Inputs (${api.inputs.length})`}
+          parentName="input_df"
+          columns={api.inputs}
+        />
+        <SchemaColumn
+          label={`Outputs (${api.outputs.length})`}
+          parentName="output_df"
+          columns={api.outputs}
+        />
       </div>
     </Card>
   );
 }
 
+function SchemaChevron({ expanded }: { expanded: boolean }) {
+  return (
+    <svg
+      width="11" height="11" viewBox="0 0 16 16"
+      fill="none" stroke="#5c7080" strokeWidth="1.6"
+      strokeLinecap="round" strokeLinejoin="round"
+      style={{
+        transform: expanded ? 'rotate(0deg)' : 'rotate(-90deg)',
+        transition: 'transform 0.12s ease',
+      }}
+      aria-hidden="true"
+    >
+      <path d="M4 6l4 4 4-4" />
+    </svg>
+  );
+}
+
+function DatasetIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#5c7080" strokeWidth="1.4" aria-hidden="true">
+      <rect x="2" y="2" width="12" height="12" rx="2" />
+      <path d="M2 6h12M2 10h12M6 2v12" />
+    </svg>
+  );
+}
+
 function SchemaColumn({
-  label, columns, kindHint,
+  label, parentName, columns,
 }: {
   label: string;
+  parentName: string;
   columns: ModelApi['inputs'];
-  kindHint: string;
 }) {
+  const [expanded, setExpanded] = React.useState(true);
   return (
     <div>
-      <div style={{ fontWeight: 600, fontSize: 13, color: '#1c2127', marginBottom: 8 }}>
-        {label} <span style={{ color: '#8a9ba8', fontWeight: 400, marginLeft: 6 }}>{kindHint}</span>
+      <div style={{ fontSize: 12, color: '#5c7080', marginBottom: 8, fontWeight: 500 }}>
+        {label}
       </div>
-      <div style={styleSchemaList}>
-        {columns.length === 0 ? (
-          <div style={{ color: '#8a9ba8', fontSize: 12, fontStyle: 'italic' }}>(no columns)</div>
-        ) : columns.map((c) => (
-          <div key={c.name} style={styleSchemaRow}>
-            <span style={{ color: '#1c2127' }}>{c.name}</span>
-            <span style={styleTag}>{c.type}</span>
-            <span style={styleRequired}>{c.nullable ? 'Optional' : 'Required'}</span>
-          </div>
-        ))}
+      <div style={styleSchemaCard}>
+        {/* Parent — the dataset envelope */}
+        <button
+          type="button"
+          onClick={() => setExpanded((e) => !e)}
+          style={{
+            ...styleSchemaParentRow,
+            background: 'transparent',
+            border: 'none',
+            width: '100%',
+            textAlign: 'left',
+            cursor: 'pointer',
+            fontFamily: 'inherit',
+            borderBottom: expanded ? '1px solid #eff1f3' : 'none',
+          }}
+        >
+          <SchemaChevron expanded={expanded} />
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <DatasetIcon />
+            <span>{parentName}</span>
+          </span>
+          <span style={styleSchemaTypeMuted}>
+            <span style={styleSchemaBullet} />
+            <span>Dataset</span>
+          </span>
+          <span style={styleRequired}>Required</span>
+        </button>
+
+        {/* Children — one row per column */}
+        {expanded && (
+          columns.length === 0 ? (
+            <div style={{ padding: '10px 14px', color: '#8a9ba8', fontSize: 12.5, fontStyle: 'italic' }}>
+              (no columns)
+            </div>
+          ) : (
+            columns.map((c, i) => (
+              <div
+                key={c.name}
+                style={{
+                  ...styleSchemaChildRow,
+                  borderBottom: i === columns.length - 1 ? 'none' : '1px solid #eff1f3',
+                  paddingLeft: 38, // 14 (card edge) + 20 (chevron col) + 4 visual indent
+                }}
+              >
+                <span /> {/* spacer for grid alignment with the chevron column */}
+                <span>{c.name}</span>
+                <span style={styleSchemaTypeMuted}>
+                  <span style={styleSchemaBullet} />
+                  <span>{c.type}</span>
+                </span>
+                <span style={styleRequired}>{c.nullable ? 'Optional' : 'Required'}</span>
+              </div>
+            ))
+          )
+        )}
       </div>
     </div>
   );
@@ -431,11 +757,9 @@ function KvRow({ label, value, mono }: { label: string; value: string; mono?: bo
 function RunResultsPlaceholder() {
   return (
     <div style={stylePanel}>
-      <section className={s.overviewRunsSection}>
-        <div className={s.overviewRunsHeader}>
-          <h3 className={s.overviewRunsTitle}>Loading run details…</h3>
-        </div>
-        <div style={{ ...styleCardBody, color: '#8a9ba8', fontSize: 13 }}>
+      <section className={wiz.wizCard}>
+        <h3 className={wiz.wizCardHeading}>Loading run details…</h3>
+        <div style={{ color: '#8a9ba8', fontSize: 13 }}>
           Fetching metrics, artifacts, and schema for the selected run.
         </div>
       </section>
@@ -446,11 +770,9 @@ function RunResultsPlaceholder() {
 function RunResultsError({ message }: { message?: string }) {
   return (
     <div style={stylePanel}>
-      <section className={s.overviewRunsSection}>
-        <div className={s.overviewRunsHeader}>
-          <h3 className={s.overviewRunsTitle}>Run details unavailable</h3>
-        </div>
-        <div style={{ ...styleCardBody, color: '#d33', fontSize: 13 }}>
+      <section className={wiz.wizCard}>
+        <h3 className={wiz.wizCardHeading}>Run details unavailable</h3>
+        <div style={{ color: '#d33', fontSize: 13 }}>
           {message ?? 'Could not load the run from the server.'}
         </div>
       </section>

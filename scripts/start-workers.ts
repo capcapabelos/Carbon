@@ -585,7 +585,7 @@ console.log(`\n🏋️  Studio Digest:       ${CONFIG.ENABLE_STUDIO_DIGEST ? '�
 console.log(`🏋️  Studio Pairs:        ${CONFIG.ENABLE_STUDIO_PAIRS ? '✅ (training pair generation)' : '❌'}`);
 console.log(`🏋️  Training Status:     ${CONFIG.ENABLE_TRAINING_STATUS ? '✅ (fine-tuning job monitor, polls every 30s)' : '❌'}`);
 console.log(`📦 Graph Import:        ${CONFIG.ENABLE_GRAPH_IMPORT ? '✅ (schema → explorer pipeline)' : '❌'}`);
-console.log(`🧪 ML Training:         ${CONFIG.ENABLE_ML_TRAINING ? '✅ (mock runner — PR3)' : '❌'}`);
+console.log(`🧪 ML Training:         ${CONFIG.ENABLE_ML_TRAINING ? `✅ (${(process.env.ML_RUNNER ?? 'mock').toLowerCase()} runner)` : '❌'}`);
 console.log('\nSystem:');
 console.log('   - Persistence, Profile Sync');
 console.log(`\n⏰ Polling Scheduler: ${CONFIG.ENABLE_POLLING_SCHEDULER ? '✅' : '❌'}`);

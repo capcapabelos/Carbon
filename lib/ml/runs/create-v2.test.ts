@@ -277,7 +277,7 @@ describe('createTrainingRunV2 — idempotency', () => {
       status: 'pending',
       error: null,
       error_code: null,
-      bullmq_job_id: 'ml-run:existing-run',
+      bullmq_job_id: 'ml-run-existing-run',
       idempotency_key: 'idem-xyz',
       started_at: null,
       finished_at: null,
@@ -331,7 +331,7 @@ describe('createTrainingRunV2 — happy path', () => {
     expect(mockQueueAdd).toHaveBeenCalledWith(
       'train',
       { runId: 'run-1' },
-      { jobId: 'ml-run:run-1' },
+      { jobId: 'ml-run-run-1' },
     );
 
     // Update stamped bullmq_job_id on the run.

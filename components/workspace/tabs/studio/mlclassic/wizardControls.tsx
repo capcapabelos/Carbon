@@ -225,15 +225,16 @@ export function MultiSelectChips({
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const opts = normalize(options);
-  const valueSet = new Set(values);
+  const safeValues = values ?? [];
+  const valueSet = new Set(safeValues);
 
   const toggle = (v: string) => {
-    if (valueSet.has(v)) onChange(values.filter(x => x !== v));
-    else onChange([...values, v]);
+    if (valueSet.has(v)) onChange(safeValues.filter(x => x !== v));
+    else onChange([...safeValues, v]);
   };
 
-  const pillsToShow = values.slice(0, maxPills);
-  const overflow = values.length - pillsToShow.length;
+  const pillsToShow = safeValues.slice(0, maxPills);
+  const overflow = safeValues.length - pillsToShow.length;
 
   return (
     <div className={s.selectWrap}>
@@ -244,7 +245,7 @@ export function MultiSelectChips({
         onClick={() => !disabled && setOpen(o => !o)}
         disabled={disabled}
       >
-        {values.length === 0 ? (
+        {safeValues.length === 0 ? (
           <span className={`${s.selectValue} ${s.selectPlaceholder}`}>{placeholder || 'Select values…'}</span>
         ) : (
           <span className={s.multiSelectPills}>

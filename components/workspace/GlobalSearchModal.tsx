@@ -143,7 +143,9 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
         if (res.ok) {
           const data = await res.json();
           for (const f of (data.files || [])) {
-            if (f.type === 'dataset') {
+            if (f.type === 'training_run') {
+              items.push({ id: `file-${f.id}`, category: 'file', name: f.name, path: f.type, badge: 'ML Models', icon: 'learning', color: '#8B5CF6', metadata: f.metadata, nav: { type: 'studio', deepState: { mlModelFileId: f.id, mlModelName: f.name, mlModelProjectId: f.projectId, mlModelMetadata: f.metadata } } });
+            } else if (f.type === 'dataset') {
               items.push({ id: `file-${f.id}`, category: 'file', name: f.name, path: f.type, badge: 'Datasets', metadata: f.metadata, nav: { type: 'datasets', deepState: { fileId: f.id, projectId: f.projectId } } });
             } else {
               items.push({ id: `file-${f.id}`, category: 'file', name: f.name, path: f.type, badge: 'Files', metadata: f.metadata, nav: { type: 'files', deepState: { projectId: f.projectId, fileId: f.id, fileName: f.name, parentId: f.parentId } } });

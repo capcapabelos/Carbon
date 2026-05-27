@@ -1,10 +1,14 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, useQuery } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { keys } from '@/lib/query/keys';
 import { useWorkspaceRuns } from '@/lib/ml/runs/use-workspace-runs';
-import type { RunSummaryWire } from '@/lib/ml/runs/types-detail';
+import { fetchRunDetail } from '@/lib/ml/runs/use-run-detail';
+import { fetchRunArtifactJson } from '@/lib/ml/runs/use-run-artifact';
+import type { RunDetailResponse, RunSummaryWire } from '@/lib/ml/runs/types-detail';
+import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import CreateMLModelModal, { type CreatedMLModel } from './CreateMLModelModal';
 import { DEFAULT_COLUMN_MAPPING } from './TrainingDatasetCard';
 import {
@@ -41,9 +45,20 @@ const SERVER_TO_VIEW_STATUS: Record<string, TrainingRunStatus> = {
   cancelled: 'failed', // surface cancellations under the same red badge
 };
 
-function summaryToTrainingRun(summary: RunSummaryWire): TrainingRun {
+function summaryToTrainingRun(
+  summary: RunSummaryWire,
+  configVersionLookup?: Map<string, number>,
+): TrainingRun {
   const cfg = (summary.config ?? {}) as Record<string, any>;
   const purpose: MLPurpose = (summary.purpose ?? 'classification') as MLPurpose;
+
+  // CONFIGURATION VERSION column shows the per-model monotonic version
+  // when the run is linked to an ml_model_configurations row. Falls back
+  // to the schema version (config_version, 1 = legacy / 2 = node trainer)
+  // for unattached / pre-migration runs so the cell is never empty.
+  const resolvedConfigVersion: number =
+    (summary.configuration_id ? configVersionLookup?.get(summary.configuration_id) : undefined)
+    ?? summary.config_version;
 
   const columnMapping = (() => {
     if (purpose === 'forecast' && cfg.forecastColumnMapping) {
@@ -75,7 +90,7 @@ function summaryToTrainingRun(summary: RunSummaryWire): TrainingRun {
     description: summary.description ?? '',
     startedAt: summary.started_at ?? summary.created_at,
     status: SERVER_TO_VIEW_STATUS[summary.status] ?? 'queued',
-    configurationVersion: summary.config_version,
+    configurationVersion: resolvedConfigVersion,
     purpose,
     trainingDataset: null,
     secondaryDataset: null,
@@ -90,6 +105,7 @@ function summaryToTrainingRun(summary: RunSummaryWire): TrainingRun {
 
 interface MLClassicTabProps {
   userId: string;
+  deepState?: Record<string, any>;
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -110,7 +126,7 @@ interface MLClassicTabProps {
 //
 // Flip to `false` to restore the production create-model modal.
 // ─────────────────────────────────────────────────────────────────────
-const DEV_SKIP_CREATE_MODAL = true;
+const DEV_SKIP_CREATE_MODAL = false;
 const DEV_SCRATCH_NAME = 'node-dev-scratch';
 const DEV_CACHE_KEY = 'node:ml:dev-scratch-model';
 
@@ -208,7 +224,8 @@ async function ensureDevScratchModel(): Promise<CreatedMLModel> {
 //     back on top while preserving its in-progress state (CSS-hidden).
 // ─────────────────────────────────────────────────────────────────────
 
-export default function MLClassicTab({ userId }: MLClassicTabProps) {
+export default function MLClassicTab({ userId, deepState }: MLClassicTabProps) {
+  const { trackRecent } = useWorkspace();
   const [currentModel, setCurrentModel] = useState<CreatedMLModel | null>(null);
   // Local "rich" runs — populated by the wizard submit handler. These
   // keep the user-facing dataset BrowsedItem payloads that don't live
@@ -221,18 +238,123 @@ export default function MLClassicTab({ userId }: MLClassicTabProps) {
   const devScratchRef = useRef<CreatedMLModel | null>(null);
   const qc = useQueryClient();
 
+  // Configurations feed. Drives:
+  //   - hasConfig (decides wizard vs overview visibility)
+  //   - blue "Start training run" button (POSTs a run with the latest)
+  //   - duplicate-name guard in the review modal
+  //   - canonical ml_registered_models.id (the runs feed filter)
+  const configurationsQuery = useQuery<{
+    configurations: Array<{
+      id: string;
+      // ml_registered_models.id — the canonical model UUID. Differs from
+      // currentModel.id when the studio anchored the model in project_files
+      // (CreateMLModelModal path); resolveOrEnsureRegisteredModel bridges
+      // the two server-side. Use this id when POSTing /api/ml/runs so the
+      // FK to ml_registered_models is satisfied.
+      modelId: string;
+      version: number;
+      name: string;
+      config: any;
+      purpose: string;
+    }>;
+  }>({
+    queryKey: ['ml', 'models', currentModel?.id, 'configurations'],
+    enabled: currentModel != null && currentModel.id !== 'dev-stub',
+    staleTime: 1_000,
+    queryFn: async () => {
+      const res = await fetch(
+        `/api/ml/models/${encodeURIComponent(currentModel!.id)}/configurations`,
+      );
+      if (!res.ok) return { configurations: [] };
+      return res.json();
+    },
+  });
+  const configurations = configurationsQuery.data?.configurations ?? [];
+  const latestConfiguration = configurations[0] ?? null;
+  const hasConfig = configurations.length > 0;
+
   // Phase 5.2: server-driven runs list. Polls every 5s while mounted
   // so a run that flips status (running → succeeded) on the backend
   // refreshes the table without manual re-fetch. The poll stops on
   // unmount automatically.
-  // Phase 7.4 — scope the recent-runs table to the model the user is
-  // currently editing. Without this filter MLClassicTab mixed in runs
-  // from other models of the same workspace into the "Recent training
-  // runs" card. Enabled only once a model context exists.
+  // Workspace runs feed. We don't enable the query until we know the
+  // canonical ml_registered_models.id for this model (carried by the
+  // latest configuration row). currentModel.id is the project_files.id
+  // under the new paradigm and would never match a run's model_id.
+  const canonicalModelId = configurations[0]?.modelId ?? null;
   const { runs: serverRuns } = useWorkspaceRuns(
-    { limit: 50, modelId: currentModel?.id ?? null },
-    { pollIntervalMs: 5000, enabled: currentModel != null },
+    { limit: 50, modelId: canonicalModelId },
+    { pollIntervalMs: 5000, enabled: canonicalModelId != null },
   );
+  // Avoid the "wizard flashes for a frame then overview takes over" race:
+  // while the configurations query hasn't returned yet we don't know
+  // which surface to show. Treat that as not-yet-decided. isLoading is
+  // TanStack-v5 semantics — true on first fetch only, false once data
+  // has landed (including for empty arrays).
+  const configsResolved = currentModel == null
+    || currentModel.id === 'dev-stub'
+    || !configurationsQuery.isLoading;
+  const [startingRun, setStartingRun] = useState(false);
+
+  // configuration_id → per-model monotonic version. Drives the
+  // CONFIGURATION VERSION column so it shows "1, 2, 3, …" instead of
+  // the contract schema constant.
+  const configVersionLookup = useMemo<Map<string, number>>(() => {
+    const m = new Map<string, number>();
+    for (const c of configurations) m.set(c.id, c.version);
+    return m;
+  }, [configurations]);
+
+  // TrainingRun-shaped preview synthesised from the latest saved
+  // configuration. Renders the right-sidebar metadata when the user
+  // has saved a config but hasn't started a run yet — without this,
+  // the sidebar disappears entirely on first save.
+  const configPreview = useMemo<TrainingRun | null>(() => {
+    if (!latestConfiguration) return null;
+    const cfg = (latestConfiguration.config ?? {}) as Record<string, any>;
+    const purpose = (latestConfiguration.purpose ?? 'classification') as MLPurpose;
+    const columnMapping = (() => {
+      if (purpose === 'forecast' && cfg.forecastColumnMapping) {
+        const m = cfg.forecastColumnMapping;
+        return {
+          ...DEFAULT_COLUMN_MAPPING,
+          targetCol: m.target_col ?? null,
+          timestampCol: m.timestamp_col ?? null,
+          itemIdCol: m.item_id_col ?? null,
+          knownCovariates: m.known_covariates ?? [],
+          columnSelectionMode: m.column_selection_mode ?? 'include',
+          columnSelection: m.column_selection ?? [],
+        };
+      }
+      if (cfg.tabularColumnMapping) {
+        const m = cfg.tabularColumnMapping;
+        return {
+          ...DEFAULT_COLUMN_MAPPING,
+          targetCol: m.target_col ?? null,
+          excludedFromTraining: m.excluded_from_training ?? [],
+          columnSelectionMode: m.column_selection_mode ?? 'include',
+          columnSelection: m.column_selection ?? [],
+        };
+      }
+      return DEFAULT_COLUMN_MAPPING;
+    })();
+    return {
+      id: `config-preview-${latestConfiguration.id}`,
+      versionName: latestConfiguration.name,
+      description: '',
+      startedAt: new Date().toISOString(),
+      status: 'queued' as TrainingRunStatus,
+      configurationVersion: latestConfiguration.version,
+      purpose,
+      trainingDataset: cfg.datasetSnapshot ?? null,
+      secondaryDataset: cfg.testDatasetSnapshot ?? null,
+      columnMapping,
+      forecastConfig: cfg.forecastTrainingConfig ?? (purpose === 'forecast' ? DEFAULT_FORECAST_CONFIG : undefined),
+      regressionConfig: cfg.regressionTrainingConfig ?? (purpose === 'regression' ? DEFAULT_REGRESSION_CONFIG : undefined),
+      classificationConfig: cfg.classificationTrainingConfig ?? (purpose === 'classification' ? DEFAULT_CLASSIFICATION_CONFIG : undefined),
+      resourceConfig: cfg.resourceConfig ?? DEFAULT_RESOURCE_CONFIG,
+    };
+  }, [latestConfiguration]);
 
   // Merge: server is the source of truth for which runs exist + their
   // current status; local rich state takes priority for the rows the
@@ -242,15 +364,102 @@ export default function MLClassicTab({ userId }: MLClassicTabProps) {
     const localById = new Map(richRuns.map((r) => [r.id, r] as const));
     return serverRuns.map((s) => {
       const local = localById.get(s.id);
-      if (!local) return summaryToTrainingRun(s);
+      if (!local) return summaryToTrainingRun(s, configVersionLookup);
+      const resolvedVersion: number =
+        (s.configuration_id ? configVersionLookup.get(s.configuration_id) : undefined)
+        ?? local.configurationVersion;
       // Override status from the server so a wizard-authored run that
       // started 'queued' updates to 'running' / 'succeeded' in the UI.
       return {
         ...local,
         status: SERVER_TO_VIEW_STATUS[s.status] ?? local.status,
+        configurationVersion: resolvedVersion,
       };
     });
-  }, [serverRuns, richRuns]);
+  }, [serverRuns, richRuns, configVersionLookup]);
+
+  // ─── Prefetch on terminal status ─────────────────────────────────
+  // When a run flips to succeeded / failed / cancelled, eagerly pull
+  // its detail + all JSON artifacts into the TanStack cache so the
+  // first View model / Experiments navigation renders instantly with
+  // zero cold-start latency. Tracked per session in `prefetchedRunIds`
+  // so we don't re-fetch on every poll tick.
+  const prefetchedRunIds = useRef(new Set<string>());
+  useEffect(() => {
+    const TERMINAL = new Set<TrainingRunStatus>(['succeeded', 'failed']);
+    const JSON_KINDS = new Set<string>([
+      'metrics', 'leaderboard', 'feature_importance', 'predictions', 'shap',
+    ]);
+    for (const run of trainingRuns) {
+      if (!TERMINAL.has(run.status)) continue;
+      if (prefetchedRunIds.current.has(run.id)) continue;
+      prefetchedRunIds.current.add(run.id);
+
+      // 1. Run detail (used by RunResultsPanel + ExperimentsTab).
+      qc.prefetchQuery({
+        queryKey: keys.ml.runs.detail(run.id),
+        queryFn: () => fetchRunDetail(run.id),
+        staleTime: 60_000,
+      }).then(() => {
+        // 2. Once the detail is cached, walk its artifacts and prefetch
+        //    each JSON one (signed URL + body). Cards inside the
+        //    Experiments + Overview tabs read from the same cache key
+        //    via `useRunArtifactJson` and will hit immediately.
+        const detail = qc.getQueryData<RunDetailResponse>(keys.ml.runs.detail(run.id));
+        if (!detail?.artifacts) return;
+        for (const art of detail.artifacts) {
+          if (!JSON_KINDS.has(art.artifact_kind)) continue;
+          qc.prefetchQuery({
+            queryKey: keys.ml.runs.artifact(run.id, art.id),
+            queryFn: () => fetchRunArtifactJson(run.id, art.id),
+            staleTime: 5 * 60_000,
+          }).catch(() => { /* artifact body fetch is best-effort */ });
+        }
+      }).catch(() => {
+        // Detail fetch failed (most often a stale runId from a deleted
+        // row). Unmark so a later retry can have another go.
+        prefetchedRunIds.current.delete(run.id);
+      });
+    }
+  }, [trainingRuns, qc]);
+
+  // Deep-link from recents / omnisearch / file browser.
+  const hydratedDeepRef = useRef<string | null>(null);
+  const [pendingDetailView, setPendingDetailView] = useState(false);
+  useEffect(() => {
+    const fileId = deepState?.mlModelFileId;
+    if (!fileId || typeof fileId !== 'string') return;
+    if (hydratedDeepRef.current === fileId) return;
+    hydratedDeepRef.current = fileId;
+    setPendingDetailView(true);
+    const meta = deepState?.mlModelMetadata ?? {};
+    setCurrentModel({
+      id: fileId,
+      name: deepState?.mlModelName ?? 'ML Model',
+      purpose: meta.ml_purpose ?? 'classification',
+      description: meta.description ?? '',
+      location: {
+        projectId: deepState?.mlModelProjectId ?? '',
+        projectName: '',
+        folderId: null,
+        folderPath: '',
+      },
+      createdAt: new Date().toISOString(),
+    });
+  }, [deepState?.mlModelFileId, deepState?.mlModelName, deepState?.mlModelProjectId, deepState?.mlModelMetadata]);
+
+  const hasTerminalRun = trainingRuns.some(
+    (r) => r.status === 'succeeded' || r.status === 'failed',
+  );
+  useEffect(() => {
+    if (!pendingDetailView || !configsResolved) return;
+    setPendingDetailView(false);
+    if (!hasConfig) return;
+    if (hasTerminalRun) {
+      setShowModelDetail(true);
+      setShowWizard(false);
+    }
+  }, [pendingDetailView, configsResolved, hasConfig, hasTerminalRun]);
 
   // Dev shortcut: pull (or create) the scratch model on first mount.
   useEffect(() => {
@@ -272,7 +481,25 @@ export default function MLClassicTab({ userId }: MLClassicTabProps) {
 
   const handleCreated = useCallback((model: CreatedMLModel) => {
     setCurrentModel(model);
-  }, []);
+    trackRecent({
+      key: `training_run:${model.id}`,
+      iconType: 'studio',
+      iconName: 'learning',
+      label: model.name,
+      path: `Training Studio > ${model.name}`,
+      color: '#8B5CF6',
+      nav: {
+        viewType: 'studio',
+        viewLabel: model.name,
+        deepState: {
+          mlModelFileId: model.id,
+          mlModelName: model.name,
+          mlModelProjectId: model.location.projectId,
+          mlModelMetadata: { ml_purpose: model.purpose, description: model.description },
+        },
+      },
+    });
+  }, [trackRecent]);
 
   const handleDiscard = useCallback(() => {
     // In dev mode keep reusing the same scratch model — no re-create
@@ -284,15 +511,70 @@ export default function MLClassicTab({ userId }: MLClassicTabProps) {
     setShowModelDetail(false);
   }, []);
 
-  const handleRunSubmitted = useCallback((run: TrainingRun) => {
-    setRichRuns((prev) => [run, ...prev]);
-    // Phase 5.2 — invalidate the workspace-runs cache so the next
-    // refetch picks up the newly-inserted row and the server status
-    // takes over from the optimistic local one.
+  // The wizard's "Save changes" now persists a configuration version
+  // AND inserts a pending run row (no BullMQ enqueue). Bounce back to
+  // the overview and invalidate BOTH the configurations and runs
+  // queries — otherwise the runs feed lags up to 5s behind the new
+  // pending row and the blue button thinks there's nothing to start.
+  const handleConfigurationSaved = useCallback(() => {
+    qc.invalidateQueries({ queryKey: ['ml', 'models', currentModel?.id, 'configurations'] });
     qc.invalidateQueries({ queryKey: keys.ml.runs.all });
     setShowWizard(false);
     setShowModelDetail(false);
-  }, [qc]);
+  }, [qc, currentModel?.id]);
+
+  // Blue button. Foundry-parity flow: every Save creates a pending run
+  // row (no BullMQ); the blue button just enqueues the BullMQ job so
+  // the row transitions queued → running. We DO NOT silently create a
+  // second row when the pending isn't visible yet — that produced the
+  // "two rows for one save" bug. Instead surface a transient error so
+  // the user retries once the runs feed has caught up.
+  const handleStartTrainingRun = useCallback(async () => {
+    if (!currentModel || !latestConfiguration || startingRun) return;
+    setStartingRun(true);
+    try {
+      // Re-fetch runs synchronously so we don't race the 5s poll
+      // interval — if the user clicked the blue button right after
+      // Save, trainingRuns may still be stale.
+      await qc.invalidateQueries({ queryKey: keys.ml.runs.all });
+
+      const pending = trainingRuns.find(
+        (r) => r.status === 'queued' && r.configurationVersion === latestConfiguration.version,
+      );
+
+      if (!pending) {
+        toast.error('No queued run found', {
+          description: 'Save your configuration first, then click Start training run.',
+          duration: 6000,
+        });
+        return;
+      }
+
+      const res = await fetch(`/api/ml/runs/${encodeURIComponent(pending.id)}/start`, {
+        method: 'POST',
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const code: string = body?.error ?? 'submission_failed';
+        const message: string = body?.message ?? `HTTP ${res.status}`;
+        if (code === 'WORKSPACE_TRAINING_BUSY') {
+          toast.error('Workspace busy', {
+            description: 'Another training run is already in progress. Wait for it to finish before starting a new one.',
+            duration: 6000,
+          });
+        } else {
+          toast.error('Failed to start training', { description: `${code}: ${message}` });
+        }
+        return;
+      }
+      qc.invalidateQueries({ queryKey: keys.ml.runs.all });
+      toast.success('Training started', { description: pending.versionName });
+    } catch (e: any) {
+      toast.error('Failed to start training', { description: e?.message || 'Unknown error' });
+    } finally {
+      setStartingRun(false);
+    }
+  }, [currentModel, latestConfiguration, trainingRuns, startingRun, qc]);
 
   if (DEV_SKIP_CREATE_MODAL && !currentModel) {
     return (
@@ -324,36 +606,44 @@ export default function MLClassicTab({ userId }: MLClassicTabProps) {
     );
   }
 
-  const hasRuns = trainingRuns.length > 0;
-  const inOverview = hasRuns && !showWizard && !showModelDetail;
-  const inDetail   = hasRuns && !showWizard && showModelDetail;
+  // Overview is the canonical surface once the user has saved at least
+  // one configuration (Foundry-parity: editing the config is a separate
+  // gesture from starting a run). Until then the wizard is the only
+  // thing visible — there's nothing to "overview" yet.
+  const inOverview = configsResolved && hasConfig && !showWizard && !showModelDetail;
+  const inDetail   = configsResolved && hasConfig && !showWizard && showModelDetail;
+  const inWizard   = configsResolved && (!hasConfig || showWizard);
 
   return (
     <div className={styles.container}>
-      {/* Wizard stays mounted so step state survives overview/detail ↔ wizard switches */}
-      <div
-        style={{
-          display: (!hasRuns || showWizard) ? 'flex' : 'none',
-          flex: 1,
-          minHeight: 0,
-          flexDirection: 'column',
-        }}
-      >
-        <MLModelWizard
-          userId={userId}
-          model={currentModel}
-          onDiscard={handleDiscard}
-          onRunSubmitted={handleRunSubmitted}
-          existingVersionNames={trainingRuns.map(r => r.versionName)}
-        />
-      </div>
+      {/* Conditional mount avoids the wizard flashing for a frame while
+          the configurations query is in flight on first load. */}
+      {inWizard && (
+        <div style={{ display: 'flex', flex: 1, minHeight: 0, flexDirection: 'column' }}>
+          <MLModelWizard
+            // Remount when the latest saved configuration changes so the
+            // form re-initialises from the new blob. Without the key the
+            // wizard would keep stale defaults from a previous session.
+            key={latestConfiguration?.id ?? 'new'}
+            userId={userId}
+            model={currentModel}
+            onDiscard={handleDiscard}
+            onConfigurationSaved={handleConfigurationSaved}
+            existingVersionNames={configurations.map((c) => c.name)}
+            initialConfig={latestConfiguration?.config ?? null}
+          />
+        </div>
+      )}
 
       {inOverview && (
         <MLModelOverview
           model={currentModel}
           runs={trainingRuns}
           onEditConfiguration={() => setShowWizard(true)}
-          onStartNewRun={() => setShowWizard(true)}
+          onStartNewRun={handleStartTrainingRun}
+          startingRun={startingRun}
+          canStartRun={hasConfig && !startingRun}
+          configPreview={configPreview}
           onViewModel={() => setShowModelDetail(true)}
         />
       )}

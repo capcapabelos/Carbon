@@ -185,6 +185,11 @@ export default function StudioTab({ deepState }: { deepState?: Record<string, an
   const [runs, setRuns] = useState<TrainingRun[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
+  // Auto-switch to ml-classic when deep-linking to an ML model from search/recents.
+  useEffect(() => {
+    if (deepState?.mlModelFileId) setTopTab('ml-classic');
+  }, [deepState?.mlModelFileId]);
+
   const [selectedRun, setSelectedRun] = useState<TrainingRun | null>(null);
   const [detailTab, setDetailTab] = useState<DetailTab>('overview');
   const [showWizard, setShowWizard] = useState(false);
@@ -1035,7 +1040,7 @@ export default function StudioTab({ deepState }: { deepState?: Record<string, an
 
       {/* ML Classic stays mounted across tab switches so modal state persists */}
       <div style={{ display: topTab === 'ml-classic' ? 'flex' : 'none', flex: 1, minHeight: 0, flexDirection: 'column' }}>
-        <MLClassicTab userId={userId} />
+        <MLClassicTab userId={userId} deepState={deepState} />
       </div>
 
       {showWizard && (

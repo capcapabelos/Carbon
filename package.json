@@ -8,7 +8,7 @@
     "vercel-build": "NODE_OPTIONS='--max-old-space-size=8192' next build --webpack",
     "start": "next start",
     "lint": "next lint",
-    "workers": "tsx scripts/start-workers.ts",
+    "workers": "dotenv -e .env.local -- tsx scripts/start-workers.ts",
     "bull-board": "dotenv -e .env.local -- tsx scripts/bull-board-server.ts",
     "redis:start": "docker-compose up -d redis",
     "redis:stop": "docker-compose down",

@@ -212,6 +212,40 @@
   box-shadow: 0 0 0 2px rgba(76, 144, 240, 0.15);
 }
 
+/* Error state — used when the chosen name collides with a sibling
+   training_run in the selected location. */
+.inputError {
+  border-color: #db3737;
+}
+.inputError:focus {
+  border-color: #db3737;
+  box-shadow: 0 0 0 2px rgba(219, 55, 55, 0.18);
+}
+:global(.dark) .inputError {
+  border-color: #ef6868;
+}
+:global(.dark) .inputError:focus {
+  border-color: #ef6868;
+  box-shadow: 0 0 0 2px rgba(239, 104, 104, 0.18);
+}
+
+.fieldHint {
+  font-size: 12px;
+  color: #5c7080;
+  margin-top: 2px;
+}
+:global(.dark) .fieldHint { color: #8a9ba8; }
+
+.fieldError {
+  font-size: 12px;
+  color: #db3737;
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+:global(.dark) .fieldError { color: #ef6868; }
+
 /* ─── Location row ─── */
 .locationRow {
   display: flex;

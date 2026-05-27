@@ -126,9 +126,16 @@ export function deriveRocCurve(
 // ─────────────────────────────────────────────────────────────────
 
 const styleEmpty: React.CSSProperties = {
+  height: 200,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  background: '#f7f8fa',
+  borderRadius: 4,
   fontSize: 13,
-  color: '#8a9ba8',
-  fontStyle: 'italic',
+  color: '#5c7080',
+  textAlign: 'center',
+  padding: 16,
 };
 
 function NotReady({ message }: { message: string }) {

@@ -62,12 +62,22 @@ export async function GET(
         .order('created_at'),
     ]);
 
+    const _debug = {
+      metricsError: metricsRes.error?.message ?? null,
+      metricsCount: metricsRes.data?.length ?? 0,
+      artifactsError: artifactsRes.error?.message ?? null,
+      artifactsCount: artifactsRes.data?.length ?? 0,
+      paramsError: paramsRes.error?.message ?? null,
+      paramsCount: paramsRes.data?.length ?? 0,
+    };
+
     return NextResponse.json({
       run,
       snapshot: snapshotRes.data ?? null,
       params: paramsRes.data ?? [],
       metrics: metricsRes.data ?? [],
       artifacts: artifactsRes.data ?? [],
+      _debug,
     });
   });
 }
@@ -186,13 +196,13 @@ export async function DELETE(
       );
     }
 
-    // Best-effort BullMQ removal. The worker uses jobId = `ml-run:${id}`
+    // Best-effort BullMQ removal. The worker uses jobId = `ml-run-${id}`
     // (deterministic per createTrainingRun); removing the job stops
     // queued work immediately. If the job is already active, BullMQ
     // returns false and we log but don't fail the cancel.
     try {
       const queue = getMLTrainingQueue();
-      const jobId = existing.bullmq_job_id ?? `ml-run:${runId}`;
+      const jobId = existing.bullmq_job_id ?? `ml-run-${runId}`;
       const job = await queue.getJob(jobId);
       if (job) {
         const removed = await job.remove().catch(() => false);

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useCallback, useRef } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
@@ -43,15 +43,61 @@ export default function CreateMLModelModal({ userId, initialName, initialDesc, o
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const canSave = name.trim().length > 0 && location !== null && !saving;
+  // ─── Live duplicate-name validation ─────────────────────────────
+  // When the user picks a location, we fetch the active training_run
+  // siblings under that (projectId, parentId) and keep their names
+  // (lower-cased) in a Set. The Save button mirrors the DB partial
+  // unique index — disabled when `name` collides. Server still
+  // validates (409 path) as the source of truth; this layer just
+  // turns "blind submit → toast error" into "instant red border".
+  const [siblingNames, setSiblingNames] = useState<Set<string>>(new Set());
+  const [siblingsLoading, setSiblingsLoading] = useState(false);
+
+  useEffect(() => {
+    if (!location) {
+      setSiblingNames(new Set());
+      return;
+    }
+    const ac = new AbortController();
+    setSiblingsLoading(true);
+    const params = new URLSearchParams({ projectId: location.projectId });
+    if (location.folderId) params.set('parentId', location.folderId);
+    fetch(`/api/projects?${params.toString()}`, { signal: ac.signal })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (!data?.files) return;
+        const names = new Set<string>();
+        for (const f of data.files as Array<{ name: string; type: string }>) {
+          if (f?.type === 'training_run' && typeof f.name === 'string') {
+            names.add(f.name.trim().toLowerCase());
+          }
+        }
+        setSiblingNames(names);
+      })
+      .catch((err) => {
+        // Aborted fetches when location changes mid-flight are expected
+        // — surface anything else so silent failures don't mask the
+        // collision check.
+        if (err?.name !== 'AbortError') {
+          console.warn('[CreateMLModelModal] siblings lookup failed:', err);
+        }
+      })
+      .finally(() => setSiblingsLoading(false));
+    return () => ac.abort();
+  }, [location]);
+
+  const trimmedName = name.trim();
+  const nameCollides =
+    trimmedName.length > 0 && siblingNames.has(trimmedName.toLowerCase());
+  const canSave =
+    trimmedName.length > 0 && location !== null && !saving && !nameCollides;
   const savingRef = useRef(false);
 
   const handleSave = useCallback(async () => {
-    if (savingRef.current || !location || !name.trim()) return;
+    if (savingRef.current || !location || !trimmedName || nameCollides) return;
     savingRef.current = true;
     setSaving(true);
     try {
-      const trimmedName = name.trim();
       const metadata = {
         model_type: 'classical',
         ml_purpose: purpose,
@@ -81,7 +127,20 @@ export default function CreateMLModelModal({ userId, initialName, initialDesc, o
       });
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to save');
+        // Race-condition backstop: another tab inserted the same
+        // name between the siblings-list fetch and our POST. Fold
+        // the collision into the live state so the input flips red
+        // without needing a manual refresh.
+        if (resp.status === 409 && err?.error === 'name_in_use') {
+          setSiblingNames(prev => {
+            const next = new Set(prev);
+            next.add(trimmedName.toLowerCase());
+            return next;
+          });
+          toast.error('A model with that name already exists at this path.');
+          return;
+        }
+        throw new Error(err.message || err.error || 'Failed to save');
       }
       const data = await resp.json();
       const file = data.file;
@@ -99,10 +158,11 @@ export default function CreateMLModelModal({ userId, initialName, initialDesc, o
     } catch (err: any) {
       console.error('[CreateMLModelModal] save error:', err);
       toast.error(err?.message || 'Failed to save model');
+    } finally {
       savingRef.current = false;
       setSaving(false);
     }
-  }, [name, desc, location, purpose, userId, onCreated]);
+  }, [trimmedName, nameCollides, desc, location, purpose, userId, onCreated]);
 
   return (
     <>
@@ -147,13 +207,21 @@ export default function CreateMLModelModal({ userId, initialName, initialDesc, o
             <div className={m.field}>
               <label className={m.label}>File name</label>
               <input
-                className={m.input}
+                className={`${m.input}${nameCollides ? ` ${m.inputError}` : ''}`}
                 placeholder="Enter a name…"
                 value={name}
                 onChange={e => setName(e.target.value)}
                 autoFocus
+                aria-invalid={nameCollides || undefined}
                 onKeyDown={e => { if (e.key === 'Enter' && canSave) handleSave(); }}
               />
+              {nameCollides ? (
+                <div className={m.fieldError} role="alert">
+                  A model named &quot;{trimmedName}&quot; already exists in this folder.
+                </div>
+              ) : location && siblingsLoading ? (
+                <div className={m.fieldHint}>Checking name availability…</div>
+              ) : null}
             </div>
 
             <div className={m.field}>

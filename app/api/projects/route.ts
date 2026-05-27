@@ -807,6 +807,18 @@ const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'ob
     .single();
 
   if (error) {
+    // 23505 = unique_violation. Today the only partial unique on
+    // project_files is ux_project_files_training_run_path
+    // (migration 20261105) — surfaces as 409 so the wizard can
+    // show "name already in use" without parsing the message. If
+    // future partial uniques land on other types we generalise
+    // the trigger here.
+    if ((error as any).code === '23505') {
+      return NextResponse.json(
+        { error: 'name_in_use', message: 'A file with that name already exists at this path.' },
+        { status: 409 },
+      );
+    }
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 

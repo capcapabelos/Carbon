@@ -89,9 +89,22 @@ export default function PlotShell({
     [style],
   );
 
+  // Cast: PlotShell intentionally types `data`/`layout`/`config` as
+  // unknown so callers don't have to import plotly's heavy `Data`/
+  // `Layout` types just to pass a literal. The runtime contract is
+  // identical — plotly validates the shapes itself and renders
+  // partially-invalid traces gracefully.
+  const PlotComponent = Plot as unknown as React.ComponentType<{
+    data: unknown;
+    layout?: unknown;
+    config?: unknown;
+    style?: React.CSSProperties;
+    useResizeHandler?: boolean;
+  }>;
+
   return (
     <div role="img" aria-label={ariaLabel ?? 'chart'} style={mergedStyle}>
-      <Plot
+      <PlotComponent
         data={data}
         layout={mergedLayout}
         config={mergedConfig}
