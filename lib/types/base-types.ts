@@ -255,23 +255,24 @@ for (const [alias, canonical] of Object.entries(ALIAS_TO_CANONICAL)) {
 }
 
 // ── DB type normalization ──────────────────────────────────────
-// Converts raw database column types to canonical base type values.
-// Used during dataset ingestion and schema inference.
+// Delegates to the adapter type registry (Capa 1) when an adapter
+// prefix is present (e.g. 'postgres:int8'). Falls back to the
+// ALIAS_TO_CANONICAL map + legacy pattern matching for unnamespaced
+// types. New code should use resolveAdapterType() directly.
+
+import { resolveAdapterType } from './adapter-type-registry';
 
 export function normalizeDbType(raw: string): string {
-  // Adapter outputs are sometimes namespaced (e.g. polling worker's
-  // postgres adapter emits 'postgres:int8', mysql:'int4', oracle:
-  // 'NUMBER'). Strip a leading `<word>:` prefix so the alias lookup
-  // and the pattern matchers below see only the type token. Without
-  // this, 'postgres:int8' falls through `t === 'int8'` and lands on
-  // the generic `t.includes('int')` → 'Integer' branch, when the
-  // correct answer is 'Long'.
-  const t = raw.toLowerCase().trim().replace(/^[a-z]+:/, '');
+  const prefixMatch = raw.match(/^([a-z]+):/i);
+  if (prefixMatch) {
+    return resolveAdapterType(prefixMatch[1], raw);
+  }
 
-  // Direct alias hit
+  const t = raw.toLowerCase().trim();
+
   if (ALIAS_TO_CANONICAL[t]) return ALIAS_TO_CANONICAL[t];
 
-  // Pattern matching for compound types
+  // Legacy pattern matching for callers that don't pass adapter prefix
   if (t.includes('varchar') || t.includes('char') || t.includes('text') || t === 'citext' || t === 'name') return 'String';
   if (t.includes('serial')) return t.includes('big') ? 'Long' : 'Integer';
   if (t.includes('smallint') || t.includes('tinyint') || t === 'int2') return 'Short';
@@ -292,36 +293,16 @@ export function normalizeDbType(raw: string): string {
   if (t === 'uuid') return 'UUID';
   if (t.includes('vector') || t.includes('embedding')) return 'Vector';
 
-  return 'String'; // safe fallback
+  return 'String';
 }
 
 // ── Value inference ────────────────────────────────────────────
-// Infers a canonical base type from sample values.
+// Delegates to inferTypeStrict (Capa 2) from the adapter type registry.
+// Kept for backward compatibility — new code should use inferTypeStrict
+// or inferSchemaFromRows directly.
+
+import { inferTypeStrict } from './adapter-type-registry';
 
 export function inferType(values: any[]): string {
-  if (values.length === 0) return 'String';
-
-  const types = values.map(v => {
-    if (typeof v === 'number') return Number.isInteger(v) ? 'Integer' : 'Double';
-    if (typeof v === 'boolean') return 'Boolean';
-    if (typeof v === 'string') {
-      if (/^\d{4}-\d{2}-\d{2}T/.test(v)) return 'Timestamp';
-      if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return 'Date';
-      if (/^\d{2}:\d{2}/.test(v)) return 'Time';
-      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return 'Email';
-      if (/^https?:\/\//.test(v)) return 'URL';
-      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) return 'UUID';
-      if (/^[\+]?[(]?[0-9]{1,4}[)]?[-\s./0-9]{6,}$/.test(v)) return 'Phone';
-      if (/^-?\d+$/.test(v) && v.length < 15) return 'Integer';
-      if (/^-?\d+(\.\d+)?$/.test(v) && v.length < 20) return 'Double';
-      return 'String';
-    }
-    if (Array.isArray(v)) return 'Array';
-    if (typeof v === 'object' && v !== null) return 'Object';
-    return 'String';
-  });
-
-  const freq: Record<string, number> = {};
-  for (const t of types) freq[t] = (freq[t] || 0) + 1;
-  return Object.entries(freq).sort((a, b) => b[1] - a[1])[0][0];
+  return inferTypeStrict(values);
 }
