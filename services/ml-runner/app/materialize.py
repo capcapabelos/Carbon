@@ -342,53 +342,61 @@ async def _stream_rows_to_parquet(
 
 
 def _coerce_row(row: dict, arrow_schema: pa.Schema) -> dict:
-    """Coerce every value to the type PyArrow expects for its field.
+    """Build a clean dict with ONLY schema fields, coerced to the right type.
 
-    Handles:
-    - dicts / lists / sets / tuples → JSON string
-    - str in an int/float column → parse or null
-    - int in a string column → str()
-    - exotic types → str()
+    Keys not in the schema are dropped. This prevents PyArrow from
+    choking on extra columns with incompatible types.
     """
     import json as _json
-    out = dict(row)
+    schema_names = {f.name for f in arrow_schema}
+    out: dict = {}
     for field in arrow_schema:
-        val = out.get(field.name)
+        val = row.get(field.name)
         if val is None:
+            out[field.name] = None
             continue
 
         if isinstance(val, (dict, list, tuple, set)):
             out[field.name] = _json.dumps(val, default=str)
             continue
 
-        if pa.types.is_integer(field.type):
-            if not isinstance(val, int):
+        # bool check BEFORE int — Python bool is subclass of int
+        if pa.types.is_boolean(field.type):
+            if isinstance(val, bool):
+                out[field.name] = val
+            elif isinstance(val, str):
+                out[field.name] = val.lower() in ("true", "1", "yes")
+            else:
+                out[field.name] = bool(val)
+        elif pa.types.is_integer(field.type):
+            if isinstance(val, bool):
+                out[field.name] = int(val)
+            elif isinstance(val, int):
+                out[field.name] = val
+            else:
                 _log_coercion(field.name, field.type, type(val).__name__)
                 try:
-                    out[field.name] = int(val)
+                    out[field.name] = int(float(val))
                 except (ValueError, TypeError):
                     out[field.name] = None
         elif pa.types.is_floating(field.type):
-            if not isinstance(val, (int, float)):
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                out[field.name] = float(val)
+            else:
                 _log_coercion(field.name, field.type, type(val).__name__)
                 try:
                     out[field.name] = float(val)
                 except (ValueError, TypeError):
                     out[field.name] = None
-        elif pa.types.is_boolean(field.type):
-            if not isinstance(val, bool):
-                if isinstance(val, str):
-                    out[field.name] = val.lower() in ("true", "1", "yes")
-                else:
-                    out[field.name] = bool(val)
         elif pa.types.is_string(field.type) or pa.types.is_large_string(field.type):
-            if not isinstance(val, str):
-                out[field.name] = str(val)
+            out[field.name] = str(val) if not isinstance(val, str) else val
         elif pa.types.is_timestamp(field.type):
             if isinstance(val, str):
-                pass  # PyArrow parses ISO strings natively
-            elif not isinstance(val, (int, float)):
+                out[field.name] = val
+            else:
                 out[field.name] = str(val)
+        else:
+            out[field.name] = str(val)
 
     return out
 
