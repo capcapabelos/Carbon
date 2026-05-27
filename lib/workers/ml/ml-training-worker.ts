@@ -141,10 +141,14 @@ async function processJob(
   job: Job<MLTrainingJobData>,
 ): Promise<ProcessTrainingRunResult> {
   const { runId } = job.data;
-  workerLogger.info({ jobId: job.id, runId }, '[MLTraining] Job picked up');
+  const configVersion = (await fetchRun(runId))?.config_version ?? 1;
+  workerLogger.info(
+    { jobId: job.id, runId, configVersion, runner: getRunner(configVersion).name, ML_RUNNER: process.env.ML_RUNNER, ML_RUNNER_URL: process.env.ML_RUNNER_URL ? '✓' : '✗' },
+    '[MLTraining] Job picked up',
+  );
   const result = await processTrainingRun(runId, productionDeps);
   workerLogger.info(
-    { jobId: job.id, ...result, runner: getRunner().name },
+    { jobId: job.id, ...result, runner: getRunner(configVersion).name },
     `[MLTraining] ${result.status === 'succeeded' ? '✅' : 'ℹ️'} ${result.status}`,
   );
   return result;

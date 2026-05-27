@@ -213,6 +213,7 @@ export async function processTrainingRun(
   try {
     result = await runner.run(input);
   } catch (err: unknown) {
+    console.error(`[MLTraining] runner.run() threw for runId=${runId}:`, err instanceof Error ? err.message : err);
     if (cancelPoll !== null) clearInterval(cancelPoll);
     return await handleRunnerFailure(runId, err, {
       externalLifecycle,
