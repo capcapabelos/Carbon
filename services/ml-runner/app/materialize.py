@@ -414,31 +414,75 @@ def _log_coercion(col_name: str, expected_type: pa.DataType, actual_type: str) -
         )
 
 
+_PANDAS_DTYPE_MAP: dict[str, str] = {
+    "int64": "Int64", "int32": "Int32", "int16": "Int16",
+    "float64": "Float64", "float32": "Float32",
+    "bool": "boolean",
+}
+
+
 def _flush_batch(
     writer: pq.ParquetWriter,
     rows: list[dict],
     arrow_schema: pa.Schema,
 ) -> None:
-    """Convert a list of dicts to a RecordBatch and write it. Wraps
-    pyarrow's :class:`pa.ArrowInvalid` in :class:`WriteError`."""
+    """Convert rows → pandas DataFrame → Arrow RecordBatch.
+
+    Pandas handles mixed types (str in int column → NaN → nullable Int64)
+    far more gracefully than PyArrow's from_pylist.
+    """
+    import json as _json
+    import pandas as pd
+
+    col_names = [f.name for f in arrow_schema]
+
     try:
-        coerced = [_coerce_row(r, arrow_schema) for r in rows]
-        batch = pa.RecordBatch.from_pylist(coerced, schema=arrow_schema)
-    except (pa.ArrowInvalid, pa.ArrowTypeError, TypeError) as err:
-        # Log the first offending row for diagnosis
-        for i, row in enumerate(coerced):
-            for field in arrow_schema:
-                v = row.get(field.name)
-                if v is not None and not isinstance(v, (int, float, str, bool)):
-                    logger.error(
-                        "parquet coercion failed",
-                        extra={
-                            "row_idx": i, "column": field.name,
-                            "expected": str(field.type),
-                            "actual_type": type(v).__name__,
-                            "actual_value": repr(v)[:200],
-                        },
-                    )
+        # 1. Build raw rows with only schema columns, complex → json string
+        clean_rows = []
+        for row in rows:
+            clean: dict = {}
+            for name in col_names:
+                val = row.get(name)
+                if isinstance(val, (dict, list, tuple, set)):
+                    val = _json.dumps(val, default=str)
+                clean[name] = val
+            clean_rows.append(clean)
+
+        # 2. Load into pandas — infers types loosely, never crashes
+        df = pd.DataFrame(clean_rows, columns=col_names)
+
+        # 3. Coerce each column to the declared Arrow type via pandas nullable dtypes
+        for field in arrow_schema:
+            if field.name not in df.columns:
+                df[field.name] = None
+                continue
+
+            if pa.types.is_integer(field.type):
+                df[field.name] = pd.to_numeric(df[field.name], errors="coerce")
+                df[field.name] = df[field.name].astype("Int64")
+            elif pa.types.is_floating(field.type):
+                df[field.name] = pd.to_numeric(df[field.name], errors="coerce")
+                df[field.name] = df[field.name].astype("Float64")
+            elif pa.types.is_boolean(field.type):
+                col = df[field.name]
+                if col.dtype == object:
+                    col = col.map(lambda v: (
+                        None if v is None or (isinstance(v, float) and pd.isna(v))
+                        else bool(v) if isinstance(v, (bool, int))
+                        else str(v).lower() in ("true", "1", "yes") if isinstance(v, str)
+                        else bool(v)
+                    ))
+                df[field.name] = col.astype("boolean")
+            elif pa.types.is_timestamp(field.type):
+                df[field.name] = pd.to_datetime(df[field.name], errors="coerce", utc=True)
+            else:
+                df[field.name] = df[field.name].astype(str).where(df[field.name].notna(), None)
+
+        # 4. Convert to Arrow via pandas (respects nullable dtypes)
+        table = pa.Table.from_pandas(df, schema=arrow_schema, safe=False)
+        batch = table.to_batches()[0] if table.num_rows > 0 else pa.RecordBatch.from_pylist([], schema=arrow_schema)
+
+    except Exception as err:
         raise WriteError(f"row batch failed schema validation: {err}") from err
 
     try:
