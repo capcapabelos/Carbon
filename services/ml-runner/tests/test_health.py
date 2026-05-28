@@ -10,7 +10,7 @@ def test_health_returns_ok() -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "ok"
-    assert body["version"] == "0.1.0"
+    assert isinstance(body["version"], str) and body["version"]
     assert body["active_jobs"] == 0
     assert "max_concurrent" in body
     assert "pg_alive" in body

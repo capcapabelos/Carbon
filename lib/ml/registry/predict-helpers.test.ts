@@ -120,7 +120,8 @@ describe('deriveTaskFromAlgorithm — full matrix', () => {
   });
 
   it('covers every entry in ALGORITHM_TO_TASK (no missing keys)', () => {
-    expect(Object.keys(ALGORITHM_TO_TASK)).toHaveLength(12);
+    // 12 legacy adapters + 2 AutoGluon Node Trainer (tabular regressor + classifier).
+    expect(Object.keys(ALGORITHM_TO_TASK)).toHaveLength(14);
   });
 });
 

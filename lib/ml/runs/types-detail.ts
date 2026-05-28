@@ -27,6 +27,12 @@ export interface RunSummaryWire {
   dataset_snapshot_id: string;
   /** Phase 7.4 — model the run was spawned from. Null = unattached. */
   model_id: string | null;
+  /** BullMQ job id assigned when the run is enqueued for execution.
+   *  Null on placeholder runs that the configurations endpoint creates
+   *  on Save (the user must click "Start training" to enqueue). The UI
+   *  uses this to distinguish a real queued run from a placeholder so
+   *  the Start-training button doesn't lock itself out. */
+  bullmq_job_id: string | null;
   started_at: string | null;
   finished_at: string | null;
   duration_ms: number | null;
@@ -49,6 +55,8 @@ export interface RunRowWire {
   name: string;
   description: string | null;
   dataset_snapshot_id: string;
+  /** Model this run was spawned from. Null on legacy / unattached runs. */
+  model_id: string | null;
   config: unknown;
   purpose: 'forecast' | 'regression' | 'classification' | null;
   config_version: number;
@@ -68,6 +76,12 @@ export interface RunRowWire {
 export interface SnapshotRowWire {
   id: string;
   dataset_id: string;
+  /** Resolved from datasets.name (fallback: project_files.name).
+   *  Null when neither lookup succeeds. */
+  dataset_name?: string | null;
+  /** Resolved from datasets.file_id. Used by the Overview's
+   *  "Input datasets" row to deep-link to the Datasets tab. */
+  dataset_file_id?: string | null;
   version: number;
   row_count: number;
   schema_hash: string;

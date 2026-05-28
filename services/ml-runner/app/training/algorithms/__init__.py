@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from types import ModuleType
 
+from . import autogluon_tabular_classifier as _autogluon_tabular_classifier
+from . import autogluon_tabular_regressor as _autogluon_tabular_regressor
 from . import catboost_classifier as _catboost_classifier
 from . import catboost_regressor as _catboost_regressor
 from . import isolation_forest as _isolation_forest
@@ -38,6 +40,9 @@ from . import xgboost_regressor as _xgboost_regressor
 from ..errors import FitError
 
 ALGORITHMS: dict[str, ModuleType] = {
+    # AutoGluon — Node Trainer / wizard
+    "autogluon_tabular_classifier": _autogluon_tabular_classifier,
+    "autogluon_tabular_regressor": _autogluon_tabular_regressor,
     # Boosting
     "xgboost_classifier": _xgboost_classifier,
     "xgboost_regressor": _xgboost_regressor,

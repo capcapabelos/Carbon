@@ -23,6 +23,9 @@
 
 import React from 'react';
 import wiz from '@/app/(app)/[slug]/integraciones/integrations.module.css';
+import { useWorkspace } from '@/components/workspace/WorkspaceShell';
+import { renderDatasetIcon } from '@/lib/icons/dataset';
+import { renderPipelineIcon } from '@/lib/icons/pipeline';
 import { useRunDetail } from '@/lib/ml/runs/use-run-detail';
 import {
   findMetricSpec,
@@ -296,7 +299,11 @@ function BatchInferencePanel() {
         display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
         gap: 8, textAlign: 'center',
       }}>
-        {tab === 'pipeline' ? <PipelineNodesIcon /> : <PythonIcon />}
+        {tab === 'pipeline' ? (
+          <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+            {renderPipelineIcon(40)}
+          </span>
+        ) : <PythonIcon />}
         <div style={{ fontSize: 14, fontWeight: 600, color: '#1c2127', marginTop: 4 }}>
           {tab === 'pipeline' ? 'Run this model in pipeline builder' : 'Run this model in Python transforms'}
         </div>
@@ -400,18 +407,6 @@ function LiveInferenceQueryPanel() {
 }
 
 // ── Inline icons ────────────────────────────────────────────────
-
-function PipelineNodesIcon() {
-  return (
-    <svg width="56" height="40" viewBox="0 0 56 40" fill="none" stroke="#8a9ba8" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="14" width="14" height="12" rx="2" />
-      <rect x="21" y="4" width="14" height="12" rx="2" />
-      <rect x="21" y="24" width="14" height="12" rx="2" />
-      <rect x="39" y="14" width="14" height="12" rx="2" />
-      <path d="M17 20l4 -10M17 20l4 10M35 10l4 10M35 30l4 -10" />
-    </svg>
-  );
-}
 
 function PythonIcon() {
   return (
@@ -576,6 +571,52 @@ function SchemaColumn({
 // 3. Created from — Model Studio reference + input datasets
 // ─────────────────────────────────────────────────────────────────
 
+function DatasetLink({ dataset }: { dataset: { datasetId: string; datasetName: string | null; datasetFileId: string | null; snapshotVersion: number } }) {
+  const { navigateTo } = useWorkspace();
+
+  const open = (ev: React.MouseEvent) => {
+    ev.preventDefault();
+    navigateTo({
+      type: 'datasets',
+      label: 'Datasets',
+      deepState: {
+        selectedDatasetId: dataset.datasetId,
+        fileId: dataset.datasetFileId ?? undefined,
+      },
+    });
+  };
+
+  const label = dataset.datasetName ?? `${dataset.datasetId.slice(0, 8)}…`;
+  const tooltip = dataset.datasetName
+    ? `${dataset.datasetName} (${dataset.datasetId})`
+    : dataset.datasetId;
+
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }} title={tooltip}>
+      <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+        {renderDatasetIcon(14)}
+      </span>
+      <a
+        href="#"
+        onClick={open}
+        style={{
+          color: '#2d72d2',
+          textDecoration: 'none',
+          fontWeight: 500,
+          cursor: 'pointer',
+        }}
+        onMouseEnter={(e) => { (e.currentTarget as HTMLAnchorElement).style.textDecoration = 'underline'; }}
+        onMouseLeave={(e) => { (e.currentTarget as HTMLAnchorElement).style.textDecoration = 'none'; }}
+      >
+        {label}
+      </a>
+      <span style={{ color: '#8a9ba8', fontVariantNumeric: 'tabular-nums' }}>
+        · v{dataset.snapshotVersion}
+      </span>
+    </div>
+  );
+}
+
 function CreatedFromCard({ detail }: { detail: RunDetailResponse }) {
   const info = deriveCreatedFrom(detail);
   return (
@@ -598,14 +639,7 @@ function CreatedFromCard({ detail }: { detail: RunDetailResponse }) {
               No datasets attached
             </div>
           ) : info.inputDatasets.map((d) => (
-            <div key={d.datasetId} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#5c7080" strokeWidth="1.4">
-                <path d="M2 4h12v3H2zM2 9h12v3H2z" />
-              </svg>
-              <span style={{ color: '#1c2127', fontFamily: 'ui-monospace, monospace', fontSize: 12 }}>
-                {d.datasetId} · v{d.snapshotVersion}
-              </span>
-            </div>
+            <DatasetLink key={d.datasetId} dataset={d} />
           ))}
         </div>
       </div>
@@ -685,8 +719,12 @@ function Divider() {
 
 function ModelFilesCard({ detail }: { detail: RunDetailResponse }) {
   const files = deriveModelFiles(detail);
+  const runId = detail.run.id;
   return (
-    <Card title="Files">
+    <Card
+      title="Files"
+      action={files.length > 0 ? <DownloadAllButton runId={runId} /> : undefined}
+    >
       {files.length === 0 ? (
         <div style={{ color: '#8a9ba8', fontSize: 13 }}>
           No artifacts uploaded yet. They'll appear here once the training run completes.
@@ -701,6 +739,66 @@ function ModelFilesCard({ detail }: { detail: RunDetailResponse }) {
         </div>
       )}
     </Card>
+  );
+}
+
+function DownloadAllButton({ runId }: { runId: string }) {
+  const [busy, setBusy] = React.useState(false);
+
+  const handle = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/ml/runs/${encodeURIComponent(runId)}/files-zip`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({} as any));
+        throw new Error(body?.message || body?.error || `download failed (${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const disposition = res.headers.get('Content-Disposition') ?? '';
+      const m = /filename="([^"]+)"/.exec(disposition);
+      const filename = m?.[1] ?? `run-${runId.slice(0, 8)}-files.zip`;
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err: any) {
+      console.error('[Files download] failed:', err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={handle}
+      disabled={busy}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 6,
+        padding: '5px 12px',
+        border: '1px solid #dce0e5',
+        borderRadius: 4,
+        background: '#fff',
+        color: busy ? '#8a9ba8' : '#1c2127',
+        fontSize: 12,
+        fontWeight: 500,
+        cursor: busy ? 'wait' : 'pointer',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="8" cy="8" r="6.5" fill="#5c7080" stroke="none" />
+        <path d="M8 5v4.5M5.5 8L8 10.5 10.5 8" stroke="#fff" />
+      </svg>
+      {busy ? 'Preparing…' : 'Download'}
+    </button>
   );
 }
 
@@ -730,7 +828,6 @@ function InferenceConfigCard({ detail }: { detail: RunDetailResponse }) {
         <KvRow label="Container image" value={cfg.containerImage} mono />
         <KvRow label="Adapter version" value={cfg.adapterVersion} mono />
         <KvRow label="Engine" value={engine.engine} mono />
-        <KvRow label="Contract version" value={`v${engine.configVersion}`} mono />
       </div>
     </Card>
   );

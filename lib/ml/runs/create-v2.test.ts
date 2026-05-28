@@ -114,8 +114,12 @@ function makeFakeDb(overrides: Partial<{
         },
         insert(row: Record<string, unknown>) {
           insertedRows.push({ table, row });
-          const nextBuilder = {
-            select(): typeof nextBuilder { return nextBuilder; },
+          interface NextBuilder {
+            select(): NextBuilder;
+            single(): Promise<{ data: unknown; error: unknown }>;
+          }
+          const nextBuilder: NextBuilder = {
+            select() { return nextBuilder; },
             async single() { return db.insertResult; },
           };
           return nextBuilder;

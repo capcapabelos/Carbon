@@ -161,6 +161,7 @@ export type DeploymentHealthStatus = 'ok' | 'failed' | 'timeout';
 export interface DeploymentResources {
   cpu?: number;
   memory?: string;
+  min_replicas?: number;
   max_replicas?: number;
   require_gpu?: boolean;
 }

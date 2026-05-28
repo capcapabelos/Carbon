@@ -130,6 +130,9 @@ SupportedTask = Literal[
     "anomaly_detection",
 ]
 SupportedAlgorithm = Literal[
+    # AutoGluon — Node Trainer / Studio wizard (PR Live deployment)
+    "autogluon_tabular_classifier",
+    "autogluon_tabular_regressor",
     # Boosting (PR4.5.2)
     "xgboost_classifier",
     "xgboost_regressor",

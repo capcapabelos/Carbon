@@ -77,6 +77,8 @@ export function parseModelAtAlias(segment: string): ParsedModelAtAlias {
  * task-mismatch check only special-cases binary's class-count assertion.
  */
 export const ALGORITHM_TO_TASK: Record<SupportedAlgorithm, SupportedTask> = {
+  autogluon_tabular_classifier:     'multiclass_classification',
+  autogluon_tabular_regressor:      'regression',
   xgboost_classifier:               'multiclass_classification',
   xgboost_regressor:                'regression',
   lightgbm_classifier:              'multiclass_classification',

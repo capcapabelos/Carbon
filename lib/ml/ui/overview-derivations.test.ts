@@ -30,6 +30,7 @@ function makeDetail(overrides: Partial<RunDetailResponse> = {}): RunDetailRespon
       name: 'Test Run',
       description: null,
       dataset_snapshot_id: 'snap-1',
+      model_id: null,
       config: {
         purpose: 'regression',
         tabularColumnMapping: { target_col: 'sales', excluded_from_training: [] },
@@ -318,7 +319,7 @@ describe('deriveCreatedFrom', () => {
     expect(info.source.source).toBe('model_studio');
     expect(info.source.label).toBe('Model Studio');
     expect(info.inputDatasets).toEqual([
-      { datasetId: 'ds-1', snapshotVersion: 3 },
+      { datasetId: 'ds-1', datasetName: null, datasetFileId: null, snapshotVersion: 3 },
     ]);
   });
 

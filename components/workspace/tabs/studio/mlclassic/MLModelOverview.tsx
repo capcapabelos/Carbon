@@ -27,6 +27,11 @@ export interface TrainingRun {
   startedAt: string;          // ISO
   status: TrainingRunStatus;
   configurationVersion: number;
+  /** BullMQ job id — null on placeholder runs the configurations
+   *  endpoint creates on Save. The Start-training gating reads this:
+   *  status='queued' + bullmqJobId=null means "placeholder, user
+   *  hasn't actually started training yet, button stays enabled". */
+  bullmqJobId?: string | null;
 
   // Frozen snapshot
   purpose: MLPurpose;

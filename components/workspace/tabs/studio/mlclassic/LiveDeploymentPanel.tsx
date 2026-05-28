@@ -5,11 +5,11 @@
 // Foundry-parity Live deployment tab: three stacked cards driven by
 // the latest training run for the model.
 //
-//   1. Deployment details — status / Deployment RID / Build RID +
-//      "Start deployment" CTA. The deployment runtime itself isn't
-//      wired yet (no auto-promote-to-version pipeline), so the fields
-//      render as muted placeholders. Layout matches Foundry so swapping
-//      in real values later is purely data, not chrome.
+//   1. Deployment details — status / alias / version + "Start deployment"
+//      CTA. Opens the Runtime configuration modal (Scaling-only) and
+//      POSTs to /api/ml/models/<id>/deploy. Surfaces the resulting
+//      deployment_state chip + last health error inline so the operator
+//      can act on a failed probe without leaving the panel.
 //
 //   2. Live Inference — JSON input editor + Run button. Posts to the
 //      registered alias when one exists. When no alias has been
@@ -20,10 +20,26 @@
 //      dataset snapshot (deriveModelApi). Same code path the Overview
 //      tab uses, so the two views can't diverge.
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import wiz from '@/app/(app)/[slug]/integraciones/integrations.module.css';
+import { keys } from '@/lib/query/keys';
+import type {
+  DeploymentState,
+  ModelAlias,
+  ModelVersion,
+} from '@/lib/ml/registry';
 import { useRunDetail } from '@/lib/ml/runs/use-run-detail';
 import { deriveModelApi, type ModelApi } from '@/lib/ml/ui/overview-derivations';
+import { useModelAliases } from './useModelAliases';
+import DeploymentRuntimeConfigModal, {
+  type DeploymentRuntimeConfig,
+} from './DeploymentRuntimeConfigModal';
+
+const DEFAULT_DEPLOY_ALIAS = '@production';
+
+interface VersionsResponse { versions: ModelVersion[] }
 
 // ─────────────────────────────────────────────────────────────────
 // Layout primitives (same shape RunResultsPanel uses inline)
@@ -172,24 +188,229 @@ const styleOutputPane: React.CSSProperties = {
 // Sub-components
 // ─────────────────────────────────────────────────────────────────
 
-function DeploymentDetailsCard() {
+// ─────────────────────────────────────────────────────────────────
+// Deployment status visuals — one chip per DeploymentState the
+// ml_model_aliases.deployment_state CHECK constraint allows.
+// ─────────────────────────────────────────────────────────────────
+
+const STATE_LABEL: Record<DeploymentState, string> = {
+  pending: 'Pending',
+  starting: 'Starting',
+  ready: 'Ready',
+  degraded: 'Degraded',
+  disabled: 'Disabled',
+  failed: 'Failed',
+};
+
+const STATE_TONE: Record<DeploymentState, { bg: string; fg: string }> = {
+  pending:  { bg: 'rgba(138, 155, 168, 0.16)', fg: '#5c7080' },
+  starting: { bg: 'rgba(45, 114, 210, 0.12)',  fg: '#2d72d2' },
+  ready:    { bg: 'rgba(15, 153, 96, 0.14)',   fg: '#0d8050' },
+  degraded: { bg: 'rgba(217, 130, 43, 0.16)',  fg: '#bf7326' },
+  disabled: { bg: 'rgba(138, 155, 168, 0.20)', fg: '#5c7080' },
+  failed:   { bg: 'rgba(194, 48, 48, 0.14)',   fg: '#c23030' },
+};
+
+function StatusChip({ state }: { state: DeploymentState }) {
+  const tone = STATE_TONE[state];
+  return (
+    <span
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 6,
+        padding: '2px 10px',
+        borderRadius: 12,
+        background: tone.bg,
+        color: tone.fg,
+        fontSize: 12,
+        fontWeight: 500,
+        letterSpacing: 0.1,
+      }}
+    >
+      <span style={{ width: 6, height: 6, borderRadius: '50%', background: tone.fg }} />
+      {STATE_LABEL[state]}
+    </span>
+  );
+}
+
+interface DeploymentDetailsCardProps {
+  /** Resolved model id (== run.model_id when present). Null until the
+   *  run-detail fetch surfaces it. */
+  modelId: string | null;
+  /** The highest version number on this model (versions[0] from a
+   *  DESC-ordered listVersions). Only the latest version is deployable
+   *  from this panel — older versions are managed in the model's
+   *  Versions tab. Null when the model has no versions yet. */
+  latestVersion: ModelVersion | null;
+  /** The alias currently pointing at `latestVersion`, if any.
+   *  Carries deployment_state, health stamps, resources. */
+  currentAlias: ModelAlias | null;
+  /** The succeeded training run currently selected. When `latestVersion`
+   *  is null but `runId` is set + the run is succeeded with a model
+   *  artifact, the panel auto-publishes a version from the run before
+   *  deploying. */
+  runId: string | null;
+  /** True when the run is in a succeeded state. Used to gate the
+   *  auto-publish-on-deploy path. */
+  runIsSucceeded: boolean;
+}
+
+function DeploymentDetailsCard({
+  modelId, latestVersion, currentAlias, runId, runIsSucceeded,
+}: DeploymentDetailsCardProps) {
+  const qc = useQueryClient();
+  const [showModal, setShowModal] = useState(false);
+  const [deploying, setDeploying] = useState(false);
+
+  // Can-deploy logic: a version exists → deploy directly; otherwise we
+  // can auto-publish from a succeeded run.
+  const canAutoPublish = !!modelId && !latestVersion && !!runId && runIsSucceeded;
+  const canDeploy = !!modelId && (!!latestVersion || canAutoPublish);
+  const buttonTitle = !modelId
+    ? 'Run is not attached to a model — deploy is unavailable for unattached runs'
+    : !latestVersion && !canAutoPublish
+      ? 'No succeeded run available to publish.'
+      : currentAlias?.deploymentState === 'starting'
+        ? 'Deployment already starting'
+        : latestVersion
+          ? `Deploy v${latestVersion.version} to ${DEFAULT_DEPLOY_ALIAS}`
+          : `Publish & deploy current run to ${DEFAULT_DEPLOY_ALIAS}`;
+
+  const handleStart = useCallback(async (cfg: DeploymentRuntimeConfig) => {
+    if (!modelId) return;
+    // Close the modal immediately — the in-flight deployment is reflected
+    // on the panel's "Start deployment" button (spinner + "Starting…").
+    setShowModal(false);
+    setDeploying(true);
+    try {
+      // Always run the publish/self-heal step when we have a runId.
+      // The endpoint is idempotent: if a version already exists for this
+      // run, it's returned as-is. If the existing row points at a stale
+      // (non-canonical) artifact location, the endpoint copies the model
+      // to the canonical path and updates the row before returning.
+      let versionToDeploy = latestVersion;
+      if (runId) {
+        const pubRes = await fetch(
+          `/api/ml/models/${encodeURIComponent(modelId)}/versions/from-run`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ runId }),
+          },
+        );
+        if (!pubRes.ok) {
+          const body = await pubRes.json().catch(() => ({} as any));
+          throw new Error(body?.message || body?.error || `publish failed (${pubRes.status})`);
+        }
+        const pubData = await pubRes.json();
+        versionToDeploy = pubData.version as ModelVersion;
+        await qc.invalidateQueries({ queryKey: keys.ml.versions.list(modelId) });
+      }
+      if (!versionToDeploy) {
+        throw new Error('No version available to deploy.');
+      }
+
+      const res = await fetch(
+        `/api/ml/models/${encodeURIComponent(modelId)}/deploy`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            version: versionToDeploy.version,
+            alias: DEFAULT_DEPLOY_ALIAS,
+            resources: {
+              min_replicas: cfg.min_replicas,
+              max_replicas: cfg.max_replicas,
+            },
+          }),
+        },
+      );
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({} as any));
+        throw new Error(body?.message || body?.error || `deploy failed (${res.status})`);
+      }
+      const data = await res.json();
+      const probe = data?.probe;
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: keys.ml.aliases.list(modelId) }),
+        qc.invalidateQueries({ queryKey: keys.ml.versions.list(modelId) }),
+      ]);
+      if (probe?.status === 'ok') {
+        toast.success(`${DEFAULT_DEPLOY_ALIAS} → v${versionToDeploy.version}`, {
+          description: 'Deployment is ready to serve predictions.',
+          duration: 3500,
+        });
+      } else {
+        toast.error('Deployment probe failed', {
+          description: probe?.error ?? 'See deployment details for the runtime error.',
+          duration: 6000,
+        });
+      }
+    } catch (err) {
+      toast.error('Deploy failed', {
+        description: err instanceof Error ? err.message : String(err),
+        duration: 5000,
+      });
+    } finally {
+      setDeploying(false);
+    }
+  }, [modelId, latestVersion, runId, qc]);
+
   return (
     <section className={wiz.wizCard}>
       <div className={wiz.wizCardHeaderRow}>
         <h3 className={wiz.wizCardHeading} style={{ flex: 1 }}>Deployment details</h3>
-        <button type="button" style={styleStartBtnDisabled} title="Deployment runtime not yet wired" disabled>
-          <PlayIcon />
-          <span>Start deployment</span>
+        <button
+          type="button"
+          style={canDeploy ? styleStartBtn : styleStartBtnDisabled}
+          title={buttonTitle}
+          disabled={!canDeploy || deploying}
+          onClick={() => setShowModal(true)}
+        >
+          {deploying ? <SpinnerIcon /> : <PlayIcon />}
+          <span>{deploying ? 'Starting…' : 'Start deployment'}</span>
         </button>
+        <style>{`@keyframes ldp-spin { to { transform: rotate(360deg) } }`}</style>
       </div>
       <div style={styleDetailGrid}>
         <span style={styleDetailLabel}>Deployment status</span>
-        <span style={styleDetailMuted}>—</span>
-        <span style={styleDetailLabel}>Deployment RID</span>
-        <span style={styleDetailMuted}>—</span>
-        <span style={styleDetailLabel}>Build RID</span>
-        <span style={styleDetailMuted}>—</span>
+        <span>
+          {currentAlias
+            ? <StatusChip state={currentAlias.deploymentState} />
+            : <span style={styleDetailMuted}>Not deployed</span>}
+        </span>
+        <span style={styleDetailLabel}>Alias</span>
+        <span style={currentAlias ? undefined : styleDetailMuted}>
+          {currentAlias?.alias ?? DEFAULT_DEPLOY_ALIAS}
+        </span>
+        <span style={styleDetailLabel}>Version</span>
+        <span style={latestVersion ? undefined : styleDetailMuted}>
+          {latestVersion ? `v${latestVersion.version} (latest)` : '—'}
+        </span>
+        {currentAlias?.lastHealthError && (
+          <>
+            <span style={styleDetailLabel}>Last error</span>
+            <span style={{ color: '#c23030', fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: 12 }}>
+              {currentAlias.lastHealthError}
+            </span>
+          </>
+        )}
       </div>
+
+      {showModal && (
+        <DeploymentRuntimeConfigModal
+          busy={deploying}
+          initial={currentAlias?.resources
+            ? {
+                min_replicas: currentAlias.resources.min_replicas,
+                max_replicas: currentAlias.resources.max_replicas,
+              }
+            : undefined}
+          onClose={() => { if (!deploying) setShowModal(false); }}
+          onStart={handleStart}
+        />
+      )}
     </section>
   );
 }
@@ -408,6 +629,24 @@ function PlayIcon() {
   );
 }
 
+function SpinnerIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      style={{ animation: 'ldp-spin 0.8s linear infinite' }}
+      aria-hidden="true"
+    >
+      <path d="M8 1a7 7 0 1 0 7 7" />
+    </svg>
+  );
+}
+
 // ─────────────────────────────────────────────────────────────────
 // Main
 // ─────────────────────────────────────────────────────────────────
@@ -416,9 +655,14 @@ interface Props {
   /** Latest succeeded run for this model. When null the tab renders an
    *  empty state pointing the user back to "Start training run". */
   runId: string | null;
+  /** Model context from the parent (typically `project_files.id` per
+   *  the Studio paradigm). We resolve canonical `ml_registered_models.id`
+   *  via the configurations endpoint, same pattern ExperimentsTab uses
+   *  — `run.model_id` is unreliable when the run is orphaned or pre-v2. */
+  modelNameOrId: string;
 }
 
-export default function LiveDeploymentPanel({ runId }: Props) {
+export default function LiveDeploymentPanel({ runId, modelNameOrId }: Props) {
   if (!runId) {
     return (
       <div style={stylePanel}>
@@ -432,6 +676,62 @@ export default function LiveDeploymentPanel({ runId }: Props) {
   }
 
   const { data, isLoading, isError } = useRunDetail(runId);
+
+  // Resolve canonical ml_registered_models.id from the Studio-side
+  // model id (project_files.id) — same hop as ExperimentsTab.
+  // Without this, queries that filter by ml_registered_models.id never
+  // match because the parent passes a project_files.id that points at
+  // the same logical model but a different row.
+  const configurationsQuery = useQuery<{
+    configurations: Array<{ id: string; modelId: string }>;
+  }>({
+    queryKey: ['ml', 'models', modelNameOrId, 'configurations'],
+    enabled: !!modelNameOrId,
+    staleTime: 5_000,
+    queryFn: async () => {
+      const res = await fetch(`/api/ml/models/${encodeURIComponent(modelNameOrId)}/configurations?limit=1`);
+      if (!res.ok) return { configurations: [] };
+      return res.json();
+    },
+  });
+  const canonicalModelId =
+    configurationsQuery.data?.configurations?.[0]?.modelId
+    ?? data?.run?.model_id
+    ?? null;
+
+  // Versions for this model — listVersions returns DESC by version,
+  // so versions[0] is the latest deployable one. Note: the endpoint
+  // applies requireAdapterClass=true, which excludes legacy versions
+  // created via the retired training-run→version pipeline (they can't
+  // be executed by the new serving stack anyway).
+  const versionsQuery = useQuery({
+    queryKey: keys.ml.versions.list(canonicalModelId ?? ''),
+    enabled: !!canonicalModelId,
+    staleTime: 5_000,
+    queryFn: async (): Promise<ModelVersion[]> => {
+      const res = await fetch(`/api/ml/models/${encodeURIComponent(canonicalModelId!)}/versions`);
+      if (res.status === 404) return [];
+      if (!res.ok) throw new Error(`versions list failed (${res.status})`);
+      const json: VersionsResponse = await res.json();
+      return json.versions ?? [];
+    },
+  });
+
+  const { aliases } = useModelAliases(canonicalModelId ?? '');
+
+  // listVersions returns ml_model_versions ordered by version DESC, so
+  // versions[0] is the highest version number on this model. The Live
+  // deployment tab only ever deploys the latest version — older versions
+  // are managed from the model's Versions tab.
+  const latestVersion = useMemo<ModelVersion | null>(() => {
+    const list = versionsQuery.data ?? [];
+    return list[0] ?? null;
+  }, [versionsQuery.data]);
+
+  const currentAlias = useMemo<ModelAlias | null>(() => {
+    if (!latestVersion) return null;
+    return aliases.find((a) => a.versionId === latestVersion.id) ?? null;
+  }, [aliases, latestVersion]);
 
   const modelApi = useMemo<ModelApi>(() => {
     if (!data) return { inputs: [], outputs: [], targetColumn: null };
@@ -456,7 +756,13 @@ export default function LiveDeploymentPanel({ runId }: Props) {
 
   return (
     <div style={stylePanel}>
-      <DeploymentDetailsCard />
+      <DeploymentDetailsCard
+        modelId={canonicalModelId}
+        latestVersion={latestVersion}
+        currentAlias={currentAlias}
+        runId={runId}
+        runIsSucceeded={data?.run?.status === 'succeeded'}
+      />
       <LiveInferenceCard runId={runId} modelApi={modelApi} />
       <ModelApiCard modelApi={modelApi} />
     </div>

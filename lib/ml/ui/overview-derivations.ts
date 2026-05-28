@@ -274,7 +274,12 @@ export interface CreatedFromRef {
 
 export interface CreatedFromInfo {
   source: CreatedFromRef;
-  inputDatasets: Array<{ datasetId: string; snapshotVersion: number }>;
+  inputDatasets: Array<{
+    datasetId: string;
+    datasetName: string | null;
+    datasetFileId: string | null;
+    snapshotVersion: number;
+  }>;
 }
 
 export function deriveCreatedFrom(detail: RunDetailResponse): CreatedFromInfo {
@@ -290,6 +295,8 @@ export function deriveCreatedFrom(detail: RunDetailResponse): CreatedFromInfo {
     inputDatasets: detail.snapshot
       ? [{
           datasetId: detail.snapshot.dataset_id,
+          datasetName: detail.snapshot.dataset_name ?? null,
+          datasetFileId: detail.snapshot.dataset_file_id ?? null,
           snapshotVersion: detail.snapshot.version,
         }]
       : [],

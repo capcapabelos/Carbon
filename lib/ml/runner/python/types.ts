@@ -27,6 +27,9 @@ export type SupportedTask =
   | 'anomaly_detection';
 
 export type SupportedAlgorithm =
+  // AutoGluon (Node Trainer / Studio wizard)
+  | 'autogluon_tabular_classifier'
+  | 'autogluon_tabular_regressor'
   // Boosting
   | 'xgboost_classifier'
   | 'xgboost_regressor'

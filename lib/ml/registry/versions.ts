@@ -110,6 +110,11 @@ export interface RegisterVersionInput {
    *  registry. */
   adapterSourcePath?: string | null;
   adapterClassName?: string | null;
+  /** Built-in algorithm key (one of SupportedAlgorithm). When set, the
+   *  deploy + predict path resolves the serving adapter via the runner's
+   *  ALGORITHMS registry instead of looking it up from the source run's
+   *  config blob. Mutually exclusive with adapterSourcePath. */
+  algorithm?: string | null;
 }
 
 export const MAX_VERSION_RACE_ATTEMPTS = 5;
@@ -186,6 +191,7 @@ export async function registerVersionWithNumber(
       external_config: input.externalConfig ?? null,
       adapter_source_path: input.adapterSourcePath ?? null,
       adapter_class_name: input.adapterClassName ?? null,
+      algorithm: input.algorithm ?? null,
       description: input.description ?? null,
       created_by: input.createdBy ?? null,
     })

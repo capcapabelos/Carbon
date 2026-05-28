@@ -32,7 +32,7 @@ export async function GET(
 
     const { data: run, error: runErr } = await supabaseRLS
       .from('ml_training_runs')
-      .select('id, workspace_id, name, description, dataset_snapshot_id, config, purpose, config_version, status, error, error_code, bullmq_job_id, idempotency_key, started_at, finished_at, duration_ms, initiated_by, created_at, updated_at')
+      .select('id, workspace_id, name, description, dataset_snapshot_id, model_id, config, purpose, config_version, status, error, error_code, bullmq_job_id, idempotency_key, started_at, finished_at, duration_ms, initiated_by, created_at, updated_at')
       .eq('id', runId)
       .maybeSingle();
 
@@ -62,9 +62,32 @@ export async function GET(
         .order('created_at'),
     ]);
 
+    // Resolve dataset name + file_id for the snapshot so the Overview's
+    // "Input datasets" row shows a clickable label that deep-links to
+    // the Datasets tab with that dataset pre-selected.
+    let snapshot = snapshotRes.data ?? null;
+    if (snapshot?.dataset_id) {
+      const { data: ds } = await supabaseRLS
+        .from('datasets')
+        .select('id, name, file_id')
+        .eq('id', snapshot.dataset_id)
+        .maybeSingle<{ id: string; name: string | null; file_id: string | null }>();
+      let datasetName: string | null = ds?.name ?? null;
+      const fileId: string | null = ds?.file_id ?? null;
+      if (!datasetName && fileId) {
+        const { data: pf } = await supabaseRLS
+          .from('project_files')
+          .select('name')
+          .eq('id', fileId)
+          .maybeSingle<{ name: string | null }>();
+        datasetName = pf?.name ?? null;
+      }
+      snapshot = { ...snapshot, dataset_name: datasetName, dataset_file_id: fileId };
+    }
+
     return NextResponse.json({
       run,
-      snapshot: snapshotRes.data ?? null,
+      snapshot,
       params: paramsRes.data ?? [],
       metrics: metricsRes.data ?? [],
       artifacts: artifactsRes.data ?? [],

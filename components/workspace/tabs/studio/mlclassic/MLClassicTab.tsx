@@ -91,6 +91,7 @@ function summaryToTrainingRun(
     startedAt: summary.started_at ?? summary.created_at,
     status: SERVER_TO_VIEW_STATUS[summary.status] ?? 'queued',
     configurationVersion: resolvedConfigVersion,
+    bullmqJobId: summary.bullmq_job_id ?? null,
     purpose,
     trainingDataset: null,
     secondaryDataset: null,
@@ -100,6 +101,15 @@ function summaryToTrainingRun(
     classificationConfig: cfg.classificationTrainingConfig ?? (purpose === 'classification' ? DEFAULT_CLASSIFICATION_CONFIG : undefined),
     resourceConfig:       cfg.resourceConfig               ?? DEFAULT_RESOURCE_CONFIG,
   };
+}
+
+// "Training in flight" for the purposes of locking the Start-training
+// button. A placeholder pending row (queued + no BullMQ job id) does
+// NOT count — the user still has to click Start to actually enqueue.
+function isRunInFlight(r: TrainingRun): boolean {
+  if (r.status === 'running') return true;
+  if (r.status === 'queued' && r.bullmqJobId != null) return true;
+  return false;
 }
 
 
@@ -641,8 +651,8 @@ export default function MLClassicTab({ userId, deepState }: MLClassicTabProps) {
           runs={trainingRuns}
           onEditConfiguration={() => setShowWizard(true)}
           onStartNewRun={handleStartTrainingRun}
-          startingRun={startingRun || trainingRuns.some(r => r.status === 'running' || r.status === 'pending')}
-          canStartRun={hasConfig && !startingRun && !trainingRuns.some(r => r.status === 'running' || r.status === 'pending')}
+          startingRun={startingRun || trainingRuns.some(isRunInFlight)}
+          canStartRun={hasConfig && !startingRun && !trainingRuns.some(isRunInFlight)}
           configPreview={configPreview}
           onViewModel={() => setShowModelDetail(true)}
         />

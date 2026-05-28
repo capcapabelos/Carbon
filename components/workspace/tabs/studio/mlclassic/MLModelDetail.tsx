@@ -434,7 +434,7 @@ export default function MLModelDetail({ model, onBack }: Props) {
                 (Resource usage metrics + Job spec). Switch on topTab. */}
             <main className={s.detailMain}>
               {topTab === 'details' ? (
-                <DetailsMain />
+                <DetailsMain modelNameOrId={model.id} />
               ) : latestRunId ? (
                 // The model has at least one training run — show its full
                 // results panel (phase timeline, metrics, model API,
@@ -585,7 +585,7 @@ export default function MLModelDetail({ model, onBack }: Props) {
              succeeds. The legacy container-empty scaffolding stays
              available for the registry/notebook-publish flow. */
           latestRunId
-            ? <LiveDeploymentPanel runId={latestRunId} />
+            ? <LiveDeploymentPanel runId={latestRunId} modelNameOrId={model.id} />
             : <LiveDeploymentContainerEmpty />
         )}
         {topTab === 'experiments' && (

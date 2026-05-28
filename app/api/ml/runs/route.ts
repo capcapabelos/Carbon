@@ -160,7 +160,7 @@ export async function GET(request: NextRequest) {
 
     let q = supabaseRLS
       .from('ml_training_runs')
-      .select('id, name, description, status, config, purpose, config_version, configuration_id, dataset_snapshot_id, model_id, started_at, finished_at, duration_ms, error, created_at, updated_at')
+      .select('id, name, description, status, config, purpose, config_version, configuration_id, dataset_snapshot_id, model_id, bullmq_job_id, started_at, finished_at, duration_ms, error, created_at, updated_at')
       .order('created_at', { ascending: false })
       .limit(limit);
     if (status) q = q.eq('status', status);

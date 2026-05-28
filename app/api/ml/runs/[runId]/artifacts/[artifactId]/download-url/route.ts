@@ -131,6 +131,3 @@ export async function GET(
     }
   });
 }
-
-// Exported for tests — pure parser, no IO.
-export const _testing = { parseSupabaseArtifactUri };
