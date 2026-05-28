@@ -418,12 +418,25 @@ export default function MLModelOverview({
                 className={s.overviewBtnPrimary}
                 onClick={onStartNewRun}
                 disabled={!canStartRun || startingRun}
+                style={startingRun ? { opacity: 0.85, cursor: 'not-allowed' } : undefined}
               >
-                <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" style={{ marginRight: 6 }}>
-                  <path d="M4 2l10 6-10 6V2z" />
-                </svg>
-                {startingRun ? 'Starting…' : 'Start training run'}
+                {startingRun ? (
+                  <>
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: 6, animation: 'spin 1s linear infinite' }}>
+                      <path d="M8 1a7 7 0 1 0 7 7" strokeLinecap="round" />
+                    </svg>
+                    Training in progress…
+                  </>
+                ) : (
+                  <>
+                    <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" style={{ marginRight: 6 }}>
+                      <path d="M4 2l10 6-10 6V2z" />
+                    </svg>
+                    Start training run
+                  </>
+                )}
               </button>
+              <style>{`@keyframes spin { to { transform: rotate(360deg) } }`}</style>
             </div>
           </div>
 

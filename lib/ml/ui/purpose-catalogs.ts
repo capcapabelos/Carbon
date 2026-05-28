@@ -334,6 +334,10 @@ export const METRICS_BY_PURPOSE: Readonly<Record<Purpose, readonly MetricSpec[]>
 export type PlotKind =
   | 'feature_importance'        // bar chart — common across purposes
   | 'model_ensemble'            // weighted ensemble composition
+  | 'score_vs_fit_time'         // scatter — leaderboard-derived, all purposes
+  | 'score_vs_latency'          // scatter — leaderboard-derived, all purposes
+  | 'model_type_distribution'   // bar chart — leaderboard-derived, all purposes
+  | 'overfitting_diagnostic'    // scatter — leaderboard-derived, all purposes
   | 'residuals_diagnostics'     // density + Q-Q plot — regression
   | 'predicted_vs_actual'       // scatter — regression
   | 'confusion_matrix'          // heatmap — classification
@@ -368,6 +372,30 @@ const COMMON_PLOTS: readonly PlotSpec[] = [
     label: 'Model ensemble',
     description: 'Weights of constituent models in the final ensemble.',
     availability: 'optional',
+  },
+  {
+    kind: 'score_vs_fit_time',
+    label: 'Score vs fit time',
+    description: 'Test score vs training time per model — identifies the Pareto frontier.',
+    availability: 'always',
+  },
+  {
+    kind: 'score_vs_latency',
+    label: 'Score vs latency',
+    description: 'Test score vs prediction latency — speed/accuracy tradeoff per model.',
+    availability: 'always',
+  },
+  {
+    kind: 'model_type_distribution',
+    label: 'Model type distribution',
+    description: 'Count of each model type trained (GBM, XGBoost, Neural Net, etc.).',
+    availability: 'always',
+  },
+  {
+    kind: 'overfitting_diagnostic',
+    label: 'Overfitting diagnostic',
+    description: 'Validation vs test score — points below the diagonal indicate overfitting.',
+    availability: 'always',
   },
 ] as const;
 

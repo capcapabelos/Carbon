@@ -62,6 +62,12 @@ import {
   ResidualsDiagnosticsChart,
   ROCCurveChart,
 } from './experiments/PurposePlots';
+import {
+  ScoreVsFitTimeChart,
+  ScoreVsLatencyChart,
+  ModelTypeDistributionChart,
+  OverfittingDiagnosticChart,
+} from './experiments/LeaderboardPlots';
 import e from './experimentsDetails.module.css';
 
 // ─────────────────────────────────────────────────────────────────
@@ -664,7 +670,6 @@ function MetricsSubtab({
     <>
       <ParametersCard detail={detail} purpose={purpose} summary={summary} />
       {purpose && <MetricCardsGrid detail={detail} purpose={purpose} layout={layout} />}
-      <LeaderboardCard detail={detail} />
     </>
   );
 }
@@ -747,11 +752,18 @@ function metricsFromArtifact(artifact: MetricsArtifact | null): { key: string; v
 }
 
 function MetricCardsGrid({ detail, purpose, layout }: { detail: RunDetailResponse; purpose: Purpose; layout: MetricLayout }) {
+  // Try table metrics first
+  const tableGrouped = useMemo(
+    () => groupMetricsByPurpose(purpose, detail.metrics),
+    [detail.metrics, purpose],
+  );
+
+  // If table metrics don't produce catalog matches, fall back to metrics.json artifact
   const metricsArtifactId =
     findArtifactByKind(detail.artifacts, 'metrics') ??
     findArtifactByKind(detail.artifacts, 'metric');
-  const needsFallback = detail.metrics.length === 0 && metricsArtifactId != null;
-  const { data: rawMetricsJson } = useRunArtifactJson<unknown>(
+  const needsFallback = tableGrouped.length === 0 && metricsArtifactId != null;
+  const { data: rawMetricsJson, isLoading: artifactLoading, isError: artifactError, error: artifactErrObj } = useRunArtifactJson<unknown>(
     detail.run.id,
     needsFallback ? metricsArtifactId : null,
   );
@@ -760,21 +772,19 @@ function MetricCardsGrid({ detail, purpose, layout }: { detail: RunDetailRespons
     [rawMetricsJson, needsFallback],
   );
 
-  const effectiveMetrics = detail.metrics.length > 0
-    ? detail.metrics
-    : metricsFromArtifact(parsedArtifact);
-
-  const grouped = useMemo(
-    () => groupMetricsByPurpose(purpose, effectiveMetrics),
-    [effectiveMetrics, purpose],
+  const fallbackGrouped = useMemo(
+    () => needsFallback ? groupMetricsByPurpose(purpose, metricsFromArtifact(parsedArtifact)) : [],
+    [parsedArtifact, purpose, needsFallback],
   );
+
+  const grouped = tableGrouped.length > 0 ? tableGrouped : fallbackGrouped;
 
   if (grouped.length === 0) {
     return (
       <div style={styleCard}>
         <div style={styleCardHeader}>Metrics</div>
         <div style={{ ...styleCardBody, color: '#8a9ba8', fontSize: 13 }}>
-          No metrics persisted yet. They'll appear here when the training run finishes.
+          No metrics persisted yet.
         </div>
       </div>
     );
@@ -1018,12 +1028,16 @@ function PlotBody({ plot, detail }: { plot: PlotSpec; detail: RunDetailResponse 
   // The remaining catalog entries (model_ensemble, forecast_vs_actual,
   // quantile_bands) still placeholder until their data is persisted.
   switch (plot.kind) {
-    case 'feature_importance':    return <FeatureImportanceBars detail={detail} />;
-    case 'residuals_diagnostics': return <ResidualsDiagnosticsChart detail={detail} />;
-    case 'predicted_vs_actual':   return <PredictedVsActualChart detail={detail} />;
-    case 'confusion_matrix':      return <ConfusionMatrixChart detail={detail} />;
-    case 'roc_curve':             return <ROCCurveChart detail={detail} />;
-    default:                       return <PlotPlaceholder kind={plot.kind} />;
+    case 'feature_importance':       return <FeatureImportanceBars detail={detail} />;
+    case 'residuals_diagnostics':    return <ResidualsDiagnosticsChart detail={detail} />;
+    case 'predicted_vs_actual':      return <PredictedVsActualChart detail={detail} />;
+    case 'confusion_matrix':         return <ConfusionMatrixChart detail={detail} />;
+    case 'roc_curve':                return <ROCCurveChart detail={detail} />;
+    case 'score_vs_fit_time':        return <ScoreVsFitTimeChart detail={detail} />;
+    case 'score_vs_latency':         return <ScoreVsLatencyChart detail={detail} />;
+    case 'model_type_distribution':  return <ModelTypeDistributionChart detail={detail} />;
+    case 'overfitting_diagnostic':   return <OverfittingDiagnosticChart detail={detail} />;
+    default:                         return <PlotPlaceholder kind={plot.kind} />;
   }
 }
 
@@ -1125,14 +1139,14 @@ function PlotEmpty({ children, error }: { children: React.ReactNode; error?: boo
 // ─────────────────────────────────────────────────────────────────
 
 function TablesSubtab({ detail }: { detail: RunDetailResponse }) {
-  if (detail.artifacts.length === 0) {
-    return (
-      <div style={{ ...styleCard, ...styleCardBody, color: '#8a9ba8', fontSize: 13 }}>
-        No artifacts uploaded for this run yet.
-      </div>
-    );
-  }
   return (
+    <>
+      <LeaderboardCard detail={detail} />
+      {detail.artifacts.length === 0 ? (
+        <div style={{ ...styleCard, ...styleCardBody, color: '#8a9ba8', fontSize: 13 }}>
+          No artifacts uploaded for this run yet.
+        </div>
+      ) : (
     <div style={styleCard}>
       <div style={styleCardHeader}>Artifacts</div>
       <div style={{ ...styleCardBody, overflowX: 'auto' }}>
@@ -1164,6 +1178,8 @@ function TablesSubtab({ detail }: { detail: RunDetailResponse }) {
         </table>
       </div>
     </div>
+      )}
+    </>
   );
 }
 

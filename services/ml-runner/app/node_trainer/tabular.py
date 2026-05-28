@@ -325,12 +325,20 @@ class TabularTrainer(BaseTrainer):
         leaderboard_df = predictor.leaderboard(test_df, silent=True)
         leaderboard = self._leaderboard_to_entries(leaderboard_df)
 
-        val_metrics = self._extract_metrics_from_leaderboard(
-            leaderboard_df, scope="val",
-        )
-        test_metrics = self._extract_metrics_from_leaderboard(
-            leaderboard_df, scope="test",
-        )
+        # Full metric suite via predictor.evaluate() — returns ALL metrics
+        # AutoGluon supports for this problem_type (mean_squared_error,
+        # r2, pearsonr, etc. for regression; accuracy, f1, roc_auc, etc.
+        # for classification). The leaderboard's score_test is only the
+        # primary metric — we need the full set for the Metrics subtab.
+        test_metrics = self._evaluate_all_metrics(predictor, test_df, problem_type)
+        val_metrics: dict[str, float] = {}
+        try:
+            val_score = _safe_float(leaderboard_df.iloc[0].get("score_val")) if len(leaderboard_df) > 0 else None
+            if val_score is not None:
+                eval_metric_name = predictor.eval_metric.name if hasattr(predictor.eval_metric, "name") else str(predictor.eval_metric)
+                val_metrics = {eval_metric_name: val_score}
+        except Exception:  # noqa: BLE001
+            logger.warning("val_metrics extraction failed; continuing without", exc_info=True)
 
         feature_importance: dict[str, float] | None
         if self.capabilities.supports_feature_importance:
@@ -575,6 +583,77 @@ class TabularTrainer(BaseTrainer):
         if val is None:
             return {}
         return {"score": val}
+
+    @staticmethod
+    def _evaluate_all_metrics(
+        predictor: "TabularPredictor",
+        test_df: "pd.DataFrame",
+        problem_type: str,
+    ) -> dict[str, float]:
+        """Compute the full suite of AutoGluon metrics for ``test_df``.
+
+        For regression: mean_squared_error, root_mean_squared_error,
+        mean_absolute_error, median_absolute_error, r2, pearsonr,
+        spearmanr.
+
+        For binary classification: accuracy, balanced_accuracy, f1,
+        precision, recall, roc_auc, log_loss, matthews_corrcoef.
+
+        For multiclass: accuracy, balanced_accuracy, f1_macro,
+        f1_micro, f1_weighted, log_loss, roc_auc_ovr_macro.
+
+        AutoGluon stores metrics as "higher is better" so error metrics
+        are returned negated; we flip them back to their natural sign.
+        """
+        if problem_type == "regression":
+            metric_names = [
+                "mean_squared_error", "root_mean_squared_error",
+                "mean_absolute_error", "median_absolute_error",
+                "r2", "pearsonr", "spearmanr",
+            ]
+        elif problem_type == "binary":
+            metric_names = [
+                "accuracy", "balanced_accuracy", "f1",
+                "precision", "recall", "roc_auc",
+                "log_loss", "matthews_corrcoef",
+            ]
+        elif problem_type == "multiclass":
+            metric_names = [
+                "accuracy", "balanced_accuracy",
+                "f1_macro", "f1_micro", "f1_weighted",
+                "log_loss", "roc_auc_ovr_macro",
+            ]
+        else:
+            return {}
+
+        out: dict[str, float] = {}
+        try:
+            result = predictor.evaluate(
+                test_df,
+                silent=True,
+                auxiliary_metrics=True,
+                detailed_report=False,
+            )
+            if isinstance(result, dict):
+                # AutoGluon returns negative scores for error metrics; flip them
+                ERROR_METRICS = {
+                    "mean_squared_error", "root_mean_squared_error",
+                    "mean_absolute_error", "median_absolute_error",
+                    "log_loss", "mean_absolute_percentage_error",
+                    "symmetric_mean_absolute_percentage_error",
+                }
+                for k, v in result.items():
+                    if k in metric_names:
+                        fv = _safe_float(v)
+                        if fv is None:
+                            continue
+                        if k in ERROR_METRICS and fv <= 0:
+                            fv = -fv
+                        out[k] = fv
+        except Exception:  # noqa: BLE001
+            logger.warning("predictor.evaluate failed; metric set will be limited", exc_info=True)
+
+        return out
 
     @staticmethod
     def _feature_importance_to_dict(df: "pd.DataFrame") -> dict[str, float]:

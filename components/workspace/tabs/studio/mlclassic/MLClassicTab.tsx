@@ -641,8 +641,8 @@ export default function MLClassicTab({ userId, deepState }: MLClassicTabProps) {
           runs={trainingRuns}
           onEditConfiguration={() => setShowWizard(true)}
           onStartNewRun={handleStartTrainingRun}
-          startingRun={startingRun}
-          canStartRun={hasConfig && !startingRun}
+          startingRun={startingRun || trainingRuns.some(r => r.status === 'running' || r.status === 'pending')}
+          canStartRun={hasConfig && !startingRun && !trainingRuns.some(r => r.status === 'running' || r.status === 'pending')}
           configPreview={configPreview}
           onViewModel={() => setShowModelDetail(true)}
         />
