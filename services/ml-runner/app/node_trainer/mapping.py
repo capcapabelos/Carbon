@@ -305,6 +305,28 @@ def forecast_columns_to_kwargs(
         kwargs["id_column"] = mapping.item_id_col
     if mapping.known_covariates:
         kwargs["known_covariates_names"] = list(mapping.known_covariates)
+
+    # Column filtering: include/exclude mode (mirrors tabular semantics).
+    # Required columns (target, timestamp, item_id, known_covariates)
+    # are NEVER dropped regardless of selection mode.
+    required: set[str] = {mapping.target_col, mapping.timestamp_col}
+    if mapping.item_id_col is not None:
+        required.add(mapping.item_id_col)
+    required.update(mapping.known_covariates)
+
+    dropped: set[str] = set()
+    if mapping.column_selection_mode == "include" and mapping.column_selection:
+        kept = set(mapping.column_selection) | required
+        for col in all_columns:
+            if col not in kept:
+                dropped.add(col)
+    elif mapping.column_selection_mode == "exclude":
+        for col in mapping.column_selection:
+            if col not in required:
+                dropped.add(col)
+
+    if dropped:
+        kwargs["dropped_columns"] = sorted(dropped)
     return kwargs
 
 

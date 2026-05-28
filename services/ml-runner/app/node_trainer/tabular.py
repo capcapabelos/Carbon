@@ -609,11 +609,14 @@ class TabularTrainer(BaseTrainer):
             metric_names = [
                 "mean_squared_error", "root_mean_squared_error",
                 "mean_absolute_error", "median_absolute_error",
+                "mean_absolute_percentage_error",
+                "symmetric_mean_absolute_percentage_error",
                 "r2", "pearsonr", "spearmanr",
             ]
         elif problem_type == "binary":
             metric_names = [
                 "accuracy", "balanced_accuracy", "f1",
+                "f1_macro", "f1_micro", "f1_weighted",
                 "precision", "recall", "roc_auc",
                 "log_loss", "matthews_corrcoef",
             ]
@@ -622,6 +625,7 @@ class TabularTrainer(BaseTrainer):
                 "accuracy", "balanced_accuracy",
                 "f1_macro", "f1_micro", "f1_weighted",
                 "log_loss", "roc_auc_ovr_macro",
+                "matthews_corrcoef",
             ]
         else:
             return {}

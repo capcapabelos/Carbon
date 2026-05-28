@@ -98,6 +98,105 @@ def _check_duplicates_ratio(
         )
 
 
+def _resample_dataframe(
+    df: "pd.DataFrame",
+    *,
+    timestamp_col: str,
+    item_id_col: str | None,
+    resample_config: Any,
+) -> "pd.DataFrame":
+    """Resample multi-series long-format dataframe to a fixed frequency.
+
+    AutoGluon TimeSeries does NOT accept `numeric_agg` / `categorical_agg`
+    as fit() kwargs — these are user-facing preprocessing knobs we
+    apply here before building the TimeSeriesDataFrame.
+
+    For each series (group by item_id), set timestamp as index and
+    resample to the user-configured frequency. Numeric columns use
+    `numeric_agg` (mean/sum/median/...), categorical columns use
+    `categorical_agg` (first/last/mode).
+    """
+    import pandas as pd
+
+    freq_value = resample_config.frequency_value
+    freq_unit = resample_config.frequency_unit
+    if freq_value is None or freq_unit is None:
+        return df
+    freq = f"{freq_value}{freq_unit}"
+
+    numeric_agg = resample_config.numeric_agg or "mean"
+    categorical_agg = resample_config.categorical_agg or "first"
+
+    def _categorical_func(series: "pd.Series") -> Any:
+        if categorical_agg == "first":
+            return series.iloc[0] if len(series) else None
+        if categorical_agg == "last":
+            return series.iloc[-1] if len(series) else None
+        if categorical_agg == "mode":
+            mode = series.mode()
+            return mode.iloc[0] if len(mode) else None
+        return series.iloc[0] if len(series) else None
+
+    df = df.copy()
+    df[timestamp_col] = pd.to_datetime(df[timestamp_col], errors="coerce", utc=True)
+    df = df.dropna(subset=[timestamp_col])
+
+    group_keys = [item_id_col] if item_id_col else []
+
+    def _resample_group(g: "pd.DataFrame") -> "pd.DataFrame":
+        g = g.set_index(timestamp_col).sort_index()
+        agg_map: dict[str, Any] = {}
+        for col in g.columns:
+            if col == item_id_col:
+                continue
+            if pd.api.types.is_numeric_dtype(g[col]):
+                agg_map[col] = numeric_agg
+            else:
+                agg_map[col] = _categorical_func
+        resampled = g.resample(freq).agg(agg_map)
+        resampled = resampled.reset_index()
+        if item_id_col and item_id_col in g.columns:
+            resampled[item_id_col] = g[item_id_col].iloc[0] if len(g) else None
+        return resampled
+
+    if group_keys:
+        out = df.groupby(group_keys, group_keys=False).apply(_resample_group)
+        return out.reset_index(drop=True)
+    return _resample_group(df).reset_index(drop=True)
+
+
+def _fill_missing_values(
+    df: "pd.DataFrame",
+    *,
+    target_col: str,
+    strategy: str,
+) -> "pd.DataFrame":
+    """Fill missing values in the target column per the user's strategy.
+
+    AutoGluon TimeSeries does NOT accept `missing_value_fill_strategy`
+    as a fit() kwarg — we apply it here.
+
+    Supported strategies: forward_fill, backward_fill, mean, median,
+    zero, constant. Unknown strategy → no-op.
+    """
+    if target_col not in df.columns:
+        return df
+
+    df = df.copy()
+    col = df[target_col]
+    if strategy == "forward_fill":
+        df[target_col] = col.ffill()
+    elif strategy == "backward_fill":
+        df[target_col] = col.bfill()
+    elif strategy == "mean":
+        df[target_col] = col.fillna(col.mean())
+    elif strategy == "median":
+        df[target_col] = col.fillna(col.median())
+    elif strategy == "zero" or strategy == "constant":
+        df[target_col] = col.fillna(0)
+    return df
+
+
 def _build_timeseries_df(
     df: "pd.DataFrame",
     *,
@@ -228,6 +327,13 @@ class TimeSeriesTrainer(BaseTrainer):
         self._item_id_col = column_kwargs.get("id_column")
         self._prediction_length = fc_config.forecast_horizon
 
+        # Apply user-configured column include/exclude filter
+        dropped_columns = column_kwargs.get("dropped_columns", [])
+        if dropped_columns:
+            present = [c for c in dropped_columns if c in df.columns]
+            df = df.drop(columns=present)
+            all_columns = list(df.columns)
+
         # ── 4. Phase 7.1c — duplicates pre-fit validation ────────────
         _check_duplicates_ratio(
             df,
@@ -235,6 +341,23 @@ class TimeSeriesTrainer(BaseTrainer):
             item_id_col=self._item_id_col,
             max_ratio=fc_config.max_allowed_duplicates_ratio,
         )
+
+        # ── 4b. Resample preprocessing (NOT an AutoGluon kwarg) ───────
+        if fc_config.resample_enabled:
+            df = _resample_dataframe(
+                df,
+                timestamp_col=self._timestamp_col,
+                item_id_col=self._item_id_col,
+                resample_config=fc_config.resample_config,
+            )
+
+        # ── 4c. Missing-value fill strategy (NOT an AutoGluon kwarg) ──
+        if fc_config.missing_value_fill_strategy is not None:
+            df = _fill_missing_values(
+                df,
+                target_col=self._target_col,
+                strategy=fc_config.missing_value_fill_strategy,
+            )
 
         # ── 5. Build TimeSeriesDataFrame + train/test split ──────────
         ts_df = _build_timeseries_df(
@@ -276,17 +399,45 @@ class TimeSeriesTrainer(BaseTrainer):
             await progress({"phase": "fit", "engine": self.engine})
 
         # TimeSeriesPredictor constructor — pop the constructor-bound
-        # kwargs from the fit kwargs dict.
+        # kwargs from the fit kwargs dict. AutoGluon's `freq` and
+        # `quantile_levels` are CONSTRUCTOR kwargs, not fit() kwargs.
         eval_metric = fit_kwargs.pop("eval_metric", "MASE")
         prediction_length = fit_kwargs.pop("prediction_length", self._prediction_length)
+        quantile_levels = fit_kwargs.pop("quantile_levels", None)
+        freq = fit_kwargs.pop("freq", None)
 
-        predictor = TimeSeriesPredictor(
-            target=column_kwargs["target"],
-            prediction_length=prediction_length,
-            path=str(predictor_dir),
-            eval_metric=eval_metric,
-            known_covariates_names=column_kwargs.get("known_covariates_names"),
-        )
+        # Discard preprocessing-only keys that we already applied to the
+        # DataFrame above. AutoGluon does NOT accept these as fit() kwargs.
+        for preproc_key in ("numeric_agg", "categorical_agg", "missing_value_fill_strategy"):
+            fit_kwargs.pop(preproc_key, None)
+
+        # `ensemble_hyperparameters` is offered in the wizard but is NOT
+        # a TimeSeriesPredictor.fit() kwarg in AutoGluon 1.x. If user
+        # provided values, merge them into `hyperparameters` under the
+        # special `__ensemble__` key (AG ensemble convention) so they
+        # at least reach the model selection layer; otherwise drop them
+        # to prevent the unexpected-kwarg TypeError at fit() time.
+        ensemble_hp = fit_kwargs.pop("ensemble_hyperparameters", None)
+        if ensemble_hp:
+            hp = fit_kwargs.get("hyperparameters") or {}
+            if isinstance(hp, dict):
+                hp = dict(hp)
+                hp["__ensemble__"] = ensemble_hp
+                fit_kwargs["hyperparameters"] = hp
+
+        constructor_kwargs: dict[str, Any] = {
+            "target": column_kwargs["target"],
+            "prediction_length": prediction_length,
+            "path": str(predictor_dir),
+            "eval_metric": eval_metric,
+            "known_covariates_names": column_kwargs.get("known_covariates_names"),
+        }
+        if freq is not None:
+            constructor_kwargs["freq"] = freq
+        if quantile_levels:
+            constructor_kwargs["quantile_levels"] = quantile_levels
+
+        predictor = TimeSeriesPredictor(**constructor_kwargs)
         predictor.fit(train_data=train_ts, **fit_kwargs)
         self._predictor = predictor
 

@@ -17,6 +17,7 @@ import pytest
 
 from app.contracts.train_v2 import (
     ClassificationTrainingConfig,
+    ForecastColumnMapping,
     ForecastTrainingConfig,
     RegressionTrainingConfig,
     ResampleConfig,
@@ -27,6 +28,7 @@ from app.node_trainer.mapping import (
     GPU_REQUIRED_TABULAR,
     HyperparameterParseError,
     classification_config_to_fit_kwargs,
+    forecast_columns_to_kwargs,
     forecast_config_to_fit_kwargs,
     parse_hyperparameters_json,
     regression_config_to_fit_kwargs,
@@ -369,3 +371,138 @@ class TestResampleConfigToKwargs:
         cfg = ResampleConfig(frequency_value=7, frequency_unit=None)
         with pytest.raises(ValueError, match="frequency"):
             resample_config_to_kwargs(cfg)
+
+
+
+# ───────────────────────────────────────────────────────────────────────
+# Forecast column mapping → kwargs + column filtering
+# ───────────────────────────────────────────────────────────────────────
+
+
+class TestForecastColumnsToKwargs:
+    def _all(self) -> list[str]:
+        return ["ts", "item_id", "sales", "promo", "weather", "extra_col"]
+
+    def test_minimal_mapping_extracts_required_kwargs(self) -> None:
+        mapping = ForecastColumnMapping(
+            target_col="sales",
+            timestamp_col="ts",
+        )
+        out = forecast_columns_to_kwargs(mapping, all_columns=self._all())
+        assert out["target"] == "sales"
+        assert out["timestamp_column"] == "ts"
+        assert "id_column" not in out
+        assert "known_covariates_names" not in out
+        assert "dropped_columns" not in out
+
+    def test_full_mapping_extracts_all_kwargs(self) -> None:
+        mapping = ForecastColumnMapping(
+            target_col="sales",
+            timestamp_col="ts",
+            item_id_col="item_id",
+            known_covariates=["promo", "weather"],
+        )
+        out = forecast_columns_to_kwargs(mapping, all_columns=self._all())
+        assert out["target"] == "sales"
+        assert out["timestamp_column"] == "ts"
+        assert out["id_column"] == "item_id"
+        assert out["known_covariates_names"] == ["promo", "weather"]
+
+    def test_include_mode_drops_everything_outside_selection(self) -> None:
+        mapping = ForecastColumnMapping(
+            target_col="sales",
+            timestamp_col="ts",
+            item_id_col="item_id",
+            column_selection_mode="include",
+            column_selection=["promo"],
+        )
+        out = forecast_columns_to_kwargs(mapping, all_columns=self._all())
+        # all_columns minus {required (sales/ts/item_id), promo} → dropped
+        assert set(out["dropped_columns"]) == {"weather", "extra_col"}
+
+    def test_include_mode_preserves_known_covariates_implicitly(self) -> None:
+        # known_covariates are required for inference at predict time, so
+        # they must NEVER be dropped, even if the user forgets to add
+        # them to column_selection.
+        mapping = ForecastColumnMapping(
+            target_col="sales",
+            timestamp_col="ts",
+            known_covariates=["weather"],
+            column_selection_mode="include",
+            column_selection=["promo"],
+        )
+        out = forecast_columns_to_kwargs(mapping, all_columns=self._all())
+        assert "weather" not in out["dropped_columns"]
+
+    def test_exclude_mode_drops_named_columns(self) -> None:
+        mapping = ForecastColumnMapping(
+            target_col="sales",
+            timestamp_col="ts",
+            column_selection_mode="exclude",
+            column_selection=["extra_col", "weather"],
+        )
+        out = forecast_columns_to_kwargs(mapping, all_columns=self._all())
+        assert set(out["dropped_columns"]) == {"extra_col", "weather"}
+
+    def test_exclude_mode_cannot_drop_required(self) -> None:
+        # Even if the user mistakenly lists target/timestamp/id in the
+        # exclude list, the mapping must NEVER propagate that.
+        mapping = ForecastColumnMapping(
+            target_col="sales",
+            timestamp_col="ts",
+            item_id_col="item_id",
+            column_selection_mode="exclude",
+            column_selection=["sales", "ts", "item_id", "extra_col"],
+        )
+        out = forecast_columns_to_kwargs(mapping, all_columns=self._all())
+        assert "sales" not in out.get("dropped_columns", [])
+        assert "ts" not in out.get("dropped_columns", [])
+        assert "item_id" not in out.get("dropped_columns", [])
+        assert "extra_col" in out["dropped_columns"]
+
+    def test_no_selection_means_no_filtering(self) -> None:
+        # When column_selection is empty in include mode (the wizard's
+        # default), we DON'T drop everything — the user just hasn't
+        # configured filtering yet.
+        mapping = ForecastColumnMapping(
+            target_col="sales",
+            timestamp_col="ts",
+            column_selection_mode="include",
+            column_selection=[],
+        )
+        out = forecast_columns_to_kwargs(mapping, all_columns=self._all())
+        assert "dropped_columns" not in out
+
+    def test_unknown_target_raises(self) -> None:
+        mapping = ForecastColumnMapping(
+            target_col="ghost",
+            timestamp_col="ts",
+        )
+        with pytest.raises(ValueError, match="target_col"):
+            forecast_columns_to_kwargs(mapping, all_columns=self._all())
+
+    def test_unknown_timestamp_raises(self) -> None:
+        mapping = ForecastColumnMapping(
+            target_col="sales",
+            timestamp_col="ghost",
+        )
+        with pytest.raises(ValueError, match="timestamp_col"):
+            forecast_columns_to_kwargs(mapping, all_columns=self._all())
+
+    def test_unknown_item_id_raises(self) -> None:
+        mapping = ForecastColumnMapping(
+            target_col="sales",
+            timestamp_col="ts",
+            item_id_col="ghost",
+        )
+        with pytest.raises(ValueError, match="item_id_col"):
+            forecast_columns_to_kwargs(mapping, all_columns=self._all())
+
+    def test_unknown_covariate_raises(self) -> None:
+        mapping = ForecastColumnMapping(
+            target_col="sales",
+            timestamp_col="ts",
+            known_covariates=["ghost"],
+        )
+        with pytest.raises(ValueError, match="known_covariate"):
+            forecast_columns_to_kwargs(mapping, all_columns=self._all())
