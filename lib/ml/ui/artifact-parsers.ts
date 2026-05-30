@@ -79,6 +79,10 @@ export interface LeaderboardRow {
   fit_time: number | null;
   stack_level: number | null;
   can_infer: boolean;
+  /** Weight of this model inside the best WeightedEnsemble (sums to
+   *  1.0 across contributing models). Null for standalone models that
+   *  don't participate in the ensemble. Drives the Model ensemble plot. */
+  ensemble_weight: number | null;
 }
 
 function asNumberOrNull(value: unknown): number | null {
@@ -101,6 +105,9 @@ function asLeaderboardRow(value: unknown): LeaderboardRow | null {
       ? Math.trunc(asNumberOrNull(obj.stack_level)!)
       : null,
     can_infer: obj.can_infer !== false, // default true on a missing key
+    // Older artifacts written before the ensemble_weight field landed
+    // simply omit the key; the chart shows an empty state in that case.
+    ensemble_weight: asNumberOrNull(obj.ensemble_weight),
   };
 }
 
@@ -202,6 +209,103 @@ export function parsePredictionsArtifact(raw: unknown): PredictionsArtifact | nu
   }
 
   return result;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// predictions.json (forecast variant) — per-item-id series with
+// timestamps + quantiles. Drives the forecast_vs_actual and
+// quantile_bands plots. Phase 7.5 forecast extension; shares the
+// same artifact_kind ('predictions') so we can keep both shapes in
+// the same slot without a DB migration.
+// ─────────────────────────────────────────────────────────────────
+
+export interface ForecastSeriesPoint {
+  item_id: string;
+  timestamps: string[];
+  /** Parallel to timestamps; null for points the actuals series doesn't
+   *  cover (e.g. forecast horizon beyond the hold-out window). */
+  y_true: Array<number | null>;
+  y_pred: Array<number | null>;
+  /** Optional, keyed by quantile level as a string ("0.1", "0.5", "0.9").
+   *  Empty object when the run wasn't configured with quantile_levels. */
+  quantiles: Record<string, Array<number | null>>;
+}
+
+export interface ForecastPredictionsArtifact {
+  task: 'forecast';
+  target_col: string;
+  timestamp_col: string | null;
+  item_id_col: string | null;
+  quantile_levels: number[] | null;
+  series: ForecastSeriesPoint[];
+}
+
+function asMaybeNumberArray(value: unknown): Array<number | null> {
+  if (!Array.isArray(value)) return [];
+  return value.map((v) => {
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+    if (typeof v === 'string' && Number.isFinite(Number(v))) return Number(v);
+    return null;
+  });
+}
+
+function asStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((v) => String(v));
+}
+
+export function parseForecastPredictionsArtifact(
+  raw: unknown,
+): ForecastPredictionsArtifact | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.task !== 'forecast') return null;
+  const targetCol = asStringOrNull(obj.target_col);
+  if (!targetCol) return null;
+  const seriesRaw = obj.series;
+  if (!Array.isArray(seriesRaw)) return null;
+
+  const series: ForecastSeriesPoint[] = [];
+  for (const entry of seriesRaw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const e = entry as Record<string, unknown>;
+    const itemId = asStringOrNull(e.item_id) ?? '';
+    const timestamps = asStringArray(e.timestamps);
+    if (timestamps.length === 0) continue;
+    const yTrue = asMaybeNumberArray(e.y_true);
+    const yPred = asMaybeNumberArray(e.y_pred);
+    const quantiles: Record<string, Array<number | null>> = {};
+    if (e.quantiles && typeof e.quantiles === 'object' && !Array.isArray(e.quantiles)) {
+      for (const [q, arr] of Object.entries(e.quantiles as Record<string, unknown>)) {
+        const parsed = asMaybeNumberArray(arr);
+        if (parsed.length > 0) quantiles[q] = parsed;
+      }
+    }
+    series.push({
+      item_id: itemId,
+      timestamps,
+      y_true: yTrue,
+      y_pred: yPred,
+      quantiles,
+    });
+  }
+
+  let quantileLevels: number[] | null = null;
+  if (Array.isArray(obj.quantile_levels)) {
+    const parsed = (obj.quantile_levels as unknown[])
+      .map((q) => (typeof q === 'number' ? q : Number(q)))
+      .filter((q) => Number.isFinite(q));
+    quantileLevels = parsed.length > 0 ? parsed : null;
+  }
+
+  return {
+    task: 'forecast',
+    target_col: targetCol,
+    timestamp_col: asStringOrNull(obj.timestamp_col),
+    item_id_col: asStringOrNull(obj.item_id_col),
+    quantile_levels: quantileLevels,
+    series,
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────

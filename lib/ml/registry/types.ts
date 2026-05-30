@@ -84,7 +84,15 @@ export interface RegisteredModel {
   updatedAt: string;
 }
 
-export type ModelVersionSourceType = 'external';
+export type ModelVersionSourceType = 'external' | 'upload';
+
+/** Serving mode for source_type='external' versions; NULL for upload.
+ *    'proxy'  — declarative: Node proxies directly to external_config.url.
+ *    'runner' — executable: an ExternalAdapter (.py) runs in the ml-runner
+ *               and its outbound calls are mediated by POST /api/ml/egress.
+ *  Enforced by version_external_mode_consistency CHECK in
+ *  20261111_ml_external_mode.sql. */
+export type ModelVersionExternalMode = 'proxy' | 'runner';
 
 export type ExternalAuthType = 'none' | 'bearer' | 'basic';
 
@@ -124,6 +132,10 @@ export interface ModelVersion {
   sourceType: ModelVersionSourceType;
   /** Set only when sourceType='external'. */
   externalConfig: ExternalConfig | null;
+  /** Serving mode for external versions: 'proxy' (Node proxies direct) or
+   *  'runner' (executable adapter via the egress chokepoint). NULL for
+   *  upload. */
+  externalMode: ModelVersionExternalMode | null;
   /** Storage path (ml-models bucket) to the .py shipped via SDK publish
    *  for user-defined BaseAdapter subclasses (Approach A). NULL for
    *  versions backed by built-in runner algorithms. Both this and

@@ -89,6 +89,43 @@ class ModelCacheEntry:
     version_id: str = ""  # populated from ResolvedAlias.version_id; empty on legacy path
 
 
+class DeploymentCapacityExceeded(Exception):
+    """H1 — raised when a pin request would exceed ``max_pinned``.
+
+    The deploy route maps this to a 409 + ``DEPLOYMENT_CAPACITY_EXCEEDED``
+    error code so operators can react (raise the cap, archive an old
+    deployment) instead of silently evicting a sibling.
+    """
+
+    def __init__(self, pinned: int, max_pinned: int) -> None:
+        super().__init__(
+            f"pin capacity exhausted: pinned={pinned} max={max_pinned}",
+        )
+        self.pinned = pinned
+        self.max_pinned = max_pinned
+
+
+@dataclass(frozen=True)
+class ProbeMeta:
+    """H3 — metadata captured at pin time so the background health
+    loop can synthesise a probe row without a DB round-trip per tick.
+
+    Held in a parallel ``_probe_meta`` dict keyed on ModelCacheKey;
+    cleared on unpin. None means "pin without health-probe tracking"
+    (e.g. user-adapter pins until H1.4 lands).
+
+    ``algorithm`` is the built-in adapter key (xgboost_classifier, etc.)
+    used by the health loop to redispatch ``adapter.predict``.
+    ``signature_inputs`` is the list of {name,type,nullable} the
+    synth-row builder uses; same format as DeployProbeRequest.
+    ``version_id`` is the registry UUID — surfaced via the
+    observability endpoint so Node can join DB state without a second
+    lookup."""
+    algorithm: str
+    signature_inputs: list[dict[str, Any]]
+    version_id: str
+
+
 @dataclass
 class CacheStats:
     """Mutable counters. Read via :meth:`ModelCache.stats`."""
@@ -152,12 +189,22 @@ class ModelCache:
         max_entries: int,
         download_fn: DownloadFn,
         load_fn: LoadFn,
+        max_pinned: int | None = None,
     ) -> None:
         if max_entries < 1:
             raise ValueError(f"max_entries must be >= 1, got {max_entries}")
         self._cache_dir = cache_dir
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         self.max_entries = max_entries
+        # H1 — Pinned entries are exempt from LRU eviction. ``max_pinned``
+        # caps how many a single runner can hold so a runaway deploy loop
+        # cannot starve the LRU set; defaults to ``max_entries`` (every
+        # cache slot may be pinned). Set lower to reserve hot LRU room.
+        if max_pinned is None:
+            max_pinned = max_entries
+        if max_pinned < 0:
+            raise ValueError(f"max_pinned must be >= 0, got {max_pinned}")
+        self.max_pinned = max_pinned
         self._download_fn = download_fn
         self._load_fn = load_fn
 
@@ -167,6 +214,14 @@ class ModelCache:
         # Separate coarse lock used only for bulk eviction scans so that
         # the hot per-key path (get_or_load) never contends on it.
         self._eviction_lock = asyncio.Lock()
+        # H1 — Set of pinned keys. Eviction skips entries in this set.
+        # Kept separate from the entry dataclass so pins survive
+        # entry-object replacement (e.g. re-download).
+        self._pinned: set[ModelCacheKey] = set()
+        # H3 — Per-pin probe metadata used by the background health
+        # loop. Cleared on unpin. May be None for pins without
+        # tracking (user-adapter path until H1.4).
+        self._probe_meta: dict[ModelCacheKey, ProbeMeta] = {}
         self._stats = CacheStats()
 
     # ── Public API ────────────────────────────────────────────
@@ -231,6 +286,74 @@ class ModelCache:
         and introspection only."""
         return key in self._entries
 
+    # ── H1 — Pin/unpin (deploy-state-driven) ────────────────────
+
+    def pin(
+        self,
+        key: ModelCacheKey,
+        *,
+        probe_meta: ProbeMeta | None = None,
+    ) -> None:
+        """Mark ``key`` as immune to LRU eviction.
+
+        Called by the deploy probe handler after a successful load so the
+        live-deployed model stays resident across LRU pressure.
+        Idempotent: re-pinning an already-pinned key is a no-op, but
+        ``probe_meta`` is updated on every call (so a re-deploy that
+        changes signature or algorithm refreshes the stored metadata).
+
+        Raises :class:`DeploymentCapacityExceeded` when adding a new pin
+        would push ``len(pinned_keys()) > max_pinned``. Already-pinned
+        keys are unaffected.
+
+        Does **not** require the key to be in the cache yet — callers
+        may pin a key whose download is in flight (warmup path); the
+        first ``get_or_load`` that lands populates the entry, and the
+        pinned flag controls eviction from then on.
+
+        ``probe_meta`` (H3) is stored alongside the pin so the
+        background health loop can run synth-row predicts without a
+        DB round-trip. Pass ``None`` to opt out of health-loop
+        tracking (the pin still works; it just won't be probed)."""
+        if key not in self._pinned:
+            if len(self._pinned) >= self.max_pinned:
+                raise DeploymentCapacityExceeded(
+                    pinned=len(self._pinned),
+                    max_pinned=self.max_pinned,
+                )
+            self._pinned.add(key)
+        if probe_meta is not None:
+            self._probe_meta[key] = probe_meta
+
+    def unpin(self, key: ModelCacheKey) -> None:
+        """Drop the pin flag on ``key``. No-op if not pinned.
+
+        After unpinning, the entry is eligible for LRU eviction on the
+        next insert that pushes the cache past ``max_entries``. The
+        entry itself is **not** removed; call :meth:`evict_by_version_id`
+        or :meth:`clear` for that. Probe metadata is dropped."""
+        self._pinned.discard(key)
+        self._probe_meta.pop(key, None)
+
+    def is_pinned(self, key: ModelCacheKey) -> bool:
+        return key in self._pinned
+
+    def pinned_keys(self) -> list[ModelCacheKey]:
+        """Snapshot of currently-pinned keys. Used by the warmup loader
+        and the background health-probe loop (H3) to enumerate aliased
+        deployments without touching the DB on every tick."""
+        return list(self._pinned)
+
+    def get_probe_meta(self, key: ModelCacheKey) -> ProbeMeta | None:
+        """Return the probe metadata stored alongside the pin (H3).
+        Returns None for unpinned keys or pins created without meta."""
+        return self._probe_meta.get(key)
+
+    def get_entry(self, key: ModelCacheKey) -> ModelCacheEntry | None:
+        """Read an entry without touching LRU order or stats. Used by
+        the health loop, which must not be visible to hit-rate metrics."""
+        return self._entries.get(key)
+
     async def evict_by_version_id(self, version_id: str) -> int:
         """Evict all cache entries whose ``version_id`` matches.
 
@@ -252,6 +375,10 @@ class ModelCache:
                 if entry is not None:
                     self._safe_unlink(entry.file_path)
                     self._locks.pop(key, None)
+                    # An archived version should not stay pinned — the
+                    # alias that pinned it is no longer authoritative.
+                    self._pinned.discard(key)
+                    self._probe_meta.pop(key, None)
                     self._stats.evictions += 1
                     evicted += 1
                     logger.info(
@@ -272,6 +399,8 @@ class ModelCache:
             self._safe_unlink(entry.file_path)
         self._entries.clear()
         self._locks.clear()
+        self._pinned.clear()
+        self._probe_meta.clear()
 
     # ── Internals ─────────────────────────────────────────────
 
@@ -340,17 +469,32 @@ class ModelCache:
         )
 
     def _evict_if_needed(self) -> None:
+        # H1 — Pinned entries are skipped; we walk LRU order from oldest
+        # to newest, evicting the first unpinned candidate. If every
+        # entry is pinned the loop exits without eviction (the cache
+        # may exceed ``max_entries`` by the pinned count — that is the
+        # explicit trade-off documented on ``pin``).
         while len(self._entries) > self.max_entries:
-            evicted_key, evicted_entry = self._entries.popitem(last=False)
+            candidate_key: ModelCacheKey | None = None
+            for k in self._entries:  # OrderedDict iterates LRU order
+                if k not in self._pinned:
+                    candidate_key = k
+                    break
+            if candidate_key is None:
+                # All resident entries are pinned. Stop — pinning
+                # explicitly overrides ``max_entries``. This is bounded
+                # by ``max_pinned`` so it cannot grow without limit.
+                return
+            evicted_entry = self._entries.pop(candidate_key)
             self._safe_unlink(evicted_entry.file_path)
-            self._locks.pop(evicted_key, None)
+            self._locks.pop(candidate_key, None)
             self._stats.evictions += 1
             logger.info(
                 "model cache evicted",
                 extra={
-                    "workspace_id": evicted_key.workspace_id,
-                    "model_id": evicted_key.model_id,
-                    "version": evicted_key.version,
+                    "workspace_id": candidate_key.workspace_id,
+                    "model_id": candidate_key.model_id,
+                    "version": candidate_key.version,
                 },
             )
 
@@ -390,6 +534,8 @@ __all__ = [
     "ModelCacheKey",
     "ModelCacheEntry",
     "CacheStats",
+    "DeploymentCapacityExceeded",
+    "ProbeMeta",
     "DownloadFn",
     "LoadFn",
     "_DownloadInfo",

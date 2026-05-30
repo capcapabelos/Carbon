@@ -82,6 +82,13 @@ class LeaderboardEntry:
     fit_time: float | None           # seconds to fit
     stack_level: int | None = None   # AutoGluon stacking layer (1/2/3)
     can_infer: bool = True           # False if model was bagged and refit_full was off
+    # Weight of this model inside the best WeightedEnsemble (sums to 1.0
+    # across all contributing models). Populated only for models that
+    # actually contribute to the ensemble; standalone models have None.
+    # Drives the Model ensemble plot in ExperimentsTab (donut chart of
+    # weight share). Optional — engines that don't expose this leave
+    # it None and the plot renders an empty state.
+    ensemble_weight: float | None = None
 
 
 @dataclass(frozen=True)

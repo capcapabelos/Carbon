@@ -7,11 +7,13 @@ import { useUser } from '@clerk/nextjs';
 import type { CreatedMLModel } from './CreateMLModelModal';
 import { getPurpose } from './mlPurposes';
 import AddModelVersionModal, { type ModelVersionSource } from './AddModelVersionModal';
-import ContainerImagesTab from './ContainerImagesTab';
+import ContainerEndpointTab from './ContainerEndpointTab';
 import DetailsMain from './DetailsMain';
 import ExperimentsTab from './ExperimentsTab';
+import ExternalModelOverviewPanel from './overview/ExternalModelOverviewPanel';
 import LiveDeploymentContainerEmpty from './LiveDeploymentContainerEmpty';
 import LiveDeploymentPanel from './LiveDeploymentPanel';
+import type { DeploymentSource } from '@/lib/ml/runs/use-deployment-context';
 import NotebookImportModal from './NotebookImportModal';
 import RunResultsPanel from './overview/RunResultsPanel';
 import TagsPanel from './TagsPanel';
@@ -37,10 +39,12 @@ import s from './mlModelWizard.module.css';
 //                 HTTP-proxy flow). User picks a workspace notebook +
 //                 Studio hands off to JupyterLab with the right
 //                 publish() snippet pre-filled.
-//   'container' → swaps Overview to the 3-step container guide
-//                 (push image → configure → view). Sidebar surfaces a
-//                 "Create new version" button. The push pipeline lands
-//                 in the next chunk of work.
+//   'container' → swaps Overview to the 3-step external-endpoint guide
+//                 (connect URL → promote alias → predict via proxy).
+//                 Sidebar surfaces a "Create new version" button that
+//                 routes into the External endpoints tab. The user
+//                 keeps ownership of the container; Node only registers
+//                 the URL + auth and proxies inference calls.
 // ─────────────────────────────────────────────────────────────────────
 
 type VersionSource = 'none' | 'notebook' | 'container';
@@ -89,7 +93,7 @@ function BranchIcon({ size = 14 }: { size?: number }) {
 
 function MountainEmptyIcon() {
   return (
-    <svg width="56" height="56" viewBox="0 0 64 64" fill="#a7b6c2" aria-hidden="true">
+    <svg width="56" height="56" viewBox="0 0 64 64" fill="var(--ws-text-quaternary)" aria-hidden="true">
       <path d="M22 22 L34 38 L42 30 L58 52 L6 52 Z" />
     </svg>
   );
@@ -105,7 +109,7 @@ function PlusIcon({ size = 12 }: { size?: number }) {
 
 function ChevronDown({ size = 11 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="#8a9ba8" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-tertiary)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
       <path d="M4 6l4 4 4-4" />
     </svg>
   );
@@ -113,9 +117,9 @@ function ChevronDown({ size = 11 }: { size?: number }) {
 
 function WarnIcon({ size = 12 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="#8a9ba8" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-tertiary)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="8" cy="8" r="6.5" />
-      <line x1="8" y1="5" x2="8" y2="9" /><circle cx="8" cy="11.5" r="0.5" fill="#8a9ba8" />
+      <line x1="8" y1="5" x2="8" y2="9" /><circle cx="8" cy="11.5" r="0.5" fill="var(--ws-text-tertiary)" />
     </svg>
   );
 }
@@ -134,7 +138,10 @@ export default function MLModelDetail({ model, onBack }: Props) {
   const [notebookImportOpen, setNotebookImportOpen] = useState(false);
   // Set to 'notebook' once the user picks the notebook flow in
   // AddModelVersionModal, or 'container' for the containerized path.
-  // Drives the Overview empty-state copy after a flow has been initiated.
+  // User intent BEFORE any version exists. Once a version lands in the
+  // registry the derived `effectiveVersionSource` below takes over so
+  // the chrome (tabs, Overview branch) reflects what's actually there
+  // and survives a refresh.
   const [versionSource, setVersionSource] = useState<VersionSource>('none');
 
   const { user } = useUser();
@@ -153,8 +160,13 @@ export default function MLModelDetail({ model, onBack }: Props) {
     enabled: model.id !== 'dev-stub',
     staleTime: 1_000,
     queryFn: async (): Promise<ModelVersion[]> => {
+      // URL parameter uses `model.name` (workspace-unique) so the
+      // backend's `getModelByName` resolves via the name branch.
+      // `model.id` is a project_files row id that doesn't match the
+      // registry's id at all — see the same note in the connect
+      // external endpoint flow.
       const res = await fetch(
-        `/api/ml/models/${encodeURIComponent(model.id)}/versions`,
+        `/api/ml/models/${encodeURIComponent(model.name)}/versions`,
       );
       if (res.status === 404) return [];
       if (!res.ok) {
@@ -175,6 +187,17 @@ export default function MLModelDetail({ model, onBack }: Props) {
   }, [allVersions]);
   const hasVersions = latestVersion !== null;
 
+  // Derived source — persistent because it reads the registry, not
+  // local React state. When the user has published a version, the UI
+  // mode is determined by what KIND of version landed, not by what
+  // they clicked in the wizard before refreshing. Falls back to the
+  // local intent only when no version exists yet.
+  const effectiveVersionSource: VersionSource = useMemo(() => {
+    if (latestVersion?.sourceType === 'external')              return 'container';
+    if (latestVersion && latestVersion.sourceType !== 'external') return 'notebook';
+    return versionSource;
+  }, [latestVersion, versionSource]);
+
   // Latest training run for this model — drives the Overview tab when no
   // notebook/container versions exist. The canonical MLModelOverview
   // table stays clean; the actual run detail (phase timeline, metrics,
@@ -191,7 +214,7 @@ export default function MLModelDetail({ model, onBack }: Props) {
     enabled: model.id !== 'dev-stub',
     staleTime: 5_000,
     queryFn: async () => {
-      const res = await fetch(`/api/ml/models/${encodeURIComponent(model.id)}/configurations?limit=1`);
+      const res = await fetch(`/api/ml/models/${encodeURIComponent(model.name)}/configurations?limit=1`);
       if (!res.ok) return { configurations: [] };
       return res.json();
     },
@@ -224,7 +247,7 @@ export default function MLModelDetail({ model, onBack }: Props) {
       setDescription(next);
       return;
     }
-    const res = await fetch(`/api/ml/models/${encodeURIComponent(model.id)}`, {
+    const res = await fetch(`/api/ml/models/${encodeURIComponent(model.name)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ description: next }),
@@ -271,11 +294,12 @@ export default function MLModelDetail({ model, onBack }: Props) {
         )}
         {([
           { id: 'overview',         label: 'Overview',         visible: true },
-          // Container source replaces Experiments with Container images.
-          // Experiments stays in the default / notebook flow.
-          { id: 'container-images', label: 'Container images', visible: versionSource === 'container' },
+          // Container source replaces Experiments with External endpoints.
+          // Experiments stays in the default / notebook flow (no run
+          // history to inspect on a proxy-only version).
+          { id: 'container-images', label: 'External endpoints', visible: effectiveVersionSource === 'container' },
           { id: 'live-deployment',  label: 'Live deployment',  visible: true },
-          { id: 'experiments',      label: 'Experiments',      visible: versionSource !== 'container' },
+          { id: 'experiments',      label: 'Experiments',      visible: effectiveVersionSource !== 'container' },
           { id: 'details',          label: 'Details',          visible: true },
         ] as Array<{ id: TopTab; label: string; visible: boolean }>)
           .filter(t => t.visible)
@@ -434,63 +458,103 @@ export default function MLModelDetail({ model, onBack }: Props) {
                 (Resource usage metrics + Job spec). Switch on topTab. */}
             <main className={s.detailMain}>
               {topTab === 'details' ? (
-                <DetailsMain modelNameOrId={model.id} />
+                /* Details branches off the same discriminated source the
+                   Live deployment tab uses (native run vs external
+                   endpoint). The fallback is 'native' for the special
+                   case where the user opens Details before either a
+                   run has been spawned or an endpoint connected — the
+                   native variant happens to render the most useful
+                   empty state in that limbo. */
+                (() => {
+                  const detailsSource: DeploymentSource = latestRunId
+                    ? { kind: 'native', runId: latestRunId }
+                    : latestVersion?.sourceType === 'external'
+                      ? { kind: 'external' }
+                      : { kind: 'native', runId: '' };
+                  return <DetailsMain source={detailsSource} modelNameOrId={model.name} />;
+                })()
               ) : latestRunId ? (
                 // The model has at least one training run — show its full
                 // results panel (phase timeline, metrics, model API,
                 // inference, SHAP, created-from). This is the canonical
                 // "what does the model look like" surface for the tabular
                 // trainer flow, behind the View model button.
-                <RunResultsPanel runId={latestRunId} />
+                <RunResultsPanel
+                  runId={latestRunId}
+                  onNavigateToLiveDeployment={() => setTopTab('live-deployment')}
+                />
+              ) : hasVersions && effectiveVersionSource === 'container' ? (
+                // External-version Overview — mirrors the trained-model
+                // surface (using-this-model, model API, connected
+                // endpoint, version notes) without the
+                // metrics/files/timeline cards that don't apply when
+                // we don't own the artifact. Version management lives
+                // in the External endpoints tab now.
+                <ExternalModelOverviewPanel
+                  modelName={model.name}
+                  modelDescription={model.description ?? null}
+                  latestVersion={latestVersion!}
+                  aliasName={null}
+                  onNavigateToLiveDeployment={() => setTopTab('live-deployment')}
+                  onNavigateToExternalEndpoints={() => setTopTab('container-images')}
+                />
               ) : hasVersions ? (
                 // Real versions exist (typically from a notebook
                 // publish that just landed via the modal hand-off
                 // poll). Drop the empty state and surface the full
                 // list with status badges, aliases, promote/archive.
-                <VersionsList modelNameOrId={model.id} />
+                <VersionsList modelNameOrId={model.name} />
               ) : versionSource === 'container' ? (
-                /* Container 3-step guide once the user picked "Import
-                   containerized model". The Push button is a placeholder
-                   until the container import pipeline (registry +
-                   entrypoint contract + builder) lands. */
+                /* External-endpoint 3-step guide once the user picked
+                   "Connect a containerized model". The button routes
+                   into the External endpoints tab where the actual
+                   ConnectContainerEndpointModal lives. Steps 2 and 3
+                   are passive descriptions of what Node does after
+                   registration — they don't need their own button. */
                 <div className={s.detailEmptyState}>
                   <MountainEmptyIcon />
                   <h3 className={s.detailEmptyTitle}>No model versions</h3>
-                  <p className={s.detailEmptyDesc}>Configure model images to create a model version</p>
+                  <p className={s.detailEmptyDesc}>Connect a hosted container endpoint to create a model version</p>
 
                   <div className={s.detailStepsCard}>
                     <div className={s.detailStep}>
                       <span className={s.detailStepNumber}>1</span>
                       <div className={s.detailStepContent}>
-                        <span className={s.detailStepTitle}>Push model image to repository</span>
+                        <span className={s.detailStepTitle}>Connect your hosted endpoint</span>
                         <p className={s.detailStepDesc}>
-                          In the <em>Container images</em> tab, push your model image(s) to the
-                          repo associated with this model.
+                          In the <em>External endpoints</em> tab, register the URL of the
+                          predict server you already run (on your AWS, Railway, Modal, or any
+                          HTTPS endpoint). Node never sees your container bytes — only the URL
+                          and credentials you configure.
                         </p>
                         <button
                           type="button"
                           className={s.detailStepBtn}
                           onClick={() => setTopTab('container-images')}
                         >
-                          Push image
+                          Connect endpoint
                         </button>
                       </div>
                     </div>
                     <div className={s.detailStep}>
                       <span className={s.detailStepNumber}>2</span>
                       <div className={s.detailStepContent}>
-                        <span className={s.detailStepTitle}>Configure model image</span>
+                        <span className={s.detailStepTitle}>Promote to an alias</span>
                         <p className={s.detailStepDesc}>
-                          Configure your model image to create a model version.
+                          From the <em>Live deployment</em> tab, bind the new version to an
+                          alias (typically <code>@production</code>). The deploy probe will
+                          ping your endpoint to confirm it&apos;s reachable before traffic moves.
                         </p>
                       </div>
                     </div>
                     <div className={s.detailStep}>
                       <span className={s.detailStepNumber}>3</span>
                       <div className={s.detailStepContent}>
-                        <span className={s.detailStepTitle}>View your model versions</span>
+                        <span className={s.detailStepTitle}>Serve predictions through Node</span>
                         <p className={s.detailStepDesc}>
-                          Your model version will appear here.
+                          Callers hit <code>/api/ml/predict/&lt;name&gt;@&lt;alias&gt;</code>; Node proxies
+                          to your container with the auth and headers you configured, plus
+                          deployment-state gating and observability on top.
                         </p>
                       </div>
                     </div>
@@ -574,25 +638,38 @@ export default function MLModelDetail({ model, onBack }: Props) {
         )}
 
         {topTab === 'container-images' && (
-          <ContainerImagesTab modelNameOrId={model.id} />
+          <ContainerEndpointTab
+            modelNameOrId={model.name}
+            modelName={model.name}
+            modelDescription={model.description ?? undefined}
+            onNavigateToLiveDeployment={() => setTopTab('live-deployment')}
+          />
         )}
 
         {topTab === 'live-deployment' && (
           /* Foundry-parity Live deployment tab — three cards
-             (Deployment details / Live Inference / Model API)
-             driven by the latest training run for this model. Falls
-             back to a "no run yet" empty state until the first run
-             succeeds. The legacy container-empty scaffolding stays
-             available for the registry/notebook-publish flow. */
-          latestRunId
-            ? <LiveDeploymentPanel runId={latestRunId} modelNameOrId={model.id} />
-            : <LiveDeploymentContainerEmpty />
+             (Deployment details / Live Inference / Model API).
+             Source is discriminated at this seam, never inside the
+             panel: native runs vs externally-hosted endpoints take
+             different data sources but share the same UI surface.
+             Falls back to the legacy "no version yet" scaffolding
+             only when neither source is available (fresh model). */
+          (() => {
+            const liveSource: DeploymentSource | null = latestRunId
+              ? { kind: 'native', runId: latestRunId }
+              : latestVersion?.sourceType === 'external'
+                ? { kind: 'external' }
+                : null;
+            return liveSource
+              ? <LiveDeploymentPanel source={liveSource} modelNameOrId={model.name} />
+              : <LiveDeploymentContainerEmpty />;
+          })()
         )}
         {topTab === 'experiments' && (
           // Phase 7.4 — scope the sidebar to runs spawned from this
           // specific model. The id resolution mirrors how the rest
           // of MLModelDetail consumes the model context.
-          <ExperimentsTab modelNameOrId={model.id} />
+          <ExperimentsTab modelNameOrId={model.name} />
         )}
         {/* topTab === 'details' rendered above inside the shared
             overview/details sidebar+main block. */}
@@ -612,7 +689,7 @@ export default function MLModelDetail({ model, onBack }: Props) {
         <NotebookImportModal
           userId={user?.id ?? ''}
           modelName={model.name}
-          modelNameOrId={model.id}
+          modelNameOrId={model.name}
           onClose={() => setNotebookImportOpen(false)}
         />
       )}

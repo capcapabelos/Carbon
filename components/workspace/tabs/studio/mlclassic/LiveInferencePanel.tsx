@@ -118,7 +118,7 @@ export default function LiveInferencePanel({ modelName, aliases }: Props) {
       <div className={s.overviewRunsHeader}>
         <h3 className={s.overviewRunsTitle}>Live inference</h3>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <label htmlFor="live-inference-alias" style={{ fontSize: 12, color: '#5c7080' }}>
+          <label htmlFor="live-inference-alias" style={{ fontSize: 12, color: 'var(--ws-text-secondary)' }}>
             Alias
           </label>
           <select
@@ -129,9 +129,9 @@ export default function LiveInferencePanel({ modelName, aliases }: Props) {
             style={{
               fontSize: 12,
               padding: '4px 8px',
-              border: '1px solid #dce0e5',
+              border: '1px solid var(--ws-border-light)',
               borderRadius: 4,
-              background: '#fff',
+              background: 'var(--ws-bg-elevated)',
             }}
           >
             {aliases.length === 0 ? (
@@ -149,14 +149,14 @@ export default function LiveInferencePanel({ modelName, aliases }: Props) {
         {/* ── Input ── */}
         <div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-            <span style={{ fontSize: 12, fontWeight: 600, color: '#5c7080' }}>INPUT</span>
+            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ws-text-secondary)' }}>INPUT</span>
             <button
               type="button"
               onClick={handleReset}
               style={{
                 fontSize: 11, padding: '2px 8px',
-                background: 'transparent', color: '#5c7080',
-                border: '1px solid #dce0e5', borderRadius: 4,
+                background: 'transparent', color: 'var(--ws-text-secondary)',
+                border: '1px solid var(--ws-border-light)', borderRadius: 4,
                 cursor: 'pointer',
               }}
             >
@@ -173,10 +173,10 @@ export default function LiveInferencePanel({ modelName, aliases }: Props) {
               fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
               fontSize: 12.5,
               padding: 10,
-              border: '1px solid #dce0e5',
+              border: '1px solid var(--ws-border-light)',
               borderRadius: 4,
-              background: '#f8f9fa',
-              color: '#1c2127',
+              background: 'var(--ws-bg-subtle)',
+              color: 'var(--ws-text)',
               resize: 'vertical',
             }}
           />
@@ -189,9 +189,9 @@ export default function LiveInferencePanel({ modelName, aliases }: Props) {
                 fontSize: 13,
                 fontWeight: 500,
                 padding: '6px 14px',
-                background: '#2d72d2',
-                color: '#fff',
-                border: '1px solid #2d72d2',
+                background: 'var(--ws-accent-primary)',
+                color: 'var(--ws-text-on-accent)',
+                border: '1px solid var(--ws-accent-primary)',
                 borderRadius: 4,
                 cursor: isRunning ? 'wait' : 'pointer',
                 opacity: aliases.length === 0 ? 0.5 : 1,
@@ -204,16 +204,16 @@ export default function LiveInferencePanel({ modelName, aliases }: Props) {
 
         {/* ── Output ── */}
         <div>
-          <div style={{ fontSize: 12, fontWeight: 600, color: '#5c7080', marginBottom: 6 }}>OUTPUT</div>
+          <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ws-text-secondary)', marginBottom: 6 }}>OUTPUT</div>
           {error && (
             <div
               style={{
                 fontSize: 12,
                 padding: 10,
-                background: 'rgba(211, 51, 51, 0.08)',
-                border: '1px solid rgba(211, 51, 51, 0.25)',
+                background: 'var(--ws-accent-error-soft)',
+                border: '1px solid var(--ws-accent-error-border)',
                 borderRadius: 4,
-                color: '#d33',
+                color: 'var(--ws-accent-error)',
                 marginBottom: 8,
               }}
             >
@@ -226,10 +226,10 @@ export default function LiveInferencePanel({ modelName, aliases }: Props) {
               fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
               fontSize: 12.5,
               padding: 10,
-              border: '1px solid #dce0e5',
+              border: '1px solid var(--ws-border-light)',
               borderRadius: 4,
-              background: '#f8f9fa',
-              color: '#1c2127',
+              background: 'var(--ws-bg-subtle)',
+              color: 'var(--ws-text)',
               margin: 0,
               overflow: 'auto',
               whiteSpace: 'pre-wrap',
@@ -237,7 +237,7 @@ export default function LiveInferencePanel({ modelName, aliases }: Props) {
             }}
           >
             {output == null && !error
-              ? <span style={{ color: '#8a9ba8' }}>Run a query to see the response.</span>
+              ? <span style={{ color: 'var(--ws-text-tertiary)' }}>Run a query to see the response.</span>
               : typeof output === 'string'
                 ? output
                 : JSON.stringify(output, null, 2)}

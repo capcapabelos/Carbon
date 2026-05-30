@@ -27,7 +27,18 @@
 
 from typing import Any
 
-from .base import BaseAdapter
+from .base import (
+    AdapterKind,
+    BaseAdapter,
+    EgressClient,
+    EgressError,
+    EgressResponse,
+    ExternalAdapter,
+    ExternalConnection,
+    ModelAdapter,
+    RedactedConnection,
+)
+from .contract import CandidacyResult, validate_candidate
 from .sklearn import SklearnAdapter
 from .xgboost import XGBoostAdapter
 from .pytorch import PyTorchAdapter
@@ -35,7 +46,17 @@ from .custom import CustomAdapter
 
 
 __all__ = [
+    "ModelAdapter",
     "BaseAdapter",
+    "ExternalAdapter",
+    "AdapterKind",
+    "ExternalConnection",
+    "RedactedConnection",
+    "EgressClient",
+    "EgressResponse",
+    "EgressError",
+    "CandidacyResult",
+    "validate_candidate",
     "SklearnAdapter",
     "XGBoostAdapter",
     "PyTorchAdapter",
@@ -94,19 +115,19 @@ def _is_sklearn(obj: Any) -> bool:
 # ──────────────────────────────────────────────────────────────────
 
 
-def wrap_model(model: Any) -> BaseAdapter:
+def wrap_model(model: Any) -> ModelAdapter:
     """Pick a built-in adapter for ``model`` based on its concrete type.
 
     Order: PyTorch → XGBoost → scikit-learn. Caller passes a fitted
     model object; we return an adapter ready to ``publish()``. If the
-    model is already a BaseAdapter instance we return it unchanged so
-    users who DO want to write a custom adapter aren't forced through
-    the auto-wrap.
+    model is already a ModelAdapter instance (either kind) we return it
+    unchanged so users who DO want to write a custom adapter aren't
+    forced through the auto-wrap.
 
     Raises ``UnsupportedModelError`` for everything else — never
     silently pickles. The escape hatch is documented in the message.
     """
-    if isinstance(model, BaseAdapter):
+    if isinstance(model, ModelAdapter):
         return model
     if _is_pytorch(model):
         return PyTorchAdapter(model)

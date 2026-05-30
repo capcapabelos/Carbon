@@ -15,6 +15,7 @@ import type {
   ModelSignature,
   ModelStage,
   ModelVersion,
+  ModelVersionExternalMode,
   ModelVersionSourceType,
   ModelVersionStatus,
 } from './types';
@@ -23,15 +24,36 @@ import {
   VersionNotFoundError,
   VersionRaceExhaustedError,
 } from './errors';
+import {
+  type EncryptedAuthToken,
+  decryptAuthToken,
+  encryptAuthToken,
+  isEncryptedAuthToken,
+} from './external-secrets';
 
 const VERSION_COLS = `
   id, model_id, version, run_id, artifact_uri, artifact_hash, size_bytes,
   signature, metrics, stage, status, failure_reason, algorithm,
-  source_type, external_config,
+  source_type, external_config, external_mode,
   adapter_source_path, adapter_class_name,
   description,
   created_by, created_at, updated_at
 `;
+
+/** Shape of `external_config` as actually persisted in the JSONB
+ *  column. The `authToken` field is heterogeneous on read:
+ *    - `EncryptedAuthToken` for rows written post-EH-1.1
+ *    - `string` for legacy pre-EH-1.1 rows (until the backfill catches up)
+ *    - `undefined` when no auth is configured
+ *  Never escapes this module — `rowToVersion*` translates to the
+ *  domain `ExternalConfig` shape (plaintext or redacted). */
+interface StoredExternalConfig {
+  url: string;
+  method?: 'POST' | 'GET';
+  headers?: Record<string, string>;
+  authType?: ExternalConfig['authType'];
+  authToken?: EncryptedAuthToken | string;
+}
 
 interface VersionRow {
   id: string;
@@ -48,7 +70,8 @@ interface VersionRow {
   failure_reason: string | null;
   algorithm: string | null;
   source_type: ModelVersionSourceType;
-  external_config: ExternalConfig | null;
+  external_config: StoredExternalConfig | null;
+  external_mode: ModelVersionExternalMode | null;
   adapter_source_path: string | null;
   adapter_class_name: string | null;
   description: string | null;
@@ -57,7 +80,29 @@ interface VersionRow {
   updated_at: string;
 }
 
+
+/** Default-redacting translation. The auth token field is dropped
+ *  unconditionally — UI / observability / health / listing endpoints
+ *  must never see the plaintext, even via this side channel. The
+ *  `authType` field is preserved so consumers can render "Bearer auth
+ *  is configured" labels without touching the secret. */
 function rowToVersion(row: VersionRow): ModelVersion {
+  return rowToVersionInternal(row, /*withSecrets*/ false);
+}
+
+
+/** Translation that decrypts the auth token. ONLY for the predict
+ *  proxy — every other read path must use `rowToVersion`. Exposed via
+ *  `getVersionByIdForServing` / `getVersionByNumberForServing`. */
+function rowToVersionWithSecrets(row: VersionRow): ModelVersion {
+  return rowToVersionInternal(row, /*withSecrets*/ true);
+}
+
+
+function rowToVersionInternal(row: VersionRow, withSecrets: boolean): ModelVersion {
+  const externalConfig = row.external_config
+    ? toExternalConfig(row.external_config, withSecrets)
+    : null;
   return {
     id: row.id,
     modelId: row.model_id,
@@ -72,8 +117,9 @@ function rowToVersion(row: VersionRow): ModelVersion {
     status: row.status ?? 'ready',
     failureReason: row.failure_reason,
     algorithm: row.algorithm,
-    sourceType: row.source_type ?? 'external',
-    externalConfig: row.external_config,
+    sourceType: row.source_type ?? 'upload',
+    externalConfig,
+    externalMode: row.external_mode ?? null,
     adapterSourcePath: row.adapter_source_path,
     adapterClassName: row.adapter_class_name,
     description: row.description,
@@ -81,6 +127,48 @@ function rowToVersion(row: VersionRow): ModelVersion {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+
+/** Translate the DB-shape external_config into the domain ExternalConfig.
+ *  Drops or decrypts `authToken` depending on `withSecrets`. */
+function toExternalConfig(
+  stored: StoredExternalConfig,
+  withSecrets: boolean,
+): ExternalConfig {
+  const out: ExternalConfig = {
+    url: stored.url,
+    ...(stored.method !== undefined ? { method: stored.method } : {}),
+    ...(stored.authType !== undefined ? { authType: stored.authType } : {}),
+    ...(stored.headers !== undefined ? { headers: stored.headers } : {}),
+  };
+  if (!withSecrets) return out;
+  if (stored.authToken === undefined) return out;
+  // Serving path — surface the plaintext. decryptAuthToken handles
+  // both envelope and legacy plaintext inputs, so this works during
+  // the backfill window.
+  out.authToken = decryptAuthToken(stored.authToken);
+  return out;
+}
+
+
+/** Encrypt the auth token before persisting. Idempotent: an already-
+ *  encrypted envelope is passed through unchanged. Used by every
+ *  registry write path that accepts an `ExternalConfig`. */
+function toStoredExternalConfig(
+  cfg: ExternalConfig | null | undefined,
+): StoredExternalConfig | null {
+  if (!cfg) return null;
+  const { authToken, ...rest } = cfg;
+  if (authToken === undefined || authToken === null || authToken === '') {
+    return rest;
+  }
+  // Caller may have already produced an envelope (shouldn't, but be
+  // defensive — re-encryption would yield a v=1-wrapped-v=1 mess).
+  if (isEncryptedAuthToken(authToken as unknown)) {
+    return { ...rest, authToken: authToken as unknown as EncryptedAuthToken };
+  }
+  return { ...rest, authToken: encryptAuthToken(authToken) };
 }
 
 export interface RegisterVersionInput {
@@ -99,10 +187,15 @@ export interface RegisterVersionInput {
    *  registry path (which writes fully-validated rows) keeps its
    *  semantics. */
   status?: ModelVersionStatus;
-  /** Defaults to 'external' for the proxy path. */
+  /** Defaults to 'upload' (the artifact path). External callers must
+   *  pass 'external' explicitly. */
   sourceType?: ModelVersionSourceType;
   /** Required when sourceType='external', null otherwise. */
   externalConfig?: ExternalConfig | null;
+  /** Serving mode for external versions. Defaults to 'proxy' when
+   *  sourceType='external' and omitted; must be 'runner' for executable
+   *  adapters (adapter source set). NULL for upload. */
+  externalMode?: ModelVersionExternalMode | null;
   /** Approach A — Phase 1. Both adapterSourcePath and adapterClassName
    *  are set together or omitted together (DB CHECK enforces this).
    *  When set, the ml-runner exec's the source on load and instantiates
@@ -174,6 +267,8 @@ export async function registerVersionWithNumber(
     );
   }
 
+  const sourceType = (input.sourceType ?? 'upload') as ModelVersionSourceType;
+
   const { data, error } = await db
     .from('ml_model_versions')
     .insert({
@@ -187,8 +282,9 @@ export async function registerVersionWithNumber(
       metrics: input.metrics ?? {},
       stage: 'none' as ModelStage,
       status: (input.status ?? 'ready') as ModelVersionStatus,
-      source_type: (input.sourceType ?? 'external') as ModelVersionSourceType,
-      external_config: input.externalConfig ?? null,
+      source_type: sourceType,
+      external_config: toStoredExternalConfig(input.externalConfig),
+      external_mode: input.externalMode ?? (sourceType === 'external' ? 'proxy' : null),
       adapter_source_path: input.adapterSourcePath ?? null,
       adapter_class_name: input.adapterClassName ?? null,
       algorithm: input.algorithm ?? null,
@@ -275,6 +371,52 @@ export interface ListVersionsInput {
   requireAdapterClass?: boolean;
 }
 
+// ─────────────────────────────────────────────────────────────────────
+// Serving-only reads — decrypt the auth token instead of redacting it.
+// Reserved for the predict proxy + future "test connection" affordance.
+// Every other read path MUST use `getVersionById` / `getVersionByNumber`,
+// which return redacted external_config (authToken stripped).
+// ─────────────────────────────────────────────────────────────────────
+
+
+/** Same as `getVersionById` but returns `external_config.authToken`
+ *  in plaintext. ONLY for the predict proxy. */
+export async function getVersionByIdForServing(
+  db: SupabaseClient,
+  versionId: string,
+): Promise<ModelVersion> {
+  const { data, error } = await db
+    .from('ml_model_versions')
+    .select(VERSION_COLS)
+    .eq('id', versionId)
+    .maybeSingle<VersionRow>();
+
+  if (error) throw new RegistryError('VERSION_LOOKUP_FAILED', error.message, error);
+  if (!data) throw new VersionNotFoundError(`id=${versionId}`);
+  return rowToVersionWithSecrets(data);
+}
+
+
+/** Same as `getVersionByNumber` but returns `external_config.authToken`
+ *  in plaintext. ONLY for the predict proxy. */
+export async function getVersionByNumberForServing(
+  db: SupabaseClient,
+  modelId: string,
+  version: number,
+): Promise<ModelVersion> {
+  const { data, error } = await db
+    .from('ml_model_versions')
+    .select(VERSION_COLS)
+    .eq('model_id', modelId)
+    .eq('version', version)
+    .maybeSingle<VersionRow>();
+
+  if (error) throw new RegistryError('VERSION_LOOKUP_FAILED', error.message, error);
+  if (!data) throw new VersionNotFoundError(`model=${modelId} version=${version}`);
+  return rowToVersionWithSecrets(data);
+}
+
+
 export async function listVersions(
   db: SupabaseClient,
   input: ListVersionsInput,
@@ -289,7 +431,22 @@ export async function listVersions(
     .limit(limit);
 
   if (input.stage) query = query.eq('stage', input.stage);
-  if (input.requireAdapterClass) query = query.not('adapter_class_name', 'is', null);
+  if (input.requireAdapterClass) {
+    // A version is serveable when ANY of:
+    //   • adapter_class_name is set (user-shipped adapter, Approach A)
+    //   • algorithm is set (built-in adapter resolved via the runner's
+    //     ALGORITHMS registry — the path the wizard / Node Trainer uses)
+    //   • source_type='external' (the predict proxy routes the request
+    //     to the user-hosted endpoint described in external_config;
+    //     neither adapter_class nor algorithm applies)
+    // Filtering by adapter_class_name alone would hide algorithm-based
+    // and external rows from the list, which then breaks
+    // `latestVersion` resolution downstream (Live deployment, version
+    // selector). The OR predicate keeps all three serveable paths visible.
+    query = query.or(
+      'adapter_class_name.not.is.null,algorithm.not.is.null,source_type.eq.external',
+    );
+  }
 
   const { data, error } = await query.returns<VersionRow[]>();
   if (error) throw new RegistryError('VERSION_LIST_FAILED', error.message, error);

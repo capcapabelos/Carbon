@@ -78,7 +78,9 @@ def _make_pool(query_result=None) -> MagicMock:
 
 def _db_row(resolved: ResolvedAlias) -> tuple:
     """Build the raw DB tuple the SQL query would return for *resolved*.
-    Matches the 7-column ``_RESOLVE_SQL`` output."""
+    Matches the 11-column ``_RESOLVE_SQL`` output (external_mode +
+    external_projection were added between adapter_class_name and
+    model_id)."""
     return (
         resolved.version_id,
         resolved.version_number,
@@ -86,6 +88,10 @@ def _db_row(resolved: ResolvedAlias) -> tuple:
         resolved.artifact_hash,
         resolved.signature_inputs,
         resolved.algorithm,
+        resolved.adapter_source_path,
+        resolved.adapter_class_name,
+        resolved.external_mode,
+        resolved.external_projection,
         resolved.model_id,
     )
 
@@ -135,6 +141,36 @@ async def test_alias_not_in_db_returns_none():
 
     result = await resolver.resolve("ws1", "no_model", "ghost")
     assert result is None
+
+
+@pytest.mark.asyncio
+async def test_external_runner_resolves_with_projection():
+    expected = _make_resolved(
+        external_mode="runner",
+        external_projection={"url": "https://h/score", "method": "POST", "auth_type": "bearer"},
+        adapter_source_path="ws1/m1/v1/adapter.py",
+        adapter_class_name="MyExt",
+    )
+    pool, _ = _make_pool(query_result=_db_row(expected))
+    resolver = AliasResolver(pg_pool=pool, max_entries=10)
+
+    result = await resolver.resolve("ws1", "model1", "production")
+    assert result is not None
+    assert result.is_external_runner is True
+    assert result.external_projection["url"] == "https://h/score"
+    # has_user_adapter is also True here; the dispatch checks
+    # is_external_runner FIRST so the version takes the egress path.
+    assert result.has_user_adapter is True
+
+
+@pytest.mark.asyncio
+async def test_upload_version_is_not_external_runner():
+    result_alias = _make_resolved()  # defaults: external_mode None
+    pool, _ = _make_pool(query_result=_db_row(result_alias))
+    resolver = AliasResolver(pg_pool=pool, max_entries=10)
+
+    result = await resolver.resolve("ws1", "model1", "production")
+    assert result is not None and result.is_external_runner is False
 
 
 @pytest.mark.asyncio

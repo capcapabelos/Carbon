@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   findArtifactByKind,
   parseFeatureImportanceArtifact,
+  parseForecastPredictionsArtifact,
   parseLeaderboardArtifact,
   parseMetricsArtifact,
 } from './artifact-parsers';
@@ -112,7 +113,15 @@ describe('parseLeaderboardArtifact', () => {
       fit_time: null,
       stack_level: null,
       can_infer: true,
+      ensemble_weight: null,
     });
+  });
+
+  it('parses ensemble_weight when present', () => {
+    const out = parseLeaderboardArtifact([
+      { model: 'WeightedEnsemble_L2', ensemble_weight: 0.42 },
+    ]);
+    expect(out[0].ensemble_weight).toBe(0.42);
   });
 
   it('defaults can_infer to true when the key is missing', () => {
@@ -199,5 +208,86 @@ describe('findArtifactByKind', () => {
       { id: 'second', artifact_kind: 'model' },
     ];
     expect(findArtifactByKind(dup, 'model')).toBe('first');
+  });
+});
+
+
+// ─────────────────────────────────────────────────────────────────
+// parseForecastPredictionsArtifact
+// ─────────────────────────────────────────────────────────────────
+
+describe('parseForecastPredictionsArtifact', () => {
+  it('parses a single-series payload with quantiles', () => {
+    const out = parseForecastPredictionsArtifact({
+      task: 'forecast',
+      target_col: 'sales',
+      timestamp_col: 'date',
+      item_id_col: 'store_id',
+      quantile_levels: [0.1, 0.5, 0.9],
+      series: [{
+        item_id: 'store_1',
+        timestamps: ['2026-01-01', '2026-01-02'],
+        y_true: [10, 12],
+        y_pred: [11, 13],
+        quantiles: {
+          '0.1': [9, 10],
+          '0.5': [11, 13],
+          '0.9': [13, 16],
+        },
+      }],
+    });
+    expect(out).not.toBeNull();
+    expect(out!.task).toBe('forecast');
+    expect(out!.target_col).toBe('sales');
+    expect(out!.series).toHaveLength(1);
+    expect(out!.series[0].timestamps).toEqual(['2026-01-01', '2026-01-02']);
+    expect(out!.series[0].quantiles['0.5']).toEqual([11, 13]);
+  });
+
+  it('rejects non-forecast task', () => {
+    expect(parseForecastPredictionsArtifact({
+      task: 'regression', target_col: 'x', series: [],
+    })).toBeNull();
+  });
+
+  it('coerces missing numeric values to null inside arrays', () => {
+    const out = parseForecastPredictionsArtifact({
+      task: 'forecast',
+      target_col: 'y',
+      series: [{
+        item_id: 's1',
+        timestamps: ['t0', 't1', 't2'],
+        y_true: [1, null, 3],
+        y_pred: [1.1, 'bad', 2.9],
+      }],
+    });
+    expect(out).not.toBeNull();
+    expect(out!.series[0].y_true).toEqual([1, null, 3]);
+    expect(out!.series[0].y_pred).toEqual([1.1, null, 2.9]);
+  });
+
+  it('skips series with empty timestamps', () => {
+    const out = parseForecastPredictionsArtifact({
+      task: 'forecast',
+      target_col: 'y',
+      series: [
+        { item_id: 'a', timestamps: [], y_true: [], y_pred: [] },
+        { item_id: 'b', timestamps: ['t0'], y_true: [1], y_pred: [1] },
+      ],
+    });
+    expect(out!.series).toHaveLength(1);
+    expect(out!.series[0].item_id).toBe('b');
+  });
+
+  it('handles missing quantile_levels gracefully', () => {
+    const out = parseForecastPredictionsArtifact({
+      task: 'forecast',
+      target_col: 'y',
+      series: [{
+        item_id: 's1', timestamps: ['t0'], y_true: [1], y_pred: [1], quantiles: {},
+      }],
+    });
+    expect(out!.quantile_levels).toBeNull();
+    expect(out!.series[0].quantiles).toEqual({});
   });
 });

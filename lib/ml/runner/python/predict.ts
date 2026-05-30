@@ -240,6 +240,16 @@ export interface PredictViaAliasInput {
    * Defaults to 'soft'.
    */
   validate?: 'off' | 'soft' | 'strict';
+
+  /**
+   * Mode A′ egress capability for executable-external versions. Node mints
+   * the signed context and relays it here; the runner forwards it to
+   * POST /api/ml/egress on each adapter outbound call. Omitted for every
+   * non-external-runner serving path.
+   */
+  egressContext?: Record<string, unknown>;
+  egressSig?: string;
+  egressDeadlineUnixMs?: number;
 }
 
 export interface PredictViaAliasOptions {
@@ -288,6 +298,13 @@ export async function predictViaAlias(
     alias:        input.alias,
     instances:    input.instances,
     validate:     input.validate ?? 'soft',
+    ...(input.egressContext !== undefined
+      ? {
+          egress_context:          input.egressContext,
+          egress_sig:              input.egressSig,
+          egress_deadline_unix_ms: input.egressDeadlineUnixMs,
+        }
+      : {}),
   };
 
   const url = `${trimTrailingSlash(opts.runnerUrl)}/predict/alias`;

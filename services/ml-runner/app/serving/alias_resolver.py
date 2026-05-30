@@ -121,6 +121,18 @@ SELECT
     -- adapter_class_name as the class to instantiate.
     v.adapter_source_path                         AS adapter_source_path,
     v.adapter_class_name                          AS adapter_class_name,
+    v.external_mode                               AS external_mode,
+    -- NON-SECRET projection only. authToken is deliberately excluded so
+    -- the plaintext credential never reaches the runner process.
+    CASE WHEN v.source_type = 'external'
+         THEN jsonb_build_object(
+             'url',       v.external_config ->> 'url',
+             'method',    v.external_config ->> 'method',
+             'headers',   v.external_config ->  'headers',
+             'auth_type', v.external_config ->> 'authType'
+         )
+         ELSE NULL
+    END                                           AS external_projection,
     m.id                                          AS model_id
 FROM  public.ml_registered_models  m
 JOIN  public.ml_model_aliases      a ON a.model_id   = m.id
@@ -170,12 +182,26 @@ class ResolvedAlias:
     signature_inputs: list[dict[str, Any]] = field(default_factory=list)
     adapter_source_path: str | None = None
     adapter_class_name: str | None = None
+    # source_type='external' versions: serving mode + a NON-SECRET
+    # projection of external_config (url/method/headers/auth_type — never
+    # the authToken; the platform attaches the credential server-side at
+    # the egress chokepoint). Both None for upload / built-in versions.
+    external_mode: str | None = None
+    external_projection: dict[str, Any] | None = None
 
     @property
     def has_user_adapter(self) -> bool:
         """True iff the version ships a user-defined adapter the runner
         must exec() rather than dispatch through the built-in registry."""
         return bool(self.adapter_source_path) and bool(self.adapter_class_name)
+
+    @property
+    def is_external_runner(self) -> bool:
+        """True iff this is an executable-external version: its predict()
+        runs here and its outbound calls are mediated by the Node egress
+        chokepoint. MUST be checked before ``has_user_adapter`` (which is
+        also True here, since the adapter .py columns are set)."""
+        return self.external_mode == "runner" and self.external_projection is not None
 
 
 @dataclass
@@ -633,6 +659,8 @@ LIMIT 1
             algorithm,
             adapter_source_path,
             adapter_class_name,
+            external_mode,
+            external_projection,
             model_id,
         ) = row
 
@@ -653,6 +681,8 @@ LIMIT 1
             signature_inputs=signature_inputs,
             adapter_source_path=adapter_source_path,
             adapter_class_name=adapter_class_name,
+            external_mode=external_mode,
+            external_projection=external_projection,
         )
 
     def _evict_if_needed(self) -> None:

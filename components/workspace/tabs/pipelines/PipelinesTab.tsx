@@ -55,7 +55,7 @@ function findRow(rows: PipelineRow[], id: string | null): PipelineRow | null {
 
 interface Props { deepState?: Record<string, any> }
 
-export default function PipelinesTab(_props: Props) {
+export default function PipelinesTab({ deepState }: Props) {
   const [view, setView] = useState<View>('home');
   const [rows, setRows] = useState<PipelineRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -88,6 +88,30 @@ export default function PipelinesTab(_props: Props) {
     if (n?.pipelineId) setActivePipelineId(n.pipelineId);
     fetchRows();
   }, [fetchRows]);
+
+  // Cross-tab deep-link. Cases where this fires:
+  //   · MLClassic's "Create a pipeline" CTA navigates here with
+  //     deepState={view:'editor', pipelineId} after the POST.
+  //   · GlobalSearch/Files/etc. can deep-link to a specific pipeline
+  //     editor without going through the home list first.
+  // The mount effect above only runs once, so without this the tab
+  // would stay on whatever view it was on (typically 'home') when
+  // already mounted — exactly the bug Victor hit. Effect deps cover
+  // the two fields we read, so subsequent navigateTos with new ids
+  // also re-fire.
+  useEffect(() => {
+    const wantedView = deepState?.view;
+    const wantedId = deepState?.pipelineId;
+    if (wantedView === 'editor' && typeof wantedId === 'string' && wantedId) {
+      setActivePipelineId(wantedId);
+      setView('editor');
+      // Make sure the rows list contains this pipeline. fetchRows is
+      // memoised so calling it after navigateTo just no-ops if a
+      // request is already in flight (or returns the cached list when
+      // not).
+      fetchRows();
+    }
+  }, [deepState?.view, deepState?.pipelineId, fetchRows]);
 
   useEffect(() => {
     saveNav({ view, pipelineId: activePipelineId ?? undefined });
@@ -133,14 +157,57 @@ export default function PipelinesTab(_props: Props) {
     );
   }
 
-  const activeRow = view === 'editor' ? findRow(rows, activePipelineId) : null;
-  if (view === 'editor' && activeRow) {
+  const wantsEditor = view === 'editor' && !!activePipelineId;
+  const activeRow = wantsEditor ? findRow(rows, activePipelineId) : null;
+  if (wantsEditor && activeRow) {
     return (
       <PipelineCanvas
         pipeline={activeRow}
         onBack={() => { setView('home'); setActivePipelineId(null); }}
       />
     );
+  }
+
+  // Cross-tab hand-off case: we just navigated here from another tab
+  // (e.g. MLClassic's "Create a pipeline" flow stashes `view=editor`
+  // + `pipelineId` in sessionStorage so this tab mounts straight on the
+  // canvas). When that happens, ``rows`` is still empty on first paint
+  // because ``fetchRows`` hasn't resolved yet. Without this guard the
+  // user sees a flash of the Home grid, which the explicit request was
+  // "either open the artifact or stay on Home" — definitively NOT the
+  // flicker we had. Show a minimal "Opening pipeline…" frame while the
+  // list resolves; once it does either render the canvas (row found)
+  // or fall through to Home (row missing — e.g. pipeline was deleted).
+  if (wantsEditor && loading && !error) {
+    return (
+      <div
+        role="status"
+        aria-label="Opening pipeline"
+        style={{
+          height: '100%',
+          minHeight: 0,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: '#5c7080',
+          fontSize: 13,
+          fontFamily: 'inherit',
+        }}
+      >
+        Opening pipeline…
+      </div>
+    );
+  }
+
+  // If we wanted the editor but the row is gone after a completed
+  // fetch (pipeline deleted between sessions, bad sessionStorage),
+  // silently reset the nav state so the next interaction starts clean.
+  if (wantsEditor && !loading && !activeRow) {
+    // Schedule a reset on next tick — can't setState during render.
+    queueMicrotask(() => {
+      setView('home');
+      setActivePipelineId(null);
+    });
   }
 
   return (

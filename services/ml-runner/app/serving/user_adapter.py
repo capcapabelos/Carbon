@@ -50,6 +50,8 @@ import types
 from pathlib import Path
 from typing import Any
 
+from .node_shim import ensure_node_sdk_shim
+
 logger = logging.getLogger(__name__)
 
 
@@ -91,6 +93,11 @@ def load_user_adapter(
         class / deserialize / sanity check). Message includes enough
         context to surface in the predict response body.
     """
+    # 0. Register the vendored node.adapters shim so the exec'd source can
+    # `from node.adapters.base import ...` even in a serving-only process
+    # that never handled an import request.
+    ensure_node_sdk_shim()
+
     # 1. Read source.
     try:
         source = source_path.read_text(encoding="utf-8")

@@ -54,7 +54,7 @@ interface Props {
 
 function Chevron({ up }: { up: boolean }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ transform: up ? 'rotate(180deg)' : undefined, transition: 'transform .15s ease', color: '#8a9ba8' }}>
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ transform: up ? 'rotate(180deg)' : undefined, transition: 'transform .15s ease', color: 'var(--ws-text-tertiary)' }}>
       <path d="M4 6l4 4 4-4" />
     </svg>
   );
@@ -368,8 +368,8 @@ export default function MLModelWizard({
           </button>
 
           <div className={wiz.wizSidebarIdentity}>
-            <div className={wiz.wizSidebarLogo} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(139, 92, 246, 0.10)' }}>
-              {renderIconByName('learning', 22, '#8B5CF6')}
+            <div className={wiz.wizSidebarLogo} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--ws-accent-info-soft)' }}>
+              {renderIconByName('learning', 22, 'var(--ws-accent-info)')}
             </div>
             <div className={wiz.wizSidebarMeta}>
               <span className={wiz.wizSidebarName}>{model.name}</span>
@@ -504,7 +504,7 @@ export default function MLModelWizard({
                                 className={s.chooseDatasetBtn}
                                 onClick={() => setPickerOpen('test')}
                               >
-                                <svg width="14" height="14" viewBox="0 0 16 16" fill="#2d72d2" style={{ flexShrink: 0 }}>
+                                <svg width="14" height="14" viewBox="0 0 16 16" fill="var(--ws-accent-primary)" style={{ flexShrink: 0 }}>
                                   <path d="M2 4a1 1 0 011-1h3.5l1.5 1.5H13a1 1 0 011 1V12a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" />
                                 </svg>
                                 {testDataset ? 'Change' : 'Choose dataset'}

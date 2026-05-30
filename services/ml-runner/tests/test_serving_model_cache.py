@@ -16,6 +16,7 @@ import pytest
 
 from app.serving.model_cache import (
     CacheStats,
+    DeploymentCapacityExceeded,
     ModelCache,
     ModelCacheEntry,
     ModelCacheKey,
@@ -60,6 +61,7 @@ def _make_cache(
     tmp_path: Path,
     *,
     max_entries: int = 2,
+    max_pinned: int | None = None,
     download_payload: bytes = b"weights",
     load_value: Any = "MODEL",
 ):
@@ -68,6 +70,7 @@ def _make_cache(
     cache = ModelCache(
         cache_dir=tmp_path,
         max_entries=max_entries,
+        max_pinned=max_pinned,
         download_fn=download_fn,
         load_fn=load_fn,
     )
@@ -412,3 +415,200 @@ def test_local_filename_is_filesystem_safe() -> None:
     assert "@" not in name
     assert name.endswith(".joblib")
     assert "v3" in name
+
+
+# ──────────────────────────────────────────────────────────────────
+# H1 — Pin / unpin (deploy-state-driven LRU immunity)
+# ──────────────────────────────────────────────────────────────────
+
+
+async def test_pin_marks_entry_as_pinned(tmp_path: Path) -> None:
+    cache, _, _ = _make_cache(tmp_path, max_entries=3)
+    k = _key("m1")
+    await cache.get_or_load(k, signed_url="https://1")
+
+    cache.pin(k)
+
+    assert cache.is_pinned(k) is True
+    assert k in cache.pinned_keys()
+
+
+async def test_pin_before_load_is_allowed(tmp_path: Path) -> None:
+    """The deploy probe can race the warmup loader; pinning a key that
+    hasn't been loaded yet must succeed so the first get_or_load that
+    lands inherits LRU immunity."""
+    cache, _, _ = _make_cache(tmp_path, max_entries=3)
+    k = _key("m1")
+
+    cache.pin(k)
+
+    assert cache.is_pinned(k) is True
+    # The entry doesn't exist yet — pin is just bookkeeping.
+    assert not cache.contains(k)
+
+
+def test_pin_is_idempotent(tmp_path: Path) -> None:
+    cache, _, _ = _make_cache(tmp_path, max_entries=3, max_pinned=1)
+    k = _key("m1")
+    cache.pin(k)
+    cache.pin(k)  # second call must not raise
+    assert len(cache.pinned_keys()) == 1
+
+
+def test_unpin_drops_flag(tmp_path: Path) -> None:
+    cache, _, _ = _make_cache(tmp_path, max_entries=3)
+    k = _key("m1")
+    cache.pin(k)
+    cache.unpin(k)
+    assert cache.is_pinned(k) is False
+
+
+def test_unpin_unknown_key_is_noop(tmp_path: Path) -> None:
+    cache, _, _ = _make_cache(tmp_path, max_entries=3)
+    cache.unpin(_key("m1"))  # never pinned — must not raise
+
+
+def test_pin_raises_when_exceeds_max_pinned(tmp_path: Path) -> None:
+    """``max_pinned=1`` → first pin ok, second pin raises so the operator
+    must raise the cap or unpin an old deployment."""
+    cache, _, _ = _make_cache(tmp_path, max_entries=5, max_pinned=1)
+
+    cache.pin(_key("m1"))
+    with pytest.raises(DeploymentCapacityExceeded) as ei:
+        cache.pin(_key("m2"))
+    assert ei.value.pinned == 1
+    assert ei.value.max_pinned == 1
+
+
+def test_pin_after_unpin_frees_capacity(tmp_path: Path) -> None:
+    cache, _, _ = _make_cache(tmp_path, max_entries=5, max_pinned=1)
+    cache.pin(_key("m1"))
+    cache.unpin(_key("m1"))
+    cache.pin(_key("m2"))  # must succeed now
+    assert cache.is_pinned(_key("m2"))
+
+
+# ──────────────────────────────────────────────────────────────────
+# H1 — Eviction skips pinned entries
+# ──────────────────────────────────────────────────────────────────
+
+
+async def test_pinned_entry_survives_lru_pressure(tmp_path: Path) -> None:
+    """Pinning a deployed model must keep it resident under heavy LRU
+    pressure — the core acceptance criterion for H1."""
+    cache, _, _ = _make_cache(tmp_path, max_entries=2)
+
+    k_deploy = _key("deployed-m")
+    k1, k2, k3 = _key("m1"), _key("m2"), _key("m3")
+
+    # Load + pin the deployment.
+    await cache.get_or_load(k_deploy, signed_url="https://deploy")
+    cache.pin(k_deploy)
+
+    # Now push 3 fresh keys through the cache; without pinning,
+    # k_deploy would have been evicted by k3.
+    await cache.get_or_load(k1, signed_url="https://1")
+    await cache.get_or_load(k2, signed_url="https://2")
+    await cache.get_or_load(k3, signed_url="https://3")
+
+    assert cache.contains(k_deploy), "pinned entry was evicted"
+    # Cache size may exceed max_entries by the pinned count — that's
+    # the explicit trade-off documented on pin().
+    assert cache.size() <= cache.max_entries + 1
+
+
+async def test_unpinned_entry_becomes_evictable_again(tmp_path: Path) -> None:
+    cache, _, _ = _make_cache(tmp_path, max_entries=2)
+
+    k_deploy = _key("deployed-m")
+    await cache.get_or_load(k_deploy, signed_url="https://deploy")
+    cache.pin(k_deploy)
+
+    # Unpin → normal LRU rules resume.
+    cache.unpin(k_deploy)
+
+    await cache.get_or_load(_key("m1"), signed_url="https://1")
+    await cache.get_or_load(_key("m2"), signed_url="https://2")
+    # k_deploy was the oldest entry; should now be evicted.
+    assert not cache.contains(k_deploy)
+
+
+async def test_eviction_skips_all_pinned_entries(tmp_path: Path) -> None:
+    """With every entry pinned, eviction must not pop anyone — the
+    cache grows past max_entries (bounded by max_pinned).
+
+    Pin **before** load so the eviction sweep that runs as part of the
+    insert sees the new entry as pinned — this mirrors the warmup
+    path, which always pins first then triggers ``get_or_load``."""
+    cache, _, _ = _make_cache(tmp_path, max_entries=2, max_pinned=4)
+
+    keys = [_key(f"m{i}") for i in range(4)]
+    for k in keys:
+        cache.pin(k)
+        await cache.get_or_load(k, signed_url=f"https://{k.model_id}")
+
+    # All 4 still resident; nothing was evicted because everything was pinned.
+    assert cache.size() == 4
+    for k in keys:
+        assert cache.contains(k)
+    assert cache.stats().evictions == 0
+
+
+# ──────────────────────────────────────────────────────────────────
+# H1 — Helper to expose max_pinned in _make_cache
+# ──────────────────────────────────────────────────────────────────
+
+
+def test_constructor_rejects_negative_max_pinned(tmp_path: Path) -> None:
+    fn_dl, _ = _make_fake_download()
+    fn_ld, _ = _make_fake_load()
+    with pytest.raises(ValueError, match="max_pinned"):
+        ModelCache(
+            cache_dir=tmp_path, max_entries=2, max_pinned=-1,
+            download_fn=fn_dl, load_fn=fn_ld,
+        )
+
+
+def test_max_pinned_defaults_to_max_entries(tmp_path: Path) -> None:
+    fn_dl, _ = _make_fake_download()
+    fn_ld, _ = _make_fake_load()
+    cache = ModelCache(
+        cache_dir=tmp_path, max_entries=7,
+        download_fn=fn_dl, load_fn=fn_ld,
+    )
+    assert cache.max_pinned == 7
+
+
+async def test_archived_version_unpins(tmp_path: Path) -> None:
+    """When a version is archived, evict_by_version_id should drop the
+    pin too — the alias that pinned it is no longer authoritative."""
+    cache, _, _ = _make_cache(tmp_path, max_entries=3, max_pinned=1)
+    k = _key("m1")
+    entry = await cache.get_or_load(k, signed_url="https://1")
+
+    # Manually attach a version_id so evict_by_version_id can target it.
+    pinned_entry = ModelCacheEntry(
+        model=entry.model,
+        file_path=entry.file_path,
+        sha256=entry.sha256,
+        size_bytes=entry.size_bytes,
+        cached_at_ms=entry.cached_at_ms,
+        version_id="v-ghost",
+    )
+    cache._entries[k] = pinned_entry
+    cache.pin(k)
+    assert cache.is_pinned(k)
+
+    evicted = await cache.evict_by_version_id("v-ghost")
+    assert evicted == 1
+    assert not cache.is_pinned(k)
+    # Capacity must now be free for a new pin.
+    cache.pin(_key("m2"))
+
+
+def test_clear_drops_pins(tmp_path: Path) -> None:
+    cache, _, _ = _make_cache(tmp_path, max_entries=3)
+    cache.pin(_key("m1"))
+    cache.pin(_key("m2"))
+    cache.clear()
+    assert cache.pinned_keys() == []

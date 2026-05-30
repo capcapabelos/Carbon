@@ -25,6 +25,10 @@ import type { HubBridge } from './hooks/useHubBridge';
 interface Props {
   modelName: string;
   alias: string;
+  /** Adapter kind. 'upload' keeps the 3-step publish-from-cell flow;
+   *  'external' shows the import-from-Studio guidance — external
+   *  adapters are registered through Studio, not publish(). */
+  kind: 'upload' | 'external';
   bridge: HubBridge;
   onBack: () => void;
   onDone: () => void;
@@ -54,7 +58,7 @@ function buildPublishSnippet(alias: string, modelName: string): string {
   ].join('\n');
 }
 
-export default function PublishSidebar({ modelName, alias, bridge, onBack, onDone }: Props) {
+export default function PublishSidebar({ modelName, alias, kind, bridge, onBack, onDone }: Props) {
   const fileName = `${alias}_adapter.py`;
   const publishSnippet = useMemo(
     () => buildPublishSnippet(alias, modelName),
@@ -80,6 +84,71 @@ export default function PublishSidebar({ modelName, alias, bridge, onBack, onDon
     openFileInLab({ path: fileName });
     toast.info(`Opening ${fileName}…`, { duration: 1500 });
   }, [fileName]);
+
+  // External adapters have no local artifact to serialize and publish()
+  // raises for them — they are registered through Studio's headless
+  // Import flow. The notebook's job ends at building the adapter, so this
+  // step guides the user to Studio rather than offering a publish cell.
+  if (kind === 'external') {
+    return (
+      <div className={s.root}>
+        <div className={s.cmStepHeader}>
+          <button type="button" className={s.cmBackBtn} onClick={onBack}>
+            <ChevronLeft /> Back
+          </button>
+        </div>
+
+        <div className={`${s.cmBody} ${s.cmPublishBody}`}>
+          <div className={s.cmPublishTitleRow}>
+            <h3 className={s.cmStepTitle}>Your external adapter is ready</h3>
+            <button
+              type="button"
+              className={s.cmShareBtn}
+              aria-label="Share import flow"
+              title="Open in new tab"
+            >
+              <ShareIcon />
+            </button>
+          </div>
+
+          <section className={s.cmPubStep}>
+            <h4 className={s.cmPubStepTitle}>Import from Training Studio</h4>
+            <p className={s.cmPubText}>
+              Your external adapter lives in{' '}
+              <button
+                type="button"
+                className={s.cmInlineCodeBtn}
+                onClick={handleOpenAdapterFile}
+                title="Open in JupyterLab"
+              >
+                {fileName}
+              </button>
+              . Fill in the endpoint URL and auth in{' '}
+              <code className={s.cmInlineCode}>extract_config()</code>, then open{' '}
+              <strong>Training Studio</strong> and import this file to register and
+              deploy <strong>{modelName}</strong>.
+            </p>
+            <p className={s.cmPubText}>
+              External adapters don&rsquo;t publish from a cell — there&rsquo;s no
+              local artifact to upload. Studio reads{' '}
+              <code className={s.cmInlineCode}>extract_config()</code> headless and
+              handles registration. See the{' '}
+              <a href="#" className={s.cmPubLink} onClick={(e) => e.preventDefault()}>
+                documentation
+              </a>
+              {' '}to learn more.
+            </p>
+          </section>
+
+          <div className={s.cmStepFooter}>
+            <button type="button" className={s.cmPrimaryBtn} onClick={onDone}>
+              Done
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={s.root}>

@@ -67,7 +67,7 @@ function formatRunTimestamp(iso: string): string {
 
 function Chevron({ up }: { up: boolean }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ transform: up ? 'rotate(180deg)' : undefined, transition: 'transform .15s ease', color: '#8a9ba8' }}>
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ transform: up ? 'rotate(180deg)' : undefined, transition: 'transform .15s ease', color: 'var(--ws-text-tertiary)' }}>
       <path d="M4 6l4 4 4-4" />
     </svg>
   );
@@ -82,16 +82,16 @@ function StatusBadge({ status }: { status: TrainingRunStatus }) {
   }[status];
   const icon = {
     queued: (
-      <svg width="8" height="8" viewBox="0 0 24 24" fill="#fff"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
+      <svg width="8" height="8" viewBox="0 0 24 24" fill="var(--ws-text-on-accent)"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
     ),
     running: (
-      <svg width="8" height="8" viewBox="0 0 24 24" fill="#fff"><path d="M6 4l14 8-14 8V4z" /></svg>
+      <svg width="8" height="8" viewBox="0 0 24 24" fill="var(--ws-text-on-accent)"><path d="M6 4l14 8-14 8V4z" /></svg>
     ),
     succeeded: (
-      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-on-accent)" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
     ),
     failed: (
-      <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+      <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-on-accent)" strokeWidth="3.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
     ),
   }[status];
   const label = { queued: 'Queued', running: 'Running', succeeded: 'Succeeded', failed: 'Failed' }[status];
@@ -129,7 +129,7 @@ function RunDetailSidebar({
         <p className={s.overviewSidebarTimestamp}>{formatRunTimestamp(run.startedAt)}</p>
         <div className={s.overviewSidebarBadges}>
           <span className={s.overviewSidebarBadge}>
-            {renderIconByName('learning', 14, '#8B5CF6')}
+            {renderIconByName('learning', 14, 'var(--ws-accent-info)')}
             <span>{model.name}</span>
           </span>
           <span className={s.overviewSidebarBadge}>

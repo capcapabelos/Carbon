@@ -40,6 +40,7 @@ const ADAPTER_FILE_RE = /^[A-Za-z_][A-Za-z0-9_]*_adapter\.py$/;
 interface RecordRequestBody {
   className?: unknown;
   fileName?: unknown;
+  kind?: unknown;
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -112,12 +113,23 @@ export async function POST(
         { status: 400 },
       );
     }
+    const kind =
+      body.kind === 'external' ? 'external'
+      : body.kind === 'upload' || body.kind === undefined ? 'upload'
+      : null;
+    if (kind === null) {
+      return NextResponse.json(
+        { error: 'invalid_kind', message: "kind must be 'upload', 'external', or omitted" },
+        { status: 400 },
+      );
+    }
 
     try {
       const notebook = await recordNotebookAdapter(supabaseRLS, {
         notebookIdOrFileId: id,
         className,
         fileName,
+        kind,
       });
       return NextResponse.json({ adapter: adapterStateOf(notebook) });
     } catch (err) {

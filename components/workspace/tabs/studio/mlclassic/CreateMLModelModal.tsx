@@ -228,7 +228,7 @@ export default function CreateMLModelModal({ userId, initialName, initialDesc, o
               <label className={m.label}>Location</label>
               <div className={m.locationRow}>
                 <div className={m.locationSelector} onClick={() => setShowLocationPicker(true)}>
-                  <svg width={16} height={16} viewBox="0 0 18 18" fill="#E8A838" style={{ flexShrink: 0 }}>
+                  <svg width={16} height={16} viewBox="0 0 18 18" fill="var(--ws-accent-amber)" style={{ flexShrink: 0 }}>
                     <path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" />
                   </svg>
                   <span className={location ? m.locationText : m.locationPlaceholder}>

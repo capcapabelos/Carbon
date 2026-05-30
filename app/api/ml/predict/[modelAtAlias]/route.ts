@@ -28,13 +28,14 @@ import {
   deriveTaskFromAlgorithm,
   getAlgorithmForVersion,
   getModelByName,
-  getVersionById,
+  getVersionByIdForServing,
   parseModelAtAlias,
   registryErrorResponse,
   resolveAlias,
 } from '@/lib/ml/registry';
 import type { ExternalConfig } from '@/lib/ml/registry';
-import { predictViaPython } from '@/lib/ml/runner/python/predict';
+import { predictViaAlias, predictViaPython } from '@/lib/ml/runner/python/predict';
+import type { PredictResponse } from '@/lib/ml/runner/python/types';
 import {
   RunnerAbortError,
   RunnerHttpError,
@@ -42,6 +43,25 @@ import {
   RunnerStreamError,
   RunnerTimeoutError,
 } from '@/lib/ml/runner/python/errors';
+import { performGuardedEgress } from '@/lib/ml/registry/egress-core';
+import { mintEgressContext } from '@/lib/ml/registry/egress-context';
+import {
+  externalCircuitBreaker,
+  externalCircuitKey,
+} from '@/lib/ml/registry/external-circuit-breaker';
+import { validateUpstreamResponse } from '@/lib/ml/registry/external-output-validator';
+import { checkPredictRateLimit } from '@/lib/ml/predict-rate-limiter';
+
+
+// EH-3.2 — Per-request instances cap. Beyond this we 413 so the
+// caller chunks client-side. 1000 covers real enterprise batches with
+// plenty of headroom while keeping a single request's footprint
+// bounded (~few MB of JSON for typical wide rows).
+const MAX_INSTANCES_PER_PREDICT = 1000;
+import { recordInference } from '@/lib/ml/inference-log';
+import type { InferenceSourceType } from '@/lib/ml/inference-log';
+import type { ModelSignatureField } from '@/lib/ml/registry';
+import type { SupabaseClient } from '@supabase/supabase-js';
 
 
 export async function POST(
@@ -51,6 +71,14 @@ export async function POST(
   return withRLSContext(async () => {
     const ctx = await requirePermission('view');
     if (!ctx.ok) return ctx.response;
+
+    // EH-1.3 — start the latency clock here, before any DB / network
+    // work. Audit rows only get written once we know which model +
+    // version + alias served the call (post-resolution); pre-resolution
+    // failures (path/body validation, runner-env missing) intentionally
+    // do not produce an audit row because there's no model to attribute
+    // them to.
+    const startedAt = Date.now();
 
     // ── 1. Path parsing ───────────────────────────────────────
     const { modelAtAlias } = await params;
@@ -86,6 +114,24 @@ export async function POST(
         { status: 400 },
       );
     }
+    // EH-3.2 — DoS guard. A pathological caller could otherwise pass
+    // a million-row batch and either exhaust runner memory or starve
+    // the request thread. Real batches in production sit under 1000;
+    // we surface a precise 413 so legitimate-but-large callers know
+    // to chunk client-side.
+    if (instances.length > MAX_INSTANCES_PER_PREDICT) {
+      return NextResponse.json(
+        {
+          error: 'INSTANCES_TOO_MANY',
+          message:
+            `body.instances has ${instances.length} rows but the per-request `
+            + `cap is ${MAX_INSTANCES_PER_PREDICT}. Chunk the batch client-side.`,
+          cap: MAX_INSTANCES_PER_PREDICT,
+          received: instances.length,
+        },
+        { status: 413 },
+      );
+    }
     for (let i = 0; i < instances.length; i += 1) {
       const inst = instances[i];
       if (inst === null || typeof inst !== 'object' || Array.isArray(inst)) {
@@ -112,6 +158,27 @@ export async function POST(
       );
     }
 
+    // ── 3a. Workspace rate limit (EH-3.1) ─────────────────────
+    // Consume one token from the workspace's predict bucket.
+    // Syntactically-broken requests above never reach this gate; only
+    // well-formed predict attempts count toward the budget. Redis
+    // outage → fail-open (allowed=true), so a transient infra hiccup
+    // never denies legitimate traffic.
+    const rl = await checkPredictRateLimit({ workspaceId: ctx.workspaceId });
+    if (!rl.allowed) {
+      const retryAfterSec = Math.max(1, Math.ceil(rl.retryAfterMs / 1000));
+      return NextResponse.json(
+        {
+          error: 'RATE_LIMITED',
+          message:
+            `workspace predict budget exhausted — retry in ~${retryAfterSec}s`,
+          retry_after_ms: rl.retryAfterMs,
+          remaining: rl.remaining,
+        },
+        { status: 429, headers: { 'Retry-After': String(retryAfterSec) } },
+      );
+    }
+
     // ── 4. Resolve registry chain ────────────────────────────
     // Algorithm resolution: prefer version.algorithm (upload-derived
     // versions have it stamped by validate-artifact worker from the
@@ -130,7 +197,12 @@ export async function POST(
         modelId: model.id,
         alias,
       });
-      const version = await getVersionById(db, aliasRow.versionId);
+      // ForServing variant: decrypts external_config.authToken (vs the
+      // default `getVersionById` which redacts it). The predict route
+      // is the only authorised consumer of the plaintext token; every
+      // other read path (observability, health, list, UI details) MUST
+      // keep using the default reader so the secret never leaves Node.
+      const version = await getVersionByIdForServing(db, aliasRow.versionId);
       const rawAlgorithm = version.algorithm
         ?? (await getAlgorithmForVersion(db, version.runId));
       // Narrow string → SupportedAlgorithm. Throws RegistryError if
@@ -145,6 +217,25 @@ export async function POST(
       return registryErrorResponse(err);
     }
     const { model, aliasRow, version, algorithm } = resolution;
+
+    // ── 4-audit. Wire EH-1.3 fire-and-forget audit ────────────
+    // Every post-resolution exit goes through `audit(...)` so the row
+    // lands with the right status_code + error_code. Audit writes are
+    // never awaited — the user's response is never blocked.
+    const sourceType: InferenceSourceType =
+      version.sourceType === 'external' ? 'external' : 'upload';
+    const audit = buildAuditFn(db, {
+      workspaceId:   ctx.workspaceId,
+      modelId:       model.id,
+      versionId:     version.id,
+      alias,
+      callerUserId:  ctx.userId,
+      callerApiKeyId: ctx.apiKeyId,
+      sourceType,
+      instanceCount: instances.length,
+      requestBody:   body,
+      startedAt,
+    });
 
     // ── 4a. Deployment-state gate (Foundry-parity Fase 4) ─────
     // The alias row now carries a lifecycle state. /predict is only
@@ -162,17 +253,17 @@ export async function POST(
     // to make a second round-trip to /deploy/health for the diagnostic.
     const state = aliasRow.deploymentState;
     if (state === 'starting' || state === 'pending') {
-      return NextResponse.json(
+      return audit(503, 'DEPLOYMENT_NOT_READY', NextResponse.json(
         {
           error: 'DEPLOYMENT_NOT_READY',
           message: `deployment is ${state} — probe in flight`,
           deployment_state: state,
         },
         { status: 503, headers: { 'Retry-After': '5' } },
-      );
+      ));
     }
     if (state === 'disabled') {
-      return NextResponse.json(
+      return audit(503, 'DEPLOYMENT_DISABLED', NextResponse.json(
         {
           error: 'DEPLOYMENT_DISABLED',
           message: 'deployment was disabled by an operator',
@@ -181,10 +272,10 @@ export async function POST(
           disabled_by: aliasRow.disabledBy,
         },
         { status: 503 },
-      );
+      ));
     }
     if (state === 'failed') {
-      return NextResponse.json(
+      return audit(503, 'DEPLOYMENT_FAILED', NextResponse.json(
         {
           error: 'DEPLOYMENT_FAILED',
           message: aliasRow.lastHealthError
@@ -194,7 +285,7 @@ export async function POST(
           last_health_status: aliasRow.lastHealthStatus,
         },
         { status: 503 },
-      );
+      ));
     }
 
     // ── 4b. External-source fork (Phase 7) ───────────────────
@@ -204,12 +295,33 @@ export async function POST(
     // wrapped in our standard registry envelope.
     if (version.sourceType === 'external') {
       if (!version.externalConfig?.url) {
-        return NextResponse.json(
+        return audit(500, 'EXTERNAL_CONFIG_MISSING', NextResponse.json(
           { error: 'EXTERNAL_CONFIG_MISSING', message: 'version has source_type=external but no external_config' },
           { status: 500 },
-        );
+        ));
       }
+      // Executable-external (mode A′): the adapter runs in the Python
+      // runner and its outbound calls are mediated by /api/ml/egress.
+      // Declarative ('proxy') external is served directly by Node below.
+      if (version.externalMode === 'runner') {
+        return externalRunnerPredict({
+          workspaceId: ctx.workspaceId,
+          modelName: model.name,
+          modelId: model.id,
+          versionId: version.id,
+          versionNumber: version.version,
+          versionStage: version.stage,
+          alias,
+          instances: instances as Array<Record<string, unknown>>,
+          signatureOutputs: version.signature.outputs,
+          runnerUrl,
+          runnerToken,
+          audit,
+        });
+      }
+
       return proxyExternal({
+        workspaceId: ctx.workspaceId,
         modelName: model.name,
         modelId: model.id,
         versionId: version.id,
@@ -217,6 +329,11 @@ export async function POST(
         alias,
         body,
         cfg: version.externalConfig,
+        // EH-2.2: gated validation. Empty outputs → pass-through (no
+        // signature declared). Non-empty → upstream payload is checked
+        // against the contract; drift surfaces as EXTERNAL_SCHEMA_DRIFT.
+        signatureOutputs: version.signature.outputs,
+        audit,
       });
     }
 
@@ -243,7 +360,7 @@ export async function POST(
       // collapsed into ``artifact`` since the registry already names
       // the model authoritatively.
       const { model: _pythonModelInfo, ...predictPayload } = result;
-      return NextResponse.json({
+      return audit(200, null, NextResponse.json({
         alias,
         model: {
           id: model.id,
@@ -259,9 +376,10 @@ export async function POST(
           size_bytes: _pythonModelInfo.size_bytes,
         },
         ...predictPayload,
-      });
+      }));
     } catch (err) {
-      return predictBridgeErrorResponse(err);
+      const response = predictBridgeErrorResponse(err);
+      return audit(response.status, extractErrorCode(err), response);
     }
   });
 }
@@ -277,6 +395,7 @@ export async function POST(
 // ──────────────────────────────────────────────────────────────────
 
 interface ProxyExternalInput {
+  workspaceId: string;
   modelName: string;
   modelId: string;
   versionId: string;
@@ -285,7 +404,23 @@ interface ProxyExternalInput {
   /** Original request body — forwarded verbatim. */
   body: unknown;
   cfg: ExternalConfig;
+  /** Declared output contract (`version.signature.outputs`). When
+   *  non-empty, the upstream response is validated against it and
+   *  drift surfaces as EXTERNAL_SCHEMA_DRIFT (502). Empty array =
+   *  pre-EH-2.2 pass-through behaviour. */
+  signatureOutputs: readonly ModelSignatureField[];
+  /** Audit-wrap callback. Every NextResponse returned from
+   *  proxyExternal goes through this so the fire-and-forget inference
+   *  log captures the right status_code + error_code. */
+  audit: AuditFn;
 }
+
+
+type AuditFn = (
+  status: number,
+  errorCode: string | null,
+  response: NextResponse,
+) => NextResponse;
 
 /** Forwards the predict body to the configured external endpoint with
  *  auth + custom headers applied, then wraps the upstream response in
@@ -295,8 +430,11 @@ interface ProxyExternalInput {
  *  from the DB row and written into the outbound headers here. The
  *  caller (whoever has the Clerk JWT) never sees them. */
 async function proxyExternal(input: ProxyExternalInput): Promise<NextResponse> {
-  const { cfg, modelName, modelId, versionId, versionNumber, alias, body } = input;
+  const { cfg, workspaceId, modelName, modelId, versionId, versionNumber, alias, body, audit, signatureOutputs } = input;
 
+  // Compose outbound headers. Auth tokens are read from the DB row and
+  // attached here — they never leave the Node process; the caller
+  // (whoever holds the Clerk JWT) never sees them.
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(cfg.headers ?? {}),
@@ -307,60 +445,255 @@ async function proxyExternal(input: ProxyExternalInput): Promise<NextResponse> {
     headers['Authorization'] = `Basic ${cfg.authToken}`;
   }
 
-  const method = cfg.method ?? 'POST';
-  // 30s budget — same order of magnitude as the Python /predict
-  // bridge; tweak per-endpoint via headers if a customer needs more.
-  const ctrl = new AbortController();
-  const timeoutId = setTimeout(() => ctrl.abort(), 30_000);
+  // The guard sequence (circuit gate, SSRF re-validate, clamped fetch,
+  // status classification, breaker accounting, schema validation) lives
+  // in the shared egress-core. The declarative path records the breaker
+  // inline (recordBreaker: true) and maps the neutral result below.
+  const result = await performGuardedEgress({
+    workspaceId,
+    modelId,
+    alias,
+    method: cfg.method ?? 'POST',
+    url: cfg.url,
+    headers,
+    body,
+    timeoutMs: 30_000,
+    signatureOutputs,
+    recordBreaker: true,
+  });
 
-  let upstreamStatus = 0;
-  let upstreamBody: unknown = null;
-  let upstreamText: string | null = null;
+  switch (result.kind) {
+    case 'circuit_open':
+      return audit(503, 'CIRCUIT_OPEN', NextResponse.json(
+        {
+          error: 'CIRCUIT_OPEN',
+          message:
+            `circuit breaker is open for this endpoint — too many recent failures; `
+            + `retry in ~${result.retryAfterSec}s`,
+          opened_at_ms: result.openedAt,
+          open_since_ms: result.openSinceMs,
+        },
+        { status: 503, headers: { 'Retry-After': String(result.retryAfterSec) } },
+      ));
+
+    case 'guard_reject':
+      if (result.code === 'EXTERNAL_URL_UNSAFE') {
+        return audit(502, 'EXTERNAL_URL_UNSAFE', NextResponse.json(
+          { error: 'EXTERNAL_URL_UNSAFE', reason: result.reason, message: result.message },
+          { status: 502 },
+        ));
+      }
+      // EXTERNAL_TIMEOUT (504) / EXTERNAL_NETWORK_ERROR (502).
+      return audit(result.httpStatus, result.code, NextResponse.json(
+        { error: result.code, message: result.message },
+        { status: result.httpStatus },
+      ));
+
+    case 'schema_drift':
+      return audit(502, 'EXTERNAL_SCHEMA_DRIFT', NextResponse.json(
+        {
+          error: 'EXTERNAL_SCHEMA_DRIFT',
+          message:
+            `external endpoint response does not match signature.outputs `
+            + `(${result.errors.length} ${result.errors.length === 1 ? 'issue' : 'issues'})`,
+          errors: result.errors,
+        },
+        { status: 502 },
+      ));
+
+    case 'upstream':
+      if (result.upstreamStatus < 200 || result.upstreamStatus >= 300) {
+        const code = `EXTERNAL_HTTP_${result.upstreamStatus}`;
+        return audit(502, code, NextResponse.json(
+          {
+            error: code,
+            message: `external endpoint returned ${result.upstreamStatus}`,
+            upstream: result.upstreamBody ?? result.upstreamText ?? null,
+          },
+          { status: 502 },
+        ));
+      }
+      return audit(200, null, NextResponse.json({
+        alias,
+        model: { id: modelId, name: modelName },
+        version: { id: versionId, number: versionNumber, sourceType: 'external' },
+        upstream: result.upstreamBody,
+      }));
+  }
+}
+
+
+// ──────────────────────────────────────────────────────────────────
+// Executable-external (mode A′) — runner-served, egress-mediated
+// ──────────────────────────────────────────────────────────────────
+
+// The deadline embedded in the signed egress context must finish BEFORE
+// the runner round-trip budget below, so the runner fails with a clean
+// EXTERNAL_TIMEOUT rather than the Node→runner call timing out ambiguously.
+const EXTERNAL_RUNNER_DEADLINE_MS = 45_000;
+const EXTERNAL_RUNNER_TIMEOUT_MS = 60_000;
+
+
+interface ExternalRunnerInput {
+  workspaceId: string;
+  modelName: string;
+  modelId: string;
+  versionId: string;
+  versionNumber: number;
+  versionStage: string;
+  alias: string;
+  instances: Array<Record<string, unknown>>;
+  signatureOutputs: readonly ModelSignatureField[];
+  runnerUrl: string;
+  runnerToken: string;
+  audit: AuditFn;
+}
+
+
+/** Error codes that count as endpoint-health failures for the breaker on
+ *  the error path (the success path uses the runner's per-predict
+ *  aggregate instead). Guard/caller errors — origin, context, auth, 4xx —
+ *  don't count, matching the declarative proxy's policy. */
+function isEgressBreakerFailure(code: string | null): boolean {
+  if (!code) return false;
+  if (code === 'EXTERNAL_TIMEOUT' || code === 'EXTERNAL_NETWORK_ERROR' || code === 'EGRESS_RELAY_FAILED') {
+    return true;
+  }
+  return code.startsWith('UPSTREAM_HTTP_5');
+}
+
+
+/** Serve an executable-external version. Mints the egress capability,
+ *  drives the runner (which runs the adapter and relays each outbound call
+ *  back through /api/ml/egress), then records the circuit breaker ONCE
+ *  from the per-predict aggregate and validates the adapter's final output
+ *  against the declared signature. */
+async function externalRunnerPredict(input: ExternalRunnerInput): Promise<NextResponse> {
+  const {
+    workspaceId, modelName, modelId, versionId, versionNumber, versionStage,
+    alias, instances, signatureOutputs, runnerUrl, runnerToken, audit,
+  } = input;
+
+  const circuitKey = externalCircuitKey(workspaceId, modelId, alias) + ':exec';
+  const deadlineUnixMs = Date.now() + EXTERNAL_RUNNER_DEADLINE_MS;
+  const { context, sig } = mintEgressContext({ workspaceId, modelId, versionId, alias, deadlineUnixMs });
+
+  let result: PredictResponse;
   try {
-    const res = await fetch(cfg.url, {
-      method,
-      headers,
-      body: method === 'GET' ? undefined : JSON.stringify(body),
-      signal: ctrl.signal,
-    });
-    upstreamStatus = res.status;
-    try {
-      upstreamBody = await res.json();
-    } catch {
-      // Non-JSON body — capture as text for forensics.
-      upstreamText = await res.text().catch(() => null);
-    }
-  } catch (err) {
-    clearTimeout(timeoutId);
-    const aborted = (err as { name?: string }).name === 'AbortError';
-    return NextResponse.json(
+    result = await predictViaAlias(
       {
-        error: aborted ? 'EXTERNAL_TIMEOUT' : 'EXTERNAL_NETWORK_ERROR',
-        message: err instanceof Error ? err.message : 'unknown network error',
+        workspaceId,
+        modelName,
+        alias,
+        instances,
+        egressContext: context as unknown as Record<string, unknown>,
+        egressSig: sig,
+        egressDeadlineUnixMs: deadlineUnixMs,
       },
-      { status: aborted ? 504 : 502 },
+      { runnerUrl, token: runnerToken, timeoutMs: EXTERNAL_RUNNER_TIMEOUT_MS },
     );
-  } finally {
-    clearTimeout(timeoutId);
+  } catch (err) {
+    const code = extractErrorCode(err);
+    if (isEgressBreakerFailure(code)) externalCircuitBreaker.recordFailure(circuitKey);
+    const response = predictBridgeErrorResponse(err);
+    return audit(response.status, code, response);
   }
 
-  if (upstreamStatus < 200 || upstreamStatus >= 300) {
-    return NextResponse.json(
+  // Record the breaker exactly once per predict from the runner's egress
+  // aggregate. 'breaker_open' is the gate firing — no record.
+  const egress = (result as { egress?: { outcome?: string } }).egress;
+  if (egress?.outcome === 'failure') externalCircuitBreaker.recordFailure(circuitKey);
+  else if (egress?.outcome === 'success') externalCircuitBreaker.recordSuccess(circuitKey);
+
+  // Validate the adapter's final output against signature.outputs (gated
+  // by length — empty = permissive pass-through, same as the proxy).
+  const predictions = (result as { predictions?: unknown }).predictions;
+  const validation = validateUpstreamResponse(predictions, signatureOutputs);
+  if (!validation.ok) {
+    externalCircuitBreaker.recordFailure(circuitKey);
+    return audit(502, 'EXTERNAL_SCHEMA_DRIFT', NextResponse.json(
       {
-        error: `EXTERNAL_HTTP_${upstreamStatus}`,
-        message: `external endpoint returned ${upstreamStatus}`,
-        upstream: upstreamBody ?? upstreamText ?? null,
+        error: 'EXTERNAL_SCHEMA_DRIFT',
+        message:
+          `external adapter output does not match signature.outputs `
+          + `(${validation.errors.length} ${validation.errors.length === 1 ? 'issue' : 'issues'})`,
+        errors: validation.errors,
       },
       { status: 502 },
-    );
+    ));
   }
 
-  return NextResponse.json({
+  return audit(200, null, NextResponse.json({
     alias,
     model: { id: modelId, name: modelName },
-    version: { id: versionId, number: versionNumber, sourceType: 'external' },
-    upstream: upstreamBody,
-  });
+    version: { id: versionId, number: versionNumber, stage: versionStage, sourceType: 'external' },
+    predictions,
+    provenance: {
+      ssrf_validated: true,
+      upstream_validated: signatureOutputs.length > 0,
+    },
+  }));
+}
+
+
+// ──────────────────────────────────────────────────────────────────
+// EH-1.3 — Audit wiring (fire-and-forget inference log)
+// ──────────────────────────────────────────────────────────────────
+
+
+interface AuditMeta {
+  workspaceId:   string;
+  modelId:       string;
+  versionId:     string;
+  alias:         string;
+  callerUserId:  string | null;
+  callerApiKeyId: string | null;
+  sourceType:    InferenceSourceType;
+  instanceCount: number;
+  requestBody:   unknown;
+  startedAt:     number;
+}
+
+
+/** Returns a `(status, errorCode, response) → response` audit-wrap
+ *  closure. Each post-resolution return in POST goes through it so
+ *  the audit row carries the right HTTP status + application code.
+ *  The audit write itself is fire-and-forget (handled inside
+ *  `recordInference`); we attach a no-op `.catch()` so the promise
+ *  rejection — should one ever escape `recordInference` — doesn't
+ *  surface as an unhandled rejection at the runtime. */
+function buildAuditFn(db: SupabaseClient, meta: AuditMeta): AuditFn {
+  return (status, errorCode, response) => {
+    void recordInference(db, {
+      workspaceId:   meta.workspaceId,
+      modelId:       meta.modelId,
+      versionId:     meta.versionId,
+      alias:         meta.alias,
+      callerUserId:  meta.callerUserId,
+      callerApiKeyId: meta.callerApiKeyId,
+      sourceType:    meta.sourceType,
+      statusCode:    status,
+      errorCode,
+      latencyMs:     Date.now() - meta.startedAt,
+      instanceCount: meta.instanceCount,
+      requestBody:   meta.requestBody,
+    }).catch(() => undefined);
+    return response;
+  };
+}
+
+
+/** Derive the error_code column from a bridge exception. Mirrors the
+ *  mapping done by `predictBridgeErrorResponse` so the audit row
+ *  carries the same vocabulary the caller saw. */
+function extractErrorCode(err: unknown): string {
+  if (err instanceof RunnerPredictError) return err.code;
+  if (err instanceof RunnerHttpError)    return 'RUNNER_HTTP_ERROR';
+  if (err instanceof RunnerTimeoutError) return 'RUNNER_TIMEOUT';
+  if (err instanceof RunnerAbortError)   return 'CLIENT_ABORTED';
+  if (err instanceof RunnerStreamError)  return 'RUNNER_STREAM_ERROR';
+  if (err instanceof RegistryError)      return err.code;
+  return 'internal_error';
 }
 
 

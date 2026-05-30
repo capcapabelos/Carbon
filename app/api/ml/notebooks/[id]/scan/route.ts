@@ -35,7 +35,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
-import { ADAPTER_CLASS_RE } from '@/lib/ml/adapter-templates';
+import { detectAdapter } from '@/lib/ml/adapter-templates';
 import {
   forgetNotebookAdapter,
   recordNotebookAdapter,
@@ -57,6 +57,9 @@ interface ScanResponse {
   status: 'ready' | 'no-adapter' | 'server-not-running' | 'unknown';
   adapterClass?: string;
   adapterFile?: string;
+  /** Routing hint for the picker: 'upload' or 'external'. Present on
+   *  'ready'. The import POST runs the authoritative contract check. */
+  kind?: 'upload' | 'external';
 }
 
 /** How long a DB-side adapter record stays trusted without a fresh
@@ -127,6 +130,7 @@ export async function POST(
         status: 'ready',
         adapterClass: notebook.adapterClass,
         adapterFile: notebook.adapterFileName,
+        kind: notebook.adapterKind ?? undefined,
       });
     }
 
@@ -156,15 +160,21 @@ export async function POST(
             notebookId: notebook.id,
             path: pyFile,
           });
-          const match = ADAPTER_CLASS_RE.exec(src);
-          if (match) {
-            // Opportunistic write-back: persist what we found so
-            // future scans skip the Hub entirely.
+          const detected = detectAdapter(src);
+          if (detected && 'ambiguous' in detected) {
+            // Both kinds present in one file — don't guess; the picker
+            // surfaces 'no-adapter' so the user keeps exactly one.
+            return NextResponse.json<ScanResponse>({ status: 'no-adapter' });
+          }
+          if (detected) {
+            // Opportunistic write-back: persist what we found (incl. kind)
+            // so future scans skip the Hub entirely.
             try {
               await recordNotebookAdapter(supabaseRLS, {
                 notebookIdOrFileId: notebook.id,
-                className: match[1],
+                className: detected.className,
                 fileName: pyFile,
+                kind: detected.kind,
               });
             } catch (err) {
               // Cache-miss recovery write — failure is non-fatal.
@@ -173,8 +183,9 @@ export async function POST(
             }
             return NextResponse.json<ScanResponse>({
               status: 'ready',
-              adapterClass: match[1],
+              adapterClass: detected.className,
               adapterFile: pyFile,
+              kind: detected.kind,
             });
           }
         } catch {

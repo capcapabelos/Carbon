@@ -7,6 +7,8 @@ requires-python = ">=3.11"
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+# Vendored byte-for-byte from node-sdk; lint it there, not here.
+extend-exclude = ["app/_vendor"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B", "ASYNC", "S", "RUF"]
@@ -25,3 +27,4 @@ testpaths = ["tests"]
 strict = true
 python_version = "3.12"
 plugins = ["pydantic.mypy"]
+exclude = ["app/_vendor"]

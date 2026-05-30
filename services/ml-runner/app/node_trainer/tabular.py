@@ -323,7 +323,8 @@ class TabularTrainer(BaseTrainer):
             await progress({"phase": "eval"})
 
         leaderboard_df = predictor.leaderboard(test_df, silent=True)
-        leaderboard = self._leaderboard_to_entries(leaderboard_df)
+        ensemble_weights = self._extract_ensemble_weights(predictor)
+        leaderboard = self._leaderboard_to_entries(leaderboard_df, ensemble_weights)
 
         # Full metric suite via predictor.evaluate() — returns ALL metrics
         # AutoGluon supports for this problem_type (mean_squared_error,
@@ -539,19 +540,30 @@ class TabularTrainer(BaseTrainer):
         )
 
     @staticmethod
-    def _leaderboard_to_entries(df: "pd.DataFrame") -> list[LeaderboardEntry]:
+    def _leaderboard_to_entries(
+        df: "pd.DataFrame",
+        ensemble_weights: dict[str, float] | None = None,
+    ) -> list[LeaderboardEntry]:
         """Convert AutoGluon's leaderboard DataFrame to our dataclass.
 
         AutoGluon columns: ``model``, ``score_val``, ``score_test``,
         ``pred_time_val``, ``pred_time_test``, ``fit_time``,
         ``stack_level``, ``can_infer``. We tolerate missing columns
         (older AutoGluon versions emit a subset).
+
+        ``ensemble_weights`` (when present) is a ``{model_name: weight}``
+        dict surfaced by :meth:`_extract_ensemble_weights`. Models that
+        appear in it get the weight populated; the others stay None so
+        the Model ensemble plot can filter on "contributes to ensemble"
+        without an extra lookup.
         """
+        weights = ensemble_weights or {}
         entries: list[LeaderboardEntry] = []
         for _, row in df.iterrows():
+            model_name = str(row.get("model", ""))
             entries.append(
                 LeaderboardEntry(
-                    model=str(row.get("model", "")),
+                    model=model_name,
                     score_val=_safe_float(row.get("score_val")),
                     score_test=_safe_float(row.get("score_test")),
                     pred_time_val=_safe_float(row.get("pred_time_val")),
@@ -559,9 +571,73 @@ class TabularTrainer(BaseTrainer):
                     fit_time=_safe_float(row.get("fit_time")),
                     stack_level=_safe_int(row.get("stack_level")),
                     can_infer=bool(row.get("can_infer", True)),
+                    ensemble_weight=weights.get(model_name),
                 ),
             )
         return entries
+
+    @staticmethod
+    def _extract_ensemble_weights(predictor: Any) -> dict[str, float]:
+        """Pull the per-model weight share of the best WeightedEnsemble.
+
+        AutoGluon's ``predictor.info()`` exposes the full model graph
+        including stacker layers; the ``WeightedEnsemble`` row carries
+        a ``model_weights`` mapping that drives the ``children_info``
+        composition. We read the *best* model — falling back to the
+        last ensemble row in the leaderboard — and surface its weights.
+
+        Returns an empty dict when no ensemble was trained (e.g. quality
+        preset 'best_quality' with a single bag) so the Plot subtab can
+        render an empty state without raising. Any exception during
+        extraction is logged but never propagates: the leaderboard is
+        still useful even if ensemble weights are missing.
+        """
+        try:
+            info = predictor.info()
+        except Exception:  # noqa: BLE001 — predictor.info() is best-effort
+            logger.warning("predictor.info() failed; skipping ensemble weights", exc_info=True)
+            return {}
+
+        try:
+            best_model = predictor.model_best
+        except Exception:  # noqa: BLE001
+            best_model = None
+
+        model_info_map = info.get("model_info") or {}
+
+        # Try the best model first; fall back to any model whose
+        # ``model_weights`` is non-empty (typically the top
+        # WeightedEnsemble row of the leaderboard).
+        candidates: list[str] = []
+        if isinstance(best_model, str) and best_model in model_info_map:
+            candidates.append(best_model)
+        for name, entry in model_info_map.items():
+            if name in candidates:
+                continue
+            mw = (entry or {}).get("model_weights")
+            if isinstance(mw, dict) and mw:
+                candidates.append(name)
+
+        for name in candidates:
+            entry = model_info_map.get(name) or {}
+            mw = entry.get("model_weights")
+            if not isinstance(mw, dict) or not mw:
+                continue
+            out: dict[str, float] = {}
+            for child_name, weight in mw.items():
+                try:
+                    val = float(weight)
+                except (TypeError, ValueError):
+                    continue
+                # Skip non-positive weights — AutoGluon can emit them
+                # transiently during stacker assembly; they don't
+                # contribute to the final prediction.
+                if val > 0:
+                    out[str(child_name)] = val
+            if out:
+                return out
+
+        return {}
 
     @staticmethod
     def _extract_metrics_from_leaderboard(

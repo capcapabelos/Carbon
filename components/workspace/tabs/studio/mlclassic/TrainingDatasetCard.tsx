@@ -71,7 +71,7 @@ interface Props {
 
 function Chevron({ up }: { up: boolean }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ transform: up ? 'rotate(180deg)' : undefined, transition: 'transform .15s ease', color: '#8a9ba8' }}>
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ transform: up ? 'rotate(180deg)' : undefined, transition: 'transform .15s ease', color: 'var(--ws-text-tertiary)' }}>
       <path d="M4 6l4 4 4-4" />
     </svg>
   );
@@ -79,7 +79,7 @@ function Chevron({ up }: { up: boolean }) {
 
 function ChevronDown({ size = 12 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#8a9ba8' }}>
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ color: 'var(--ws-text-tertiary)' }}>
       <path d="M4 6l4 4 4-4" />
     </svg>
   );
@@ -91,7 +91,7 @@ function TypeLabel({ rawType }: { rawType: string }) {
 
 function TickIcon() {
   return (
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#2d72d2" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--ws-accent-primary)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
       <polyline points="20 6 9 17 4 12" />
     </svg>
   );
@@ -249,7 +249,7 @@ function ColumnMultiSelect({
               >
                 <span className={`${s.selectOptionCheckbox} ${isActive ? s.selectOptionCheckboxActive : ''}`}>
                   {isActive && (
-                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-on-accent)" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
                       <polyline points="20 6 9 17 4 12" />
                     </svg>
                   )}
@@ -433,7 +433,7 @@ export default function TrainingDatasetCard({
             <div className={s.datasetRow}>
               <span className={s.datasetEmpty}>No dataset selected.</span>
               <button type="button" className={s.chooseDatasetBtn} onClick={onChooseDataset}>
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="#2d72d2" style={{ flexShrink: 0 }}>
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="var(--ws-accent-primary)" style={{ flexShrink: 0 }}>
                   <path d="M2 4a1 1 0 011-1h3.5l1.5 1.5H13a1 1 0 011 1V12a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" />
                 </svg>
                 Choose dataset

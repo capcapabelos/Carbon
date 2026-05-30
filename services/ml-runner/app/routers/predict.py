@@ -26,6 +26,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+import anyio
+import httpx
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
@@ -67,6 +69,13 @@ from ..serving.errors import (
 from ..serving.alias_resolver import AliasResolver, ResolvedAlias
 from ..serving.model_cache import ModelCache, ModelCacheKey
 from ..serving.user_adapter import UserAdapterLoadError, load_user_adapter
+from ..serving.egress_client import EgressContext, NodeEgressClient
+from ..serving.external_adapter import (
+    ExternalAdapterLoadError,
+    get_external_adapter_class,
+    instantiate_external_adapter,
+)
+from .._vendor.node_adapters.base import EgressError
 from ..serving.schema_validator import SchemaMismatchError as ValidatorSchemaMismatch
 from ..serving.schema_validator import ValidationMode, validate_instances
 from ..serving.signed_url import SignedUrlError, mint_signed_download_url
@@ -159,6 +168,20 @@ _STATUS_BY_CODE: dict[str, int] = {
     "SCHEMA_MISMATCH":        400,
     # Approach A — user-adapter path
     "USER_ADAPTER_LOAD_FAILED": 500,
+    # Executable-external (mode A′) egress codes. Anything not listed
+    # (e.g. UPSTREAM_HTTP_<n>) defaults to 502 in _egress_error_response.
+    "CIRCUIT_OPEN":                503,
+    "EXTERNAL_TIMEOUT":            504,
+    "EXTERNAL_NETWORK_ERROR":      502,
+    "EXTERNAL_URL_UNSAFE":         502,
+    "MISMATCHED_ORIGIN":           502,
+    "EGRESS_BODY_TOO_LARGE":       413,
+    "EGRESS_CALL_BUDGET_EXCEEDED": 413,
+    "EGRESS_UNAUTHORIZED":         401,
+    "EGRESS_CONTEXT_MISMATCH":     403,
+    "EGRESS_CONTEXT_EXPIRED":      403,
+    "EGRESS_RELAY_FAILED":         502,
+    "UPSTREAM_NON_JSON":           502,
 }
 
 
@@ -171,6 +194,20 @@ def _error_response(err: PredictError) -> JSONResponse:
         status_code=_status_for(err.code),
         content=PredictErrorBody(code=err.code, message=err.message).model_dump(),
     )
+
+
+def _egress_error_response(err: EgressError) -> JSONResponse:
+    """Map a guarded-egress failure to the API response. ``err.code`` is
+    the shared vocabulary (CIRCUIT_OPEN, EXTERNAL_TIMEOUT, …); unknown
+    codes (e.g. UPSTREAM_HTTP_<n>) default to 502. retry_after_ms is
+    surfaced as both a header and a body field."""
+    status_code = _STATUS_BY_CODE.get(err.code, 502)
+    content: dict[str, Any] = {"code": err.code, "message": str(err)}
+    headers: dict[str, str] = {}
+    if err.retry_after_ms is not None:
+        content["retry_after_ms"] = err.retry_after_ms
+        headers["Retry-After"] = str(max(1, err.retry_after_ms // 1000))
+    return JSONResponse(status_code=status_code, content=content, headers=headers)
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -683,6 +720,150 @@ async def _predict_user_adapter(
     )
 
 
+async def _predict_external_adapter(
+    *,
+    body: PredictByAliasRequest,
+    resolved: ResolvedAlias,
+    settings: Any,
+    start_time: float,
+    alias_label: str,
+) -> JSONResponse:
+    """Predict path for executable-external versions (mode A′).
+
+    The adapter ships NO model bytes: we download only adapter.py, exec it
+    (class cached by version_id), build a per-request instance with a
+    NON-SECRET connection + a request-scoped guarded egress client, and run
+    predict() OFF the event loop. The adapter's outbound calls are mediated
+    by the Node egress chokepoint; the runner never holds the upstream
+    credential. The per-predict egress aggregate is returned so Node
+    records the circuit breaker exactly once.
+    """
+    assert resolved.adapter_source_path is not None  # is_external_runner guard
+    assert resolved.adapter_class_name is not None
+    assert resolved.external_projection is not None
+
+    if not body.egress_context or not body.egress_sig or body.egress_deadline_unix_ms is None:
+        return _error_response(PredictDispatchError(
+            "executable-external version requires an egress context (minted by Node)",
+        ))
+    if not settings.node_egress_base_url:
+        return JSONResponse(
+            status_code=503,
+            content={"code": "SERVICE_UNAVAILABLE", "message": "NODE_EGRESS_BASE_URL is not set."},
+        )
+    if not settings.supabase_url or not settings.supabase_service_role_key:
+        return JSONResponse(
+            status_code=503,
+            content={"code": "SERVICE_UNAVAILABLE", "message": "SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are not set."},
+        )
+
+    # 1. Download adapter.py (no model bytes for external).
+    try:
+        source_signed_url = await mint_signed_download_url(
+            supabase_url=settings.supabase_url,
+            service_key=settings.supabase_service_role_key,
+            bucket=settings.ml_models_bucket,
+            object_path=resolved.adapter_source_path,
+            ttl_seconds=settings.signed_url_ttl_seconds,
+        )
+    except SignedUrlError as err:
+        return _error_response(ModelDownloadFailedError(
+            f"Failed to mint download URL for external adapter: {err}",
+        ))
+
+    cache_dir = Path(settings.model_cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    source_path = cache_dir / f"ext__{resolved.version_id}.adapter.py"
+    try:
+        from ..storage import download_file_from_signed_url
+        await download_file_from_signed_url(source_signed_url, source_path)
+    except StorageDownloadError as err:
+        return _error_response(ModelDownloadFailedError(str(err)))
+
+    # 2. Load the adapter class (cached by version_id; no deserialize).
+    try:
+        cls = get_external_adapter_class(
+            resolved.version_id, source_path, resolved.adapter_class_name,
+        )
+    except ExternalAdapterLoadError as err:
+        predict_requests.labels(path="alias", task="custom", code="USER_ADAPTER_LOAD_FAILED").inc()
+        predict_latency.labels(path="alias").observe(time.monotonic() - start_time)
+        return _error_response(ModelLoadFailedError(f"external adapter load failed: {err}"))
+
+    # 3. Build the egress client + instance; run predict() OFF the event
+    #    loop (sync httpx through the Node hop must not block uvicorn).
+    ctx = EgressContext(
+        blob=body.egress_context,
+        sig=body.egress_sig,
+        deadline_unix_ms=body.egress_deadline_unix_ms,
+    )
+    node_egress_url = settings.node_egress_base_url.rstrip("/") + "/api/ml/egress"
+    projection = resolved.external_projection
+    class_name = resolved.adapter_class_name
+    instances = list(body.instances)
+
+    def _run() -> tuple[Any, str, int]:
+        with httpx.Client() as client:
+            egress = NodeEgressClient(
+                node_egress_url=node_egress_url,
+                runner_token=settings.ml_runner_token,
+                context=ctx,
+                client=client,
+                max_calls=settings.egress_max_calls_per_predict,
+                max_total_bytes=settings.egress_max_total_bytes_per_predict,
+            )
+            inst = instantiate_external_adapter(cls, projection, egress)
+            preds = inst.predict(instances)
+            return preds, egress.aggregate_outcome(), egress.call_count()
+
+    try:
+        raw_predictions, outcome, calls = await anyio.to_thread.run_sync(_run)
+    except EgressError as err:
+        predict_requests.labels(path="alias", task="custom", code=err.code).inc()
+        predict_latency.labels(path="alias").observe(time.monotonic() - start_time)
+        return _egress_error_response(err)
+    except Exception as err:  # noqa: BLE001 — adapter is user code
+        logger.exception(
+            "external adapter.predict failed",
+            extra={"model_name": body.model_name, "alias": body.alias, "class_name": class_name},
+        )
+        predict_requests.labels(path="alias", task="custom", code="PREDICT_FAILED").inc()
+        predict_latency.labels(path="alias").observe(time.monotonic() - start_time)
+        return _error_response(PredictDispatchError(str(err)))
+
+    elapsed = time.monotonic() - start_time
+    predict_requests.labels(path="alias", task="custom", code="ok").inc()
+    predict_latency.labels(path="alias").observe(elapsed)
+
+    body_obj = PredictResponseCustom(
+        task="custom",
+        n_instances=len(body.instances),
+        model=PredictModelInfo(
+            id=resolved.model_id,  # type: ignore[arg-type]
+            version=resolved.version_number,
+            sha256="",
+            size_bytes=0,
+        ),
+        cache=PredictCacheInfo(hit=True),
+        predictions=raw_predictions,
+    )
+    content = body_obj.model_dump(mode="json")
+    # Per-predict egress aggregate so Node records the breaker once.
+    content["egress"] = {"calls": calls, "outcome": outcome}
+    return JSONResponse(
+        status_code=200,
+        content=content,
+        headers={
+            "X-Model-Name": body.model_name,
+            "X-Model-Version": str(resolved.version_number),
+            "X-Model-Alias": alias_label,
+            "X-Model-Adapter": class_name,
+            "X-External-Mode": "runner",
+            "X-Predict-Duration-Ms": str(round(elapsed * 1000)),
+        },
+    )
+
+
 @router.post(
     "/predict/alias",
     status_code=status.HTTP_200_OK,
@@ -774,6 +955,18 @@ async def predict_via_alias(
     # invoke instance.predict(instances) directly. Response shape is
     # the generic "custom" variant — adapters return Any so there is
     # no task↔result type check to perform.
+    # Executable-external (mode A′) — checked BEFORE has_user_adapter: an
+    # external-runner version also has the adapter .py columns set, but it
+    # must take the egress path (no model bytes to download/deserialise).
+    if resolved.is_external_runner:
+        return await _predict_external_adapter(
+            body=body,
+            resolved=resolved,
+            settings=settings,
+            start_time=_start,
+            alias_label=alias_label,
+        )
+
     if resolved.has_user_adapter:
         return await _predict_user_adapter(
             body=body,

@@ -43,9 +43,19 @@ import {
   getModelById,
   getVersionById,
 } from '@/lib/ml/queries';
-import { registerVersion as registryRegisterVersion } from '@/lib/ml/registry/versions';
+import {
+  MAX_VERSION_RACE_ATTEMPTS,
+  nextVersionNumber,
+  registerVersion as registryRegisterVersion,
+  registerVersionWithNumber,
+} from '@/lib/ml/registry/versions';
+import {
+  OperatorConfigError,
+  validateOperatorExternalConfig,
+} from '@/lib/ml/registry/operator-external-config';
 import { ML_BUCKETS, modelArtifactPath } from '@/lib/ml/storage';
 import { touchAdapterVerification } from '@/lib/notebooks/adapters';
+import type { Notebook } from '@/lib/notebooks/types';
 import {
   provisionNotebookServer,
   readUserNotebookFile,
@@ -60,14 +70,46 @@ import { getNotebookByIdOrFileId } from '@/lib/notebooks/queries';
 
 interface RequestBody {
   notebookId?: string;
+  /** Present ⇒ external-runner import. The operator-confirmed url + creds
+   *  (authoritative; the adapter's extract_config() is only a suggestion). */
+  externalConfig?: unknown;
 }
 
 interface RunnerResponse {
+  kind?: 'upload' | 'external';
   artifact_b64: string;
   artifact_size: number;
   schema: Record<string, unknown>;
   framework_hint: string;
   adapter_class: string;
+}
+
+interface AuthCtx {
+  workspaceId: string;
+  userId: string;
+}
+
+
+/** Parse a runner /import error. The kind-aware endpoints return a
+ *  structured `detail = {error_code, detail}` for contract violations so
+ *  the modal can map them to precise messages; older string details fall
+ *  back to the generic runner_error shape. */
+async function runnerErrorResponse(runnerRes: Response): Promise<NextResponse> {
+  const errBody = (await runnerRes.json().catch(() => ({}))) as Record<string, unknown>;
+  const httpStatus = runnerRes.status >= 400 && runnerRes.status < 500 ? runnerRes.status : 502;
+  const detail = errBody.detail;
+  if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+    const d = detail as { error_code?: string; detail?: string; adapter_class?: string };
+    return NextResponse.json(
+      { error: 'adapter_contract', code: d.error_code ?? 'CONTRACT_ERROR', message: d.detail ?? 'adapter contract violation', adapterClass: d.adapter_class },
+      { status: httpStatus },
+    );
+  }
+  const msg = typeof detail === 'string' ? detail : `HTTP ${runnerRes.status}`;
+  return NextResponse.json(
+    { error: 'runner_error', message: `ml-runner: ${msg}` },
+    { status: httpStatus },
+  );
 }
 
 export async function POST(
@@ -190,6 +232,23 @@ export async function POST(
         }
         throw err;
       }
+
+      // ── External-runner branch (mode A′): the adapter runs in the
+      // runner and reaches the network via the guarded egress chokepoint.
+      // No model bytes are read; nothing is serialised or staged.
+      if (body.externalConfig !== undefined) {
+        return await importExternalRunner({
+          ctx,
+          nameOrId,
+          notebook,
+          adapterSource,
+          adapterFileName,
+          externalConfigRaw: body.externalConfig,
+          runnerUrl,
+          runnerToken,
+        });
+      }
+
       try {
         modelBytes = await readUserNotebookFileBinary({
           clerkUserId: owner,
@@ -240,12 +299,7 @@ export async function POST(
         body: form,
       });
       if (!runnerRes.ok) {
-        const errBody = await runnerRes.json().catch(() => ({}));
-        const detail = typeof errBody.detail === 'string' ? errBody.detail : `HTTP ${runnerRes.status}`;
-        return NextResponse.json(
-          { error: 'runner_error', message: `ml-runner: ${detail}` },
-          { status: runnerRes.status >= 400 && runnerRes.status < 500 ? runnerRes.status : 502 },
-        );
+        return await runnerErrorResponse(runnerRes);
       }
       const runner = (await runnerRes.json()) as RunnerResponse;
       const artifactBytes = Buffer.from(runner.artifact_b64, 'base64');
@@ -337,4 +391,101 @@ export async function POST(
       return mlErrorResponse(err);
     }
   });
+}
+
+
+// ──────────────────────────────────────────────────────────────────
+// External-runner import — register source_type=external/external_mode=
+// runner with operator-confirmed config + the adapter .py. No artifact.
+// ──────────────────────────────────────────────────────────────────
+
+
+async function importExternalRunner(input: {
+  ctx: AuthCtx;
+  nameOrId: string;
+  notebook: Notebook;
+  adapterSource: string;
+  adapterFileName: string;
+  externalConfigRaw: unknown;
+  runnerUrl: string;
+  runnerToken: string;
+}): Promise<NextResponse> {
+  const { ctx, nameOrId, notebook, adapterSource, adapterFileName, externalConfigRaw, runnerUrl, runnerToken } = input;
+  const ws = ctx.workspaceId;
+
+  // 1. Operator config is AUTHORITATIVE — validated (SSRF + userinfo +
+  //    header floor) BEFORE any DB handle is acquired.
+  let externalConfig;
+  try {
+    externalConfig = await validateOperatorExternalConfig(externalConfigRaw);
+  } catch (err) {
+    if (err instanceof OperatorConfigError) {
+      return NextResponse.json({ error: err.code, message: err.message }, { status: 400 });
+    }
+    throw err;
+  }
+
+  // 2. Runner validates the contract (kind=external) + returns the class
+  //    identity. No bytes; extract_config()'s suggestion is not persisted.
+  const form = new FormData();
+  form.append('adapter_source', new Blob([adapterSource], { type: 'text/x-python' }), adapterFileName);
+  form.append('adapter_class', notebook.adapterClass ?? '');
+  const runnerRes = await fetch(`${runnerUrl.replace(/\/$/, '')}/import/extract-config`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${runnerToken}` },
+    body: form,
+  });
+  if (!runnerRes.ok) {
+    return await runnerErrorResponse(runnerRes);
+  }
+  const runner = (await runnerRes.json()) as { kind: string; adapter_class: string };
+
+  // 3. Register (RLS client) + upload adapter.py. status 'validating'
+  //    until the .py lands; a fresh import has no alias, so serving can't
+  //    reach it before it flips to 'ready' (or 'failed' on upload error).
+  const model = await createModelIfNotExists(supabaseRLS, ws, nameOrId, ctx.userId);
+  for (let attempt = 1; attempt <= MAX_VERSION_RACE_ATTEMPTS; attempt += 1) {
+    const versionNum = await nextVersionNumber(supabaseRLS, model.id);
+    const adapterSourcePath = modelArtifactPath(ws, model.id, versionNum, 'adapter.py');
+    const result = await registerVersionWithNumber(supabaseRLS, {
+      modelId: model.id,
+      version: versionNum,
+      runId: null,
+      artifactUri: null,
+      artifactHash: null,
+      sizeBytes: null,
+      sourceType: 'external',
+      externalMode: 'runner',
+      externalConfig,
+      adapterSourcePath,
+      adapterClassName: runner.adapter_class,
+      description: 'Imported from notebook',
+      createdBy: ctx.userId,
+      status: 'validating',
+    });
+    if (!result.ok) continue; // version race — retry with a fresh number
+
+    const version = result.version;
+    const { error: uploadErr } = await supabaseAdmin.storage
+      .from(ML_BUCKETS.MODELS)
+      .upload(adapterSourcePath, new TextEncoder().encode(adapterSource), {
+        contentType: 'text/x-python',
+        upsert: true,
+      });
+    if (uploadErr) {
+      await supabaseRLS.from('ml_model_versions').update({ status: 'failed' }).eq('id', version.id);
+      throw new MLError('ARTIFACT_UPLOAD_FAILED', `adapter.py upload failed: ${uploadErr.message}`);
+    }
+    await supabaseRLS.from('ml_model_versions').update({ status: 'ready' }).eq('id', version.id);
+
+    try { await touchAdapterVerification(supabaseRLS, notebook.id); } catch { /* non-fatal */ }
+
+    const freshVersion = await getVersionById(supabaseRLS, version.id);
+    const freshModel = await getModelById(supabaseRLS, model.id);
+    return NextResponse.json({ version: freshVersion, model: freshModel }, { status: 201 });
+  }
+  return NextResponse.json(
+    { error: 'version_race_exhausted', message: 'Could not allocate a version number; retry.' },
+    { status: 503 },
+  );
 }

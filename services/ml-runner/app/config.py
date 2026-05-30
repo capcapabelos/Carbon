@@ -70,6 +70,29 @@ class Settings(BaseSettings):
     # Where downloaded model.joblib files land. Same disk as temp_dir
     # by default; the cache namespaces files inside.
     model_cache_dir: str = "/tmp/ml-runner-models"
+    # H1 — Pin capacity. Deployed (alias-bound) versions are pinned in
+    # cache so LRU pressure from one-shot /predict calls cannot evict
+    # them. ``max_pinned`` caps how many distinct aliased versions a
+    # single runner may hold; default matches ``max_entries`` so every
+    # cache slot may be pinned in dev. In prod, set lower than
+    # ``max_entries`` to reserve headroom for non-deployed callers.
+    model_cache_max_pinned: int = 8
+    # H3 — Background health loop interval. Every N seconds the loop
+    # runs synth-row predict against every pinned model. 0 disables the
+    # loop entirely (the in-memory health map stays empty but the rest
+    # of serving works). Default 300s = 5 min — balances "drift detected
+    # within minutes" against the CPU cost of one predict per pin per
+    # interval. Don't set lower than 30s without a reason.
+    health_loop_interval_seconds: float = 300.0
+
+    # ── Executable-external egress (mode A′) ────────────────────
+    # Base URL of the Node app the runner relays guarded egress calls to
+    # (POST {base}/api/ml/egress). Empty disables the executable-external
+    # serving path (it returns 503).
+    node_egress_base_url: str = ""
+    # Per-predict caps bounding a fan-out adapter's blast radius.
+    egress_max_calls_per_predict: int = 64
+    egress_max_total_bytes_per_predict: int = 64 * 1024 * 1024
 
     # ── M4 Serving — Supabase Storage (signed URL minting) ──────
     # The runner now resolves aliases from the registry directly and

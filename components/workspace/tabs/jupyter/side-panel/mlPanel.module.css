@@ -2340,6 +2340,62 @@
 }
 
 
+/* Segmented kind toggle (alias step) — mirrors the .modelTab pill pattern. */
+.cmKindToggle {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  background: #f0f2f5;
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+}
+:global(.dark) .cmKindToggle {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.10);
+}
+
+.cmKindBtn {
+  flex: 1;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: #5c7080;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease, box-shadow .12s ease;
+}
+.cmKindBtn:hover:not(:disabled):not(.cmKindBtnActive) { color: #1c2127; }
+.cmKindBtn:disabled { cursor: not-allowed; opacity: 0.6; }
+.cmKindBtn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.30);
+}
+:global(.dark) .cmKindBtn { color: #8a9ba8; }
+:global(.dark) .cmKindBtn:hover:not(:disabled):not(.cmKindBtnActive) { color: #d4d7dc; }
+
+.cmKindBtnActive,
+.cmKindBtnActive:hover {
+  background: #fff;
+  color: #1c2127;
+  box-shadow: 0 1px 3px rgba(17, 20, 24, 0.10), 0 0 0 1px #dce0e5;
+}
+:global(.dark) .cmKindBtnActive,
+:global(.dark) .cmKindBtnActive:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #f5f6f7;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.10);
+}
+.cmKindBtnActive:focus-visible {
+  box-shadow: 0 1px 3px rgba(17, 20, 24, 0.10), 0 0 0 1px #dce0e5, 0 0 0 2px rgba(45, 114, 210, 0.30);
+}
+:global(.dark) .cmKindBtnActive:focus-visible {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.10), 0 0 0 2px rgba(76, 144, 240, 0.22);
+}
+
+
 /* ═══════════════════════════════════════════════════════════════════
    Publish step — 3 sub-sections with code-snippet cards.
    ═══════════════════════════════════════════════════════════════════ */

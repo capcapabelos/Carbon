@@ -203,7 +203,7 @@ function ModelMissingPanel({
           {/* Left column — explainer */}
           <div className={s.addVersionModalLeft}>
             <div className={s.addVersionModalIdentity}>
-              {renderIconByName('learning', 22, '#C8770A')}
+              {renderIconByName('learning', 22, 'var(--ws-accent-amber)')}
               <h3 className={s.addVersionModalTitle}>Save your model first</h3>
             </div>
             <p className={s.addVersionModalDesc}>

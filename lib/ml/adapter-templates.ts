@@ -30,6 +30,38 @@ export const ADAPTER_CLASS_RE =
   /class\s+([A-Z][A-Za-z0-9_]*)\s*\(\s*(?:[A-Za-z_][\w.]*\.)?BaseAdapter\s*\)/;
 
 
+/** Twin of ADAPTER_CLASS_RE for ExternalAdapter (kind='external'). The
+ *  BaseAdapter regex never matches `(ExternalAdapter)` (it requires the
+ *  literal `BaseAdapter`), so the two kinds are cleanly distinguishable. */
+export const EXTERNAL_ADAPTER_CLASS_RE =
+  /class\s+([A-Z][A-Za-z0-9_]*)\s*\(\s*(?:[A-Za-z_][\w.]*\.)?ExternalAdapter\s*\)/;
+
+
+export type DetectedAdapter =
+  | { className: string; kind: 'upload' | 'external' }
+  | { ambiguous: true };
+
+
+/** Detect the adapter class + kind in a `*_adapter.py` source. Strips
+ *  comment lines first so a commented-out `class Old(BaseAdapter)` can't
+ *  false-match. Returns `{ ambiguous: true }` when BOTH kinds are present
+ *  (the picker should ask the user to keep one) and null when neither
+ *  matches. A CHEAP routing hint only — the import POST runs the
+ *  authoritative validate_candidate contract check. */
+export function detectAdapter(src: string): DetectedAdapter | null {
+  const decommented = src
+    .split('\n')
+    .filter((line) => !line.trimStart().startsWith('#'))
+    .join('\n');
+  const ext = EXTERNAL_ADAPTER_CLASS_RE.exec(decommented);
+  const upl = ADAPTER_CLASS_RE.exec(decommented);
+  if (ext && upl) return { ambiguous: true };
+  if (ext) return { className: ext[1]!, kind: 'external' };
+  if (upl) return { className: upl[1]!, kind: 'upload' };
+  return null;
+}
+
+
 /** "YespAdapter" → "yesp_adapter" — the module name AliasSidebar uses
  *  when materialising the .py. Studio's import snippet uses this to
  *  derive the `from <module> import <Class>` line. */

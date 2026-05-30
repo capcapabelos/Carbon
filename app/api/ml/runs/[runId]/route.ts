@@ -57,7 +57,7 @@ export async function GET(
         .order('step'),
       supabaseRLS
         .from('ml_run_artifacts')
-        .select('id, name, uri, hash, size_bytes, content_type, artifact_kind, created_at')
+        .select('id, name, uri, hash, size_bytes, content_type, artifact_kind, inline_content, created_at')
         .eq('run_id', runId)
         .order('created_at'),
     ]);

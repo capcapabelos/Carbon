@@ -108,7 +108,8 @@ export interface RunMetricWire {
  *  migration widened it with the five Node Trainer kinds. */
 export type RunArtifactKindWire =
   | 'log' | 'plot' | 'metric' | 'report' | 'eval' | 'other'
-  | 'model' | 'leaderboard' | 'shap' | 'feature_importance' | 'predictions';
+  | 'model' | 'leaderboard' | 'shap' | 'feature_importance' | 'predictions'
+  | 'summary';
 
 export interface RunArtifactWire {
   id: string;
@@ -118,6 +119,11 @@ export interface RunArtifactWire {
   size_bytes: number | null;
   content_type: string | null;
   artifact_kind: RunArtifactKindWire;
+  /** Non-null when the artifact's bytes are stored directly in the DB
+   *  row instead of object storage. Used today by `kind='summary'` to
+   *  avoid a storage round-trip for the AI-generated markdown. Other
+   *  kinds keep their bytes in storage and leave this null. */
+  inline_content?: string | null;
   created_at: string;
 }
 

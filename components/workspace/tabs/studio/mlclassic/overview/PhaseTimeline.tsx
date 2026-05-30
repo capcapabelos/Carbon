@@ -136,10 +136,10 @@ const pillBase = (status: PhaseStatus): React.CSSProperties => ({
   fontSize: 12,
   fontWeight: 500,
   border: '1px solid',
-  ...(status === 'done'    ? { background: 'rgba(21, 179, 113, 0.10)', borderColor: '#15b371', color: '#0f8c5a' }
-    : status === 'active'  ? { background: 'rgba(45, 114, 210, 0.10)', borderColor: '#2d72d2', color: '#2d72d2' }
-    : status === 'error'   ? { background: 'rgba(211, 51, 51, 0.10)',  borderColor: '#d33',    color: '#d33' }
-    : { background: 'transparent', borderColor: 'rgba(127, 127, 127, 0.25)', color: '#8a9ba8' }),
+  ...(status === 'done'    ? { background: 'var(--ws-accent-success-soft)', borderColor: 'var(--ws-accent-success)', color: 'var(--ws-accent-success)' }
+    : status === 'active'  ? { background: 'var(--ws-accent-primary-soft)', borderColor: 'var(--ws-accent-primary)', color: 'var(--ws-accent-primary)' }
+    : status === 'error'   ? { background: 'var(--ws-accent-error-soft)',  borderColor: 'var(--ws-accent-error)',    color: 'var(--ws-accent-error)' }
+    : { background: 'transparent', borderColor: 'var(--ws-border-strong)', color: 'var(--ws-text-tertiary)' }),
 });
 
 // ─────────────────────────────────────────────────────────────────
@@ -198,8 +198,8 @@ export default function PhaseTimeline({ runId, knownTerminal }: PhaseTimelinePro
   return (
     <section
       style={{
-        background: '#fff',
-        border: '1px solid #dce0e5',
+        background: 'var(--ws-bg-elevated)',
+        border: '1px solid var(--ws-border-light)',
         borderRadius: 6,
         marginTop: 20,
       }}
@@ -207,7 +207,7 @@ export default function PhaseTimeline({ runId, knownTerminal }: PhaseTimelinePro
       <div
         style={{
           padding: '10px 16px',
-          borderBottom: '1px solid #eff1f3',
+          borderBottom: '1px solid var(--ws-bg-subtle)',
           display: 'flex',
           alignItems: 'center',
           gap: 10,
@@ -215,7 +215,7 @@ export default function PhaseTimeline({ runId, knownTerminal }: PhaseTimelinePro
         }}
       >
         <LiveDot streaming={isStreaming} error={!!error || terminal?.status === 'failed'} />
-        <strong style={{ color: '#1c2127', fontWeight: 600 }}>
+        <strong style={{ color: 'var(--ws-text)', fontWeight: 600 }}>
           {error || terminal?.status === 'failed' || terminal?.status === 'cancelled'
             ? 'Run finished with errors'
             : terminal?.status === 'succeeded'
@@ -223,7 +223,7 @@ export default function PhaseTimeline({ runId, knownTerminal }: PhaseTimelinePro
               : 'Run in progress'}
         </strong>
         {isStreaming && (
-          <span style={{ color: '#8a9ba8', fontSize: 12 }}>· streaming live</span>
+          <span style={{ color: 'var(--ws-text-tertiary)', fontSize: 12 }}>· streaming live</span>
         )}
         <span style={{ marginLeft: 'auto' }}>
           {canCancel && (
@@ -235,8 +235,8 @@ export default function PhaseTimeline({ runId, knownTerminal }: PhaseTimelinePro
                 fontSize: 12,
                 padding: '4px 12px',
                 background: 'transparent',
-                color: '#d33',
-                border: '1px solid #d33',
+                color: 'var(--ws-accent-error)',
+                border: '1px solid var(--ws-accent-error)',
                 borderRadius: 4,
                 cursor: cancelMutation.isPending ? 'wait' : 'pointer',
                 fontWeight: 500,
@@ -255,7 +255,7 @@ export default function PhaseTimeline({ runId, knownTerminal }: PhaseTimelinePro
               <span>{p.label}</span>
             </span>
             {idx < phases.length - 1 && (
-              <span style={{ color: '#cbd1d6', fontSize: 12 }}>→</span>
+              <span style={{ color: 'var(--ws-border-strong)', fontSize: 12 }}>→</span>
             )}
           </React.Fragment>
         ))}
@@ -264,9 +264,9 @@ export default function PhaseTimeline({ runId, knownTerminal }: PhaseTimelinePro
         <div
           style={{
             padding: '8px 16px',
-            background: 'rgba(211, 51, 51, 0.06)',
-            borderTop: '1px solid rgba(211, 51, 51, 0.18)',
-            color: '#d33',
+            background: 'var(--ws-accent-error-soft)',
+            borderTop: '1px solid var(--ws-accent-error-border)',
+            color: 'var(--ws-accent-error)',
             fontSize: 12,
           }}
         >
@@ -277,9 +277,9 @@ export default function PhaseTimeline({ runId, knownTerminal }: PhaseTimelinePro
         <div
           style={{
             padding: '8px 16px',
-            background: 'rgba(211, 51, 51, 0.06)',
-            borderTop: '1px solid rgba(211, 51, 51, 0.18)',
-            color: '#d33',
+            background: 'var(--ws-accent-error-soft)',
+            borderTop: '1px solid var(--ws-accent-error-border)',
+            color: 'var(--ws-accent-error)',
             fontSize: 12,
           }}
         >
@@ -297,14 +297,14 @@ export default function PhaseTimeline({ runId, knownTerminal }: PhaseTimelinePro
 function StatusGlyph({ status }: { status: PhaseStatus }) {
   if (status === 'done') {
     return (
-      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#15b371" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="var(--ws-accent-success)" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
         <polyline points="20 6 9 17 4 12" />
       </svg>
     );
   }
   if (status === 'error') {
     return (
-      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#d33" strokeWidth="3.5" strokeLinecap="round" aria-hidden>
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="var(--ws-accent-error)" strokeWidth="3.5" strokeLinecap="round" aria-hidden>
         <line x1="18" y1="6" x2="6" y2="18" />
         <line x1="6" y1="6" x2="18" y2="18" />
       </svg>
@@ -316,7 +316,7 @@ function StatusGlyph({ status }: { status: PhaseStatus }) {
         aria-hidden
         style={{
           width: 8, height: 8, borderRadius: '50%',
-          background: '#2d72d2',
+          background: 'var(--ws-accent-primary)',
           animation: 'pulseDot 1.2s ease-in-out infinite',
         }}
       />
@@ -326,13 +326,13 @@ function StatusGlyph({ status }: { status: PhaseStatus }) {
   return (
     <span aria-hidden style={{
       width: 8, height: 8, borderRadius: '50%',
-      background: '#cbd1d6',
+      background: 'var(--ws-border-strong)',
     }} />
   );
 }
 
 function LiveDot({ streaming, error }: { streaming: boolean; error: boolean }) {
-  const color = error ? '#d33' : streaming ? '#15b371' : '#8a9ba8';
+  const color = error ? 'var(--ws-accent-error)' : streaming ? 'var(--ws-accent-success)' : 'var(--ws-text-tertiary)';
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center' }}>
       <span

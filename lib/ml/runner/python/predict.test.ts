@@ -84,6 +84,61 @@ function baseOpts(
 
 
 // ──────────────────────────────────────────────────────────────────
+// predictViaAlias — egress context (mode A′)
+// ──────────────────────────────────────────────────────────────────
+
+
+describe('predictViaAlias — egress context', () => {
+  const okBody = {
+    task: 'custom',
+    n_instances: 1,
+    model: { id: 'm-1', version: 1, sha256: '', size_bytes: 0 },
+    cache: { hit: true },
+    predictions: [0.9],
+  };
+
+  it('passes egress_context/sig/deadline through to /predict/alias', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse(200, okBody));
+    await predictViaAlias(
+      {
+        workspaceId: 'ws-1',
+        modelName: 'churn',
+        alias: 'production',
+        instances: [{ x: 1 }],
+        egressContext: { workspaceId: 'ws-1', versionId: 'v1' },
+        egressSig: 'sig-abc',
+        egressDeadlineUnixMs: 1_717_000_000_000,
+      },
+      { runnerUrl: 'http://runner.local', token: 'tok', fetchImpl },
+    );
+    const call = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(call[0]).toBe('http://runner.local/predict/alias');
+    const body = JSON.parse(call[1].body as string);
+    expect(body).toMatchObject({
+      workspace_id: 'ws-1',
+      model_name: 'churn',
+      alias: 'production',
+      egress_context: { workspaceId: 'ws-1', versionId: 'v1' },
+      egress_sig: 'sig-abc',
+      egress_deadline_unix_ms: 1_717_000_000_000,
+    });
+  });
+
+  it('omits egress fields when no context is provided', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse(200, okBody));
+    await predictViaAlias(
+      { workspaceId: 'ws-1', modelName: 'churn', alias: 'production', instances: [{ x: 1 }] },
+      { runnerUrl: 'http://runner.local', token: 'tok', fetchImpl },
+    );
+    const call = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    const body = JSON.parse(call[1].body as string);
+    expect(body).not.toHaveProperty('egress_context');
+    expect(body).not.toHaveProperty('egress_sig');
+  });
+});
+
+
+// ──────────────────────────────────────────────────────────────────
 // Happy paths per task family
 // ──────────────────────────────────────────────────────────────────
 

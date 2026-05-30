@@ -22,6 +22,7 @@
 // us at all (only when run.status is non-empty and selected).
 
 import React from 'react';
+import { useQuery } from '@tanstack/react-query';
 import wiz from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
@@ -44,6 +45,7 @@ import {
   type ModelApi,
 } from '@/lib/ml/ui/overview-derivations';
 import type { RunDetailResponse } from '@/lib/ml/runs/types-detail';
+import CreatePipelineDialog from './CreatePipelineDialog';
 import PhaseTimeline from './PhaseTimeline';
 import s from '../mlModelWizard.module.css';
 
@@ -84,9 +86,9 @@ const stylePairGrid: React.CSSProperties = {
 // single bordered group. Children are indented; the parent uses a
 // chevron + Dataset type tag + Required pill.
 const styleSchemaCard: React.CSSProperties = {
-  border: '1px solid #dce0e5',
+  border: '1px solid var(--ws-border-light)',
   borderRadius: 4,
-  background: '#fff',
+  background: 'var(--ws-bg-elevated)',
   overflow: 'hidden',
 };
 
@@ -96,10 +98,10 @@ const styleSchemaParentRow: React.CSSProperties = {
   gap: 12,
   alignItems: 'center',
   padding: '10px 14px',
-  borderBottom: '1px solid #eff1f3',
+  borderBottom: '1px solid var(--ws-bg-subtle)',
   fontSize: 13,
   fontWeight: 500,
-  color: '#1c2127',
+  color: 'var(--ws-text)',
 };
 
 const styleSchemaChildRow: React.CSSProperties = {
@@ -108,9 +110,9 @@ const styleSchemaChildRow: React.CSSProperties = {
   gap: 12,
   alignItems: 'center',
   padding: '8px 14px',
-  borderBottom: '1px solid #eff1f3',
+  borderBottom: '1px solid var(--ws-bg-subtle)',
   fontSize: 13,
-  color: '#1c2127',
+  color: 'var(--ws-text)',
 };
 
 const styleSchemaTypeMuted: React.CSSProperties = {
@@ -118,14 +120,14 @@ const styleSchemaTypeMuted: React.CSSProperties = {
   alignItems: 'center',
   gap: 6,
   fontSize: 12.5,
-  color: '#5c7080',
+  color: 'var(--ws-text-secondary)',
 };
 
 const styleSchemaBullet: React.CSSProperties = {
   width: 4,
   height: 4,
   borderRadius: '50%',
-  background: '#8a9ba8',
+  background: 'var(--ws-text-tertiary)',
   display: 'inline-block',
 };
 
@@ -136,15 +138,15 @@ const styleTag: React.CSSProperties = {
   fontWeight: 500,
   padding: '2px 8px',
   borderRadius: 4,
-  background: 'rgba(127, 127, 127, 0.10)',
-  color: '#5c7080',
+  background: 'var(--ws-border)',
+  color: 'var(--ws-text-secondary)',
   letterSpacing: 0.2,
 };
 
 const styleRequired: React.CSSProperties = {
   ...styleTag,
-  background: 'rgba(45, 114, 210, 0.10)',
-  color: '#2d72d2',
+  background: 'var(--ws-accent-primary-soft)',
+  color: 'var(--ws-accent-primary)',
 };
 
 const styleHeadlineMetric: React.CSSProperties = {
@@ -175,7 +177,7 @@ function Card({
         <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
           <h3 className={wiz.wizCardHeading}>{title}</h3>
           {hint && (
-            <span style={{ fontSize: 12, color: '#8a9ba8', marginTop: 2 }}>{hint}</span>
+            <span style={{ fontSize: 12, color: 'var(--ws-text-tertiary)', marginTop: 2 }}>{hint}</span>
           )}
         </div>
         {action}
@@ -192,17 +194,36 @@ function Card({
 type InferenceMode = 'batch' | 'live';
 
 const BATCH_ICON = (
-  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#5c7080" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M3 7h18M3 12h18M3 17h18" />
   </svg>
 );
 const LIVE_ICON = (
-  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#5c7080" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M3 12h4l3-9 4 18 3-9h4" />
   </svg>
 );
 
-function UsingThisModelCard() {
+export interface UsingThisModelCardProps {
+  /** Training run associated with this surface. Required for native
+   *  models. Null for external versions — no run produced them, but
+   *  the card still renders identical chrome and bootstraps the
+   *  pipeline Model node with `runId: null`. */
+  runId: string | null;
+  /** ml_registered_models.id. Null when orphaned / pre-v2 (native) or
+   *  not yet resolved (external connection flow); the Create-pipeline
+   *  CTA falls back to a blank canvas. */
+  modelId: string | null;
+  /** Switches the parent's top-tab state to 'live-deployment'. The
+   *  Live inference "Run query" CTA triggers this — nothing else does
+   *  any HTTP request from this card. */
+  onNavigateToLiveDeployment?: () => void;
+}
+
+
+export function UsingThisModelCard({
+  runId, modelId, onNavigateToLiveDeployment,
+}: UsingThisModelCardProps) {
   // Foundry-parity: one of the two inference modes is always selected,
   // and the expanded section below the grid swaps content (Pipeline
   // builder / Python transforms tabs for batch; Query live deployment
@@ -230,7 +251,9 @@ function UsingThisModelCard() {
       </div>
 
       <div style={{ marginTop: 16 }}>
-        {mode === 'batch' ? <BatchInferencePanel /> : <LiveInferenceQueryPanel />}
+        {mode === 'batch'
+          ? <BatchInferencePanel runId={runId} modelId={modelId} />
+          : <LiveInferenceQueryPanel onRunQuery={onNavigateToLiveDeployment} />}
       </div>
     </Card>
   );
@@ -254,13 +277,13 @@ function UsageCta({
         alignItems: 'flex-start',
         gap: 12,
         padding: '14px 16px',
-        border: selected ? '2px solid #2d72d2' : '1px solid #dce0e5',
+        border: selected ? '2px solid var(--ws-accent-primary)' : '1px solid var(--ws-border-light)',
         // Inset 1px when not selected so total height matches the
         // selected card (2px border). Otherwise the row would shift
         // visually on toggle.
         margin: selected ? 0 : 1,
         borderRadius: 4,
-        background: '#fff',
+        background: 'var(--ws-bg-elevated)',
         cursor: 'pointer',
         textAlign: 'left',
         fontFamily: 'inherit',
@@ -269,8 +292,8 @@ function UsageCta({
     >
       <div style={{ flexShrink: 0, marginTop: 2 }}>{icon}</div>
       <div>
-        <div style={{ fontWeight: 600, fontSize: 13.5, color: '#1c2127', marginBottom: 4 }}>{title}</div>
-        <div style={{ fontSize: 12, color: '#5c7080', lineHeight: 1.5 }}>{description}</div>
+        <div style={{ fontWeight: 600, fontSize: 13.5, color: 'var(--ws-text)', marginBottom: 4 }}>{title}</div>
+        <div style={{ fontSize: 12, color: 'var(--ws-text-secondary)', lineHeight: 1.5 }}>{description}</div>
       </div>
     </button>
   );
@@ -279,12 +302,43 @@ function UsageCta({
 // ── Batch inference expansion ───────────────────────────────────
 type BatchSubtab = 'pipeline' | 'python';
 
-function BatchInferencePanel() {
+interface BatchInferencePanelProps {
+  /** Training run id when this surface anchors a native model. Null
+   *  for external versions — the pipeline node still bootstraps from
+   *  the model identity (modelId + modelName), the runId is just an
+   *  optional lineage pointer the dialog tolerates. */
+  runId: string | null;
+  modelId: string | null;
+}
+
+
+function BatchInferencePanel({ runId, modelId }: BatchInferencePanelProps) {
   const [tab, setTab] = React.useState<BatchSubtab>('pipeline');
+  const [createPipelineOpen, setCreatePipelineOpen] = React.useState(false);
+
+  // Resolve the canonical model name so the bootstrap Model node can
+  // address the artifact by slug (the same slug /api/ml/predict uses).
+  // Falls back to a null bootstrap when the run was orphaned — the
+  // dialog still opens, just without a pre-placed node.
+  const modelDetailQuery = useQuery<{ model: { id: string; name: string } }>({
+    queryKey: ['ml', 'models', modelId ?? '', 'detail'],
+    enabled: !!modelId && createPipelineOpen,
+    staleTime: 30_000,
+    queryFn: async () => {
+      const res = await fetch(`/api/ml/models/${encodeURIComponent(modelId!)}`);
+      if (!res.ok) throw new Error(`model fetch failed (${res.status})`);
+      return res.json();
+    },
+  });
+  const modelName = modelDetailQuery.data?.model?.name ?? null;
+  const bootstrapModel = modelId && modelName
+    ? { modelId, modelName, alias: null, runId }
+    : null;
+
   return (
-    <div style={{ border: '1px solid #dce0e5', borderRadius: 4, background: '#fff', overflow: 'hidden' }}>
+    <div style={{ border: '1px solid var(--ws-border-light)', borderRadius: 4, background: 'var(--ws-bg-elevated)', overflow: 'hidden' }}>
       {/* Subtab strip */}
-      <div style={{ display: 'flex', gap: 0, borderBottom: '1px solid #dce0e5' }}>
+      <div style={{ display: 'flex', gap: 0, borderBottom: '1px solid var(--ws-border-light)' }}>
         <BatchSubtabButton active={tab === 'pipeline'} onClick={() => setTab('pipeline')}>
           Pipeline builder
         </BatchSubtabButton>
@@ -304,23 +358,28 @@ function BatchInferencePanel() {
             {renderPipelineIcon(40)}
           </span>
         ) : <PythonIcon />}
-        <div style={{ fontSize: 14, fontWeight: 600, color: '#1c2127', marginTop: 4 }}>
+        <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)', marginTop: 4 }}>
           {tab === 'pipeline' ? 'Run this model in pipeline builder' : 'Run this model in Python transforms'}
         </div>
-        <div style={{ fontSize: 12.5, color: '#5c7080', maxWidth: 580, lineHeight: 1.5 }}>
+        <div style={{ fontSize: 12.5, color: 'var(--ws-text-secondary)', maxWidth: 580, lineHeight: 1.5 }}>
           {tab === 'pipeline'
-            ? <>Configure and run batch inference with drag-and-drop column mapping and resource controls. <a href="#" onClick={(e) => e.preventDefault()} style={{ color: '#2d72d2', textDecoration: 'underline' }}>Learn more.</a></>
-            : <>Author a Python transform that imports the model artifact and runs predictions over the input dataset. <a href="#" onClick={(e) => e.preventDefault()} style={{ color: '#2d72d2', textDecoration: 'underline' }}>Learn more.</a></>
+            ? <>Configure and run batch inference with drag-and-drop column mapping and resource controls. <a href="#" onClick={(e) => e.preventDefault()} style={{ color: 'var(--ws-accent-primary)', textDecoration: 'underline' }}>Learn more.</a></>
+            : <>Author a Python transform that imports the model artifact and runs predictions over the input dataset. <a href="#" onClick={(e) => e.preventDefault()} style={{ color: 'var(--ws-accent-primary)', textDecoration: 'underline' }}>Learn more.</a></>
           }
         </div>
         <button
           type="button"
+          onClick={() => {
+            // Only the pipeline sub-tab is wired today. The Python
+            // transform path stays a no-op until that surface lands.
+            if (tab === 'pipeline') setCreatePipelineOpen(true);
+          }}
           style={{
             marginTop: 14,
             padding: '7px 14px',
-            border: '1px solid #c5cbd3',
-            background: '#fff',
-            color: '#1c2127',
+            border: '1px solid var(--ws-border-strong)',
+            background: 'var(--ws-bg-elevated)',
+            color: 'var(--ws-text)',
             borderRadius: 3,
             fontSize: 12.5,
             fontWeight: 500,
@@ -333,6 +392,13 @@ function BatchInferencePanel() {
           <ExternalIcon />
         </button>
       </div>
+
+      {createPipelineOpen && (
+        <CreatePipelineDialog
+          onClose={() => setCreatePipelineOpen(false)}
+          bootstrapModel={bootstrapModel}
+        />
+      )}
     </div>
   );
 }
@@ -348,12 +414,12 @@ function BatchSubtabButton({
         padding: '10px 16px',
         background: 'transparent',
         border: 'none',
-        borderBottom: active ? '2px solid #2d72d2' : '2px solid transparent',
+        borderBottom: active ? '2px solid var(--ws-accent-primary)' : '2px solid transparent',
         marginBottom: -1,
         fontFamily: 'inherit',
         fontSize: 12.5,
         fontWeight: active ? 600 : 500,
-        color: active ? '#2d72d2' : '#5c7080',
+        color: active ? 'var(--ws-accent-primary)' : 'var(--ws-text-secondary)',
         cursor: 'pointer',
       }}
     >
@@ -364,42 +430,52 @@ function BatchSubtabButton({
 
 // ── Live inference expansion ────────────────────────────────────
 
-function LiveInferenceQueryPanel() {
+function LiveInferenceQueryPanel({
+  onRunQuery,
+}: {
+  /** Switches the parent MLModelDetail's top-tab state to
+   *  'live-deployment'. Threaded down from MLModelDetail; the CTA is
+   *  inert when omitted (e.g. when the Overview is rendered outside
+   *  the tab shell in storybook / tests). */
+  onRunQuery?: () => void;
+}) {
   return (
     <div style={{
-      border: '1px solid #dce0e5',
+      border: '1px solid var(--ws-border-light)',
       borderRadius: 4,
-      background: '#f6f7f9',
+      background: 'var(--ws-bg-subtle)',
       padding: '14px 18px',
       display: 'flex',
       alignItems: 'center',
       gap: 16,
     }}>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 13.5, fontWeight: 600, color: '#1c2127', marginBottom: 2 }}>
+        <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ws-text)', marginBottom: 2 }}>
           Query live deployment
         </div>
-        <div style={{ fontSize: 12, color: '#5c7080', lineHeight: 1.5 }}>
+        <div style={{ fontSize: 12, color: 'var(--ws-text-secondary)', lineHeight: 1.5 }}>
           Send requests to the live deployment endpoint to generate real-time predictions.
         </div>
       </div>
       <button
         type="button"
+        onClick={onRunQuery}
+        disabled={!onRunQuery}
         style={{
           padding: '7px 14px',
-          border: '1px solid #c5cbd3',
-          background: '#fff',
-          color: '#1c2127',
+          border: '1px solid var(--ws-border-strong)',
+          background: 'var(--ws-bg-elevated)',
+          color: 'var(--ws-text)',
           borderRadius: 3,
           fontSize: 12.5,
           fontWeight: 500,
-          cursor: 'pointer',
+          cursor: onRunQuery ? 'pointer' : 'not-allowed',
           display: 'inline-flex', alignItems: 'center', gap: 6,
           fontFamily: 'inherit',
           flexShrink: 0,
         }}
       >
-        Set up live deployment
+        Run query
         <ArrowRightIcon />
       </button>
     </div>
@@ -410,11 +486,11 @@ function LiveInferenceQueryPanel() {
 
 function PythonIcon() {
   return (
-    <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#8a9ba8" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-tertiary)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M9 3h6a3 3 0 013 3v5H9a3 3 0 00-3 3v3H6a3 3 0 01-3-3V6a3 3 0 013-3z" />
       <path d="M15 21H9a3 3 0 01-3-3v-5h9a3 3 0 003-3V7h0a3 3 0 013 3v8a3 3 0 01-3 3z" />
-      <circle cx="9" cy="7" r="0.6" fill="#8a9ba8" />
-      <circle cx="15" cy="17" r="0.6" fill="#8a9ba8" />
+      <circle cx="9" cy="7" r="0.6" fill="var(--ws-text-tertiary)" />
+      <circle cx="15" cy="17" r="0.6" fill="var(--ws-text-tertiary)" />
     </svg>
   );
 }
@@ -444,7 +520,7 @@ function ModelApiCard({ detail }: { detail: RunDetailResponse }) {
   if (!api) {
     return (
       <Card title="Model API">
-        <div style={{ color: '#8a9ba8', fontSize: 13 }}>
+        <div style={{ color: 'var(--ws-text-tertiary)', fontSize: 13 }}>
           Schema not available yet. Snapshot materialization is pending.
         </div>
       </Card>
@@ -472,7 +548,7 @@ function SchemaChevron({ expanded }: { expanded: boolean }) {
   return (
     <svg
       width="11" height="11" viewBox="0 0 16 16"
-      fill="none" stroke="#5c7080" strokeWidth="1.6"
+      fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.6"
       strokeLinecap="round" strokeLinejoin="round"
       style={{
         transform: expanded ? 'rotate(0deg)' : 'rotate(-90deg)',
@@ -487,7 +563,7 @@ function SchemaChevron({ expanded }: { expanded: boolean }) {
 
 function DatasetIcon() {
   return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#5c7080" strokeWidth="1.4" aria-hidden="true">
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.4" aria-hidden="true">
       <rect x="2" y="2" width="12" height="12" rx="2" />
       <path d="M2 6h12M2 10h12M6 2v12" />
     </svg>
@@ -504,7 +580,7 @@ function SchemaColumn({
   const [expanded, setExpanded] = React.useState(true);
   return (
     <div>
-      <div style={{ fontSize: 12, color: '#5c7080', marginBottom: 8, fontWeight: 500 }}>
+      <div style={{ fontSize: 12, color: 'var(--ws-text-secondary)', marginBottom: 8, fontWeight: 500 }}>
         {label}
       </div>
       <div style={styleSchemaCard}>
@@ -520,7 +596,7 @@ function SchemaColumn({
             textAlign: 'left',
             cursor: 'pointer',
             fontFamily: 'inherit',
-            borderBottom: expanded ? '1px solid #eff1f3' : 'none',
+            borderBottom: expanded ? '1px solid var(--ws-bg-subtle)' : 'none',
           }}
         >
           <SchemaChevron expanded={expanded} />
@@ -538,7 +614,7 @@ function SchemaColumn({
         {/* Children — one row per column */}
         {expanded && (
           columns.length === 0 ? (
-            <div style={{ padding: '10px 14px', color: '#8a9ba8', fontSize: 12.5, fontStyle: 'italic' }}>
+            <div style={{ padding: '10px 14px', color: 'var(--ws-text-tertiary)', fontSize: 12.5, fontStyle: 'italic' }}>
               (no columns)
             </div>
           ) : (
@@ -547,7 +623,7 @@ function SchemaColumn({
                 key={c.name}
                 style={{
                   ...styleSchemaChildRow,
-                  borderBottom: i === columns.length - 1 ? 'none' : '1px solid #eff1f3',
+                  borderBottom: i === columns.length - 1 ? 'none' : '1px solid var(--ws-bg-subtle)',
                   paddingLeft: 38, // 14 (card edge) + 20 (chevron col) + 4 visual indent
                 }}
               >
@@ -600,7 +676,7 @@ function DatasetLink({ dataset }: { dataset: { datasetId: string; datasetName: s
         href="#"
         onClick={open}
         style={{
-          color: '#2d72d2',
+          color: 'var(--ws-accent-primary)',
           textDecoration: 'none',
           fontWeight: 500,
           cursor: 'pointer',
@@ -610,7 +686,7 @@ function DatasetLink({ dataset }: { dataset: { datasetId: string; datasetName: s
       >
         {label}
       </a>
-      <span style={{ color: '#8a9ba8', fontVariantNumeric: 'tabular-nums' }}>
+      <span style={{ color: 'var(--ws-text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
         · v{dataset.snapshotVersion}
       </span>
     </div>
@@ -623,19 +699,19 @@ function CreatedFromCard({ detail }: { detail: RunDetailResponse }) {
     <Card title="Created from">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8B5CF6" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ws-accent-info)" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
             <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
           </svg>
-          <span style={{ fontSize: 13, color: '#1c2127', fontWeight: 500 }}>
+          <span style={{ fontSize: 13, color: 'var(--ws-text)', fontWeight: 500 }}>
             {info.source.label}
           </span>
         </div>
         <div>
-          <div style={{ fontSize: 12, color: '#5c7080', marginBottom: 6 }}>
+          <div style={{ fontSize: 12, color: 'var(--ws-text-secondary)', marginBottom: 6 }}>
             Input datasets ({info.inputDatasets.length})
           </div>
           {info.inputDatasets.length === 0 ? (
-            <div style={{ fontSize: 12, color: '#8a9ba8', fontStyle: 'italic' }}>
+            <div style={{ fontSize: 12, color: 'var(--ws-text-tertiary)', fontStyle: 'italic' }}>
               No datasets attached
             </div>
           ) : info.inputDatasets.map((d) => (
@@ -684,7 +760,7 @@ function VersionNotesCard({ detail }: { detail: RunDetailResponse }) {
         )}
       </div>
       {bestModel == null && status === 'succeeded' && (
-        <div style={{ marginTop: 12, fontSize: 12, color: '#8a9ba8' }}>
+        <div style={{ marginTop: 12, fontSize: 12, color: 'var(--ws-text-tertiary)' }}>
           Open the Experiments tab to inspect the full leaderboard.
         </div>
       )}
@@ -701,8 +777,8 @@ function NoteSegment({
 }) {
   return (
     <span>
-      <span style={{ color: '#5c7080', fontSize: 12, marginRight: 6 }}>{label}:</span>
-      <span style={{ color: '#1c2127', fontWeight: 500, fontSize: 13, fontFamily: mono ? 'ui-monospace, monospace' : undefined }}>
+      <span style={{ color: 'var(--ws-text-secondary)', fontSize: 12, marginRight: 6 }}>{label}:</span>
+      <span style={{ color: 'var(--ws-text)', fontWeight: 500, fontSize: 13, fontFamily: mono ? 'ui-monospace, monospace' : undefined }}>
         {value}
       </span>
     </span>
@@ -710,7 +786,7 @@ function NoteSegment({
 }
 
 function Divider() {
-  return <span style={{ color: '#cbd1d6' }}>|</span>;
+  return <span style={{ color: 'var(--ws-border-strong)' }}>|</span>;
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -726,12 +802,12 @@ function ModelFilesCard({ detail }: { detail: RunDetailResponse }) {
       action={files.length > 0 ? <DownloadAllButton runId={runId} /> : undefined}
     >
       {files.length === 0 ? (
-        <div style={{ color: '#8a9ba8', fontSize: 13 }}>
+        <div style={{ color: 'var(--ws-text-tertiary)', fontSize: 13 }}>
           No artifacts uploaded yet. They'll appear here once the training run completes.
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', padding: '8px 0', fontSize: 11, fontWeight: 600, letterSpacing: 0.4, color: '#8a9ba8', borderBottom: '1px solid rgba(127, 127, 127, 0.12)' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', padding: '8px 0', fontSize: 11, fontWeight: 600, letterSpacing: 0.4, color: 'var(--ws-text-tertiary)', borderBottom: '1px solid var(--ws-border)' }}>
             <span>FILE PATH</span>
             <span>SIZE</span>
           </div>
@@ -783,10 +859,10 @@ function DownloadAllButton({ runId }: { runId: string }) {
         alignItems: 'center',
         gap: 6,
         padding: '5px 12px',
-        border: '1px solid #dce0e5',
+        border: '1px solid var(--ws-border-light)',
         borderRadius: 4,
-        background: '#fff',
-        color: busy ? '#8a9ba8' : '#1c2127',
+        background: 'var(--ws-bg-elevated)',
+        color: busy ? 'var(--ws-text-tertiary)' : 'var(--ws-text)',
         fontSize: 12,
         fontWeight: 500,
         cursor: busy ? 'wait' : 'pointer',
@@ -794,8 +870,8 @@ function DownloadAllButton({ runId }: { runId: string }) {
       }}
     >
       <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <circle cx="8" cy="8" r="6.5" fill="#5c7080" stroke="none" />
-        <path d="M8 5v4.5M5.5 8L8 10.5 10.5 8" stroke="#fff" />
+        <circle cx="8" cy="8" r="6.5" fill="var(--ws-text-secondary)" stroke="none" />
+        <path d="M8 5v4.5M5.5 8L8 10.5 10.5 8" stroke="var(--ws-text-on-accent)" />
       </svg>
       {busy ? 'Preparing…' : 'Download'}
     </button>
@@ -804,11 +880,11 @@ function DownloadAllButton({ runId }: { runId: string }) {
 
 function FileRow({ file }: { file: FileEntry }) {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', padding: '10px 0', fontSize: 13, borderBottom: '1px solid rgba(127, 127, 127, 0.06)', alignItems: 'center' }}>
-      <span style={{ color: '#1c2127', fontFamily: 'ui-monospace, monospace', fontSize: 12.5 }}>
+    <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', padding: '10px 0', fontSize: 13, borderBottom: '1px solid var(--ws-border-subtle)', alignItems: 'center' }}>
+      <span style={{ color: 'var(--ws-text)', fontFamily: 'ui-monospace, monospace', fontSize: 12.5 }}>
         {file.name}
       </span>
-      <span style={{ color: '#5c7080' }}>{formatFileSize(file.sizeBytes)}</span>
+      <span style={{ color: 'var(--ws-text-secondary)' }}>{formatFileSize(file.sizeBytes)}</span>
     </div>
   );
 }
@@ -856,7 +932,7 @@ function RunResultsPlaceholder() {
     <div style={stylePanel}>
       <section className={wiz.wizCard}>
         <h3 className={wiz.wizCardHeading}>Loading run details…</h3>
-        <div style={{ color: '#8a9ba8', fontSize: 13 }}>
+        <div style={{ color: 'var(--ws-text-tertiary)', fontSize: 13 }}>
           Fetching metrics, artifacts, and schema for the selected run.
         </div>
       </section>
@@ -869,7 +945,7 @@ function RunResultsError({ message }: { message?: string }) {
     <div style={stylePanel}>
       <section className={wiz.wizCard}>
         <h3 className={wiz.wizCardHeading}>Run details unavailable</h3>
-        <div style={{ color: '#d33', fontSize: 13 }}>
+        <div style={{ color: 'var(--ws-accent-error)', fontSize: 13 }}>
           {message ?? 'Could not load the run from the server.'}
         </div>
       </section>
@@ -884,9 +960,16 @@ function RunResultsError({ message }: { message?: string }) {
 interface RunResultsPanelProps {
   /** The server-side `ml_training_runs.id`. Empty → render nothing. */
   runId: string;
+  /** Switches the parent MLModelDetail's top-tab state to
+   *  'live-deployment'. Wired to the Live inference "Run query" CTA in
+   *  the "Using this model" card. Optional so this panel can also be
+   *  rendered from contexts that don't own a tab state (storybook). */
+  onNavigateToLiveDeployment?: () => void;
 }
 
-export default function RunResultsPanel({ runId }: RunResultsPanelProps) {
+export default function RunResultsPanel({
+  runId, onNavigateToLiveDeployment,
+}: RunResultsPanelProps) {
   const { data, isLoading, isError, error } = useRunDetail(runId);
 
   if (!runId) return null;
@@ -907,7 +990,11 @@ export default function RunResultsPanel({ runId }: RunResultsPanelProps) {
   return (
     <div style={stylePanel}>
       <PhaseTimeline runId={runId} knownTerminal={knownTerminal} />
-      <UsingThisModelCard />
+      <UsingThisModelCard
+        runId={runId}
+        modelId={data.run.model_id}
+        onNavigateToLiveDeployment={onNavigateToLiveDeployment}
+      />
       <ModelApiCard detail={data} />
       <CreatedFromCard detail={data} />
       <VersionNotesCard detail={data} />

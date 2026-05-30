@@ -470,6 +470,41 @@ class TimeSeriesTrainer(BaseTrainer):
         model_bytes = self._tarball_dir(predictor_dir)
         best_model = leaderboard[0].model if leaderboard else None
 
+        # ── 9b. Persist hold-out predictions (Phase 7.5 forecast) ────
+        # Forecast-vs-actual + quantile bands plots read from this
+        # artifact. Shape mirrors the tabular predictions_json contract
+        # but instead of flat y_true/y_pred it carries one series per
+        # item_id so multi-series datasets render correctly:
+        #
+        #   {
+        #     "task": "forecast",
+        #     "target_col": "sales",
+        #     "quantile_levels": [0.1, 0.5, 0.9] | null,
+        #     "series": [{"item_id", "timestamps", "y_true", "y_pred",
+        #                 "quantiles": {"0.1": [...], "0.5": [...], ...}}],
+        #   }
+        #
+        # When no hold-out window exists (series too short), we skip the
+        # block — the chart shows an empty state without faking data.
+        predictions_json: dict[str, Any] | None = None
+        if test_ts is not None:
+            try:
+                predictions_json = self._build_forecast_predictions_json(
+                    predictor=predictor,
+                    train_ts=train_ts,
+                    test_ts=test_ts,
+                    target_col=self._target_col,
+                    timestamp_col=self._timestamp_col,
+                    item_id_col=self._item_id_col,
+                    quantile_levels=quantile_levels,
+                )
+            except Exception:  # noqa: BLE001 — predictions are best-effort
+                logger.warning(
+                    "forecast predictions persistence failed",
+                    exc_info=True,
+                )
+                predictions_json = None
+
         n_features = len(all_columns) - 1  # all except target
         return TrainResult(
             model_bytes=model_bytes,
@@ -478,7 +513,7 @@ class TimeSeriesTrainer(BaseTrainer):
             test_metrics=test_metrics,
             feature_importance=None,  # not surfaced for TS
             shap_json=None,
-            predictions_json=None,
+            predictions_json=predictions_json,
             n_train=n_train,
             n_val=0,
             n_test=n_test,
@@ -487,6 +522,146 @@ class TimeSeriesTrainer(BaseTrainer):
             engine=self.engine,
             engine_version=self._engine_version,
         )
+
+    # ── predictions JSON (forecast_vs_actual + quantile_bands plots) ──
+
+    @staticmethod
+    def _build_forecast_predictions_json(
+        *,
+        predictor: "TimeSeriesPredictor",
+        train_ts: Any,
+        test_ts: Any,
+        target_col: str,
+        timestamp_col: str,
+        item_id_col: str | None,
+        quantile_levels: list[float] | None,
+    ) -> dict[str, Any]:
+        """Run ``predict()`` on the training context and zip with the
+        hold-out actuals into a per-item-id series list. Carries quantile
+        columns when ``quantile_levels`` was set so the QuantileBandsChart
+        can shade prediction intervals.
+
+        AutoGluon TimeSeries returns a multi-index DataFrame indexed by
+        ``(item_id, timestamp)`` with one ``'mean'`` column and one
+        column per quantile level (e.g. ``'0.1'``). We project these
+        back to one record per item_id with parallel arrays — easier
+        for the JS plotting code to index than the multi-index shape.
+        """
+        # Predict against the training context (predictor expects the
+        # historical observation window, not the future).
+        preds_df = predictor.predict(train_ts)
+
+        # AG TimeSeries indexes by (item_id, timestamp). Reset for
+        # straightforward dict access; identify mean + quantile cols.
+        preds_flat = preds_df.reset_index()
+        actuals_flat = (
+            test_ts.reset_index()
+            if hasattr(test_ts, "reset_index") else None
+        )
+        if actuals_flat is None:
+            # Pathological — caller already gated on test_ts being non-None.
+            return {
+                "task": "forecast",
+                "target_col": target_col,
+                "quantile_levels": quantile_levels,
+                "series": [],
+            }
+
+        # Identify columns. AutoGluon returns a 'mean' column plus
+        # per-quantile-level string columns (e.g. '0.1', '0.5'). Anything
+        # left is metadata (item_id, timestamp).
+        non_data_cols = {"item_id", timestamp_col, "timestamp"}
+        forecast_value_cols = [
+            c for c in preds_flat.columns if c not in non_data_cols
+        ]
+        # 'mean' is the point forecast when available; otherwise fall
+        # back to the median quantile (0.5).
+        if "mean" in forecast_value_cols:
+            point_col = "mean"
+        elif "0.5" in forecast_value_cols:
+            point_col = "0.5"
+        else:
+            # Defensive — pick the first column.
+            point_col = forecast_value_cols[0] if forecast_value_cols else None
+
+        # Quantile columns are everything that parses as float.
+        quantile_cols: list[str] = []
+        for c in forecast_value_cols:
+            try:
+                float(c)
+                quantile_cols.append(c)
+            except (TypeError, ValueError):
+                continue
+
+        # Group by item_id; in single-series forecasts AutoGluon still
+        # uses a synthetic item_id, so this path is uniform.
+        item_id_field = "item_id" if "item_id" in preds_flat.columns else None
+        ts_field = (
+            timestamp_col if timestamp_col in preds_flat.columns
+            else "timestamp"
+        )
+
+        # Build a lookup from item_id → actuals timestamp → y_true so we
+        # can zip without depending on row order alignment.
+        actuals_target_col = target_col if target_col in actuals_flat.columns else None
+
+        def _key_of(row: Any) -> str:
+            if item_id_field and item_id_field in row:
+                return str(row[item_id_field])
+            return "_"
+
+        actuals_lookup: dict[str, dict[str, float]] = {}
+        if actuals_target_col is not None:
+            ts_field_actuals = (
+                timestamp_col if timestamp_col in actuals_flat.columns
+                else "timestamp"
+            )
+            for _, row in actuals_flat.iterrows():
+                key = _key_of(row)
+                ts_val = row.get(ts_field_actuals)
+                actuals_lookup.setdefault(key, {})[str(ts_val)] = _safe_float(
+                    row.get(actuals_target_col),
+                )
+
+        # Now build series list grouped by item_id.
+        if item_id_field is None:
+            grouped = [("_", preds_flat)]
+        else:
+            grouped = list(preds_flat.groupby(item_id_field))
+
+        series: list[dict[str, Any]] = []
+        for raw_key, group_df in grouped:
+            item_id_str = str(raw_key)
+            timestamps = [str(ts) for ts in group_df[ts_field].tolist()] if ts_field in group_df.columns else []
+            y_pred = (
+                [_safe_float(v) for v in group_df[point_col].tolist()]
+                if point_col is not None and point_col in group_df.columns
+                else []
+            )
+            actuals_for_item = actuals_lookup.get(item_id_str, {})
+            y_true = [actuals_for_item.get(ts) for ts in timestamps]
+            quantiles: dict[str, list[float | None]] = {}
+            for qc in quantile_cols:
+                if qc in group_df.columns:
+                    quantiles[qc] = [
+                        _safe_float(v) for v in group_df[qc].tolist()
+                    ]
+            series.append({
+                "item_id": item_id_str,
+                "timestamps": timestamps,
+                "y_true": y_true,
+                "y_pred": y_pred,
+                "quantiles": quantiles,
+            })
+
+        return {
+            "task": "forecast",
+            "target_col": target_col,
+            "timestamp_col": timestamp_col,
+            "item_id_col": item_id_col,
+            "quantile_levels": quantile_levels,
+            "series": series,
+        }
 
     # ── predict ───────────────────────────────────────────────────────
 

@@ -38,7 +38,11 @@ from ..config import get_settings
 from ..schemas import (
     DeployProbeRequest,
     DeployProbeResponse,
+    LiveHealthRecord,
+    ObservabilityResponse,
     PredictSignatureField,
+    UndeployRequest,
+    UndeployResponse,
 )
 from ..serving.model_cache import ModelCache, ModelCacheKey
 from ..serving.user_adapter import UserAdapterLoadError, load_user_adapter
@@ -302,6 +306,7 @@ async def post_deploy_probe(
     # in the UI via the absence of stage='predict'.
     if not body.signature_inputs:
         latency_ms = round((time.monotonic() - start) * 1000)
+        _pin_on_probe_ok(cache=cache, body=body)
         return DeployProbeResponse(
             status="ok",
             error=None,
@@ -351,6 +356,7 @@ async def post_deploy_probe(
         )
 
     latency_ms = round((time.monotonic() - start) * 1000)
+    _pin_on_probe_ok(cache=cache, body=body)
     return DeployProbeResponse(
         status="ok",
         error=None,
@@ -358,3 +364,196 @@ async def post_deploy_probe(
         latency_ms=latency_ms,
         cache_hit=cache_hit,
     )
+
+
+# ──────────────────────────────────────────────────────────────────
+# H1 — Pin helper (probe ok → mark cache entry as LRU-immune)
+# ──────────────────────────────────────────────────────────────────
+
+
+# ──────────────────────────────────────────────────────────────────
+# Undeploy — H1 close-the-loop on stop/disable
+# ──────────────────────────────────────────────────────────────────
+
+
+@router.post(
+    "/undeploy",
+    dependencies=[Depends(require_token)],
+    response_model=UndeployResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Release pin on a model version (called after disable)",
+)
+async def post_undeploy(
+    body: UndeployRequest,
+    request: Request,
+) -> UndeployResponse:
+    """Drop the cache pin so the slot becomes available for other
+    deployments and the LRU may reclaim the entry.
+
+    Idempotent: a no-op when the key was never pinned. Always returns
+    200 — callers treat this endpoint as advisory, not a hard gate
+    (the DB state is already authoritative when this is invoked)."""
+    cache: ModelCache | None = getattr(request.app.state, "model_cache", None)
+    if cache is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="model_cache_unavailable",
+        )
+
+    key = ModelCacheKey(
+        workspace_id=str(body.workspace_id),
+        model_id=str(body.model_id),
+        version=body.version,
+    )
+    was_pinned = cache.is_pinned(key)
+    cache.unpin(key)
+    logger.info(
+        "undeploy",
+        extra={
+            "workspace_id": str(body.workspace_id),
+            "model_id": str(body.model_id),
+            "version": body.version,
+            "was_pinned": was_pinned,
+        },
+    )
+    return UndeployResponse(
+        was_pinned=was_pinned,
+        pinned_count=len(cache.pinned_keys()),
+    )
+
+
+# ──────────────────────────────────────────────────────────────────
+# Observability (H4) — snapshot of runner-side serving state
+# ──────────────────────────────────────────────────────────────────
+
+
+@router.get(
+    "/serving/observability/{workspace_id}/{model_id}/v{version}",
+    dependencies=[Depends(require_token)],
+    response_model=ObservabilityResponse,
+    summary="Serving-side snapshot (cache + live health) for one version",
+)
+async def get_serving_observability(
+    workspace_id: str,
+    model_id: str,
+    version: int,
+    request: Request,
+) -> ObservabilityResponse:
+    """Return cache residency + last live health probe for one model
+    version. Always 200 — when the runner has no record of this triple,
+    we report cache_status='absent' with null health (vs 404), so the
+    Node UI can render a "cold" state without a second round-trip.
+
+    No DB access — everything reported here comes from in-memory state
+    populated by the deploy probe + warmup + health loop. Node joins
+    with the DB-persisted ``ml_model_aliases.last_health_*`` columns
+    for the durable record."""
+    cache: ModelCache | None = getattr(request.app.state, "model_cache", None)
+    if cache is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="model_cache_unavailable",
+        )
+
+    key = ModelCacheKey(
+        workspace_id=workspace_id,
+        model_id=model_id,
+        version=int(version),
+    )
+
+    entry = cache.get_entry(key)
+    if entry is None:
+        return ObservabilityResponse(cache_status="absent")
+
+    cache_status = "pinned" if cache.is_pinned(key) else "warm"
+
+    # Pull the latest health-loop record (may be None — the first tick
+    # hasn't fired yet, or this is a meta-less pin).
+    from ..serving.health_loop import HealthState
+
+    state: HealthState | None = getattr(request.app.state, "health_state", None)
+    live_health: LiveHealthRecord | None = None
+    if state is not None:
+        rec = state.get(key)
+        if rec is not None:
+            live_health = LiveHealthRecord(
+                checked_at_ms=rec.checked_at_ms,
+                status=rec.status,  # type: ignore[arg-type]
+                latency_ms=rec.latency_ms,
+                error=rec.error,
+            )
+
+    return ObservabilityResponse(
+        cache_status=cache_status,  # type: ignore[arg-type]
+        loaded_at_ms=entry.cached_at_ms,
+        size_bytes=entry.size_bytes,
+        sha256=entry.sha256 or None,
+        live_health=live_health,
+    )
+
+
+def _pin_on_probe_ok(
+    *,
+    cache: ModelCache,
+    body: DeployProbeRequest,
+) -> None:
+    """Mark the cache entry as pinned so the live deployment survives
+    LRU pressure from one-shot /predict callers.
+
+    User-adapter probes are skipped here — their loaded instance lives
+    in a separate cache inside ``routers/predict`` keyed on the same
+    (workspace, model, version) triple but storing a different object
+    shape. Pinning that path will land with H1.4 once the user-adapter
+    cache adopts the same surface.
+
+    Pin failure (``DeploymentCapacityExceeded``) is logged but does not
+    fail the probe. The caller still sees status='ok' and the alias
+    state flips to 'ready' — the trade-off is that under capacity the
+    deployment can be evicted; an operator must raise ``max_pinned`` or
+    archive an old deployment. A separate metric makes this visible
+    (added in H4).
+
+    H3: stamps the pin with ProbeMeta so the background health loop can
+    re-run synth-row predicts. We don't carry a version_id here (the
+    probe request doesn't know it — Node has it), so the meta sets it
+    empty; the observability endpoint surfaces what it has."""
+    if body.adapter_source_url:
+        return
+
+    from ..serving.model_cache import DeploymentCapacityExceeded, ProbeMeta
+
+    pin_key = ModelCacheKey(
+        workspace_id=str(body.workspace_id),
+        model_id=str(body.model_id),
+        version=body.version,
+    )
+    meta: ProbeMeta | None = None
+    if body.algorithm is not None:
+        # Serialise PredictSignatureField → plain dicts so the health
+        # loop's _synth_row sees the same shape the warmup path uses.
+        sig = [
+            {
+                "name": f.name,
+                "type": f.type,
+                "nullable": getattr(f, "nullable", True),
+            }
+            for f in body.signature_inputs
+        ]
+        meta = ProbeMeta(
+            algorithm=str(body.algorithm),
+            signature_inputs=sig,
+            version_id="",  # not exposed by the deploy probe contract
+        )
+    try:
+        cache.pin(pin_key, probe_meta=meta)
+    except DeploymentCapacityExceeded as err:
+        logger.warning(
+            "deploy probe ok but pin failed",
+            extra={
+                "workspace_id": str(body.workspace_id),
+                "model_id": str(body.model_id),
+                "version": body.version,
+                "pinned": err.pinned,
+                "max_pinned": err.max_pinned,
+            },
+        )

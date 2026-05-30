@@ -30,11 +30,15 @@ from .routers import predict as predict_router
 from .routers import train as train_router
 from .routers import train_v2 as train_v2_router
 from .serving.alias_resolver import AliasResolver
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
+from .serving.health_loop import HealthLoop, HealthState
 from .serving.invalidator import CacheInvalidator
 from .serving.metrics import alias_invalidations, legacy_registry_hits
 from .serving.model_cache import ModelCache, _DownloadInfo
+from .serving.signed_url import mint_signed_download_url
+from .serving.warmup import warm_pinned_aliases
 from .storage import download_file_from_signed_url, upload_file_to_signed_url
+from .training.algorithms import get_algorithm
 from .training.persist import load_model
 
 logger = logging.getLogger(__name__)
@@ -106,6 +110,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     model_cache = ModelCache(
         cache_dir=Path(settings.model_cache_dir),
         max_entries=settings.model_cache_max_entries,
+        max_pinned=settings.model_cache_max_pinned,
         download_fn=_download_adapter,
         load_fn=load_model,
     )
@@ -114,6 +119,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         "model cache ready",
         extra={
             "max_entries": settings.model_cache_max_entries,
+            "max_pinned": settings.model_cache_max_pinned,
             "cache_dir": settings.model_cache_dir,
         },
     )
@@ -189,6 +195,105 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "invalidator are disabled; /predict/alias will return 503"
         )
 
+    # ── H2 — Warm-on-boot for pinned (live) deployments ───────────
+    # Readiness contract:
+    #   warmup_complete=False  ⇒  /health returns 503 ("warming") so
+    #                             Railway / load-balancers don't route
+    #                             /predict traffic at us yet.
+    #   warmup_complete=True   ⇒  /health returns 200 and pinned models
+    #                             are resident; cold-load window closed.
+    #
+    # Conditions under which we skip warmup (defaults to True so the
+    # service still boots):
+    #   * No PG pool (DATABASE_URL_READER unset) — nothing to query.
+    #   * No Supabase credentials — can't mint signed URLs anyway.
+    #
+    # Any failure during warmup is logged but does NOT prevent the
+    # service from coming up — a broken deployment can be fixed via
+    # a fresh /deploy probe once traffic resumes.
+    app.state.warmup_complete = True
+    app.state.warmup_report = None
+
+    have_pg = pg_client is not None
+    have_supabase = bool(
+        settings.supabase_url and settings.supabase_service_role_key,
+    )
+    if have_pg and have_supabase:
+        app.state.warmup_complete = False
+        logger.info("starting warm-on-boot sweep")
+
+        async def _bound_mint(*, bucket: str, object_path: str, ttl_seconds: int) -> str:
+            return await mint_signed_download_url(
+                supabase_url=settings.supabase_url,  # type: ignore[arg-type]
+                service_key=settings.supabase_service_role_key,  # type: ignore[arg-type]
+                bucket=bucket,
+                object_path=object_path,
+                ttl_seconds=ttl_seconds,
+            )
+
+        try:
+            report = await warm_pinned_aliases(
+                pool=pg_client.pool,  # type: ignore[union-attr]
+                cache=model_cache,
+                mint_signed_url=_bound_mint,
+                bucket=settings.ml_models_bucket,
+                # Long-lived URL: warmup mints once per artifact and may
+                # take seconds for large tarballs; 1h gives generous slack
+                # without meaningfully widening revocation exposure.
+                ttl_seconds=3600,
+                concurrency=4,
+            )
+            app.state.warmup_report = report
+            logger.info(
+                "warm-on-boot complete",
+                extra=report.summary(),
+            )
+        except Exception as err:  # noqa: BLE001 — never let warmup fail boot
+            logger.exception("warm-on-boot raised — continuing without warmup")
+            app.state.warmup_report = None
+        finally:
+            app.state.warmup_complete = True
+    elif have_pg and not have_supabase:
+        logger.warning(
+            "SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set — "
+            "warm-on-boot skipped; first /predict will pay cold-load cost",
+        )
+    else:
+        logger.info(
+            "warm-on-boot skipped — DATABASE_URL_READER not configured",
+        )
+
+    # ── H3 — Background health loop ─────────────────────────────
+    # Re-runs synth-row predict against every pinned cache entry on
+    # ``health_loop_interval_seconds`` so the observability endpoint
+    # reflects current health, not the deploy-time snapshot. In-memory
+    # only — Node reads results via /serving/observability and joins
+    # with the DB-persisted last_health_* columns.
+    #
+    # Skip when interval <= 0 (test override) or when there's no model
+    # cache (defensive — shouldn't happen since we always wire one).
+    health_state = HealthState()
+    health_loop: HealthLoop | None = None
+    app.state.health_state = health_state
+
+    if settings.health_loop_interval_seconds > 0:
+        health_loop = HealthLoop(
+            cache=model_cache,
+            state=health_state,
+            adapter_resolver=get_algorithm,
+            interval_seconds=settings.health_loop_interval_seconds,
+        )
+        health_loop.start()
+        logger.info(
+            "health loop ready",
+            extra={"interval_seconds": settings.health_loop_interval_seconds},
+        )
+    else:
+        logger.info(
+            "health loop disabled — health_loop_interval_seconds <= 0",
+        )
+    app.state.health_loop = health_loop
+
     # ── LLM streaming (Foundation-models PR2.1) ──────────────────
     # Redis client for the token-bucket rate limiter. Shared keyspace
     # with Vercel — reservations from /api/sdk/v1/ml/llm/completions
@@ -218,7 +323,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         # ── Shutdown sequence (order matters) ──
-        # 1. Stop invalidator first — it holds its own PG connection.
+        # 0. Stop the health loop first — it doesn't hold DB conns but
+        #    we want it to settle before we tear down the cache.
+        if health_loop is not None:
+            try:
+                await health_loop.stop(timeout=5.0)
+                logger.info("health loop stopped")
+            except Exception as err:  # noqa: BLE001
+                logger.warning("health loop stop failed", extra={"err": str(err)})
+
+        # 1. Stop invalidator next — it holds its own PG connection.
         if invalidator_task is not None and not invalidator_task.done():
             invalidator.stop()
             try:
@@ -304,15 +418,32 @@ async def prometheus_metrics() -> PlainTextResponse:
 
 
 @app.get("/health")
-async def health(request: Request) -> dict[str, object]:
+async def health(request: Request):
     """Public liveness/readiness probe.
 
-    Reports the Postgres pool, model cache, alias resolver, and
-    invalidator status so orchestrators and operators can distinguish
-    degraded states without querying multiple endpoints.
-
-    Always returns HTTP 200 — it's a status report, not a hard gate.
+    Returns HTTP 503 with ``status='warming'`` while the warm-on-boot
+    sweep (H2) is in flight so Railway / load-balancers don't route
+    /predict traffic at us before pinned deployments are resident.
+    Returns HTTP 200 once warmup is complete with the full status body
+    (PG, model cache, alias resolver, invalidator).
     """
+    # H2 — Readiness gate: warmup_complete is set True once the
+    # warm-on-boot sweep finishes (or immediately when there's nothing
+    # to warm — no PG, no Supabase). Default True so older test fixtures
+    # that don't run the lifespan still see a healthy response.
+    if not getattr(request.app.state, "warmup_complete", True):
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "warming",
+                "version": __version__,
+                "message": (
+                    "warm-on-boot sweep in flight — pinned models are "
+                    "still loading; predict traffic will resume on ok"
+                ),
+            },
+        )
+
     settings = get_settings()
     pg: AsyncPgClient | None = request.app.state.pg
     pg_alive = await pg.ping() if pg is not None else False
@@ -328,13 +459,19 @@ async def health(request: Request) -> dict[str, object]:
 
     # M4 — cache hit rates (publish to prometheus gauge as well)
     from app.serving.metrics import cache_hit_rate
-    
+
     if resolver is not None and resolver_stats is not None:
         cache_hit_rate.labels(cache="alias").set(resolver_stats.hit_rate())
-        
+
     model_cache_stats = request.app.state.model_cache.stats() if hasattr(request.app.state, "model_cache") else None
     if model_cache_stats is not None:
         cache_hit_rate.labels(cache="model").set(model_cache_stats.hit_rate())
+
+    # H2 — Warmup observability: surface the boot-time report so
+    # operators can see how many aliases were warmed and how many
+    # failed without grepping logs.
+    warmup_report = getattr(request.app.state, "warmup_report", None)
+    warmup_payload = warmup_report.summary() if warmup_report is not None else None
 
     return {
         "status": "ok",
@@ -352,6 +489,8 @@ async def health(request: Request) -> dict[str, object]:
             "model_cache": {
                 "size": request.app.state.model_cache.size() if hasattr(request.app.state, "model_cache") else 0,
                 "max": request.app.state.model_cache.max_entries if hasattr(request.app.state, "model_cache") else 20,
+                "max_pinned": request.app.state.model_cache.max_pinned if hasattr(request.app.state, "model_cache") else 0,
+                "pinned": len(request.app.state.model_cache.pinned_keys()) if hasattr(request.app.state, "model_cache") else 0,
                 "hit_rate_5m": model_cache_stats.hit_rate() if model_cache_stats else 0.0,
             }
         },
@@ -362,5 +501,7 @@ async def health(request: Request) -> dict[str, object]:
         "supabase_storage": {
             "reachable": bool(settings.supabase_url),
             "latency_p95_ms": 0,  # Probe not implemented yet
-        }
+        },
+        # H2 — Optional; null when warmup was skipped (no PG / no Supabase).
+        "warmup": warmup_payload,
     }

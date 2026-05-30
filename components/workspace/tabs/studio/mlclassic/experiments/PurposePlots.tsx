@@ -17,6 +17,7 @@
 // sidecars; the points are cheap to derive in JS).
 
 import React, { useMemo } from 'react';
+import { useDarkMode } from '@/context/DarkModeContext';
 import { useRunArtifactJson } from '@/lib/ml/runs/use-run-artifact';
 import {
   findArtifactByKind,
@@ -130,13 +131,17 @@ const styleEmpty: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  background: '#f7f8fa',
+  background: 'var(--ws-bg-subtle)',
   borderRadius: 4,
   fontSize: 13,
-  color: '#5c7080',
+  color: 'var(--ws-text-secondary)',
   textAlign: 'center',
   padding: 16,
 };
+
+function plotRefLine(darkMode: boolean): string {
+  return darkMode ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.12)';
+}
 
 function NotReady({ message }: { message: string }) {
   return <div style={styleEmpty}>{message}</div>;
@@ -190,6 +195,7 @@ export function ResidualsDiagnosticsChart({ detail }: { detail: RunDetailRespons
 
 export function PredictedVsActualChart({ detail }: { detail: RunDetailResponse }) {
   const { data, isLoading, hasArtifact } = usePredictions(detail);
+  const { darkMode } = useDarkMode();
   if (!hasArtifact) return <NotReady message="Predictions artifact not produced by this run." />;
   if (isLoading) return <NotReady message="Loading predictions…" />;
   if (!data) return <NotReady message="predictions.json could not be parsed." />;
@@ -214,7 +220,7 @@ export function PredictedVsActualChart({ detail }: { detail: RunDetailResponse }
       x: [minVal, maxVal],
       y: [minVal, maxVal],
       name: 'y = x',
-      line: { color: '#8a9ba8', width: 1, dash: 'dash' },
+      line: { color: plotRefLine(darkMode), width: 1, dash: 'dash' },
       hoverinfo: 'skip',
     },
   ];
@@ -285,6 +291,7 @@ export function ConfusionMatrixChart({ detail }: { detail: RunDetailResponse }) 
 
 export function ROCCurveChart({ detail }: { detail: RunDetailResponse }) {
   const { data, isLoading, hasArtifact } = usePredictions(detail);
+  const { darkMode } = useDarkMode();
   if (!hasArtifact) return <NotReady message="Predictions artifact not produced by this run." />;
   if (isLoading) return <NotReady message="Loading predictions…" />;
   if (!data) return <NotReady message="predictions.json could not be parsed." />;
@@ -319,7 +326,7 @@ export function ROCCurveChart({ detail }: { detail: RunDetailResponse }) {
       x: [0, 1],
       y: [0, 1],
       name: 'Chance',
-      line: { color: '#8a9ba8', width: 1, dash: 'dash' },
+      line: { color: plotRefLine(darkMode), width: 1, dash: 'dash' },
       hoverinfo: 'skip',
     },
   ];

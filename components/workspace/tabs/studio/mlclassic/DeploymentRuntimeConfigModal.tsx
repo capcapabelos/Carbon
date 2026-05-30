@@ -198,7 +198,7 @@ function FieldNumber({
         }}
         style={{
           ...styleNumberInput,
-          borderColor: invalid ? '#c23030' : 'rgba(127, 127, 127, 0.25)',
+          borderColor: invalid ? 'var(--ws-accent-error)' : 'var(--ws-border-strong)',
         }}
       />
     </label>
@@ -219,13 +219,13 @@ const styleSectionTitle: React.CSSProperties = {
   margin: 0,
   fontSize: 14,
   fontWeight: 600,
-  color: '#1c2127',
+  color: 'var(--ws-text)',
 };
 
 const styleSectionLead: React.CSSProperties = {
   margin: 0,
   fontSize: 12.5,
-  color: '#5c7080',
+  color: 'var(--ws-text-secondary)',
 };
 
 const styleFieldRow: React.CSSProperties = {
@@ -243,7 +243,7 @@ const styleFieldLabel: React.CSSProperties = {
 
 const styleFieldLabelText: React.CSSProperties = {
   fontSize: 12,
-  color: '#1c2127',
+  color: 'var(--ws-text)',
   fontWeight: 500,
 };
 
@@ -252,15 +252,15 @@ const styleNumberInput: React.CSSProperties = {
   height: 32,
   padding: '4px 8px',
   fontSize: 13,
-  border: '1px solid rgba(127, 127, 127, 0.25)',
+  border: '1px solid var(--ws-border-strong)',
   borderRadius: 4,
-  background: '#fff',
-  color: '#1c2127',
+  background: 'var(--ws-bg-elevated)',
+  color: 'var(--ws-text)',
   boxSizing: 'border-box',
 };
 
 const styleError: React.CSSProperties = {
   margin: '4px 0 0',
   fontSize: 12,
-  color: '#c23030',
+  color: 'var(--ws-accent-error)',
 };

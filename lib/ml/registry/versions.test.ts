@@ -17,10 +17,13 @@ import {
 } from './errors';
 import {
   getVersionById,
+  getVersionByIdForServing,
   getVersionByNumber,
+  getVersionByNumberForServing,
   listVersions,
   registerVersion,
 } from './versions';
+import { isEncryptedAuthToken } from './external-secrets';
 
 
 function seedVersion(over: Partial<Record<string, unknown>> = {}) {
@@ -279,5 +282,232 @@ describe('error class shapes', () => {
     expect(err.message).toContain('m-x');
     expect(err.message).toContain('5');
     expect(err).toBeInstanceOf(RegistryError);
+  });
+});
+
+
+// ─────────────────────────────────────────────────────────────────────
+// EH-1.1 — external_config.authToken encryption + redaction
+// ─────────────────────────────────────────────────────────────────────
+//
+// Three-part contract:
+//   1. WRITE — registerVersion encrypts authToken before INSERT (the
+//      DB row never sees plaintext).
+//   2. READ default — getVersionById / getVersionByNumber redact the
+//      token (UI, observability, health, listings).
+//   3. READ serving — getVersionByIdForServing / getVersionByNumberForServing
+//      decrypt the token back to plaintext (predict proxy only).
+
+describe('external_config encryption — write path', () => {
+  it('encrypts authToken before persisting the INSERT payload', async () => {
+    const fake = makeFakeDb();
+    fake.nextDefaults('ml_model_versions', { id: 'v-ext-1' });
+
+    await registerVersion(fake.client, {
+      modelId: 'm-1',
+      artifactUri: null,
+      sourceType: 'external',
+      externalConfig: {
+        url: 'https://m.acme.com/predict',
+        method: 'POST',
+        authType: 'bearer',
+        authToken: 'plaintext-bearer-secret',
+        headers: { 'X-Tenant': 'pos' },
+      },
+    });
+
+    expect(fake.inserts).toHaveLength(1);
+    const stored = fake.inserts[0]!.payload.external_config as Record<string, unknown>;
+    // Token must not survive as plaintext anywhere in the persisted row.
+    expect(JSON.stringify(stored)).not.toContain('plaintext-bearer-secret');
+    // Token must be a v=1 envelope.
+    expect(isEncryptedAuthToken(stored.authToken)).toBe(true);
+    // Non-secret fields pass through untouched.
+    expect(stored.url).toBe('https://m.acme.com/predict');
+    expect(stored.method).toBe('POST');
+    expect(stored.authType).toBe('bearer');
+    expect(stored.headers).toEqual({ 'X-Tenant': 'pos' });
+  });
+
+  it('persists no authToken field when externalConfig has none', async () => {
+    const fake = makeFakeDb();
+    fake.nextDefaults('ml_model_versions', { id: 'v-ext-noauth' });
+
+    await registerVersion(fake.client, {
+      modelId: 'm-1',
+      artifactUri: null,
+      sourceType: 'external',
+      externalConfig: {
+        url: 'https://m.acme.com/predict',
+        method: 'POST',
+      },
+    });
+
+    const stored = fake.inserts[0]!.payload.external_config as Record<string, unknown>;
+    expect(stored.authToken).toBeUndefined();
+  });
+
+  it('persists no authToken field when the value is an empty string', async () => {
+    // Empty token === "no auth configured", per the route validator.
+    // Encrypting "" would silently set a junk envelope and then
+    // un-encrypted reads would see plaintext "" — both wrong.
+    const fake = makeFakeDb();
+    fake.nextDefaults('ml_model_versions', { id: 'v-ext-empty' });
+
+    await registerVersion(fake.client, {
+      modelId: 'm-1',
+      artifactUri: null,
+      sourceType: 'external',
+      externalConfig: {
+        url: 'https://m.acme.com/predict',
+        method: 'POST',
+        authType: 'bearer',
+        authToken: '',
+      },
+    });
+
+    const stored = fake.inserts[0]!.payload.external_config as Record<string, unknown>;
+    expect(stored.authToken).toBeUndefined();
+  });
+});
+
+
+describe('external_config encryption — read paths', () => {
+  it('getVersionById redacts authToken from the response (envelope case)', async () => {
+    // Seed a row whose stored shape mirrors what registerVersion would
+    // have produced — encrypted envelope inside external_config.
+    const fake = makeFakeDb();
+    fake.nextDefaults('ml_model_versions', { id: 'v-seed' });
+    await registerVersion(fake.client, {
+      modelId: 'm-1',
+      artifactUri: null,
+      sourceType: 'external',
+      externalConfig: {
+        url: 'https://m.acme.com/predict',
+        method: 'POST',
+        authType: 'bearer',
+        authToken: 'super-secret',
+      },
+    });
+
+    const v = await getVersionById(fake.client, 'v-seed');
+    expect(v.externalConfig?.url).toBe('https://m.acme.com/predict');
+    expect(v.externalConfig?.authType).toBe('bearer');
+    // The redaction contract: authToken is absent from the response.
+    expect(v.externalConfig?.authToken).toBeUndefined();
+    // Serialised response never carries the secret.
+    expect(JSON.stringify(v)).not.toContain('super-secret');
+  });
+
+  it('getVersionById redacts a legacy plaintext authToken too', async () => {
+    // Pre-EH-1.1 row, persisted as raw string in external_config.
+    const fake = makeFakeDb({
+      ml_model_versions: [
+        seedVersion({
+          id: 'v-legacy',
+          model_id: 'm-1',
+          version: 7,
+          run_id: null,
+          artifact_uri: null,
+          artifact_hash: null,
+          size_bytes: null,
+          source_type: 'external',
+          external_config: {
+            url: 'https://legacy.acme.com/predict',
+            method: 'POST',
+            authType: 'bearer',
+            authToken: 'legacy-plaintext-secret',
+          },
+        }),
+      ],
+    });
+
+    const v = await getVersionById(fake.client, 'v-legacy');
+    expect(v.externalConfig?.authToken).toBeUndefined();
+    expect(JSON.stringify(v)).not.toContain('legacy-plaintext-secret');
+  });
+
+  it('getVersionByIdForServing decrypts the envelope back to plaintext', async () => {
+    const fake = makeFakeDb();
+    fake.nextDefaults('ml_model_versions', { id: 'v-serve' });
+    await registerVersion(fake.client, {
+      modelId: 'm-1',
+      artifactUri: null,
+      sourceType: 'external',
+      externalConfig: {
+        url: 'https://m.acme.com/predict',
+        method: 'POST',
+        authType: 'bearer',
+        authToken: 'token-only-proxy-sees',
+      },
+    });
+
+    const v = await getVersionByIdForServing(fake.client, 'v-serve');
+    expect(v.externalConfig?.authToken).toBe('token-only-proxy-sees');
+  });
+
+  it('getVersionByIdForServing passes through a legacy plaintext token unchanged', async () => {
+    const fake = makeFakeDb({
+      ml_model_versions: [
+        seedVersion({
+          id: 'v-legacy-serve',
+          model_id: 'm-1',
+          version: 9,
+          run_id: null,
+          artifact_uri: null,
+          artifact_hash: null,
+          size_bytes: null,
+          source_type: 'external',
+          external_config: {
+            url: 'https://legacy.acme.com/predict',
+            method: 'POST',
+            authType: 'bearer',
+            authToken: 'pre-eh1.1-plaintext',
+          },
+        }),
+      ],
+    });
+
+    const v = await getVersionByIdForServing(fake.client, 'v-legacy-serve');
+    expect(v.externalConfig?.authToken).toBe('pre-eh1.1-plaintext');
+  });
+
+  it('getVersionByNumberForServing decrypts (parity with getVersionByIdForServing)', async () => {
+    const fake = makeFakeDb();
+    fake.nextDefaults('ml_model_versions', { id: 'v-num' });
+    const inserted = await registerVersion(fake.client, {
+      modelId: 'm-1',
+      artifactUri: null,
+      sourceType: 'external',
+      externalConfig: {
+        url: 'https://m.acme.com/predict',
+        method: 'POST',
+        authType: 'bearer',
+        authToken: 'by-number-secret',
+      },
+    });
+
+    const v = await getVersionByNumberForServing(fake.client, 'm-1', inserted.version);
+    expect(v.externalConfig?.authToken).toBe('by-number-secret');
+  });
+
+  it('getVersionByNumber (default) redacts authToken (parity with getVersionById)', async () => {
+    const fake = makeFakeDb();
+    fake.nextDefaults('ml_model_versions', { id: 'v-num2' });
+    const inserted = await registerVersion(fake.client, {
+      modelId: 'm-1',
+      artifactUri: null,
+      sourceType: 'external',
+      externalConfig: {
+        url: 'https://m.acme.com/predict',
+        method: 'POST',
+        authType: 'bearer',
+        authToken: 'should-be-redacted',
+      },
+    });
+
+    const v = await getVersionByNumber(fake.client, 'm-1', inserted.version);
+    expect(v.externalConfig?.authToken).toBeUndefined();
+    expect(JSON.stringify(v)).not.toContain('should-be-redacted');
   });
 });

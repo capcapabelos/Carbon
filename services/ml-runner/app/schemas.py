@@ -481,6 +481,13 @@ class PredictByAliasRequest(BaseModel):
     instances: list[dict[str, Any]] = Field(..., min_length=1)
     validate: Literal["off", "soft", "strict"] = "soft"
 
+    # Egress context (mode A′) — minted by Node and relayed to the egress
+    # chokepoint for executable-external versions. None for every other
+    # serving path.
+    egress_context: dict[str, Any] | None = None
+    egress_sig: str | None = None
+    egress_deadline_unix_ms: int | None = None
+
 
 class PredictModelInfo(BaseModel):
     """Echo of the model that served the prediction. Aids client-side
@@ -697,3 +704,79 @@ class DeployProbeResponse(BaseModel):
     stage: Literal["adapter_resolve", "download", "load", "predict", "complete"]
     latency_ms: int = Field(..., ge=0)
     cache_hit: bool = False
+
+
+# ──────────────────────────────────────────────────────────────────
+# Undeploy — H1 close-the-loop on stop/disable
+# ──────────────────────────────────────────────────────────────────
+
+
+class UndeployRequest(BaseModel):
+    """Request body for ``POST /undeploy``.
+
+    Called by Node after :func:`disableDeployment` flips the alias to
+    ``deployment_state='disabled'``. The runner removes the pin so the
+    cache slot is freed up (other deployments can take its place) and
+    the LRU may evict the entry on the next miss.
+
+    Idempotent: a no-op when the key is not pinned. Safe to retry."""
+
+    model_config = ConfigDict(frozen=True)
+
+    workspace_id: UUID
+    model_id: UUID
+    version: int = Field(..., ge=1)
+
+
+class UndeployResponse(BaseModel):
+    """Result of an undeploy. ``was_pinned`` tells the caller whether
+    the unpin actually did anything; helpful when correlating with
+    multiple Node-side disable calls (race detection)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    was_pinned: bool
+    pinned_count: int = Field(..., ge=0)
+
+
+# ──────────────────────────────────────────────────────────────────
+# Observability (H4) — surface runtime serving state to Node
+# ──────────────────────────────────────────────────────────────────
+
+
+class LiveHealthRecord(BaseModel):
+    """One probe outcome from the background health loop (H3).
+
+    ``status`` is ``'ok'`` or ``'failed'`` — same vocabulary as the
+    deploy probe but stripped to two values since this loop has no
+    timeout dimension (it doesn't enforce a wall-clock budget; sweeps
+    that drag will just slow the overall interval).
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    checked_at_ms: int = Field(..., ge=0)
+    status: Literal["ok", "failed"]
+    latency_ms: int = Field(..., ge=0)
+    error: str | None = None
+
+
+class ObservabilityResponse(BaseModel):
+    """Snapshot of a single (workspace_id, model_id, version) triple.
+
+    ``cache_status`` axes:
+      * ``pinned``  — pinned + resident
+      * ``warm``    — resident but not pinned (lazy /predict cache)
+      * ``absent``  — never loaded by this replica
+
+    ``live_health`` is null when the background loop has not yet
+    completed a sweep for this key (typical right after restart, before
+    the first tick fires)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    cache_status: Literal["pinned", "warm", "absent"]
+    loaded_at_ms: int | None = None
+    size_bytes: int | None = None
+    sha256: str | None = None
+    live_health: LiveHealthRecord | None = None

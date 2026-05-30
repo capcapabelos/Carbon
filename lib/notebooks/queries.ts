@@ -17,7 +17,7 @@ const NOTEBOOK_COLS = `
   id, workspace_id, project_id, file_id, name, description, path,
   kernel_spec, state, last_opened_at, last_executed_at, cell_count,
   size_bytes, fingerprint, tags, metadata, current_branch_id,
-  adapter_class, adapter_file_name, adapter_last_verified_at,
+  adapter_class, adapter_file_name, adapter_last_verified_at, adapter_kind,
   created_by, created_at, updated_at
 `.replace(/\s+/g, ' ').trim();
 
@@ -48,6 +48,9 @@ interface NotebookRow {
   adapter_class: string | null;
   adapter_file_name: string | null;
   adapter_last_verified_at: string | null;
+  // Adapter kind (migration 20261112) — 'upload' | 'external'. NULL on
+  // legacy adapter-bearing rows; coalesced to 'upload' in rowToNotebook.
+  adapter_kind: 'upload' | 'external' | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -75,6 +78,9 @@ function rowToNotebook(row: NotebookRow): Notebook {
     adapterClass: row.adapter_class,
     adapterFileName: row.adapter_file_name,
     adapterLastVerifiedAt: row.adapter_last_verified_at,
+    // Single source of truth for the NULL→'upload' coalesce: kind is
+    // non-null whenever an adapter exists, null when none.
+    adapterKind: row.adapter_class ? (row.adapter_kind ?? 'upload') : null,
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,

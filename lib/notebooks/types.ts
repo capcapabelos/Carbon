@@ -84,6 +84,10 @@ export interface Notebook {
   adapterClass: string | null;
   adapterFileName: string | null;
   adapterLastVerifiedAt: string | null;
+  /** Adapter kind. 'upload' = BaseAdapter (local artifact); 'external' =
+   *  ExternalAdapter (hosted endpoint via guarded egress). null when no
+   *  adapter is recorded; coalesces to 'upload' for legacy rows. */
+  adapterKind: 'upload' | 'external' | null;
 
   createdBy: string | null;
   createdAt: string;

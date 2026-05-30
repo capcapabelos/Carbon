@@ -7,9 +7,10 @@ from pathlib import Path
 from typing import Any
 
 from node._ml.http import request, _inject_external_source
+from node._ml.errors import NodeMLError
 from node._ml.model import Model, ModelVersion
 from node.adapters import wrap_model
-from node.adapters.base import BaseAdapter
+from node.adapters.base import AdapterKind, ModelAdapter
 
 
 def publish(
@@ -57,7 +58,15 @@ def publish(
     # 0. Resolve to a BaseAdapter. Raises UnsupportedModelError with a
     #    clear pointer at the BaseAdapter escape hatch for unknown
     #    framework types — we never silently pickle.
-    adapter: BaseAdapter = wrap_model(model)
+    adapter: ModelAdapter = wrap_model(model)
+
+    if adapter.kind == AdapterKind.EXTERNAL:
+        raise NodeMLError(
+            "External (hosted) adapters are registered through Studio's "
+            "Import flow, not publish(): publish() serializes a local "
+            "artifact, and an ExternalAdapter has none.",
+            code="INVALID_INPUT",
+        )
 
     # 1. Serialize
     artifact_bytes = adapter.serialize()
@@ -144,7 +153,7 @@ _BUILTIN_ADAPTER_MODULE_PREFIXES = (
 )
 
 
-def _capture_user_adapter_source(adapter: BaseAdapter) -> bytes | None:
+def _capture_user_adapter_source(adapter: ModelAdapter) -> bytes | None:
     """Read the .py source for a user-defined BaseAdapter subclass.
 
     Returns ``None`` when:

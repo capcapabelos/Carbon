@@ -47,6 +47,9 @@ export interface RecordAdapterInput {
   notebookIdOrFileId: string;
   className: string;
   fileName: string;
+  /** 'upload' (BaseAdapter) or 'external' (ExternalAdapter). Defaults to
+   *  'upload' so adapter-bearing rows never carry a NULL kind. */
+  kind?: 'upload' | 'external';
 }
 
 /** Record (or refresh) the adapter pointer on a notebook. Bumps
@@ -66,6 +69,7 @@ export async function recordNotebookAdapter(
     .update({
       adapter_class: input.className,
       adapter_file_name: input.fileName,
+      adapter_kind: input.kind ?? 'upload',
       adapter_last_verified_at: new Date().toISOString(),
     })
     .eq('id', notebook.id);
@@ -81,6 +85,7 @@ export async function recordNotebookAdapter(
     ...notebook,
     adapterClass: input.className,
     adapterFileName: input.fileName,
+    adapterKind: input.kind ?? 'upload',
     adapterLastVerifiedAt: new Date().toISOString(),
   };
 }
@@ -100,6 +105,7 @@ export async function forgetNotebookAdapter(
     .update({
       adapter_class: null,
       adapter_file_name: null,
+      adapter_kind: null,
       adapter_last_verified_at: null,
     })
     .eq('id', notebook.id);

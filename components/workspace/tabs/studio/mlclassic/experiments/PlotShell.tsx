@@ -23,6 +23,7 @@
 
 import React from 'react';
 import dynamic from 'next/dynamic';
+import { useDarkMode } from '@/context/DarkModeContext';
 
 // ─────────────────────────────────────────────────────────────────
 // Lazy import. The `loading` callback is the skeleton displayed
@@ -55,16 +56,21 @@ export interface PlotShellProps {
   ariaLabel?: string;
 }
 
-const DEFAULT_LAYOUT: Record<string, unknown> = {
-  paper_bgcolor: 'transparent',
-  plot_bgcolor: 'transparent',
-  margin: { l: 60, r: 24, t: 16, b: 40 },
-  font: { family: 'Inter, system-ui, sans-serif', size: 12, color: '#1c2127' },
-  xaxis: { gridcolor: 'rgba(127, 127, 127, 0.12)', zerolinecolor: 'rgba(127, 127, 127, 0.18)' },
-  yaxis: { gridcolor: 'rgba(127, 127, 127, 0.12)', zerolinecolor: 'rgba(127, 127, 127, 0.18)' },
-  showlegend: false,
-  hoverlabel: { bgcolor: '#1c2127', font: { color: '#fff', size: 12 } },
-};
+function buildDefaultLayout(darkMode: boolean): Record<string, unknown> {
+  const fontColor = darkMode ? '#f5f5f7' : '#1c2127';
+  const gridColor = darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)';
+  const zeroLineColor = darkMode ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.12)';
+  return {
+    paper_bgcolor: 'transparent',
+    plot_bgcolor: 'transparent',
+    margin: { l: 60, r: 24, t: 16, b: 40 },
+    font: { family: 'Inter, system-ui, sans-serif', size: 12, color: fontColor },
+    xaxis: { gridcolor: gridColor, zerolinecolor: zeroLineColor },
+    yaxis: { gridcolor: gridColor, zerolinecolor: zeroLineColor },
+    showlegend: false,
+    hoverlabel: { bgcolor: darkMode ? '#3a3a3c' : '#1c2127', font: { color: '#f5f5f7', size: 12 } },
+  };
+}
 
 const DEFAULT_CONFIG: Record<string, unknown> = {
   responsive: true,
@@ -76,9 +82,10 @@ const DEFAULT_CONFIG: Record<string, unknown> = {
 export default function PlotShell({
   data, layout, config, style, ariaLabel,
 }: PlotShellProps) {
+  const { darkMode } = useDarkMode();
   const mergedLayout = React.useMemo(
-    () => ({ ...DEFAULT_LAYOUT, ...(layout ?? {}) }),
-    [layout],
+    () => ({ ...buildDefaultLayout(darkMode), ...(layout ?? {}) }),
+    [layout, darkMode],
   );
   const mergedConfig = React.useMemo(
     () => ({ ...DEFAULT_CONFIG, ...(config ?? {}) }),
@@ -129,9 +136,9 @@ export function PlotSkeleton({ message }: { message?: string }) {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        background: 'repeating-linear-gradient(45deg, #f6f7f9, #f6f7f9 6px, #eff1f3 6px, #eff1f3 12px)',
+        background: 'repeating-linear-gradient(45deg, var(--ws-bg-subtle), var(--ws-bg-subtle) 6px, var(--ws-bg-hover) 6px, var(--ws-bg-hover) 12px)',
         borderRadius: 4,
-        color: '#5c7080',
+        color: 'var(--ws-text-secondary)',
         fontSize: 13,
       }}
     >
@@ -157,17 +164,17 @@ function PlotlyMissingFallback() {
         justifyContent: 'center',
         flexDirection: 'column',
         gap: 8,
-        background: '#fffbe6',
-        border: '1px dashed #f59e0b',
+        background: 'var(--ws-accent-amber-softer)',
+        border: '1px dashed var(--ws-accent-warning)',
         borderRadius: 4,
         padding: 24,
         textAlign: 'center',
         fontSize: 12,
-        color: '#5c7080',
+        color: 'var(--ws-text-secondary)',
       }}
     >
-      <strong style={{ color: '#1c2127' }}>Chart engine not available</strong>
-      <span>Run <code style={{ background: '#fff', padding: '2px 6px', borderRadius: 3 }}>npm install</code> to pull in <code>react-plotly.js</code>.</span>
+      <strong style={{ color: 'var(--ws-text)' }}>Chart engine not available</strong>
+      <span>Run <code style={{ background: 'var(--ws-bg-elevated)', padding: '2px 6px', borderRadius: 3 }}>npm install</code> to pull in <code>react-plotly.js</code>.</span>
     </div>
   );
 }

@@ -16,8 +16,8 @@ export const PURPOSES: PurposeDef[] = [
     id: 'forecast',
     title: 'Time series forecasting',
     description: 'Predicting future values by analyzing patterns in data collected over time, where the order and timing of data points are important.',
-    color: '#3B82F6',
-    bgColor: 'rgba(59, 130, 246, 0.10)',
+    color: 'var(--ws-accent-primary)',
+    bgColor: 'var(--ws-accent-primary-softer)',
     icon: (
       <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
         <path d="M3 15l4-5 3 2 4-6 3 4" />
@@ -29,8 +29,8 @@ export const PURPOSES: PurposeDef[] = [
     id: 'regression',
     title: 'Regression',
     description: 'Predicting a value based on the relationship between that value and one or more input variables, without considering the order of the data.',
-    color: '#8B5CF6',
-    bgColor: 'rgba(139, 92, 246, 0.10)',
+    color: 'var(--ws-accent-info)',
+    bgColor: 'var(--ws-accent-info-soft)',
     icon: (
       <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
         <path d="M3 16L17 5" />
@@ -45,8 +45,8 @@ export const PURPOSES: PurposeDef[] = [
     id: 'classification',
     title: 'Classification',
     description: 'Predicting the category an input belongs to from two or more possible categories.',
-    color: '#F59E0B',
-    bgColor: 'rgba(245, 158, 11, 0.12)',
+    color: 'var(--ws-accent-warning)',
+    bgColor: 'var(--ws-accent-warning-soft)',
     icon: (
       <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
         <circle cx="10" cy="4.5" r="1.8" fill="currentColor" stroke="none" />

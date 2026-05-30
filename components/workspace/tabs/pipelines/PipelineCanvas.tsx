@@ -67,6 +67,7 @@ import { transformPathArtifact, type TransformPathRow } from './artifacts/transf
 import { splitArtifact, type SplitPairRow } from './artifacts/split';
 import { useArtifactSync } from './artifacts/useArtifactSync';
 import { findSourceNode } from './artifacts/findSourceNode';
+import PipelineModelNode, { type PipelineModelNodeData } from './PipelineModelNode';
 import PipelineSourceNode, { type PipelineSourceNodeData } from './PipelineSourceNode';
 import BottomPanelDatasetView from './BottomPanelDatasetView';
 import BottomPanelSplitView from './BottomPanelSplitView';
@@ -119,6 +120,13 @@ interface PipelineSpec {
 const NODE_TYPES: NodeTypes = {
   dataset:        PipelineDatasetNode,
   source:         PipelineSourceNode,
+  // ML model artifact — bootstrapped into the canvas by the MLClassic
+  // "Create a pipeline" CTA. Has both target (left) and source (right)
+  // handles since a model sits mid-DAG: takes an input dataset, emits
+  // predictions. Visual + handlers live in PipelineModelNode; data
+  // shape in PipelineModelNodeData. Persisted in spec.nodes (not the
+  // transform_paths table) — the spec round-trip is enough for now.
+  model:          PipelineModelNode,
   // Phase C — new artifact: the operation node produced by Apply.
   // Visual + handlers live in PipelineTransformPathNode; data is
   // hydrated from the transform_paths table at canvas mount time

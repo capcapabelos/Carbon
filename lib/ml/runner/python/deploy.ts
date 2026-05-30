@@ -259,6 +259,118 @@ export async function probeViaPython(
 
 
 // ──────────────────────────────────────────────────────────────────
+// H1 — Undeploy bridge (close-the-loop on disable/stop)
+// ──────────────────────────────────────────────────────────────────
+
+
+export interface UndeployRequest {
+  workspace_id: string;
+  model_id: string;
+  version: number;
+}
+
+
+export interface UndeployResponse {
+  was_pinned: boolean;
+  pinned_count: number;
+}
+
+
+export interface UndeployViaPythonInput {
+  workspaceId: string;
+  modelId: string;
+  version: number;
+}
+
+
+export interface UndeployViaPythonOptions {
+  runnerUrl: string;
+  token: string;
+  /** Outer HTTP timeout. Default 5s — unpin is cheap (no IO) so a
+   *  longer budget would just slow down the disable click for the
+   *  operator when the runner is degraded. */
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
+
+/**
+ * POST /undeploy on the Python runner. Returns the parsed response.
+ *
+ * Callers (the disable + archive routes) treat this as advisory: the
+ * authoritative deployment_state already lives in the DB. If the
+ * runner is unreachable, the caller should log and continue — the
+ * pin will be released anyway on the next runner restart (the warmup
+ * sweep filters by deployment_state and won't re-pin a disabled alias).
+ */
+export async function unpinViaPython(
+  input: UndeployViaPythonInput,
+  opts: UndeployViaPythonOptions,
+): Promise<UndeployResponse> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const httpTimeoutMs = opts.timeoutMs ?? 5_000;
+
+  const body: UndeployRequest = {
+    workspace_id: input.workspaceId,
+    model_id: input.modelId,
+    version: input.version,
+  };
+
+  const url = `${trimTrailingSlash(opts.runnerUrl)}/undeploy`;
+  const { signal, cleanup } = combineSignals(undefined, httpTimeoutMs);
+
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${opts.token}`,
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (err) {
+    cleanup();
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new RunnerTimeoutError(httpTimeoutMs);
+    }
+    throw new RunnerStreamError(
+      err instanceof Error ? err.message : String(err),
+      { cause: err },
+    );
+  }
+
+  let bodyText: string;
+  try {
+    bodyText = await response.text();
+  } catch (err) {
+    cleanup();
+    throw new RunnerStreamError(
+      `failed reading /undeploy response: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
+    );
+  } finally {
+    cleanup();
+  }
+
+  if (!response.ok) {
+    const preview = bodyText.length > 300 ? `${bodyText.slice(0, 300)}…` : bodyText;
+    throw new RunnerHttpError(response.status, preview);
+  }
+
+  try {
+    return JSON.parse(bodyText) as UndeployResponse;
+  } catch (err) {
+    throw new RunnerStreamError(
+      `invalid JSON from /undeploy: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
+    );
+  }
+}
+
+
+// ──────────────────────────────────────────────────────────────────
 // Default URL mints — production wiring
 // ──────────────────────────────────────────────────────────────────
 

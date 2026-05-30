@@ -148,10 +148,31 @@ export function makeFakeDb(seed: Record<string, FakeRow[]> = {}): FakeDb {
     let limit: number | null = null;
     let selectMode: 'maybeSingle' | 'single' | 'list' = 'list';
 
+    // Range filters layered on top of the equality `filters` map.
+    // Each entry is applied in order in runRead, so multiple .gte/.lt
+    // calls compose like the real client.
+    const rangeFilters: Array<(row: FakeRow) => boolean> = [];
+
     function selectBuilder(): any {
       const builder: any = {
         eq(col: string, val: unknown) {
           filters[col] = val;
+          return builder;
+        },
+        gte(col: string, val: string | number) {
+          rangeFilters.push((row) => {
+            const cell = row[col];
+            if (typeof cell !== typeof val) return false;
+            return (cell as string | number) >= val;
+          });
+          return builder;
+        },
+        lt(col: string, val: string | number) {
+          rangeFilters.push((row) => {
+            const cell = row[col];
+            if (typeof cell !== typeof val) return false;
+            return (cell as string | number) < val;
+          });
           return builder;
         },
         order(col: string, opts: { ascending?: boolean } = {}) {
@@ -188,6 +209,7 @@ export function makeFakeDb(seed: Record<string, FakeRow[]> = {}): FakeDb {
       if (failure) return { data: null, error: failure };
 
       let result = rowsMatching(rows[table] ?? [], filters);
+      for (const f of rangeFilters) result = result.filter(f);
       if (orderCol) result = applyOrder(result, orderCol, orderAsc);
       if (limit !== null) result = result.slice(0, limit);
 

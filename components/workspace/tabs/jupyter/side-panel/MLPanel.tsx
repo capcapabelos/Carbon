@@ -135,6 +135,7 @@ export default function MLPanel({ notebookId }: RailPanelBodyProps) {
   const [view, setView] = useState<PanelView>('default');
   const [createdModel, setCreatedModel] = useState<CreatedModel | null>(null);
   const [alias, setAlias] = useState('');
+  const [adapterKind, setAdapterKind] = useState<'upload' | 'external'>('upload');
 
   // Single-expand pattern: only one row open at a time, like Foundry.
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -213,11 +214,13 @@ export default function MLPanel({ notebookId }: RailPanelBodyProps) {
     setView('default');
     setCreatedModel(null);
     setAlias('');
+    setAdapterKind('upload');
   };
 
   const handleModelCreated = (model: CreatedModel) => {
     setCreatedModel(model);
     setAlias(slugForAlias(model.name));
+    setAdapterKind('upload');
     setView('alias');
     setCreateOpen(false);
   };
@@ -266,6 +269,8 @@ export default function MLPanel({ notebookId }: RailPanelBodyProps) {
       <AliasSidebar
         alias={alias}
         setAlias={setAlias}
+        kind={adapterKind}
+        setKind={setAdapterKind}
         bridge={bridge}
         notebookId={notebookId}
         onBack={resetWizard}
@@ -279,6 +284,7 @@ export default function MLPanel({ notebookId }: RailPanelBodyProps) {
       <PublishSidebar
         modelName={createdModel.name}
         alias={alias}
+        kind={adapterKind}
         bridge={bridge}
         onBack={() => setView('alias')}
         onDone={resetWizard}
