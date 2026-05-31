@@ -293,7 +293,7 @@ function ConnectedEndpointCard({
   return (
     <Card
       title="Connected endpoint"
-      hint="The HTTP endpoint Node proxies to. Auth token is encrypted at rest and never returned to the UI."
+      hint="The hosted endpoint this version targets. Auth token is encrypted at rest and never returned to the UI."
       action={
         onNavigateToExternalEndpoints && (
           <button
@@ -350,7 +350,7 @@ function VersionNotesCard({
       <div style={styleKvList}>
         <KvRow label="Version"     value={<code style={styleKvCode}>v{version.version}</code>} />
         <KvRow label="Stage"       value={<span style={styleKvChip}>{version.stage}</span>} />
-        <KvRow label="Source"      value={<span style={styleKvChip}>external (HTTP proxy)</span>} />
+        <KvRow label="Source"      value={<span style={styleKvChip}>{version.externalMode === 'runner' ? 'external (notebook adapter)' : 'external (HTTP proxy)'}</span>} />
         <KvRow label="Created"     value={new Date(version.createdAt).toLocaleString()} />
         <KvRow label="Updated"     value={new Date(version.updatedAt).toLocaleString()} />
         {modelDescription && (

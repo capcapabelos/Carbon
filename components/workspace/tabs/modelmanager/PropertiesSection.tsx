@@ -1,17 +1,23 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/tabs/modelmanager/PropertiesSection.tsx
-// All properties across all object types — Node table style
+// All properties across every object type — grouped + collapsible,
+// Ontology Manager style. Single fetch (scope=all_properties), grouped
+// client-side by object type, ordered by sort_order.
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import styles from './modelmanager.module.css';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import s from './properties.module.css';
+import { renderIconByName, renderDataTypeIcon, resolveColor } from './objecttype/IconColorPicker';
+import { PkBadge, TitleBadge, RoleTooltip, formatTypeLabel } from './objecttype/PropertyRoleBadges';
 
 interface Property {
   id: string;
   object_type_id: string;
   object_type_name: string;
   object_type_color: string;
+  object_type_icon: string;
+  object_type_status: string;
   column_name: string;
   display_name: string;
   data_type: string;
@@ -19,117 +25,272 @@ interface Property {
   enabled: boolean;
   searchable: boolean;
   sort_order: number;
+  shared_property_id?: string | null;
 }
 
-interface Props { userId: string; }
+interface Group {
+  id: string;
+  name: string;
+  color: string;
+  icon: string;
+  status: string;
+  props: Property[];
+}
 
-export default function PropertiesSection({ userId }: Props) {
+interface Props {
+  userId: string;
+  onCountChange?: (count: number) => void;
+  /** Deep-link: open the property inside its object type's Properties tab. */
+  onOpenProperty?: (objectTypeId: string, propertyId: string) => void;
+}
+
+// Object-type lifecycle → pill. Both 'experimental' and the legacy 'draft'
+// value (still persisted via ModelTab / ObjectTypeSelector) map to Experimental;
+// 'archived' to Archived; anything else to Active.
+function statusPill(status: string): { label: string; color: string; bg: string } {
+  if (status === 'archived') return { label: 'Archived', color: 'var(--ws-text-tertiary, #8b949e)', bg: 'rgba(107,114,128,0.12)' };
+  if (status === 'experimental' || status === 'draft') return { label: 'Experimental', color: '#B8860B', bg: 'rgba(191,135,11,0.12)' };
+  return { label: 'Active', color: '#1A7F37', bg: 'rgba(26,127,55,0.10)' };
+}
+
+export default function PropertiesSection({ userId, onCountChange, onOpenProperty }: Props) {
   const [properties, setProperties] = useState<Property[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [showSearch, setShowSearch] = useState(false);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch(`/api/model?scope=all_properties`);
-      if (!res.ok) throw new Error('Failed');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      setProperties(data.properties || []);
-    } catch (err) { console.error('[PropertiesSection]', err); }
-    finally { setLoading(false); }
-  }, [userId]);
+      const props: Property[] = data.properties || [];
+      setProperties(props);
+      onCountChange?.(props.length);
+    } catch (err) {
+      console.error('[PropertiesSection] Load error:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [onCountChange]);
 
   useEffect(() => { load(); }, [load]);
 
-  const filtered = properties.filter(p => {
-    if (!search.trim()) return true;
+  const filtered = useMemo(() => {
+    if (!search.trim()) return properties;
     const q = search.toLowerCase();
-    return p.column_name.toLowerCase().includes(q) || p.display_name.toLowerCase().includes(q) || p.object_type_name.toLowerCase().includes(q);
-  });
-
-  // Group by object type
-  const grouped = new Map<string, { name: string; color: string; props: Property[] }>();
-  for (const p of filtered) {
-    if (!grouped.has(p.object_type_id)) grouped.set(p.object_type_id, { name: p.object_type_name, color: p.object_type_color, props: [] });
-    grouped.get(p.object_type_id)!.props.push(p);
-  }
-
-  if (loading) {
-    return (
-      <div className={styles.emptyState}>
-        <div className={styles.emptyIcon}>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" style={{ animation: 'spin 1s linear infinite' }}><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>
-        </div>
-        <h3 className={styles.emptyTitle}>Loading properties…</h3>
-      </div>
+    return properties.filter(p =>
+      p.display_name.toLowerCase().includes(q) ||
+      p.column_name.toLowerCase().includes(q) ||
+      p.object_type_name.toLowerCase().includes(q) ||
+      p.data_type.toLowerCase().includes(q)
     );
-  }
+  }, [properties, search]);
 
-  if (filtered.length === 0 && !search) {
-    return (
-      <div className={styles.emptyState}>
-        <div className={styles.emptyIcon}>
-          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><line x1="8" y1="6" x2="21" y2="6" /><line x1="8" y1="12" x2="21" y2="12" /><line x1="8" y1="18" x2="21" y2="18" /><line x1="3" y1="6" x2="3.01" y2="6" /><line x1="3" y1="12" x2="3.01" y2="12" /><line x1="3" y1="18" x2="3.01" y2="18" /></svg>
-        </div>
-        <h3 className={styles.emptyTitle}>No properties defined</h3>
-        <p className={styles.emptyDesc}>Properties describe the attributes of object types. Create an object type first, then define its properties.</p>
-      </div>
-    );
-  }
+  // Group by object type, preserving first-seen order (rows arrive sort_order-ordered)
+  const groups = useMemo<Group[]>(() => {
+    const map = new Map<string, Group>();
+    for (const p of filtered) {
+      let g = map.get(p.object_type_id);
+      if (!g) {
+        g = {
+          id: p.object_type_id,
+          name: p.object_type_name || 'Untitled',
+          color: p.object_type_color || '#2d72d2',
+          icon: p.object_type_icon || 'cube',
+          status: p.object_type_status || 'active',
+          props: [],
+        };
+        map.set(p.object_type_id, g);
+      }
+      g.props.push(p);
+    }
+    return Array.from(map.values());
+  }, [filtered]);
+
+  const toggle = useCallback((id: string) => {
+    setCollapsed(prev => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  }, []);
 
   return (
-    <>
-      {/* Toolbar */}
-      <div className={styles.toolbar}>
-        <div className={styles.toolbarSearch}>
-          <svg className={styles.toolbarSearchIcon} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
-          <input className={styles.toolbarSearchInput} placeholder="Filter properties…" value={search} onChange={e => setSearch(e.target.value)} spellCheck={false} />
+    <div className={s.container}>
+      {/* ── Toolbar ── */}
+      <div className={s.toolbar}>
+        <div className={s.toolbarLeft}>
+          <input type="checkbox" className={s.checkAll} aria-label="Select all properties" />
+          <span className={s.title}>Properties</span>
+          <span className={s.count}>{filtered.length}</span>
         </div>
-        <div className={styles.toolbarSpacer} />
-        <span style={{ fontSize: 12, color: 'var(--ws-text-tertiary)', fontWeight: 500 }}>{filtered.length} propert{filtered.length !== 1 ? 'ies' : 'y'}</span>
+        <div className={s.toolbarRight}>
+          <button
+            className={`${s.iconBtn} ${showSearch ? s.iconBtnActive : ''}`}
+            title="Search"
+            onClick={() => { setShowSearch(v => !v); if (showSearch) setSearch(''); }}
+          >
+            {renderIconByName('search', 16, 'currentColor')}
+          </button>
+          <button className={s.iconBtn} title="Filter">
+            {renderIconByName('filter', 16, 'currentColor')}
+          </button>
+        </div>
       </div>
 
-      {/* Table */}
-      <div className={styles.tableContainer}>
-        <div className={styles.tableWrap}>
-          <div className={styles.tableHead} style={{ gridTemplateColumns: '200px 120px 100px 1fr 100px' }}>
-            <span>Property</span><span>Type</span><span>Role</span><span>Backing column</span><span>Visibility</span>
-          </div>
-
-          {Array.from(grouped.entries()).map(([typeId, group]) => (
-            <React.Fragment key={typeId}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 20px', background: 'var(--ws-bg-subtle)', borderBottom: '1px solid var(--ws-border)', fontSize: 12, fontWeight: 600, color: 'var(--ws-text-secondary)' }}>
-                <span style={{ width: 10, height: 10, borderRadius: 3, background: group.color || '#2d72d2', flexShrink: 0 }} />
-                {group.name}
-                <span style={{ color: 'var(--ws-text-quaternary)', fontWeight: 400 }}>({group.props.length})</span>
-              </div>
-              {group.props.map(p => (
-                <div key={p.id} className={styles.tableRow} style={{ gridTemplateColumns: '200px 120px 100px 1fr 100px', cursor: 'default' }}>
-                  <div className={styles.tableCellName}>
-                    <span style={{ fontWeight: 500, color: 'var(--ws-text)' }}>{p.display_name}</span>
-                  </div>
-                  <span><span className={styles.propsTypeBadge}>{p.data_type}</span></span>
-                  <span>
-                    {(p.role === 'primary' || p.role === 'both') && <span className={`${styles.propsRoleBadge} ${styles.propsRolePrimary}`}>PK</span>}
-                    {(p.role === 'title' || p.role === 'both') && <span className={`${styles.propsRoleBadge} ${styles.propsRoleTitle}`}>Title</span>}
-                    {!p.role && <span style={{ color: 'var(--ws-text-quaternary)' }}>—</span>}
-                  </span>
-                  <span className={styles.tableCellMono}>{p.column_name}</span>
-                  <span>
-                    {p.enabled
-                      ? <span className={`${styles.tableCellBadge} ${styles.tableCellBadgeActive}`}>Visible</span>
-                      : <span className={`${styles.tableCellBadge} ${styles.tableCellBadgeDraft}`}>Hidden</span>}
-                  </span>
-                </div>
-              ))}
-            </React.Fragment>
-          ))}
-
-          {search && filtered.length === 0 && (
-            <div style={{ padding: '32px 20px', textAlign: 'center', fontSize: 13, color: 'var(--ws-text-tertiary)' }}>No properties match &ldquo;{search}&rdquo;</div>
+      {/* ── Search bar ── */}
+      {showSearch && (
+        <div className={s.searchBar}>
+          <span className={s.searchIcon}>{renderIconByName('search', 14, 'var(--ws-text-tertiary, #8b949e)')}</span>
+          <input
+            className={s.searchInput}
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            placeholder="Filter properties by name, column or object type…"
+            autoFocus
+          />
+          {search && (
+            <button className={s.searchClear} onClick={() => setSearch('')}>
+              {renderIconByName('cross', 13, 'currentColor')}
+            </button>
           )}
         </div>
+      )}
+
+      {/* ── Column header ── */}
+      <div className={s.colHeader}>
+        <span className={s.cCheck} />
+        <span className={s.cName}>Name</span>
+        <span className={s.cStatus}>Status</span>
+        <span className={s.cVis}>Visibility</span>
+        <span className={s.cBacking}>Backing column</span>
+        <span className={s.cGear}>{renderIconByName('settings', 14, 'var(--ws-text-tertiary, #8b949e)')}</span>
       </div>
-    </>
+
+      {/* ── Body ── */}
+      <div className={s.body}>
+        {loading ? (
+          <div className={s.loading}>
+            <svg className={s.spinner} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+            </svg>
+            <span>Loading properties…</span>
+          </div>
+        ) : groups.length === 0 ? (
+          <div className={s.empty}>
+            <span className={s.emptyIcon}>{renderIconByName('search', 56, 'var(--ws-text-quaternary, #c4ccd4)')}</span>
+            <span className={s.emptyText}>
+              {search ? `No properties match “${search}”` : 'Could not find any properties'}
+            </span>
+          </div>
+        ) : (
+          groups.map(g => {
+            const isOpen = !collapsed.has(g.id);
+            const otColor = resolveColor(g.color);
+            const st = statusPill(g.status);
+            return (
+              <React.Fragment key={g.id}>
+                {/* Group header */}
+                <div
+                  className={s.groupRow}
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={isOpen}
+                  onClick={() => toggle(g.id)}
+                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(g.id); } }}
+                >
+                  <span className={s.cCheck}>
+                    <input type="checkbox" className={s.check} aria-label={`Select all ${g.name} properties`} onClick={e => e.stopPropagation()} />
+                  </span>
+                  <span className={s.groupMain}>
+                    <span className={s.groupIcon} style={{ background: `${otColor}14`, border: `1px solid ${otColor}26` }}>
+                      {renderIconByName(g.icon, 15, g.color)}
+                    </span>
+                    <span className={s.groupName}>{g.name}</span>
+                    <span className={s.groupCount}>({g.props.length})</span>
+                  </span>
+                  <span className={s.cGear}>
+                    <svg className={`${s.chevron} ${isOpen ? s.chevronOpen : ''}`} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="6 9 12 15 18 9" />
+                    </svg>
+                  </span>
+                </div>
+
+                {/* Property rows */}
+                {isOpen && g.props.map(p => {
+                  const isPk = p.role === 'primary' || p.role === 'both';
+                  const isTitle = p.role === 'title' || p.role === 'both';
+                  return (
+                    <div
+                      key={p.id}
+                      className={s.row}
+                      role="button"
+                      tabIndex={0}
+                      title={`Open ${p.display_name} in ${g.name}`}
+                      onClick={() => onOpenProperty?.(p.object_type_id, p.id)}
+                      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenProperty?.(p.object_type_id, p.id); } }}
+                    >
+                      <span className={s.cCheck}>
+                        <input type="checkbox" className={s.check} aria-label={`Select ${p.display_name}`} onClick={e => e.stopPropagation()} />
+                      </span>
+
+                      <span className={`${s.cName} ${s.nameCell}`}>
+                        <RoleTooltip label={formatTypeLabel(p.data_type)}>
+                          <span className={s.typeIcon}>{renderDataTypeIcon(p.data_type, 14)}</span>
+                        </RoleTooltip>
+                        {p.shared_property_id && (
+                          <RoleTooltip label="Shared property">
+                            <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>{renderIconByName('globe-network', 13, '#9179f2')}</span>
+                          </RoleTooltip>
+                        )}
+                        <span className={s.nameText}>{p.display_name}</span>
+                        {(isPk || isTitle) && (
+                          <span className={s.roleBadges}>
+                            {isPk && <PkBadge size={13} />}
+                            {isTitle && <TitleBadge size={13} />}
+                          </span>
+                        )}
+                      </span>
+
+                      <span className={s.cStatus}>
+                        <span className={s.pill} style={{ color: st.color, background: st.bg }}>{st.label}</span>
+                      </span>
+
+                      <span className={s.cVis}>
+                        {p.enabled ? (
+                          <span className={s.vis}>
+                            {renderIconByName('eye-on', 13, 'var(--ws-text-secondary, #57606a)')}
+                            Normal
+                          </span>
+                        ) : (
+                          <span className={`${s.vis} ${s.visMuted}`}>
+                            {renderIconByName('eye-off', 13, 'var(--ws-text-tertiary, #8b949e)')}
+                            Hidden
+                          </span>
+                        )}
+                      </span>
+
+                      <span className={`${s.cBacking} ${s.backing}`}>{p.column_name}</span>
+
+                      <span className={s.cGear}>
+                        <span className={s.arrow} aria-hidden="true">
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <line x1="5" y1="12" x2="19" y2="12" />
+                            <polyline points="12 5 19 12 12 19" />
+                          </svg>
+                        </span>
+                      </span>
+                    </div>
+                  );
+                })}
+              </React.Fragment>
+            );
+          })
+        )}
+      </div>
+    </div>
   );
 }

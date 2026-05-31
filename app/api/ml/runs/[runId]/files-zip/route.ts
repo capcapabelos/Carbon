@@ -123,7 +123,7 @@ export async function GET(
     }
 
     const zipBytes = await zip.generateAsync({
-      type: 'uint8array',
+      type: 'arraybuffer',
       compression: 'DEFLATE',
       compressionOptions: { level: 6 },
     });

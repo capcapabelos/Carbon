@@ -60,7 +60,7 @@ export interface ProjectFile {
   user_id: string;
   parent_id: string | null;
   name: string;
-  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'link_type' | 'action_type' | 'notebook' | 'object_type' | 'object' | 'graph' | 'lineage' | 'training_run' | 'trained_model' | 'workflow' | 'dashboard' | 'source' | 'sync';
+  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'link_type' | 'action_type' | 'shared_property' | 'notebook' | 'object_type' | 'object' | 'graph' | 'lineage' | 'training_run' | 'trained_model' | 'workflow' | 'dashboard' | 'source' | 'sync' | 'pipeline' | 'transform_path';
   size_bytes: number;
   tags: string[];
   url: string;
@@ -138,7 +138,7 @@ function SidebarIcon({ type }: { type: string }) {
 
 /** Determine if a file type is clickable (navigable) */
 function isClickableType(type: string): boolean {
-  return ['folder', 'graph', 'lineage', 'object_type', 'object', 'workflow', 'dashboard', 'dataset', 'file', 'page', 'link_type', 'training_run', 'trained_model', 'source', 'sync'].includes(type);
+  return ['folder', 'graph', 'lineage', 'object_type', 'object', 'workflow', 'dashboard', 'dataset', 'file', 'page', 'link_type', 'action_type', 'shared_property', 'training_run', 'trained_model', 'source', 'sync'].includes(type);
 }
 
 /** Check if a file extension is a parseable data file */
@@ -638,6 +638,17 @@ export default function ProjectDetailView({
       const ds = { actionTypeId };
       ws.navigateTo({ type: 'model', label: 'Model', deepState: ds });
       track('action_type', 'model', ds, 'take-action', '#5c7080');
+      return;
+    }
+
+    // ── Shared property → Model Manager (Shared properties section) ──
+    if (file.type === 'shared_property') {
+      // No per-property detail view yet — land on the Shared properties
+      // section. Carry an id (real source_id when present, else the file id)
+      // so a future detail view can select the row.
+      const ds = { sharedPropertyId: file.source_id || file.metadata?.shared_property_id || file.id };
+      ws.navigateTo({ type: 'model', label: 'Model', deepState: ds });
+      track('shared_property', 'model', ds, 'globe-network', '#9179f2');
       return;
     }
 

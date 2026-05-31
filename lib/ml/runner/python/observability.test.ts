@@ -35,7 +35,7 @@ describe('observabilityViaPython — happy path', () => {
         error: null,
       },
     };
-    const fetchImpl = vi.fn(async () => jsonResponse(200, payload));
+    const fetchImpl = vi.fn<typeof fetch>(async() => jsonResponse(200, payload));
 
     const result = await observabilityViaPython(
       { workspaceId: 'ws-1', modelId: 'm-1', version: 7 },
@@ -57,7 +57,7 @@ describe('observabilityViaPython — happy path', () => {
       sha256: null,
       live_health: null,
     };
-    const fetchImpl = vi.fn(async () => jsonResponse(200, payload));
+    const fetchImpl = vi.fn<typeof fetch>(async() => jsonResponse(200, payload));
 
     const result = await observabilityViaPython(
       { workspaceId: 'ws', modelId: 'm', version: 1 },
@@ -69,7 +69,7 @@ describe('observabilityViaPython — happy path', () => {
   });
 
   it('URL-encodes path segments', async () => {
-    const fetchImpl = vi.fn(async () =>
+    const fetchImpl = vi.fn<typeof fetch>(async() =>
       jsonResponse(200, {
         cache_status: 'warm', loaded_at_ms: 1, size_bytes: 1,
         sha256: 'x', live_health: null,
@@ -88,7 +88,7 @@ describe('observabilityViaPython — happy path', () => {
 
 describe('observabilityViaPython — error mapping', () => {
   it('non-2xx → RunnerHttpError', async () => {
-    const fetchImpl = vi.fn(async () =>
+    const fetchImpl = vi.fn<typeof fetch>(async() =>
       new Response('cache unavailable', { status: 503 }),
     );
     await expect(
@@ -100,7 +100,7 @@ describe('observabilityViaPython — error mapping', () => {
   });
 
   it('invalid JSON → RunnerStreamError', async () => {
-    const fetchImpl = vi.fn(async () =>
+    const fetchImpl = vi.fn<typeof fetch>(async() =>
       new Response('not json', { status: 200 }),
     );
     await expect(
@@ -112,7 +112,7 @@ describe('observabilityViaPython — error mapping', () => {
   });
 
   it('network error → RunnerStreamError', async () => {
-    const fetchImpl = vi.fn(async () => { throw new Error('ECONNREFUSED'); });
+    const fetchImpl = vi.fn<typeof fetch>(async() => { throw new Error('ECONNREFUSED'); });
     await expect(
       observabilityViaPython(
         { workspaceId: 'ws', modelId: 'm', version: 1 },
@@ -122,7 +122,7 @@ describe('observabilityViaPython — error mapping', () => {
   });
 
   it('AbortError → RunnerTimeoutError', async () => {
-    const fetchImpl = vi.fn(async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async() => {
       const e = new Error('aborted');
       e.name = 'AbortError';
       throw e;

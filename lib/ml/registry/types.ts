@@ -82,6 +82,11 @@ export interface RegisteredModel {
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Creation surface: 'notebook' (POST /api/ml/models, the notebook
+   *  panel's Add menu) vs 'studio' (training runs, SDK publish, and any
+   *  other creator — the column default). Drives the notebook ML panel's
+   *  origin filter; Studio lists all origins. */
+  createdFrom: 'notebook' | 'studio';
 }
 
 export type ModelVersionSourceType = 'external' | 'upload';

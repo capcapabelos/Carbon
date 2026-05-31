@@ -4,9 +4,10 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import styles from './objecttype.module.css';
 import type { PropertyData } from './ObjectTypeView';
-import { renderDataTypeIcon, BASE_TYPES, getCompatGroup } from './IconColorPicker';
+import { renderDataTypeIcon, renderIconByName, BASE_TYPES, getCompatGroup } from './IconColorPicker';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import { PkBadge, TitleBadge, RoleTooltip, formatTypeLabel } from './PropertyRoleBadges';
 import DeprecationBadge from './schema-resolution/DeprecationBadge';
@@ -42,6 +43,7 @@ export default function PropertySidebar({
   property, properties = [], objectTypeId, userId, primaryKeyColumn, titleColumn,
   onClose, onUpdated, onDeleted,
 }: Props) {
+  const ws = useWorkspace();
   const [name, setName] = useState(property.display_name);
   const [description, setDescription] = useState(property.description || '');
   const [dataType, setDataType] = useState(property.data_type);
@@ -49,6 +51,11 @@ export default function PropertySidebar({
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [typeDropdownOpen, setTypeDropdownOpen] = useState(false);
+
+  // ── Shared property section ──
+  const [sharedProps, setSharedProps] = useState<{ id: string; name: string; metadata: any }[]>([]);
+  const [assignedId, setAssignedId] = useState<string | null>((property as any).shared_property_id || null);
+  const [assignOpen, setAssignOpen] = useState(false);
 
   // ── PK / Title change modal state ──
   const [showPKModal, setShowPKModal] = useState(false);
@@ -103,15 +110,28 @@ export default function PropertySidebar({
     })();
   }, [objectTypeId, userId]);
 
+  // Load shared properties for the Assign dropdown
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch('/api/projects?scope=files_by_type&type=shared_property');
+        if (!res.ok) return;
+        const data = await res.json();
+        setSharedProps(data.files || []);
+      } catch {}
+    })();
+  }, []);
+
   // Reset text fields when switching property
   useEffect(() => {
     setName(property.display_name);
     setDescription(property.description || '');
     setDataType(property.data_type);
+    setAssignedId((property as any).shared_property_id || null);
     setConfirmDelete(false);
     setTypeDropdownOpen(false);
     setShowPKModal(false);
-  }, [property.id, property.display_name, property.data_type]);
+  }, [property.id, property.display_name, property.data_type, (property as any).shared_property_id]);
 
   const sourceGroup = useMemo(() => getCompatGroup(property.data_type), [property.data_type]);
 
@@ -272,6 +292,31 @@ export default function PropertySidebar({
     }
   }, [property.id, userId, onDeleted]);
 
+  // ── Assign an existing shared property: it replaces the parent property's
+  //    display name + base type (the backing column stays the same). ──
+  const handleAssign = useCallback(async (shared: { id: string; name: string; metadata: any }) => {
+    const baseType = shared.metadata?.base_type || dataType || 'String';
+    setAssignedId(shared.id);
+    setAssignOpen(false);
+    setName(shared.name);
+    setDataType(baseType);
+    await updateProperty({ display_name: shared.name, data_type: baseType, shared_property_id: shared.id });
+  }, [dataType, updateProperty]);
+
+  const handleUnassign = useCallback(async () => {
+    setAssignedId(null);
+    setAssignOpen(false);
+    await updateProperty({ shared_property_id: null });
+  }, [updateProperty]);
+
+  const assignedName = sharedProps.find(s => s.id === assignedId)?.name || name;
+  const isLinked = !!assignedId;
+
+  const handleViewShared = useCallback(() => {
+    if (!assignedId) return;
+    (ws as any)?.navigateTo?.({ type: 'model', label: 'Model', deepState: { sharedPropertyId: assignedId } });
+  }, [assignedId, ws]);
+
   return (
     <div className={styles.propSidebar}>
       {/* Header */}
@@ -282,6 +327,11 @@ export default function PropertySidebar({
               {renderDataTypeIcon(dataType, 18)}
             </span>
           </RoleTooltip>
+          {isLinked && (
+            <RoleTooltip label="Shared property">
+              <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>{renderIconByName('globe-network', 16, '#9179f2')}</span>
+            </RoleTooltip>
+          )}
           <span className={styles.propSidebarTitle}>{name || property.column_name}</span>
           {isPK    && <PkBadge />}
           {isTitle && <TitleBadge />}
@@ -312,6 +362,56 @@ export default function PropertySidebar({
 
       {/* Body */}
       <div className={styles.propSidebarBody}>
+        {/* ── Linked shared property (inherited, read-only) ── */}
+        {isLinked && (
+          <>
+            <div className={styles.propSidebarSectionTitle} style={{ marginTop: 0 }}>Shared property</div>
+            <div style={{
+              display: 'flex', flexDirection: 'column', gap: 6,
+              padding: '12px 14px', marginBottom: 12,
+              background: 'rgba(45,114,210,0.06)', border: '1px solid rgba(45,114,210,0.16)', borderRadius: 8,
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, color: '#2d72d2' }}>
+                {renderIconByName('globe-network', 15, '#2d72d2')}
+                Using shared property
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--ws-text-secondary, #57606a)', lineHeight: 1.5 }}>
+                <em>{assignedName}</em> metadata is inherited from the shared property and can&apos;t be edited.
+              </div>
+            </div>
+
+            <div style={{
+              display: 'flex', alignItems: 'center', gap: 10,
+              padding: '10px 12px', marginBottom: 8,
+              border: '1px solid var(--ws-border, rgba(0,0,0,0.10))', borderRadius: 8,
+            }}>
+              <span style={{ display: 'flex', flexShrink: 0 }}>{renderDataTypeIcon(dataType, 14)}</span>
+              <span style={{ display: 'flex', flexShrink: 0 }}>{renderIconByName('globe-network', 14, '#9179f2')}</span>
+              <span style={{ flex: 1, fontSize: 13, fontWeight: 500, color: 'var(--ws-text, #24292f)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{assignedName}</span>
+              <button
+                onClick={handleViewShared}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 12px', border: '1px solid rgba(45,114,210,0.4)', borderRadius: 6, background: 'transparent', color: '#2d72d2', fontSize: 12.5, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}
+              >
+                View
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M7 17L17 7M17 7H8M17 7v9" /></svg>
+              </button>
+            </div>
+
+            <button
+              onClick={handleUnassign}
+              style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '9px 12px', border: '1px solid rgba(207,34,46,0.4)', borderRadius: 6, background: 'transparent', color: '#cf222e', fontSize: 13, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}
+            >
+              {renderIconByName('link', 15, '#cf222e')}
+              Detach
+            </button>
+            <div style={{ fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)', lineHeight: 1.5, marginTop: 8 }}>
+              Detaching a shared property will remove its link and convert it into a regular property. All metadata and configurations will be retained.
+            </div>
+
+            <div className={styles.propSidebarDivider} />
+          </>
+        )}
+
         {/* Name */}
         <div className={styles.propSidebarField}>
           <label className={styles.propSidebarLabel}>Name</label>
@@ -319,6 +419,8 @@ export default function PropertySidebar({
             className={styles.propSidebarInput}
             value={name}
             onChange={e => setName(e.target.value)}
+            disabled={isLinked}
+            style={isLinked ? { background: 'var(--ws-bg-subtle, #f3f4f6)', color: 'var(--ws-text-tertiary, #8b949e)', cursor: 'not-allowed' } : undefined}
           />
         </div>
 
@@ -331,7 +433,8 @@ export default function PropertySidebar({
             onChange={e => setDescription(e.target.value)}
             placeholder="Optional description..."
             rows={2}
-            style={{ resize: 'vertical', minHeight: 36 }}
+            disabled={isLinked}
+            style={{ resize: 'vertical', minHeight: 36, ...(isLinked ? { background: 'var(--ws-bg-subtle, #f3f4f6)', color: 'var(--ws-text-tertiary, #8b949e)', cursor: 'not-allowed' } : {}) }}
           />
         </div>
 
@@ -349,8 +452,10 @@ export default function PropertySidebar({
           <div style={{ position: 'relative' }}>
             <button
               className={styles.propSidebarTypeBtn}
-              onClick={() => setTypeDropdownOpen(v => !v)}
+              onClick={() => { if (!isLinked) setTypeDropdownOpen(v => !v); }}
               type="button"
+              disabled={isLinked}
+              style={isLinked ? { background: 'var(--ws-bg-subtle, #f3f4f6)', color: 'var(--ws-text-tertiary, #8b949e)', cursor: 'not-allowed' } : undefined}
             >
               <RoleTooltip label={formatTypeLabel(dataType)}>
                 <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
@@ -364,7 +469,7 @@ export default function PropertySidebar({
               </svg>
             </button>
 
-            {typeDropdownOpen && (
+            {!isLinked && typeDropdownOpen && (
               <>
                 {/* Backdrop to close */}
                 <div style={{ position: 'fixed', inset: 0, zIndex: 199 }} onClick={() => setTypeDropdownOpen(false)} />
@@ -496,6 +601,85 @@ export default function PropertySidebar({
           </button>
         </div>
 
+        {/* ── Shared property (assign) — only when not already linked ── */}
+        {!isLinked && (<>
+        <div className={styles.propSidebarSectionTitle}>Shared property</div>
+        <div className={styles.propSidebarField}>
+          <label className={styles.propSidebarLabel} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            Assign <span style={{ fontWeight: 400, color: 'var(--ws-text-tertiary, #8b949e)' }}>(optional)</span>
+            <span
+              title="Assign this property to an existing shared property to reuse its definition across object types."
+              style={{ display: 'inline-flex', cursor: 'help', color: 'var(--ws-text-quaternary, #b1bac4)' }}
+            >
+              {renderIconByName('help', 13, 'currentColor')}
+            </span>
+          </label>
+          <div style={{ position: 'relative' }}>
+            <button className={styles.propSidebarTypeBtn} onClick={() => setAssignOpen(v => !v)} type="button">
+              {assignedId ? (
+                <>
+                  <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>{renderIconByName('globe-network', 14, '#9179f2')}</span>
+                  <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{assignedName || 'Untitled'}</span>
+                </>
+              ) : (
+                <span style={{ flex: 1, textAlign: 'left', color: 'var(--ws-text-tertiary, #8b949e)' }}>Choose shared property</span>
+              )}
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"
+                style={{ flexShrink: 0, transition: 'transform 0.15s', transform: assignOpen ? 'rotate(180deg)' : 'rotate(0deg)' }}>
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+            {assignOpen && (
+              <>
+                <div style={{ position: 'fixed', inset: 0, zIndex: 199 }} onClick={() => setAssignOpen(false)} />
+                <div className={styles.propSidebarTypeDropdown}>
+                  {assignedId && (
+                    <button className={styles.propSidebarTypeOption} onClick={handleUnassign} type="button">
+                      <span style={{ color: 'var(--ws-text-tertiary, #8b949e)' }}>None</span>
+                    </button>
+                  )}
+                  {sharedProps.length === 0 ? (
+                    <div style={{ padding: '10px 14px', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}>No shared properties yet</div>
+                  ) : sharedProps.map(s => (
+                    <button
+                      key={s.id}
+                      className={`${styles.propSidebarTypeOption} ${s.id === assignedId ? styles.propSidebarTypeOptionActive : ''}`}
+                      onClick={() => handleAssign(s)}
+                      type="button"
+                    >
+                      <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>{renderIconByName('globe-network', 14, '#9179f2')}</span>
+                      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name || 'Untitled'}</span>
+                      {s.id === assignedId && (
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2d72d2" strokeWidth="2.5" strokeLinecap="round" style={{ marginLeft: 'auto' }}>
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled
+          style={{
+            width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+            padding: '9px 12px', marginTop: 2,
+            border: '1px solid var(--ws-border, rgba(0,0,0,0.12))', borderRadius: 6,
+            background: 'var(--ws-bg-elevated, #fff)', color: 'var(--ws-text-tertiary, #8b949e)',
+            fontSize: 13, fontWeight: 500, fontFamily: 'inherit',
+            cursor: 'not-allowed', opacity: 0.6,
+          }}
+          title="Coming soon"
+        >
+          {renderIconByName('globe-network', 16, 'var(--ws-text-tertiary, #8b949e)')}
+          Convert to a shared property
+        </button>
+        </>)}
+
         {/* Phase C — collapsible activity timeline. Lazy-loads on
             first expand. Auto-opens for deprecated properties so the
             user lands on the forensic context immediately. */}
@@ -507,7 +691,7 @@ export default function PropertySidebar({
       </div>
 
       {/* Footer — save */}
-      {hasTextChanges && (
+      {hasTextChanges && !isLinked && (
         <div className={styles.propSidebarFooter}>
           <button
             className={styles.propSidebarSaveBtn}

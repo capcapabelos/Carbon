@@ -608,11 +608,6 @@ export default function ObjectTypeMapView({
         backdropFilter: 'blur(8px)',
       }}>
         <span>{entities.length} objects</span>
-        {isStreaming && connectionState === 'connected' && <span style={{ color: '#1a7f37' }}>● SSE live</span>}
-        {isStreaming && connectionState === 'polling_fallback' && <span style={{ color: '#d4a017' }}>● polling</span>}
-        {hasLiveData && !isStreaming && <span style={{ color: '#1a7f37' }}>● live</span>}
-        {hasTrails && !hasLiveData && !isStreaming && <span style={{ color: objectTypeColor }}>● simulated</span>}
-        {has3DConfig && modelType && <span style={{ color: '#8B5CF6' }}>◆ 3D {modelType}</span>}
       </div>
 
       {/* Selected panel */}

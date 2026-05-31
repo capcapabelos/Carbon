@@ -156,7 +156,12 @@ export default function MLModelDetail({ model, onBack }: Props) {
   // 3 s cadence so freshly-published versions land here without a
   // refresh.
   const versionsQuery = useQuery({
-    queryKey: keys.ml.versions.list(model.id),
+    // Key by model.name (the workspace-unique value we actually fetch by)
+    // — NOT model.id. This is the key every mutation invalidates
+    // (NotebookImportModal / PromoteVersionModal / ArchiveVersionDialog)
+    // and the one VersionsList uses, so a freshly-imported version lands
+    // here without a manual refresh and the two queries genuinely dedupe.
+    queryKey: keys.ml.versions.list(model.name),
     enabled: model.id !== 'dev-stub',
     staleTime: 1_000,
     queryFn: async (): Promise<ModelVersion[]> => {
@@ -193,9 +198,8 @@ export default function MLModelDetail({ model, onBack }: Props) {
   // they clicked in the wizard before refreshing. Falls back to the
   // local intent only when no version exists yet.
   const effectiveVersionSource: VersionSource = useMemo(() => {
-    if (latestVersion?.sourceType === 'external')              return 'container';
-    if (latestVersion && latestVersion.sourceType !== 'external') return 'notebook';
-    return versionSource;
+    if (!latestVersion) return versionSource;
+    return latestVersion.sourceType === 'external' ? 'container' : 'notebook';
   }, [latestVersion, versionSource]);
 
   // Latest training run for this model — drives the Overview tab when no
@@ -294,12 +298,16 @@ export default function MLModelDetail({ model, onBack }: Props) {
         )}
         {([
           { id: 'overview',         label: 'Overview',         visible: true },
-          // Container source replaces Experiments with External endpoints.
-          // Experiments stays in the default / notebook flow (no run
-          // history to inspect on a proxy-only version).
+          // External endpoints tab only for external (proxy/runner) versions.
           { id: 'container-images', label: 'External endpoints', visible: effectiveVersionSource === 'container' },
           { id: 'live-deployment',  label: 'Live deployment',  visible: true },
-          { id: 'experiments',      label: 'Experiments',      visible: effectiveVersionSource !== 'container' },
+          // Experiments inspects Studio training runs (AutoGluon etc.) — show
+          // ONLY when WE trained this model: it has runs AND isn't an external
+          // endpoint. External (proxy/runner) and notebook-imported uploads
+          // carry no Studio run, so the tab would be empty noise. The external
+          // exclusion is explicit (not just "no runs") so an API model never
+          // flashes the tab while the run query resolves.
+          { id: 'experiments',      label: 'Experiments',      visible: modelRuns.length > 0 && effectiveVersionSource !== 'container' },
           { id: 'details',          label: 'Details',          visible: true },
         ] as Array<{ id: TopTab; label: string; visible: boolean }>)
           .filter(t => t.visible)
@@ -659,7 +667,12 @@ export default function MLModelDetail({ model, onBack }: Props) {
               ? { kind: 'native', runId: latestRunId }
               : latestVersion?.sourceType === 'external'
                 ? { kind: 'external' }
-                : null;
+                // Notebook-imported upload: artifact-backed + deployable, but
+                // no Studio run. Anchor on the version (runId '' no-ops the
+                // run-detail fetch; versions/aliases resolve via canonicalId).
+                : hasVersions
+                  ? { kind: 'native', runId: '' }
+                  : null;
             return liveSource
               ? <LiveDeploymentPanel source={liveSource} modelNameOrId={model.name} />
               : <LiveDeploymentContainerEmpty />;
@@ -691,6 +704,10 @@ export default function MLModelDetail({ model, onBack }: Props) {
           modelName={model.name}
           modelNameOrId={model.name}
           onClose={() => setNotebookImportOpen(false)}
+          onNavigateToLiveDeployment={() => {
+            setNotebookImportOpen(false);
+            setTopTab('live-deployment');
+          }}
         />
       )}
     </div>

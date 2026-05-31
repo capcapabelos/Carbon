@@ -15,7 +15,7 @@ import {
 } from './errors';
 
 const MODEL_COLS =
-  'id, workspace_id, name, description, created_by, created_at, updated_at';
+  'id, workspace_id, name, description, created_by, created_at, updated_at, created_from';
 
 interface ModelRow {
   id: string;
@@ -25,6 +25,7 @@ interface ModelRow {
   created_by: string | null;
   created_at: string;
   updated_at: string;
+  created_from: string;
 }
 
 function rowToModel(row: ModelRow): RegisteredModel {
@@ -36,6 +37,7 @@ function rowToModel(row: ModelRow): RegisteredModel {
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    createdFrom: row.created_from === 'notebook' ? 'notebook' : 'studio',
   };
 }
 
@@ -44,6 +46,9 @@ export interface CreateModelInput {
   name: string;
   description?: string;
   createdBy?: string;
+  /** Creation surface. Omitted → 'studio' (the DB default). The notebook
+   *  panel route passes 'notebook' so its models show in the panel. */
+  createdFrom?: 'notebook' | 'studio';
 }
 
 export async function createModel(
@@ -57,6 +62,7 @@ export async function createModel(
       name: input.name,
       description: input.description ?? null,
       created_by: input.createdBy ?? null,
+      created_from: input.createdFrom ?? 'studio',
     })
     .select(MODEL_COLS)
     .single<ModelRow>();
@@ -163,6 +169,9 @@ export async function getModelByName(
 export interface ListModelsInput {
   workspaceId: string;
   limit?: number;
+  /** Restrict to a single creation surface. Omitted → all origins (the
+   *  Studio model hub). The notebook panel passes 'notebook'. */
+  createdFrom?: 'notebook' | 'studio';
 }
 
 export async function listModels(
@@ -170,10 +179,12 @@ export async function listModels(
   input: ListModelsInput,
 ): Promise<RegisteredModel[]> {
   const limit = Math.min(Math.max(input.limit ?? 100, 1), 500);
-  const { data, error } = await db
+  let query = db
     .from('ml_registered_models')
     .select(MODEL_COLS)
-    .eq('workspace_id', input.workspaceId)
+    .eq('workspace_id', input.workspaceId);
+  if (input.createdFrom) query = query.eq('created_from', input.createdFrom);
+  const { data, error } = await query
     .order('updated_at', { ascending: false })
     .limit(limit)
     .returns<ModelRow[]>();
@@ -185,7 +196,7 @@ export async function listModels(
 // PostgREST embed: fetch each model with its aliases and version
 // summaries in one round-trip (vs. N+1 follow-up queries per model).
 const MODEL_LIST_DETAIL_COLS =
-  'id, workspace_id, name, description, created_by, created_at, updated_at, ' +
+  'id, workspace_id, name, description, created_by, created_at, updated_at, created_from, ' +
   'ml_model_versions(id, version, stage, signature), ' +
   'ml_model_aliases(alias, version_id)';
 
@@ -217,10 +228,12 @@ export async function listModelsWithDetails(
   input: ListModelsInput,
 ): Promise<RegisteredModelWithDetails[]> {
   const limit = Math.min(Math.max(input.limit ?? 100, 1), 500);
-  const { data, error } = await db
+  let query = db
     .from('ml_registered_models')
     .select(MODEL_LIST_DETAIL_COLS)
-    .eq('workspace_id', input.workspaceId)
+    .eq('workspace_id', input.workspaceId);
+  if (input.createdFrom) query = query.eq('created_from', input.createdFrom);
+  const { data, error } = await query
     .order('updated_at', { ascending: false })
     .limit(limit)
     .returns<ModelDetailListRow[]>();

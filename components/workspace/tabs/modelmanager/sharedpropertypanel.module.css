@@ -1,0 +1,186 @@
+/* ═══════════════════════════════════════════════════════════════════
+   sharedpropertypanel.module.css — right-side detail/edit drawer for a
+   shared property (General / Display / Interaction / Permissions tabs).
+   Generic controls (select, toggle, help, dropdown) are reused from
+   sharedproperty.module.css.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.drawer {
+  position: fixed;
+  top: 0; right: 0; bottom: 0;
+  width: 408px; max-width: 92vw;
+  background: var(--ws-bg-elevated, #fff);
+  border-left: 1px solid var(--ws-border-strong, rgba(0,0,0,0.12));
+  box-shadow: -10px 0 32px var(--ws-shadow, rgba(0,0,0,0.10));
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  animation: spDrawerIn 0.16s ease both;
+}
+@keyframes spDrawerIn { from { transform: translateX(16px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+
+/* ── Header ── */
+.header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+  flex-shrink: 0;
+}
+.headerIcons { display: flex; align-items: center; gap: 6px; }
+.iconChip {
+  width: 26px; height: 26px; border-radius: 5px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--ws-bg-subtle, #f3f4f6);
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+}
+.headerActions { display: flex; align-items: center; gap: 4px; }
+.iconBtn {
+  width: 28px; height: 28px; border: none; border-radius: 5px;
+  background: none; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--ws-text-tertiary, #8b949e);
+  transition: background 0.1s;
+}
+.iconBtn:hover { background: var(--ws-bg-hover, rgba(0,0,0,0.04)); color: var(--ws-text, #24292f); }
+.deleteBtn:hover { background: rgba(207,34,46,0.08); color: #cf222e; }
+
+/* ── Tabs ── */
+.tabs {
+  display: flex; gap: 18px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+  flex-shrink: 0;
+}
+.tab {
+  padding: 11px 0; font-size: 13px; font-weight: 500; font-family: inherit;
+  color: var(--ws-text-tertiary, #8b949e);
+  background: none; border: none; border-bottom: 2px solid transparent;
+  cursor: pointer; margin-bottom: -1px;
+  transition: color 0.1s;
+}
+.tab:hover { color: var(--ws-text-secondary, #57606a); }
+.tabActive { color: var(--ws-text, #24292f); font-weight: 600; border-bottom-color: #2d72d2; }
+
+/* ── Body ── */
+.body { flex: 1; overflow-y: auto; padding: 18px 16px; }
+.sectionLabel {
+  font-size: 14px; font-weight: 650; color: var(--ws-text, #24292f);
+  margin: 0 0 16px;
+}
+.sectionLabelTop { margin-top: 0; }
+.field { margin-bottom: 16px; }
+
+.input {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 4px;
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.12));
+  background: var(--ws-input-bg, #fff);
+  font-size: 13.5px; font-family: inherit;
+  color: var(--ws-text, #24292f);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.input:focus { outline: none; border-color: #2d72d2; box-shadow: 0 0 0 1px #2d72d2; }
+.input::placeholder { color: var(--ws-text-quaternary, #b1bac4); }
+.textarea { resize: vertical; min-height: 56px; }
+
+.gearBtn {
+  width: 24px; height: 24px; border: none; background: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--ws-text-tertiary, #8b949e); cursor: pointer; border-radius: 4px;
+}
+.gearBtn:hover { background: var(--ws-bg-hover, rgba(0,0,0,0.04)); }
+
+/* ── Divider ── */
+.divider { height: 1px; background: var(--ws-border, rgba(0,0,0,0.06)); margin: 18px 0; }
+
+/* ── Display: visibility cards ── */
+.visCard {
+  display: flex; align-items: flex-start; gap: 10px;
+  width: 100%; text-align: left;
+  padding: 12px 12px; margin-bottom: 8px;
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.10));
+  border-radius: 8px; background: var(--ws-bg-elevated, #fff);
+  cursor: pointer; font-family: inherit;
+  transition: border-color 0.1s, background 0.1s;
+}
+.visCard:hover { background: var(--ws-bg-hover, rgba(0,0,0,0.025)); }
+.visCardActive { border-color: #2d72d2; background: rgba(45,114,210,0.05); }
+.visCardIcon { display: inline-flex; align-items: center; flex-shrink: 0; margin-top: 1px; }
+.visCardMain { flex: 1; min-width: 0; }
+.visCardTitleRow { display: flex; align-items: center; gap: 8px; }
+.visCardTitle { font-size: 13.5px; font-weight: 600; color: var(--ws-text, #24292f); }
+.visCardDefault {
+  font-size: 10.5px; font-weight: 600; color: var(--ws-text-secondary, #57606a);
+  background: var(--ws-bg-subtle, #eef1f4); padding: 1px 7px; border-radius: 4px;
+}
+.visCardDesc { font-size: 12px; color: var(--ws-text-tertiary, #8b949e); margin-top: 3px; line-height: 1.4; }
+.visCardCheck { margin-left: auto; flex-shrink: 0; display: flex; align-items: center; }
+
+/* ── Toggle row with label + help ── */
+.rowBetween { display: flex; align-items: center; gap: 12px; }
+.rowMain { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.rowLabel { font-size: 13px; font-weight: 500; color: var(--ws-text, #24292f); }
+
+/* ── Interaction: render hints ── */
+.checkRow {
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 0;
+}
+.checkRowIndent { padding-left: 24px; }
+.checkbox {
+  width: 15px; height: 15px; accent-color: #2d72d2; cursor: pointer; flex-shrink: 0;
+}
+.checkLabel { font-size: 13px; color: var(--ws-text, #24292f); }
+.checkLabelDisabled { color: var(--ws-text-quaternary, #b1bac4); }
+.reindexBadge {
+  font-size: 10px; font-weight: 600;
+  color: #9a6700; background: rgba(212,118,10,0.12);
+  padding: 1px 7px; border-radius: 4px; white-space: nowrap;
+}
+
+/* ── Type classes ── */
+.addTypeClassBtn {
+  width: 100%;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 11px; margin-top: 4px;
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.14));
+  border-radius: 7px; background: var(--ws-bg-elevated, #fff);
+  font-size: 13px; font-weight: 500; font-family: inherit;
+  color: #2d72d2; cursor: pointer;
+  transition: background 0.1s;
+}
+.addTypeClassBtn:hover { background: rgba(45,114,210,0.05); }
+.typeClassChip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px; margin: 0 6px 6px 0;
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.12));
+  border-radius: 5px; background: var(--ws-bg-subtle, #f6f8fa);
+  font-size: 12.5px; color: var(--ws-text, #24292f);
+}
+.typeClassRemove { border: none; background: none; cursor: pointer; color: var(--ws-text-tertiary, #8b949e); display: flex; padding: 0; }
+
+/* ── Permissions placeholder ── */
+.permEmpty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; padding: 48px 16px; text-align: center;
+  color: var(--ws-text-tertiary, #8b949e); font-size: 13px;
+}
+
+/* ── Footer (RID + save) ── */
+.footer {
+  flex-shrink: 0;
+  border-top: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+  padding: 10px 16px;
+  display: flex; align-items: center; gap: 10px;
+}
+.rid { font-size: 12px; color: var(--ws-text-tertiary, #8b949e); display: flex; align-items: center; gap: 8px; }
+.ridLabel { font-weight: 600; color: var(--ws-text-secondary, #57606a); }
+.saveBtn {
+  margin-left: auto;
+  padding: 7px 18px; border: none; border-radius: 6px;
+  background: #238551; color: #fff; font-size: 13px; font-weight: 600;
+  font-family: inherit; cursor: pointer;
+}
+.saveBtn:hover { background: #1c6e42; }
+.saveBtn:disabled { opacity: 0.5; cursor: not-allowed; }

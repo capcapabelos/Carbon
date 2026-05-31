@@ -302,8 +302,12 @@ export function pickCurrentAlias(
  *  Priority:
  *    1. Native + run detail present → derive from the run's dataset
  *       snapshot via deriveModelApi.
- *    2. External + version.signature has any fields → project it via
- *       signatureToModelApi.
+ *    2. version.signature has any fields → project it via
+ *       signatureToModelApi. Fires for external versions AND for a native
+ *       source with NO run anchor (runId === '' — a notebook-imported
+ *       upload, whose schema lives on the version row, not a run). A
+ *       native source WITH a real runId whose snapshot is merely still
+ *       loading stays 'undeclared' until the snapshot lands.
  *    3. Otherwise → empty modelApi, source='undeclared'.
  */
 export function resolveModelApi(input: {
@@ -318,7 +322,8 @@ export function resolveModelApi(input: {
       return { modelApi: derived, modelApiSource: 'snapshot' };
     }
   }
-  if (source.kind === 'external' && latestVersion?.signature) {
+  const nativeNoRun = source.kind === 'native' && !source.runId;
+  if ((source.kind === 'external' || nativeNoRun) && latestVersion?.signature) {
     const sig = latestVersion.signature;
     const hasFields =
       (sig.inputs?.length ?? 0) > 0 || (sig.outputs?.length ?? 0) > 0;

@@ -25,10 +25,20 @@ export async function GET(request: NextRequest) {
     const limitParam = request.nextUrl.searchParams.get('limit');
     const limit = limitParam ? Math.min(Math.max(Number(limitParam), 1), 500) : undefined;
 
+    // Optional origin filter. The notebook ML panel passes
+    // ?createdFrom=notebook to show only models added through its own
+    // "Add" menu; Studio omits it and lists every workspace model.
+    const createdFromParam = request.nextUrl.searchParams.get('createdFrom');
+    const createdFrom =
+      createdFromParam === 'notebook' || createdFromParam === 'studio'
+        ? createdFromParam
+        : undefined;
+
     try {
       const rows = await listModelsWithDetails(supabaseRLS, {
         workspaceId: ctx.workspaceId,
         limit,
+        createdFrom,
       });
       const models = rows.map((r) => ({
         id: r.id,
@@ -67,6 +77,10 @@ export async function POST(request: NextRequest) {
         name,
         description,
         createdBy: ctx.userId,
+        // This route IS the notebook panel's create/import entry point
+        // (Studio uses /api/projects; the SDK uses /api/sdk/...). Mark
+        // the origin so the panel can filter to its own models.
+        createdFrom: 'notebook',
       });
       return NextResponse.json({ model }, { status: 201 });
     } catch (err) {

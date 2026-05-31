@@ -132,12 +132,13 @@ export async function syncDatasetToObjects(params: {
       if (batch.length < BATCH_SIZE) break;
     }
 
-    // 3. Refresh object count on the object type (estimated, fast)
+    // 3. Refresh object count on the object type — exact count of active
+    //    objects, matching the home card and detail view definition.
     const { count } = await supabaseAdmin
       .from('objects')
-      .select('id', { count: 'estimated', head: true })
+      .select('id', { count: 'exact', head: true })
       .eq('object_type_id', objectTypeId)
-      .neq('status', 'archived');
+      .eq('status', 'active');
     await supabaseAdmin
       .from('object_types')
       .update({ object_count: count || 0, updated_at: new Date().toISOString() })

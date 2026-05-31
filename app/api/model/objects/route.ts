@@ -69,13 +69,16 @@ export async function GET(request: NextRequest) {
     // ── Build base query ───────────────────────────────────────────
     // Resolved view merges dataset_row.data + property_overrides.
     // We always order by (name, id) so the keyset cursor is well-defined.
-    // count: 'estimated' uses pg_class.reltuples — O(1) regardless of size.
+    // count: 'exact' + status='active' so `total` matches the home card
+    // exactly (/api/model lists each type with the same exact-active count).
+    // objects_resolved is 1:1 with objects (LEFT JOIN dataset_rows), so the
+    // count equals a raw objects count.
     let query = supabaseRLS
-      .from('objects_resolved').select('*', { count: 'estimated' })
-      .neq('status', 'archived')
+      .from('objects_resolved').select('*', { count: 'exact' })
+      .eq('status', 'active')
       .order('name', { ascending: true })
       .order('id', { ascending: true })
-      .limit(limit + 1); // fetch one extra to detect hasMore without a count
+      .limit(limit + 1); // fetch one extra to detect hasMore
 
     if (objectTypeId) query = query.eq('object_type_id', objectTypeId);
 
@@ -110,8 +113,8 @@ export async function GET(request: NextRequest) {
     if (error) {
       // Fallback to raw `objects` table if the view fails. Same logic.
       let fallback = supabaseRLS
-        .from('objects').select('*', { count: 'estimated' })
-        .neq('status', 'archived')
+        .from('objects').select('*', { count: 'exact' })
+        .eq('status', 'active')
         .order('name', { ascending: true })
         .order('id', { ascending: true })
         .limit(limit + 1);
@@ -373,7 +376,7 @@ async function handleBulkCreate(body: any, userId: string, workspaceId: string) 
 async function updateObjectCount(objectTypeId: string) {
   try {
     // RLS-aware: both tables are tenant-scoped and visible to the caller.
-    const { count } = await supabaseRLS.from('objects').select('id', { count: 'estimated', head: true }).eq('object_type_id', objectTypeId).neq('status', 'archived');
+    const { count } = await supabaseRLS.from('objects').select('id', { count: 'exact', head: true }).eq('object_type_id', objectTypeId).eq('status', 'active');
     await supabaseRLS.from('object_types').update({ object_count: count || 0 }).eq('id', objectTypeId);
   } catch (err) { console.error('[Objects API] updateObjectCount error:', err); }
 }

@@ -30,6 +30,10 @@ import ActionTypeDetailView from './actiontypes/detail/ActionTypeDetailView';
 import CreateActionTypeWizard, { type ActionTypeConfig } from './actiontypes/CreateActionTypeWizard';
 import type { ActionTypeRecord } from './actiontypes/types';
 import ReviewChangesModal, { type PendingChange } from './ReviewChangesModal';
+import ModelSectionEmpty from './ModelSectionEmpty';
+import PropertiesSection from './PropertiesSection';
+import SharedPropertiesSection from './SharedPropertiesSection';
+import CreateSharedPropertyWizard from './CreateSharedPropertyWizard';
 
 // ============================================================================
 // TYPES
@@ -45,7 +49,7 @@ interface ObjectTypeRecord {
   titleColumn?: string | null;
 }
 
-type SidebarSection = 'object_types' | 'link_types' | 'action_types';
+type SidebarSection = 'object_types' | 'link_types' | 'action_types' | 'shared_properties' | 'properties' | 'functions';
 
 interface NavItem {
   id: SidebarSection; label: string; icon: React.ReactNode;
@@ -53,9 +57,12 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'object_types', label: 'Object types', showCount: true, icon: renderIconByName('cube', 16, '#E07B39') },
-  { id: 'link_types', label: 'Link types', showCount: true, icon: renderIconByName('link', 16, '#2d72d2') },
-  { id: 'action_types', label: 'Action types', showCount: true, icon: renderIconByName('take-action', 16, 'var(--ws-text-secondary, #5c7080)') },
+  { id: 'object_types', label: 'Object types', showCount: true, icon: renderIconByName('cube', 17, 'var(--ws-text-secondary, #5c7080)') },
+  { id: 'link_types', label: 'Link types', showCount: true, icon: renderIconByName('link', 17, 'var(--ws-text-secondary, #5c7080)') },
+  { id: 'action_types', label: 'Action types', showCount: true, icon: renderIconByName('take-action', 17, 'var(--ws-text-secondary, #5c7080)') },
+  { id: 'shared_properties', label: 'Shared properties', showCount: true, icon: renderIconByName('globe-network', 17, 'var(--ws-text-secondary, #5c7080)') },
+  { id: 'properties', label: 'Properties', showCount: true, icon: renderIconByName('properties', 17, 'var(--ws-text-secondary, #5c7080)') },
+  { id: 'functions', label: 'Functions', showCount: true, icon: renderIconByName('function', 17, 'var(--ws-text-secondary, #5c7080)') },
 ];
 
 function formatCount(n: number): string {
@@ -133,6 +140,11 @@ export default function ModelTab() {
   } | null>(
     hasDeepState ? null : (savedNav.current?.selectedObjectNav || null)
   );
+  // Transient deep-link target when opening an object type straight onto a
+  // specific property (from the global Properties section). Not persisted.
+  const [selectedPropertyNav, setSelectedPropertyNav] = useState<{
+    objectTypeId: string; propertyId: string;
+  } | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [showWizard, setShowWizard] = useState(false);
@@ -140,6 +152,7 @@ export default function ModelTab() {
   const [showNewMenu, setShowNewMenu] = useState(false);
   const [showLinkTypeWizard, setShowLinkTypeWizard] = useState(false);
   const [showActionTypeWizard, setShowActionTypeWizard] = useState(false);
+  const [showSharedPropWizard, setShowSharedPropWizard] = useState(false);
   const [actionTypeBumpKey, setActionTypeBumpKey] = useState(0);
   const newMenuRef = React.useRef<HTMLDivElement>(null);
 
@@ -149,6 +162,9 @@ export default function ModelTab() {
   const [trackingSourceCount, setTrackingSourceCount] = useState(0);
   const [linkTypeCount, setLinkTypeCount] = useState(0);
   const [actionTypeCount, setActionTypeCount] = useState(0);
+  const [propertyCount, setPropertyCount] = useState(0);
+  const [sharedPropertyCount, setSharedPropertyCount] = useState(0);
+  const [sharedPropBumpKey, setSharedPropBumpKey] = useState(0);
   const [selectedLinkType, setSelectedLinkType] = useState<LinkTypeRecord | null>(null);
   const [initialLinkTypeId, setInitialLinkTypeId] = useState<string | null>(null);
   const [selectedActionType, setSelectedActionType] = useState<ActionTypeRecord | null>(null);
@@ -166,6 +182,18 @@ export default function ModelTab() {
   // navigates from view to view within the same ModelTab mount — e.g.
   // Object Type view → click an Action Type row → land on AT detail.
   const lastConsumedViewId = useRef<string | null>(null);
+
+  // ── Close "New" menu only on outside click (toggled by the New button) ──
+  useEffect(() => {
+    if (!showNewMenu) return;
+    const handler = (e: MouseEvent) => {
+      if (newMenuRef.current && !newMenuRef.current.contains(e.target as Node)) {
+        setShowNewMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [showNewMenu]);
 
   // ── Persist nav state on every change ──
   useEffect(() => {
@@ -203,7 +231,15 @@ export default function ModelTab() {
       return;
     }
 
-    if (ds.linkTypeId) {
+    if (ds.sharedPropertyId) {
+      // Shared-property artifact opened from Files — no per-property detail
+      // view yet, so just land on the Shared properties section.
+      setActiveSection('shared_properties');
+      setSelectedObjectTypeId(null);
+      setSelectedObjectNav(null);
+      setSelectedActionType(null);
+      setSelectedLinkType(null);
+    } else if (ds.linkTypeId) {
       // Switching to a link-type target: drop any OT / AT drill-downs so the
       // Back button from the link-type detail lands on the link-types list.
       setActiveSection('link_types');
@@ -240,8 +276,11 @@ export default function ModelTab() {
   }, [currentView, isLoading, objectTypes]);
 
   const counts = useMemo<Partial<Record<SidebarSection, number>>>(() => {
-    return { object_types: objectTypes.length, link_types: linkTypeCount, action_types: actionTypeCount };
-  }, [objectTypes, linkTypeCount, actionTypeCount]);
+    return {
+      object_types: objectTypes.length, link_types: linkTypeCount, action_types: actionTypeCount,
+      shared_properties: sharedPropertyCount, properties: propertyCount, functions: 0,
+    };
+  }, [objectTypes, linkTypeCount, actionTypeCount, propertyCount, sharedPropertyCount]);
 
   const handleCreateComplete = useCallback(async (config: ObjectTypeConfig) => {
     try {
@@ -282,6 +321,7 @@ export default function ModelTab() {
   const handleBack = useCallback(() => {
     setSelectedObjectTypeId(null);
     setSelectedObjectNav(null);
+    setSelectedPropertyNav(null);
     loadObjectTypes();
   }, [loadObjectTypes]);
 
@@ -297,6 +337,13 @@ export default function ModelTab() {
       });
     }
   }, [objectTypes, trackRecent]);
+
+  // Deep-link from the global Properties section → open the object type on its
+  // Properties tab with the clicked property scrolled-to and highlighted.
+  const handleOpenProperty = useCallback((objectTypeId: string, propertyId: string) => {
+    setSelectedPropertyNav({ objectTypeId, propertyId });
+    handleSelectObjectType(objectTypeId);
+  }, [handleSelectObjectType]);
 
   const handleSelectObject = useCallback((typeId: string, objId: string, objName: string) => {
     setSelectedObjectNav({ objectTypeId: typeId, objectId: objId, objectName: objName });
@@ -410,31 +457,26 @@ export default function ModelTab() {
             </svg>
           </div>
           {showNewMenu && (
-            <div style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4, width: 200, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', borderRadius: 6, boxShadow: '0 4px 16px rgba(0,0,0,0.12)', zIndex: 100, overflow: 'hidden' }}
-              onMouseLeave={() => setShowNewMenu(false)}>
-              <div onClick={() => { setShowNewMenu(false); setShowWizard(true); }}
-                style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500, color: 'var(--ws-text, #1d1d1f)', transition: 'background 0.1s' }}
-                onMouseEnter={e => e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))'}
-                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-                {renderIconByName('cube', 16, '#E07B39')}
-                Object Type
-              </div>
-              <div style={{ height: 1, background: 'var(--ws-border, #e5e7eb)' }} />
-              <div onClick={() => { setShowNewMenu(false); setShowLinkTypeWizard(true); }}
-                style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500, color: 'var(--ws-text, #1d1d1f)', transition: 'background 0.1s' }}
-                onMouseEnter={e => e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))'}
-                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-                {renderIconByName('link', 16, '#2d72d2')}
-                Link Type
-              </div>
-              <div style={{ height: 1, background: 'var(--ws-border, #e5e7eb)' }} />
-              <div onClick={() => { setShowNewMenu(false); setShowActionTypeWizard(true); }}
-                style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500, color: 'var(--ws-text, #1d1d1f)', transition: 'background 0.1s' }}
-                onMouseEnter={e => e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))'}
-                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-                {renderIconByName('take-action', 16, 'var(--ws-text-secondary, #5c7080)')}
-                Action Type
-              </div>
+            <div style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4, width: 300, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', borderRadius: 8, boxShadow: '0 8px 28px rgba(0,0,0,0.14)', zIndex: 100, overflow: 'hidden', padding: '4px 0' }}>
+              {([
+                { icon: 'cube', label: 'Object type', desc: 'Map datasets and models to object types', onClick: () => setShowWizard(true) },
+                { icon: 'link', label: 'Link type', desc: 'Create relationships between object types', onClick: () => setShowLinkTypeWizard(true) },
+                { icon: 'take-action', label: 'Action type', desc: 'Allow users to writeback to their ontology', onClick: () => setShowActionTypeWizard(true) },
+                { icon: 'globe-network', label: 'Shared property', desc: 'Create properties that can be shared across object types', onClick: () => setShowSharedPropWizard(true) },
+                { icon: 'function', label: 'Function', desc: 'Define object modifications in code', onClick: () => setActiveSection('functions') },
+              ] as const).map((item) => (
+                <div key={item.label}
+                  onClick={() => { setShowNewMenu(false); item.onClick(); }}
+                  style={{ display: 'flex', alignItems: 'flex-start', gap: 11, padding: '9px 14px', cursor: 'pointer', transition: 'background 0.1s' }}
+                  onMouseEnter={e => e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))'}
+                  onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
+                  <span style={{ display: 'inline-flex', flexShrink: 0, marginTop: 1 }}>{renderIconByName(item.icon, 16, 'var(--ws-text-secondary, #5c7080)')}</span>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text, #1d1d1f)', lineHeight: 1.3 }}>{item.label}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)', lineHeight: 1.35, marginTop: 1 }}>{item.desc}</div>
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -471,6 +513,47 @@ export default function ModelTab() {
           userId={userId}
           onClose={() => setShowLinkTypeWizard(false)}
           onCreated={() => { setShowLinkTypeWizard(false); }}
+        />
+      )}
+      {showSharedPropWizard && (
+        <CreateSharedPropertyWizard
+          userId={userId}
+          onClose={() => setShowSharedPropWizard(false)}
+          onComplete={async (config) => {
+            // Persist the shared property as a first-class project_files
+            // artifact in the chosen location. Its config lives in metadata
+            // until a dedicated shared_properties satellite table exists.
+            try {
+              if (config.saveLocation) {
+                await fetch('/api/projects', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    userId,
+                    projectId: config.saveLocation.projectId,
+                    parentId: config.saveLocation.folderId,
+                    name: config.metadata.name,
+                    fileType: 'shared_property',
+                    metadata: {
+                      description: config.metadata.description,
+                      aliases: config.metadata.aliases,
+                      api_name: config.metadata.apiName,
+                      base_type: config.configuration.baseType,
+                      allow_multiple: config.configuration.allowMultiple,
+                      visibility: config.configuration.visibility,
+                      require_values: config.configuration.requireValues,
+                    },
+                  }),
+                });
+              }
+            } catch (err) {
+              console.error('[ModelTab] Shared property create error:', err);
+            } finally {
+              setShowSharedPropWizard(false);
+              setActiveSection('shared_properties');
+              setSharedPropBumpKey(k => k + 1); // remount → refetch the list
+            }
+          }}
         />
       )}
       {showActionTypeWizard && (
@@ -555,6 +638,8 @@ export default function ModelTab() {
             userId={userId}
             initialObjectId={selectedObjectNav?.objectTypeId === selectedObjectTypeId ? selectedObjectNav.objectId : undefined}
             initialObjectName={selectedObjectNav?.objectTypeId === selectedObjectTypeId ? selectedObjectNav.objectName : undefined}
+            initialTab={selectedPropertyNav?.objectTypeId === selectedObjectTypeId ? 'properties' : undefined}
+            initialFocusedPropertyId={selectedPropertyNav?.objectTypeId === selectedObjectTypeId ? selectedPropertyNav.propertyId : undefined}
             onBack={handleBack}
 
             onNavigateToObjectType={(id) => setSelectedObjectTypeId(id)}
@@ -574,6 +659,7 @@ export default function ModelTab() {
       <div className={styles.container}>
         {renderSidebar(false)}
       <div className={styles.main}>
+        <div className={styles.sectionShell}>
         {activeSection === 'action_types' ? (
           <ActionTypesManager
             key={actionTypeBumpKey}
@@ -584,9 +670,15 @@ export default function ModelTab() {
           />
         ) : activeSection === 'link_types' ? (
           <LinkTypesManager userId={userId} onCountChange={setLinkTypeCount} onSelectLinkType={handleSelectLinkType} initialLinkTypeId={initialLinkTypeId} />
+        ) : activeSection === 'shared_properties' ? (
+          <SharedPropertiesSection key={sharedPropBumpKey} userId={userId} onCountChange={setSharedPropertyCount} onNew={() => setShowSharedPropWizard(true)} />
+        ) : activeSection === 'properties' ? (
+          <PropertiesSection userId={userId} onCountChange={setPropertyCount} onOpenProperty={handleOpenProperty} />
+        ) : activeSection === 'functions' ? (
+          <ModelSectionEmpty title="Functions" newLabel="New function" emptyText="Could not find any functions" />
         ) : (
           <>
-            <div style={{ padding: '20px 24px 0' }}>
+            <div style={{ marginBottom: 16 }}>
               <ObjectExplorer
                 objectTypes={objectTypes.map(o => ({ id: o.id, name: o.name, icon: o.icon, color: o.color, objectCount: o.objectCount }))}
                 userId={userId}
@@ -594,7 +686,6 @@ export default function ModelTab() {
                 onSelectObject={handleSelectObject}
               />
             </div>
-            <div style={{ padding: '0 24px' }}></div>
             <div className={styles.mainContent}>
               {isLoading && !hasObjectTypes && (
                 <div className={styles.emptyState}>
@@ -629,7 +720,7 @@ export default function ModelTab() {
                                   }
                                 >
                                   <span className={styles.objectCardWarnIcon}>
-                                    {renderIconByName('high-priority', 13, '#cf222e')}
+                                    {renderIconByName('error', 13, '#cf222e')}
                                   </span>
                                 </RoleTooltip>
                               )}
@@ -665,6 +756,7 @@ export default function ModelTab() {
             </div>
           </>
         )}
+        </div>
       </div>
       </div>
       {reviewModal}

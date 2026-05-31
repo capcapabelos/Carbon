@@ -38,6 +38,13 @@ interface Props {
    */
   focusedPropertyId?: string | null;
   /**
+   * When true, focusing a property also opens its configuration sidebar
+   * (used by the deep-link from the global Properties section, which lands
+   * the user straight on the property's config panel). The Overview→tab
+   * handoff leaves this off so it only scrolls/flashes.
+   */
+  openSidebarOnFocus?: boolean;
+  /**
    * Phase D — datasets backing the OT, threaded down so the bulk
    * resolution panel can compute candidates without an extra fetch.
    * Empty when the parent hasn't loaded the OT yet.
@@ -47,7 +54,7 @@ interface Props {
 
 export default function ObjectTypeProperties({
   properties, objectType, userId, onPropertiesChanged, onSidebarToggle,
-  compact, onSelectProperty, focusedPropertyId, backingDatasets,
+  compact, onSelectProperty, focusedPropertyId, openSidebarOnFocus, backingDatasets,
 }: Props) {
   const [subTab, setSubTab] = useState<SubTab>('properties');
   const rowRefs = useRef<Record<string, HTMLElement | null>>({});
@@ -75,13 +82,17 @@ export default function ObjectTypeProperties({
   // animation window lets repeated clicks re-trigger it.
   useEffect(() => {
     if (!focusedPropertyId || compact) return;
+    // Deep-link from the global Properties section: open the property's
+    // configuration sidebar straight away (and select/highlight its row).
+    if (openSidebarOnFocus) setRichTableSelectedId(focusedPropertyId);
     const el = rowRefs.current[focusedPropertyId];
-    if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    setFlashId(focusedPropertyId);
-    const t = setTimeout(() => setFlashId(null), 1500);
-    return () => clearTimeout(t);
-  }, [focusedPropertyId, compact]);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setFlashId(focusedPropertyId);
+      const t = setTimeout(() => setFlashId(null), 1500);
+      return () => clearTimeout(t);
+    }
+  }, [focusedPropertyId, compact, openSidebarOnFocus]);
 
   // Phase D — bulk resolution surface. Only when on the dedicated
   // Properties tab (not the Overview compact summary), and only when
@@ -193,6 +204,11 @@ export default function ObjectTypeProperties({
                         {renderDataTypeIcon(p.data_type, 13)}
                       </span>
                     </RoleTooltip>
+                    {p.shared_property_id && (
+                      <RoleTooltip label="Shared property">
+                        <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>{renderIconByName('globe-network', 12, '#9179f2')}</span>
+                      </RoleTooltip>
+                    )}
                     <span style={{
                       flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                     }}>
@@ -263,7 +279,16 @@ export default function ObjectTypeProperties({
                       <td>
                         <span className={styles.propName}>{p.column_name}</span>
                       </td>
-                      <td>{p.display_name}</td>
+                      <td>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          {p.shared_property_id && (
+                            <RoleTooltip label="Shared property">
+                              <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>{renderIconByName('globe-network', 13, '#9179f2')}</span>
+                            </RoleTooltip>
+                          )}
+                          {p.display_name}
+                        </span>
+                      </td>
                       <td>
                         <span className={styles.propType}>
                           <RoleTooltip label={formatTypeLabel(p.data_type)}>

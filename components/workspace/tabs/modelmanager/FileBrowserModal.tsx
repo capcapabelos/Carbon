@@ -39,6 +39,12 @@ export interface BrowsedItem {
    * paths that don't have it fall back to the orphanedFileIds map.
    */
   metadata?: Record<string, any> | null;
+  /** Adapter import flow for notebook picks under scanContent='adapter'
+   *  (stamped from the scan cache). Lets the consumer branch upload vs
+   *  external before importing. Undefined for non-notebook picks. */
+  kind?: 'upload' | 'external';
+  /** Adapter class name for notebook picks (scan cache) — display only. */
+  adapterClass?: string;
 }
 
 interface FileBrowserModalProps {
@@ -46,6 +52,10 @@ interface FileBrowserModalProps {
   mode: 'single' | 'multi';
   title?: string;
   confirmLabel?: string;
+  /** Gate the confirm button while the consumer has an action in flight
+   *  (e.g. an import POST). Prevents double-submit when the modal stays
+   *  mounted across an async round-trip. */
+  disabled?: boolean;
   selectableTypes?: string[];
   excludeIds?: string[];
   initialSelection?: BrowsedItem[];
@@ -63,6 +73,10 @@ interface AdapterScanResult {
   status: 'ready' | 'no-adapter' | 'server-not-running' | 'unknown';
   adapterClass?: string;
   adapterFile?: string;
+  /** Routing hint from the scan: which import flow the notebook's
+   *  adapter takes. Present on 'ready'. A hint only — the server
+   *  contract check at import time is authoritative. */
+  kind?: 'upload' | 'external';
 }
 
 interface ProjectItem { id: string; name: string; description?: string; space?: string; }
@@ -116,19 +130,39 @@ function typeLabel(type: string): string {
  *  resolves, the row's clickability (enabled vs disabled) carries the
  *  signal on its own. No noisy "✓ ready" pill on every selectable row. */
 function AdapterScanBadge({
-  scanning,
+  scanning, result,
 }: { scanning: boolean; result: AdapterScanResult | undefined }) {
-  if (!scanning) return null;
-  return (
-    <span style={{
-      display: 'inline-flex', alignItems: 'center', gap: 3,
-      fontSize: 10.5, padding: '1px 6px', borderRadius: 9,
-      background: 'rgba(138,155,168,0.15)', color: 'var(--ws-text-tertiary, #5c7080)',
-      fontWeight: 500, letterSpacing: 0.1, whiteSpace: 'nowrap',
-    }}>
-      Scanning…
-    </span>
-  );
+  const pillBase: React.CSSProperties = {
+    display: 'inline-flex', alignItems: 'center', gap: 3,
+    fontSize: 10.5, padding: '1px 6px', borderRadius: 9,
+    fontWeight: 500, letterSpacing: 0.1, whiteSpace: 'nowrap',
+  };
+  if (scanning) {
+    return (
+      <span style={{ ...pillBase, background: 'rgba(138,155,168,0.15)', color: 'var(--ws-text-tertiary, #5c7080)' }}>
+        Scanning…
+      </span>
+    );
+  }
+  // Once resolved, surface the import flow as a soft hint. External gets
+  // a faint ML-accent tint; upload stays neutral. Hint only — selection
+  // is gated on status, and the server contract check is authoritative.
+  if (result?.status === 'ready' && result.kind) {
+    const isExternal = result.kind === 'external';
+    return (
+      <span
+        style={{
+          ...pillBase,
+          background: isExternal ? 'rgba(139,92,246,0.13)' : 'rgba(138,155,168,0.15)',
+          color: isExternal ? '#8B5CF6' : 'var(--ws-text-tertiary, #5c7080)',
+        }}
+        title={result.adapterClass ? `${result.adapterClass} · ${result.kind}` : result.kind}
+      >
+        {isExternal ? 'External' : 'Upload'}
+      </span>
+    );
+  }
+  return null;
 }
 
 /** Tooltip copy for non-ready notebooks. Centralised so search +
@@ -147,7 +181,7 @@ function adapterGateTooltip(_result: AdapterScanResult | undefined, scanning: bo
 // ============================================================================
 
 export default function FileBrowserModal({
-  userId, mode, title, confirmLabel, selectableTypes, excludeIds, initialSelection, scanContent, onConfirm, onClose,
+  userId, mode, title, confirmLabel, disabled, selectableTypes, excludeIds, initialSelection, scanContent, onConfirm, onClose,
 }: FileBrowserModalProps) {
   const selectable = selectableTypes || ['dataset', 'file', 'page'];
   const defaultTitle = mode === 'single' ? 'Select a data source' : 'Select data sources';
@@ -373,6 +407,7 @@ export default function FileBrowserModal({
               status,
               adapterClass: data?.adapterClass,
               adapterFile: data?.adapterFile,
+              kind: data?.kind === 'external' || data?.kind === 'upload' ? data.kind : undefined,
             });
             return next;
           });
@@ -422,14 +457,23 @@ export default function FileBrowserModal({
   ) => {
     if (!selectable.includes(type)) return;
     if (excludeSet.has(id) || (sourceId && excludeSet.has(sourceId))) return;
-    const item: BrowsedItem = { id, name, displayName: displayName || name, type, projectId, projectName, sourceId, metadata };
+    // Stamp the scanned adapter kind for notebook picks so the import
+    // consumer can branch upload vs external without re-scanning. Read
+    // from the same cache the gate uses, so chip and branch never disagree.
+    const scan = type === 'notebook' && scanContent === 'adapter'
+      ? adapterScans.get(id)
+      : undefined;
+    const item: BrowsedItem = {
+      id, name, displayName: displayName || name, type, projectId, projectName, sourceId, metadata,
+      kind: scan?.kind, adapterClass: scan?.adapterClass,
+    };
     setSelected(prev => {
       const next = new Map(prev);
       if (mode === 'single') { if (next.has(id)) next.clear(); else { next.clear(); next.set(id, item); } }
       else { if (next.has(id)) next.delete(id); else next.set(id, item); }
       return next;
     });
-  }, [mode, selectable, excludeSet]);
+  }, [mode, selectable, excludeSet, scanContent, adapterScans]);
 
   const toggleFileSelect = useCallback((f: FileItem) => {
     selectItem(f.id, f.name, f.display_name, f.type, navProjectId!, navProjectName, f.source_id, f.metadata);
@@ -746,7 +790,7 @@ export default function FileBrowserModal({
             <button
               className={styles.fbConfirmBtn}
               onClick={() => onConfirm(selectionArray)}
-              disabled={selectionArray.length === 0}
+              disabled={disabled || selectionArray.length === 0}
             >
               {confirmLabel || defaultConfirm}
               {mode === 'multi' && selectionArray.length > 0 && ` (${selectionArray.length})`}

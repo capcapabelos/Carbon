@@ -23,7 +23,7 @@ function jsonResponse(status: number, body: unknown): Response {
 
 describe('unpinViaPython — happy path', () => {
   it('POSTs to /undeploy with the typed body', async () => {
-    const fetchImpl = vi.fn(async () =>
+    const fetchImpl = vi.fn<typeof fetch>(async() =>
       jsonResponse(200, { was_pinned: true, pinned_count: 2 } satisfies UndeployResponse),
     );
 
@@ -52,7 +52,7 @@ describe('unpinViaPython — happy path', () => {
   });
 
   it('trims trailing slash from runnerUrl', async () => {
-    const fetchImpl = vi.fn(async () =>
+    const fetchImpl = vi.fn<typeof fetch>(async() =>
       jsonResponse(200, { was_pinned: false, pinned_count: 0 }),
     );
     await unpinViaPython(
@@ -63,7 +63,7 @@ describe('unpinViaPython — happy path', () => {
   });
 
   it('returns was_pinned=false when nothing was pinned', async () => {
-    const fetchImpl = vi.fn(async () =>
+    const fetchImpl = vi.fn<typeof fetch>(async() =>
       jsonResponse(200, { was_pinned: false, pinned_count: 5 }),
     );
 
@@ -80,7 +80,7 @@ describe('unpinViaPython — happy path', () => {
 
 describe('unpinViaPython — error mapping', () => {
   it('non-2xx → RunnerHttpError with body preview', async () => {
-    const fetchImpl = vi.fn(async () =>
+    const fetchImpl = vi.fn<typeof fetch>(async() =>
       new Response('cache unavailable', { status: 503 }),
     );
 
@@ -93,7 +93,7 @@ describe('unpinViaPython — error mapping', () => {
   });
 
   it('non-JSON 2xx body → RunnerStreamError', async () => {
-    const fetchImpl = vi.fn(async () =>
+    const fetchImpl = vi.fn<typeof fetch>(async() =>
       new Response('not json', { status: 200 }),
     );
 
@@ -106,7 +106,7 @@ describe('unpinViaPython — error mapping', () => {
   });
 
   it('network failure → RunnerStreamError', async () => {
-    const fetchImpl = vi.fn(async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async() => {
       throw new Error('ECONNREFUSED');
     });
 
@@ -119,7 +119,7 @@ describe('unpinViaPython — error mapping', () => {
   });
 
   it('AbortError → RunnerTimeoutError when ours fired', async () => {
-    const fetchImpl = vi.fn(async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async() => {
       const e = new Error('aborted');
       e.name = 'AbortError';
       throw e;

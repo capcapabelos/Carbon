@@ -1,0 +1,196 @@
+/* ═══════════════════════════════════════════════════════════════════
+   modelsection.module.css — generic Model Manager list section
+   Used by the empty-state sections (Shared properties, Properties,
+   Functions). Mirrors the Link types list chrome.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.container {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--ws-bg-elevated, #fff);
+}
+
+/* ── Toolbar ── */
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 15px 22px;
+  border-bottom: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+  flex-shrink: 0;
+}
+
+.toolbarLeft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.checkAll {
+  width: 15px;
+  height: 15px;
+  accent-color: #2d72d2;
+  cursor: pointer;
+}
+
+.title {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: var(--ws-text, #24292f);
+}
+
+.count {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ws-text-secondary, #57606a);
+  background: var(--ws-bg-subtle, #f0f2f5);
+  padding: 2px 9px;
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.toolbarRight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.newBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #2d72d2;
+  font-size: 13.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.newBtn:hover { background: rgba(45,114,210,0.06); }
+
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ws-text-secondary, #57606a);
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.iconBtn:hover { background: var(--ws-bg-hover, rgba(0,0,0,0.04)); }
+
+/* ── Column header ── */
+.colHeader {
+  display: flex;
+  align-items: center;
+  padding: 10px 22px;
+  border-bottom: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+  background: var(--ws-bg-subtle, #fafbfc);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ws-text-tertiary, #8b949e);
+}
+
+.colName { flex: 1; }
+.colVisibility { width: 200px; }
+.colGear { width: 40px; display: flex; justify-content: center; }
+
+/* ── Body ── */
+.body {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Empty state ── */
+.empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 64px 24px;
+  text-align: center;
+}
+
+.emptyIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.5;
+}
+
+.emptyText {
+  font-size: 14px;
+  font-weight: 550;
+  letter-spacing: 0.01em;
+  color: var(--ws-empty-text, #a06c74);
+}
+
+/* ── Rows (populated sections, e.g. Shared properties) ── */
+.colName { padding-left: 36px; }
+
+.row {
+  display: flex;
+  align-items: center;
+  padding: 0 22px;
+  min-height: 48px;
+  border-bottom: 1px solid var(--ws-border, rgba(0,0,0,0.04));
+  flex-shrink: 0;
+  transition: background 0.08s;
+}
+.row:hover { background: var(--ws-bg-hover, rgba(0,0,0,0.025)); }
+
+.rowCheck { width: 36px; flex-shrink: 0; display: flex; align-items: center; }
+.check { width: 15px; height: 15px; accent-color: #2d72d2; cursor: pointer; }
+
+.rowName { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; }
+.typeIcon {
+  width: 22px; height: 22px; border-radius: 5px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--ws-bg-subtle, #f3f4f6);
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+  flex-shrink: 0;
+}
+.sharedDot { display: inline-flex; align-items: center; flex-shrink: 0; }
+.rowNameText {
+  font-size: 13.5px; font-weight: 500; color: var(--ws-text, #24292f);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.rowVis { width: 200px; flex-shrink: 0; }
+.visPill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 2px 9px; border-radius: 4px;
+  font-size: 12.5px; font-weight: 500;
+  color: var(--ws-text-secondary, #57606a);
+  background: rgba(45,114,210,0.06);
+}
+
+.rowGear { width: 40px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+
+.loading {
+  flex: 1;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 10px; padding: 56px 24px;
+  color: var(--ws-text-tertiary, #8b949e); font-size: 13px;
+}

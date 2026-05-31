@@ -197,10 +197,16 @@ export default function MLPanel({ notebookId }: RailPanelBodyProps) {
   // (see docs/runbooks/m4-deploy.md "publicMetadata.workspaceId"
   // failure mode), so gating the query on it leaves the panel stuck
   // on the empty state.
+  // Notebook-origin only: this panel shows models the user created or
+  // imported through its own "Add" menu (POST /api/ml/models stamps
+  // created_from='notebook'). Models that materialized from Studio /
+  // SDK publish stay out — that's what "Import existing model" is for.
+  // Distinct query key from Studio's unfiltered list so the two caches
+  // don't collide; the keys.ml.models.all prefix still invalidates both.
   const modelsQuery = useQuery({
-    queryKey: keys.ml.models.all,
+    queryKey: keys.ml.models.byOrigin('notebook'),
     queryFn: async (): Promise<MLModel[]> => {
-      const res = await fetch('/api/ml/models');
+      const res = await fetch('/api/ml/models?createdFrom=notebook');
       if (!res.ok) return [];
       const data = await res.json().catch(() => null);
       return Array.isArray(data?.models) ? data.models : [];

@@ -40,6 +40,7 @@ function makeExternalVersion(over: {
     failureReason: null,
     algorithm: null,
     sourceType: over.sourceType ?? 'external',
+    externalMode: null,
     externalConfig: hasConfigOverride ? over.externalConfig! : {
       url: 'https://my-model.acme.com/predict',
       method: 'POST',

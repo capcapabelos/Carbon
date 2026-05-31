@@ -166,7 +166,7 @@ export default function ObjectsList({
     const from = page * PAGE_SIZE + 1;
     const to = page * PAGE_SIZE + objects.length;
     const totalLabel = total > 0
-      ? `~${total.toLocaleString()}`
+      ? `${total.toLocaleString()}`
       : '';
     return totalLabel ? `${from.toLocaleString()}–${to.toLocaleString()} of ${totalLabel}` : `${from.toLocaleString()}–${to.toLocaleString()}`;
   }, [objects.length, page, total, debouncedSearch]);
@@ -177,7 +177,7 @@ export default function ObjectsList({
         <div className={styles.sectionHeader}>
           <span className={styles.sectionTitle}>
             {objectTypeName} objects
-            <span className={styles.sectionCount}>{total > 0 ? `~${total.toLocaleString()}` : objects.length}</span>
+            <span className={styles.sectionCount}>{total > 0 ? `${total.toLocaleString()}` : objects.length}</span>
           </span>
         </div>
 

@@ -94,7 +94,7 @@ export default function CreateObjectWizard({
   const [submitting, setSubmitting] = useState(false);
   const [source, setSource] = useState<SourceSelection | null>(null);
   const [metadata, setMetadata] = useState<ObjectMetadata>({
-    name: '', pluralName: '', description: '', icon: 'cube', iconColor: '#2d72d2',
+    name: '', pluralName: '', description: '', icon: 'cube', iconColor: '#E07B39',
   });
   const [properties, setProperties] = useState<PropertyDef[]>([]);
   const [saveLocation, setSaveLocation] = useState<SaveLocation | null>(null);

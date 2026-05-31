@@ -1,0 +1,224 @@
+/* ═══════════════════════════════════════════════════════════════════
+   properties.module.css — grouped, collapsible Properties table
+   (all object types and their properties — Ontology Manager style)
+   ═══════════════════════════════════════════════════════════════════ */
+
+.container {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--ws-bg-elevated, #fff);
+}
+
+/* ── Toolbar ── */
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 20px;
+  border-bottom: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+  flex-shrink: 0;
+}
+
+.toolbarLeft { display: flex; align-items: center; gap: 12px; }
+.toolbarRight { display: flex; align-items: center; gap: 6px; }
+
+.checkAll { width: 15px; height: 15px; accent-color: #2d72d2; cursor: pointer; }
+
+.title { font-size: 14.5px; font-weight: 650; letter-spacing: 0.01em; color: var(--ws-text, #24292f); }
+
+.count {
+  font-size: 12px;
+  font-weight: 650;
+  color: #2d72d2;
+  background: rgba(45,114,210,0.08);
+  padding: 2px 9px;
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px; height: 32px;
+  border: none; border-radius: 4px;
+  background: transparent;
+  color: var(--ws-text-secondary, #57606a);
+  cursor: pointer;
+  transition: background 0.1s;
+}
+.iconBtn:hover { background: var(--ws-bg-hover, rgba(0,0,0,0.04)); }
+.iconBtnActive { background: var(--ws-bg-hover, rgba(0,0,0,0.06)); color: var(--ws-text, #24292f); }
+
+/* ── Search bar ── */
+.searchBar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+  background: var(--ws-bg-subtle, #fafbfc);
+}
+.searchIcon { display: flex; flex-shrink: 0; }
+.searchInput {
+  flex: 1; border: none; background: none;
+  font-size: 13px; font-family: inherit;
+  color: var(--ws-text, #24292f); outline: none;
+}
+.searchClear { border: none; background: none; color: var(--ws-text-tertiary, #8b949e); cursor: pointer; padding: 2px; display: flex; }
+
+/* ── Column header ── */
+.colHeader {
+  display: flex;
+  align-items: center;
+  padding: 9px 20px;
+  border-bottom: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+  background: var(--ws-bg-subtle, #fafbfc);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ws-text-tertiary, #8b949e);
+}
+
+/* shared column geometry (header + rows align to these) */
+.cCheck   { width: 36px; flex-shrink: 0; display: flex; align-items: center; }
+.cName    { flex: 1.5; min-width: 0; }
+.cStatus  { width: 132px; flex-shrink: 0; }
+.cVis     { width: 132px; flex-shrink: 0; }
+.cBacking { flex: 1; min-width: 0; }
+.cGear    { width: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+
+/* ── Body ── */
+.body { flex: 1; overflow-y: auto; display: flex; flex-direction: column; }
+
+/* ── Group header row ── */
+.groupRow {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 0 20px;
+  min-height: 46px;
+  border: none;
+  border-bottom: 1px solid var(--ws-border, rgba(0,0,0,0.05));
+  background: var(--ws-bg-subtle, #fafbfc);
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  flex-shrink: 0;
+  transition: background 0.08s;
+}
+.groupRow:hover { background: var(--ws-bg-hover, rgba(0,0,0,0.035)); }
+
+.groupMain { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+
+.groupIcon {
+  width: 26px; height: 26px; border-radius: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
+}
+
+.groupName {
+  font-size: 13.5px; font-weight: 650; color: var(--ws-text, #24292f);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.groupCount { font-size: 12.5px; font-weight: 500; color: var(--ws-text-tertiary, #8b949e); flex-shrink: 0; }
+
+.chevron {
+  color: var(--ws-text-tertiary, #8b949e);
+  transition: transform 0.15s ease;
+  transform: rotate(-90deg);
+}
+.chevronOpen { transform: rotate(0deg); }
+
+/* ── Property row ── */
+.row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 0 20px;
+  min-height: 48px;
+  border: none;
+  border-bottom: 1px solid var(--ws-border, rgba(0,0,0,0.04));
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  flex-shrink: 0;
+  transition: background 0.08s;
+}
+.row:hover { background: var(--ws-bg-hover, rgba(0,0,0,0.025)); }
+.row:focus-visible { outline: 2px solid #2d72d2; outline-offset: -2px; }
+
+.check { width: 15px; height: 15px; accent-color: #2d72d2; cursor: pointer; }
+
+/* Name cell */
+.nameCell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.typeIcon {
+  width: 22px; height: 22px; border-radius: 5px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--ws-bg-subtle, #f3f4f6);
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.06));
+  flex-shrink: 0;
+}
+.nameText {
+  font-size: 13.5px; font-weight: 500; color: var(--ws-text, #24292f);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.roleBadges { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+/* Status pill */
+.pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px; font-weight: 600;
+  padding: 2px 9px; border-radius: 4px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+/* Visibility */
+.vis { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; color: var(--ws-text-secondary, #57606a); }
+.visMuted { color: var(--ws-text-tertiary, #8b949e); }
+
+/* Backing column (mono) */
+.backing {
+  font-family: 'SF Mono', 'Menlo', 'Consolas', monospace;
+  font-size: 12px;
+  color: var(--ws-text-secondary, #57606a);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* hover affordance — right arrow appears on the row the cursor is over */
+.arrow {
+  opacity: 0;
+  transform: translateX(-3px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  color: var(--ws-text-secondary, #57606a);
+  display: flex;
+}
+.row:hover .arrow,
+.row:focus-visible .arrow { opacity: 1; transform: translateX(0); }
+
+/* ── Empty / loading ── */
+.empty {
+  flex: 1;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 14px; padding: 60px 24px; text-align: center;
+}
+.emptyIcon { display: flex; align-items: center; justify-content: center; opacity: 0.5; }
+.emptyText { font-size: 14px; font-weight: 550; letter-spacing: 0.01em; color: var(--ws-empty-text, #a06c74); }
+
+.loading {
+  flex: 1;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 10px; padding: 60px 24px;
+  color: var(--ws-text-tertiary, #8b949e); font-size: 13px;
+}
+
+/* Scoped spinner — CSS Modules hash the keyframe + class together so they bind
+   (a bare global `spin` keyframe is not defined on the Model Manager surface). */
+@keyframes pSpin { to { transform: rotate(360deg); } }
+.spinner { animation: pSpin 1s linear infinite; }

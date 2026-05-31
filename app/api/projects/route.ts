@@ -205,6 +205,25 @@ async function handleGET(request: NextRequest) {
     return NextResponse.json({ file: data || null });
   }
 
+  // ── Scope: files_by_type — list every active project_files row of a given
+  //    type across the workspace (RLS-scoped). Used by the Model Manager
+  //    Shared properties section to enumerate shared_property artifacts. ──
+  if (scope === 'files_by_type') {
+    const type = sp.get('type');
+    if (!type) return NextResponse.json({ error: 'type required' }, { status: 400 });
+    const { data, error } = await supabaseRLS
+      .from('project_files')
+      .select('id, name, type, metadata, project_id, parent_id, created_at')
+      .eq('type', type)
+      .eq('trash_status', 'active')
+      .order('created_at', { ascending: false });
+    if (error) {
+      console.error('[Projects API] files_by_type error:', error);
+      return NextResponse.json({ files: [] });
+    }
+    return NextResponse.json({ files: data || [] });
+  }
+
   // ── Scope: trashed_source_credentials — list credential ids whose
   //                                           source file is in trash ──
   // Used by IntegracionesClient/SourcesList to show a "trashed" badge
@@ -783,7 +802,7 @@ async function handlePOST(request: NextRequest) {
     return NextResponse.json({ error: 'projectId, name, fileType required' }, { status: 400 });
   }
 
-const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'object_type', 'object', 'graph', 'lineage', 'training_run', 'trained_model', 'workflow', 'dashboard', 'link_type', 'action_type', 'knowledge', 'source', 'sync', 'pipeline'];
+const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'object_type', 'object', 'graph', 'lineage', 'training_run', 'trained_model', 'workflow', 'dashboard', 'link_type', 'action_type', 'shared_property', 'knowledge', 'source', 'sync', 'pipeline', 'transform_path'];
   if (!validTypes.includes(fileType)) {
     return NextResponse.json({ error: `Invalid fileType. Must be: ${validTypes.join(', ')}` }, { status: 400 });
   }

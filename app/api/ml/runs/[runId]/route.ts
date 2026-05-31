@@ -65,7 +65,12 @@ export async function GET(
     // Resolve dataset name + file_id for the snapshot so the Overview's
     // "Input datasets" row shows a clickable label that deep-links to
     // the Datasets tab with that dataset pre-selected.
-    let snapshot = snapshotRes.data ?? null;
+    let snapshot:
+      | (NonNullable<typeof snapshotRes.data> & {
+          dataset_name?: string | null;
+          dataset_file_id?: string | null;
+        })
+      | null = snapshotRes.data ?? null;
     if (snapshot?.dataset_id) {
       const { data: ds } = await supabaseRLS
         .from('datasets')

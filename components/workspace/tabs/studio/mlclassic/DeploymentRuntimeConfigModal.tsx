@@ -32,21 +32,37 @@ interface Props {
   onStart: (cfg: DeploymentRuntimeConfig) => void | Promise<void>;
 }
 
-const DEFAULTS: DeploymentRuntimeConfig = {
+export const RUNTIME_CONFIG_DEFAULTS: DeploymentRuntimeConfig = {
   min_replicas: 0,
   max_replicas: 2,
 };
 
-const REPLICA_HARD_CAP = 20;
+export const REPLICA_HARD_CAP = 20;
+
+export interface RuntimeConfigValidity {
+  minInvalid: boolean;
+  maxInvalid: boolean;
+  rangeInvalid: boolean;
+  invalid: boolean;
+}
+
+/** Shared so the modal and the Live-inference wizard's runtime-config
+ *  step gate "Start" identically. */
+export function validateRuntimeConfig(cfg: DeploymentRuntimeConfig): RuntimeConfigValidity {
+  const minInvalid = !Number.isInteger(cfg.min_replicas) || cfg.min_replicas < 0;
+  const maxInvalid = !Number.isInteger(cfg.max_replicas) || cfg.max_replicas < 1;
+  const rangeInvalid = !minInvalid && !maxInvalid && cfg.max_replicas < cfg.min_replicas;
+  return { minInvalid, maxInvalid, rangeInvalid, invalid: minInvalid || maxInvalid || rangeInvalid };
+}
 
 export default function DeploymentRuntimeConfigModal({
   busy = false, initial, onClose, onStart,
 }: Props) {
   const [minReplicas, setMinReplicas] = useState<number>(
-    clampReplicas(initial?.min_replicas ?? DEFAULTS.min_replicas),
+    clampReplicas(initial?.min_replicas ?? RUNTIME_CONFIG_DEFAULTS.min_replicas),
   );
   const [maxReplicas, setMaxReplicas] = useState<number>(
-    clampReplicas(initial?.max_replicas ?? DEFAULTS.max_replicas),
+    clampReplicas(initial?.max_replicas ?? RUNTIME_CONFIG_DEFAULTS.max_replicas),
   );
 
   useEffect(() => {
@@ -57,10 +73,10 @@ export default function DeploymentRuntimeConfigModal({
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose, busy]);
 
-  const minInvalid = !Number.isInteger(minReplicas) || minReplicas < 0;
-  const maxInvalid = !Number.isInteger(maxReplicas) || maxReplicas < 1;
-  const rangeInvalid = !minInvalid && !maxInvalid && maxReplicas < minReplicas;
-  const invalid = minInvalid || maxInvalid || rangeInvalid;
+  const { minInvalid, maxInvalid, rangeInvalid, invalid } = validateRuntimeConfig({
+    min_replicas: minReplicas,
+    max_replicas: maxReplicas,
+  });
 
   const handleStart = useCallback(() => {
     if (invalid) return;
@@ -155,7 +171,7 @@ export default function DeploymentRuntimeConfigModal({
   );
 }
 
-function clampReplicas(n: number): number {
+export function clampReplicas(n: number): number {
   if (!Number.isFinite(n)) return 0;
   return Math.max(0, Math.min(REPLICA_HARD_CAP, Math.floor(n)));
 }

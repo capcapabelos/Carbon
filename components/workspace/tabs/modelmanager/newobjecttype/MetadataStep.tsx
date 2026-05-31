@@ -69,7 +69,7 @@ export default function MetadataStep({
           {/* Full IconColorPicker — same as ObjectTypeOverview */}
           <IconColorPicker
             icon={value.icon || 'cube'}
-            color={value.iconColor || '#2d72d2'}
+            color={value.iconColor || '#E07B39'}
             onChangeIcon={(icon) => update({ icon })}
             onChangeColor={(iconColor) => update({ iconColor })}
           />

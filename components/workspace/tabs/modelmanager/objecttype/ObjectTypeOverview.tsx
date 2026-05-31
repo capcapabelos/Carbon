@@ -23,8 +23,6 @@ interface Props {
   userId: string;
   onDeleted?: () => void;
   onFieldChanged?: (updates: Record<string, any>) => void;
-  onNavigateToTwin?: () => void;
-  twinSyncing?: boolean;
 }
 
 // ═══════════════════════════════════════════════════
@@ -226,7 +224,6 @@ function ServiceIcon({ service }: { service: string }) {
 
 export default function ObjectTypeOverview({
   objectType, properties, linkTypes, objectCount, userId, onDeleted, onFieldChanged,
-  onNavigateToTwin, twinSyncing,
 }: Props) {
   const { darkMode } = useDarkMode();
   const [selectedLinkType, setSelectedLinkType] = useState<LinkTypeData | null>(null);
@@ -316,24 +313,6 @@ export default function ObjectTypeOverview({
                 boxShadow: darkMode ? '0 4px 16px rgba(0,0,0,0.4)' : '0 4px 16px rgba(0,0,0,0.12)',
                 zIndex: 100, overflow: 'hidden',
               }}>
-                {/* Twin Config */}
-                <button
-                  onClick={() => { setShowActions(false); onNavigateToTwin?.(); }}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '10px 14px',
-                    border: 'none', background: 'transparent',
-                    color: 'var(--ws-text, #1c2127)',
-                    fontSize: 13, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left',
-                  }}
-                  onMouseEnter={e => { e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))'; }}
-                  onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
-                >
-                  {renderIconByName('graph', 14, 'currentColor')}
-                  {twinSyncing ? 'Syncing…' : 'Twin Sync Config'}
-                </button>
-
-                <div style={{ height: 1, background: 'var(--ws-border, rgba(0,0,0,0.06))' }} />
-
                 {/* Delete */}
                 <button
                   onClick={() => { setShowActions(false); setShowDeleteConfirm(true); }}

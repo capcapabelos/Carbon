@@ -23,6 +23,7 @@ export const keys = {
     all: ['ml'] as const,
     models: {
       all: ['ml', 'models'] as const,
+      byOrigin: (origin: string) => ['ml', 'models', 'origin', origin] as const,
       byWorkspace: (ws: string) => ['ml', 'models', ws] as const,
       detail: (ws: string, name: string) =>
         ['ml', 'models', ws, name] as const,

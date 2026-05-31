@@ -15,7 +15,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { toast } from 'sonner';
-import styles from '../graph.module.css';
+import styles from './createLinkModal.module.css';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import CreateLinkTypeWizard from '@/components/workspace/tabs/modelmanager/objecttype/CreateLinkTypeWizard';
 
@@ -329,17 +329,12 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
   if (step === 'pick_target' && selectedLinkType) {
     return (
       <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-        <div className={styles.modal} style={{ maxWidth: 560 }}>
+        <div className={styles.modal}>
           {/* Header */}
-          <div className={styles.modalHeader} style={{ padding: '14px 20px', gap: 10 }}>
+          <div className={styles.modalHeader}>
             <button
+              className={styles.modalBackBtn}
               onClick={() => { setStep('pick_link_type'); setSelectedLinkType(null); setSearchQuery(''); }}
-              style={{
-                width: 28, height: 28, borderRadius: 6,
-                border: '1px solid var(--ws-border, #e5e7eb)', background: 'var(--ws-bg-elevated, #fff)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                cursor: 'pointer', flexShrink: 0,
-              }}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary, #57606a)" strokeWidth="2" strokeLinecap="round">
                 <polyline points="15 18 9 12 15 6" />
@@ -349,10 +344,7 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
               <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
             </svg>
             <input
-              style={{
-                flex: 1, border: 'none', outline: 'none', fontSize: 13, background: 'transparent',
-                color: 'var(--ws-text, #1d1d1f)', fontFamily: 'inherit',
-              }}
+              className={styles.modalSearchInput}
               placeholder={`Search ${selectedLinkType.targetTypeName} objects…`}
               value={objectSearch}
               onChange={e => setObjectSearch(e.target.value)}
@@ -364,16 +356,8 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
           </div>
 
           {/* Context banner */}
-          <div style={{
-            padding: '10px 20px', borderBottom: '1px solid var(--ws-border, #eff1f3)',
-            display: 'flex', alignItems: 'center', gap: 8,
-            background: 'var(--ws-bg-subtle, #fafbfc)', fontSize: 12,
-          }}>
-            <div style={{
-              width: 22, height: 22, borderRadius: 5,
-              background: `${sourceNode.objectTypeColor}14`,
-              display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-            }}>
+          <div className={styles.contextBanner}>
+            <div className={styles.contextChipIcon} style={{ background: `${sourceNode.objectTypeColor}14` }}>
               {renderIconByName(sourceNode.objectTypeIcon || 'cube', 12, sourceNode.objectTypeColor)}
             </div>
             <span style={{ fontWeight: 600, color: sourceNode.objectTypeColor }}>{sourceNode.objectName}</span>
@@ -388,11 +372,7 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
               <path d="M0 5h22" stroke="var(--ws-text-tertiary, #94a3b8)" strokeWidth="1.5" strokeDasharray="3 2" />
               <path d="M20 2l5 3-5 3" fill="var(--ws-text-tertiary, #94a3b8)" />
             </svg>
-            <div style={{
-              width: 22, height: 22, borderRadius: 5,
-              background: `${selectedLinkType.targetTypeColor}14`,
-              display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-            }}>
+            <div className={styles.contextChipIcon} style={{ background: `${selectedLinkType.targetTypeColor}14` }}>
               {renderIconByName(selectedLinkType.targetTypeIcon || 'cube', 12, selectedLinkType.targetTypeColor)}
             </div>
             <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)' }}>
@@ -401,7 +381,7 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
           </div>
 
           {/* Objects list */}
-          <div style={{ maxHeight: 420, overflowY: 'auto', padding: '4px 0' }}>
+          <div className={styles.listScroll} style={{ maxHeight: 420 }}>
             {loadingObjects ? (
               <div className={styles.loadingCenter}>
                 <div className={styles.spinner} /> Loading objects…
@@ -419,7 +399,7 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
                     key={obj.id}
                     className={styles.modalObjectRow}
                     onClick={() => handleCreateLink(obj)}
-                    style={{ cursor: saving ? 'wait' : 'pointer' }}
+                    style={saving ? { cursor: 'wait' } : undefined}
                   >
                     <div className={styles.modalObjectIcon} style={{ background: `${selectedLinkType.targetTypeColor}18` }}>
                       {renderIconByName(selectedLinkType.targetTypeIcon || 'cube', 16, selectedLinkType.targetTypeColor)}
@@ -459,9 +439,9 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
   // ═══════════════════════════════════════════════════
   return (
     <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={styles.modal} style={{ maxWidth: 520, minHeight: 320 }}>
+      <div className={styles.modal} style={{ minHeight: 320 }}>
         {/* Header */}
-        <div className={styles.modalHeader} style={{ padding: '14px 20px', gap: 10 }}>
+        <div className={styles.modalHeader}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-tertiary, #8b949e)" strokeWidth="2" strokeLinecap="round">
             <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
           </svg>
@@ -478,16 +458,8 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
         </div>
 
         {/* Context banner */}
-        <div style={{
-          padding: '10px 20px', borderBottom: '1px solid var(--ws-border, #eff1f3)',
-          display: 'flex', alignItems: 'center', gap: 8,
-          background: 'var(--ws-bg-subtle, #fafbfc)', fontSize: 12,
-        }}>
-          <div style={{
-            width: 22, height: 22, borderRadius: 5,
-            background: `${sourceNode.objectTypeColor}14`,
-            display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-          }}>
+        <div className={styles.contextBanner}>
+          <div className={styles.contextChipIcon} style={{ background: `${sourceNode.objectTypeColor}14` }}>
             {renderIconByName(sourceNode.objectTypeIcon || 'cube', 12, sourceNode.objectTypeColor)}
           </div>
           <span style={{ fontWeight: 600, color: sourceNode.objectTypeColor }}>{sourceNode.objectName}</span>
@@ -496,7 +468,7 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
         </div>
 
         {/* Link types list */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: '4px 0' }}>
+        <div className={styles.listScroll}>
           {loadingLinkTypes ? (
             <div className={styles.loadingCenter}>
               <div className={styles.spinner} /> Loading link types…
@@ -524,22 +496,13 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
               return (
                 <div
                   key={`${linkType.id}-${direction}`}
+                  className={styles.linkTypeRow}
                   onClick={() => handleSelectLinkType(resolved)}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 12,
-                    padding: '12px 20px', cursor: 'pointer',
-                    borderBottom: '1px solid var(--ws-border, rgba(0,0,0,0.04))',
-                    transition: 'background 0.1s',
-                  }}
-                  onMouseEnter={e => (e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.03))')}
-                  onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
                 >
                   {/* Direction indicator */}
-                  <div style={{
-                    width: 36, height: 36, borderRadius: 8, flexShrink: 0,
+                  <div className={styles.linkTypeIcon} style={{
                     background: `${resolved.targetTypeColor}10`,
                     border: `1px solid ${resolved.targetTypeColor}25`,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
                   }}>
                     {renderIconByName(resolved.targetTypeIcon || 'cube', 18, resolved.targetTypeColor)}
                   </div>
@@ -560,19 +523,15 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
                   </div>
 
                   {/* Badges */}
-                  <span style={{
-                    fontSize: 9, fontWeight: 600, padding: '2px 6px', borderRadius: 3,
+                  <span className={styles.badge} style={{
                     background: 'var(--ws-bg-subtle, rgba(0,0,0,0.04))',
                     color: 'var(--ws-text-tertiary, #8b949e)',
-                    textTransform: 'uppercase', letterSpacing: '0.03em',
                   }}>
                     {cardinalityLabel(linkType.cardinality)}
                   </span>
-                  <span style={{
-                    fontSize: 9, fontWeight: 600, padding: '2px 6px', borderRadius: 3,
+                  <span className={styles.badge} style={{
                     background: method === 'fk' ? 'rgba(45,114,210,0.08)' : method === 'join_table' ? 'rgba(35,133,81,0.08)' : 'rgba(191,135,0,0.08)',
                     color: method === 'fk' ? '#2d72d2' : method === 'join_table' ? '#238551' : '#bf8700',
-                    textTransform: 'uppercase', letterSpacing: '0.03em',
                   }}>
                     {joinMethodLabel(method)}
                   </span>
@@ -592,17 +551,7 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
           <div style={{ fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}>
             {resolvedLinkTypes.length} link type{resolvedLinkTypes.length !== 1 ? 's' : ''} available
           </div>
-          <button
-            onClick={() => setStep('creating_link_type')}
-            style={{
-              padding: '7px 14px', fontSize: 12, fontWeight: 600, borderRadius: 6,
-              border: '1px solid var(--ws-border, #d0d7de)',
-              background: 'var(--ws-bg-elevated, #fff)',
-              color: 'var(--ws-text, #1d1d1f)',
-              cursor: 'pointer', fontFamily: 'inherit',
-              display: 'flex', alignItems: 'center', gap: 6,
-            }}
-          >
+          <button className={styles.newTypeBtn} onClick={() => setStep('creating_link_type')}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
               <path d="M12 5v14M5 12h14" />
             </svg>

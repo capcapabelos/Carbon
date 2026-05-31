@@ -9,11 +9,11 @@
 .listContainer {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   border: 1px solid var(--ws-border, rgba(0,0,0,0.06));
   border-radius: 10px;
   overflow: hidden;
-  margin: 20px 24px;
   background: var(--ws-bg-elevated, #fff);
 }
 

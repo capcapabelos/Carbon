@@ -46,9 +46,9 @@ import {
 import {
   MAX_VERSION_RACE_ATTEMPTS,
   nextVersionNumber,
-  registerVersion as registryRegisterVersion,
   registerVersionWithNumber,
 } from '@/lib/ml/registry/versions';
+import type { ModelSignature } from '@/lib/ml/registry';
 import {
   OperatorConfigError,
   validateOperatorExternalConfig,
@@ -110,6 +110,32 @@ async function runnerErrorResponse(runnerRes: Response): Promise<NextResponse> {
     { error: 'runner_error', message: `ml-runner: ${msg}` },
     { status: httpStatus },
   );
+}
+
+/** Best-effort projection of the adapter's `schema()` ({input, output}
+ *  JSON-Schema-ish, returned by /import/serialize) into a ModelSignature
+ *  so the version row carries field hints — Live Inference auto-fills the
+ *  request body and the Model API card lists inputs/outputs. Degrades to
+ *  empty for shapes it doesn't recognise (no regression — same as today). */
+function runnerSchemaToSignature(schema: unknown): ModelSignature {
+  const fields = (node: unknown): ModelSignature['inputs'] => {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return [];
+    const obj = node as Record<string, unknown>;
+    const props = obj.properties;
+    if (props && typeof props === 'object' && !Array.isArray(props)) {
+      return Object.entries(props as Record<string, unknown>).map(([name, spec]) => {
+        const t = spec && typeof spec === 'object' && typeof (spec as Record<string, unknown>).type === 'string'
+          ? (spec as Record<string, string>).type
+          : 'unknown';
+        return { name, type: t, optional: false };
+      });
+    }
+    if (typeof obj.type === 'string') return [{ name: 'value', type: obj.type, optional: false }];
+    return [];
+  };
+  if (!schema || typeof schema !== 'object') return { inputs: [], outputs: [] };
+  const s = schema as Record<string, unknown>;
+  return { inputs: fields(s.input), outputs: fields(s.output) };
 }
 
 export async function POST(
@@ -308,7 +334,7 @@ export async function POST(
       const { createHash } = await import('node:crypto');
       const sha256 = createHash('sha256').update(artifactBytes).digest('hex');
 
-      // ── 5. Stage + register + move (same shape as SDK path) ──
+      // ── 5. Stage the artifact (version-independent) ──────────
       const ws = ctx.workspaceId;
       const staged = await stageArtifactUpload(
         supabaseAdmin,
@@ -319,64 +345,97 @@ export async function POST(
       stagedPath = staged.stagedPath;
 
       const model = await createModelIfNotExists(supabaseAdmin, ws, nameOrId, ctx.userId);
+      const signature = runnerSchemaToSignature(runner.schema);
 
-      const version = await registryRegisterVersion(supabaseAdmin, {
-        modelId: model.id,
-        runId: null,
-        artifactUri: staged.stagedPath,
-        artifactHash: staged.sha256,
-        sizeBytes: staged.sizeBytes,
-        description: 'Imported from notebook',
-        createdBy: ctx.userId,
-      });
-
-      const finalPath = await moveStagedToCanonical(
-        supabaseAdmin, staged.stagedPath, ws, model.id, version.id,
-      );
-      stagedPath = null;
-
-      // ── 6. Upload adapter.py next to the model in the bucket ─
-      const adapterSourcePath = modelArtifactPath(ws, model.id, version.version, 'adapter.py');
-      const { error: uploadErr } = await supabaseAdmin.storage
-        .from(ML_BUCKETS.MODELS)
-        .upload(adapterSourcePath, new TextEncoder().encode(adapterSource), {
-          contentType: 'text/x-python',
-          upsert: true,
+      // ── 6. Register (status='validating') + finalize, symmetric
+      //    with the external branch: the row carries its adapter
+      //    identity + signature up-front and a non-'ready' status, so a
+      //    mid-flight failure flips it to 'failed' (hidden, unservable)
+      //    instead of leaving an orphan 'ready' row, and every write is
+      //    error-checked. The version number is needed for the canonical
+      //    paths, so we drive nextVersionNumber + registerVersionWithNumber
+      //    in the race-retry loop directly. ──
+      for (let attempt = 1; attempt <= MAX_VERSION_RACE_ATTEMPTS; attempt += 1) {
+        const versionNum = await nextVersionNumber(supabaseAdmin, model.id);
+        const adapterSourcePath = modelArtifactPath(ws, model.id, versionNum, 'adapter.py');
+        const result = await registerVersionWithNumber(supabaseAdmin, {
+          modelId: model.id,
+          version: versionNum,
+          runId: null,
+          artifactUri: staged.stagedPath,
+          artifactHash: staged.sha256,
+          sizeBytes: staged.sizeBytes,
+          signature,
+          adapterSourcePath,
+          adapterClassName: runner.adapter_class,
+          description: 'Imported from notebook',
+          createdBy: ctx.userId,
+          status: 'validating',
         });
-      if (uploadErr) {
-        throw new MLError(
-          'ARTIFACT_UPLOAD_FAILED',
-          `adapter.py upload failed: ${uploadErr.message}`,
+        if (!result.ok) continue; // version race — retry with a fresh number
+        const version = result.version;
+
+        try {
+          const finalPath = await moveStagedToCanonical(
+            supabaseAdmin, staged.stagedPath, ws, model.id, version.id,
+          );
+          stagedPath = null;
+
+          const { error: uploadErr } = await supabaseAdmin.storage
+            .from(ML_BUCKETS.MODELS)
+            .upload(adapterSourcePath, new TextEncoder().encode(adapterSource), {
+              contentType: 'text/x-python',
+              upsert: true,
+            });
+          if (uploadErr) {
+            throw new MLError(
+              'ARTIFACT_UPLOAD_FAILED',
+              `adapter.py upload failed: ${uploadErr.message}`,
+            );
+          }
+
+          // Promote to 'ready' + point at the canonical artifact. Checked
+          // — a silent UPDATE failure must not 201 a half-built row.
+          const { error: updErr } = await supabaseAdmin
+            .from('ml_model_versions')
+            .update({ artifact_uri: finalPath, status: 'ready' })
+            .eq('id', version.id);
+          if (updErr) {
+            throw new MLError(
+              'INTERNAL_ERROR',
+              `version finalize update failed: ${updErr.message}`,
+            );
+          }
+        } catch (finalizeErr) {
+          // Half-built row → mark failed so it stays hidden + unservable
+          // (mirrors the external branch). Best-effort; rethrow the cause.
+          await supabaseAdmin
+            .from('ml_model_versions')
+            .update({ status: 'failed' })
+            .eq('id', version.id)
+            .then(() => {}, () => {});
+          throw finalizeErr;
+        }
+
+        // Import succeeded — strongest proof the adapter file is still
+        // there, so reset the scan self-heal cooldown.
+        try {
+          await touchAdapterVerification(supabaseAdmin, notebook.id);
+        } catch {
+          // Non-fatal.
+        }
+
+        const freshVersion = await getVersionById(supabaseAdmin, version.id);
+        const freshModel = await getModelById(supabaseAdmin, model.id);
+        return NextResponse.json(
+          { version: freshVersion, model: freshModel },
+          { status: 201 },
         );
       }
 
-      // ── 7. Single UPDATE on the version row with canonical paths ─
-      await supabaseAdmin
-        .from('ml_model_versions')
-        .update({
-          artifact_uri: finalPath,
-          adapter_source_path: adapterSourcePath,
-          adapter_class_name: runner.adapter_class,
-        })
-        .eq('id', version.id);
-
-      // ── 8. Bump verification timestamp on the notebook row ──
-      // The import succeeded — that's the strongest possible proof
-      // the adapter file is still there, so reset the self-heal
-      // cooldown.
-      try {
-        await touchAdapterVerification(supabaseAdmin, notebook.id);
-      } catch {
-        // Non-fatal.
-      }
-
-      // ── 9. Re-fetch DTOs ───────────────────────────────────
-      const freshVersion = await getVersionById(supabaseAdmin, version.id);
-      const freshModel = await getModelById(supabaseAdmin, model.id);
-
       return NextResponse.json(
-        { version: freshVersion, model: freshModel },
-        { status: 201 },
+        { error: 'version_race_exhausted', message: 'Could not allocate a version number; retry.' },
+        { status: 503 },
       );
     } catch (err) {
       if (stagedPath) {

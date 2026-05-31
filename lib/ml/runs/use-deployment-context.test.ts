@@ -45,6 +45,7 @@ function makeVersion(over: Partial<ModelVersion> = {}): ModelVersion {
     failureReason: null,
     algorithm: null,
     sourceType: 'external',
+    externalMode: null,
     externalConfig: null,
     adapterSourcePath: null,
     adapterClassName: null,
@@ -349,6 +350,22 @@ describe('resolveModelApi — native source', () => {
       latestVersion: version,
     });
     expect(out.modelApiSource).toBe('undeclared');
+  });
+
+  it('uses latestVersion.signature on the native path with no run anchor (notebook-imported upload)', () => {
+    // runId === '' means there is no training run — a notebook-imported
+    // upload, whose schema lives on the version row. Project it so Live
+    // Inference auto-fills the request body and Model API lists fields.
+    const version = makeVersion({
+      signature: { inputs: [{ name: 'x', type: 'int' }], outputs: [] },
+    });
+    const out = resolveModelApi({
+      source: { kind: 'native', runId: '' },
+      runDetail: null,
+      latestVersion: version,
+    });
+    expect(out.modelApiSource).toBe('version-signature');
+    expect(out.modelApi.inputs.length).toBeGreaterThan(0);
   });
 });
 

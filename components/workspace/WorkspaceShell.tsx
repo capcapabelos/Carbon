@@ -333,7 +333,7 @@ const C: Record<string, string> = {
   home: '#007AFF', object: '#06B6D4', explorer: '#6366f1',
   graph: '#CF3F38', analysis: '#f59e0b',
   workflows: '#F59E0B', integrations: '#2D8659', 'ai-studio': '#FF2D92',
-  settings: '#8E8E93', files: '#4FC3F7', model: '#E07B39',
+  settings: '#8E8E93', files: '#E8A838', model: '#E07B39',
   search: '#6366f1', notifications: '#f59e0b',
   recents: '#78909C', ciro: '#10B981',
   twin: '#2d72d2',
@@ -735,12 +735,12 @@ function ToolRail({
     'pipelines': <BpIcon name="flow-branch" size={18} color={C.pipelines} />,
   };
 
-  const Btn = ({ icon: Icon, label, active, color, onClick, badge, customIcon }: { icon?: any; label: string; active?: boolean; color?: string; onClick: () => void; badge?: number; customIcon?: React.ReactNode }) => {
+  const Btn = ({ icon: Icon, label, active, color, onClick, badge, customIcon, noActiveBg }: { icon?: any; label: string; active?: boolean; color?: string; onClick: () => void; badge?: number; customIcon?: React.ReactNode; noActiveBg?: boolean }) => {
     const [h, setH] = useState(false);
     const ac = color || '#007AFF';
     return (
       <button onClick={onClick} onMouseEnter={() => setH(true)} onMouseLeave={() => setH(false)} aria-label={label} title={!expanded ? label : undefined}
-        style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '11px', width: expanded ? 'calc(100% - 12px)' : '38px', height: '38px', borderRadius: '10px', border: 'none', cursor: 'pointer', padding: expanded ? '0 12px' : '0px', fontFamily: 'inherit', justifyContent: expanded ? 'flex-start' : 'center', background: active ? `${ac}20` : h ? 'rgba(255,255,255,0.07)' : 'transparent', transition: `all 0.2s ${EASE}`, margin: expanded ? '0 6px' : '0px' }}>
+        style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '11px', width: expanded ? 'calc(100% - 12px)' : '38px', height: '38px', borderRadius: '10px', border: 'none', cursor: 'pointer', padding: expanded ? '0 12px' : '0px', fontFamily: 'inherit', justifyContent: expanded ? 'flex-start' : 'center', background: active && !noActiveBg ? `${ac}20` : h ? 'rgba(255,255,255,0.07)' : 'transparent', transition: `all 0.2s ${EASE}`, margin: expanded ? '0 6px' : '0px' }}>
         {active && <div style={{ position: 'absolute', left: expanded ? '-6px' : '-8px', width: '3px', height: '18px', borderRadius: '0 3px 3px 0', background: ac, boxShadow: `0 0 10px ${ac}60` }} />}
         {customIcon ? (
           <div style={{ width: 22, height: 22, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: active ? ac : h ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.4)', transition: `color 0.15s ${EASE}` }}>{customIcon}</div>
@@ -770,7 +770,7 @@ function ToolRail({
         <Div />
         {/* ── Fixed: Files (always visible, like Palantir's "Files") ── */}
         <Label text="Files" />
-        <Btn label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} customIcon={<BpIcon name="folder-open" size={18} color={currentView.type === 'files' ? C.files : undefined} />} />
+        <Btn label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} noActiveBg customIcon={<BpIcon name="folder-open" size={18} color={currentView.type === 'files' ? C.files : undefined} />} />
         <Btn label="Organization" active={currentView.type === 'organization'} color={C.organization} onClick={onOpenOrganization} customIcon={<BpIcon name="people" size={18} color={currentView.type === 'organization' ? C.organization : undefined} />} />
         {/* ── Applications button (3×3 grid icon) ── */}
         <Btn label="Applications" active={false} color="#8E8E93" onClick={onOpenAppsModal} customIcon={<BpIcon name="layout-grid" size={18} />} />

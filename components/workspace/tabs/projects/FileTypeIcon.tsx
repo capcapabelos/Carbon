@@ -52,6 +52,7 @@ export const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
   link:          { bp: 'link',         color: '#6366f1' },
   link_type:     { bp: 'link',         color: '#2d72d2' },
   action_type:   { bp: 'take-action',  color: '#5c7080' },
+  shared_property: { bp: 'globe-network', color: '#9179f2' },
   object_type:   { bp: 'cube',         color: '#E07B39' },
   object:        { bp: 'symbol-circle',color: '#06B6D4' },
   graph:         { bp: 'graph',        color: '#2d72d2' },

@@ -1,0 +1,136 @@
+/* ═══════════════════════════════════════════════════════════════════
+   sharedproperty.module.css — controls for the Create Shared Property
+   wizard (base-type select, toggles, visibility pill, help dots).
+   The modal shell / steps / footer / text inputs reuse modelmanager.module.css.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.field { margin-bottom: 20px; }
+
+.labelRow { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.label { font-size: 12px; font-weight: 600; color: var(--ws-text-secondary, #57606a); }
+.optional { font-size: 12px; font-weight: 400; color: var(--ws-text-tertiary, #8b949e); }
+
+.help {
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--ws-text-quaternary, #b1bac4);
+  cursor: help;
+}
+.help:hover { color: var(--ws-text-tertiary, #8b949e); }
+
+/* ── Full-width select trigger (base type, value type) ── */
+.selectWrap { position: relative; }
+.select {
+  width: 100%;
+  display: flex; align-items: center; gap: 8px;
+  padding: 9px 12px;
+  border-radius: 3px;
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.12));
+  background: var(--ws-input-bg, #fff);
+  font-size: 14px; font-family: inherit;
+  color: var(--ws-text, #24292f);
+  cursor: pointer;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.select:hover { border-color: var(--ws-border-strong, #aab3bc); }
+.selectOpen { border-color: #2d72d2; box-shadow: 0 0 0 1px #2d72d2; }
+.selectText { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.selectPlaceholder { flex: 1; text-align: left; color: var(--ws-text-quaternary, #b1bac4); }
+.chevron { flex-shrink: 0; color: var(--ws-text-tertiary, #8b949e); transition: transform 0.15s ease; }
+.chevronOpen { transform: rotate(180deg); }
+
+/* ── Dropdown ── */
+.dropdown {
+  position: absolute; top: 100%; left: 0; right: 0; z-index: 50;
+  margin-top: 4px;
+  background: var(--ws-bg-elevated, #fff);
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.12));
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--ws-shadow-heavy, rgba(0,0,0,0.12));
+  max-height: 300px; overflow-y: auto;
+  padding: 4px 0;
+}
+.group {
+  padding: 7px 14px 4px;
+  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+  color: var(--ws-text-tertiary, #8b949e);
+}
+.option {
+  width: 100%;
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 14px;
+  border: none; background: transparent;
+  font-size: 13px; color: var(--ws-text, #24292f);
+  cursor: pointer; text-align: left; font-family: inherit;
+}
+.option:hover { background: var(--ws-bg-hover, rgba(0,0,0,0.04)); }
+.optionActive { background: rgba(45,114,210,0.08); font-weight: 600; }
+.optionLabel { flex: 1; }
+.optionCheck { margin-left: auto; flex-shrink: 0; }
+.empty { padding: 16px 14px; text-align: center; font-size: 12px; color: var(--ws-text-tertiary, #8b949e); }
+
+/* ── Toggle switch ── */
+.toggleRow { display: flex; align-items: center; gap: 14px; padding: 4px 0; }
+.toggleMain { flex: 1; min-width: 0; }
+.toggle {
+  position: relative;
+  width: 38px; height: 22px;
+  border: none; border-radius: 11px; padding: 0;
+  background: var(--ws-border-strong, #cbd5e0);
+  cursor: pointer; flex-shrink: 0;
+  transition: background 0.15s ease;
+}
+.toggleOn { background: #2d72d2; }
+.toggleThumb {
+  position: absolute; top: 2px; left: 2px;
+  width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.25);
+  transition: transform 0.15s ease;
+}
+.toggleOn .toggleThumb { transform: translateX(16px); }
+
+/* ── Visibility compact pill ── */
+.visWrap { position: relative; display: inline-block; }
+.visBtn {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.12));
+  background: var(--ws-bg-subtle, #f6f8fa);
+  font-size: 13px; font-weight: 500; font-family: inherit;
+  color: var(--ws-text, #24292f);
+  cursor: pointer;
+  transition: border-color 0.12s ease;
+}
+.visBtn:hover { border-color: var(--ws-border-strong, #aab3bc); }
+.visBtnOpen { border-color: #2d72d2; box-shadow: 0 0 0 1px #2d72d2; }
+.visDropdown {
+  position: absolute; top: 100%; left: 0; z-index: 50;
+  margin-top: 4px; min-width: 200px;
+  background: var(--ws-bg-elevated, #fff);
+  border: 1px solid var(--ws-border, rgba(0,0,0,0.12));
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--ws-shadow-heavy, rgba(0,0,0,0.12));
+  padding: 4px 0;
+}
+.visOptionSub { font-size: 11px; color: var(--ws-text-tertiary, #8b949e); margin-top: 1px; }
+
+/* ── Require values description (muted) ── */
+.requireDesc {
+  font-size: 12px; line-height: 1.55;
+  color: var(--ws-text-tertiary, #8b949e);
+  margin: 0 0 12px;
+}
+
+/* ── Backdrop for closing dropdowns ── */
+.backdrop { position: fixed; inset: 0; z-index: 40; }
+
+/* ── Skip button (footer, left) ── */
+.skipBtn {
+  margin-right: auto;
+  padding: 8px 4px;
+  border: none; background: none;
+  color: var(--ws-text-secondary, #57606a);
+  font-size: 13px; font-weight: 500; font-family: inherit;
+  cursor: pointer;
+}
+.skipBtn:hover { color: var(--ws-text, #24292f); text-decoration: underline; }

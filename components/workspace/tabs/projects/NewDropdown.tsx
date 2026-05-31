@@ -19,7 +19,7 @@ import { renderDatasetIcon } from '@/lib/icons/dataset';
 // ============================================================================
 
 export interface NewItemAction {
-  type: 'folder' | 'file' | 'link' | 'dataset' | 'notebook' | 'upload' | 'object_type' | 'action_type' | 'page';
+  type: 'folder' | 'file' | 'link' | 'dataset' | 'notebook' | 'upload' | 'object_type' | 'action_type' | 'shared_property' | 'page';
   name?: string;
   url?: string;
 }
@@ -43,7 +43,7 @@ const CATEGORIES = [
 
 interface DropdownItem {
   id: string;
-  icon: 'folder' | 'link' | 'upload' | 'dataset' | 'notebook' | 'object_type' | 'action_type' | 'page';
+  icon: 'folder' | 'link' | 'upload' | 'dataset' | 'notebook' | 'object_type' | 'action_type' | 'shared_property' | 'page';
   name: string;
   desc: string;
   category: string[];
@@ -92,6 +92,12 @@ const ITEMS: DropdownItem[] = [
     desc: 'Configure a reusable action that users can execute on your ontology.',
     category: ['all', 'app', 'automation'],
     action: 'action_type',
+  },
+  {
+    id: 'shared_property', icon: 'shared_property', name: 'Shared property',
+    desc: 'Define a reusable property that can be shared across object types.',
+    category: ['all', 'data', 'models'],
+    action: 'shared_property',
   },
   {
     id: 'notebook', icon: 'notebook', name: 'Notebook',
@@ -157,6 +163,15 @@ function ItemIcon({ type }: { type: string }) {
           <path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" />
           <path d="M11 2v4h3.5" />
           <path d="M7 9h4M7 12h2" />
+        </svg>
+      );
+    case 'shared_property':
+      return (
+        <svg className={styles.newDropdownItemIcon} viewBox="0 0 18 18" fill="none" stroke="#9179f2" strokeWidth="1.5">
+          <circle cx="9" cy="4.5" r="2" />
+          <circle cx="4" cy="13" r="2" />
+          <circle cx="14" cy="13" r="2" />
+          <path d="M9 6.5L5 11M9 6.5l4 4.5" />
         </svg>
       );
     default:

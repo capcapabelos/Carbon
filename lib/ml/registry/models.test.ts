@@ -43,6 +43,7 @@ describe('createModel', () => {
       createdBy: 'user_abc',
       createdAt: '2026-05-02T00:00:00.000Z',
       updatedAt: '2026-05-02T00:00:00.000Z',
+      createdFrom: 'studio',
     });
     expect(fake.inserts).toHaveLength(1);
     expect(fake.inserts[0].table).toBe('ml_registered_models');
@@ -51,7 +52,19 @@ describe('createModel', () => {
       name: 'churn',
       description: 'churn predictor',
       created_by: 'user_abc',
+      created_from: 'studio',
     });
+  });
+
+  it('stamps created_from=notebook when the panel route asks for it', async () => {
+    const fake = makeFakeDb();
+    const model = await createModel(fake.client, {
+      workspaceId: 'ws-1',
+      name: 'from-notebook',
+      createdFrom: 'notebook',
+    });
+    expect(model.createdFrom).toBe('notebook');
+    expect(fake.inserts[0].payload).toMatchObject({ created_from: 'notebook' });
   });
 
   it('null-coerces missing description and createdBy', async () => {
@@ -203,6 +216,21 @@ describe('listModels', () => {
     // limit=0 → clamped to 1
     const oneRow = await listModels(fake.client, { workspaceId: 'ws-1', limit: 0 });
     expect(oneRow).toHaveLength(1);
+  });
+
+  it('filters by created_from when provided (notebook panel scope)', async () => {
+    const fake = makeFakeDb({
+      ml_registered_models: [
+        { id: 'm-nb', workspace_id: 'ws-1', name: 'a', description: null, created_by: null, created_at: 't', updated_at: '2026-02-01', created_from: 'notebook' },
+        { id: 'm-st', workspace_id: 'ws-1', name: 'b', description: null, created_by: null, created_at: 't', updated_at: '2026-01-01', created_from: 'studio' },
+      ],
+    });
+
+    const notebookOnly = await listModels(fake.client, { workspaceId: 'ws-1', createdFrom: 'notebook' });
+    expect(notebookOnly.map((m) => m.id)).toEqual(['m-nb']);
+
+    const all = await listModels(fake.client, { workspaceId: 'ws-1' });
+    expect(all.map((m) => m.id)).toEqual(['m-nb', 'm-st']);
   });
 
   it('wraps DB errors as MODEL_LIST_FAILED', async () => {

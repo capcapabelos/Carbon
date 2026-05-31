@@ -18,6 +18,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { renderIconByName } from './IconColorPicker';
+import { toCanonicalName, getBaseType } from '@/lib/types/base-types';
 
 // ── Canonical accent colors ────────────────────────────────────────────
 export const PK_GOLD     = '#c9a227';
@@ -188,6 +189,11 @@ export function IdBadge({ size = DEFAULT_SIZE }: { size?: number }) {
 
 export function formatTypeLabel(t: string | null | undefined): string {
   if (!t) return 'Unknown';
-  const s = t.replace(/_/g, ' ').trim();
-  return s.charAt(0).toUpperCase() + s.slice(1);
+  // Resolve to the exact catalog name (handles aliases + any casing, e.g.
+  // 'STRING'/'varchar' → 'String', 'timestamptz' → 'Timestamp').
+  const canonical = toCanonicalName(t);
+  if (getBaseType(canonical)) return canonical;
+  // Unknown type — normalize casing: first letter upper, the rest lower.
+  const s = canonical.replace(/_/g, ' ').trim();
+  return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 }

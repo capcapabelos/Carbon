@@ -20,10 +20,11 @@
 //      dataset snapshot (deriveModelApi). Same code path the Overview
 //      tab uses, so the two views can't diverge.
 
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import wiz from '@/app/(app)/[slug]/integraciones/integrations.module.css';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { keys } from '@/lib/query/keys';
 import type {
   DeploymentState,
@@ -37,6 +38,10 @@ import {
 import type { ModelApi } from '@/lib/ml/ui/overview-derivations';
 import DeploymentRuntimeConfigModal, {
   type DeploymentRuntimeConfig,
+  RUNTIME_CONFIG_DEFAULTS,
+  REPLICA_HARD_CAP,
+  clampReplicas,
+  validateRuntimeConfig,
 } from './DeploymentRuntimeConfigModal';
 
 const DEFAULT_DEPLOY_ALIAS = '@production';
@@ -713,6 +718,96 @@ function ConfirmStopDeploymentDialog({
   );
 }
 
+/** Shared deploy mutation: publish-from-run if needed → POST /deploy →
+ *  invalidate + toast the probe result. Returns true when the deploy POST
+ *  succeeded (the alias is bound), false on any error. Used by both the
+ *  Deployment-details "Start deployment" CTA and the Live Inference
+ *  wizard's runtime-config step, so the deploy logic stays single-source. */
+function useDeployAlias({ modelId, latestVersion, runId }: {
+  modelId: string | null;
+  latestVersion: ModelVersion | null;
+  runId: string | null;
+}): { deploy: (cfg: DeploymentRuntimeConfig) => Promise<boolean>; deploying: boolean } {
+  const qc = useQueryClient();
+  const [deploying, setDeploying] = useState(false);
+  const deploy = useCallback(async (cfg: DeploymentRuntimeConfig): Promise<boolean> => {
+    if (!modelId) return false;
+    setDeploying(true);
+    try {
+      // Idempotent publish/self-heal when we have a runId (native auto-publish).
+      let versionToDeploy = latestVersion;
+      if (runId) {
+        const pubRes = await fetch(
+          `/api/ml/models/${encodeURIComponent(modelId)}/versions/from-run`,
+          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ runId }) },
+        );
+        if (!pubRes.ok) {
+          const body = await pubRes.json().catch(() => ({} as any));
+          throw new Error(body?.message || body?.error || `publish failed (${pubRes.status})`);
+        }
+        const pubData = await pubRes.json();
+        versionToDeploy = pubData.version as ModelVersion;
+        await qc.invalidateQueries({ queryKey: keys.ml.versions.list(modelId) });
+      }
+      if (!versionToDeploy) throw new Error('No version available to deploy.');
+
+      const res = await fetch(
+        `/api/ml/models/${encodeURIComponent(modelId)}/deploy`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            version: versionToDeploy.version,
+            alias: DEFAULT_DEPLOY_ALIAS,
+            resources: { min_replicas: cfg.min_replicas, max_replicas: cfg.max_replicas },
+          }),
+        },
+      );
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({} as any));
+        throw new Error(body?.message || body?.error || `deploy failed (${res.status})`);
+      }
+      const data = await res.json();
+      const probe = data?.probe;
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: keys.ml.aliases.list(modelId) }),
+        qc.invalidateQueries({ queryKey: keys.ml.versions.list(modelId) }),
+      ]);
+      if (probe?.status === 'ok') {
+        toast.success(`${DEFAULT_DEPLOY_ALIAS} → v${versionToDeploy.version}`, {
+          description: 'Deployment is ready to serve predictions.',
+          duration: 3500,
+        });
+      } else {
+        toast.error('Deployment probe failed', {
+          description: probe?.error ?? 'See deployment details for the runtime error.',
+          duration: 6000,
+        });
+      }
+      return true;
+    } catch (err) {
+      toast.error('Deploy failed', {
+        description: err instanceof Error ? err.message : String(err),
+        duration: 5000,
+      });
+      return false;
+    } finally {
+      setDeploying(false);
+    }
+  }, [modelId, latestVersion, runId, qc]);
+  return { deploy, deploying };
+}
+
+/** Persisted runtime config from a bound alias's `resources`, or null. */
+function persistedResourcesOf(alias: ModelAlias | null): DeploymentRuntimeConfig | null {
+  const r = alias?.resources;
+  if (!r) return null;
+  const min = typeof r.min_replicas === 'number' ? r.min_replicas : null;
+  const max = typeof r.max_replicas === 'number' ? r.max_replicas : null;
+  if (min == null || max == null) return null;
+  return { min_replicas: min, max_replicas: max };
+}
+
 interface DeploymentDetailsCardProps {
   /** Resolved model id (== run.model_id when present). Null until the
    *  run-detail fetch surfaces it. */
@@ -740,7 +835,7 @@ function DeploymentDetailsCard({
 }: DeploymentDetailsCardProps) {
   const qc = useQueryClient();
   const [showModal, setShowModal] = useState(false);
-  const [deploying, setDeploying] = useState(false);
+  const { deploy, deploying } = useDeployAlias({ modelId, latestVersion, runId });
 
   // Can-deploy logic: a version exists → deploy directly; otherwise we
   // can auto-publish from a succeeded run.
@@ -756,98 +851,22 @@ function DeploymentDetailsCard({
           ? `Deploy v${latestVersion.version} to ${DEFAULT_DEPLOY_ALIAS}`
           : `Publish & deploy current run to ${DEFAULT_DEPLOY_ALIAS}`;
 
+  // The runtime-config modal closes immediately; the in-flight deploy is
+  // reflected on the panel's primary button (spinner + "Starting…"). The
+  // deploy mutation itself lives in the shared useDeployAlias hook.
   const handleStart = useCallback(async (cfg: DeploymentRuntimeConfig) => {
-    if (!modelId) return;
-    // Close the modal immediately — the in-flight deployment is reflected
-    // on the panel's "Start deployment" button (spinner + "Starting…").
     setShowModal(false);
-    setDeploying(true);
-    try {
-      // Always run the publish/self-heal step when we have a runId.
-      // The endpoint is idempotent: if a version already exists for this
-      // run, it's returned as-is. If the existing row points at a stale
-      // (non-canonical) artifact location, the endpoint copies the model
-      // to the canonical path and updates the row before returning.
-      let versionToDeploy = latestVersion;
-      if (runId) {
-        const pubRes = await fetch(
-          `/api/ml/models/${encodeURIComponent(modelId)}/versions/from-run`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ runId }),
-          },
-        );
-        if (!pubRes.ok) {
-          const body = await pubRes.json().catch(() => ({} as any));
-          throw new Error(body?.message || body?.error || `publish failed (${pubRes.status})`);
-        }
-        const pubData = await pubRes.json();
-        versionToDeploy = pubData.version as ModelVersion;
-        await qc.invalidateQueries({ queryKey: keys.ml.versions.list(modelId) });
-      }
-      if (!versionToDeploy) {
-        throw new Error('No version available to deploy.');
-      }
-
-      const res = await fetch(
-        `/api/ml/models/${encodeURIComponent(modelId)}/deploy`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            version: versionToDeploy.version,
-            alias: DEFAULT_DEPLOY_ALIAS,
-            resources: {
-              min_replicas: cfg.min_replicas,
-              max_replicas: cfg.max_replicas,
-            },
-          }),
-        },
-      );
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({} as any));
-        throw new Error(body?.message || body?.error || `deploy failed (${res.status})`);
-      }
-      const data = await res.json();
-      const probe = data?.probe;
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: keys.ml.aliases.list(modelId) }),
-        qc.invalidateQueries({ queryKey: keys.ml.versions.list(modelId) }),
-      ]);
-      if (probe?.status === 'ok') {
-        toast.success(`${DEFAULT_DEPLOY_ALIAS} → v${versionToDeploy.version}`, {
-          description: 'Deployment is ready to serve predictions.',
-          duration: 3500,
-        });
-      } else {
-        toast.error('Deployment probe failed', {
-          description: probe?.error ?? 'See deployment details for the runtime error.',
-          duration: 6000,
-        });
-      }
-    } catch (err) {
-      toast.error('Deploy failed', {
-        description: err instanceof Error ? err.message : String(err),
-        duration: 5000,
-      });
-    } finally {
-      setDeploying(false);
-    }
-  }, [modelId, latestVersion, runId, qc]);
+    await deploy(cfg);
+  }, [deploy]);
 
   // Persisted runtime config — present once the user has deployed at
   // least once. Drives the split between "first-time configure" flow
   // (Start opens modal) and "subsequent runs" flow (Start deploys
   // directly with stored resources, settings cog opens editor).
-  const persistedResources: DeploymentRuntimeConfig | null = useMemo(() => {
-    const r = currentAlias?.resources;
-    if (!r) return null;
-    const min = typeof r.min_replicas === 'number' ? r.min_replicas : null;
-    const max = typeof r.max_replicas === 'number' ? r.max_replicas : null;
-    if (min == null || max == null) return null;
-    return { min_replicas: min, max_replicas: max };
-  }, [currentAlias?.resources]);
+  const persistedResources = useMemo(
+    () => persistedResourcesOf(currentAlias),
+    [currentAlias],
+  );
   const hasPersistedConfig = persistedResources != null;
 
   // ── Stop deployment ──
@@ -1067,11 +1086,27 @@ interface LiveInferenceProps {
    *  `input_df` (Python runner contract); external uses `instances`
    *  (Path A proxy contract). */
   sourceKind: 'native' | 'external';
+  /** Deployment context for the Get-started wizard's runtime-config step:
+   *  whether the model is already live + the deploy mutation inputs. */
+  modelId: string | null;
+  latestVersion: ModelVersion | null;
+  currentAlias: ModelAlias | null;
+  runId: string | null;
 }
 
-function LiveInferenceCard({ modelApi, modelName, aliasName, sourceKind }: LiveInferenceProps) {
+function LiveInferenceCard({
+  modelApi, modelName, aliasName, sourceKind, modelId, latestVersion, currentAlias, runId,
+}: LiveInferenceProps) {
   const [input, setInput] = useState(() => buildDefaultInput(modelApi, sourceKind));
   const [wizardOpen, setWizardOpen] = useState(false);
+  const { deploy, deploying } = useDeployAlias({ modelId, latestVersion, runId });
+  // "Live" = an alias is bound and running/starting. Drives whether the
+  // wizard leads with Runtime configuration (not live) or jumps straight
+  // to the integration method (already live).
+  const isLive =
+    currentAlias?.deploymentState === 'ready'
+    || currentAlias?.deploymentState === 'starting';
+  const persistedResources = persistedResourcesOf(currentAlias);
 
   return (
     <section className={wiz.wizCard}>
@@ -1109,6 +1144,10 @@ function LiveInferenceCard({ modelApi, modelName, aliasName, sourceKind }: LiveI
           onClose={() => setWizardOpen(false)}
           modelName={modelName}
           aliasName={aliasName}
+          isLive={isLive}
+          persistedResources={persistedResources}
+          deploy={deploy}
+          deploying={deploying}
         />
       )}
     </section>
@@ -1127,10 +1166,12 @@ function LiveInferenceCard({ modelApi, modelName, aliasName, sourceKind }: LiveI
 // ─────────────────────────────────────────────────────────────────
 
 
-type StepId = 'integration-method' | 'configuration' | 'publish-function' | 'connection-setup';
+type StepId = 'runtime-config' | 'integration-method' | 'configuration' | 'publish-function' | 'connection-setup';
 type IntegrationMethod = 'node-app' | 'developer';
 type DeveloperAppType = 'user-facing' | 'backend';
 type SnippetLanguage = 'typescript' | 'python' | 'curl';
+type ProcessingMethod = 'multiple-row' | 'single-row';
+type ConfigWorkflow = 'write-to-ontology' | 'not-sure';
 
 
 // Catalog of every step the wizard can render. Which subset is shown
@@ -1138,6 +1179,7 @@ type SnippetLanguage = 'typescript' | 'python' | 'curl';
 // method — Developer collapses to a 2-step flow because there's nothing
 // to configure or publish (the endpoint already exists).
 const STEP_CATALOG: Record<StepId, { label: string }> = {
+  'runtime-config':     { label: 'Runtime configuration' },
   'integration-method': { label: 'Integration method' },
   'configuration':      { label: 'Configuration' },
   'publish-function':   { label: 'Publish function' },
@@ -1145,30 +1187,58 @@ const STEP_CATALOG: Record<StepId, { label: string }> = {
 };
 
 
-function visibleStepsFor(method: IntegrationMethod | null): StepId[] {
+// When the model isn't live yet the wizard leads with a Runtime
+// configuration step (scaling + Start) — you can't integrate against an
+// endpoint that isn't serving. Once started it continues to the
+// integration method. An already-live model skips straight to it.
+function visibleStepsFor(method: IntegrationMethod | null, needsRuntimeConfig: boolean): StepId[] {
   // Developer integration is a 2-step flow: pick the method, then see
   // how to connect. No configuration / publish stage is required because
   // the live endpoint at /api/ml/predict/<name>@<alias> already exists.
-  if (method === 'developer') {
-    return ['integration-method', 'connection-setup'];
-  }
-  // null (nothing picked yet) or node-app: full 4-step flow. The Node
-  // app path is still scaffolded; its 3 last steps are placeholders.
-  return ['integration-method', 'configuration', 'publish-function', 'connection-setup'];
+  // null (nothing picked yet) or node-app: full flow with scaffolded
+  // configuration / publish placeholders.
+  const tail: StepId[] = method === 'developer'
+    ? ['integration-method', 'connection-setup']
+    : ['integration-method', 'configuration', 'publish-function', 'connection-setup'];
+  return needsRuntimeConfig ? ['runtime-config', ...tail] : tail;
 }
 
 
 function LiveInferenceWizard({
-  onClose, modelName, aliasName,
+  onClose, modelName, aliasName, isLive, persistedResources, deploy, deploying,
 }: {
   onClose: () => void;
   modelName: string | null;
   aliasName: string | null;
+  isLive: boolean;
+  persistedResources: DeploymentRuntimeConfig | null;
+  deploy: (cfg: DeploymentRuntimeConfig) => Promise<boolean>;
+  deploying: boolean;
 }) {
-  const [stepId, setStepId] = React.useState<StepId>('integration-method');
+  // Frozen at open so the step rail stays stable once the user starts the
+  // deployment from inside the wizard (isLive flips true mid-flow).
+  const [needsRuntimeConfig] = React.useState(!isLive);
+  const [stepId, setStepId] = React.useState<StepId>(
+    needsRuntimeConfig ? 'runtime-config' : 'integration-method',
+  );
   const [method, setMethod] = React.useState<IntegrationMethod | null>(null);
   const [appType, setAppType] = React.useState<DeveloperAppType>('user-facing');
   const [language, setLanguage] = React.useState<SnippetLanguage>('typescript');
+  const [runtimeCfg, setRuntimeCfg] = React.useState<DeploymentRuntimeConfig>(
+    persistedResources ?? RUNTIME_CONFIG_DEFAULTS,
+  );
+  // Node-app Configuration step (step 2). Lifted so the choices survive
+  // back/forward navigation through the wizard.
+  const [processingMethod, setProcessingMethod] = React.useState<ProcessingMethod>('multiple-row');
+  const [configWorkflow, setConfigWorkflow] = React.useState<ConfigWorkflow>('write-to-ontology');
+  const [inputObjectType, setInputObjectType] = React.useState('');
+  const [outputObjectType, setOutputObjectType] = React.useState('');
+  // Node-app Publish function step (step 3).
+  const [functionName, setFunctionName] = React.useState('');
+  const [apiName, setApiName] = React.useState('');
+  const [rowWiseProcessing, setRowWiseProcessing] = React.useState(true);
+  const [functionPublished, setFunctionPublished] = React.useState(false);
+  const [publishing, setPublishing] = React.useState(false);
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1182,10 +1252,10 @@ function LiveInferenceWizard({
   // collapse/expand. If the current step no longer exists in the new
   // visible list, snap back to step 1 (the only one guaranteed to be
   // present in every flow).
-  const visibleSteps = visibleStepsFor(method);
+  const visibleSteps = visibleStepsFor(method, needsRuntimeConfig);
   React.useEffect(() => {
     if (!visibleSteps.includes(stepId)) {
-      setStepId('integration-method');
+      setStepId(visibleSteps[0]);
     }
     // visibleSteps is recomputed each render but identity-stable for
     // the same method; depend on method to keep this effect cheap.
@@ -1195,15 +1265,57 @@ function LiveInferenceWizard({
   const isLastStep = currentIndex === visibleSteps.length - 1;
   const isFirstStep = currentIndex === 0;
 
+  const runtimeInvalid = validateRuntimeConfig(runtimeCfg).invalid;
+
+  // Start the deployment from inside the wizard, then advance to the
+  // integration method. Same deploy mutation the Deployment-details card
+  // uses (shared useDeployAlias hook); on failure deploy() toasts and we
+  // stay on the runtime-config step so the user can fix + retry.
+  const handleStartDeploy = async () => {
+    if (runtimeInvalid || deploying) return;
+    const ok = await deploy(runtimeCfg);
+    if (ok) setStepId('integration-method');
+  };
+
+  // Save + publish the ontology function. Scaffold: no functions-publish
+  // backend yet, so we show the spinner briefly then flip to the
+  // "Function set up" view inside this same step. Wire the real publish
+  // call here when the backend lands.
+  const handlePublishFunction = () => {
+    if (publishing || functionName.trim() === '' || apiName.trim() === '') return;
+    setPublishing(true);
+    window.setTimeout(() => {
+      setPublishing(false);
+      setFunctionPublished(true);
+    }, 700);
+  };
+
+  // Configuration: when writing to the ontology, both input + output
+  // object types must be picked before advancing. "Not sure yet" needs
+  // no mapping. Publish function: both name fields required.
+  const configReady =
+    configWorkflow !== 'write-to-ontology'
+    || (inputObjectType !== '' && outputObjectType !== '');
+  const publishReady = functionName.trim() !== '' && apiName.trim() !== '';
+
   // Next is gated per step:
+  //  · runtime-config: valid scaling + not mid-deploy (primary is "Start")
   //  · integration-method: must pick a method
-  //  · placeholder steps (Node app path): always allowed for now
-  //  · connection-setup (Developer): always allowed; Done closes modal
+  //  · configuration: ontology workflow needs both object types
+  //  · publish-function: name + API name (primary is "Save and publish…")
+  //  · placeholder / connection-setup: always allowed
   const canAdvance =
-    stepId === 'integration-method' ? method !== null
+    stepId === 'runtime-config' ? !runtimeInvalid && !deploying
+    : stepId === 'integration-method' ? method !== null
+    : stepId === 'configuration' ? configReady
+    : stepId === 'publish-function' ? (functionPublished || (publishReady && !publishing))
     : true;
 
   const goNext = () => {
+    if (stepId === 'runtime-config') { void handleStartDeploy(); return; }
+    // Publish function: the primary publishes (spinner → "Function set up"
+    // view) instead of advancing, until the function is published.
+    if (stepId === 'publish-function' && !functionPublished) { handlePublishFunction(); return; }
     if (!canAdvance) return;
     if (isLastStep) return onClose();
     setStepId(visibleSteps[currentIndex + 1]);
@@ -1262,14 +1374,49 @@ function LiveInferenceWizard({
 
           {/* Step content */}
           <main style={styleWizContent}>
+            {stepId === 'runtime-config' && (
+              <StepRuntimeConfig
+                value={runtimeCfg}
+                onChange={setRuntimeCfg}
+                disabled={deploying}
+              />
+            )}
             {stepId === 'integration-method' && (
               <Step1IntegrationMethod
                 value={method}
                 onChange={setMethod}
               />
             )}
-            {stepId === 'configuration' && <StepPlaceholder title="Configuration" />}
-            {stepId === 'publish-function' && <StepPlaceholder title="Publish function" />}
+            {stepId === 'configuration' && (
+              <StepConfiguration
+                processingMethod={processingMethod}
+                onProcessingMethodChange={setProcessingMethod}
+                workflow={configWorkflow}
+                onWorkflowChange={setConfigWorkflow}
+                inputObjectType={inputObjectType}
+                onInputObjectTypeChange={setInputObjectType}
+                outputObjectType={outputObjectType}
+                onOutputObjectTypeChange={setOutputObjectType}
+              />
+            )}
+            {stepId === 'publish-function' && (
+              functionPublished ? (
+                <StepFunctionPublished
+                  functionName={functionName}
+                  apiName={apiName}
+                  onEdit={() => setFunctionPublished(false)}
+                />
+              ) : (
+                <StepPublishFunction
+                  functionName={functionName}
+                  onFunctionNameChange={setFunctionName}
+                  apiName={apiName}
+                  onApiNameChange={setApiName}
+                  rowWise={rowWiseProcessing}
+                  onRowWiseChange={setRowWiseProcessing}
+                />
+              )
+            )}
             {stepId === 'connection-setup' && method === 'developer' && (
               <Step2ConnectionSetupDeveloper
                 appType={appType}
@@ -1281,7 +1428,11 @@ function LiveInferenceWizard({
               />
             )}
             {stepId === 'connection-setup' && method !== 'developer' && (
-              <StepPlaceholder title="Connection setup" />
+              <StepConnectionSetupNodeApp
+                functionName={functionName}
+                apiName={apiName}
+                outputObjectType={outputObjectType}
+              />
             )}
           </main>
         </div>
@@ -1300,7 +1451,13 @@ function LiveInferenceWizard({
             disabled={!canAdvance}
             style={canAdvance ? styleWizNextBtn : styleWizNextBtnDisabled}
           >
-            {isLastStep ? 'Done' : 'Next'}
+            {stepId === 'runtime-config'
+              ? (deploying ? 'Starting…' : 'Start')
+              : stepId === 'publish-function'
+                ? (functionPublished
+                    ? (isLastStep ? 'Done' : 'Next')
+                    : (publishing ? 'Publishing…' : 'Save and publish function'))
+                : (isLastStep ? 'Done' : 'Next')}
           </button>
         </footer>
       </div>
@@ -1416,6 +1573,706 @@ function StepPlaceholder({ title }: { title: string }) {
     </>
   );
 }
+
+
+// Step 0 (only when the model isn't live yet) — Runtime configuration.
+// Scaling range; the wizard footer's "Start" deploys it. Shares the
+// validation + clamping with DeploymentRuntimeConfigModal.
+function StepRuntimeConfig({
+  value, onChange, disabled,
+}: {
+  value: DeploymentRuntimeConfig;
+  onChange: (v: DeploymentRuntimeConfig) => void;
+  disabled: boolean;
+}) {
+  const { minInvalid, maxInvalid, rangeInvalid } = validateRuntimeConfig(value);
+  const set = (key: 'min_replicas' | 'max_replicas', raw: string) => {
+    if (raw === '') { onChange({ ...value, [key]: NaN }); return; }
+    const n = Number(raw);
+    if (Number.isFinite(n)) onChange({ ...value, [key]: clampReplicas(n) });
+  };
+  return (
+    <>
+      <h2 style={styleStepHeading}>Runtime configuration</h2>
+      <p style={styleStepSubheading}>
+        Specify the range of replicas to deploy, then start the deployment.
+        Once it&rsquo;s live you can pick how to integrate.
+      </p>
+      <div style={styleRuntimeFieldRow}>
+        <label style={styleRuntimeField}>
+          <span style={styleRuntimeFieldLabel}>Minimum</span>
+          <input
+            type="number" min={0} max={REPLICA_HARD_CAP} step={1} disabled={disabled}
+            value={Number.isFinite(value.min_replicas) ? value.min_replicas : ''}
+            onChange={(e) => set('min_replicas', e.target.value)}
+            style={{ ...styleRuntimeInput, borderColor: (minInvalid || rangeInvalid) ? 'var(--ws-accent-error)' : 'var(--ws-border-strong)' }}
+          />
+        </label>
+        <label style={styleRuntimeField}>
+          <span style={styleRuntimeFieldLabel}>Maximum</span>
+          <input
+            type="number" min={1} max={REPLICA_HARD_CAP} step={1} disabled={disabled}
+            value={Number.isFinite(value.max_replicas) ? value.max_replicas : ''}
+            onChange={(e) => set('max_replicas', e.target.value)}
+            style={{ ...styleRuntimeInput, borderColor: (maxInvalid || rangeInvalid) ? 'var(--ws-accent-error)' : 'var(--ws-border-strong)' }}
+          />
+        </label>
+      </div>
+      {rangeInvalid && <p style={styleRuntimeError}>Maximum must be ≥ Minimum.</p>}
+    </>
+  );
+}
+
+const styleRuntimeFieldRow: React.CSSProperties = {
+  display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginTop: 18, maxWidth: 420,
+};
+const styleRuntimeField: React.CSSProperties = {
+  display: 'flex', flexDirection: 'column', gap: 6,
+};
+const styleRuntimeFieldLabel: React.CSSProperties = {
+  fontSize: 12, fontWeight: 500, color: 'var(--ws-text)',
+};
+const styleRuntimeInput: React.CSSProperties = {
+  width: '100%', height: 32, padding: '4px 8px', fontSize: 13,
+  border: '1px solid var(--ws-border-strong)', borderRadius: 4,
+  background: 'var(--ws-bg-elevated)', color: 'var(--ws-text)', boxSizing: 'border-box',
+};
+const styleRuntimeError: React.CSSProperties = {
+  margin: '8px 0 0', fontSize: 12, color: 'var(--ws-accent-error)',
+};
+
+
+// Step 2 (node-app integration) — Configuration. Processing method
+// (multiple/single row) + Configure workflow. The object-type mapping
+// only applies when writing to the ontology, so it's hidden entirely
+// when the workflow is "Not sure yet".
+function StepConfiguration({
+  processingMethod, onProcessingMethodChange,
+  workflow, onWorkflowChange,
+  inputObjectType, onInputObjectTypeChange,
+  outputObjectType, onOutputObjectTypeChange,
+}: {
+  processingMethod: ProcessingMethod;
+  onProcessingMethodChange: (m: ProcessingMethod) => void;
+  workflow: ConfigWorkflow;
+  onWorkflowChange: (w: ConfigWorkflow) => void;
+  inputObjectType: string;
+  onInputObjectTypeChange: (v: string) => void;
+  outputObjectType: string;
+  onOutputObjectTypeChange: (v: string) => void;
+}) {
+  const showMapping = workflow === 'write-to-ontology';
+  return (
+    <>
+      <h2 style={styleStepHeading}>Processing method</h2>
+      <div style={{ ...styleMethodCardsRow, marginTop: 14 }}>
+        <ProcessingMethodCard
+          selected={processingMethod === 'multiple-row'}
+          onSelect={() => onProcessingMethodChange('multiple-row')}
+          title="Multiple-row predictions"
+          description="Send multiple records together and receive all predictions in one response."
+        />
+        <ProcessingMethodCard
+          selected={processingMethod === 'single-row'}
+          onSelect={() => onProcessingMethodChange('single-row')}
+          title="Single-row predictions"
+          description="Send one record at a time and receive individual prediction results."
+        />
+      </div>
+
+      <h3 style={styleConfigSectionTitle}>Configure workflow</h3>
+      <div style={styleWorkflowList}>
+        <WorkflowOption
+          selected={workflow === 'write-to-ontology'}
+          onSelect={() => onWorkflowChange('write-to-ontology')}
+          title="Write predictions to the ontology"
+          description="Save prediction results as objects in your ontology."
+        />
+        <WorkflowOption
+          selected={workflow === 'not-sure'}
+          onSelect={() => onWorkflowChange('not-sure')}
+          title="Not sure yet"
+        />
+      </div>
+
+      {showMapping && (
+        <>
+          <div style={styleConfigDivider} />
+          <h4 style={styleMappingTitle}>
+            Input object type mapping <span style={styleMappingOptional}>(optional)</span>
+          </h4>
+          <p style={styleMappingLead}>Map input columns to object type properties.</p>
+          <label style={styleMappingFieldLabel}>Input object type</label>
+          <ObjectTypeSelect value={inputObjectType} onChange={onInputObjectTypeChange} />
+
+          <h4 style={{ ...styleMappingTitle, marginTop: 22 }}>Output object type mapping</h4>
+          <p style={styleMappingLead}>Select an object type to write prediction results to.</p>
+          <label style={styleMappingFieldLabel}>Output object type</label>
+          <ObjectTypeSelect value={outputObjectType} onChange={onOutputObjectTypeChange} dropUp />
+        </>
+      )}
+    </>
+  );
+}
+
+
+function ProcessingMethodCard({
+  selected, onSelect, title, description,
+}: {
+  selected: boolean;
+  onSelect: () => void;
+  title: string;
+  description: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      style={{
+        ...styleMethodCard,
+        gap: 8,
+        borderColor: selected ? 'var(--ws-accent-primary)' : 'var(--ws-border-light)',
+        boxShadow: selected ? '0 0 0 1px var(--ws-accent-primary) inset' : 'none',
+      }}
+    >
+      <div style={styleProcCardHeader}>
+        <span style={styleMethodTitle}>{title}</span>
+        <RadioDot selected={selected} />
+      </div>
+      <div style={styleMethodDescription}>{description}</div>
+    </button>
+  );
+}
+
+
+function WorkflowOption({
+  selected, onSelect, title, description,
+}: {
+  selected: boolean;
+  onSelect: () => void;
+  title: string;
+  description?: string;
+}) {
+  return (
+    <button type="button" onClick={onSelect} style={styleWorkflowRow}>
+      <RadioDot selected={selected} />
+      <span style={styleWorkflowText}>
+        <span style={styleWorkflowTitle}>{title}</span>
+        {description && <span style={styleWorkflowDesc}>{description}</span>}
+      </span>
+    </button>
+  );
+}
+
+
+function RadioDot({ selected }: { selected: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        width: 16, height: 16, borderRadius: '50%', flexShrink: 0,
+        border: `1.5px solid ${selected ? 'var(--ws-accent-primary)' : 'var(--ws-border-strong)'}`,
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        background: 'var(--ws-bg-elevated)',
+      }}
+    >
+      {selected && (
+        <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--ws-accent-primary)' }} />
+      )}
+    </span>
+  );
+}
+
+
+interface ObjectTypeOption { id: string; name: string; color: string; icon: string }
+
+/** All object types in the workspace ontology, from GET /api/model
+ *  (data.objectTypes). Shared query key so the Input + Output pickers
+ *  dedupe to a single fetch. */
+function useObjectTypeOptions(): { options: ObjectTypeOption[]; loading: boolean } {
+  const q = useQuery({
+    queryKey: ['ontology', 'model', 'object-types'],
+    staleTime: 60_000,
+    queryFn: async (): Promise<ObjectTypeOption[]> => {
+      const res = await fetch('/api/model');
+      if (!res.ok) return [];
+      const data = await res.json().catch(() => null);
+      const list = Array.isArray(data?.objectTypes) ? data.objectTypes : [];
+      return list.map((ot: { id: unknown; name?: unknown; color?: unknown; icon?: unknown }) => ({
+        id: String(ot.id),
+        name: typeof ot.name === 'string' && ot.name.length > 0 ? ot.name : String(ot.id),
+        color: typeof ot.color === 'string' && ot.color.length > 0 ? ot.color : '#2d72d2',
+        icon: typeof ot.icon === 'string' && ot.icon.length > 0 ? ot.icon : 'cube',
+      }));
+    },
+  });
+  return { options: q.data ?? [], loading: q.isLoading };
+}
+
+// Ontology object-type picker — value is the object type id. A custom
+// dropdown (not a native <select>) so each option renders the object
+// type's icon in its color, matching the app's other OT pickers.
+// Populated from the workspace ontology (object_types) via /api/model.
+function ObjectTypeSelect({
+  value, onChange, dropUp = false,
+}: { value: string; onChange: (v: string) => void; dropUp?: boolean }) {
+  const { options, loading } = useObjectTypeOptions();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const selected = options.find((o) => o.id === value) ?? null;
+
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [open]);
+
+  return (
+    <div ref={ref} style={{ position: 'relative' }}>
+      <button type="button" onClick={() => setOpen((o) => !o)} style={styleObjectTypeButton}>
+        {selected ? (
+          <span style={styleObjectTypeSelected}>
+            {renderIconByName(selected.icon, 16, selected.color)}
+            <span>{selected.name}</span>
+          </span>
+        ) : (
+          <span style={styleObjectTypePlaceholder}>
+            {loading ? 'Loading…' : 'Select object type'}
+          </span>
+        )}
+        <svg
+          width="12" height="12" viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" strokeWidth="2" strokeLinecap="round"
+          style={{ flexShrink: 0, color: 'var(--ws-text-tertiary)' }}
+        >
+          <polyline points="6 9 12 15 18 9" />
+        </svg>
+      </button>
+
+      {open && (
+        <div
+          style={{
+            ...styleObjectTypeDropdown,
+            ...(dropUp
+              ? { bottom: 'calc(100% + 4px)' }
+              : { top: 'calc(100% + 4px)' }),
+          }}
+        >
+          {loading ? (
+            <div style={styleObjectTypeEmpty}>Loading…</div>
+          ) : options.length === 0 ? (
+            <div style={styleObjectTypeEmpty}>No object types available</div>
+          ) : (
+            options.map((ot) => (
+              <button
+                key={ot.id}
+                type="button"
+                style={styleObjectTypeItem}
+                onClick={() => { onChange(ot.id); setOpen(false); }}
+              >
+                {renderIconByName(ot.icon, 16, ot.color)}
+                <span style={styleObjectTypeItemName}>{ot.name}</span>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const styleConfigSectionTitle: React.CSSProperties = {
+  margin: '26px 0 0', fontSize: 13.5, fontWeight: 600, color: 'var(--ws-text)',
+};
+const styleProcCardHeader: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 12,
+};
+const styleWorkflowList: React.CSSProperties = {
+  display: 'flex', flexDirection: 'column', gap: 14, marginTop: 14,
+};
+const styleWorkflowRow: React.CSSProperties = {
+  display: 'flex', alignItems: 'flex-start', gap: 10, padding: 0,
+  background: 'transparent', border: 'none', cursor: 'pointer',
+  textAlign: 'left', fontFamily: 'inherit',
+};
+const styleWorkflowText: React.CSSProperties = {
+  display: 'flex', flexDirection: 'column', gap: 2,
+};
+const styleWorkflowTitle: React.CSSProperties = {
+  fontSize: 13, fontWeight: 500, color: 'var(--ws-text)',
+};
+const styleWorkflowDesc: React.CSSProperties = {
+  fontSize: 12.5, color: 'var(--ws-text-secondary)', lineHeight: 1.5,
+};
+const styleConfigDivider: React.CSSProperties = {
+  borderTop: '1px solid var(--ws-border-light)', margin: '22px 0',
+};
+const styleMappingTitle: React.CSSProperties = {
+  margin: 0, fontSize: 13, fontWeight: 600, color: 'var(--ws-text)',
+};
+const styleMappingOptional: React.CSSProperties = {
+  fontSize: 12.5, fontWeight: 400, color: 'var(--ws-text-tertiary)',
+};
+const styleMappingLead: React.CSSProperties = {
+  margin: '4px 0 10px', fontSize: 12.5, color: 'var(--ws-text-secondary)',
+};
+const styleMappingFieldLabel: React.CSSProperties = {
+  display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--ws-text)', marginBottom: 6,
+};
+const styleObjectTypeButton: React.CSSProperties = {
+  width: '100%', minHeight: 34, padding: '5px 10px', fontSize: 13,
+  border: '1px solid var(--ws-border-strong)', borderRadius: 4,
+  background: 'var(--ws-bg-elevated)', color: 'var(--ws-text)', boxSizing: 'border-box',
+  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+  cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left',
+};
+const styleObjectTypeSelected: React.CSSProperties = {
+  display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0,
+};
+const styleObjectTypePlaceholder: React.CSSProperties = {
+  color: 'var(--ws-text-tertiary)',
+};
+const styleObjectTypeDropdown: React.CSSProperties = {
+  position: 'absolute', left: 0, right: 0, zIndex: 20,
+  maxHeight: 240, overflowY: 'auto',
+  background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border-strong)',
+  borderRadius: 4, boxShadow: '0 4px 16px rgba(17, 20, 24, 0.16)', padding: 4,
+};
+const styleObjectTypeItem: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 8, width: '100%',
+  padding: '7px 8px', borderRadius: 3, border: 'none', background: 'transparent',
+  cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, color: 'var(--ws-text)',
+  textAlign: 'left',
+};
+const styleObjectTypeItemName: React.CSSProperties = {
+  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+};
+const styleObjectTypeEmpty: React.CSSProperties = {
+  padding: '10px 8px', fontSize: 12.5, color: 'var(--ws-text-tertiary)',
+};
+
+
+// Step 3 (node-app integration) — Publish function. Sets up a function
+// to expose the model's predictions in the ontology. Target Ontology is
+// intentionally omitted (the function operates on this model's space).
+// "Save and publish function" is gated on both name fields.
+function StepPublishFunction({
+  functionName, onFunctionNameChange,
+  apiName, onApiNameChange,
+  rowWise, onRowWiseChange,
+}: {
+  functionName: string;
+  onFunctionNameChange: (v: string) => void;
+  apiName: string;
+  onApiNameChange: (v: string) => void;
+  rowWise: boolean;
+  onRowWiseChange: (v: boolean) => void;
+}) {
+  return (
+    <>
+      <h2 style={styleStepHeading}>Publish function</h2>
+      <p style={styleStepSubheading}>
+        Set up a function to make your model&rsquo;s predictions available in the ontology.
+      </p>
+
+      <div style={stylePublishField}>
+        <label style={stylePublishLabel}>
+          Function name <span style={stylePublishRequired}>(required)</span>
+        </label>
+        <input
+          type="text"
+          value={functionName}
+          onChange={(e) => onFunctionNameChange(e.target.value)}
+          style={stylePublishInput}
+          spellCheck={false}
+          autoFocus
+        />
+      </div>
+
+      <div style={stylePublishField}>
+        <label style={stylePublishLabel}>
+          API Name <span style={stylePublishRequired}>(required)</span>
+        </label>
+        <p style={stylePublishHint}>Allows this function to be used in functions repositories.</p>
+        <input
+          type="text"
+          value={apiName}
+          onChange={(e) => onApiNameChange(e.target.value)}
+          style={stylePublishInput}
+          spellCheck={false}
+        />
+      </div>
+
+      <div style={stylePublishToggleRow}>
+        <ToggleSwitch checked={rowWise} onChange={onRowWiseChange} />
+        <div>
+          <div style={stylePublishToggleLabel}>Enable row-wise processing</div>
+          <div style={stylePublishToggleDesc}>
+            Process data one row at a time to return scalar results. Disable for
+            batch processing of multiple records.
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+
+function ToggleSwitch({
+  checked, onChange,
+}: { checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      style={{
+        width: 34, height: 19, borderRadius: 10, border: 'none', padding: 2,
+        cursor: 'pointer', flexShrink: 0,
+        background: checked ? 'var(--ws-accent-primary)' : 'var(--ws-border-strong)',
+        display: 'inline-flex', alignItems: 'center',
+        justifyContent: checked ? 'flex-end' : 'flex-start',
+        transition: 'background 0.15s ease',
+      }}
+    >
+      <span style={{ width: 15, height: 15, borderRadius: '50%', background: '#fff', display: 'block' }} />
+    </button>
+  );
+}
+
+const stylePublishField: React.CSSProperties = {
+  display: 'flex', flexDirection: 'column', marginTop: 18,
+};
+const stylePublishLabel: React.CSSProperties = {
+  fontSize: 13, fontWeight: 600, color: 'var(--ws-text)', marginBottom: 6,
+};
+const stylePublishRequired: React.CSSProperties = {
+  fontSize: 12.5, fontWeight: 400, color: 'var(--ws-text-tertiary)',
+};
+const stylePublishHint: React.CSSProperties = {
+  margin: '0 0 8px', fontSize: 12.5, color: 'var(--ws-text-secondary)',
+};
+const stylePublishInput: React.CSSProperties = {
+  width: '100%', height: 36, padding: '6px 10px', fontSize: 13,
+  border: '1px solid var(--ws-border-strong)', borderRadius: 4,
+  background: 'var(--ws-bg-elevated)', color: 'var(--ws-text)',
+  boxSizing: 'border-box', fontFamily: 'inherit',
+};
+const stylePublishToggleRow: React.CSSProperties = {
+  display: 'flex', alignItems: 'flex-start', gap: 12, marginTop: 24,
+};
+const stylePublishToggleLabel: React.CSSProperties = {
+  fontSize: 13, fontWeight: 500, color: 'var(--ws-text)',
+};
+const stylePublishToggleDesc: React.CSSProperties = {
+  marginTop: 2, fontSize: 12.5, color: 'var(--ws-text-secondary)', lineHeight: 1.5,
+};
+
+
+// Publish function — published view. Shown inside step 3 after "Save and
+// publish function" succeeds. The pencil returns to the function form.
+function StepFunctionPublished({
+  functionName, apiName, onEdit,
+}: {
+  functionName: string;
+  apiName: string;
+  onEdit: () => void;
+}) {
+  return (
+    <>
+      <h2 style={styleStepHeading}>Function set up</h2>
+      <p style={styleStepSubheading}>A function has already been published for this deployment.</p>
+      <div style={stylePublishedCard}>
+        <div style={stylePublishedMain}>
+          <span style={stylePublishedFx}>ƒx</span>
+          <div style={{ minWidth: 0 }}>
+            <div style={stylePublishedName}>{functionName}</div>
+            <div style={stylePublishedApi}>API: {apiName}</div>
+          </div>
+        </div>
+        <button type="button" onClick={onEdit} style={stylePublishedEditBtn} title="Edit function" aria-label="Edit function">
+          <PencilIcon />
+        </button>
+      </div>
+    </>
+  );
+}
+
+
+// Step 4 (node-app integration) — Connection setup. Foundry's snippet,
+// transmuted to Node (NodeClient + node.ontology). Workshop is omitted;
+// Notepad is kept per product decision.
+function StepConnectionSetupNodeApp({
+  functionName, apiName, outputObjectType,
+}: {
+  functionName: string;
+  apiName: string;
+  outputObjectType: string;
+}) {
+  const { options } = useObjectTypeOptions();
+  const outName = options.find((o) => o.id === outputObjectType)?.name;
+  const objClass = ((outName || 'YourObjectType').replace(/[^a-zA-Z0-9_]/g, '')) || 'YourObjectType';
+  const fnApi = apiName.trim() || 'myModelFunction';
+  const fnName = (functionName.trim() || 'my_model_function').replace(/[^a-zA-Z0-9_]/g, '_') || 'my_model_function';
+
+  const snippet = [
+    'from functions.api import function, OntologyEdit',
+    'from node.ontology import NodeClient',
+    `from node.ontology.objects import ${objClass}`,
+    'import pandas as pd',
+    '',
+    `@function(api_name="${fnApi}", beta=True)`,
+    `def ${fnName}(client: NodeClient) -> str:`,
+    '    # Call your deployed model by name@alias and write the',
+    '    # predictions back to the ontology as objects.',
+    '    ...',
+  ].join('\n');
+
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(snippet);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard API unavailable (insecure context) — the code is still visible.
+    }
+  };
+
+  return (
+    <>
+      <h2 style={styleStepHeading}>Connection setup</h2>
+      <ol style={styleConnSteps}>
+        <li>Create a Python Functions repository</li>
+        <li>Import your model as a query function using its API name, and any relevant object types</li>
+        <li>Install dependencies: <code style={styleConnCode}>pandas</code> and the generated SDK for your object types</li>
+        <li>Paste the generated code snippet</li>
+        <li>Publish the function from the repository</li>
+      </ol>
+
+      <div style={styleSnippetCard}>
+        <div style={styleSnippetHeader}>
+          <span style={styleSnippetTitle}>Code snippet</span>
+          <button type="button" onClick={copy} style={styleSnippetCopyBtn} title="Copy snippet" aria-label="Copy snippet">
+            {copied ? '✓ Copied' : <ClipboardIcon />}
+          </button>
+        </div>
+        <pre style={styleSnippetPre}><code>{snippet}</code></pre>
+      </div>
+
+      <h3 style={styleConnConnectTitle}>Connect your function to an application</h3>
+      <button
+        type="button"
+        onClick={() => { /* Notepad deep-link — wired with the Notepad surface. */ }}
+        style={styleConnLinkTitle}
+      >
+        Use in Notepad <ArrowUpRightIcon />
+      </button>
+      <p style={styleConnLinkDesc}>
+        Reference the function directly in a Notepad document.{' '}
+        <a href="#" onClick={(e) => e.preventDefault()} style={styleConnLearnMore}>Learn more.</a>
+      </p>
+    </>
+  );
+}
+
+
+function PencilIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
+    </svg>
+  );
+}
+
+function ClipboardIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="4" y="3" width="8" height="11" rx="1" />
+      <path d="M6 3V2.5a.5.5 0 0 1 .5-.5h3a.5.5 0 0 1 .5.5V3" />
+    </svg>
+  );
+}
+
+function ArrowUpRightIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <path d="M5 11L11 5M6 5h5v5" />
+    </svg>
+  );
+}
+
+const stylePublishedCard: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+  marginTop: 18, padding: '14px 16px', borderRadius: 6,
+  border: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)',
+};
+const stylePublishedMain: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 12, minWidth: 0,
+};
+const stylePublishedFx: React.CSSProperties = {
+  fontSize: 18, fontStyle: 'italic', fontWeight: 600, color: 'var(--ws-accent-primary)', flexShrink: 0,
+};
+const stylePublishedName: React.CSSProperties = {
+  fontSize: 13.5, fontWeight: 600, color: 'var(--ws-text)',
+  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+};
+const stylePublishedApi: React.CSSProperties = {
+  marginTop: 2, fontSize: 12.5, color: 'var(--ws-accent-primary)',
+};
+const stylePublishedEditBtn: React.CSSProperties = {
+  width: 30, height: 30, borderRadius: 4, border: 'none', background: 'transparent',
+  color: 'var(--ws-text-secondary)', cursor: 'pointer', flexShrink: 0,
+  display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+};
+const styleConnSteps: React.CSSProperties = {
+  margin: '6px 0 0', paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 8,
+  fontSize: 13, color: 'var(--ws-text)', lineHeight: 1.5,
+};
+const styleConnCode: React.CSSProperties = {
+  padding: '1px 6px', borderRadius: 3, background: 'var(--ws-bg-subtle)',
+  border: '1px solid var(--ws-border-light)', fontFamily: 'ui-monospace, Menlo, Consolas, monospace',
+  fontSize: 11.5, color: 'var(--ws-text)',
+};
+const styleSnippetCard: React.CSSProperties = {
+  marginTop: 18, borderRadius: 6, border: '1px solid var(--ws-border-light)',
+  background: 'var(--ws-bg-subtle)', overflow: 'hidden',
+};
+const styleSnippetHeader: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+  padding: '8px 12px', borderBottom: '1px solid var(--ws-border-light)',
+};
+const styleSnippetTitle: React.CSSProperties = {
+  fontSize: 12.5, fontWeight: 600, color: 'var(--ws-text-secondary)',
+};
+const styleSnippetCopyBtn: React.CSSProperties = {
+  border: 'none', background: 'transparent', color: 'var(--ws-text-secondary)',
+  cursor: 'pointer', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 4,
+};
+const styleSnippetPre: React.CSSProperties = {
+  margin: 0, padding: 12, maxHeight: 200, overflow: 'auto',
+  fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: 12,
+  color: 'var(--ws-text)', lineHeight: 1.55, whiteSpace: 'pre',
+};
+const styleConnConnectTitle: React.CSSProperties = {
+  margin: '24px 0 12px', fontSize: 13.5, fontWeight: 600, color: 'var(--ws-text)',
+};
+const styleConnLinkTitle: React.CSSProperties = {
+  display: 'inline-flex', alignItems: 'center', gap: 6, padding: 0,
+  border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit',
+  fontSize: 13, fontWeight: 600, color: 'var(--ws-accent-primary)',
+};
+const styleConnLinkDesc: React.CSSProperties = {
+  margin: '4px 0 0', fontSize: 12.5, color: 'var(--ws-text-secondary)', lineHeight: 1.5,
+};
+const styleConnLearnMore: React.CSSProperties = {
+  color: 'var(--ws-accent-primary)', textDecoration: 'none',
+};
 
 
 // ─────────────────────────────────────────────────────────────────
@@ -2463,6 +3320,10 @@ export default function LiveDeploymentPanel({ source, modelNameOrId }: Props) {
         modelName={context.modelName}
         aliasName={aliasName}
         sourceKind={source.kind}
+        modelId={context.modelId}
+        latestVersion={context.latestVersion}
+        currentAlias={context.currentAlias}
+        runId={runIdForCard}
       />
       <ModelApiCard modelApi={context.modelApi} sourceKind={source.kind} />
     </div>

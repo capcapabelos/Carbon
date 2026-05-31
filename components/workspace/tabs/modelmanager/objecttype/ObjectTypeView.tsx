@@ -1,7 +1,7 @@
 // components/workspace/tabs/modelmanager/objecttype/ObjectTypeView.tsx
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import styles from './objecttype.module.css';
 import ObjectTypeOverview from './ObjectTypeOverview';
@@ -12,7 +12,6 @@ import LinkTypesPanel from './LinkTypesPanel';
 import ObjectsList from './ObjectsList';
 import ObjectTypeMapView from '../objects/ObjectTypeMapView';
 import ObjectView from '../objects/ObjectView';
-import TwinSyncConfig from './TwinSyncConfig';
 
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { renderIconByName, resolveColor } from './IconColorPicker';
@@ -69,6 +68,9 @@ export interface PropertyData {
    */
   deprecated_at?: string | null;
   deprecation_reason?: string | null;
+  /** When set, this property is bound to a shared property artifact — its
+   *  display name + base type come from the shared property; the column stays. */
+  shared_property_id?: string | null;
 }
 
 export interface LinkTypeData {
@@ -111,11 +113,16 @@ interface ObjectTypeViewProps {
   onBack: () => void;
   initialObjectId?: string;
   initialObjectName?: string;
+  /** Deep-link: open straight onto a tab (e.g. 'properties' from the
+      global Properties section). Applied on mount only. */
+  initialTab?: TabId;
+  /** Deep-link: scroll-to + flash this property id once data has loaded. */
+  initialFocusedPropertyId?: string | null;
   onNavigateToObjectType?: (objectTypeId: string) => void;
   onNavigateToLinkType?: (linkType: any) => void;
 }
 
-type TabId = 'overview' | 'objects' | 'properties' | 'datasources' | 'map' | 'twin';
+type TabId = 'overview' | 'objects' | 'properties' | 'datasources' | 'map';
 
 // ═══════════════════════════════════════════════════
 
@@ -123,7 +130,7 @@ type TabId = 'overview' | 'objects' | 'properties' | 'datasources' | 'map' | 'tw
 // COMPONENT
 // ═══════════════════════════════════════════════════
 
-export default function ObjectTypeView({ objectTypeId, userId, onBack, initialObjectId, initialObjectName, onNavigateToObjectType, onNavigateToLinkType }: ObjectTypeViewProps) {
+export default function ObjectTypeView({ objectTypeId, userId, onBack, initialObjectId, initialObjectName, initialTab, initialFocusedPropertyId, onNavigateToObjectType, onNavigateToLinkType }: ObjectTypeViewProps) {
   const { trackRecent } = useWorkspace();
   const [objectType, setObjectType] = useState<ObjectTypeData | null>(null);
   const [properties, setProperties] = useState<PropertyData[]>([]);
@@ -132,13 +139,20 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
   const [objectCount, setObjectCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<TabId>('overview');
+  const [activeTab, setActiveTab] = useState<TabId>(initialTab ?? 'overview');
   const [propSidebarOpen, setPropSidebarOpen] = useState(false);
   const [focusedPropertyId, setFocusedPropertyId] = useState<string | null>(null);
+  // True only for the global-Properties deep-link: focusing the property also
+  // pops its configuration sidebar. The in-view Overview handoff leaves it off.
+  const [focusOpensSidebar, setFocusOpensSidebar] = useState<boolean>(!!initialFocusedPropertyId);
+  // Deep-link focus is applied after the first data load (rows must exist for
+  // ObjectTypeProperties to scroll-to/flash). Consumed once, then cleared.
+  const pendingFocusRef = useRef<string | null>(initialFocusedPropertyId ?? null);
 
   /** Overview → Properties tab handoff, with a focus id so the target
-      panel can scroll-to/highlight the clicked row. */
+      panel can scroll-to/highlight the clicked row (without popping the sidebar). */
   const handleSelectProperty = useCallback((propertyId: string) => {
+    setFocusOpensSidebar(false);
     setFocusedPropertyId(propertyId);
     setActiveTab('properties');
   }, []);
@@ -157,9 +171,6 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
       nav: { viewType: 'model', viewLabel: obj.name, deepState: { objectTypeId, objectId: obj.id, objectName: obj.name } },
     });
   }, [trackRecent, objectType, objectTypeId]);
-
-  // ── Twin sync state ──
-  const [twinSyncing, setTwinSyncing] = useState(false);
 
   const hasGeoProperties = useMemo(() => {
     if (properties.length === 0) return false;
@@ -188,46 +199,6 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
   const warnTone: 'critical' | 'advisory' = hasCritical ? 'critical' : 'advisory';
   const WARN_COLOR = warnTone === 'critical' ? '#cf222e' : '#d9822b';
 
-  // ── Sync to Twin (native Supabase — no Neo4j) ──
-  // Twin data is served directly from Supabase tables. The "sync" action
-  // triggers a twin-graph download to verify data availability, then
-  // marks the object type as synced by touching updated_at.
-  const handleSyncToTwin = useCallback(async () => {
-    setTwinSyncing(true);
-    try {
-      // Step 1: Trigger a twin-graph download to warm the cache
-      const res = await fetch('/api/model/twin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'twin-graph',
-          includeInstances: true,
-        }),
-      });
-      if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || 'Failed to sync');
-      }
-
-      // Step 2: Touch the object type to update its timestamp
-      await fetch('/api/model', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId,
-          id: objectTypeId,
-          updates: { updated_at: new Date().toISOString() },
-        }),
-      });
-
-      // Data is immediately available — no polling needed
-      setTwinSyncing(false);
-    } catch (err: any) {
-      console.error('[ObjectTypeView] Sync to twin error:', err);
-      setTwinSyncing(false);
-    }
-  }, [objectTypeId, userId]);
-
   const loadData = useCallback(async (showSpinner = false) => {
     if (showSpinner) setLoading(true);
     setError(null);
@@ -240,6 +211,12 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
       const otData = await otRes.json();
       setObjectType(otData.objectType || otData);
       setProperties(otData.properties || []);
+      // Deep-link: now that rows exist, hand the focus id to the Properties
+      // panel so it scrolls-to + flashes the target row.
+      if (pendingFocusRef.current) {
+        setFocusedPropertyId(pendingFocusRef.current);
+        pendingFocusRef.current = null;
+      }
       const rawLinks = otData.links || otData.linkTypes || [];
       // Phase D — surface backing datasets to BulkResolutionPanel.
       // Same data the ColumnMapping subtab uses; capturing here avoids
@@ -353,7 +330,6 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
     { id: 'datasources', label: 'Datasources', icon: renderIconByName('database', 16, 'currentColor') },
     { id: 'objects', label: 'Objects', count: objectCount, icon: renderIconByName('cube', 16, 'currentColor') },
     ...(hasGeoProperties ? [{ id: 'map' as TabId, label: 'Map', icon: renderIconByName('map-marker', 16, 'currentColor') }] : []),
-    { id: 'twin' as TabId, label: 'Twin', icon: renderIconByName('graph', 16, 'currentColor') },
   ];
 
   // ── When viewing a selected object, show object view full-screen ──
@@ -423,7 +399,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
                 }}
                 onMouseLeave={() => setSchemaTooltip(null)}
               >
-                {renderIconByName('high-priority', 14, WARN_COLOR)}
+                {renderIconByName('error', 14, WARN_COLOR)}
               </span>
             )}
           </div>
@@ -452,30 +428,48 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
           <div className={styles.otContentInner}>
             {/* Schema warnings */}
             {hasSchemaWarnings && (
-              <div className={`${styles.otSchemaBanner} ${warnTone === 'advisory' ? styles.otSchemaBannerAdvisory : ''}`}>
-                <div className={styles.otSchemaBannerIcon}>
-                  {renderIconByName('high-priority', 16, WARN_COLOR)}
-                </div>
-                <div className={styles.otSchemaBannerBody}>
-                  <span className={styles.otSchemaBannerText}>
-                    {missingPK && missingTitle
-                      ? 'This object type has no primary key or title configured. All properties must be mapped to a column of a correct type before the object type can be indexed.'
-                      : missingPK
-                      ? 'No primary key configured. A primary key is required to uniquely identify objects across backing datasets.'
-                      : missingTitle
-                      ? 'No title property configured. A title property defines the display name for each object.'
-                      : deprecatedCount === 1
-                      ? '1 property has a deprecated source binding. The object type still indexes, but the underlying column changed — review and re-bind from the Properties tab.'
-                      : `${deprecatedCount} properties have deprecated source bindings. The object type still indexes, but the underlying columns changed — review and re-bind from the Properties tab.`
-                    }
-                  </span>
-                </div>
+              <div
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 12,
+                  padding: '12px 14px 12px 16px', marginBottom: 16,
+                  borderRadius: 8,
+                  border: `1px solid ${WARN_COLOR}29`,
+                  borderLeft: `3px solid ${WARN_COLOR}`,
+                  background: `${WARN_COLOR}0d`,
+                }}
+              >
+                <span style={{
+                  display: 'inline-flex', flexShrink: 0, alignItems: 'center', justifyContent: 'center',
+                  width: 28, height: 28, borderRadius: '50%', background: `${WARN_COLOR}1a`,
+                }}>
+                  {renderIconByName('error', 16, WARN_COLOR)}
+                </span>
+                <span style={{ flex: 1, fontSize: 13, lineHeight: 1.45, color: 'var(--ws-text, #1c2127)' }}>
+                  {missingPK && missingTitle
+                    ? 'This object type has no primary key or title configured. All properties must be mapped to a column of a correct type before it can be indexed.'
+                    : missingPK
+                    ? 'No primary key configured. A primary key is required to uniquely identify objects across backing datasets.'
+                    : missingTitle
+                    ? 'No title property configured. A title property defines the display name for each object.'
+                    : deprecatedCount === 1
+                    ? '1 property has a deprecated source binding. The object type still indexes, but the underlying column changed — review and re-bind from the Properties tab.'
+                    : `${deprecatedCount} properties have deprecated source bindings. The object type still indexes, but the underlying columns changed — review and re-bind from the Properties tab.`}
+                </span>
                 <button
-                  className={styles.otSchemaBannerAction}
                   onClick={() => setActiveTab('properties')}
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0,
+                    padding: '6px 12px', borderRadius: 6,
+                    border: `1px solid ${WARN_COLOR}33`, background: 'transparent',
+                    color: WARN_COLOR, fontSize: 12.5, fontWeight: 500,
+                    cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap',
+                    transition: 'background 120ms ease',
+                  }}
+                  onMouseEnter={e => { e.currentTarget.style.background = `${WARN_COLOR}14`; }}
+                  onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
                 >
-                  Go to properties tab
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+                  Go to properties
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M5 12h14M13 5l7 7-7 7" />
                   </svg>
                 </button>
@@ -491,12 +485,10 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
                   userId={userId}
                   onDeleted={onBack}
                   onFieldChanged={handleFieldChanged}
-                  onNavigateToTwin={() => setActiveTab('twin')}
-                  twinSyncing={twinSyncing}
                 />
 
-                {objectCount > 0 && hasGeoProperties && (
-                  <div style={{ marginTop: 20, position: 'relative' }}>
+                {hasGeoProperties && (
+                  <div style={{ marginTop: 20, position: 'relative', height: 420 }}>
                     <ObjectTypeMapView
                       objectTypeId={objectTypeId}
                       objectTypeName={objectType.name}
@@ -527,6 +519,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
                 onPropertiesChanged={loadData}
                 onSidebarToggle={setPropSidebarOpen}
                 focusedPropertyId={focusedPropertyId}
+                openSidebarOnFocus={focusOpensSidebar}
                 backingDatasets={backingDatasets}
               />
             )}
@@ -563,18 +556,6 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
               </div>
             )}
 
-            {activeTab === 'twin' && (
-              <TwinSyncConfig
-                objectType={objectType}
-                properties={properties}
-                linkTypes={linkTypes}
-                objectCount={objectCount}
-                userId={userId}
-                twinSyncing={twinSyncing}
-                onSyncToTwin={handleSyncToTwin}
-                onFieldChanged={handleFieldChanged}
-              />
-            )}
           </div>
         </div>
       </div>

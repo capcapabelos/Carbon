@@ -169,9 +169,14 @@ export async function GET(request: NextRequest) {
     }
 
     if (scope === 'all_properties') {
-      const { data, error } = await supabaseRLS.from('object_type_properties').select(`id, column_name, display_name, data_type, role, enabled, searchable, sort_order, object_type_id, object_types!inner (name, color, status)`).neq('object_types.status', 'archived').order('sort_order', { ascending: true });
+      const baseCols = `id, column_name, display_name, data_type, role, enabled, searchable, sort_order, object_type_id, object_types!inner (name, color, icon, status)`;
+      let { data, error }: { data: any; error: any } = await supabaseRLS.from('object_type_properties').select(`${baseCols}, shared_property_id`).neq('object_types.status', 'archived').order('sort_order', { ascending: true });
+      // Fallback: shared_property_id column may not exist yet (pre-migration)
+      if (error) {
+        ({ data, error } = await supabaseRLS.from('object_type_properties').select(baseCols).neq('object_types.status', 'archived').order('sort_order', { ascending: true }));
+      }
       if (error) throw error;
-      const properties = (data || []).map((p: any) => ({ id: p.id, object_type_id: p.object_type_id, object_type_name: p.object_types?.name || '', object_type_color: p.object_types?.color || '#2d72d2', column_name: p.column_name, display_name: p.display_name, data_type: p.data_type, role: p.role, enabled: p.enabled, searchable: p.searchable, sort_order: p.sort_order }));
+      const properties = (data || []).map((p: any) => ({ id: p.id, object_type_id: p.object_type_id, object_type_name: p.object_types?.name || '', object_type_color: p.object_types?.color || '#2d72d2', object_type_icon: p.object_types?.icon || 'cube', object_type_status: p.object_types?.status || 'active', column_name: p.column_name, display_name: p.display_name, data_type: p.data_type || 'Text', role: p.role, enabled: p.enabled, searchable: p.searchable, sort_order: p.sort_order, shared_property_id: p.shared_property_id || null }));
       return NextResponse.json({ properties });
     }
 
@@ -911,13 +916,14 @@ export async function PUT(request: NextRequest) {
 
     // ── Property update ──
     if (resource === 'property' && updates) {
-      const allowed = ['display_name', 'description', 'data_type', 'role', 'enabled', 'searchable', 'sort_order', 'source', 'source_dataset_id'];
+      const allowed = ['display_name', 'description', 'data_type', 'role', 'enabled', 'searchable', 'sort_order', 'source', 'source_dataset_id', 'shared_property_id'];
       const safe: Record<string, any> = {};
       for (const k of allowed) { if (updates[k] !== undefined) safe[k] = updates[k]; }
       let { data, error } = await supabaseRLS.from('object_type_properties').update(safe).eq('id', id).select().single();
-      // Fallback: if description column doesn't exist yet, retry without it
-      if (error && safe.description !== undefined) {
-        const { description: _, ...safeWithout } = safe;
+      // Fallback: if a newer column (description / shared_property_id) doesn't
+      // exist yet, retry without the optional ones.
+      if (error && (safe.description !== undefined || safe.shared_property_id !== undefined)) {
+        const { description: _d, shared_property_id: _s, ...safeWithout } = safe;
         ({ data, error } = await supabaseRLS.from('object_type_properties').update(safeWithout).eq('id', id).select().single());
       }
       if (error) throw error;
