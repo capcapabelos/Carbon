@@ -26,6 +26,7 @@ import type { PipelineDatasetNodeData } from '../PipelineDatasetNode';
 import type { PipelineTransformPathNodeData } from '../PipelineTransformPathNode';
 import type { PipelineJoinNodeData } from '../PipelineJoinNode';
 import type { PipelineSplitNodeData } from '../PipelineSplitNode';
+import type { PipelineModelNodeData } from '../PipelineModelNode';
 
 export interface SourceMatch {
   node: FlowNode;
@@ -57,6 +58,11 @@ export function findSourceNode(nodes: FlowNode[], datasetId: string): SourceMatc
       const d = n.data as PipelineSplitNodeData | undefined;
       if (d?.matchedOutputDatasetId   === datasetId) return { node: n, sourceHandle: 'matched' };
       if (d?.unmatchedOutputDatasetId === datasetId) return { node: n, sourceHandle: 'unmatched' };
+    } else if (n.type === 'model') {
+      // A model artifact "produces" its predictions dataset once deployed;
+      // downstream ops chained off the model's island wire back to it.
+      const d = n.data as PipelineModelNodeData | undefined;
+      if (d?.producedDatasetId === datasetId) return { node: n };
     }
   }
   return undefined;

@@ -5,6 +5,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
+import CreateSharedPropertyWizard, { type SharedPropertyConfig } from '../CreateSharedPropertyWizard';
 import styles from './objecttype.module.css';
 import type { PropertyData } from './ObjectTypeView';
 import { renderDataTypeIcon, renderIconByName, BASE_TYPES, getCompatGroup } from './IconColorPicker';
@@ -56,6 +57,8 @@ export default function PropertySidebar({
   const [sharedProps, setSharedProps] = useState<{ id: string; name: string; metadata: any }[]>([]);
   const [assignedId, setAssignedId] = useState<string | null>((property as any).shared_property_id || null);
   const [assignOpen, setAssignOpen] = useState(false);
+  const [assignTip, setAssignTip] = useState<{ top: number; left: number } | null>(null);
+  const [showConvertWizard, setShowConvertWizard] = useState(false);
 
   // ── PK / Title change modal state ──
   const [showPKModal, setShowPKModal] = useState(false);
@@ -308,6 +311,46 @@ export default function PropertySidebar({
     setAssignOpen(false);
     await updateProperty({ shared_property_id: null });
   }, [updateProperty]);
+
+  // Convert: the wizard collected the config — create the shared property
+  // artifact at the chosen location, then link this property to it.
+  const handleConvertComplete = useCallback(async (config: SharedPropertyConfig) => {
+    setShowConvertWizard(false);
+    if (!config.saveLocation) return;
+    try {
+      const res = await fetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId,
+          projectId: config.saveLocation.projectId,
+          parentId: config.saveLocation.folderId,
+          name: config.metadata.name,
+          fileType: 'shared_property',
+          metadata: {
+            description: config.metadata.description,
+            aliases: config.metadata.aliases,
+            api_name: config.metadata.apiName,
+            base_type: config.configuration.baseType,
+            allow_multiple: config.configuration.allowMultiple,
+            value_type: null,
+            visibility: config.configuration.visibility,
+            require_values: config.configuration.requireValues,
+          },
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.file) {
+          const created = { id: data.file.id, name: data.file.name, metadata: data.file.metadata };
+          setSharedProps(prev => [created, ...prev]);
+          await handleAssign(created);
+        }
+      }
+    } catch (err) {
+      console.error('[PropertySidebar] Convert error:', err);
+    }
+  }, [userId, handleAssign]);
 
   const assignedName = sharedProps.find(s => s.id === assignedId)?.name || name;
   const isLinked = !!assignedId;
@@ -618,6 +661,7 @@ export default function PropertySidebar({
             <button className={styles.propSidebarTypeBtn} onClick={() => setAssignOpen(v => !v)} type="button">
               {assignedId ? (
                 <>
+                  <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>{renderDataTypeIcon(sharedProps.find(s => s.id === assignedId)?.metadata?.base_type || dataType || 'String', 14)}</span>
                   <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>{renderIconByName('globe-network', 14, '#9179f2')}</span>
                   <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{assignedName || 'Untitled'}</span>
                 </>
@@ -640,13 +684,19 @@ export default function PropertySidebar({
                   )}
                   {sharedProps.length === 0 ? (
                     <div style={{ padding: '10px 14px', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}>No shared properties yet</div>
-                  ) : sharedProps.map(s => (
+                  ) : sharedProps.map(s => {
+                    const sBase = s.metadata?.base_type || 'String';
+                    const compatible = getCompatGroup(sBase) === getCompatGroup(dataType);
+                    return (
                     <button
                       key={s.id}
-                      className={`${styles.propSidebarTypeOption} ${s.id === assignedId ? styles.propSidebarTypeOptionActive : ''}`}
-                      onClick={() => handleAssign(s)}
+                      className={`${styles.propSidebarTypeOption} ${s.id === assignedId ? styles.propSidebarTypeOptionActive : ''} ${!compatible ? styles.propSidebarTypeOptionDisabled : ''}`}
+                      onClick={() => { if (compatible) handleAssign(s); }}
+                      onMouseEnter={!compatible ? (e) => { const r = e.currentTarget.getBoundingClientRect(); setAssignTip({ top: r.bottom + 4, left: r.left + r.width / 2 }); } : undefined}
+                      onMouseLeave={!compatible ? () => setAssignTip(null) : undefined}
                       type="button"
                     >
+                      <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>{renderDataTypeIcon(sBase, 14)}</span>
                       <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>{renderIconByName('globe-network', 14, '#9179f2')}</span>
                       <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name || 'Untitled'}</span>
                       {s.id === assignedId && (
@@ -655,7 +705,8 @@ export default function PropertySidebar({
                         </svg>
                       )}
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
               </>
             )}
@@ -664,18 +715,17 @@ export default function PropertySidebar({
 
         <button
           type="button"
-          disabled
+          onClick={() => setShowConvertWizard(true)}
           style={{
             width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
             padding: '9px 12px', marginTop: 2,
-            border: '1px solid var(--ws-border, rgba(0,0,0,0.12))', borderRadius: 6,
-            background: 'var(--ws-bg-elevated, #fff)', color: 'var(--ws-text-tertiary, #8b949e)',
-            fontSize: 13, fontWeight: 500, fontFamily: 'inherit',
-            cursor: 'not-allowed', opacity: 0.6,
+            border: '1px solid rgba(45,114,210,0.4)', borderRadius: 6,
+            background: 'var(--ws-bg-elevated, #fff)', color: '#2d72d2',
+            fontSize: 13, fontWeight: 500, fontFamily: 'inherit', cursor: 'pointer',
           }}
-          title="Coming soon"
+          title="Create a shared property from this one"
         >
-          {renderIconByName('globe-network', 16, 'var(--ws-text-tertiary, #8b949e)')}
+          {renderIconByName('globe-network', 16, '#2d72d2')}
           Convert to a shared property
         </button>
         </>)}
@@ -704,6 +754,17 @@ export default function PropertySidebar({
       )}
 
       {/* ── PK / Title mapping modal ── */}
+      {/* Convert → Create shared property wizard (prefilled with this property) */}
+      {showConvertWizard && (
+        <CreateSharedPropertyWizard
+          userId={userId}
+          initialName={name || property.column_name}
+          initialBaseType={dataType}
+          onClose={() => setShowConvertWizard(false)}
+          onComplete={handleConvertComplete}
+        />
+      )}
+
       {showPKModal && (
         <div className={styles.wizOverlay} onClick={() => setShowPKModal(false)}>
           <div className={styles.wizModal} style={{ width: 560, maxHeight: '80vh' }} onClick={e => e.stopPropagation()}>
@@ -961,6 +1022,15 @@ export default function PropertySidebar({
         <div className={styles.pkPickerTooltip} style={{ top: tooltipInfo.top, left: tooltipInfo.left }}>
           <div className={styles.pkPickerTooltipArrow} />
           {tooltipInfo.text}
+        </div>,
+        document.body
+      )}
+
+      {/* ── Portal: dark tooltip for base-type-incompatible shared properties ── */}
+      {assignTip && createPortal(
+        <div className={styles.pkPickerTooltip} style={{ top: assignTip.top, left: assignTip.left }}>
+          <div className={styles.pkPickerTooltipArrow} />
+          No valid base type
         </div>,
         document.body
       )}

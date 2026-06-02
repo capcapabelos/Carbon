@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactFlow, {
   Background,
   BackgroundVariant,
@@ -19,7 +19,6 @@ import ReactFlow, {
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 import {
-  ChevronLeft,
   ChevronDown,
   ChevronRight,
   ChevronsDown,
@@ -67,7 +66,10 @@ import { transformPathArtifact, type TransformPathRow } from './artifacts/transf
 import { splitArtifact, type SplitPairRow } from './artifacts/split';
 import { useArtifactSync } from './artifacts/useArtifactSync';
 import { findSourceNode } from './artifacts/findSourceNode';
-import PipelineModelNode, { type PipelineModelNodeData } from './PipelineModelNode';
+import PipelineModelNode, { type PipelineModelNodeData, type ModelInputIssue } from './PipelineModelNode';
+import { compileModelInputProjection, type ModelSignatureInput } from '@/lib/pipelines/modelInputCompiler';
+import PipelineModelInputsView from './PipelineModelInputsView';
+import type { ConditionValue } from './PipelineConditionInput';
 import PipelineSourceNode, { type PipelineSourceNodeData } from './PipelineSourceNode';
 import BottomPanelDatasetView from './BottomPanelDatasetView';
 import BottomPanelSplitView from './BottomPanelSplitView';
@@ -78,6 +80,18 @@ import PipelineTransformView from './PipelineTransformView';
 import PipelineSplitView from './PipelineSplitView';
 import PipelineOutputObjectTypeView from './PipelineOutputObjectTypeView';
 import PipelineJoinPrompt, { type JoinDatasetEntry } from './PipelineJoinPrompt';
+import PipelineModelSelectPrompt, { type ImportableModel } from './PipelineModelSelectPrompt';
+import PipelineTrainedModelsModal from './PipelineTrainedModelsModal';
+import PipelineExplainMenu from './PipelineExplainMenu';
+import {
+  PipelineActionsContext,
+  HoverIslandContext,
+} from './pipelineActionsContext';
+import type {
+  PipelineActions,
+  SourceConnectionPayload,
+  HoverIslandState,
+} from './pipelineActionsContext';
 import PipelineJoinView from './PipelineJoinView';
 import {
   getFieldErrors,
@@ -97,6 +111,7 @@ import AddDataToNodeModal from './AddDataToNodeModal';
 import SourceDataModal from './SourceDataModal';
 import type { IntegrationDefinition } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import styles from './pipelineCanvas.module.css';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import type { PipelineRow } from './PipelinesTab';
 import { RIGHT_RAIL_PANELS } from './rightRail/panels';
 import { RailPanelHost } from './rightRail/RailPanelHost';
@@ -115,6 +130,11 @@ type FlowEdge = Edge;
 interface PipelineSpec {
   nodes?: FlowNode[];
   edges?: FlowEdge[];
+  /** Trained models imported into THIS Pipeline Builder via the
+   *  "Trained models" modal. Persisted so the modal + select-prompt
+   *  dropdown survive refresh (the registered model itself lives in the
+   *  ML tables; this is just the per-pipeline curated set). */
+  importedModels?: ImportableModel[];
 }
 
 const NODE_TYPES: NodeTypes = {
@@ -161,108 +181,13 @@ const EDGE_TYPES: EdgeTypes = {
 };
 
 // ── Bridge from custom nodes back to the canvas-level modal state ──
-// Custom node types are instantiated by ReactFlow with only the `data`
-// they were saved with. They have no direct access to canvas-level
-// callbacks, so the context exposes the few imperative actions the
-// floating menu inside `PipelineSourceNode` needs to trigger.
-export interface SourceConnectionPayload {
-  credentialId: string;
-  sourceFileId: string | null;
-  credentials: Record<string, any>;
-}
-
-export interface PipelineActions {
-  /** Open the modal directly at the credentials step for the source artifact
-   *  with the given node id. Pre-fills the form from any saved credentials
-   *  so the user doesn't see an empty editor on a previously-configured
-   *  source. */
-  openConfigureForSource: (sourceNodeId: string) => void;
-  /** Open the modal directly at the explore (tables + preview + sync panel)
-   *  step. Reuses the saved credentialId on the node to skip the connect
-   *  round-trip; falls back to the inline "Source not configured" error
-   *  when the source has never been wired up yet. */
-  openExploreForSource: (sourceNodeId: string) => void;
-  /** Open the per-source "Import data" picker — only datasets that came
-   *  from this source's syncs are listed. Selecting + confirming spawns
-   *  dataset nodes on the canvas as a shortcut. */
-  openImportDataForSource: (sourceNodeId: string) => void;
-  /** Persist the connection identifiers + the credentials snapshot back on
-   *  the source node so future Explore/Configure calls don't start empty. */
-  attachSourceConnection: (sourceNodeId: string, payload: SourceConnectionPayload) => void;
-
-  /** Dataset-scoped versions of the toolbar chips. Triggered from the
-   *  hover-island menu on each dataset node so the action targets THAT
-   *  specific dataset, regardless of canvas selection. Display text is
-   *  passed in for the surfaces that render it (Join prompt). */
-  openTransformForDataset: (datasetId: string) => void;
-  openSplitForDataset:     (datasetId: string) => void;
-  /** Open the Join configurator with the given entry as Left input.
-   *  Accepts a full JoinDatasetEntry so the caller can mark the kind
-   *  (dataset / transform_path / pipeline_join / pipeline_split) and
-   *  the split branch — the prompt renders the right family icon +
-   *  branch suffix without having to introspect canvas state. */
-  openJoinForDataset:      (entry: JoinDatasetEntry) => void;
-  openOutputForDataset:    (datasetId: string) => void;
-  /** Output-type creators — Foundry-style endpoints. The hover island
-   *  flips into "outputs mode" when the user clicks Output, exposing
-   *  these three actions. Each materialises a different downstream
-   *  artefact from the source dataset:
-   *    - Dataset:    persists as a regular dataset on the canvas.
-   *    - ObjectType: opens the object-type builder pre-bound to the
-   *                  dataset (column → property mapping starts there).
-   *  Optional — pipeline shells that don't surface outputs can omit
-   *  them; the hover island gracefully no-ops when the callback is
-   *  missing. */
-  createDatasetOutput?:      (sourceNodeId: string, datasetId: string) => void;
-  createObjectTypeOutput?:   (sourceNodeId: string, datasetId: string) => void;
-  /** Re-open the detail view for an existing output node (typically
-   *  on double-click of the canvas node). Currently only wired for
-   *  object_type — dataset builder is a follow-up. */
-  openObjectTypeBuilder?:    (outputNodeId: string) => void;
-  /** Open the Outputs rail panel directly on the detail view for the
-   *  given output. Used by the Edit pill on dataset outputs — opens
-   *  the panel if closed and routes it to the right card. */
-  openOutputDetail?:         (outputId: string) => void;
-  /** Phase C — open the widget editor for an existing transform_path,
-   *  pre-populated with its persisted snapshot. Triggered by clicking
-   *  the transform_path node on the canvas. Wiring + editor mount
-   *  lives in Phase D. Optional so consumers that don't render
-   *  transform_path nodes don't need to implement it. */
-  openTransformPath?:      (transformPathId: string) => void;
-  /** Pipeline Joins MVP — open the join builder for an existing join
-   *  transform_path (the row's `source_dataset_right IS NOT NULL`).
-   *  The builder re-hydrates from `widget_snapshot` as a JoinSpec and
-   *  Apply reuses the same TP id so re-applies stay update-in-place. */
-  openJoin?:               (transformPathId: string) => void;
-}
-
-const PipelineActionsContext = createContext<PipelineActions | null>(null);
-
-export function usePipelineActions(): PipelineActions | null {
-  return useContext(PipelineActionsContext);
-}
-
-/** Hover-island state — at most one island is open at a time across
- *  the canvas. The island used to popup on mouse-hover; the new model
- *  is click-to-open + click-outside-to-close. `openId` is the canvas
- *  node id whose island is currently visible; null means none. The
- *  global mousedown listener (declared in PipelineCanvasInner) clears
- *  it when the click lands inside the canvas shell but outside any
- *  open island. Clicks outside the shell (top bar, bottom panel,
- *  modals) are intentionally ignored. */
-interface HoverIslandState {
-  openId: string | null;
-  setOpenId: (id: string | null) => void;
-}
-const HoverIslandContext = createContext<HoverIslandState | null>(null);
-
-export function useHoverIsland(): HoverIslandState {
-  const ctx = useContext(HoverIslandContext);
-  // Safe fallback for consumers rendered outside the provider (tests,
-  // standalone storybooks). Returns a no-op shape so call sites don't
-  // need to defend against null on every read.
-  return ctx ?? { openId: null, setOpenId: () => {} };
-}
+// The contexts + hooks (`PipelineActions`, `SourceConnectionPayload`,
+// `usePipelineActions`, `HoverIslandState`, `useHoverIsland`) now live in
+// the dependency-free leaf module `./pipelineActionsContext`, so node
+// components can consume them WITHOUT importing PipelineCanvas back. That
+// breaks the import cycle that previously left Fast Refresh serving a
+// stale `pipelineActions` object (missing newly-added members). The
+// Provider values are still built + supplied below by PipelineCanvasInner.
 
 const KIND_BADGE: Record<PipelineRow['kind'], string> = {
   batch: 'Batch',
@@ -274,6 +199,7 @@ function deserializeSpec(spec: Record<string, unknown> | null | undefined): Pipe
   const out: PipelineSpec = {};
   if (Array.isArray((spec as PipelineSpec).nodes)) out.nodes = (spec as PipelineSpec).nodes;
   if (Array.isArray((spec as PipelineSpec).edges)) out.edges = (spec as PipelineSpec).edges;
+  if (Array.isArray((spec as PipelineSpec).importedModels)) out.importedModels = (spec as PipelineSpec).importedModels;
   return out;
 }
 
@@ -311,6 +237,36 @@ function parseDatasetName(name: string): { schema?: string; table: string } {
 }
 
 type SaveState = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
+
+/** Resolve the output dataset id of the artifact wired into a model
+ *  node's input handle (dataset / transform / join / split branch).
+ *  Shared by `openModelInputs` (drives the editor) and the upstream-
+ *  schema prefetch effect (feeds the column picker via the canvas-wide
+ *  cache) so the model node consumes its input columns the same way
+ *  every other artifact does — no bespoke fetch. */
+function resolveModelUpstreamDatasetId(
+  modelNodeId: string,
+  nodes: Array<{ id: string; type?: string; data?: unknown }>,
+  edges: Array<{ source: string; target: string; sourceHandle?: string | null }>,
+): string | null {
+  const inEdge = edges.find((e) => e.target === modelNodeId);
+  if (!inEdge) return null;
+  const src = nodes.find((n) => n.id === inEdge.source);
+  const sd = (src?.data ?? {}) as Record<string, unknown>;
+  switch (src?.type) {
+    case 'dataset':
+      return (sd.datasetId as string | undefined) ?? null;
+    case 'transform_path':
+    case 'pipeline_join':
+      return (sd.outputDatasetId as string | undefined) ?? null;
+    case 'pipeline_split':
+      return inEdge.sourceHandle === 'unmatched'
+        ? (sd.unmatchedOutputDatasetId as string | undefined) ?? null
+        : (sd.matchedOutputDatasetId as string | undefined) ?? null;
+    default:
+      return null;
+  }
+}
 
 function PipelineCanvasInner({ pipeline, onBack }: Props) {
   const initialSpec = useMemo(() => deserializeSpec(pipeline.spec), [pipeline.spec]);
@@ -492,17 +448,33 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
     return set;
   }, [nodes]);
 
+  // Stable handler for the edge "+" — kept in a ref so it can be injected
+  // into the render-only edges (below) without the real handler (defined
+  // far later, after the refs it needs) being in scope here, and WITHOUT
+  // a function ever leaking into the persisted `edges`/spec.edges.
+  const edgeInsertRef = useRef<(edgeId: string) => void>(() => {});
+  const onEdgeInsert = useCallback((edgeId: string) => edgeInsertRef.current(edgeId), []);
   const edgesWithFocus = useMemo(() => {
-    if (focusedNodeIds.size === 0) return edges;
+    const focusing = focusedNodeIds.size > 0;
+    // data.onInsert is injected at render time ONLY — never written into
+    // `edges` state, which auto-saves into spec.edges (a function would
+    // serialize to {} / be lost).
     return edges.map((e) => {
-      const connected =
+      const touchesSelection =
         focusedNodeIds.has(e.source as string) ||
         focusedNodeIds.has(e.target as string);
-      return connected
-        ? e
-        : { ...e, style: { ...(e.style ?? {}), opacity: 0.55 } };
+      const dimmed = focusing && !touchesSelection;
+      return {
+        ...e,
+        // The "+" insert affordance is shown ONLY on edges connected to
+        // the currently-selected artifact — not on every edge. With no
+        // selection (`focusedNodeIds` empty) `touchesSelection` is false
+        // everywhere, so no "+" renders at all.
+        data: { ...(e.data ?? {}), onInsert: touchesSelection ? onEdgeInsert : undefined },
+        style: dimmed ? { ...(e.style ?? {}), opacity: 0.55 } : e.style,
+      };
     });
-  }, [edges, focusedNodeIds]);
+  }, [edges, focusedNodeIds, onEdgeInsert]);
   const connectionLineStyle = useMemo(
     () => ({
       strokeWidth: 1.25,
@@ -610,6 +582,19 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
   // transform_path goes through `openTransformPath`, which fetches the
   // row and reads `widget_snapshot` directly.
   const [editingWidgets, setEditingWidgets] = useState<WidgetState[]>([]);
+  // Insert-transform-on-edge: when the user clicks the "+" on edge A->B,
+  // we open a fresh transform on A's output and remember B so that a
+  // successful Apply re-points B onto the new transform (A->T->B).
+  const [pendingInsert, setPendingInsert] = useState<{
+    edgeId: string;
+    aNodeId: string;
+    aDatasetId: string;
+    bNodeId: string;
+    bKind: string;
+    bTargetHandle: string | null;
+  } | null>(null);
+  const pendingInsertRef = useRef(pendingInsert);
+  useEffect(() => { pendingInsertRef.current = pendingInsert; }, [pendingInsert]);
   // Confirmation modal shown when the user attempts to close the
   // editor while at least one widget is still unapplied. The modal
   // owns no decisions — it just routes the user's choice back into
@@ -668,6 +653,13 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
   const [upstreamSchemas, setUpstreamSchemas] = useState<Map<string, SchemaColumn[]>>(
     () => new Map(),
   );
+  // Canvas-wide model-signature cache, keyed `${modelId}::${alias}`.
+  // Feeds the LIVE model-input validation below (the same verdict the
+  // deploy uses) so a connected model loads its error state without an
+  // explicit Apply — parity with how transform/split errors surface.
+  const [modelSignatures, setModelSignatures] = useState<Map<string, ModelSignatureInput[]>>(
+    () => new Map(),
+  );
   // Object-type output builder — open when the user spawns a new
   // object_type output OR re-opens an existing one from the canvas.
   // Holds the output node id so the view can read the upstream
@@ -676,6 +668,19 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
     outputNodeId: string;
     sourceDatasetId: string;
     initialName: string;
+  } | null>(null);
+
+  // Model-inputs editor (PipelineModelInputsView). Set by the model
+  // node's Edit pill via the `openModelInputs` action; carries the
+  // node id + everything the overlay needs to resolve the model
+  // signature and the upstream input dataset.
+  const [modelInputsView, setModelInputsView] = useState<{
+    modelNodeId: string;
+    modelId: string;
+    modelName: string;
+    alias: string | null;
+    inputDatasetId: string | null;
+    initialMappings: Record<string, ConditionValue>;
   } | null>(null);
   // Join uses a Left/Right two-slot prompt — Left is the dataset/
   // artifact that was selected when Join was clicked, Right is the
@@ -690,6 +695,29 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
   useEffect(() => {
     if (!joinMode) setJoinSplitBranch('matched');
   }, [joinMode]);
+
+  // Trained-model import — the "Select a model to use" top prompt, the
+  // model twin of joinMode. `modelSelect` holds the launching artifact's
+  // output dataset so Start can wire the dropped model node back to it.
+  // `trainedModelsOpen` toggles the larger "Trained models" modal opened
+  // by the prompt's "Import a model" link.
+  const [modelSelect, setModelSelect] = useState<{ anchorDatasetId: string } | null>(null);
+  const [modelSelectChoice, setModelSelectChoice] = useState<string | null>(null);
+  // Imported set — starts EMPTY and grows ONLY via the Trained models
+  // modal's "Import model" (which browses Project & Files for model-kind
+  // items). The prompt dropdown + the modal list both read this set; we
+  // never auto-load the workspace registry.
+  const [importableModels, setImportableModels] = useState<ImportableModel[]>(initialSpec.importedModels ?? []);
+  const [trainedModelsOpen, setTrainedModelsOpen] = useState(false);
+  // "Explain" (AIP) menu — floats below the toolbar; target is the live
+  // canvas selection (rotates as the user clicks artifacts while open).
+  const [explainOpen, setExplainOpen] = useState(false);
+
+  useEffect(() => { if (!modelSelect) setModelSelectChoice(null); }, [modelSelect]);
+
+  const addImportedModel = useCallback((m: ImportableModel) => {
+    setImportableModels((prev) => (prev.some((x) => x.modelId === m.modelId) ? prev : [...prev, m]));
+  }, []);
   // Once Start fires, we transition into the full Join builder, seeded
   // with the Left/Right pair the user picked in the prompt.
   const [joinView, setJoinView] = useState<{
@@ -786,9 +814,16 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
     const need: string[] = [];
     const seen = new Set<string>();
     for (const n of nodes) {
-      if (n.type !== 'pipeline_output') continue;
-      const d = n.data as PipelineOutputNodeData | undefined;
-      const sid = d?.sourceDatasetId;
+      let sid: string | null = null;
+      if (n.type === 'pipeline_output') {
+        sid = (n.data as PipelineOutputNodeData | undefined)?.sourceDatasetId ?? null;
+      } else if (n.type === 'model') {
+        // Model nodes resolve their upstream output dataset by walking the
+        // input edge — the same resolver openModelInputs uses — so the
+        // model editor's column picker is fed by this canvas-wide cache
+        // like every other artifact, not a bespoke fetch.
+        sid = resolveModelUpstreamDatasetId(n.id, nodes, edges);
+      }
       if (!sid || seen.has(sid)) continue;
       seen.add(sid);
       if (!upstreamSchemasRef.current.has(sid)) need.push(sid);
@@ -823,7 +858,87 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
       }
     })();
     return () => { cancelled = true; };
-  }, [nodes, pipeline.id]);
+  }, [nodes, edges, pipeline.id]);
+
+  // ── Model signature prefetch ──────────────────────────────────────
+  // Fetch each connected model's input signature into the cache (same
+  // GET the editor uses). Keyed by (modelId, alias) so an alias repoint
+  // re-resolves. The live validation below reads from here.
+  const modelSignaturesRef = useRef(modelSignatures);
+  useEffect(() => { modelSignaturesRef.current = modelSignatures; }, [modelSignatures]);
+  useEffect(() => {
+    const need: Array<{ key: string; modelId: string; alias: string | null }> = [];
+    const seen = new Set<string>();
+    for (const n of nodes) {
+      if (n.type !== 'model') continue;
+      const md = n.data as PipelineModelNodeData | undefined;
+      if (!md?.modelId) continue;
+      const key = `${md.modelId}::${md.alias ?? ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!modelSignaturesRef.current.has(key)) need.push({ key, modelId: md.modelId, alias: md.alias ?? null });
+    }
+    if (need.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      for (const { key, modelId, alias } of need) {
+        try {
+          const r = await fetch(`/api/ml/models/${encodeURIComponent(modelId)}`, { cache: 'no-store' });
+          if (!r.ok) continue;
+          const j = await r.json();
+          const versions: any[] = Array.isArray(j?.versions) ? j.versions : [];
+          const aliases: any[] = Array.isArray(j?.aliases) ? j.aliases : [];
+          let version: any = null;
+          if (alias) { const a = aliases.find((x) => x.alias === alias); if (a) version = versions.find((v) => v.id === a.versionId) ?? null; }
+          if (!version) version = versions[0] ?? null;
+          const vInputs = Array.isArray(version?.signature?.inputs) ? version.signature.inputs : [];
+          const runInputs = Array.isArray(j?.latestRunInputs) ? j.latestRunInputs : [];
+          const inputs = (vInputs.length > 0 ? vInputs : runInputs) as ModelSignatureInput[];
+          if (cancelled) return;
+          setModelSignatures((prev) => { const next = new Map(prev); next.set(key, inputs); return next; });
+        } catch { /* best-effort — validation stays as-is until next tick */ }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [nodes]);
+
+  // ── Live model-input validation → node.data.inputIssues ───────────
+  // Compute each connected model node's issues from its signature +
+  // upstream columns + mappings (compileModelInputProjection — the SAME
+  // verdict the deploy materialiser uses) and sync onto the node so the
+  // error ring + Pipeline errors load without an explicit Apply. Guarded
+  // by a deep compare so it converges in one extra render (no loop).
+  useEffect(() => {
+    const updates = new Map<string, ModelInputIssue[]>();
+    for (const n of nodes) {
+      if (n.type !== 'model') continue;
+      const md = n.data as PipelineModelNodeData | undefined;
+      if (!md?.modelId) continue;
+      const hasInput = edges.some((e) => e.target === n.id);
+      if (!hasInput) {
+        // Disconnected → the missing-input error is surfaced live by the
+        // node + panel separately; just clear any stale mapping issues.
+        if ((md.inputIssues?.length ?? 0) > 0) updates.set(n.id, []);
+        continue;
+      }
+      const sig = modelSignatures.get(`${md.modelId}::${md.alias ?? ''}`);
+      if (!sig) continue; // signature not loaded yet — keep prior issues
+      const inputDatasetId = resolveModelUpstreamDatasetId(n.id, nodes, edges);
+      const columns = inputDatasetId ? (upstreamSchemas.get(inputDatasetId) ?? []) : [];
+      const { problems } = compileModelInputProjection(md.inputMappings ?? {}, sig, columns);
+      const issues: ModelInputIssue[] = problems.map((p) => ({
+        severity: 'error',
+        message: p.inputName && p.code !== 'MISSING_REQUIRED' ? `${p.inputName}: ${p.message}` : p.message,
+      }));
+      if (JSON.stringify(md.inputIssues ?? []) !== JSON.stringify(issues)) updates.set(n.id, issues);
+    }
+    if (updates.size === 0) return;
+    setNodes((prev) => prev.map((n) =>
+      updates.has(n.id)
+        ? { ...n, data: { ...(n.data as PipelineModelNodeData), inputIssues: updates.get(n.id)! } }
+        : n,
+    ));
+  }, [nodes, edges, upstreamSchemas, modelSignatures]);
 
   const pipelineErrors = useMemo<PipelineErrorEntry[]>(() => {
     const out: PipelineErrorEntry[] = [];
@@ -946,6 +1061,47 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
           });
         }
         continue;
+      } else if (n.type === 'model') {
+        // Models, like outputs, emit ONE entry batching every problem
+        // into `staticIssues`. Two failure modes mirror what the canvas
+        // node paints: (1) no input wired to the target handle — the
+        // model can't run or be edited until fed; (2) a persisted
+        // errorMessage (input-vs-signature schema mismatch, or a
+        // deploy-time failure).
+        const md = d as PipelineModelNodeData;
+        const issues: PipelineIssue[] = [];
+
+        const hasInput = edges.some((e) => e.target === n.id);
+        if (!hasInput) {
+          issues.push({
+            severity: 'error',
+            message:
+              "Missing required inputs. Click and drag the output from a dataset or transform to this node's input.",
+          });
+        } else {
+          // Connected → surface the input-mapping validation committed on
+          // Apply (required unmapped + schema/type mismatch) — the same
+          // issues the editor's Errors tab shows, now in the global panel.
+          for (const iss of md.inputIssues ?? []) {
+            issues.push({ severity: iss.severity, message: iss.message });
+          }
+        }
+        if (md.errorMessage) {
+          issues.push({ severity: 'error', message: md.errorMessage });
+        }
+
+        if (issues.length > 0) {
+          out.push({
+            nodeId: n.id,
+            kind: 'model',
+            label: md.modelName || 'Model',
+            fallbackMessage: null,
+            widgetSnapshot: null,
+            sourceDatasetId: null,
+            staticIssues: issues,
+          });
+        }
+        continue;
       } else {
         continue;
       }
@@ -963,7 +1119,7 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
       });
     }
     return out;
-  }, [nodes, upstreamSchemas]);
+  }, [nodes, edges, upstreamSchemas]);
 
   // "Go to node" — selects the target on the canvas + centres the
   // viewport on it. Used by the Pipeline errors entries' affordance.
@@ -1224,6 +1380,11 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
   // every node mutation (avoids re-rendering ReactFlow with new context).
   const nodesRef = useRef(nodes);
   useEffect(() => { nodesRef.current = nodes; }, [nodes]);
+  // edgesRef mirrors nodesRef — lets empty-dep action callbacks resolve
+  // an artifact's wired upstream (e.g. a model's input dataset) without
+  // re-subscribing on every edge change.
+  const edgesRef = useRef(edges);
+  useEffect(() => { edgesRef.current = edges; }, [edges]);
 
   // First-class artifact sync — hydrates transform_paths on mount and
   // exposes an idempotent `upsert(row)` for post-Apply refresh. Adding
@@ -1481,6 +1642,22 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
     }
   }, []);
 
+  // Top-toolbar "Model" — mirrors Transform/Split/Join: open the model
+  // select prompt anchored on the selected dataset so Start drops the
+  // model wired to it (same as the dataset island's "Trained model").
+  const handleOpenModel = useCallback(() => {
+    for (const n of nodesRef.current) {
+      if (n.selected && n.type === 'dataset') {
+        const data = n.data as PipelineDatasetNodeData | undefined;
+        if (data?.datasetId) {
+          setHoverIslandOpenId(null);
+          setModelSelect({ anchorDatasetId: data.datasetId });
+          return;
+        }
+      }
+    }
+  }, []);
+
   // Phase H.3 — ask Claude Haiku to fill in the params for a widget
   // given a free-text user prompt + the input dataset's schema.
   // Returns a partial WidgetParams that the widget merges into its
@@ -1643,7 +1820,222 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
     }
 
     if (opError) throw opError;
+    // Returned so the insert-on-edge wrapper can read output_dataset_id
+    // (set post-Apply) to re-point the downstream target.
+    return refreshed;
   }, [pipeline.id, transformPathSync]);
+
+  // ── Insert transform on an edge (A->B becomes A->T->B) ────────────
+  // The "+" on an edge opens a fresh transform on A's produced dataset;
+  // a successful Apply inserts the new transform_path between A and B.
+  // Reuses the entire transform create/apply/wire machinery — the only
+  // new work is re-pointing B onto T's output after Apply.
+
+  // The dataset id a source node currently produces (inverse of
+  // findSourceNode): dataset->datasetId, transform/join->outputDatasetId,
+  // split->matched|unmatchedOutputDatasetId per handle, model->producedDatasetId.
+  const nodeOutputDatasetId = useCallback(
+    (node: Node | undefined, sourceHandle: string | null | undefined): string | null => {
+      if (!node) return null;
+      const d = (node.data ?? {}) as Record<string, unknown>;
+      switch (node.type) {
+        case 'dataset':        return (d.datasetId as string | undefined) ?? null;
+        case 'transform_path':
+        case 'pipeline_join':  return (d.outputDatasetId as string | undefined) ?? null;
+        case 'pipeline_split': return sourceHandle === 'unmatched'
+          ? (d.unmatchedOutputDatasetId as string | undefined) ?? null
+          : (d.matchedOutputDatasetId as string | undefined) ?? null;
+        case 'model':          return (d.producedDatasetId as string | undefined) ?? null;
+        default:               return null;
+      }
+    },
+    [],
+  );
+
+  const handleEdgeInsert = useCallback((edgeId: string) => {
+    const edge = edgesRef.current.find((e) => e.id === edgeId);
+    if (!edge) return;
+    const aNode = nodesRef.current.find((n) => n.id === edge.source);
+    const bNode = nodesRef.current.find((n) => n.id === edge.target);
+    if (!aNode || !bNode) return;
+    const aDatasetId = nodeOutputDatasetId(aNode, edge.sourceHandle as string | null | undefined);
+    if (!aDatasetId) {
+      // A hasn't produced a dataset yet (unapplied upstream) — can't
+      // anchor a transform on an unmaterialised dataset.
+      console.warn('[PipelineCanvas] insert: upstream has no output dataset yet');
+      return;
+    }
+    setPendingInsert({
+      edgeId,
+      aNodeId: aNode.id,
+      aDatasetId,
+      bNodeId: bNode.id,
+      bKind: bNode.type ?? '',
+      bTargetHandle: (edge.targetHandle as string | null | undefined) ?? null,
+    });
+    // Open a fresh transform editor on A's output (mirror openTransformForDataset).
+    lastSavedSnapshotRef.current = '[]';
+    dirtyRef.current = false;
+    setEditingTransformPathId(null);
+    setEditingWidgets([]);
+    setTransformDatasetId(aDatasetId);
+  }, [nodeOutputDatasetId]);
+  useEffect(() => { edgeInsertRef.current = handleEdgeInsert; }, [handleEdgeInsert]);
+
+  const repointDownstream = useCallback(async (
+    pending: NonNullable<typeof pendingInsertRef.current>,
+    tpNodeId: string,
+    tOutputDatasetId: string,
+  ) => {
+    const tEdge = {
+      id: `e_${tpNodeId}_${pending.bNodeId}`,
+      source: tpNodeId,
+      target: pending.bNodeId,
+      targetHandle: pending.bTargetHandle ?? undefined,
+      type: 'pipelineEdge',
+    };
+
+    // KIND 1 — spec.edges-only targets (pipeline_output, model): re-point
+    // by editing canvas state; the 400ms auto-save persists it.
+    if (pending.bKind === 'pipeline_output' || pending.bKind === 'model') {
+      if (pending.bKind === 'pipeline_output') {
+        setNodes((prev) => prev.map((n) =>
+          n.id === pending.bNodeId
+            ? { ...n, data: { ...(n.data as PipelineOutputNodeData), sourceDatasetId: tOutputDatasetId } }
+            : n,
+        ));
+      }
+      setEdges((prev) => [...prev.filter((e) => e.id !== pending.edgeId), tEdge]);
+      return;
+    }
+
+    // KIND 2 — DB-backed targets (transform_path; join/split deferred):
+    // update B's source_dataset_id + re-apply against T's output via the
+    // /repoint endpoint, then drop the stale A->B edge (B's own toEdges
+    // redraws T->B from its new source on the upsert below).
+    if (pending.bKind === 'transform_path') {
+      const bData = (nodesRef.current.find((n) => n.id === pending.bNodeId)?.data ?? {}) as Record<string, unknown>;
+      const bTpId = bData.transformPathId as string | undefined;
+      if (!bTpId) return;
+      try {
+        const r = await fetch(`/api/transform-paths/${bTpId}/repoint`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ newSourceDatasetId: tOutputDatasetId }),
+        });
+        if (!r.ok) {
+          const body = await r.json().catch(() => ({}));
+          throw new Error(body?.message || `Re-point failed (HTTP ${r.status})`);
+        }
+        const refreshedB = await transformPathArtifact.fetchOne(bTpId);
+        if (refreshedB) transformPathSync.upsert(refreshedB);
+        setEdges((prev) => prev.filter((e) => e.id !== pending.edgeId));
+      } catch (err) {
+        console.error('[PipelineCanvas] insert re-point failed:', err);
+      }
+      return;
+    }
+
+    // join: re-point ONE side (left/right by the captured target handle)
+    // via /repoint, then refresh the join node. transformPathArtifact
+    // owns join rows too (nodeId `pipeline_join_<id>`), so the same
+    // fetchOne/upsert redraws T->join on the re-pointed side; drop the
+    // stale A->join edge by its captured id (the other side is untouched).
+    if (pending.bKind === 'pipeline_join') {
+      const bData = (nodesRef.current.find((n) => n.id === pending.bNodeId)?.data ?? {}) as Record<string, unknown>;
+      const bTpId = bData.transformPathId as string | undefined;
+      if (!bTpId) return;
+      const joinSide = pending.bTargetHandle === 'right' ? 'right' : 'left';
+      try {
+        const r = await fetch(`/api/transform-paths/${bTpId}/repoint`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ newSourceDatasetId: tOutputDatasetId, side: joinSide }),
+        });
+        if (!r.ok) {
+          const errBody = await r.json().catch(() => ({}));
+          throw new Error(errBody?.message || `Re-point failed (HTTP ${r.status})`);
+        }
+        const refreshedB = await transformPathArtifact.fetchOne(bTpId);
+        if (refreshedB) transformPathSync.upsert(refreshedB);
+        setEdges((prev) => prev.filter((e) => e.id !== pending.edgeId));
+      } catch (err) {
+        console.error('[PipelineCanvas] insert re-point (join) failed:', err);
+      }
+      return;
+    }
+
+    // split: the node id is keyed by SOURCE dataset, so re-pointing
+    // changes the node identity (unlike transform_path/join, keyed by
+    // row id). Re-point both pair rows server-side, then perform the
+    // identity swap on the canvas: remove the old split node + every
+    // edge touching it, upsert the new pair (draws T->split), and
+    // re-anchor the split's downstream edges onto the new node id.
+    if (pending.bKind === 'pipeline_split') {
+      const bData = (nodesRef.current.find((n) => n.id === pending.bNodeId)?.data ?? {}) as Record<string, unknown>;
+      const matchedTpId = bData.matchedTransformPathId as string | undefined;
+      if (!matchedTpId) return;
+      const oldSplitNodeId = pending.bNodeId;
+      const newKey = `${pipeline.id}_${tOutputDatasetId}`;
+      const newSplitNodeId = `pipeline_split_${newKey}`;
+      // Capture the split's downstream edges before the swap — they
+      // carry the source handle (matched/unmatched) we must preserve.
+      const downstream = edgesRef.current.filter((e) => e.source === oldSplitNodeId);
+      try {
+        const r = await fetch(`/api/transform-paths/${matchedTpId}/repoint`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ newSourceDatasetId: tOutputDatasetId }),
+        });
+        if (!r.ok) {
+          const errBody = await r.json().catch(() => ({}));
+          throw new Error(errBody?.message || `Re-point failed (HTTP ${r.status})`);
+        }
+        const newPair = await splitArtifact.fetchOne(newKey);
+        if (!newPair) throw new Error('Re-pointed split pair not found');
+        // Drop the old node + all its edges (the incoming A->split, which
+        // is the captured edgeId, plus the outgoing downstream edges).
+        setNodes((prev) => prev.filter((n) => n.id !== oldSplitNodeId));
+        setEdges((prev) => prev.filter((e) => e.source !== oldSplitNodeId && e.target !== oldSplitNodeId));
+        // Add the new split node + its T->split input edge.
+        splitSync.upsert(newPair);
+        // Re-anchor the downstream edges onto the new node id, preserving
+        // source handle (matched/unmatched), target + target handle.
+        if (downstream.length > 0) {
+          setEdges((prev) => {
+            const seen = new Set(prev.map((e) => e.id));
+            const rebuilt = downstream
+              .map((e) => ({
+                ...e,
+                id: e.id.split(oldSplitNodeId).join(newSplitNodeId),
+                source: newSplitNodeId,
+              }))
+              .filter((e) => !seen.has(e.id));
+            return rebuilt.length > 0 ? [...prev, ...rebuilt] : prev;
+          });
+        }
+      } catch (err) {
+        console.error('[PipelineCanvas] insert re-point (split) failed:', err);
+      }
+      return;
+    }
+
+    console.warn(`[PipelineCanvas] insert: re-point for "${pending.bKind}" targets is not supported yet`);
+  }, [transformPathSync, splitSync, pipeline.id]);
+
+  const commitTransformWithInsert = useCallback(async (
+    inputDatasetId: string,
+    widgets: WidgetState[],
+    existingTpId: string | null,
+  ) => {
+    const refreshed = await commitTransformPath(inputDatasetId, widgets, existingTpId);
+    const pending = pendingInsertRef.current;
+    if (!pending) return;
+    // Insert only completes on a successful Apply (output dataset exists).
+    if (!refreshed || !refreshed.output_dataset_id) return;
+    await repointDownstream(pending, `transform_path_${refreshed.id}`, refreshed.output_dataset_id);
+    setPendingInsert(null);
+  }, [commitTransformPath, repointDownstream]);
 
   const handleOpenJoin = useCallback(() => {
     for (const n of nodesRef.current) {
@@ -1721,6 +2113,50 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
     setHoverIslandOpenId(null);
   }, [setNodes, setEdges]);
 
+  // Drop the chosen model as a node wired to the launching artifact.
+  // The model node lives purely in spec.nodes (no DB row) — the 400ms
+  // auto-save persists it. We resolve the source node from the anchor
+  // dataset via findSourceNode so the input edge leaves the correct
+  // (branch) handle, mirroring spawnOutputNode.
+  const handleModelStart = useCallback(() => {
+    const anchorDatasetId = modelSelect?.anchorDatasetId;
+    const model = importableModels.find((m) => m.modelId === modelSelectChoice);
+    if (!anchorDatasetId || !model) return;
+
+    const src = findSourceNode(nodesRef.current, anchorDatasetId);
+    const sourceNode = src?.node;
+    const anchor = sourceNode
+      ? { x: sourceNode.position.x + 320, y: sourceNode.position.y }
+      : { x: 600, y: 200 };
+    const position = findFreePosition(anchor, nodesRef.current);
+
+    const modelNodeId = `model-${model.modelId}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+    const node: Node = {
+      id: modelNodeId,
+      type: 'model',
+      position,
+      data: {
+        modelId: model.modelId,
+        modelName: model.modelName,
+        alias: model.alias,
+        runId: null,
+        errorMessage: null,
+      } satisfies PipelineModelNodeData,
+    };
+    setNodes((prev) => [...prev, node]);
+    if (sourceNode) {
+      const edge: Edge = {
+        id: `e_${sourceNode.id}_${modelNodeId}`,
+        source: sourceNode.id,
+        target: modelNodeId,
+        sourceHandle: src?.sourceHandle,
+        type: 'pipelineEdge',
+      };
+      setEdges((prev) => [...prev, edge]);
+    }
+    setModelSelect(null);
+  }, [modelSelect, modelSelectChoice, importableModels, setNodes, setEdges]);
+
   const pipelineActions = useMemo<PipelineActions>(() => ({
     openConfigureForSource: (sourceNodeId: string) => {
       const data = findSourceNodeData(sourceNodeId);
@@ -1796,6 +2232,8 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
     // refreshes restore the artefact.
     createDatasetOutput:    (sourceNodeId, datasetId) => spawnOutputNode('dataset', sourceNodeId, datasetId),
     createObjectTypeOutput: (sourceNodeId, datasetId) => spawnOutputNode('object_type', sourceNodeId, datasetId),
+    createModelForDataset:  (datasetId) => { setHoverIslandOpenId(null); setModelSelect({ anchorDatasetId: datasetId }); },
+    explainForDataset:      () => { setHoverIslandOpenId(null); setExplainOpen(true); },
     openObjectTypeBuilder: (outputNodeId) => {
       const n = nodesRef.current.find((node) => node.id === outputNodeId);
       if (!n || n.type !== 'pipeline_output') return;
@@ -1875,6 +2313,34 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
         console.error('[PipelineCanvas] openJoin failed:', err);
       }
     },
+
+    // Open the model-inputs editor. Resolves the upstream input dataset
+    // by walking the edge wired into the model's target handle back to
+    // its source node's output dataset (dataset / transform / join /
+    // split branch), then hands the node's persisted mappings + model
+    // identity to PipelineModelInputsView.
+    openModelInputs: (modelNodeId) => {
+      const modelNode = nodesRef.current.find((n) => n.id === modelNodeId);
+      if (!modelNode || modelNode.type !== 'model') return;
+      const md = modelNode.data as PipelineModelNodeData;
+
+      // Resolve the upstream output dataset wired into the model's input
+      // handle (shared resolver — also feeds the canvas-wide schema cache).
+      const inputDatasetId = resolveModelUpstreamDatasetId(
+        modelNodeId,
+        nodesRef.current,
+        edgesRef.current,
+      );
+
+      setModelInputsView({
+        modelNodeId,
+        modelId: md.modelId,
+        modelName: md.modelName,
+        alias: md.alias ?? null,
+        inputDatasetId,
+        initialMappings: md.inputMappings ?? {},
+      });
+    },
   }), [findSourceNodeData, setNodes, spawnOutputNode]);
 
   const initialSpecRef = useRef(initialSpec);
@@ -1898,6 +2364,13 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
   const lastSavedNodesRef = useRef<FlowNode[]>(serializeNodesForSave(initialSpec.nodes ?? []));
   useEffect(() => { latestNodesRef.current = nodes; }, [nodes]);
   useEffect(() => { latestEdgesRef.current = edges; }, [edges]);
+  // Imported-models set persists in spec.importedModels alongside
+  // nodes/edges; these refs let the auto-save + flush detect changes and
+  // ship the set even when nodes are otherwise unchanged (importing a
+  // model doesn't touch the node array until it's dropped on Start).
+  const latestImportedModelsRef = useRef(importableModels);
+  useEffect(() => { latestImportedModelsRef.current = importableModels; }, [importableModels]);
+  const lastSavedImportedModelsRef = useRef<string>(JSON.stringify(initialSpec.importedModels ?? []));
 
   const existingDatasetIds = useMemo(
     () => nodes.filter((n) => n.type === 'dataset').map((n) => n.id),
@@ -2162,7 +2635,11 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
     // shouldn't bump the persisted spec or pile up PATCHes on every
     // canvas click.
     const nextSerialized = serializeNodesForSave(nodes);
-    if (nodesEqualForSave(lastSavedNodesRef.current, nextSerialized)) {
+    const importedModelsJson = JSON.stringify(importableModels);
+    if (
+      nodesEqualForSave(lastSavedNodesRef.current, nextSerialized) &&
+      importedModelsJson === lastSavedImportedModelsRef.current
+    ) {
       return;
     }
     pendingSaveRef.current = true;
@@ -2177,7 +2654,7 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            spec: { nodes: nextSerialized, edges },
+            spec: { nodes: nextSerialized, edges, importedModels: importableModels },
           }),
           signal: controller.signal,
         });
@@ -2186,6 +2663,7 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
           return;
         }
         lastSavedNodesRef.current = nextSerialized;
+        lastSavedImportedModelsRef.current = importedModelsJson;
         pendingSaveRef.current = false;
         setSaveState('saved');
       } catch (e: any) {
@@ -2203,7 +2681,7 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
       }
       controller.abort();
     };
-  }, [nodes, edges, pipeline.id]);
+  }, [nodes, edges, importableModels, pipeline.id]);
 
   // Imperative flush — used by surfaces that need the persisted
   // spec to match canvas state RIGHT NOW (e.g. the deploy panel
@@ -2223,7 +2701,11 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
     if (!pendingSaveRef.current) return;
 
     const nextSerialized = serializeNodesForSave(latestNodesRef.current);
-    if (nodesEqualForSave(lastSavedNodesRef.current, nextSerialized)) {
+    const importedModelsJson = JSON.stringify(latestImportedModelsRef.current);
+    if (
+      nodesEqualForSave(lastSavedNodesRef.current, nextSerialized) &&
+      importedModelsJson === lastSavedImportedModelsRef.current
+    ) {
       pendingSaveRef.current = false;
       setSaveState('saved');
       return;
@@ -2234,7 +2716,7 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          spec: { nodes: nextSerialized, edges: latestEdgesRef.current },
+          spec: { nodes: nextSerialized, edges: latestEdgesRef.current, importedModels: latestImportedModelsRef.current },
         }),
       });
       if (!r.ok) {
@@ -2242,6 +2724,7 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
         throw new Error(`Failed to persist pipeline (HTTP ${r.status})`);
       }
       lastSavedNodesRef.current = nextSerialized;
+      lastSavedImportedModelsRef.current = importedModelsJson;
       pendingSaveRef.current = false;
       setSaveState('saved');
     } catch (e: any) {
@@ -2307,7 +2790,7 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
         <LeftToolRail />
 
         <div className={styles.canvasViewport} data-canvas-shell>
-          {!isEmpty && !joinMode && (
+          {!isEmpty && !joinMode && !modelSelect && (
             <ActionBar
               onAddNodeData={() => setShowAddData(true)}
               onAddDataToNode={() => setShowAddDataToNode(true)}
@@ -2315,6 +2798,7 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
               onTransform={handleOpenTransform}
               onSplit={handleOpenSplit}
               onJoin={handleOpenJoin}
+              onModel={handleOpenModel}
             />
           )}
           {joinMode && (
@@ -2333,6 +2817,31 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
                 // changes.
                 setJoinSplitBranch(branch);
               }}
+            />
+          )}
+          {modelSelect && (
+            <PipelineModelSelectPrompt
+              models={importableModels}
+              selectedModelId={modelSelectChoice}
+              onSelect={setModelSelectChoice}
+              onStart={handleModelStart}
+              onClose={() => setModelSelect(null)}
+              onImport={() => setTrainedModelsOpen(true)}
+            />
+          )}
+          {trainedModelsOpen && (
+            <PipelineTrainedModelsModal
+              models={importableModels}
+              userId={userId}
+              onClose={() => setTrainedModelsOpen(false)}
+              onImported={addImportedModel}
+            />
+          )}
+          {explainOpen && (
+            <PipelineExplainMenu
+              pipelineId={pipeline.id}
+              selectedNodeIds={nodes.filter((n) => n.selected).map((n) => n.id)}
+              onClose={() => setExplainOpen(false)}
             />
           )}
           <PipelineActionsContext.Provider value={pipelineActions}>
@@ -2405,7 +2914,7 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
             datasetId={transformDatasetId}
             stack={editingWidgets}
             onStackChange={(widgets) => setEditingWidgets(widgets)}
-            onCommitStack={(widgets) => commitTransformPath(transformDatasetId, widgets, editingTransformPathId)}
+            onCommitStack={(widgets) => commitTransformWithInsert(transformDatasetId, widgets, editingTransformPathId)}
             defaultOutputName={(() => {
               const inputNode = nodesRef.current.find(
                 (n) =>
@@ -2448,6 +2957,31 @@ function PipelineCanvasInner({ pipeline, onBack }: Props) {
             sourceDatasetId={objectTypeBuilder.sourceDatasetId}
             initialName={objectTypeBuilder.initialName}
             onClose={() => setObjectTypeBuilder(null)}
+          />
+        )}
+        {modelInputsView && (
+          <PipelineModelInputsView
+            modelId={modelInputsView.modelId}
+            modelName={modelInputsView.modelName}
+            alias={modelInputsView.alias}
+            inputDatasetId={modelInputsView.inputDatasetId}
+            columns={modelInputsView.inputDatasetId
+              ? (upstreamSchemas.get(modelInputsView.inputDatasetId) ?? [])
+              : []}
+            initialMappings={modelInputsView.initialMappings}
+            onApply={(mappings) => {
+              // Persist the mapping onto the model node; the live
+              // validation effect recomputes inputIssues from the new
+              // mappings, so the error ring + Pipeline errors follow
+              // without the editor committing the verdict itself.
+              const targetId = modelInputsView.modelNodeId;
+              setNodes((prev) => prev.map((n) =>
+                n.id === targetId
+                  ? { ...n, data: { ...(n.data as PipelineModelNodeData), inputMappings: mappings } }
+                  : n,
+              ));
+            }}
+            onClose={() => setModelInputsView(null)}
           />
         )}
         {splitDatasetId && (
@@ -2649,79 +3183,87 @@ const SAVE_LABEL: Record<SaveState, string> = {
 function TopBar({ pipeline, onBack, saveState }: { pipeline: PipelineRow; onBack: () => void; saveState: SaveState }) {
   return (
     <div className={styles.topBar}>
-      <div className={styles.topBarRow}>
-        <button type="button" className={styles.iconBtn} onClick={onBack} aria-label="Back">
-          <ChevronLeft size={16} />
-        </button>
-        <span className={styles.crumbIcon}>{renderIconByName('flow-branch', 14, '#3b82f6')}</span>
-        <button type="button" className={styles.crumb} onClick={onBack}>
-          {pipeline.project_id ? 'Project' : 'Pipelines'}
-        </button>
-        <span className={styles.crumbSep}>
-          <ChevronRight size={12} />
-        </span>
-        <button type="button" className={styles.crumb}>raw</button>
-        <span className={styles.crumbSep}>
-          <ChevronRight size={12} />
-        </span>
-        <span className={styles.crumbActive}>{pipeline.name}</span>
-        <button type="button" className={styles.iconBtnSm} aria-label="Star">
-          <Star size={13} />
-        </button>
+      <AppTopBar
+        icon="flow-branch"
+        iconColor="#3b82f6"
+        onIconClick={onBack}
+        flush
+        multiRow
+        shadedIcon
+        content={
+          <>
+            <div className={styles.topBarRow}>
+              <button type="button" className={styles.crumb} onClick={onBack}>
+                {pipeline.project_id ? 'Project' : 'Pipelines'}
+              </button>
+              <span className={styles.crumbSep}>
+                <ChevronRight size={12} />
+              </span>
+              <button type="button" className={styles.crumb}>raw</button>
+              <span className={styles.crumbSep}>
+                <ChevronRight size={12} />
+              </span>
+              <span className={styles.crumbActive}>{pipeline.name}</span>
+              <button type="button" className={styles.iconBtnSm} aria-label="Star">
+                <Star size={13} />
+              </button>
 
-        <div className={styles.topBarRight}>
-          <TabNav />
-          <div className={styles.topBarDivider} />
-          <button type="button" className={styles.iconBtn} aria-label="Undo"><Undo2 size={14} /></button>
-          <button type="button" className={styles.iconBtn} aria-label="Redo"><Redo2 size={14} /></button>
-          <div className={styles.topBarDivider} />
-          <button type="button" className={styles.branchBtn}>
-            <GitBranch size={13} />
-            <span>Main</span>
-            <ChevronDown size={12} />
-          </button>
-          <button type="button" className={styles.iconBtn} aria-label="More"><MoreHorizontal size={14} /></button>
-          <SaveStatusPill state={saveState} />
-          <button type="button" className={styles.btnSave}>
-            <Save size={13} />
-            <span>Save</span>
-          </button>
-          <button type="button" className={styles.btnGhost} disabled>
-            <ChevronsUp size={13} />
-            <span>Propose</span>
-          </button>
-          <button type="button" className={styles.btnDeploy}>
-            <span>Deploy</span>
-            <span className={styles.deployIcon}>
-              <ChevronsRight size={13} />
-            </span>
-          </button>
-          <button type="button" className={styles.checksPill}>
-            <span className={styles.checksDot} />
-            <span>2</span>
-          </button>
-          <button type="button" className={styles.btnGhost}>
-            <span>Actions</span>
-            <ChevronDown size={12} />
-          </button>
-          <button type="button" className={styles.btnGhost}>
-            <Share2 size={12} />
-            <span>Share</span>
-          </button>
-        </div>
-      </div>
+              <div className={styles.topBarRight}>
+                <TabNav />
+                <div className={styles.topBarDivider} />
+                <button type="button" className={styles.iconBtn} aria-label="Undo"><Undo2 size={14} /></button>
+                <button type="button" className={styles.iconBtn} aria-label="Redo"><Redo2 size={14} /></button>
+                <div className={styles.topBarDivider} />
+                <button type="button" className={styles.branchBtn}>
+                  <GitBranch size={13} />
+                  <span>Main</span>
+                  <ChevronDown size={12} />
+                </button>
+                <button type="button" className={styles.iconBtn} aria-label="More"><MoreHorizontal size={14} /></button>
+                <SaveStatusPill state={saveState} />
+                <button type="button" className={styles.btnSave}>
+                  <Save size={13} />
+                  <span>Save</span>
+                </button>
+                <button type="button" className={styles.btnGhost} disabled>
+                  <ChevronsUp size={13} />
+                  <span>Propose</span>
+                </button>
+                <button type="button" className={styles.btnDeploy}>
+                  <span>Deploy</span>
+                  <span className={styles.deployIcon}>
+                    <ChevronsRight size={13} />
+                  </span>
+                </button>
+                <button type="button" className={styles.checksPill}>
+                  <span className={styles.checksDot} />
+                  <span>2</span>
+                </button>
+                <button type="button" className={styles.btnGhost}>
+                  <span>Actions</span>
+                  <ChevronDown size={12} />
+                </button>
+                <button type="button" className={styles.btnGhost}>
+                  <Share2 size={12} />
+                  <span>Share</span>
+                </button>
+              </div>
+            </div>
 
-      <div className={styles.topBarRow2}>
-        <button type="button" className={styles.menuBtn}>File <ChevronDown size={11} /></button>
-        <button type="button" className={styles.menuBtn}>Settings <ChevronDown size={11} /></button>
-        <button type="button" className={styles.menuBtn}>Help <ChevronDown size={11} /></button>
-        <span className={styles.row2Branch}>
-          <GitBranch size={12} />
-          <span>1</span>
-        </span>
-        <span className={styles.kindTag}>{KIND_BADGE[pipeline.kind]}</span>
-        <button type="button" className={styles.iconBtnSm} aria-label="Link"><Link2 size={12} /></button>
-      </div>
+            <div className={styles.topBarRow2}>
+              <button type="button" className={styles.menuBtn}>File <ChevronDown size={11} /></button>
+              <button type="button" className={styles.menuBtn}>Settings <ChevronDown size={11} /></button>
+              <button type="button" className={styles.menuBtn}>Help <ChevronDown size={11} /></button>
+              <span className={styles.row2Branch}>
+                <GitBranch size={12} />
+                <span>1</span>
+              </span>
+              <span className={styles.kindTag}>{KIND_BADGE[pipeline.kind]}</span>
+              <button type="button" className={styles.iconBtnSm} aria-label="Link"><Link2 size={12} /></button>
+            </div>
+          </>
+        }
+      />
     </div>
   );
 }
@@ -2749,7 +3291,7 @@ function TabNav() {
 // ───────────────────────────────────────────────────────── ACTION BAR
 
 function ActionBar({
-  onAddNodeData, onAddDataToNode, datasetOpsEnabled, onTransform, onSplit, onJoin,
+  onAddNodeData, onAddDataToNode, datasetOpsEnabled, onTransform, onSplit, onJoin, onModel,
 }: {
   onAddNodeData: () => void;
   onAddDataToNode: () => void;
@@ -2757,6 +3299,7 @@ function ActionBar({
   onTransform: () => void;
   onSplit: () => void;
   onJoin: () => void;
+  onModel: () => void;
 }) {
   const [addDataOpen, setAddDataOpen] = useState(false);
   const addDataAnchorRef = useRef<HTMLDivElement>(null);
@@ -2842,8 +3385,8 @@ function ActionBar({
       <ActionBtn label="Join"      disabled={!datasetOpsEnabled} onClick={onJoin}>
         {renderIconByName('join-table', 15, '#14B8A6')}
       </ActionBtn>
-      <ActionBtn label="Model"     disabled={!datasetOpsEnabled}>
-        {renderIconByName('model', 15, '#3b82f6')}
+      <ActionBtn label="Model"     disabled={!datasetOpsEnabled} onClick={onModel}>
+        {renderIconByName('learning', 15, '#8B5CF6')}
       </ActionBtn>
     </div>
   );

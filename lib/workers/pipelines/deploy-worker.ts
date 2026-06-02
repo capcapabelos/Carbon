@@ -38,6 +38,8 @@ import {
 } from './object-type-output-materialiser';
 import { WriteModeConfigError } from './dataset-write-strategies/errors';
 import { assertWorkspaceMatch } from './workspace-guards';
+import { runModelPrePass, type PrePassSpec } from './model-prepass';
+import { supabaseAdmin } from '@/lib/db/client';
 import { runWithPatchRetry } from './spec-patch';
 import { errorContext } from './error-context';
 
@@ -732,6 +734,21 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
       );
       row = await writeTasks(deploymentId, tasks);
       await publishSnapshot(pub, deploymentId, row);
+
+      // 2c. Model pre-pass — materialise connected model nodes into
+      //     their predictions datasets before the output loop, so a
+      //     downstream output sourcing a model's producedDataset finds
+      //     it ready. No-op when the pipeline has no connected models.
+      await runModelPrePass({
+        db: supabaseAdmin,
+        pipelineId,
+        workspaceId,
+        pipelineProjectId,
+        deployedBy,
+        spec: (pipelineRow.spec ?? { nodes: [], edges: [] }) as unknown as PrePassSpec,
+        isCancelled: () => checkCancelled(deploymentId),
+        nowIso: new Date().toISOString(),
+      });
     }
 
     // 3. Build outputs — materialise one at a time, flipping each

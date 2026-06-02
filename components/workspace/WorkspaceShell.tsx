@@ -81,6 +81,7 @@ import {
   PanelLeftClose, PanelLeftOpen, Star,
 } from 'lucide-react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
 import { renderDatasetIcon, DATASET_COLOR } from '@/lib/icons/dataset';
 import dynamic from 'next/dynamic';
 
@@ -213,7 +214,7 @@ export type RecentIconType =
   | 'source' | 'object' | 'link' | 'app' | 'graph' | 'lineage'
   | 'workflow' | 'search' | 'settings' | 'model'
   | 'studio' | 'object_type' | 'action_type'
-  | 'dashboard' | 'page' | 'dataset_tab';
+  | 'dashboard' | 'page' | 'dataset_tab' | 'pipeline';
 // NB: `'twin'` was removed in 2026-04 — the legacy Twin tab is gone.
 // `'graph'` now represents an instance of the new Graphs feature (blue
 // bp graph icon), and `'lineage'` represents the Canvas / lineage editor
@@ -364,8 +365,8 @@ const VIEW_LABELS: Record<TabType, string> = {
   home: 'Home', object: 'Object', explorer: 'Explorer', graph: 'Canvas',
   analysis: 'Analysis', workflows: 'Workflow Builder',
   integrations: 'Data Connection', 'ai-studio': 'AI Studio',
-  settings: 'Settings', files: 'Files', model: 'Model Manager',
-  twin: 'Graphs',
+  settings: 'Settings', files: 'Files', model: 'Ontology Manager',
+  twin: 'Graph Builder',
   studio: 'Training Studio',
   dashboards: 'Dashboards',
   'sql-editor': 'SQL Editor',
@@ -381,8 +382,8 @@ const VIEW_LABELS: Record<TabType, string> = {
 // ============================================================================
 
 // Blueprint icon wrappers — uses renderIconByName from IconColorPicker
-function BpIcon({ name, size = 18, color = 'currentColor' }: { name: string; size?: number; color?: string }) {
-  return renderIconByName(name, size, color) ?? <span style={{ width: size, height: size }} />;
+function BpIcon({ name, size = 18, color = 'currentColor', shaded = false }: { name: string; size?: number; color?: string; shaded?: boolean }) {
+  return renderIconByName(name, size, color, shaded) ?? <span style={{ width: size, height: size }} />;
 }
 
 // ============================================================================
@@ -399,7 +400,7 @@ const RECENT_ICON_MAP: Record<string, string> = {
   graph: 'graph', lineage: 'data-lineage',
   search: 'search', model: 'cube', settings: 'cog',
   studio: 'layers', dashboard: 'page-layout',
-  page: 'document', dataset_tab: 'th',
+  page: 'document', dataset_tab: 'th', pipeline: 'flow-branch',
 };
 
 export function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconType: RecentIconType; iconName?: string; color: string; size?: number }) {
@@ -419,6 +420,7 @@ export const RECENT_COLORS: Partial<Record<RecentIconType, string>> = {
   studio: '#8B5CF6', object_type: '#2d72d2', action_type: '#E07B39',
   dashboard: '#2d72d2',
   page: '#FBBF24',
+  pipeline: '#3b82f6',
 };
 
 // ─────────────────────────────────────────────────────────────────
@@ -722,8 +724,8 @@ function ToolRail({
 
   // Map app id → icon component
   const appIcons: Record<string, React.ReactNode> = {
-    'model-manager': <BpIcon name="cube" size={18} color={C.model} />,
-    'node-graph': <BpIcon name="data-lineage" size={18} color={C.graph} />,
+    'model-manager': <BpIcon name="cube" size={18} color={C.model} shaded />,
+    'node-graph': <CanvasIcon size={18} />,
     'twin': <BpIcon name="graph" size={18} color="#2d72d2" />,
     'canvas': <BpIcon name="flow-branch" size={18} color={C.workflows} />,
     'dashboards': <BpIcon name="page-layout" size={18} color={C.dashboards} />,
@@ -930,9 +932,9 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
   // Build app definitions (with React icons) — memoized
   const appDefinitions = useMemo<AppDefinition[]>(() => [
-    { id: 'model-manager', name: 'Model Manager', description: 'Define and manage ontology paradigms', category: 'Models', icon: <BpIcon name="cube" size={18} color={C.model} />, color: C.model, viewType: 'model' },
-    { id: 'node-graph', name: 'Canvas', description: 'Visualize and create relationships between objects and explore your data lineage.', category: 'Analytics & Operations', icon: <BpIcon name="data-lineage" size={18} color={C.graph} />, color: C.graph, viewType: 'graph' },
-    { id: 'twin', name: 'Graphs', description: 'Build navigable graphs over your data — explore, model and investigate connections.', category: 'Analytics & Operations', icon: <BpIcon name="graph" size={18} color="#2d72d2" />, color: '#2d72d2', viewType: 'twin' },
+    { id: 'model-manager', name: 'Ontology Manager', description: 'Define and manage ontology paradigms', category: 'Models', icon: <BpIcon name="cube" size={18} color={C.model} shaded />, color: C.model, viewType: 'model' },
+    { id: 'node-graph', name: 'Canvas', description: 'Visualize and create relationships between objects and explore your data lineage.', category: 'Analytics & Operations', icon: <CanvasIcon size={18} />, color: C.graph, viewType: 'graph' },
+    { id: 'twin', name: 'Graph Builder', description: 'Build navigable graphs over your data — explore, model and investigate connections.', category: 'Analytics & Operations', icon: <BpIcon name="graph" size={18} color="#2d72d2" />, color: '#2d72d2', viewType: 'twin' },
     { id: 'canvas', name: 'Workflow Builder', description: 'Design and orchestrate automated workflows with a visual editor.', category: 'Application Development', icon: <BpIcon name="flow-branch" size={18} color={C.workflows} />, color: C.workflows, viewType: 'workflows' },
     { id: 'dashboards', name: 'Dashboards', description: 'Visualize, analyze, and build interactive dashboards from object and time series data.', category: 'Analytics & Operations', icon: <BpIcon name="page-layout" size={18} color={C.dashboards} />, color: C.dashboards, viewType: 'dashboards' },
     { id: 'data-connection', name: 'Data Connection', description: 'Connect to external data sources and configure live sync integrations.', category: 'Data Integration', icon: <BpIcon name="database" size={18} color={C.integrations} />, color: C.integrations, viewType: 'integrations' },
@@ -958,6 +960,11 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
     if (!restored) {
       restored = restoreViewFromSession();
+    }
+
+    // Training Studio always cold-boots to its create-model start screen.
+    if (restored?.type === 'studio' && restored.deepState) {
+      restored = { ...restored, deepState: undefined };
     }
 
     if (restored && restored.type !== 'home') {
@@ -1069,9 +1076,9 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openWorkflows    = useCallback(() => navigateTo({ id: 'workflows', type: 'workflows', label: 'Workflow Builder' }), [navigateTo]);
   const openIntegrations = useCallback(() => navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Connection' }), [navigateTo]);
   const openFiles        = useCallback(() => navigateTo({ id: 'files', type: 'files', label: 'Files' }), [navigateTo]);
-  const openModel        = useCallback(() => navigateTo({ id: 'model', type: 'model', label: 'Model Manager' }), [navigateTo]);
-  const openTwin         = useCallback(() => navigateTo({ id: 'twin', type: 'twin', label: 'Graphs' }), [navigateTo]);
-  const openStudio       = useCallback(() => navigateTo({ id: 'studio', type: 'studio', label: 'Training Studio' }), [navigateTo]);
+  const openModel        = useCallback(() => navigateTo({ id: 'model', type: 'model', label: 'Ontology Manager' }), [navigateTo]);
+  const openTwin         = useCallback(() => navigateTo({ id: 'twin', type: 'twin', label: 'Graph Builder' }), [navigateTo]);
+  const openStudio       = useCallback(() => navigateTo({ type: 'studio', label: 'Training Studio' }), [navigateTo]);
   const openJupyter      = useCallback(() => navigateTo({ id: 'jupyter', type: 'jupyter', label: 'Jupyter' }), [navigateTo]);
   const openDashboards   = useCallback(() => navigateTo({ id: 'dashboards', type: 'dashboards', label: 'Dashboards' }), [navigateTo]);
   const openSqlEditor    = useCallback(() => navigateTo({ id: 'sql-editor', type: 'sql-editor', label: 'SQL Editor' }), [navigateTo]);
@@ -1150,7 +1157,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'model'        && <ModelTab />}
             {currentView.type === 'graph'        && <NodeTab />}
             {currentView.type === 'twin'         && <GraphsTab deepState={currentView.deepState} />}
-            {currentView.type === 'studio'       && <StudioTab deepState={currentView.deepState} />}
+            {currentView.type === 'studio'       && <StudioTab key={currentView.id} deepState={currentView.deepState} />}
             {currentView.type === 'dashboards'   && <DashboardTab />}
             {currentView.type === 'sql-editor'   && <SqlEditorTab />}
             {currentView.type === 'pages'        && <PageTab />}

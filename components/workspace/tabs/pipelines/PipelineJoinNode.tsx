@@ -27,7 +27,7 @@
 
 import React, { memo, useState } from 'react';
 import { Handle, Position, type NodeProps, type Node as FlowNode } from 'reactflow';
-import { usePipelineActions, useHoverIsland } from './PipelineCanvas';
+import { usePipelineActions, useHoverIsland } from './pipelineActionsContext';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import HoverActionIsland from './HoverActionIsland';
 import ArtifactEditPill from './ArtifactEditPill';

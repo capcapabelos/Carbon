@@ -61,17 +61,17 @@ export async function POST(
         createdBy: userId,
       });
 
-      // Foundry-parity: saving a configuration also inserts a queued
-      // run row so the user sees it in the table immediately. The
-      // BullMQ job is NOT enqueued — the overview's blue button will
-      // do that later.
+      // Foundry-parity: saving a configuration AUTO-ENQUEUES the training
+      // run with a 30s grace delay — the run shows as 'queued' immediately
+      // and AutoGluon runs on its own after the delay (the user can pivot
+      // to a container/notebook version meanwhile). The "Start training
+      // run" button promotes the delayed job to run now.
       //
       // Failures here surface as `run_warning` in the response body
       // instead of failing the whole request — the configuration is
       // already committed and the user can retry the run from the
       // overview's blue button. Migration 20261106 relaxed the
-      // workspace concurrency cap to `status='running'` only, so
-      // multiple pending placeholders can coexist.
+      // workspace concurrency cap to `status='running'` only.
       let pendingRun: { id: string; status: string } | null = null;
       let runWarning: { code: string; message: string } | null = null;
       try {
@@ -83,6 +83,10 @@ export async function POST(
             message: 'Configuration has no datasetId — pending run not created.',
           };
         } else {
+          // Auto-train: enqueue now but with a grace delay so the run
+          // sits 'queued' before AutoGluon runs. The "Start training run"
+          // button promotes the delayed job to run immediately.
+          const AUTOSTART_DELAY_MS = 30_000;
           const { run } = await createTrainingRunV2(supabaseRLS, {
             workspaceId,
             userId,
@@ -96,7 +100,7 @@ export async function POST(
             // configuration row return the same pending run instead of
             // creating duplicates.
             idempotencyKey: `cfg:${configuration.id}`,
-            enqueueBullmq: false,
+            delayMs: AUTOSTART_DELAY_MS,
           });
           pendingRun = { id: run.id, status: run.status };
         }

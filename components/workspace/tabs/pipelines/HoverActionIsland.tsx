@@ -20,7 +20,8 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import React, { useState } from 'react';
-import { usePipelineActions } from './PipelineCanvas';
+import { Lightbulb } from 'lucide-react';
+import { usePipelineActions } from './pipelineActionsContext';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import styles from './pipelineCanvas.module.css';
 
@@ -41,6 +42,7 @@ const JOIN_COLOR      = '#14B8A6'; // teal-500 ("turquesa")
 // "this is the output / sink area" without splintering into
 // competing hues at this small size.
 const OUTPUT_COLOR    = '#D97706'; // amber-600 ("dorado")
+const MODEL_COLOR     = '#8B5CF6'; // violet-500 — model family (matches PipelineModelNode)
 
 type IslandMode = 'ops' | 'outputs';
 
@@ -75,7 +77,7 @@ interface Props {
   /** Kind of upstream artifact this island is anchored on. Drives the
    *  family icon in the Join prompt's Left chip. Defaults to
    *  'dataset' for backwards compatibility. */
-  sourceKind?: 'dataset' | 'transform_path' | 'pipeline_join' | 'pipeline_split';
+  sourceKind?: 'dataset' | 'transform_path' | 'pipeline_join' | 'pipeline_split' | 'model';
   /** Only used when `sourceKind='pipeline_split'`. Propagated to the
    *  Join entry so the prompt can show "True"/"False" affordances and
    *  the canvas wiring can resolve the correct branch handle. */
@@ -109,11 +111,6 @@ export default function HoverActionIsland({
   // to the canonical PipelineActions dispatch when undefined. Output
   // has no override path on purpose (see Props docs).
   const opsItems: MenuItem[] = [
-    { id: 'transform', icon: renderIconByName('path', 14, TRANSFORM_COLOR), label: 'Transform',
-      color: TRANSFORM_COLOR,
-      onClick: () => onTransform
-        ? onTransform()
-        : actions?.openTransformForDataset(datasetId) },
     { id: 'split',     icon: renderIconByName('split-columns', 14, SPLIT_COLOR), label: 'Split',
       color: SPLIT_COLOR,
       onClick: () => onSplit
@@ -129,9 +126,24 @@ export default function HoverActionIsland({
             kind: sourceKind ?? 'dataset',
             sourceHandle: sourceBranch,
           }) },
-    // Output click does NOT call an action — it flips the island
-    // into outputs mode. The three downstream output kinds become
-    // the new visible set; the user clicks one to actually create.
+    { id: 'transform', icon: renderIconByName('path', 14, TRANSFORM_COLOR), label: 'Transform',
+      color: TRANSFORM_COLOR,
+      onClick: () => onTransform
+        ? onTransform()
+        : actions?.openTransformForDataset(datasetId) },
+    // Model family (violet). "Trained model" = spawn/attach a model that
+    // consumes this dataset; "Explain" = AI explanation of the artifact.
+    // Both dispatch optional actions, so they no-op gracefully until the
+    // host pipeline wires them.
+    { id: 'trained-model', icon: renderIconByName('learning', 14, MODEL_COLOR), label: 'Trained model',
+      color: MODEL_COLOR,
+      onClick: () => actions?.createModelForDataset?.(datasetId) },
+    { id: 'explain',       icon: <Lightbulb size={14} color={MODEL_COLOR} />, label: 'Explain',
+      color: MODEL_COLOR,
+      onClick: () => actions?.explainForDataset?.(datasetId) },
+    // Output click does NOT call an action — it flips the island into
+    // outputs mode. Kept LAST so the data/model ops read top-to-bottom
+    // before the sink.
     { id: 'output',    icon: renderIconByName('add', 14, OUTPUT_COLOR), label: 'Output',
       color: OUTPUT_COLOR,
       onClick: () => setMode('outputs') },

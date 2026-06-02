@@ -16,7 +16,6 @@ import { renderDatasetIcon } from '@/lib/icons/dataset';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import PipelineConditionInput, {
   type ConditionValue,
-  type ExpressionArg,
 } from './PipelineConditionInput';
 import PipelineEditorExitDialog from './PipelineEditorExitDialog';
 import EditableArtifactTitle from './EditableArtifactTitle';
@@ -30,8 +29,8 @@ import {
   type SplitSpec,
   type SplitMatchModeUI,
 } from '@/lib/pipelines/splitSpec';
-import { getCompatGroup, normalizeDbType } from '@/lib/types/base-types';
-import { getExpression, type ExpressionDef } from '@/lib/pipelines/expressions/catalog';
+import { getCompatGroup } from '@/lib/types/base-types';
+import { getExpression } from '@/lib/pipelines/expressions/catalog';
 import {
   getOperator,
   operatorsForGroup,
@@ -40,6 +39,8 @@ import {
   type OperatorDef,
   type LeftCompatGroup,
 } from '@/lib/pipelines/operators/catalog';
+import { computeAcceptableCompatGroups, wrapColumnInCast } from '@/lib/pipelines/typeCompat';
+import { inferBaseTypeOfValue, reconcileStaleCastList } from '@/lib/pipelines/conditionValueType';
 import styles from './pipelineSplitView.module.css';
 
 interface SchemaColumn {
@@ -570,109 +571,6 @@ function groupOrNull(group: string): LeftCompatGroup | null {
   }
 }
 
-// Operand type alignment — resolves the left-hand's effective base
-// type so the right-hand TypeSelector can seed itself with the same.
-// For columns we normalise the raw DB type (e.g. 'int8' → 'Long') so
-// the bias maps onto a real BASE_TYPES entry. For expressions we map
-// the catalog `returnType` (compatGroup-shaped) to its representative
-// base type — these are defaults, the user can override on the right.
-
-function inferLeftBaseType(value: ConditionValue, columns: SchemaColumn[]): string | null {
-  if (value === null) return null;
-  switch (value.kind) {
-    case 'value':
-      return value.baseType;
-    case 'column': {
-      const col = columns.find((c) => c.name === value.columnName);
-      return col ? normalizeDbType(col.type) : null;
-    }
-    case 'expression': {
-      const def = getExpression(value.expressionId);
-      if (!def) return null;
-      // Polymorphic expressions resolve their return type from their
-      // filled-in args (e.g. `cast` returns whatever `target_type`
-      // says, `if` returns the type of `then`, `coalesce` the type of
-      // the first non-null value). Static `returnType` is a fallback
-      // for unfilled or non-inferable cases.
-      const polymorphic = resolvePolymorphicReturnType(def, value.args, columns);
-      if (polymorphic) return polymorphic;
-      return returnTypeToBaseType(def.returnType);
-    }
-  }
-}
-
-// Inspect a single value-arg to extract its baseType. Recursive for
-// nested expressions (left side of an `if`'s `then` could itself be
-// another expression). Returns null when the type can't be statically
-// determined (e.g. unset slot, column without schema match).
-function inspectValueArgBaseType(
-  arg: ExpressionArg | undefined,
-  columns: SchemaColumn[],
-): string | null {
-  if (arg === null || arg === undefined) return null;
-  if (typeof arg !== 'object' || Array.isArray(arg)) return null;
-  const cv = arg as ConditionValue;
-  if (cv === null) return null;
-  switch (cv.kind) {
-    case 'value':  return cv.baseType;
-    case 'column': {
-      const col = columns.find((c) => c.name === cv.columnName);
-      return col ? normalizeDbType(col.type) : null;
-    }
-    case 'expression': {
-      const def = getExpression(cv.expressionId);
-      if (!def) return null;
-      const polymorphic = resolvePolymorphicReturnType(def, cv.args, columns);
-      if (polymorphic) return polymorphic;
-      return returnTypeToBaseType(def.returnType);
-    }
-  }
-}
-
-// Castability matrix — which compat groups can a left's type accept
-// on the right? Scalars are mutually castable (Numeric ↔ String ↔
-// Boolean ↔ Date ↔ Timestamp ↔ Decimal ↔ Binary all have well-
-// defined SQL CAST semantics). Complex / opaque types (Array, Object,
-// Geo) are isolated — there's no meaningful coercion from a scalar to
-// an array, so the picker hides incompatible columns entirely.
-const SCALAR_COMPAT_GROUPS: LeftCompatGroup[] = [
-  'string', 'numeric', 'decimal', 'boolean', 'date', 'timestamp', 'binary',
-];
-
-function computeAcceptableCompatGroups(leftBaseType: string | null): string[] | null {
-  if (!leftBaseType) return null;
-  const leftGroup = getCompatGroup(leftBaseType);
-  if ((SCALAR_COMPAT_GROUPS as string[]).includes(leftGroup)) {
-    return SCALAR_COMPAT_GROUPS as string[];
-  }
-  return [leftGroup];
-}
-
-// When the user picks a column on the right whose base type doesn't
-// match the left's, transparently wrap it in `cast(column, target=
-// leftType)` so the comparison compiles. Columns whose type already
-// matches pass through untouched; explicit value or expression picks
-// from the user are never auto-wrapped.
-function wrapColumnInCast(
-  value: ConditionValue,
-  leftBaseType: string | null,
-  columns: SchemaColumn[],
-): ConditionValue {
-  if (!value || value.kind !== 'column' || !leftBaseType) return value;
-  const col = columns.find((c) => c.name === value.columnName);
-  if (!col) return value;
-  const colBaseType = normalizeDbType(col.type);
-  if (colBaseType === leftBaseType) return value;
-  return {
-    kind: 'expression',
-    expressionId: 'cast',
-    args: {
-      value,
-      target_type: leftBaseType,
-    },
-  };
-}
-
 // Apply the column-cast normalization to a right-hand value (single
 // or variadic). Variadic slots get the same per-element treatment.
 function normalizeRight(
@@ -684,57 +582,6 @@ function normalizeRight(
     return value.map((v) => wrapColumnInCast(v, leftBaseType, columns));
   }
   return wrapColumnInCast(value, leftBaseType, columns);
-}
-
-// Reconcile a stale `cast` wrap on the right whose `target_type` no
-// longer matches the left's effective base type (the left was re-
-// typed after the right was committed). Two outcomes:
-//   • The wrapped column now matches the left's type directly →
-//     unwrap, the column flows through as-is.
-//   • The wrapped column still mismatches → re-wrap with the new
-//     target so the comparison compiles cleanly.
-// Returns the input value unchanged when no stale wrap is detected;
-// callers compare by reference identity to decide whether to commit.
-function reconcileStaleCast(
-  value: ConditionValue,
-  leftBaseType: string,
-  columns: SchemaColumn[],
-): ConditionValue {
-  if (!value || value.kind !== 'expression' || value.expressionId !== 'cast') return value;
-  const target = value.args.target_type;
-  if (typeof target !== 'string' || target === leftBaseType) return value;
-  const innerArg = value.args.value;
-  if (!innerArg || typeof innerArg !== 'object' || Array.isArray(innerArg)) return value;
-  const inner = innerArg as ConditionValue;
-  if (!inner || inner.kind !== 'column') return value;
-  const col = columns.find((c) => c.name === inner.columnName);
-  if (!col) return value;
-  const colBaseType = normalizeDbType(col.type);
-  if (colBaseType === leftBaseType) {
-    return inner;
-  }
-  return {
-    kind: 'expression',
-    expressionId: 'cast',
-    args: { value: inner, target_type: leftBaseType },
-  };
-}
-
-function reconcileStaleCastRight(
-  right: ConditionValue | ConditionValue[],
-  leftBaseType: string,
-  columns: SchemaColumn[],
-): ConditionValue | ConditionValue[] {
-  if (Array.isArray(right)) {
-    let changed = false;
-    const next = right.map((v) => {
-      const r = reconcileStaleCast(v, leftBaseType, columns);
-      if (r !== v) changed = true;
-      return r;
-    });
-    return changed ? next : right;
-  }
-  return reconcileStaleCast(right, leftBaseType, columns);
 }
 
 // Describe the first gap that would block a condition from compiling
@@ -769,64 +616,6 @@ function isFilled(v: ConditionValue): boolean {
   }
 }
 
-function resolvePolymorphicReturnType(
-  def: ExpressionDef,
-  args: Record<string, ExpressionArg>,
-  columns: SchemaColumn[],
-): string | null {
-  switch (def.id) {
-    case 'cast': {
-      // `target_type` is an enum arg (string) — the user picked the
-      // resulting base type explicitly. Use it directly.
-      const target = args.target_type;
-      return typeof target === 'string' && target.length > 0 ? target : null;
-    }
-    case 'if': {
-      // Return type matches the `then` branch (or `else` if then is
-      // unset). Either branch is a single value-arg.
-      return (
-        inspectValueArgBaseType(args.then, columns) ??
-        inspectValueArgBaseType(args.else, columns)
-      );
-    }
-    case 'case': {
-      // Return type matches the final `else` arg. Branches share the
-      // type with `else` by convention.
-      return inspectValueArgBaseType(args.else, columns);
-    }
-    case 'coalesce':
-    case 'greatest':
-    case 'least': {
-      // Return type matches the first variadic value whose type we
-      // can resolve.
-      const values = args.values;
-      if (Array.isArray(values)) {
-        for (const v of values) {
-          const t = inspectValueArgBaseType(v as ExpressionArg, columns);
-          if (t) return t;
-        }
-      }
-      return null;
-    }
-  }
-  return null;
-}
-
-function returnTypeToBaseType(rt: string): string {
-  switch (rt) {
-    case 'string':    return 'String';
-    case 'numeric':   return 'Double';
-    case 'boolean':   return 'Boolean';
-    case 'datetime':  return 'Timestamp';  // legacy expression returnType — collapses to Timestamp
-    case 'date':      return 'Date';
-    case 'timestamp': return 'Timestamp';
-    case 'array':     return 'Array';
-    case 'json':      return 'Object';
-    case 'binary':    return 'Binary';
-    default:          return 'String';
-  }
-}
-
 // ── Condition row ─────────────────────────────────────────────────
 
 interface ConditionRowProps {
@@ -841,7 +630,7 @@ function ConditionRow({
   condition, columns, onChangeLeft, onChangeOperator, onChangeRight,
 }: ConditionRowProps) {
   const leftGroup = inferLeftGroup(condition.left, columns);
-  const leftBaseType = inferLeftBaseType(condition.left, columns);
+  const leftBaseType = inferBaseTypeOfValue(condition.left, columns);
   const op = getOperator(condition.operatorId);
   const cardinality = op?.cardinality ?? 'single';
   const acceptableCompatGroups = computeAcceptableCompatGroups(leftBaseType);
@@ -862,7 +651,7 @@ function ConditionRow({
   // an actual change never loop.
   useEffect(() => {
     if (!leftBaseType) return;
-    const reconciled = reconcileStaleCastRight(condition.right, leftBaseType, columns);
+    const reconciled = reconcileStaleCastList(condition.right, leftBaseType, columns);
     if (reconciled !== condition.right) {
       onChangeRight(reconciled);
     }

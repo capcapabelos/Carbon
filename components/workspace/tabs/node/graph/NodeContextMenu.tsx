@@ -528,7 +528,7 @@ export default function NodeContextMenu({ x, y, isPending, isCluster, isLineageM
         {hasParents && <Item label="Expand parents" onClick={onExpandParents} onClose={onClose} icon={renderIconByName('arrow-left', 14, '#2d72d2')} />}
         {hasChildren && <Item label="Expand children" onClick={onExpandChildren} onClose={onClose} icon={renderIconByName('arrow-right', 14, '#2d72d2')} />}
         <Div />
-        <Item label="View in Model Manager" onClick={onViewInModelManager} onClose={onClose} icon={renderIconByName('eye-open', 14, 'var(--ws-text-secondary, #57606a)')} />
+        <Item label="View in Ontology Manager" onClick={onViewInModelManager} onClose={onClose} icon={renderIconByName('eye-open', 14, 'var(--ws-text-secondary, #57606a)')} />
         <ColorItem colorGroups={colorGroups} currentColorGroupId={currentColorGroupId} onAssignColor={onAssignColor} onCreateColorAndAssign={onCreateColorAndAssign} menuX={pos.left} menuY={typeof pos.top === 'number' ? pos.top : 100} />
         <Div />
         <Item label="Exit lineage view" onClick={onShowLineage} onClose={onClose} icon={renderIconByName('data-lineage', 14, '#ef4444')} />

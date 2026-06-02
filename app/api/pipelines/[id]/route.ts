@@ -185,8 +185,23 @@ async function cascadeProducedArtifacts(spec: any): Promise<CascadeSummary> {
   const summary: CascadeSummary = { deletedDatasets: 0, deletedObjectTypes: 0, errors: [] };
   const nodes = Array.isArray(spec?.nodes) ? spec.nodes : [];
   for (const node of nodes) {
+    const data = node?.data ?? {};
+    // Model nodes produce a predictions dataset (model-node-materialiser).
+    // Clean it up like any other produced dataset so delete leaves no orphan.
+    if (node?.type === 'model') {
+      if (typeof data.producedDatasetId === 'string' && data.producedDatasetId) {
+        try {
+          await deleteDatasetCascade(supabaseRLS, data.producedDatasetId);
+          summary.deletedDatasets += 1;
+        } catch (err: any) {
+          if (!(err instanceof DatasetNotFoundError)) {
+            summary.errors.push({ kind: 'dataset', id: data.producedDatasetId, message: err?.message ?? 'unknown' });
+          }
+        }
+      }
+      continue;
+    }
     if (node?.type !== 'pipeline_output') continue;
-    const data = node.data ?? {};
     if (data.kind === 'dataset' && typeof data.producedDatasetId === 'string' && data.producedDatasetId) {
       try {
         await deleteDatasetCascade(supabaseRLS, data.producedDatasetId);

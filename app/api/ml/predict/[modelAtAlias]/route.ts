@@ -203,20 +203,31 @@ export async function POST(
       // other read path (observability, health, list, UI details) MUST
       // keep using the default reader so the secret never leaves Node.
       const version = await getVersionByIdForServing(db, aliasRow.versionId);
-      const rawAlgorithm = version.algorithm
-        ?? (await getAlgorithmForVersion(db, version.runId));
-      // Narrow string → SupportedAlgorithm. Throws RegistryError if
-      // the DB-stored value drifted out of the supported set (e.g.
-      // adapter renamed without a backfill).
-      const algorithm = assertSupportedAlgorithm(
-        rawAlgorithm,
-        `version_id=${version.id}`,
-      );
-      resolution = { model, aliasRow, version, algorithm };
+      // Algorithm only applies to built-in adapter versions. External
+      // versions are served by the proxy/egress forks below; user-adapter
+      // (notebook) versions resolve their adapter inside the runner via
+      // /predict/alias — neither carries a registry algorithm. Mirrors the
+      // deploy route's conditional resolution, so adapter models that
+      // deploy fine can also be served instead of 404-ing on RUN_NOT_FOUND.
+      const hasUserAdapter =
+        !!version.adapterSourcePath && !!version.adapterClassName;
+      let algorithm: Awaited<ReturnType<typeof getAlgorithmForVersion>> | null = null;
+      if (version.sourceType !== 'external' && !hasUserAdapter) {
+        const rawAlgorithm = version.algorithm
+          ?? (await getAlgorithmForVersion(db, version.runId));
+        // Narrow string → SupportedAlgorithm. Throws RegistryError if
+        // the DB-stored value drifted out of the supported set (e.g.
+        // adapter renamed without a backfill).
+        algorithm = assertSupportedAlgorithm(
+          rawAlgorithm,
+          `version_id=${version.id}`,
+        );
+      }
+      resolution = { model, aliasRow, version, algorithm, hasUserAdapter };
     } catch (err) {
       return registryErrorResponse(err);
     }
-    const { model, aliasRow, version, algorithm } = resolution;
+    const { model, aliasRow, version, algorithm, hasUserAdapter } = resolution;
 
     // ── 4-audit. Wire EH-1.3 fire-and-forget audit ────────────
     // Every post-resolution exit goes through `audit(...)` so the row
@@ -337,7 +348,40 @@ export async function POST(
       });
     }
 
-    // ── 5. Bridge call ───────────────────────────────────────
+    // ── 4c. User-adapter (notebook upload) fork ───────────────
+    // Versions that shipped a BaseAdapter subclass have no registry
+    // algorithm — the runner loads adapter.py + the model bytes and
+    // runs predict() via /predict/alias (_predict_user_adapter). Node
+    // has already gated on deployment_state above; the runner resolves
+    // the alias itself, so we pass model_name + alias, not an algorithm.
+    if (hasUserAdapter) {
+      return userAdapterPredict({
+        workspaceId:   ctx.workspaceId,
+        modelName:     model.name,
+        modelId:       model.id,
+        versionId:     version.id,
+        versionNumber: version.version,
+        versionStage:  version.stage,
+        alias,
+        instances:     instances as Array<Record<string, unknown>>,
+        runnerUrl,
+        runnerToken,
+        audit,
+      });
+    }
+
+    // ── 5. Bridge call (built-in algorithm) ───────────────────
+    if (!algorithm) {
+      // Unreachable: external + user-adapter versions returned above.
+      // The guard narrows `algorithm` to non-null for the bridge below.
+      return audit(500, 'ALGORITHM_UNRESOLVED', NextResponse.json(
+        {
+          error: 'ALGORITHM_UNRESOLVED',
+          message: 'no algorithm could be resolved for built-in serving',
+        },
+        { status: 500 },
+      ));
+    }
     const task = deriveTaskFromAlgorithm(algorithm);
     try {
       const result = await predictViaPython(
@@ -632,6 +676,59 @@ async function externalRunnerPredict(input: ExternalRunnerInput): Promise<NextRe
       ssrf_validated: true,
       upstream_validated: signatureOutputs.length > 0,
     },
+  }));
+}
+
+
+// ──────────────────────────────────────────────────────────────────
+// User-adapter predict (notebook upload, Approach A)
+// ──────────────────────────────────────────────────────────────────
+
+
+interface UserAdapterPredictInput {
+  workspaceId: string;
+  modelName: string;
+  modelId: string;
+  versionId: string;
+  versionNumber: number;
+  versionStage: string;
+  alias: string;
+  instances: Array<Record<string, unknown>>;
+  runnerUrl: string;
+  runnerToken: string;
+  audit: AuditFn;
+}
+
+
+/** Serve a user-adapter (notebook-imported) version. The runner loads
+ *  adapter.py + the model bytes and runs predict() via /predict/alias
+ *  (_predict_user_adapter). No egress (that's external-runner only) and
+ *  no signature-output validation (the BaseAdapter contract is Any→Any).
+ *  Node has already gated on deployment_state before calling this; the
+ *  runner resolves the alias itself. */
+async function userAdapterPredict(input: UserAdapterPredictInput): Promise<NextResponse> {
+  const {
+    workspaceId, modelName, modelId, versionId, versionNumber, versionStage,
+    alias, instances, runnerUrl, runnerToken, audit,
+  } = input;
+
+  let result: PredictResponse;
+  try {
+    result = await predictViaAlias(
+      { workspaceId, modelName, alias, instances },
+      { runnerUrl, token: runnerToken },
+    );
+  } catch (err) {
+    const response = predictBridgeErrorResponse(err);
+    return audit(response.status, extractErrorCode(err), response);
+  }
+
+  const predictions = (result as { predictions?: unknown }).predictions;
+  return audit(200, null, NextResponse.json({
+    alias,
+    model: { id: modelId, name: modelName },
+    version: { id: versionId, number: versionNumber, stage: versionStage },
+    predictions,
   }));
 }
 

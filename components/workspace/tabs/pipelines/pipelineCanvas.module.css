@@ -1009,6 +1009,19 @@
   display: inline-block;
 }
 
+/* Model artifact node — fixed-size box so React Flow measures identical
+ * dimensions in every state. Block (not inline-block, which carries a
+ * baseline descender gap) + a pinned width means toggling the error
+ * state — whose footer text swings between "No deployment", "Connect an
+ * input to edit", and full error messages, and which adds the corner
+ * badge — never resizes the node or shifts its handles/edges. The card
+ * inside (min 244 / max 320) fills this width. */
+.modelNodeWrapper {
+  position: relative;
+  display: block;
+  width: 256px;
+}
+
 .dsNode {
   position: relative;
   background: var(--ws-bg-elevated);
@@ -1358,6 +1371,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  cursor: pointer;
 }
 
 .edgeInsertBtn {
@@ -1367,21 +1381,67 @@
   width: 18px;
   height: 18px;
   border-radius: 999px;
-  border: 1.25px solid var(--ws-text-tertiary);
-  background: var(--ws-bg);
+  /* Crisp filled disc: a clean 1.5px ring on the elevated surface, with
+   * the + glyph optically centered (line-height:0 + block svg kills the
+   * inline baseline gap that nudged it off-centre). */
+  border: 1.5px solid var(--ws-text-tertiary);
+  background: var(--ws-bg-elevated);
   color: var(--ws-text-tertiary);
   font-family: inherit;
   padding: 0;
+  line-height: 0;
   cursor: pointer;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
-.edgeInsertBtn:hover:not(:disabled) {
+.edgeInsertBtn > svg { display: block; }
+
+/* Hover (driven by the wrapper so it fires even while the button is the
+ * inert/no-op variant): the + + ring turn blue. The fill stays the
+ * OPAQUE elevated surface — no translucent tint — so the edge never
+ * shows through the disc. */
+.edgeInsertWrap:hover .edgeInsertBtn {
+  color: #3b82f6;
+  border-color: #3b82f6;
   background: var(--ws-bg-elevated);
-  border-color: var(--ws-text-secondary);
-  color: var(--ws-text-secondary);
 }
-.edgeInsertBtn:disabled {
-  cursor: default;
+
+/* Black tooltip above the +, matching the workspace dark-tooltip look
+ * (#1b1f23 / e6edf3, down-arrow). Hidden until the wrapper is hovered. */
+.edgeInsertTooltip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 9px;
+  border-radius: 5px;
+  background: #1b1f23;
+  color: #e6edf3;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+  z-index: 10001;
+}
+.edgeInsertTooltip::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 5px solid #1b1f23;
+}
+.edgeInsertWrap:hover .edgeInsertTooltip {
+  opacity: 1;
+  visibility: visible;
 }
 
 /* "Open" affordance — small button shown on hover, top-right of the
@@ -1507,16 +1567,17 @@
   transform: translateY(-50%);
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 4px;
+  gap: 1px;
+  padding: 2px;
   background: var(--ws-bg-elevated);
   border: 1px solid var(--ws-border-strong);
-  border-radius: 8px;
-  box-shadow: 0 8px 22px var(--ws-shadow-heavy), 0 0 0 1px var(--ws-shadow);
+  border-radius: 3px;
+  box-shadow: 0 3px 10px var(--ws-shadow-heavy), 0 0 0 1px var(--ws-shadow);
   z-index: 10;
-  /* 4 + 28 + 4 = 36 — keeps the compact island flush around a 28×28
-   * icon cell. Expanded mode grows horizontally to fit labels. */
-  width: 36px;
+  /* 2 + 28 + 2 = 32 — hugs the 28×28 icon cell as tightly as possible
+   * (slim + sharp). Expanded mode grows horizontally to fit labels;
+   * button geometry (28px) is unchanged. */
+  width: 32px;
   overflow: hidden;
   transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   animation: srcMenuIn 0.16s cubic-bezier(0.4, 0, 0.2, 1);
@@ -1539,7 +1600,7 @@
   padding: 0;
   border: none;
   background: transparent;
-  border-radius: 5px;
+  border-radius: 2px;
   cursor: pointer;
   font-family: inherit;
   text-align: left;
@@ -1578,4 +1639,15 @@
   height: 11px;
   background: var(--ws-bg-elevated);
   border: 2px solid var(--ws-text-secondary, #475569);
+}
+
+/* Input port awaiting its first connection. Dashed muted ring reads as
+   an empty socket — "drop an edge here" — instead of a finished solid
+   port. Used by the Model artifact while it has no upstream input; the
+   moment an edge lands the node drops this class and the handle snaps
+   back to the solid `.handle` look. */
+.handleUnconnected {
+  border-style: dashed;
+  border-color: var(--ws-text-tertiary, #94a3b8);
+  background: var(--ws-bg);
 }

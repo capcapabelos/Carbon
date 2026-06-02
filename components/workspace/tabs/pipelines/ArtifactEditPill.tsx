@@ -33,7 +33,18 @@ export default function ArtifactEditPill({ onClick, label = 'Edit', disabled }: 
   return (
     <button
       type="button"
-      className={styles.artifactEditPill}
+      // `nodrag nopan` keep ReactFlow from treating a press on the pill
+      // as a node-drag / pane-pan, so the click reliably reaches the
+      // handler instead of being swallowed by the canvas interaction
+      // layer. Pointer-down is stopped for the same reason.
+      className={`${styles.artifactEditPill} nodrag nopan`}
+      // Marker for the canvas's document-level mousedown listener, which
+      // keeps the hover-island open for clicks inside a `[data-hover-island]`
+      // element. WITHOUT it, pressing the pill closes the island and
+      // unmounts this button before `onClick` fires — so the editor never
+      // opens (single-click Edit looks dead while double-click still works).
+      data-hover-island
+      onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => { e.stopPropagation(); if (!disabled) onClick(); }}
       disabled={disabled}
       title={disabled ? 'Editor not available yet' : `${label} this artifact`}

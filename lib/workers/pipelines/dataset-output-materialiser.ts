@@ -420,6 +420,45 @@ async function datasetExists(
   return rows.length > 0;
 }
 
+export interface DatasetArtifactInput {
+  workspaceId: string;
+  projectId: string;
+  createdBy: string;
+  parentId: string | null;
+  name: string;
+  service: string;
+  metadata: Record<string, unknown>;
+  schema: SchemaColumn[];
+}
+
+/** Create the project_files satellite + datasets row for a produced
+ *  pipeline artifact. Shared by the dataset-output materialiser and the
+ *  model-predictions materialiser — produced artifact kinds differ only
+ *  in `service` + `metadata`. */
+export async function createDatasetArtifact(
+  client: PoolClient,
+  input: DatasetArtifactInput,
+): Promise<{ datasetId: string; fileId: string }> {
+  const fileRes = await client.query<{ id: string }>(
+    `INSERT INTO project_files
+       (project_id, workspace_id, created_by, parent_id, name, type, source_id, metadata)
+     VALUES ($1, $2, $3, $4, $5, 'dataset', '', $6)
+     RETURNING id`,
+    [input.projectId, input.workspaceId, input.createdBy, input.parentId, input.name, JSON.stringify(input.metadata)],
+  );
+  const fileId = fileRes.rows[0].id;
+
+  const dsRes = await client.query<{ id: string }>(
+    `INSERT INTO datasets
+       (workspace_id, created_by, project_id, file_id, service,
+        name, display_name, schema, column_count, status)
+     VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, 'active')
+     RETURNING id`,
+    [input.workspaceId, input.createdBy, input.projectId, fileId, input.service, input.name, JSON.stringify(input.schema), input.schema.length],
+  );
+  return { datasetId: dsRes.rows[0].id, fileId };
+}
+
 async function createOutputDataset(
   client: PoolClient,
   workspaceId: string,
@@ -467,41 +506,19 @@ async function createOutputDataset(
     pipelineProjectId,
   });
 
-  const newFileRes = await client.query<{ id: string }>(
-    `INSERT INTO project_files
-       (project_id, workspace_id, created_by, parent_id, name, type, source_id, metadata)
-     VALUES ($1, $2, $3, $4, $5, 'dataset', '', $6)
-     RETURNING id`,
-    [
-      projectId,
-      workspaceId,
-      deployedBy,
-      parentId,
-      output.name,
-      JSON.stringify({
-        service: 'pipeline_output',
-        pipeline_output_id: output.outputId,
-        source_dataset_id: source.id,
-      }),
-    ],
-  );
-  const newFileId = newFileRes.rows[0].id;
-
-  const newDsRes = await client.query<{ id: string }>(
-    `INSERT INTO datasets
-       (workspace_id, created_by, project_id, file_id, service,
-        name, display_name, schema, column_count, status)
-     VALUES ($1, $2, $3, $4, 'pipeline_output', $5, $5, $6, $7, 'active')
-     RETURNING id`,
-    [
-      workspaceId,
-      deployedBy,
-      projectId,
-      newFileId,
-      output.name,
-      JSON.stringify(outputSchema),
-      outputSchema.length,
-    ],
-  );
-  return newDsRes.rows[0].id;
+  const { datasetId } = await createDatasetArtifact(client, {
+    workspaceId,
+    projectId,
+    createdBy: deployedBy,
+    parentId,
+    name: output.name,
+    service: 'pipeline_output',
+    metadata: {
+      service: 'pipeline_output',
+      pipeline_output_id: output.outputId,
+      source_dataset_id: source.id,
+    },
+    schema: outputSchema,
+  });
+  return datasetId;
 }

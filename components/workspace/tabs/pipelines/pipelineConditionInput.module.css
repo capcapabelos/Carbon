@@ -840,6 +840,23 @@
   flex-shrink: 0;
 }
 
+/* "Cast" badge — replaces the type label for a column whose base type
+   differs from the target slot's. Signals the pick will be wrapped in
+   cast(column → targetType) on commit, so the user knows it won't map
+   verbatim. */
+.columnCast {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ws-accent-primary);
+  background: rgba(59, 130, 246, 0.1);
+  border: 1px solid rgba(59, 130, 246, 0.25);
+  border-radius: 3px;
+  padding: 1px 6px;
+  flex-shrink: 0;
+}
+
 /* ── Expressions tab — Foundry-style two-pane browser ───────────── */
 /* Left: scrollable list of every catalog entry grouped by category,
  *       filtered by the popover-wide search input.

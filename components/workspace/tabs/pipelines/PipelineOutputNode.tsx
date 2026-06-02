@@ -21,7 +21,7 @@
 import React, { memo } from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
 import { Loader2 } from 'lucide-react';
-import { useHoverIsland, usePipelineActions } from './PipelineCanvas';
+import { useHoverIsland, usePipelineActions } from './pipelineActionsContext';
 import { usePipelineOutputs } from './pipelineCanvasContext';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import Tooltip from '@/components/ui/Tooltip';

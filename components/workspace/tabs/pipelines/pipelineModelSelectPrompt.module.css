@@ -1,0 +1,208 @@
+/* pipelineModelSelectPrompt.module.css
+   Top-anchored "Select a model to use" prompt. Chrome calqued from
+   pipelineJoinPrompt.module.css so the two top prompts match. */
+
+.root {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  width: min(560px, calc(100% - 80px));
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px var(--ws-shadow-heavy), 0 0 0 1px var(--ws-shadow);
+  padding: 12px 14px;
+  animation: modelPromptIn 0.16s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@keyframes modelPromptIn {
+  from { opacity: 0; transform: translateX(-50%) translateY(-6px); }
+  to   { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.text {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ── Model dropdown ── */
+.dropdown {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.ddTrigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--ws-text);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.ddTrigger:hover { border-color: var(--ws-text-tertiary); }
+.ddTrigger:focus-visible {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 1px #3b82f6;
+}
+.ddTrigger:disabled { cursor: default; opacity: 0.7; }
+
+.ddValue {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+}
+.ddIcon { display: inline-flex; align-items: center; flex-shrink: 0; }
+.ddName {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.ddPlaceholder {
+  flex: 1;
+  text-align: left;
+  color: var(--ws-text-tertiary);
+}
+.ddCaret {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--ws-text-secondary);
+  pointer-events: none;
+  margin-left: auto;
+}
+
+.ddMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  max-height: 260px;
+  overflow-y: auto;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  box-shadow: 0 6px 18px var(--ws-shadow-heavy), 0 0 0 1px var(--ws-shadow);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: modelMenuIn 0.12s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@keyframes modelMenuIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.ddItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--ws-text);
+  transition: background 0.1s;
+}
+.ddItem:hover { background: var(--ws-bg-hover); }
+.ddItemActive { background: rgba(139, 92, 246, 0.10); font-weight: 600; }
+.ddItemActive:hover { background: rgba(139, 92, 246, 0.14); }
+.ddItemBody { display: flex; flex-direction: column; min-width: 0; }
+.ddPath {
+  font-size: 11px;
+  color: var(--ws-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Start / Close (calqued from join prompt) ── */
+.startBtn {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 16px;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-subtle);
+  color: var(--ws-text-quaternary);
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 6px;
+  cursor: not-allowed;
+  font-family: inherit;
+  flex-shrink: 0;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.startBtnEnabled {
+  background: #3b82f6;
+  color: #fff;
+  border-color: #2563eb;
+  cursor: pointer;
+}
+.startBtnEnabled:hover { background: #2563eb; }
+
+.closeBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--ws-text-secondary);
+  flex-shrink: 0;
+  transition: background 0.12s, color 0.12s;
+}
+.closeBtn:hover { background: var(--ws-bg-subtle); color: var(--ws-text); }
+
+/* ── "Don't see your model? Import a model" ── */
+.importLink {
+  align-self: flex-start;
+  border: none;
+  background: none;
+  padding: 0;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+}
+.importLinkAccent { color: #3b82f6; font-weight: 500; }
+.importLink:hover .importLinkAccent { text-decoration: underline; }

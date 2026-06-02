@@ -24,5 +24,5 @@ export function isInSuiteNode(name: string): boolean {
 export function renderInSuiteIcon(nodeName: string, size: number = 20): React.ReactElement | null {
   const cfg = IN_SUITE_BP_ICONS[nodeName];
   if (!cfg) return null;
-  return renderIconByName(cfg.icon, size, cfg.color) ?? null;
+  return renderIconByName(cfg.icon, size, cfg.color, cfg.icon === 'cube') ?? null;
 }

@@ -581,7 +581,7 @@ async function handleGET(request: NextRequest) {
         id: ot.id, name: ot.name, type: 'object_type',
         sourceId: ot.id,
         metadata: { objectTypeId: ot.id, icon: ot.icon || 'cube', color: ot.color || '#2d72d2' },
-        path: 'Model Manager',
+        path: 'Ontology Manager',
         updatedAt: ot.updated_at,
       });
     }

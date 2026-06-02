@@ -37,6 +37,7 @@ import BranchesView from './branches/BranchesView';
 import PullRequestsView from './PullRequestsView';
 import BranchSelector from './branches/BranchSelector';
 import styles from './jupyter.module.css';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
 
 const GitBranchIcon = ({ size }: { size?: number }) => renderIconByName('git-branch', size);
 const GitPullIcon = ({ size }: { size?: number }) => renderIconByName('git-pull', size);
@@ -303,17 +304,14 @@ function Shell({
 }) {
   return (
     <div className={styles.container}>
-      <div className={styles.topNav}>
-        <span className={styles.topNavIcon}>
-          <img src="/logos/jupyter.svg" alt="" width={20} height={20} />
-        </span>
-        {breadcrumb ? (
-          <div className={styles.breadcrumb}>{breadcrumb}</div>
-        ) : (
-          <span className={styles.topNavTitle}>Jupyter</span>
-        )}
-        {actions && <div className={styles.topNavRight}>{actions}</div>}
-      </div>
+      <AppTopBar
+        iconNode={<img src="/logos/jupyter.svg" alt="" width={28} height={28} />}
+        iconColor="#F37726"
+        iconBg="#F3772614"
+        title={breadcrumb ? undefined : 'Jupyter'}
+        content={breadcrumb ? <div className={styles.breadcrumb}>{breadcrumb}</div> : undefined}
+        right={actions ?? undefined}
+      />
       <div className={styles.body}>{children}</div>
 
       {/* React Query DevTools — scoped to the Jupyter tab only.

@@ -19,6 +19,16 @@
   border-radius: 4px;
 }
 
+/* App frame: normalized top bar + scrolling body below it. */
+.appFrame {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+}
+.appFrame > .shell { height: auto; flex: 1; min-height: 0; }
+
 /* ───────────────────────────────────────────────────────── HOME LIST */
 
 .pageInner {

@@ -17,6 +17,15 @@
   overflow: hidden;
 }
 
+/* App frame: normalized top bar + the dataset studio body below it. */
+.appFrame {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.appFrame > .root { height: auto; flex: 1; min-height: 0; }
+
 /* ── SCROLLBAR ──────────────────────────────────────────────────── */
 .root ::-webkit-scrollbar { width: 8px; height: 8px; }
 .root ::-webkit-scrollbar-track { background: var(--card-bg-light); }

@@ -44,7 +44,7 @@ export const RAIL_PANELS: readonly RailPanel[] = [
     Body: DatasetsPanel,
   },
   { id: "libraries", label: "Libraries", icon: BoxIcon, Body: LibrariesPanel },
-  { id: "sdk", label: "SDK Test", icon: CubeIcon, Body: SdkPanel },
+  { id: "sdk", label: "Ontology SDK", icon: CubeIcon, Body: SdkPanel },
   { id: "ml", label: "ML", icon: BrainIcon, Body: MLPanel },
 ] as const;
 

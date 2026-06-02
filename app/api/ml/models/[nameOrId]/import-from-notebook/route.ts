@@ -485,7 +485,9 @@ async function importExternalRunner(input: {
   }
 
   // 2. Runner validates the contract (kind=external) + returns the class
-  //    identity. No bytes; extract_config()'s suggestion is not persisted.
+  //    identity AND the adapter's declared schema. No bytes; the external
+  //    config suggestion is NOT persisted (operator config is authoritative),
+  //    but the schema IS — it's the model's input/output contract.
   const form = new FormData();
   form.append('adapter_source', new Blob([adapterSource], { type: 'text/x-python' }), adapterFileName);
   form.append('adapter_class', notebook.adapterClass ?? '');
@@ -497,7 +499,17 @@ async function importExternalRunner(input: {
   if (!runnerRes.ok) {
     return await runnerErrorResponse(runnerRes);
   }
-  const runner = (await runnerRes.json()) as { kind: string; adapter_class: string };
+  const runner = (await runnerRes.json()) as {
+    kind: string;
+    adapter_class: string;
+    schema?: unknown;
+  };
+  // Persist the adapter's declared schema as the version signature —
+  // symmetric with the upload branch (line ~348). Without this the external
+  // version's signature stays {inputs:[],outputs:[]} and the Pipelines model
+  // node has no inputs to map. runnerSchemaToSignature is total: it degrades
+  // to empty for shapes it can't read, so this never regresses an import.
+  const signature = runnerSchemaToSignature(runner.schema);
 
   // 3. Register (RLS client) + upload adapter.py. status 'validating'
   //    until the .py lands; a fresh import has no alias, so serving can't
@@ -516,6 +528,7 @@ async function importExternalRunner(input: {
       sourceType: 'external',
       externalMode: 'runner',
       externalConfig,
+      signature,
       adapterSourcePath,
       adapterClassName: runner.adapter_class,
       description: 'Imported from notebook',

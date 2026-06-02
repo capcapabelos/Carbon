@@ -169,14 +169,27 @@ export async function GET(request: NextRequest) {
     }
 
     if (scope === 'all_properties') {
-      const baseCols = `id, column_name, display_name, data_type, role, enabled, searchable, sort_order, object_type_id, object_types!inner (name, color, icon, status)`;
-      let { data, error }: { data: any; error: any } = await supabaseRLS.from('object_type_properties').select(`${baseCols}, shared_property_id`).neq('object_types.status', 'archived').order('sort_order', { ascending: true });
-      // Fallback: shared_property_id column may not exist yet (pre-migration)
-      if (error) {
-        ({ data, error } = await supabaseRLS.from('object_type_properties').select(baseCols).neq('object_types.status', 'archived').order('sort_order', { ascending: true }));
+      // Two optional columns (shared_property_id, object_types.properties_collapsed)
+      // may or may not exist depending on which migrations are applied. Try the
+      // richest select and degrade in cascade so each feature works independently
+      // of the other's migration.
+      const otp = `id, column_name, display_name, data_type, role, enabled, searchable, sort_order, object_type_id`;
+      const joinFull = `object_types!inner (name, color, icon, status, properties_collapsed)`;
+      const joinBase = `object_types!inner (name, color, icon, status)`;
+      const candidates = [
+        `${otp}, ${joinFull}, shared_property_id`,
+        `${otp}, ${joinBase}, shared_property_id`,
+        `${otp}, ${joinFull}`,
+        `${otp}, ${joinBase}`,
+      ];
+      let data: any = null, error: any = null;
+      for (const sel of candidates) {
+        const res = await supabaseRLS.from('object_type_properties').select(sel).neq('object_types.status', 'archived').order('sort_order', { ascending: true });
+        data = res.data; error = res.error;
+        if (!error) break;
       }
       if (error) throw error;
-      const properties = (data || []).map((p: any) => ({ id: p.id, object_type_id: p.object_type_id, object_type_name: p.object_types?.name || '', object_type_color: p.object_types?.color || '#2d72d2', object_type_icon: p.object_types?.icon || 'cube', object_type_status: p.object_types?.status || 'active', column_name: p.column_name, display_name: p.display_name, data_type: p.data_type || 'Text', role: p.role, enabled: p.enabled, searchable: p.searchable, sort_order: p.sort_order, shared_property_id: p.shared_property_id || null }));
+      const properties = (data || []).map((p: any) => ({ id: p.id, object_type_id: p.object_type_id, object_type_name: p.object_types?.name || '', object_type_color: p.object_types?.color || '#2d72d2', object_type_icon: p.object_types?.icon || 'cube', object_type_status: p.object_types?.status || 'active', object_type_collapsed: !!p.object_types?.properties_collapsed, column_name: p.column_name, display_name: p.display_name, data_type: p.data_type || 'Text', role: p.role, enabled: p.enabled, searchable: p.searchable, sort_order: p.sort_order, shared_property_id: p.shared_property_id || null }));
       return NextResponse.json({ properties });
     }
 
@@ -1040,7 +1053,7 @@ export async function PUT(request: NextRequest) {
     }
 
     if (!updates) return NextResponse.json({ error: 'updates required' }, { status: 400 });
-    const allowed = ['name', 'plural_name', 'description', 'color', 'icon', 'primary_key_column', 'title_column', 'status', 'dataset_id', 'dataset_name', 'source_service', 'twin_sync_config'];
+    const allowed = ['name', 'plural_name', 'description', 'color', 'icon', 'primary_key_column', 'title_column', 'status', 'dataset_id', 'dataset_name', 'source_service', 'twin_sync_config', 'properties_collapsed'];
     const safe: Record<string, any> = {};
     for (const k of allowed) { if (updates[k] !== undefined) safe[k] = updates[k]; }
     // Resolve dataset_id if provided (may be a project_file ID)
@@ -1048,7 +1061,12 @@ export async function PUT(request: NextRequest) {
       safe.dataset_id = await resolveDatasetId(safe.dataset_id);
     }
     safe.updated_at = new Date().toISOString();
-    const { data, error } = await supabaseRLS.from('object_types').update(safe).eq('id', id).select().single();
+    let { data, error } = await supabaseRLS.from('object_types').update(safe).eq('id', id).select().single();
+    // Fallback: properties_collapsed column may not exist yet (pre-migration)
+    if (error && safe.properties_collapsed !== undefined) {
+      const { properties_collapsed: _pc, ...safeWithout } = safe;
+      ({ data, error } = await supabaseRLS.from('object_types').update(safeWithout).eq('id', id).select().single());
+    }
     if (error) throw error;
 
     // ── Keep `object_type_properties.role` in lockstep with

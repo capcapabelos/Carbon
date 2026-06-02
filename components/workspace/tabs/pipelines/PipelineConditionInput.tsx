@@ -34,6 +34,7 @@ import {
   getBaseType,
   getCompatGroup,
   getDefaultValueForBaseType,
+  normalizeDbType,
   type BaseTypeEntry,
 } from '@/lib/types/base-types';
 import {
@@ -93,6 +94,12 @@ interface Props {
   // list, the empty-state lists the accepted types so the user knows
   // why their dataset has nothing to pick.
   acceptableCompatGroups?: string[];
+  // The target slot's base type. Used ONLY to flag columns that will be
+  // cast on pick (column type ≠ target → "Cast" badge in the Columns
+  // list, in place of the type label). Distinct from `defaultBaseType`
+  // so a caller can surface the cast affordance WITHOUT triggering the
+  // value-tab auto-seed.
+  targetBaseType?: string;
 }
 
 function initialTab(value: ConditionValue, fallback: Tab = 'value'): Tab {
@@ -101,7 +108,7 @@ function initialTab(value: ConditionValue, fallback: Tab = 'value'): Tab {
   return fallback;
 }
 
-function displayLabel(value: ConditionValue): string | null {
+export function displayLabel(value: ConditionValue): string | null {
   if (value === null) return null;
   switch (value.kind) {
     // An empty literal (`{ kind: 'value', baseType: 'String', value: '' }`)
@@ -163,6 +170,7 @@ export default function PipelineConditionInput({
   defaultBaseType,
   typeLocked = false,
   acceptableCompatGroups,
+  targetBaseType,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>(() => initialTab(value, defaultTab ?? 'value'));
@@ -174,7 +182,7 @@ export default function PipelineConditionInput({
   // expression form state lives on the committed value itself (args
   // record), so no local mirror is needed for expressions.
   const [valueBaseType, setValueBaseType] = useState<string>(
-    value?.kind === 'value' ? value.baseType : (defaultBaseType ?? 'String'),
+    value?.kind === 'value' ? value.baseType : (defaultBaseType ?? targetBaseType ?? 'String'),
   );
   const [valueText, setValueText] = useState<string>(
     value?.kind === 'value' ? value.value : '',
@@ -184,8 +192,13 @@ export default function PipelineConditionInput({
     if (value?.kind === 'value') {
       setValueBaseType(value.baseType);
       setValueText(value.value);
+    } else if (!defaultBaseType && targetBaseType) {
+      // Bias the Value-tab editor to the target slot's type without
+      // seeding a literal — seeding stays gated on defaultBaseType so
+      // an unmapped slot never looks mapped.
+      setValueBaseType(targetBaseType);
     }
-  }, [value]);
+  }, [value, defaultBaseType, targetBaseType]);
 
   // Operand type alignment — auto-seed.
   // Two complementary mechanisms keep the slot's literal in sync with
@@ -349,6 +362,7 @@ export default function PipelineConditionInput({
               <ColumnsTab
                 columns={columns}
                 acceptableCompatGroups={acceptableCompatGroups}
+                targetBaseType={targetBaseType}
                 selected={value?.kind === 'column' ? value.columnName : null}
                 onPick={(name) => {
                   onChange({ kind: 'column', columnName: name });
@@ -1604,12 +1618,13 @@ function TypeSelector({
 // ─────────────────────────────────────────────── Columns tab
 
 function ColumnsTab({
-  columns, selected, onPick, acceptableCompatGroups,
+  columns, selected, onPick, acceptableCompatGroups, targetBaseType,
 }: {
   columns: SchemaColumn[];
   selected: string | null;
   onPick: (name: string) => void;
   acceptableCompatGroups?: string[];
+  targetBaseType?: string;
 }) {
   const [search, setSearch] = useState('');
 
@@ -1656,6 +1671,12 @@ function ColumnsTab({
         <ul className={styles.columnsList} role="listbox">
           {filtered.map((c) => {
             const isSelected = c.name === selected;
+            // A pick whose base type differs from the target is wrapped in
+            // cast(column → target) on commit — flag it with a "Cast" badge
+            // so the user knows the column won't map verbatim. Same-type
+            // columns show their type label.
+            const needsCast =
+              targetBaseType != null && normalizeDbType(c.type) !== targetBaseType;
             return (
               <li key={c.name}>
                 <button
@@ -1669,7 +1690,13 @@ function ColumnsTab({
                     {renderDataTypeIcon(c.type, 13)}
                   </span>
                   <span className={styles.columnName}>{c.name}</span>
-                  <span className={styles.columnType}>{c.type}</span>
+                  {needsCast ? (
+                    <span className={styles.columnCast} title={`Cast ${c.type} → ${targetBaseType}`}>
+                      Cast
+                    </span>
+                  ) : (
+                    <span className={styles.columnType}>{c.type}</span>
+                  )}
                 </button>
               </li>
             );

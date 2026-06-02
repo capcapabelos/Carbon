@@ -87,7 +87,7 @@ function itemsForKind(kind: PipelineOutputKind, actions: MenuActions): MenuItem[
       {
         id: 'open-model-manager',
         icon: renderIconByName('cube', 14, NEUTRAL_SLATE),
-        label: 'Open in Model Manager',
+        label: 'Open in Ontology Manager',
         onClick: actions.onOpenInModelManager,
       },
       { id: 'analyze-dashboards', icon: renderIconByName('page-layout', 14, NEUTRAL_SLATE),  label: 'Analyze in Dashboards' },
@@ -147,7 +147,7 @@ export default function OutputDeployedActions({
   const onOpenInModelManager = kind === 'object_type' && producedObjectTypeId
     ? () => navigateTo({
         type: 'model',
-        label: outputName ?? 'Model Manager',
+        label: outputName ?? 'Ontology Manager',
         deepState: { objectTypeId: producedObjectTypeId },
       })
     : undefined;

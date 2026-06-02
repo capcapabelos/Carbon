@@ -594,7 +594,7 @@ export default function NodePalette({ onAddNode, onAddTriggerWithApp, darkMode, 
   // ========== Category metadata ==========
   const CATEGORIES: { id: CategoryId; title: string; description: string; bpIcon: string; count: number }[] = useMemo(() => [
     { id: 'triggers',    title: 'Triggers',          description: 'Start your workflow with a trigger event',                bpIcon: 'lightning',      count: coreTriggers.length },
-    { id: 'insuite',     title: 'Actions in Suite',   description: 'Automate Model Manager, Twin, Datasets and more',        bpIcon: 'cube',           count: inSuiteAppGroups.length },
+    { id: 'insuite',     title: 'Actions in Suite',   description: 'Automate Ontology Manager, Twin, Datasets and more',        bpIcon: 'cube',           count: inSuiteAppGroups.length },
     { id: 'apps',        title: 'Action in an app',   description: 'Do something in an app like Slack, Airtable or Notion',  bpIcon: 'globe-network',  count: appGroups.length },
     { id: 'core',        title: 'Core',               description: 'Run code, make HTTP requests, set webhooks, etc.',       bpIcon: 'code',           count: helperNodes.length },
     { id: 'actiontypes', title: 'Action Types',       description: 'Run a governed action type defined in your ontology',    bpIcon: 'take-action',    count: actionTypes.length },

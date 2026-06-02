@@ -81,7 +81,7 @@ export default function TwinEdgeMenu({
           onClick={() => { if (onViewInModelManager) { onViewInModelManager(linkTypeId); onClose(); } }}
         >
           {renderIconByName('link', 14, 'currentColor')}
-          View in Model Manager
+          View in Ontology Manager
         </button>
       )}
 

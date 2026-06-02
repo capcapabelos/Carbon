@@ -1,7 +1,7 @@
 // components/workspace/tabs/modelmanager/objecttype/ObjectTypeProperties.tsx
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useMemo } from 'react';
 import styles from './objecttype.module.css';
 import type { ObjectTypeData, PropertyData } from './ObjectTypeView';
 import { renderDataTypeIcon, renderIconByName } from './IconColorPicker';
@@ -105,6 +105,17 @@ export default function ObjectTypeProperties({
     !!backingDatasets &&
     properties.some((p) => !!p.deprecated_at);
 
+  // Primary key always first, title always second; everything else keeps its
+  // original (sort_order) position. Array.sort is stable so ties are preserved.
+  const orderedProps = useMemo(() => {
+    const rank = (p: PropertyData) => {
+      if (objectType?.primary_key_column === p.column_name) return 0;
+      if (objectType?.title_column === p.column_name) return 1;
+      return 2;
+    };
+    return [...properties].sort((a, b) => rank(a) - rank(b));
+  }, [properties, objectType?.primary_key_column, objectType?.title_column]);
+
   return (
     <div className={styles.section}>
       {showBulkPanel && objectType && backingDatasets && (
@@ -172,7 +183,7 @@ export default function ObjectTypeProperties({
           ) : compact ? (
             /* ── Compact list — Overview summary ── */
             <ul className={styles.scrollList} style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-              {properties.map(p => {
+              {orderedProps.map(p => {
                 const isPk    = objectType?.primary_key_column === p.column_name;
                 const isTitle = objectType?.title_column === p.column_name;
                 const clickable = !!onSelectProperty;
@@ -246,7 +257,7 @@ export default function ObjectTypeProperties({
                 </tr>
               </thead>
               <tbody>
-                {properties.map(p => {
+                {orderedProps.map(p => {
                   const isDeprecated = !!p.deprecated_at;
                   const status = p.enabled
                     ? { label: 'Active',   color: '#1a7f37', bg: 'rgba(26,127,55,0.1)' }

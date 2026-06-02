@@ -58,6 +58,13 @@ export interface CreateRunV2Input {
    * overview's blue button later starts. Default true (back-compat).
    */
   enqueueBullmq?: boolean;
+  /**
+   * When > 0, the BullMQ job is enqueued with this delay (ms) so the run
+   * sits 'queued' for that long before the worker picks it up — the grace
+   * window before AutoGluon runs. The "Start training run" button promotes
+   * the delayed job to run now.
+   */
+  delayMs?: number;
 }
 
 export interface CreateRunV2Result {
@@ -254,7 +261,11 @@ export async function createTrainingRunV2(
   const jobId = shouldEnqueue ? `ml-run-${inserted.id}` : null;
   if (shouldEnqueue && jobId) {
     const queue = getMLTrainingQueue();
-    await queue.add('train', { runId: inserted.id }, { jobId });
+    await queue.add(
+      'train',
+      { runId: inserted.id },
+      input.delayMs && input.delayMs > 0 ? { jobId, delay: input.delayMs } : { jobId },
+    );
     // Stamp bullmq_job_id for traceability.
     await db.from('ml_training_runs').update({ bullmq_job_id: jobId }).eq('id', inserted.id);
   }

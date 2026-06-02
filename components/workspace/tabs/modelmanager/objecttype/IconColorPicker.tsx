@@ -685,18 +685,68 @@ export default function IconColorPicker({ icon, color, onChangeIcon, onChangeCol
 }
 
 // ═══════════════════════════════════════════════════
+// SHADED CUBE — the Blueprint cube split into its 3 isometric
+// faces, each tinted from the base color for a 3D look.
+// ═══════════════════════════════════════════════════
+
+const CUBE_FACES = {
+  top: 'M14.194 3.54L8 7.41 1.806 3.54 7.504.283a1 1 0 01.992 0Z',
+  right: 'M14.944 4.25a1 1 0 01.056.33v6.84a1 1 0 01-.504.868L8.5 15.714V8.277Z',
+  left: 'M1.056 4.25L7.5 8.277v7.437l-5.996-3.426A1 1 0 011 11.42V4.58a1 1 0 01.056-.33Z',
+};
+
+function shadeHex(hex: string, pct: number): string {
+  const h = hex.replace('#', '');
+  const f = h.length === 3 ? h.split('').map(c => c + c).join('') : h;
+  const n = parseInt(f, 16);
+  const t = pct < 0 ? 0 : 255, p = Math.abs(pct) / 100;
+  const ch = (v: number) => Math.round((t - v) * p) + v;
+  const r = ch((n >> 16) & 255), g = ch((n >> 8) & 255), b = ch(n & 255);
+  return '#' + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+}
+
+// ═══════════════════════════════════════════════════
 // EXPORT: renderIconByName — used across 14+ files
 // Renders a Blueprint filled SVG (viewBox 0 0 16 16).
+// Pass shaded=true for a 3-tone isometric cube (hex colors only).
 // ═══════════════════════════════════════════════════
 
 export function renderIconByName(
   iconName: string,
   size: number = 18,
   color: string = 'currentColor',
+  shaded: boolean = false,
 ): React.ReactElement | null {
   const name = (!iconName || iconName === '📦') ? 'cube' : iconName;
   const paths = BP[name] || BP['cube'];
   if (!paths) return null;
+
+  // 3-tone isometric cube: top lit, side walls progressively darker
+  if (shaded && name === 'cube' && color.startsWith('#')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 16 16">
+        <path d={CUBE_FACES.left} fill={shadeHex(color, -7)} />
+        <path d={CUBE_FACES.right} fill={shadeHex(color, -18)} />
+        <path d={CUBE_FACES.top} fill={shadeHex(color, 22)} />
+      </svg>
+    );
+  }
+
+  // Gradient depth — light (top-left) → dark (bottom-right), for non-cube icons.
+  if (shaded && color.startsWith('#')) {
+    const gid = `bpgrad-${color.slice(1)}-${size}`;
+    return (
+      <svg width={size} height={size} viewBox="0 0 16 16">
+        <defs>
+          <linearGradient id={gid} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="16" y2="16">
+            <stop offset="0%" stopColor={shadeHex(color, 20)} />
+            <stop offset="100%" stopColor={shadeHex(color, -22)} />
+          </linearGradient>
+        </defs>
+        {paths.map((d: string, i: number) => <path key={i} d={d} fill={`url(#${gid})`} fillRule="evenodd" />)}
+      </svg>
+    );
+  }
 
   // Camo pattern fill — renders icon with embedded SVG pattern
   const camoDef = color?.startsWith('camo:') ? CAMO_MAP.get(color) : undefined;

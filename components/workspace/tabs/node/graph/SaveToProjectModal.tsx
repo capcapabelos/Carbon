@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import ProjectLocationPicker, { type LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
 import m from '@/components/workspace/tabs/datasets/createDatasetModal.module.css';
 
 // ─────────────────────────────────────────────────────────────────
@@ -118,7 +119,7 @@ export default function SaveToProjectModal({ userId, defaultName, graphId, graph
             <div className={m.field}>
               <label className={m.label}>File name</label>
               <div className={m.nameRow}>
-                {renderIconByName('data-lineage', 16, '#CF3F38')}
+                <CanvasIcon size={16} />
                 <input
                   ref={nameRef}
                   className={m.nameInput}

@@ -19,6 +19,7 @@ import type {
 } from '@neo4j-nvl/base';
 import type { MouseEventCallbacks } from '@neo4j-nvl/react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import * as d3 from 'd3-force';
 import {
   NodeStyleEditor,
@@ -908,18 +909,24 @@ export default function GraphExplorer({ userId, onBack }: Props) {
   return (
     <div className={styles.root}>
       {/* ── Top nav ── */}
-      <div className={styles.topNav}>
-        <span className={styles.topNavIcon}>{renderIconByName('graph', 20, GRAPH_ICON_COLOR)}</span>
-        <button type="button" className={styles.backBtn} onClick={onBack}>
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M9 3.5L5 7l4 3.5" />
-          </svg>
-        </button>
-        <span className={styles.topNavTitle}>Graph Explorer</span>
-        <span className={styles.topNavStats}>
-          {canvasNodes.size} nodes · {canvasEdges.size} edges
-        </span>
-      </div>
+      <AppTopBar
+        icon="graph"
+        iconColor={GRAPH_ICON_COLOR}
+        shadedIcon
+        content={
+          <>
+            <button type="button" className={styles.backBtn} onClick={onBack}>
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 3.5L5 7l4 3.5" />
+              </svg>
+            </button>
+            <span className={styles.topNavTitle}>Graph Explorer</span>
+            <span className={styles.topNavStats}>
+              {canvasNodes.size} nodes · {canvasEdges.size} edges
+            </span>
+          </>
+        }
+      />
 
       {/* ── Canvas ── */}
       <div className={styles.canvasWrap}>

@@ -55,7 +55,7 @@ export type PipelineErrorWidgetSnapshot =
 
 export interface PipelineErrorEntry {
   nodeId: string;
-  kind: 'split' | 'transform' | 'join' | 'output';
+  kind: 'split' | 'transform' | 'join' | 'output' | 'model';
   /** When `kind === 'output'`, the sub-kind drives the icon
    *  (dataset / object_type) so the bottom-panel row visually
    *  matches the output node on the canvas. Unused for the
@@ -100,6 +100,7 @@ function getKindIcon(entry: PipelineErrorEntry): React.ReactNode {
     case 'split':     return renderIconByName('split-columns', 14, '#166534');
     case 'transform': return renderIconByName('path',          14, '#7C3AED');
     case 'join':      return renderIconByName('join-table',    14, '#14B8A6');
+    case 'model':     return renderIconByName('learning',      14, '#8B5CF6');
     case 'output':
       switch (entry.outputKind) {
         case 'object_type': return renderIconByName('cube-add', 14, '#E07B39');

@@ -8,6 +8,7 @@ import ProjectLocationPicker, {
   type LocationSelection,
 } from '../projects/ProjectLocationPicker';
 import styles from './pipelines.module.css';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import type { CreatePipelineInput, PipelineRow } from './PipelinesTab';
 
 type Kind = PipelineRow['kind'];
@@ -60,7 +61,9 @@ export default function CreatePipelineView({ onBack, onCreate, creating }: Props
   };
 
   return (
-    <div className={styles.shell}>
+    <div className={styles.appFrame}>
+      <AppTopBar icon="flow-branch" iconColor="#3b82f6" title="Pipelines" shadedIcon />
+      <div className={styles.shell}>
       <div className={styles.formInner}>
         <header className={styles.formHeader}>
           <h1 className={styles.formTitle}>Create new pipeline</h1>
@@ -219,6 +222,7 @@ export default function CreatePipelineView({ onBack, onCreate, creating }: Props
         </div>,
         document.body,
       )}
+      </div>
     </div>
   );
 }

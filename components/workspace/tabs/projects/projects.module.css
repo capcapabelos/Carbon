@@ -132,6 +132,18 @@
 .pdFilesTable td { padding:10px 20px; border-bottom:1px solid var(--ws-border-subtle); font-size:13px; color:var(--ws-text-secondary); }
 .pdFilesTable tr:hover td { background:var(--ws-bg-hover); cursor:pointer; }
 .pdFileName { display:flex; align-items:center; gap:8px; color:var(--ws-text); font-weight:500; }
+
+/* Favorite star — hidden until row hover; always shown (amber) when pinned.
+   Mirrors the apps-modal star pattern (WorkspaceShell ApplicationsTab). */
+.pdRowStar {
+  display:inline-flex; align-items:center; justify-content:center;
+  padding:2px; background:none; border:none; cursor:pointer;
+  color:var(--ws-text-quaternary);
+  opacity:0; transition:opacity .15s, color .12s;
+}
+.pdFileRow:hover .pdRowStar { opacity:1; }
+.pdRowStar:hover { color:var(--ws-text-secondary); }
+.pdRowStarActive { opacity:1; }
 .pdFileIcon { width:16px; height:16px; flex-shrink:0; }
 .pdFolderIcon { color:#d4a82a; }
 .pdDatasetIcon { color:#2d72d2; }

@@ -4,7 +4,7 @@ import React, { memo, useState } from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import HoverActionIsland from './HoverActionIsland';
-import { useHoverIsland } from './PipelineCanvas';
+import { useHoverIsland } from './pipelineActionsContext';
 import ArtifactCard from './artifact/ArtifactCard';
 import styles from './pipelineCanvas.module.css';
 

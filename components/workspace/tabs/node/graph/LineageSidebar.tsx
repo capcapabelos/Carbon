@@ -9,6 +9,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import styles from './graph.module.css';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
 import { resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { FileTypeIcon } from '@/components/workspace/tabs/projects/FileTypeIcon';
 import { SERVICE_ICON_MAP } from '@/lib/nodes/service-utils';
@@ -165,6 +166,7 @@ function resolveModelIcon(provider?: string, baseModel?: string): string | null 
 }
 
 function FileIcon({ type, size = 16 }: { type: string; size?: number }) {
+  if (type === 'graph') return <CanvasIcon size={size} />;
   const cfg = FILE_TYPE_ICONS[type] || { bp: 'document', color: '#78909C' };
   return <>{renderIconByName(cfg.bp, size, cfg.color)}</>;
 }

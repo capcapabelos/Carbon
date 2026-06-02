@@ -19,6 +19,8 @@ import GraphEditor from './graph/GraphEditor';
 import SaveToProjectModal from './graph/SaveToProjectModal';
 import type { SaveResult } from './graph/SaveToProjectModal';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
+import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
 
 // ─────────────────────────────────────────────────────────────────
 // TYPES
@@ -79,7 +81,7 @@ function timeAgo(iso: string): string {
 // ─────────────────────────────────────────────────────────────────
 
 function GraphIcon() {
-  return <div style={{ width: 36, height: 36, borderRadius: 8, background: '#CF3F3818', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderIconByName('data-lineage', 22, '#CF3F38')}</div>;
+  return <div style={{ width: 36, height: 36, borderRadius: 8, background: 'rgba(140,140,140,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><CanvasIcon size={22} /></div>;
 }
 
 function TemplateIcon() {
@@ -91,7 +93,7 @@ function SearchAroundIcon() {
 }
 
 function EmptyTableIcon() { return <svg className={styles.homeTableEmptyIcon} viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"><rect x="6" y="8" width="36" height="32" rx="3" /><path d="M6 16h36" /><path d="M14 24h20M14 30h14M14 36h8" /></svg>; }
-function SmallGraphIcon() { return <div style={{ width: 20, height: 20, borderRadius: 4, background: '#CF3F3814', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderIconByName('data-lineage', 14, '#CF3F38')}</div>; }
+function SmallGraphIcon() { return <div style={{ width: 20, height: 20, borderRadius: 4, background: 'rgba(140,140,140,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><CanvasIcon size={14} /></div>; }
 
 // ─────────────────────────────────────────────────────────────────
 // COMPONENT
@@ -329,10 +331,7 @@ export default function NodeTab() {
   const emptyLabel = (tab: HomeTab) => ({ favorites: 'No favorites', promoted: 'No promoted graphs', recents: 'No recent graphs', yours: 'No graphs yet' }[tab]);
 
   const NerveCenterTopNav = () => (
-    <div className={styles.nerveCenterTopNav}>
-      <span className={styles.nerveCenterTopNavIcon}>{renderIconByName('data-lineage', 20, '#CF3F38')}</span>
-      <span className={styles.nerveCenterTopNavTitle}>Canvas</span>
-    </div>
+    <AppTopBar iconNode={<CanvasIcon />} iconColor="#C9A227" iconBg="rgba(255,196,0,0.12)" title="Canvas" />
   );
 
   // ═══ EDITOR ═══
@@ -370,7 +369,7 @@ export default function NodeTab() {
         userId={userId}
         onBack={handleEditorBack}
         onSave={handleGraphSaved}
-        onMaterialize={(data) => { ws.navigateTo({ type: 'model', label: 'Model Manager', deepState: { materialize: data } }); }}
+        onMaterialize={(data) => { ws.navigateTo({ type: 'model', label: 'Ontology Manager', deepState: { materialize: data } }); }}
         linkBuilderMode={tempGraph?.linkBuilderMode || deepLinkBuilder?.mode}
         linkBuilderSourceNode={tempGraph?.linkBuilderSourceNode || deepLinkBuilder?.sourceNode}
         isTemporary={!!tempGraph}

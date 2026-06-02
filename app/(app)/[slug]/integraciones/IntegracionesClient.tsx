@@ -26,10 +26,11 @@ import ConnectionOverview from '@/components/sources/ConnectionOverview';
 import type { ConnectedSource } from '@/components/sources/ConnectionOverview';
 import SourcesList from '@/components/sources/SourcesList';
 import NewSourceSelector from '@/components/sources/NewSourceSelector';
-import { PlusIcon, DatabaseIcon } from '@/components/sources/Icons';
+import { PlusIcon } from '@/components/sources/Icons';
 import SourceSetupWizard from '@/components/sources/newsource/SourceSetupWizard';
 import type { SourceConfig } from '@/components/sources/newsource/SourceSetupWizard';
 import SourceDetailView from '@/components/sources/explore/SourceDetailView';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
 
 // ============================================================================
 // TYPES
@@ -475,51 +476,55 @@ export default function IntegracionesClient({
 
   return (
     <div className={`${styles.pageContainer} ${darkMode ? styles.dark : ''}`}>
-      {/* ── NAV BAR ── */}
-      <div className={styles.topBar}>
-        <div className={styles.topBarLeft}>
-          {activeView !== 'overview' && activeView !== 'sources' && (
-            <button className={styles.navBackBtn} onClick={handleNavBack} aria-label="Back">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M10 3L5 8l5 5" /></svg>
-            </button>
-          )}
-          {(activeView === 'overview' || activeView === 'sources') ? (
-            <>
-              <DatabaseIcon size={20} className={styles.topBarIcon} />
+      {/* ── NAV BAR (normalized AppTopBar) ── */}
+      <AppTopBar
+        icon="database"
+        iconColor="#2D8659"
+        shadedIcon
+        content={
+          <>
+            {activeView !== 'overview' && activeView !== 'sources' && (
+              <button className={styles.navBackBtn} onClick={handleNavBack} aria-label="Back">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M10 3L5 8l5 5" /></svg>
+              </button>
+            )}
+            {(activeView === 'overview' || activeView === 'sources') ? (
               <nav className={styles.navTabs}>
                 {MAIN_TABS.map(tab => (
                   <button key={tab.id} className={`${styles.navTab} ${activeView === tab.id ? styles.navTabActive : ''}`} onClick={() => setActiveView(tab.id)}>{tab.label}</button>
                 ))}
               </nav>
-            </>
-          ) : (
-            <nav className={styles.navBreadcrumb}>
-              {navSegments.map((seg, i) => {
-                const isLast = i === navSegments.length - 1;
-                return (
-                  <React.Fragment key={i}>
-                    {i > 0 && <span className={styles.navBreadcrumbSep}>›</span>}
-                    {seg.logo && <span className={styles.navBreadcrumbLogo}><Image src={seg.logo} alt="" width={16} height={16} style={{ objectFit: 'contain' }} /></span>}
-                    {isLast ? (
-                      <span className={styles.navBreadcrumbCurrent}>{seg.label}</span>
-                    ) : (
-                      <button className={styles.navBreadcrumbLink} onClick={seg.onClick}>{seg.label}</button>
-                    )}
-                  </React.Fragment>
-                );
-              })}
-            </nav>
-          )}
-        </div>
-        <div className={styles.topBarRight}>
-          {(activeView === 'overview' || activeView === 'sources') && (
-            <button className={styles.newSourceBtn} onClick={handleNewSource}><PlusIcon size={13} />New source</button>
-          )}
-          {(activeView === 'new-source' || activeView === 'setup-source') && (
-            <button className={styles.navCancelBtn} onClick={() => setActiveView('overview')}>Cancelar</button>
-          )}
-        </div>
-      </div>
+            ) : (
+              <nav className={styles.navBreadcrumb}>
+                {navSegments.map((seg, i) => {
+                  const isLast = i === navSegments.length - 1;
+                  return (
+                    <React.Fragment key={i}>
+                      {i > 0 && <span className={styles.navBreadcrumbSep}>›</span>}
+                      {seg.logo && <span className={styles.navBreadcrumbLogo}><Image src={seg.logo} alt="" width={16} height={16} style={{ objectFit: 'contain' }} /></span>}
+                      {isLast ? (
+                        <span className={styles.navBreadcrumbCurrent}>{seg.label}</span>
+                      ) : (
+                        <button className={styles.navBreadcrumbLink} onClick={seg.onClick}>{seg.label}</button>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </nav>
+            )}
+          </>
+        }
+        right={
+          <>
+            {(activeView === 'overview' || activeView === 'sources') && (
+              <button className={styles.newSourceBtn} onClick={handleNewSource}><PlusIcon size={13} />New source</button>
+            )}
+            {(activeView === 'new-source' || activeView === 'setup-source') && (
+              <button className={styles.navCancelBtn} onClick={() => setActiveView('overview')}>Cancelar</button>
+            )}
+          </>
+        }
+      />
 
       {/* ── CONTENT ── */}
       <div className={styles.contentArea}>

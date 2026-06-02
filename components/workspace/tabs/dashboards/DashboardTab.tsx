@@ -35,6 +35,7 @@ import {
 } from '@/lib/dashboards/url-state';
 import ProjectLocationPicker from '../projects/ProjectLocationPicker';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
 
 // ============================================================================
 // TYPES
@@ -522,9 +523,11 @@ export default function DashboardTab() {
   return (
     <div className={styles.container}>
       {/* ── Top nav tabs ── */}
-      <div className={styles.topNav}>
-        <DashboardIcon size={20} />
-        {([
+      <AppTopBar
+        icon="page-layout"
+        iconColor="#2d72d2"
+        shadedIcon
+        content={([
           { id: 'all' as TopTab, label: 'All Dashboards', icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="5" height="4" rx="1" /><rect x="9" y="2" width="5" height="6" rx="1" /><rect x="2" y="8" width="5" height="6" rx="1" /><rect x="9" y="10" width="5" height="4" rx="1" /></svg> },
           { id: 'shared' as TopTab, label: 'Shared with you', icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="5" cy="5" r="2.5" /><circle cx="11" cy="5" r="2.5" /><path d="M1 14c0-2.2 1.8-4 4-4s4 1.8 4 4M7 14c0-2.2 1.8-4 4-4s4 1.8 4 4" /></svg> },
         ]).map(tab => (
@@ -532,8 +535,7 @@ export default function DashboardTab() {
             {tab.icon}{tab.label}
           </span>
         ))}
-        <span className={styles.topNavSpacer} />
-      </div>
+      />
 
       {/* ── Hero ── */}
       <div className={styles.heroSection}>

@@ -473,7 +473,7 @@ export default function TwinKnowledgeView({ onBack, projectId, warmStatus }: Pro
                 <div className={s.emptyContent}>
                   <div className={s.emptyIcon}>◎</div>
                   <div className={s.emptyTitle}>No knowledge yet</div>
-                  <div className={s.emptyDesc}>Sync Object Types to the Twin from the Model Manager, then refresh.</div>
+                  <div className={s.emptyDesc}>Sync Object Types to the Twin from the Ontology Manager, then refresh.</div>
                 </div>
               ) : (
                 <div className={s.emptyContent}>

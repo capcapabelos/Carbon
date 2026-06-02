@@ -11,7 +11,7 @@ import styles from './pipelineJoinPrompt.module.css';
 // the other three render the family glyph + hue we use elsewhere on
 // the canvas so the Right slot reads instantly as the artifact you
 // just clicked.
-export type JoinEntryKind = 'dataset' | 'transform_path' | 'pipeline_join' | 'pipeline_split';
+export type JoinEntryKind = 'dataset' | 'transform_path' | 'pipeline_join' | 'pipeline_split' | 'model';
 
 export interface JoinDatasetEntry {
   /** UUID of the actual dataset to join against — either a raw dataset
@@ -38,12 +38,14 @@ const TINT: Record<JoinEntryKind, string | undefined> = {
   transform_path: '#7C3AED',           // violet-600
   pipeline_join:  '#14B8A6',           // teal-500
   pipeline_split: '#166534',           // green-800
+  model:          '#8B5CF6',           // violet-500 (ML family)
 };
 
 const GLYPH: Record<Exclude<JoinEntryKind, 'dataset'>, string> = {
   transform_path: 'path',
   pipeline_join:  'join-table',
   pipeline_split: 'split-columns',
+  model:          'learning',
 };
 
 function renderChipIcon(kind: JoinEntryKind | undefined) {

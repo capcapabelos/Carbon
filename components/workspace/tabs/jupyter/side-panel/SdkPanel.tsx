@@ -1,6 +1,6 @@
 // components/workspace/tabs/jupyter/side-panel/SdkPanel.tsx
 //
-// Notebook side-panel: Model SDK. Displays workspace object types
+// Notebook side-panel: Ontology SDK. Displays workspace object types
 // (fetched from /api/model) in a searchable, expandable list. Each
 // expanded card offers three snippet variants (Read / Upsert / Link)
 // with one-click auto-paste to the active notebook tab.
@@ -148,7 +148,7 @@ export default function SdkPanel({ notebookId }: RailPanelBodyProps) {
           </p>
           {items.length === 0 && (
             <p className={sp.emptyHint}>
-              Generate an SDK to see your model&apos;s object types here.
+              Generate an SDK to see your ontology&apos;s object types here.
             </p>
           )}
         </div>

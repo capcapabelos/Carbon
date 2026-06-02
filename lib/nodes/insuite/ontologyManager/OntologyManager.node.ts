@@ -1,15 +1,15 @@
 import type { INodeTypeDescription } from '@/lib/canvas/types/index';
 
 export const ontologyManagerNode: INodeTypeDescription = {
-  displayName: 'Model Manager',
+  displayName: 'Ontology Manager',
   name: 'node-insuite.ontologyManager',
   icon: 'fa:cube',
   iconColor: '#E07B39',
   group: ['transform'],
   version: [1],
   defaultVersion: 1,
-  description: 'Create and manage Object Types, Properties, and Link Types in the Model Manager',
-  defaults: { name: 'Model Manager' },
+  description: 'Create and manage Object Types, Properties, and Link Types in the Ontology Manager',
+  defaults: { name: 'Ontology Manager' },
   inputs: ['main'],
   outputs: ['main'],
   credentials: [],

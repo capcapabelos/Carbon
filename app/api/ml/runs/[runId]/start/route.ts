@@ -61,18 +61,28 @@ export async function POST(
     // '-' separator, not ':' — BullMQ 5.x rejects colons in custom
     // jobIds unless they split into exactly 3 parts (legacy repeatable
     // job format). Matches the format createTrainingRunV2 uses.
-    const jobId = `ml-run-${run.id}`;
+    const jobId = run.bullmq_job_id ?? `ml-run-${run.id}`;
     try {
       const queue = getMLTrainingQueue();
-      await queue.add('train', { runId: run.id }, { jobId });
+      // The run is normally already enqueued with a 30s grace delay
+      // (auto-train on Save). "Start training run" breaks that delay —
+      // promote the delayed job so the worker picks it up now. If the
+      // job isn't there (legacy placeholder with no job), enqueue it.
+      const existing = run.bullmq_job_id ? await queue.getJob(run.bullmq_job_id) : null;
+      if (existing) {
+        try {
+          await existing.promote();
+        } catch {
+          // Already promoted / waiting / active — nothing to do.
+        }
+      } else {
+        await queue.add('train', { runId: run.id }, { jobId });
+        await supabaseRLS.from('ml_training_runs').update({ bullmq_job_id: jobId }).eq('id', run.id);
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'unknown';
       return NextResponse.json({ error: 'enqueue_failed', message }, { status: 500 });
     }
-
-    // Stamp the bullmq_job_id so the row carries traceability — same
-    // semantics as createTrainingRunV2.
-    await supabaseRLS.from('ml_training_runs').update({ bullmq_job_id: jobId }).eq('id', run.id);
 
     queueLogger.info({ runId: run.id, jobId, workspaceId: run.workspace_id }, '[ML v2] Pending run started');
 

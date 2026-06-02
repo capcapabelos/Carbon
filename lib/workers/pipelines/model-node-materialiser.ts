@@ -1,0 +1,291 @@
+// lib/workers/pipelines/model-node-materialiser.ts
+// ═══════════════════════════════════════════════════════════════════
+// Materialise a Pipelines `model` node into a real predictions dataset
+// (Track A — Node-orchestrated, windowed, capped).
+//
+// Flow, inside the caller's per-node SAVEPOINT (mirrors
+// materialiseDatasetOutput's isolation — all-or-nothing per node):
+//   1. resolve the model version + deployment-state gate (runModelInference)
+//   2. load the upstream dataset's schema; fail fast if row_count > cap
+//   3. compile inputMappings → a signature-named/typed projection (F1)
+//   4. create / reuse the predictions dataset (createDatasetArtifact)
+//   5. keyset-page the source in ≤WINDOW rows: project inputs → predict
+//      window (F2) → map response to output rows (predictionOutput) →
+//      INSERT a jsonb batch with a global row_index + a stable
+//      __source_row_index__ correlation key
+//   6. refresh the dataset row's schema + counts
+//
+// Cancel is checked between windows (the cancel granularity); a cap
+// keeps the held transaction bounded until Track B (runner /predict/batch)
+// lifts it. Built-in algorithm models only (v1) — resolveModelForInference
+// fails fast on external / notebook-adapter versions.
+// ═══════════════════════════════════════════════════════════════════
+
+import type { PoolClient } from 'pg';
+import { randomUUID } from 'node:crypto';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { workerLogger } from '@/lib/logger';
+import { projectionForColumn } from '@/lib/pipelines/sourceCte';
+import { compileModelInputProjection } from '@/lib/pipelines/modelInputCompiler';
+import {
+  resolveModelForInference,
+  predictBuiltinWindow,
+  type RunnerConfig,
+} from '@/lib/ml/inference/runModelInference';
+import {
+  planModelOutputColumns,
+  extractOutputRows,
+  predictionRowCount,
+} from '@/lib/ml/inference/predictionOutput';
+import { createDatasetArtifact } from './dataset-output-materialiser';
+
+interface SchemaColumn {
+  name: string;
+  type: string;
+  nullable: boolean;
+}
+
+/** Stable correlation key carried from each source row onto its
+ *  prediction row, so downstream joins survive any reordering (closes
+ *  the positional-zip fragility the design review flagged). */
+const SOURCE_ROW_KEY = '__source_row_index__';
+
+const WINDOW_SIZE = Math.max(
+  1,
+  Math.min(1000, parseInt(process.env.MODEL_PREDICT_WINDOW || '1000', 10) || 1000),
+);
+const MAX_ROWS = Math.max(1, parseInt(process.env.MODEL_PREDICT_MAX_ROWS || '50000', 10) || 50000);
+
+export type ModelMaterialiseErrorCode = 'NO_UPSTREAM' | 'ROW_CAP_EXCEEDED' | 'PREDICT_COUNT_MISMATCH' | 'CANCELLED';
+
+export class ModelMaterialiseError extends Error {
+  code: ModelMaterialiseErrorCode;
+  constructor(code: ModelMaterialiseErrorCode, message: string) {
+    super(message);
+    this.name = 'ModelMaterialiseError';
+    this.code = code;
+  }
+}
+
+export interface ModelNodeSpec {
+  /** Canvas node id (e.g. 'model-<modelId>'). */
+  nodeId: string;
+  modelId: string;
+  modelName: string;
+  alias: string | null;
+  inputMappings: Record<string, import('@/lib/pipelines/conditionValue').ConditionValue>;
+  /** Prior produced dataset (re-deploy) — truncated + reused when present. */
+  producedDatasetId?: string | null;
+  /** Display name for the predictions dataset. */
+  name: string;
+}
+
+export interface MaterialiseModelArgs {
+  /** Supabase admin client — registry resolution (worker has no JWT). */
+  db: SupabaseClient;
+  /** PG client inside the caller's per-node SAVEPOINT — row IO. */
+  client: PoolClient;
+  workspaceId: string;
+  pipelineProjectId: string;
+  deployedBy: string;
+  modelNode: ModelNodeSpec;
+  /** Resolved upstream dataset id (model-node-resolve). */
+  sourceDatasetId: string;
+  runner: RunnerConfig;
+  /** Polled between windows; true → abort with CANCELLED. */
+  isCancelled?: () => Promise<boolean>;
+}
+
+export interface MaterialiseModelResult {
+  producedDatasetId: string;
+  rowsWritten: number;
+}
+
+interface DatasetRow {
+  id: string;
+  workspace_id: string;
+  project_id: string;
+  file_id: string;
+  schema: SchemaColumn[] | string | null;
+  row_count: number | null;
+}
+
+function parseSchema(raw: SchemaColumn[] | string | null): SchemaColumn[] {
+  if (!raw) return [];
+  if (typeof raw === 'string') {
+    try { return JSON.parse(raw) as SchemaColumn[]; } catch { return []; }
+  }
+  return raw;
+}
+
+export async function materialiseModelOutput(args: MaterialiseModelArgs): Promise<MaterialiseModelResult> {
+  const { db, client, workspaceId, pipelineProjectId, deployedBy, modelNode, sourceDatasetId, runner, isCancelled } = args;
+
+  if (!sourceDatasetId) {
+    throw new ModelMaterialiseError('NO_UPSTREAM', `Model "${modelNode.name}" is not connected to an input dataset.`);
+  }
+
+  // ── 1. Resolve + gate (built-in only) ────────────────────────────
+  const resolved = await resolveModelForInference(db, {
+    workspaceId,
+    modelName: modelNode.modelName,
+    alias: modelNode.alias ?? 'production',
+  });
+
+  // ── 2. Upstream schema + cap ─────────────────────────────────────
+  const srcRes = await client.query<DatasetRow>(
+    `SELECT id, workspace_id, project_id, file_id, schema, row_count
+       FROM datasets WHERE id = $1`,
+    [sourceDatasetId],
+  );
+  const source = srcRes.rows[0];
+  if (!source) {
+    throw new ModelMaterialiseError('NO_UPSTREAM', `Upstream dataset ${sourceDatasetId} not found.`);
+  }
+  if (source.workspace_id !== workspaceId) {
+    throw new ModelMaterialiseError('NO_UPSTREAM', `Upstream dataset ${sourceDatasetId} is not in this workspace.`);
+  }
+  const upstreamSchema = parseSchema(source.schema);
+  if ((source.row_count ?? 0) > MAX_ROWS) {
+    throw new ModelMaterialiseError(
+      'ROW_CAP_EXCEEDED',
+      `Model node supports up to ${MAX_ROWS.toLocaleString()} rows in this release; the upstream has ${source.row_count?.toLocaleString()}. Downsample upstream or wait for batch inference.`,
+    );
+  }
+
+  // ── 3. Compile the input projection (fail on bad mappings) ───────
+  const projection = compileModelInputProjection(modelNode.inputMappings, resolved.signatureInputs, upstreamSchema);
+  if (projection.problems.length > 0) {
+    const p = projection.problems[0];
+    throw new ModelMaterialiseError('NO_UPSTREAM', `Model "${modelNode.name}" input "${p.inputName}": ${p.message}`);
+  }
+
+  // ── 4. Output schema + produced dataset (create or reuse) ────────
+  const outputColumns = planModelOutputColumns(resolved.task, resolved.signatureOutputs);
+  const outputSchema: SchemaColumn[] = [
+    { name: SOURCE_ROW_KEY, type: 'Long', nullable: false },
+    ...outputColumns.map((c) => ({ name: c.name, type: c.baseType, nullable: true })),
+  ];
+
+  const producedDatasetId = await ensureProducedDataset({
+    client, workspaceId, pipelineProjectId, deployedBy, modelNode, sourceDatasetId,
+    versionId: resolved.versionId, outputSchema,
+  });
+
+  // ── 5. Windowed predict + write ──────────────────────────────────
+  const sourceProjections = upstreamSchema.map(projectionForColumn).join(',\n      ');
+  const readSql =
+    `WITH __source__ AS (\n` +
+    `    SELECT row_index AS "${SOURCE_ROW_KEY}"${sourceProjections ? `,\n      ${sourceProjections}` : ''}\n` +
+    `    FROM dataset_rows WHERE dataset_id = $1\n` +
+    `  )\n` +
+    `  SELECT "${SOURCE_ROW_KEY}"${projection.projectionSql ? `,\n  ${projection.projectionSql}` : ''}\n` +
+    `  FROM __source__\n` +
+    `  WHERE "${SOURCE_ROW_KEY}" >= $2\n` +
+    `  ORDER BY "${SOURCE_ROW_KEY}"\n` +
+    `  LIMIT $3`;
+
+  const transactionId = randomUUID();
+  let nextStart = 0;
+  let written = 0;
+
+  for (;;) {
+    if (isCancelled && (await isCancelled())) {
+      throw new ModelMaterialiseError('CANCELLED', 'Deploy cancelled.');
+    }
+    const win = await client.query<Record<string, unknown>>(readSql, [sourceDatasetId, nextStart, WINDOW_SIZE]);
+    const rows = win.rows;
+    if (rows.length === 0) break;
+
+    const instances = rows.map((r) => {
+      const { [SOURCE_ROW_KEY]: _omit, ...inst } = r;
+      return inst as Record<string, unknown>;
+    });
+    const srcKeys = rows.map((r) => Number(r[SOURCE_ROW_KEY]));
+
+    const response = await predictBuiltinWindow(resolved, workspaceId, instances, runner);
+    if (predictionRowCount(response) !== instances.length) {
+      throw new ModelMaterialiseError(
+        'PREDICT_COUNT_MISMATCH',
+        `Model returned ${predictionRowCount(response)} predictions for ${instances.length} rows.`,
+      );
+    }
+
+    const predRows = extractOutputRows(response, outputColumns);
+    const dataBatch = predRows.map((pr, i) => ({ [SOURCE_ROW_KEY]: srcKeys[i], ...pr }));
+
+    await client.query(
+      `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)\n` +
+      `   SELECT $1, $2, $3 + (ord - 1)::int, elem\n` +
+      `     FROM jsonb_array_elements($4::jsonb) WITH ORDINALITY AS t(elem, ord)`,
+      [producedDatasetId, transactionId, written, JSON.stringify(dataBatch)],
+    );
+
+    written += rows.length;
+    nextStart = srcKeys[srcKeys.length - 1] + 1;
+    if (rows.length < WINDOW_SIZE) break;
+  }
+
+  // ── 6. Finalise the dataset row ──────────────────────────────────
+  await client.query(
+    `UPDATE datasets
+        SET schema = $2, column_count = $3, row_count = $4, status = 'active',
+            sync_error = NULL, last_sync_at = now()
+      WHERE id = $1`,
+    [producedDatasetId, JSON.stringify(outputSchema), outputSchema.length, written],
+  );
+
+  workerLogger.info(
+    { modelNodeId: modelNode.nodeId, modelName: modelNode.modelName, producedDatasetId, rowsWritten: written, task: resolved.task },
+    '[PipelineDeploy] model output materialised',
+  );
+
+  return { producedDatasetId, rowsWritten: written };
+}
+
+interface EnsureArgs {
+  client: PoolClient;
+  workspaceId: string;
+  pipelineProjectId: string;
+  deployedBy: string;
+  modelNode: ModelNodeSpec;
+  sourceDatasetId: string;
+  versionId: string;
+  outputSchema: SchemaColumn[];
+}
+
+/** Reuse the prior predictions dataset (truncate its rows) when it still
+ *  resolves, else create a fresh one — so downstream sourceDatasetId
+ *  references stay stable across re-deploys. */
+async function ensureProducedDataset(args: EnsureArgs): Promise<string> {
+  const { client, workspaceId, pipelineProjectId, deployedBy, modelNode, sourceDatasetId, versionId, outputSchema } = args;
+
+  if (modelNode.producedDatasetId) {
+    const exists = await client.query<{ id: string }>(
+      `SELECT id FROM datasets WHERE id = $1`,
+      [modelNode.producedDatasetId],
+    );
+    if (exists.rows[0]) {
+      await client.query(`DELETE FROM dataset_rows WHERE dataset_id = $1`, [modelNode.producedDatasetId]);
+      return modelNode.producedDatasetId;
+    }
+  }
+
+  const { datasetId } = await createDatasetArtifact(client, {
+    workspaceId,
+    projectId: pipelineProjectId,
+    createdBy: deployedBy,
+    parentId: null,
+    name: modelNode.name,
+    service: 'model_predictions',
+    metadata: {
+      service: 'model_predictions',
+      model_node_id: modelNode.nodeId,
+      model_id: modelNode.modelId,
+      version_id: versionId,
+      source_dataset_id: sourceDatasetId,
+    },
+    schema: outputSchema,
+  });
+  return datasetId;
+}

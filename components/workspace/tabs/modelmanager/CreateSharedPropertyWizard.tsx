@@ -32,6 +32,9 @@ interface Props {
   userId: string;
   onClose: () => void;
   onComplete?: (config: SharedPropertyConfig) => void;
+  /** Prefill the wizard (e.g. when converting an existing property). */
+  initialName?: string;
+  initialBaseType?: string;
 }
 
 const STEPS = [
@@ -65,18 +68,18 @@ function Help({ text }: { text: string }) {
   );
 }
 
-export default function CreateSharedPropertyWizard({ userId, onClose, onComplete }: Props) {
+export default function CreateSharedPropertyWizard({ userId, onClose, onComplete, initialName, initialBaseType }: Props) {
   const [currentStep, setCurrentStep] = useState<StepId>('metadata');
 
   // Metadata
-  const [name, setName] = useState('');
+  const [name, setName] = useState(initialName ?? '');
   const [description, setDescription] = useState('');
   const [aliases, setAliases] = useState('');
-  const [apiName, setApiName] = useState('');
+  const [apiName, setApiName] = useState(initialName ? toApiName(initialName) : '');
   const [apiNameEdited, setApiNameEdited] = useState(false);
 
   // Configuration
-  const [baseType, setBaseType] = useState('String');
+  const [baseType, setBaseType] = useState(initialBaseType ?? 'String');
   const [allowMultiple, setAllowMultiple] = useState(false);
   const [visibility, setVisibility] = useState<SharedPropertyConfig['configuration']['visibility']>('normal');
   const [requireValues, setRequireValues] = useState(false);

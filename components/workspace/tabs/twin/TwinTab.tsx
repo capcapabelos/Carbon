@@ -489,7 +489,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
                   style={{ color: '#2d72d2', cursor: 'pointer', fontWeight: 500 }}
                   onClick={() => setShowNodeBrowser(true)}
                 >Add resources</span>
-                {' '}or push from the Model Manager.
+                {' '}or push from the Ontology Manager.
               </div>
             </div>
           )}
@@ -611,7 +611,7 @@ function TwinTabReady({ initialConfig, saveConfig }: {
               onInspect={(id) => { setSelectedEdge(id); setEdgeInspect(true); setSelected(null); }}
               onDismiss={(id) => { nvlRef.current?.removeRelationshipsWithIds([id]); setSelectedEdge(null); }}
               onViewInModelManager={(linkTypeId) => {
-                navigateTo({ type: 'model', label: 'Model Manager', deepState: { linkTypeId } });
+                navigateTo({ type: 'model', label: 'Ontology Manager', deepState: { linkTypeId } });
               }}
             />
           )}

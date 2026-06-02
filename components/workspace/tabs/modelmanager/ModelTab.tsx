@@ -430,8 +430,10 @@ export default function ModelTab() {
   const topBar = (
     <div className={styles.mmTopBar}>
       <div className={styles.mmTopBarLeft}>
-        {renderIconByName('cube', 20, '#E07B39')}
-        <span className={styles.mmTopBarTitle}>Model Manager</span>
+        <span className={styles.mmIconBlock}>
+          {renderIconByName('cube', 24, '#E07B39', true)}
+        </span>
+        <span className={styles.mmTopBarTitle}>Ontology Manager</span>
       </div>
       <div className={styles.mmTopBarRight}>
         {pendingEdits > 0 && (

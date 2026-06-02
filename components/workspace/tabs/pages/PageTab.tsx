@@ -22,6 +22,7 @@ import ProjectLocationPicker, { type LocationSelection } from '../projects/Proje
 import { FolioEditor } from './folio';
 import styles from './pages.module.css';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import { useWorkspaceRole } from '@/lib/hooks/useWorkspaceRole';
 
 // ============================================================================
@@ -619,23 +620,29 @@ export default function PageTab() {
   return (
     <div className={styles.container}>
       {/* ── Top bar ── */}
-      <div className={styles.topBar}>
-        <PageDocIcon size={22} style={{ color: '#FBBF24' }} />
-        <span className={styles.topBarTitle}>Notepads</span>
-        <div className={styles.topBarSearch}>
-          <svg className={styles.topBarSearchIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3" /></svg>
-          <input className={styles.topBarSearchInput} placeholder="Search documents" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
-        </div>
-        <div className={styles.topBarActions}>
-          {canWrite && <button className={styles.newDocBtn} onClick={() => openSaveModal()}>+ New document</button>}
-          {roleLoaded && (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 28, padding: '0 8px', borderRadius: 6, background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border-subtle)', fontSize: 11, fontWeight: 500, color: 'var(--ws-text-tertiary)' }}>
-              {role === 'owner' ? 'Owner' : role === 'admin' ? 'Admin' : role === 'editor' ? 'Editor' : 'Viewer'}
+      <AppTopBar
+        icon="document"
+        iconColor="#FBBF24"
+        shadedIcon
+        title="Notepads"
+        right={
+          <>
+            <div className={styles.topBarSearch}>
+              <svg className={styles.topBarSearchIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3" /></svg>
+              <input className={styles.topBarSearchInput} placeholder="Search documents" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
             </div>
-          )}
-          <button className={styles.helpBtn} title="Help">?</button>
-        </div>
-      </div>
+            <div className={styles.topBarActions}>
+              {canWrite && <button className={styles.newDocBtn} onClick={() => openSaveModal()}>+ New document</button>}
+              {roleLoaded && (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 28, padding: '0 8px', borderRadius: 6, background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border-subtle)', fontSize: 11, fontWeight: 500, color: 'var(--ws-text-tertiary)' }}>
+                  {role === 'owner' ? 'Owner' : role === 'admin' ? 'Admin' : role === 'editor' ? 'Editor' : 'Viewer'}
+                </div>
+              )}
+              <button className={styles.helpBtn} title="Help">?</button>
+            </div>
+          </>
+        }
+      />
 
       {/* ── Hero cards ── */}
       {canWrite && (

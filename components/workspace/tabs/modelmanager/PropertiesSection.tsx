@@ -26,6 +26,7 @@ interface Property {
   searchable: boolean;
   sort_order: number;
   shared_property_id?: string | null;
+  object_type_collapsed?: boolean;
 }
 
 interface Group {
@@ -68,6 +69,10 @@ export default function PropertiesSection({ userId, onCountChange, onOpenPropert
       const data = await res.json();
       const props: Property[] = data.properties || [];
       setProperties(props);
+      // Restore persisted collapse state (per object type, from the DB).
+      const collapsedIds = new Set<string>();
+      for (const p of props) { if (p.object_type_collapsed && p.object_type_id) collapsedIds.add(p.object_type_id); }
+      setCollapsed(collapsedIds);
       onCountChange?.(props.length);
     } catch (err) {
       console.error('[PropertiesSection] Load error:', err);
@@ -107,16 +112,31 @@ export default function PropertiesSection({ userId, onCountChange, onOpenPropert
       }
       g.props.push(p);
     }
-    return Array.from(map.values());
+    // Primary key first, title second, rest keep sort_order (stable sort).
+    const rank = (p: Property) => {
+      if (p.role === 'primary' || p.role === 'both') return 0;
+      if (p.role === 'title') return 1;
+      return 2;
+    };
+    const result = Array.from(map.values());
+    for (const g of result) g.props.sort((a, b) => rank(a) - rank(b));
+    return result;
   }, [filtered]);
 
   const toggle = useCallback((id: string) => {
     setCollapsed(prev => {
       const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
+      const willCollapse = !next.has(id);
+      willCollapse ? next.add(id) : next.delete(id);
+      // Persist the per-object-type collapse state (fire-and-forget).
+      fetch('/api/model', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, id, updates: { properties_collapsed: willCollapse } }),
+      }).catch(() => {});
       return next;
     });
-  }, []);
+  }, [userId]);
 
   return (
     <div className={s.container}>

@@ -774,7 +774,6 @@ export default function ProjectDetailView({
       });
       fetchFiles(currentParentId);
       fetchPinned();
-      toast.success(currentPinned ? 'Unpinned' : 'Pinned');
     } catch { toast.error('Failed'); }
   }, [userId, fetchFiles, fetchPinned, currentParentId]);
 
@@ -1147,6 +1146,7 @@ export default function ProjectDetailView({
                       {sortedFiles.map(file => (
                         <tr
                           key={file.id}
+                          className={styles.pdFileRow}
                           onClick={() => {
                             if (renamingFileId) return;
                             if (parsingFileId === file.id) return;
@@ -1182,7 +1182,17 @@ export default function ProjectDetailView({
                                 <>
                                   {file.name}
                                   {parsingFileId === file.id && <span style={{ marginLeft: 8, fontSize: 11, color: '#2d72d2', fontWeight: 500 }}>Parsing…</span>}
-                                  {file.pinned && <svg width="12" height="12" viewBox="0 0 16 16" fill="#f5c518" style={{ marginLeft: 4, flexShrink: 0 }}><path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" /></svg>}
+                                  {file.type === 'folder' && (
+                                    <button
+                                      title={file.pinned ? 'Unfavorite' : 'Favorite'}
+                                      className={`${styles.pdRowStar}${file.pinned ? ` ${styles.pdRowStarActive}` : ''}`}
+                                      onClick={(e) => { e.stopPropagation(); handleTogglePin(file.id, file.pinned); }}
+                                    >
+                                      <svg width="14" height="14" viewBox="0 0 16 16" fill={file.pinned ? '#f5c518' : 'none'} stroke={file.pinned ? '#f5c518' : 'currentColor'} strokeWidth="1.3">
+                                        <path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" />
+                                      </svg>
+                                    </button>
+                                  )}
                                 </>
                               )}
                             </div>
@@ -1191,7 +1201,6 @@ export default function ProjectDetailView({
                           <td>{file.tags.length > 0 ? file.tags.join(', ') : <span style={{ color: 'var(--ws-text-quaternary)' }}>—</span>}</td>
                           <td onClick={e => e.stopPropagation()}>
                             <div style={{ display: 'flex', gap: 4 }}>
-                              <button title={file.pinned ? 'Unpin' : 'Pin'} onClick={() => handleTogglePin(file.id, file.pinned)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2, color: file.pinned ? '#f5c518' : 'var(--ws-text-quaternary)', fontSize: 11 }}>★</button>
                               <button title="More actions" onClick={(e) => { e.stopPropagation(); handleContextMenu(e as any, file); }} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2, color: 'var(--ws-text-quaternary)', fontSize: 11 }}>⋯</button>
                             </div>
                           </td>

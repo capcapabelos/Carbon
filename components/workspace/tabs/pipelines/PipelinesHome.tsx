@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import styles from './pipelines.module.css';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import type { PipelineRow } from './PipelinesTab';
 
 interface Props {
@@ -56,65 +57,52 @@ export default function PipelinesHome({ rows, loading, error, onNew, onRetry, on
     return rows.filter((r) => r.name.toLowerCase().includes(q));
   }, [rows, query]);
 
+  let content: React.ReactNode;
   if (loading) {
-    return (
-      <div className={styles.shell}>
-        <div className={styles.emptyWrap}>
-          <div className={styles.loadingText}>Loading pipelines…</div>
+    content = (
+      <div className={styles.emptyWrap}>
+        <div className={styles.loadingText}>Loading pipelines…</div>
+      </div>
+    );
+  } else if (error) {
+    content = (
+      <div className={styles.emptyWrap}>
+        <div className={styles.emptyCard}>
+          <div className={styles.emptyTitle}>Couldn’t load pipelines</div>
+          <div className={styles.emptySubtitle}>{error}</div>
+          <button type="button" className={styles.outlineBtn} onClick={onRetry}>
+            Retry
+          </button>
         </div>
       </div>
     );
-  }
-
-  if (error) {
-    return (
-      <div className={styles.shell}>
-        <div className={styles.emptyWrap}>
-          <div className={styles.emptyCard}>
-            <div className={styles.emptyTitle}>Couldn’t load pipelines</div>
-            <div className={styles.emptySubtitle}>{error}</div>
-            <button type="button" className={styles.outlineBtn} onClick={onRetry}>
-              Retry
-            </button>
+  } else if (rows.length === 0) {
+    content = (
+      <div className={styles.emptyWrap}>
+        <div className={styles.emptyCard}>
+          <div className={styles.emptyIcon}>
+            {renderIconByName('flow-branch', 28, '#3b82f6')}
           </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (rows.length === 0) {
-    return (
-      <div className={styles.shell}>
-        <div className={styles.emptyWrap}>
-          <div className={styles.emptyCard}>
-            <div className={styles.emptyIcon}>
-              {renderIconByName('flow-branch', 28, '#3b82f6')}
-            </div>
-            <div className={styles.emptyTitle}>No pipelines yet</div>
-            <div className={styles.emptySubtitle}>
-              Build batch and streaming pipelines to transform your datasets — powered by Spark, DataFusion or external compute.
-            </div>
-            <button type="button" className={styles.primaryBtn} onClick={onNew}>
-              <span className={styles.btnIcon}>{renderIconByName('add', 14, '#fff')}</span>
-              Create new pipeline
-            </button>
+          <div className={styles.emptyTitle}>No pipelines yet</div>
+          <div className={styles.emptySubtitle}>
+            Build batch and streaming pipelines to transform your datasets — powered by Spark, DataFusion or external compute.
           </div>
+          <button type="button" className={styles.primaryBtn} onClick={onNew}>
+            <span className={styles.btnIcon}>{renderIconByName('add', 14, '#fff')}</span>
+            Create new pipeline
+          </button>
         </div>
       </div>
     );
-  }
-
-  return (
-    <div className={styles.shell}>
+  } else {
+    content = (
       <div className={styles.pageInner}>
-        <div className={styles.headerRow}>
-          <h1 className={styles.pageTitle}>Pipelines</h1>
+        <div className={styles.headerRow} style={{ justifyContent: 'flex-end' }}>
           <button type="button" className={styles.primaryBtn} onClick={onNew}>
             <span className={styles.btnIcon}>{renderIconByName('add', 14, '#fff')}</span>
             New pipeline
           </button>
         </div>
-
         <div className={styles.toolbar}>
           <div className={styles.searchWrap}>
             <span className={styles.searchIcon}>{renderIconByName('search', 14, '#9ca3af')}</span>
@@ -181,6 +169,13 @@ export default function PipelinesHome({ rows, loading, error, onNew, onRetry, on
           )}
         </div>
       </div>
+    );
+  }
+
+  return (
+    <div className={styles.appFrame}>
+      <AppTopBar icon="flow-branch" iconColor="#3b82f6" title="Pipelines" shadedIcon />
+      <div className={styles.shell}>{content}</div>
     </div>
   );
 }

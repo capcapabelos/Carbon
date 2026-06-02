@@ -158,7 +158,7 @@ export function compileSplit(
 
 // ─────────────────────────────────────────────────────── Internal types
 
-interface CompileCtx {
+export interface CompileCtx {
   sourceRef: string;
   schema: SchemaColumn[];
 }
@@ -251,7 +251,7 @@ function rightSingle(r: ConditionValue | ConditionValue[]): ConditionValue {
 /** Compile one operand (left, right-single, or any nested expression
  *  arg) to a parenthesised SQL fragment. Recursive through expressions
  *  so a `cast(coalesce(a, b), Integer)` flattens into the right shape. */
-function compileConditionValue(v: ConditionValue, ctx: CompileCtx): string {
+export function compileConditionValue(v: ConditionValue, ctx: CompileCtx): string {
   if (v === null) {
     // Defensive — validator should have caught nulls. Emit SQL NULL
     // so the surrounding predicate stays valid syntactically.

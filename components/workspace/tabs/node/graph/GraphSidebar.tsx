@@ -1163,7 +1163,7 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
     ? () => navigateTo({
         id: 'model',
         type: 'model',
-        label: 'Model Manager',
+        label: 'Ontology Manager',
         deepState: { linkTypeId },
       })
     : null;
@@ -1171,7 +1171,7 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
     ? () => navigateTo({
         id: 'model',
         type: 'model',
-        label: 'Model Manager',
+        label: 'Ontology Manager',
         deepState: { actionTypeId },
       })
     : null;
@@ -1782,7 +1782,7 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8">
                   <path d="M10 3h3v3M13 3l-6 6M11 9v3.5a.5.5 0 01-.5.5H3.5a.5.5 0 01-.5-.5V5.5a.5.5 0 01.5-.5H7" />
                 </svg>
-                Open in Model Manager
+                Open in Ontology Manager
               </button>
             </div>
           )}
@@ -2102,7 +2102,7 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8">
                   <path d="M10 3h3v3M13 3l-6 6M11 9v3.5a.5.5 0 01-.5.5H3.5a.5.5 0 01-.5-.5V5.5a.5.5 0 01.5-.5H7" />
                 </svg>
-                Open in Model Manager
+                Open in Ontology Manager
               </button>
             </div>
           )}

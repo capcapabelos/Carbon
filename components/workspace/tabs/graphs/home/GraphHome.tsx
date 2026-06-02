@@ -23,6 +23,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@clerk/nextjs';
 import { toast } from 'sonner';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import {
   compileCatalog,
@@ -534,7 +535,7 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer }: G
         key: `graphs:${id}`,
         iconType: 'graph',
         label: name || 'Untitled graph',
-        path: `Graphs > ${name || 'Untitled graph'}`,
+        path: `Graph Builder > ${name || 'Untitled graph'}`,
         color: '#2d72d2',
         nav: {
           viewType: 'twin',
@@ -654,12 +655,7 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer }: G
   return (
     <div className={styles.root}>
       {/* ── Persistent top nav ── */}
-      <div className={styles.topNav}>
-        <span className={styles.topNavIcon}>
-          {renderIconByName('graph', 20, GRAPH_ICON_COLOR)}
-        </span>
-        <span className={styles.topNavTitle}>Graphs</span>
-      </div>
+      <AppTopBar icon="graph" iconColor={GRAPH_ICON_COLOR} shadedIcon title="Graph Builder" />
 
       <div className={styles.pageWrap}>
         <div className={styles.pageInner}>
@@ -667,7 +663,7 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer }: G
           {/* ── Header ── */}
           <div className={styles.head}>
             <div>
-              <h1 className={styles.title}>Graphs</h1>
+              <h1 className={styles.title}>Graph Builder</h1>
               <p className={styles.sub}>
                 Build navigable graphs over your data.
               </p>

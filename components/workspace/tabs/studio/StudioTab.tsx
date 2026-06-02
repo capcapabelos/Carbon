@@ -24,7 +24,7 @@ import { ApiExportTab } from './export';
 import MLClassicTab from './mlclassic/MLClassicTab';
 import Image from 'next/image';
 import styles from './studio.module.css';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import { getModelIconPath } from './modelIcons';
 
 // ============================================================================
@@ -867,21 +867,24 @@ export default function StudioTab({ deepState }: { deepState?: Record<string, an
 
   return (
     <div className={styles.container}>
-      <div className={styles.topNav}>
-        <span className={styles.topNavLogo}>{renderIconByName('layers', 22, '#8B5CF6')}</span>
-        {([
-          { id: 'ml-classic' as TopTab, label: 'New model' },
-          { id: 'models' as TopTab, label: 'Fine tuning' },
-        ]).map(tab => (
-          <span
-            key={tab.id}
-            className={`${styles.topNavLink} ${topTab === tab.id ? styles.topNavLinkActive : ''}`}
-            onClick={() => setTopTab(tab.id)}
-          >
-            {tab.label}
-          </span>
-        ))}
-        <span className={styles.topNavSpacer} />
+      <div style={{ position: 'sticky', top: 0, zIndex: 5 }}>
+        <AppTopBar
+          icon="predictive-analysis"
+          iconColor="#8B5CF6"
+          shadedIcon
+          content={([
+            { id: 'ml-classic' as TopTab, label: 'New model' },
+            { id: 'models' as TopTab, label: 'Fine tuning' },
+          ]).map(tab => (
+            <span
+              key={tab.id}
+              className={`${styles.topNavLink} ${topTab === tab.id ? styles.topNavLinkActive : ''}`}
+              onClick={() => setTopTab(tab.id)}
+            >
+              {tab.label}
+            </span>
+          ))}
+        />
       </div>
 
       {topTab === 'models' && (

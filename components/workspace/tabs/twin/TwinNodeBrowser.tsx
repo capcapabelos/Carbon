@@ -452,7 +452,7 @@ export default function TwinNodeBrowser({ userId, onClose, onAdd }: Props) {
             <div className={styles.loadingState}>
               {renderIconByName('graph', 36, 'var(--ws-text-tertiary, #8b949e)')}
               <span style={{ fontSize: 14, fontWeight: 500 }}>Your twin is empty</span>
-              <span>Pull object types from the Model Manager first</span>
+              <span>Pull object types from the Ontology Manager first</span>
             </div>
           ) : (
             <>

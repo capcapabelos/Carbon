@@ -33,6 +33,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useUser } from '@clerk/nextjs';
 import { toast } from 'sonner';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import { BacklinksButton } from '@/components/workspace/shared/BacklinksButton';
 import GraphCanvas from '../canvas/GraphCanvas';
 import GraphSourcePicker, { type PickerSource } from '../canvas/GraphSourcePicker';
@@ -775,10 +776,12 @@ export default function GraphEmptyState({ graphId, graphName, onBack, onImportDo
       {/* ── Top nav ── Layout: [graph icon] [← back] [graph name].
           Same icon WorkspaceShell uses for the Graphs entry —
           BpIcon name="graph" size=18 color=#2d72d2. */}
-      <div className={styles.topNav}>
-        <span className={styles.topNavIcon}>
-          {renderIconByName('graph', 18, GRAPH_ICON_COLOR)}
-        </span>
+      <AppTopBar
+        icon="graph"
+        iconColor={GRAPH_ICON_COLOR}
+        shadedIcon
+        content={
+          <>
         <button
           type="button"
           className={styles.backBtn}
@@ -821,7 +824,9 @@ export default function GraphEmptyState({ graphId, graphName, onBack, onImportDo
             {exporting ? 'Importing…' : 'Import'}
           </button>
         )}
-      </div>
+          </>
+        }
+      />
 
       {/* ── Body — loading | picker | live canvas ── */}
       {phase === 'started' && (

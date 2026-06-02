@@ -88,6 +88,8 @@ const nextConfig: NextConfig = {
         "n8n-workflow",
     ],
 
+    // Used by `next build --webpack` (production). Kept as the known-good
+    // build path; Turbopack ignores this block.
     webpack: (config) => {
         config.module.rules.push({
             test: /test\/.*\.js$/,
@@ -99,6 +101,15 @@ const nextConfig: NextConfig = {
            '@iconify/utils': false,
         };
         return config;
+    },
+
+    // Used by `next dev` (Turbopack is the Next 16 default). Mirrors the
+    // webpack block's @iconify/utils stub via an empty module, since
+    // Turbopack's resolveAlias has no `false` shorthand.
+    turbopack: {
+        resolveAlias: {
+            "@iconify/utils": "./lib/shims/iconify-utils-empty.js",
+        },
     },
 
     async headers() {

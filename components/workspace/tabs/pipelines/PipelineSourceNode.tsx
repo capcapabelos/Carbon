@@ -31,7 +31,7 @@
 import React, { memo, useMemo, useState } from 'react';
 import Image from 'next/image';
 import { type NodeProps } from 'reactflow';
-import { usePipelineActions, useHoverIsland } from './PipelineCanvas';
+import { usePipelineActions, useHoverIsland } from './pipelineActionsContext';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import ArtifactCard from './artifact/ArtifactCard';
 import styles from './pipelineCanvas.module.css';

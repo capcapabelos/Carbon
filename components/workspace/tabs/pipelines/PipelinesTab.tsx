@@ -5,6 +5,8 @@ import { toast } from 'sonner';
 import PipelinesHome from './PipelinesHome';
 import CreatePipelineView from './CreatePipelineView';
 import PipelineCanvas from './PipelineCanvas';
+import { useWorkspace } from '@/components/workspace/WorkspaceShell';
+import { PIPELINE_COLOR } from '@/lib/icons/pipeline';
 
 export type PipelineRow = {
   id: string;
@@ -62,6 +64,7 @@ export default function PipelinesTab({ deepState }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [activePipelineId, setActivePipelineId] = useState<string | null>(null);
+  const { trackRecent } = useWorkspace();
 
   const fetchRows = useCallback(async () => {
     setLoading(true);
@@ -116,6 +119,21 @@ export default function PipelinesTab({ deepState }: Props) {
   useEffect(() => {
     saveNav({ view, pipelineId: activePipelineId ?? undefined });
   }, [view, activePipelineId]);
+
+  // Pin the open pipeline to the global Recents flyout.
+  useEffect(() => {
+    if (view !== 'editor' || !activePipelineId) return;
+    const row = findRow(rows, activePipelineId);
+    if (!row) return;
+    trackRecent({
+      key: `pipeline:${row.id}`,
+      iconType: 'pipeline',
+      label: row.name,
+      path: `Pipelines > ${row.name}`,
+      color: PIPELINE_COLOR,
+      nav: { viewType: 'pipelines', viewLabel: row.name, deepState: { view: 'editor', pipelineId: row.id } },
+    });
+  }, [view, activePipelineId, rows, trackRecent]);
 
   const handleCreate = useCallback(async (input: CreatePipelineInput) => {
     setCreating(true);

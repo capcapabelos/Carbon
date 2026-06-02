@@ -4,12 +4,13 @@
 // ═══════════════════════════════════════════════════════════════════
 // Custom edge renderer for the pipeline canvas — replaces the default
 // `straight` / `smoothstep` types with a bezier-curved "elastic" edge
-// and an always-visible `+` affordance at the midpoint.
+// and a midpoint `+` affordance to insert a transform between source
+// and target.
 //
-// The `+` is reserved for the future "insert a node between source
-// and target" interaction. It's wired as a no-op click for now so the
-// affordance is visually present without committing to a specific
-// flow yet; consumers can stub `data.onInsert` later to enable it.
+// The `+` renders ONLY when the consumer injects `data.onInsert` — the
+// canvas does so exclusively for edges connected to the currently-
+// selected artifact, so the affordance appears on the focused node's
+// edges instead of cluttering every edge.
 // ═══════════════════════════════════════════════════════════════════
 
 import React from 'react';
@@ -50,36 +51,39 @@ export default function PipelineEdge({
   return (
     <>
       <BaseEdge path={edgePath} markerEnd={markerEnd} style={style} />
-      <EdgeLabelRenderer>
-        <div
-          // ReactFlow's EdgeLabelRenderer mounts label children into a
-          // separate svg-overlay layer; pointer-events have to be
-          // re-enabled here for the button to capture clicks. The
-          // translate centres the chip on (labelX, labelY).
-          style={{
-            position: 'absolute',
-            transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
-            pointerEvents: 'all',
-          }}
-          className={styles.edgeInsertWrap}
-        >
-          <button
-            type="button"
-            className={styles.edgeInsertBtn}
-            onClick={(e) => {
-              e.stopPropagation();
-              onInsert?.(id);
+      {onInsert && (
+        <EdgeLabelRenderer>
+          <div
+            // ReactFlow's EdgeLabelRenderer mounts label children into a
+            // separate svg-overlay layer; pointer-events have to be
+            // re-enabled here for the button to capture clicks. The
+            // translate centres the chip on (labelX, labelY).
+            style={{
+              position: 'absolute',
+              transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
+              pointerEvents: 'all',
             }}
-            aria-label="Insert a node here"
-            // Inert button: keep focus styles consistent with the
-            // canvas but don't pretend it has an action until wired.
-            disabled={!onInsert}
-            tabIndex={onInsert ? 0 : -1}
+            className={styles.edgeInsertWrap}
           >
-            <Plus size={11} />
-          </button>
-        </div>
-      </EdgeLabelRenderer>
+            <button
+              type="button"
+              className={styles.edgeInsertBtn}
+              onClick={(e) => {
+                e.stopPropagation();
+                onInsert(id);
+              }}
+              aria-label="Insert transformation"
+            >
+              <Plus size={12} strokeWidth={2.25} />
+            </button>
+            {/* Black tooltip on hover (workspace dark-tooltip look),
+                shown via the wrapper's :hover. */}
+            <span className={styles.edgeInsertTooltip} role="tooltip">
+              Insert transformation
+            </span>
+          </div>
+        </EdgeLabelRenderer>
+      )}
     </>
   );
 }

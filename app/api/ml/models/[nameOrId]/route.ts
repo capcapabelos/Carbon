@@ -13,6 +13,7 @@
 // break callers that reference the model by name.
 
 import { NextRequest, NextResponse } from 'next/server';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import {
@@ -41,15 +42,59 @@ export async function GET(
 
     try {
       const model = await getModelByName(supabaseRLS, ctx.workspaceId, nameOrId);
-      const [versions, aliases] = await Promise.all([
+      const [versions, aliases, latestRunInputs] = await Promise.all([
         listVersions(supabaseRLS, { modelId: model.id, limit: versionsLimit }),
         listAliases(supabaseRLS, { modelId: model.id }),
+        getLatestRunInputs(supabaseRLS, model.id),
       ]);
-      return NextResponse.json({ model, versions, aliases });
+      // `latestRunInputs` — the model's effective INPUT schema derived from
+      // the latest SUCCEEDED training run's dataset snapshot (columns minus
+      // target). Lets the Pipelines model node map upstream columns to a
+      // trained model even before a version is published (3B).
+      return NextResponse.json({ model, versions, aliases, latestRunInputs });
     } catch (err) {
       return registryErrorResponse(err);
     }
   });
+}
+
+
+// ─────────────────────────────────────────────────────────────────
+// Effective input schema from the latest succeeded run (3B)
+// ─────────────────────────────────────────────────────────────────
+
+function readTargetCol(config: unknown): string | null {
+  const c = config as Record<string, any> | null;
+  const t = c?.tabularColumnMapping?.target_col ?? c?.forecastColumnMapping?.target_col;
+  return typeof t === 'string' ? t : null;
+}
+
+async function getLatestRunInputs(
+  db: SupabaseClient,
+  modelId: string,
+): Promise<Array<{ name: string; type: string }>> {
+  const { data: run } = await db
+    .from('ml_training_runs')
+    .select('config, dataset_snapshot_id')
+    .eq('model_id', modelId)
+    .eq('status', 'succeeded')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle<{ config: unknown; dataset_snapshot_id: string | null }>();
+  if (!run?.dataset_snapshot_id) return [];
+
+  const { data: snapshot } = await db
+    .from('ml_dataset_snapshots')
+    .select('columns')
+    .eq('id', run.dataset_snapshot_id)
+    .maybeSingle<{ columns: Array<{ name: string; type: string }> | null }>();
+
+  const rawCols = snapshot?.columns;
+  const cols = Array.isArray(rawCols) ? rawCols : [];
+  const targetCol = readTargetCol(run.config);
+  return cols
+    .filter((c) => c && typeof c.name === 'string' && c.name !== targetCol)
+    .map((c) => ({ name: c.name, type: typeof c.type === 'string' ? c.type : 'unknown' }));
 }
 
 

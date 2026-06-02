@@ -36,6 +36,7 @@ import DropConfirmDialog from './DropConfirmDialog';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import { BacklinksButton } from '@/components/workspace/shared/BacklinksButton';
 import s from './datasets.module.css';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
 
 const MonacoEditor_ = dynamic(() => import('@monaco-editor/react'), { ssr: false });
 
@@ -1003,7 +1004,9 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
   const insertRef = useRef<(text: string) => void>(() => {});
 
   return (
-    <div className={cx(s.root, darkMode && s.dark)}>
+    <div className={cx(s.appFrame, darkMode && s.dark)}>
+      <AppTopBar icon="th" iconColor="#2D8659" shadedIcon title="Datasets" />
+      <div className={s.root}>
       <Sidebar datasets={datasets} selected={selectedId} search={sidebarSearch} loading={loadingList} onSelect={handleSelectDataset} onSearchChange={setSidebarSearch} onInsertName={(t) => insertRef.current(t)} onCreateNew={() => setShowCreateModal(true)} onDeleteDataset={(ds) => setDropTarget(ds)} onCloneDataset={(ds) => { setCloneSource(ds); setShowCreateModal(true); }} />
       {dataset ? (
         <>
@@ -1114,6 +1117,7 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
           }}
         />
       )}
+      </div>
     </div>
   );
 }

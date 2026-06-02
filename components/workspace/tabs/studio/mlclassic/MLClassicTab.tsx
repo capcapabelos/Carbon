@@ -104,12 +104,11 @@ function summaryToTrainingRun(
 }
 
 // "Training in flight" for the purposes of locking the Start-training
-// button. A placeholder pending row (queued + no BullMQ job id) does
-// NOT count — the user still has to click Start to actually enqueue.
+// button. Only a RUNNING run locks it. A queued run — even one already
+// enqueued with the 30s grace delay — stays startable: clicking "Start
+// training run" promotes the delayed job to run now.
 function isRunInFlight(r: TrainingRun): boolean {
-  if (r.status === 'running') return true;
-  if (r.status === 'queued' && r.bullmqJobId != null) return true;
-  return false;
+  return r.status === 'running';
 }
 
 

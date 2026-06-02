@@ -231,6 +231,9 @@ export default function MLModelDetail({ model, onBack }: Props) {
   const TERMINAL_STATUSES = new Set(['succeeded', 'failed', 'cancelled']);
   const latestTerminalRun = modelRuns.find((r) => TERMINAL_STATUSES.has(r.status));
   const latestRunId = latestTerminalRun?.id ?? null;
+  // A non-terminal run = a training/build in progress. Drives the
+  // "currently being trained" banner on the model detail.
+  const latestActiveRun = modelRuns.find((r) => !TERMINAL_STATUSES.has(r.status));
 
   // Model-level tags (sidebar About panel).
   const { tags: modelTags, setTag: setModelTag, deleteTag: deleteModelTag, isMutating: tagsMutating } =
@@ -322,6 +325,38 @@ export default function MLModelDetail({ model, onBack }: Props) {
             </button>
           ))}
       </div>
+
+      {/* Build-in-progress banner — shown while a training run is queued
+          or running, above all tabs (Foundry-parity). The empty-state
+          underneath stays until the run fills the Model API. */}
+      {latestActiveRun && (
+        <div style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
+          padding: '8px 16px', fontSize: 13,
+          background: 'var(--ws-accent-info-soft, #eef4ff)',
+          color: 'var(--ws-text-secondary)',
+          borderBottom: '1px solid var(--ws-border-light)',
+        }}>
+          <span style={{
+            width: 8, height: 8, borderRadius: '50%',
+            background: 'var(--ws-accent-primary)', flexShrink: 0,
+          }} />
+          <span>
+            This model is currently being{' '}
+            {latestActiveRun.status === 'running' ? 'trained' : 'queued for training'}.
+          </span>
+          <button
+            type="button"
+            onClick={() => setTopTab('experiments')}
+            style={{
+              background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+              color: 'var(--ws-accent-primary)', fontWeight: 500, fontSize: 13,
+            }}
+          >
+            View progress…
+          </button>
+        </div>
+      )}
 
       {/* ── Body ── */}
       <div className={s.detailBody}>
