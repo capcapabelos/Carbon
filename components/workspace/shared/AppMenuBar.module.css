@@ -16,3 +16,13 @@
 }
 .menuBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
 .menuBtnActive { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+/* Thin separator between the breadcrumb path and the File button when the
+   menu is placed inline (mirrors the saved-Map top bar's `.artDivider`). */
+.leadingDivider {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--ws-border, rgba(0, 0, 0, 0.1));
+  flex-shrink: 0;
+}

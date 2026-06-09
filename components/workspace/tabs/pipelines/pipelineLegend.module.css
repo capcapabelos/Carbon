@@ -1,0 +1,106 @@
+/* Compact "Legend" panel — pipeline canvas color groups. */
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 10px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  cursor: pointer;
+  font-family: inherit;
+}
+.pill:hover {
+  background: var(--ws-bg-hover);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #a35d2a;
+  letter-spacing: -0.01em;
+}
+.caret { color: var(--ws-text-tertiary); flex-shrink: 0; }
+
+.panel {
+  min-width: 180px;
+  max-width: 340px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  box-shadow: 0 4px 20px var(--ws-shadow);
+  padding: 8px 10px 10px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.collapseBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  background: none;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--ws-text-tertiary);
+}
+.collapseBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+.body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--ws-text);
+}
+.chip:hover { background: var(--ws-bg-hover); }
+.chipActive { border-color: var(--ws-border-strong); background: var(--ws-bg-subtle); }
+
+.chipSwatch {
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+.chipName { font-weight: 500; }
+.chipCount { color: var(--ws-text-tertiary); }
+
+.addBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border: 1px solid #2d72d2;
+  border-radius: 5px;
+  background: transparent;
+  color: #2d72d2;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.addBtn:hover { background: rgba(45, 114, 210, 0.08); }

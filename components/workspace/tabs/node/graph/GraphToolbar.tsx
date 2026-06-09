@@ -225,7 +225,7 @@ export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, h
 
       <button className={`${styles.toolbarBtn} ${colorActive ? styles.toolbarBtnActive : ''}`} title="Color" onClick={onColor}>
         <span className={styles.toolbarBtnChip}>
-          {renderIconByName('style', 17, colorActive ? '#2d72d2' : 'currentColor')}
+          {renderIconByName('tint', 17, colorActive ? '#2d72d2' : 'currentColor')}
         </span>
         <span className={styles.toolbarBtnLabel}>Color</span>
       </button>

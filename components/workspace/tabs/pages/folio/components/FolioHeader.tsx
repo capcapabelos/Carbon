@@ -87,11 +87,8 @@ export const FolioHeader: React.FC<FolioHeaderProps> = ({
       icon="document"
       iconColor="#FBBF24"
       onIconClick={onBack}
-      multiRow
       content={
         <>
-          {/* ROW 1 — breadcrumb + actions */}
-          <div className={styles.breadcrumb}>
             <ArtifactBreadcrumb
               fileId={doc.id}
               name={doc.name}
@@ -108,6 +105,30 @@ export const FolioHeader: React.FC<FolioHeaderProps> = ({
                 />
               ) : undefined}
               trailing={doc.id ? <FavoriteStar pinned={fav.pinned} onToggle={fav.toggle} /> : undefined}
+            />
+
+            {/* File / Help — right after the route, mirroring the saved-Map top bar */}
+            <AppMenuBar
+              resourceNoun="notepad"
+              pathLabel={[doc.project_name, doc.folder_name, doc.name].filter(Boolean).join(' / ')}
+              fileId={doc.id}
+              onNew={onNew ?? onBack}
+              onOpen={onBack}
+              onRename={onRename ? () => setRenaming(true) : undefined}
+              onMove={onMove}
+              onShare={doc.id ? () => setSharing(true) : undefined}
+              favorite={fav.pinned}
+              onToggleFavorite={doc.id ? fav.toggle : undefined}
+              trashed={trashed}
+              onTrash={onTrash}
+              onRestore={onRestore}
+              extraFileItems={NOTEPAD_EXPORT_ITEMS}
+              onAction={(id) => {
+                if (id === 'share') setShowShareModal(true);
+                else if (id === 'export-pdf') onExport?.('pdf');
+                else if (id === 'export-docx') onExport?.('docx');
+              }}
+              leadingDivider
             />
 
             <div className={styles.headerActions}>
@@ -131,32 +152,6 @@ export const FolioHeader: React.FC<FolioHeaderProps> = ({
               )}
               <button className={styles.statusBtn} onClick={() => setShowShareModal(true)}>Share</button>
             </div>
-          </div>
-
-          {/* ROW 2 — File / Help menus (shared AppMenuBar) */}
-          <div className={styles.menuBar}>
-            <AppMenuBar
-              resourceNoun="notepad"
-              pathLabel={[doc.project_name, doc.folder_name, doc.name].filter(Boolean).join(' / ')}
-              fileId={doc.id}
-              onNew={onNew ?? onBack}
-              onOpen={onBack}
-              onRename={onRename ? () => setRenaming(true) : undefined}
-              onMove={onMove}
-              onShare={doc.id ? () => setSharing(true) : undefined}
-              favorite={fav.pinned}
-              onToggleFavorite={doc.id ? fav.toggle : undefined}
-              trashed={trashed}
-              onTrash={onTrash}
-              onRestore={onRestore}
-              extraFileItems={NOTEPAD_EXPORT_ITEMS}
-              onAction={(id) => {
-                if (id === 'share') setShowShareModal(true);
-                else if (id === 'export-pdf') onExport?.('pdf');
-                else if (id === 'export-docx') onExport?.('docx');
-              }}
-            />
-          </div>
         </>
       }
     />

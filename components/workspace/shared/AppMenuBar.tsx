@@ -59,9 +59,12 @@ interface Props {
   extraFileItems?: PipelineContextMenuItem[];
   /** Fallback for any item id not handled internally (extras, pending). */
   onAction?: (id: string) => void;
+  /** Render a thin divider before the File button — used when the menu sits
+   *  inline right after the breadcrumb path (mirrors the saved-Map top bar). */
+  leadingDivider?: boolean;
 }
 
-export default function AppMenuBar({ resourceNoun, pathLabel, fileId, onNew, onOpen, onRename, onMove, onShare, favorite, onToggleFavorite, trashed, onTrash, onRestore, extraFileItems, onAction }: Props) {
+export default function AppMenuBar({ resourceNoun, pathLabel, fileId, onNew, onOpen, onRename, onMove, onShare, favorite, onToggleFavorite, trashed, onTrash, onRestore, extraFileItems, onAction, leadingDivider }: Props) {
   const fileBtnRef = useRef<HTMLButtonElement>(null);
   const helpBtnRef = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<{ kind: 'file' | 'help'; x: number; y: number } | null>(null);
@@ -135,6 +138,7 @@ export default function AppMenuBar({ resourceNoun, pathLabel, fileId, onNew, onO
 
   return (
     <>
+      {leadingDivider && <span className={styles.leadingDivider} aria-hidden />}
       <button
         ref={fileBtnRef}
         type="button"

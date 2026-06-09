@@ -2404,6 +2404,23 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
           ) : undefined}
           trailing={dash.fileId ? <FavoriteStar pinned={fav.pinned} onToggle={fav.toggle} /> : undefined}
         />
+        {/* File / Help — right after the route, mirroring the saved-Map top bar */}
+        <AppMenuBar
+          resourceNoun="dashboard"
+          pathLabel={`Dashboard / ${dash.name}`}
+          fileId={dash.fileId}
+          onNew={onNew ?? onBack}
+          onOpen={onBack}
+          onMove={dash.fileId ? () => setMoving(true) : undefined}
+          onShare={dash.fileId ? () => setSharing(true) : undefined}
+          onRename={() => setRenaming(true)}
+          favorite={fav.pinned}
+          onToggleFavorite={dash.fileId ? fav.toggle : undefined}
+          trashed={trash.trashed}
+          onTrash={dash.fileId ? () => setConfirmAction('trash') : undefined}
+          onRestore={dash.fileId ? () => setConfirmAction('restore') : undefined}
+          leadingDivider
+        />
         <div className={styles.builderToolbarSpacer} />
         
         {dash.fileId && (
@@ -2492,24 +2509,8 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
         </button>
       </div>
 
-      {/* ── Tab bar: File · Help | Data | Page 1 | + ── */}
+      {/* ── Tab bar: Data | Page 1 | + ── */}
       <div className={styles.builderTabBar}>
-        <AppMenuBar
-          resourceNoun="dashboard"
-          pathLabel={`Dashboard / ${dash.name}`}
-          fileId={dash.fileId}
-          onNew={onNew ?? onBack}
-          onOpen={onBack}
-          onMove={dash.fileId ? () => setMoving(true) : undefined}
-          onShare={dash.fileId ? () => setSharing(true) : undefined}
-          onRename={() => setRenaming(true)}
-          favorite={fav.pinned}
-          onToggleFavorite={dash.fileId ? fav.toggle : undefined}
-          trashed={trash.trashed}
-          onTrash={dash.fileId ? () => setConfirmAction('trash') : undefined}
-          onRestore={dash.fileId ? () => setConfirmAction('restore') : undefined}
-        />
-        <span className={styles.builderMenuSep} />
         <button className={`${styles.builderTabBtn} ${builderTab === 'data' ? styles.builderTabBtnActive : ''}`} onClick={() => setBuilderTab('data')}>
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2 6h12M2 9h12M6 3v10" /></svg>
           Data

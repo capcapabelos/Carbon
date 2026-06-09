@@ -827,66 +827,64 @@ export default function GraphEmptyState({ graphId, graphName, onBack, onImportDo
         icon="graph"
         iconColor={GRAPH_ICON_COLOR}
         shadedIcon
-        multiRow
         onIconClick={onBack}
         content={
           <>
-            <div className={styles.navRow}>
-        <ArtifactBreadcrumb
-          fileId={graphId}
-          name={displayName}
-          fallbackRoot="Graphs"
-          onOpenInFiles={onOpenInFiles}
-          onRootClick={onBack}
-          renameNode={renaming && graphId ? (
-            <InlineRename
-              value={displayName}
-              onSubmit={handleRename}
-              onClose={() => setRenaming(false)}
-              checkAvailability={(n) => checkArtifactNameAvailable(graphId, n)}
-              width={220}
+            <ArtifactBreadcrumb
+              fileId={graphId}
+              name={displayName}
+              fallbackRoot="Graphs"
+              onOpenInFiles={onOpenInFiles}
+              onRootClick={onBack}
+              renameNode={renaming && graphId ? (
+                <InlineRename
+                  value={displayName}
+                  onSubmit={handleRename}
+                  onClose={() => setRenaming(false)}
+                  checkAvailability={(n) => checkArtifactNameAvailable(graphId, n)}
+                  width={220}
+                />
+              ) : undefined}
+              trailing={graphId ? <FavoriteStar pinned={fav.pinned} onToggle={fav.toggle} /> : undefined}
             />
-          ) : undefined}
-          trailing={graphId ? <FavoriteStar pinned={fav.pinned} onToggle={fav.toggle} /> : undefined}
-        />
 
-        <div style={{ flex: 1 }} />
-        {graphId && (
-          <div style={{ display: 'flex', alignItems: 'center', marginRight: phase === 'started' ? 12 : 0 }}>
-            <BacklinksButton resourceId={graphId} resourceType="graph" />
-          </div>
-        )}
-        
-        {phase === 'started' && (
-          <button
-            type="button"
-            className={styles.exportBtn}
-            onClick={handleExport}
-            disabled={exporting}
-            title="Compile and export graph schema"
-            style={{ marginLeft: 0 }}
-          >
-            {exporting ? 'Importing…' : 'Import'}
-          </button>
-        )}
-            </div>
-            <div className={styles.menuRow}>
-              <AppMenuBar
-                resourceNoun="graph"
-                pathLabel={`Graphs / ${displayName}`}
-                fileId={graphId}
-                onNew={onNewGraph ?? onBack}
-                onOpen={onBack}
-                onRename={graphId ? () => setRenaming(true) : undefined}
-                onMove={graphId && userId ? () => setMoving(true) : undefined}
-                onShare={graphId ? () => setSharing(true) : undefined}
-                favorite={fav.pinned}
-                onToggleFavorite={graphId ? fav.toggle : undefined}
-                trashed={trash.trashed}
-                onTrash={graphId ? () => setConfirmAction('trash') : undefined}
-                onRestore={graphId ? () => setConfirmAction('restore') : undefined}
-              />
-            </div>
+            {/* File / Help — right after the route, mirroring the saved-Map top bar */}
+            <AppMenuBar
+              resourceNoun="graph"
+              pathLabel={`Graphs / ${displayName}`}
+              fileId={graphId}
+              onNew={onNewGraph ?? onBack}
+              onOpen={onBack}
+              onRename={graphId ? () => setRenaming(true) : undefined}
+              onMove={graphId && userId ? () => setMoving(true) : undefined}
+              onShare={graphId ? () => setSharing(true) : undefined}
+              favorite={fav.pinned}
+              onToggleFavorite={graphId ? fav.toggle : undefined}
+              trashed={trash.trashed}
+              onTrash={graphId ? () => setConfirmAction('trash') : undefined}
+              onRestore={graphId ? () => setConfirmAction('restore') : undefined}
+              leadingDivider
+            />
+
+            <div style={{ flex: 1 }} />
+            {graphId && (
+              <div style={{ display: 'flex', alignItems: 'center', marginRight: phase === 'started' ? 12 : 0 }}>
+                <BacklinksButton resourceId={graphId} resourceType="graph" />
+              </div>
+            )}
+
+            {phase === 'started' && (
+              <button
+                type="button"
+                className={styles.exportBtn}
+                onClick={handleExport}
+                disabled={exporting}
+                title="Compile and export graph schema"
+                style={{ marginLeft: 0 }}
+              >
+                {exporting ? 'Importing…' : 'Import'}
+              </button>
+            )}
           </>
         }
       />

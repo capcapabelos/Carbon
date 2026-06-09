@@ -22,22 +22,13 @@ import {
   ChevronDown,
   ChevronsDown,
   ChevronsUp,
-  Undo2,
-  Redo2,
   GitBranch,
-  MoreHorizontal,
-  Save,
-  ChevronsRight,
-  Link2,
   Plus,
   Minus,
   Maximize2,
-  Move,
   Trash2,
   Download,
   Upload,
-  RefreshCw,
-  Share2,
   Info,
   Database,
   PlusCircle,
@@ -118,6 +109,7 @@ import InlineRename from '@/components/workspace/shared/InlineRename';
 import MoveArtifactModal from '@/components/workspace/shared/MoveArtifactModal';
 import ShareResourceModal from '@/components/workspace/shared/ShareResourceModal';
 import FavoriteStar from '@/components/workspace/shared/FavoriteStar';
+import PipelineLegend, { type ColorGroup } from './PipelineLegend';
 import ConfirmDialog from '@/components/workspace/shared/ConfirmDialog';
 import { checkArtifactNameAvailable } from '@/lib/projects/nameAvailability';
 import { copyArtifactFullPath } from '@/lib/projects/artifactPath';
@@ -212,11 +204,6 @@ const EDGE_TYPES: EdgeTypes = {
 // breaks the import cycle that previously left Fast Refresh serving a
 // stale `pipelineActions` object (missing newly-added members). The
 // Provider values are still built + supplied below by PipelineCanvasInner.
-
-const KIND_BADGE: Record<PipelineRow['kind'], string> = {
-  batch: 'Batch',
-  streaming: 'Streaming',
-};
 
 const FILE_MENU_ITEMS: PipelineContextMenuItem[] = [
   { id: 'new', label: 'New pipeline' },
@@ -577,6 +564,8 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
   const [zoom, setZoom] = useState(1);
   const [showAddData, setShowAddData] = useState(false);
   const [showAddDataToNode, setShowAddDataToNode] = useState(false);
+  const [colorGroups, setColorGroups] = useState<ColorGroup[]>([]);
+  const [activeColorGroupId, setActiveColorGroupId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     nodeId: string;
     position: { x: number; y: number };
@@ -1689,7 +1678,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
   const [addDataInitialCredentialId, setAddDataInitialCredentialId] = useState<string | null>(null);
   const [addDataInitialSourceFileId, setAddDataInitialSourceFileId] = useState<string | null>(null);
   const [addDataActiveSourceNodeId, setAddDataActiveSourceNodeId] = useState<string | null>(null);
-  const [saveState, setSaveState] = useState<SaveState>('idle');
+  const [, setSaveState] = useState<SaveState>('idle');
 
   // Read-only ref for nodes so the action handlers below stay stable across
   // every node mutation (avoids re-rendering ReactFlow with new context).
@@ -3200,7 +3189,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
       setFileTree={setFileTree}
     >
     <div className={styles.canvasShell}>
-      <TopBar pipeline={pipeline} onBack={onBack} onNew={onNew} onRename={onRename} onOpenInFiles={onOpenInFiles} userId={userId} saveState={saveState} />
+      <TopBar pipeline={pipeline} onBack={onBack} onNew={onNew} onRename={onRename} onOpenInFiles={onOpenInFiles} userId={userId} />
 
       <div className={styles.canvasBody}>
         <LeftToolRail />
@@ -3217,6 +3206,20 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
               onModel={handleOpenModel}
             />
           )}
+          <div className={styles.legendBar}>
+            <button type="button" className={styles.legendBarBtn} aria-label="Search" title="Search" onClick={() => toggleRailPanel('search')}>
+              {renderIconByName('search', 15, 'currentColor')}
+            </button>
+            <button type="button" className={styles.legendBarBtn} aria-label="Group objects" title="Group objects">
+              {renderIconByName('group-objects', 15, 'currentColor')}
+            </button>
+            <PipelineLegend
+              groups={colorGroups}
+              onChange={setColorGroups}
+              activeGroupId={activeColorGroupId}
+              onActivatePaint={setActiveColorGroupId}
+            />
+          </div>
           {joinMode && (
             <PipelineJoinPrompt
               left={joinMode.left}
@@ -3597,15 +3600,7 @@ export default function PipelineCanvas(props: Props) {
 
 // ───────────────────────────────────────────────────────── TOP BAR
 
-const SAVE_LABEL: Record<SaveState, string> = {
-  idle: '',
-  pending: 'Pending changes',
-  saving: 'Saving…',
-  saved: 'Saved',
-  error: 'Save failed',
-};
-
-function TopBar({ pipeline, onBack, onNew, onRename, onOpenInFiles, userId, saveState }: { pipeline: PipelineRow; onBack: () => void; onNew?: () => void; onRename?: (next: string) => Promise<void> | void; onOpenInFiles?: (projectId: string, folderId?: string | null) => void; userId: string; saveState: SaveState }) {
+function TopBar({ pipeline, onBack, onNew, onRename, onOpenInFiles, userId }: { pipeline: PipelineRow; onBack: () => void; onNew?: () => void; onRename?: (next: string) => Promise<void> | void; onOpenInFiles?: (projectId: string, folderId?: string | null) => void; userId: string }) {
   const fileBtnRef = useRef<HTMLButtonElement>(null);
   const helpBtnRef = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<{ kind: 'file' | 'help'; x: number; y: number } | null>(null);
@@ -3678,80 +3673,50 @@ function TopBar({ pipeline, onBack, onNew, onRename, onOpenInFiles, userId, save
         iconColor="#3b82f6"
         onIconClick={onBack}
         flush
-        multiRow
         shadedIcon
         content={
           <>
-            <div className={styles.topBarRow}>
-              <ArtifactBreadcrumb
-                fileId={pipeline.file_id}
-                name={pipeline.name}
-                fallbackRoot={pipeline.project_id ? 'Project' : 'Pipeline Builder'}
-                onOpenInFiles={onOpenInFiles}
-                onRootClick={onBack}
-                renameNode={renaming && onRename ? (
-                  <InlineRename
-                    value={pipeline.name}
-                    onSubmit={onRename}
-                    onClose={() => setRenaming(false)}
-                    checkAvailability={(n) => checkArtifactNameAvailable(pipeline.file_id, n)}
-                    width={220}
-                  />
-                ) : undefined}
-                trailing={<FavoriteStar pinned={fav.pinned} onToggle={fav.toggle} size={14} />}
-              />
+            <ArtifactBreadcrumb
+              fileId={pipeline.file_id}
+              name={pipeline.name}
+              fallbackRoot={pipeline.project_id ? 'Project' : 'Pipeline Builder'}
+              onOpenInFiles={onOpenInFiles}
+              onRootClick={onBack}
+              renameNode={renaming && onRename ? (
+                <InlineRename
+                  value={pipeline.name}
+                  onSubmit={onRename}
+                  onClose={() => setRenaming(false)}
+                  checkAvailability={(n) => checkArtifactNameAvailable(pipeline.file_id, n)}
+                  width={220}
+                />
+              ) : undefined}
+              trailing={<FavoriteStar pinned={fav.pinned} onToggle={fav.toggle} size={14} />}
+            />
 
-              <div className={styles.topBarRight}>
-                <TabNav />
-                <div className={styles.topBarDivider} />
-                <button type="button" className={styles.iconBtn} aria-label="Undo"><Undo2 size={14} /></button>
-                <button type="button" className={styles.iconBtn} aria-label="Redo"><Redo2 size={14} /></button>
-                <div className={styles.topBarDivider} />
-                <button type="button" className={styles.branchBtn}>
-                  <GitBranch size={13} />
-                  <span>Main</span>
-                  <ChevronDown size={12} />
-                </button>
-                <button type="button" className={styles.iconBtn} aria-label="More"><MoreHorizontal size={14} /></button>
-                <SaveStatusPill state={saveState} />
+            {/* File / Help — right after the route, mirroring the saved-Map top bar */}
+            <span className={styles.topBarDivider} />
+            <button ref={fileBtnRef} type="button" className={`${styles.menuBtn} ${menu?.kind === 'file' ? styles.menuBtnActive : ''}`} onClick={() => openMenu('file', fileBtnRef)}>File <ChevronDown size={11} /></button>
+            <button ref={helpBtnRef} type="button" className={`${styles.menuBtn} ${menu?.kind === 'help' ? styles.menuBtnActive : ''}`} onClick={() => openMenu('help', helpBtnRef)}>Help <ChevronDown size={11} /></button>
+
+            <div className={styles.topBarRight}>
+              <button type="button" className={styles.iconBtn} aria-label="Undo">{renderIconByName('undo', 14, 'currentColor')}</button>
+              <button type="button" className={styles.iconBtn} aria-label="Redo">{renderIconByName('redo', 14, 'currentColor')}</button>
+              <div className={styles.btnGroup}>
                 <button type="button" className={styles.btnSave}>
-                  <Save size={13} />
+                  {renderIconByName('upload', 13, 'currentColor')}
                   <span>Save</span>
                 </button>
-                <button type="button" className={styles.btnGhost} disabled>
-                  <ChevronsUp size={13} />
-                  <span>Propose</span>
-                </button>
                 <button type="button" className={styles.btnDeploy}>
+                  {renderIconByName('build', 13, 'currentColor')}
                   <span>Deploy</span>
-                  <span className={styles.deployIcon}>
-                    <ChevronsRight size={13} />
-                  </span>
-                </button>
-                <button type="button" className={styles.checksPill}>
-                  <span className={styles.checksDot} />
-                  <span>2</span>
-                </button>
-                <button type="button" className={styles.btnGhost}>
-                  <span>Actions</span>
-                  <ChevronDown size={12} />
-                </button>
-                <button type="button" className={styles.btnGhost}>
-                  <Share2 size={12} />
-                  <span>Share</span>
                 </button>
               </div>
-            </div>
-
-            <div className={styles.topBarRow2}>
-              <button ref={fileBtnRef} type="button" className={`${styles.menuBtn} ${menu?.kind === 'file' ? styles.menuBtnActive : ''}`} onClick={() => openMenu('file', fileBtnRef)}>File <ChevronDown size={11} /></button>
-              <button ref={helpBtnRef} type="button" className={`${styles.menuBtn} ${menu?.kind === 'help' ? styles.menuBtnActive : ''}`} onClick={() => openMenu('help', helpBtnRef)}>Help <ChevronDown size={11} /></button>
-              <span className={styles.row2Branch}>
-                <GitBranch size={12} />
-                <span>1</span>
-              </span>
-              <span className={styles.kindTag}>{KIND_BADGE[pipeline.kind]}</span>
-              <button type="button" className={styles.iconBtnSm} aria-label="Link"><Link2 size={12} /></button>
+              <div className={`${styles.topBarDivider} ${styles.shareSep}`} />
+              <button type="button" className={styles.btnShare}>
+                {renderIconByName('people', 17, 'currentColor')}
+                <span>Share</span>
+              </button>
             </div>
           </>
         }
@@ -3805,26 +3770,6 @@ function TopBar({ pipeline, onBack, onNew, onRename, onOpenInFiles, userId, save
   );
 }
 
-function SaveStatusPill({ state }: { state: SaveState }) {
-  const label = SAVE_LABEL[state];
-  if (!label) return null;
-  return (
-    <span className={`${styles.savePill} ${styles[`save_${state}`]}`} aria-live="polite">
-      {label}
-    </span>
-  );
-}
-
-function TabNav() {
-  return (
-    <nav className={styles.tabNav}>
-      <button type="button" className={`${styles.tabBtn} ${styles.tabBtnActive}`}>Graph</button>
-      <button type="button" className={styles.tabBtn}>Proposals</button>
-      <button type="button" className={styles.tabBtn}>History</button>
-    </nav>
-  );
-}
-
 // ───────────────────────────────────────────────────────── ACTION BAR
 
 function ActionBar({
@@ -3863,12 +3808,12 @@ function ActionBar({
 
   return (
     <div className={styles.actionBar}>
-      <ActionBtn label="Tools"><Move size={15} /></ActionBtn>
-      <ActionBtn label="Select"><span className={styles.actionDot} /></ActionBtn>
-      <ActionBtn label="Remove"><Trash2 size={15} /></ActionBtn>
-      <ActionBtn label="Layout"><span className={styles.actionLayoutDots} /></ActionBtn>
+      <ActionBtn label="Text">{renderIconByName('italic', 15, 'currentColor')}</ActionBtn>
+      <ActionBtn label="Select">{renderIconByName('select', 15, 'currentColor')}</ActionBtn>
+      <ActionBtn label="Remove">{renderIconByName('graph-remove', 15, 'currentColor')}</ActionBtn>
+      <ActionBtn label="Layout">{renderIconByName('layout', 15, 'currentColor')}</ActionBtn>
 
-      <div ref={addDataAnchorRef} className={styles.addDataAnchor}>
+      <div ref={addDataAnchorRef} className={`${styles.addDataAnchor}${addDataOpen ? ` ${styles.addDataAnchorOpen}` : ''}`}>
         <ActionBtn
           label="Add data"
           wide
@@ -3878,40 +3823,26 @@ function ActionBar({
           aria-haspopup="menu"
           aria-expanded={addDataOpen}
         >
-          <Download size={15} />
+          {renderIconByName('import', 15, 'currentColor')}
           <span className={styles.actionBtnChipText}>Add data</span>
         </ActionBtn>
         {addDataOpen && (
           <div className={styles.addDataMenu} role="menu">
             <button type="button" className={styles.addDataMenuItem} role="menuitem" onClick={handleAddNodeData}>
-              <span className={styles.addDataMenuIcon}><Download size={14} /></span>
-              <span className={styles.addDataMenuText}>
-                <span className={styles.addDataMenuTitle}>Add Node data</span>
-                <span className={styles.addDataMenuDesc}>Recommended if you have already ingested data into Node.</span>
-              </span>
+              <span className={styles.addDataMenuIcon}>{renderIconByName('import', 16, 'currentColor')}</span>
+              <span className={styles.addDataMenuTitle}>Add data from Node</span>
             </button>
             <button type="button" className={styles.addDataMenuItem} role="menuitem" onClick={handleAddDataToNode}>
-              <span className={styles.addDataMenuIcon}><Database size={14} /></span>
-              <span className={styles.addDataMenuText}>
-                <span className={styles.addDataMenuTitle}>Add data to Node</span>
-                <span className={styles.addDataMenuDesc}>Import data from outside Node and start using it now.</span>
-              </span>
+              <span className={styles.addDataMenuIcon}>{renderIconByName('database', 16, 'currentColor')}</span>
+              <span className={styles.addDataMenuTitle}>Import data to Node</span>
             </button>
             <button type="button" className={styles.addDataMenuItem} role="menuitem">
-              <span className={styles.addDataMenuIcon}><Upload size={14} /></span>
-              <span className={styles.addDataMenuText}>
-                <span className={styles.addDataMenuTitle}>Upload from your computer</span>
-                <span className={styles.addDataMenuDesc}>Recommended if you have sample data available locally.</span>
-              </span>
+              <span className={styles.addDataMenuIcon}>{renderIconByName('manually-entered-data', 16, 'currentColor')}</span>
+              <span className={styles.addDataMenuTitle}>Enter data manually</span>
             </button>
           </div>
         )}
       </div>
-
-      <ActionBtn label="Reusables" wide chevron>
-        <RefreshCw size={15} />
-        <span className={styles.actionBtnChipText}>Reusables</span>
-      </ActionBtn>
 
       <ActionBtn label="Transform" disabled={!datasetOpsEnabled} onClick={onTransform}>
         {renderIconByName('path', 15, '#7C3AED')}
@@ -3950,7 +3881,7 @@ function ActionBtn({
         {children}
         {chevron && <ChevronDown size={11} />}
       </span>
-      <span className={styles.actionBtnLabel}>{label}</span>
+      {!wide && <span className={styles.actionBtnLabel}>{label}</span>}
     </button>
   );
 }

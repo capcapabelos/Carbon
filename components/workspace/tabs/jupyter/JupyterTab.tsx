@@ -301,6 +301,7 @@ export default function JupyterTab({ deepState }: JupyterTabProps) {
             trashed={trash.trashed}
             onTrash={() => setConfirmAction('trash')}
             onRestore={() => setConfirmAction('restore')}
+            leadingDivider
           />
         }
         actions={
@@ -421,14 +422,13 @@ function Shell({
   children: React.ReactNode;
   breadcrumb?: React.ReactNode;
   actions?: React.ReactNode;
-  /** File/Help menu strip — when set the top bar splits into two rows
-   *  (nav on top, menu strip below) like the Pipelines builder. */
+  /** File/Help menu strip — rendered inline right after the breadcrumb path
+   *  (mirrors the saved-Map top bar). */
   menuBar?: React.ReactNode;
   /** Icon-block back affordance — set in embed mode to return to the
    *  notebooks home (the breadcrumb root then deep-links to the project). */
   onBack?: () => void;
 }) {
-  const multiRow = !!menuBar;
   return (
     <div className={styles.container}>
       <AppTopBar
@@ -437,24 +437,18 @@ function Shell({
         iconBg="#F3772614"
         onIconClick={onBack}
         title={breadcrumb ? undefined : 'Jupyter'}
-        multiRow={multiRow}
         content={
           breadcrumb
-            ? multiRow
-              ? (
-                <>
-                  <div className={styles.navRow}>
-                    {breadcrumb}
-                    <div style={{ flex: 1 }} />
-                    {actions}
-                  </div>
-                  <div className={styles.menuRow}>{menuBar}</div>
-                </>
-              )
-              : <div className={styles.breadcrumb}>{breadcrumb}</div>
+            ? (
+              <>
+                {breadcrumb}
+                {menuBar}
+                <div style={{ flex: 1 }} />
+                {actions}
+              </>
+            )
             : undefined
         }
-        right={multiRow ? undefined : (actions ?? undefined)}
       />
       <div className={styles.body}>{children}</div>
 

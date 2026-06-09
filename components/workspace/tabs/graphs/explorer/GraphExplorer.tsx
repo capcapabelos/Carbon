@@ -916,29 +916,26 @@ export default function GraphExplorer({ userId, onBack, onNewGraph }: Props) {
         icon="graph"
         iconColor={GRAPH_ICON_COLOR}
         shadedIcon
-        multiRow
         content={
           <>
-            <div className={styles.navRow}>
-              <button type="button" className={styles.backBtn} onClick={onBack}>
-                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M9 3.5L5 7l4 3.5" />
-                </svg>
-              </button>
-              <span className={styles.topNavTitle}>Graph Explorer</span>
-              <div style={{ flex: 1 }} />
-              <span className={styles.topNavStats}>
-                {canvasNodes.size} nodes · {canvasEdges.size} edges
-              </span>
-            </div>
-            <div className={styles.menuRow}>
-              <AppMenuBar
-                resourceNoun="exploration"
-                pathLabel="Graphs / Graph Explorer"
-                onNew={onNewGraph ?? onBack}
-                onOpen={onBack}
-              />
-            </div>
+            <button type="button" className={styles.backBtn} onClick={onBack}>
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 3.5L5 7l4 3.5" />
+              </svg>
+            </button>
+            <span className={styles.topNavTitle}>Graph Explorer</span>
+            {/* File / Help — right after the route, mirroring the saved-Map top bar */}
+            <AppMenuBar
+              resourceNoun="exploration"
+              pathLabel="Graphs / Graph Explorer"
+              onNew={onNewGraph ?? onBack}
+              onOpen={onBack}
+              leadingDivider
+            />
+            <div style={{ flex: 1 }} />
+            <span className={styles.topNavStats}>
+              {canvasNodes.size} nodes · {canvasEdges.size} edges
+            </span>
           </>
         }
       />
