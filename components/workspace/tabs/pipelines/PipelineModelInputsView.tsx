@@ -43,7 +43,7 @@ import {
   FileText,
   Save,
   Copy,
-  Trash2,
+  Eraser,
 } from 'lucide-react';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import PipelineConditionInput, {
@@ -54,7 +54,9 @@ import PipelineEditorExitDialog from './PipelineEditorExitDialog';
 import { computeAcceptableCompatGroups, wrapColumnInCast } from '@/lib/pipelines/typeCompat';
 import { reconcileStaleCast } from '@/lib/pipelines/conditionValueType';
 import { validateMapping, type MappingProblem } from '@/lib/pipelines/mappingValidation';
-import { signatureTypeToBaseType, bridgeSignatureFields } from '@/lib/ml/registry/signature-types';
+import { signatureTypeToBaseType } from '@/lib/ml/registry/signature-types';
+import { planModelOutputColumns, type ModelOutputColumn } from '@/lib/ml/inference/predictionOutput';
+import { deriveTaskFromAlgorithm, isSupportedAlgorithm } from '@/lib/ml/registry/predict-helpers';
 import styles from './pipelineModelInputsView.module.css';
 
 const MODEL_COLOR = '#8B5CF6';
@@ -99,7 +101,13 @@ export interface PipelineModelInputsViewProps {
 
 interface LoadedSignature {
   inputs: ModelSignatureField[];
+  /** Raw declared outputs (kept for reference). */
   outputs: ModelSignatureField[];
+  /** The columns the output dataset ACTUALLY produces — the single source
+   *  of truth (planModelOutputColumns) the deploy materialiser + the
+   *  downstream schema cache use. The "Model outputs" section renders these
+   *  so what's shown IS what's produced. */
+  outputColumns: ModelOutputColumn[];
   versionLabel: string | null;
   modelPath: string | null;
   description: string | null;
@@ -190,11 +198,19 @@ export default function PipelineModelInputsView({
         const outputs: ModelSignatureField[] = Array.isArray(version?.signature?.outputs)
           ? version.signature.outputs
           : [];
+        // The ACTUAL produced columns: task channels (from the version's
+        // algorithm) overridden by declared outputs — the same
+        // planModelOutputColumns the materialiser + downstream cache use, so
+        // what's shown here is exactly what the output will contain.
+        const algo = typeof version?.algorithm === 'string' ? version.algorithm : null;
+        const task = algo && isSupportedAlgorithm(algo) ? deriveTaskFromAlgorithm(algo) : '';
+        const outputColumns = planModelOutputColumns(task, outputs);
 
         if (cancelled) return;
         setSig({
           inputs,
           outputs,
+          outputColumns,
           versionLabel: version ? `v${version.version}` : null,
           modelPath: (j?.model?.path as string | undefined) ?? null,
           description: (j?.model?.description as string | undefined) ?? null,
@@ -210,7 +226,7 @@ export default function PipelineModelInputsView({
   }, [modelId, alias]);
 
   const inputs = sig?.inputs ?? [];
-  const outputs = sig?.outputs ?? [];
+  const outputColumns = sig?.outputColumns ?? [];
 
   // Reconcile auto-cast wraps when the signature changes (re-train /
   // alias repoint / version switch) so a committed mapping's cast
@@ -466,10 +482,12 @@ export default function PipelineModelInputsView({
                             <button
                               type="button"
                               role="menuitem"
-                              className={`${styles.moreMenuItem} ${styles.moreMenuItemDanger}`}
+                              className={styles.moreMenuItem}
+                              disabled={!label}
+                              title={label ? 'Empty this input (keeps the input, clears its value)' : 'This input is already empty'}
                               onClick={() => { setMapping(f.name, null); setMenuFor(null); }}
                             >
-                              <Trash2 size={13} />
+                              <Eraser size={13} />
                               Clear value
                             </button>
                           </div>
@@ -486,13 +504,13 @@ export default function PipelineModelInputsView({
         {/* MODEL OUTPUTS — the columns the model API emits, base-typed
             via the same signature bridge. Read-only: predictions are
             produced by the model, not authored here. */}
-        {!loading && !error && outputs.length > 0 && (
+        {!loading && !error && outputColumns.length > 0 && (
           <div className={styles.inputsSection}>
             <span className={styles.sectionLabel}>Model outputs</span>
             <div className={styles.inputsList}>
-              {bridgeSignatureFields(outputs).map((o) => (
+              {outputColumns.map((o) => (
                 <div key={o.name} className={styles.inputRow}>
-                  <span className={styles.inputName} title={`${o.name} (${o.rawType} → ${o.baseType})`}>
+                  <span className={styles.inputName} title={`${o.name} (${o.baseType})`}>
                     {o.name}
                     <span className={styles.inputType}>{o.baseType}</span>
                   </span>

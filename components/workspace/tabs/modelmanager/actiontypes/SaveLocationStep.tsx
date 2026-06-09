@@ -12,6 +12,7 @@ import React, { useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import wz from '../modelmanager.module.css';
 import ProjectLocationPicker, { type LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 import type { ActionTypeStep1Value } from './ActionTypeStep';
 
 export interface SaveLocation {
@@ -70,9 +71,7 @@ export default function SaveLocationStep({ step1, value, onChange, userId }: Pro
         <div className={wz.locationDisplay}>
           {value ? (
             <div className={wz.locationSelected}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-              </svg>
+              <FolderChipIcon folderId={value.folderId} />
               <span className={wz.locationName}>{value.folderPath || value.projectName}</span>
             </div>
           ) : (
@@ -85,9 +84,7 @@ export default function SaveLocationStep({ step1, value, onChange, userId }: Pro
           )}
         </div>
         <button className={wz.locationBrowseBtn} onClick={() => setShowPicker(true)}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-          </svg>
+          <FolderChipIcon size={14} />
           Select folder
         </button>
       </div>

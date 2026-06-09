@@ -1,0 +1,196 @@
+/* MoveArtifactModal — shared "Move <artifact>" dialog. Theme-token based
+   so it reads correctly in both light and dark workspace themes. */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(2px);
+}
+
+.modal {
+  width: 560px;
+  max-width: calc(100vw - 32px);
+  background: var(--ws-bg-elevated, #ffffff);
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.1));
+  border-radius: 2px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  font-family: inherit;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--ws-border-subtle, rgba(0, 0, 0, 0.06));
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ws-text, #1c1c1f);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ws-text-tertiary, #8a8a92);
+  font-size: 14px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.close:hover:not(:disabled) {
+  background: var(--ws-bg-hover, rgba(0, 0, 0, 0.05));
+  color: var(--ws-text, #1c1c1f);
+}
+.close:disabled { opacity: 0.5; cursor: default; }
+
+.body {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ws-text-secondary, #5c5c66);
+}
+
+.nameRow,
+.locSelector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.12));
+  border-radius: 2px;
+  background: var(--ws-bg, #fbfbfc);
+  min-width: 0;
+}
+
+.nameIcon,
+.locIcon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.nameText,
+.locText {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--ws-text, #1c1c1f);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nameCheck { flex-shrink: 0; }
+
+.locRow {
+  display: flex;
+  gap: 8px;
+}
+
+/* Fill the whole row up to the Browse button (it was sizing to its text). */
+.locRow .locSelector {
+  flex: 1;
+}
+
+.browseBtn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.12));
+  border-radius: 2px;
+  background: var(--ws-bg-elevated, #fff);
+  color: var(--ws-text, #1c1c1f);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.browseBtn:hover:not(:disabled) {
+  background: var(--ws-bg-hover, rgba(0, 0, 0, 0.04));
+  border-color: var(--ws-border-strong, rgba(0, 0, 0, 0.2));
+}
+.browseBtn:disabled { opacity: 0.5; cursor: default; }
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 18px;
+  border-top: 1px solid var(--ws-border-subtle, rgba(0, 0, 0, 0.06));
+}
+
+.cancelBtn {
+  padding: 0 16px;
+  height: 34px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.12));
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ws-text, #1c1c1f);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.cancelBtn:hover:not(:disabled) { background: var(--ws-bg-hover, rgba(0, 0, 0, 0.05)); }
+.cancelBtn:disabled { opacity: 0.5; cursor: default; }
+
+.moveBtn {
+  padding: 0 18px;
+  height: 34px;
+  border: none;
+  border-radius: 2px;
+  background: var(--ws-accent-primary, #2d72d2);
+  color: #fff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s, opacity 0.12s;
+}
+.moveBtn:hover:not(:disabled) { background: var(--ws-accent-primary-strong, #2861b8); }
+.moveBtn:disabled { opacity: 0.45; cursor: default; }
+
+/* Hosts the ProjectLocationPicker above the move modal. */
+.pickerLayer {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+}

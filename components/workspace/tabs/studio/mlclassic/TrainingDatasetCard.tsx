@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import type { BrowsedItem } from '@/components/workspace/tabs/modelmanager/FileBrowserModal';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 import { normalizeDbType } from '@/lib/types/base-types';
 import type { MLPurpose } from './mlPurposes';
 import { PopoverMenu } from './wizardPopover';
@@ -433,9 +434,7 @@ export default function TrainingDatasetCard({
             <div className={s.datasetRow}>
               <span className={s.datasetEmpty}>No dataset selected.</span>
               <button type="button" className={s.chooseDatasetBtn} onClick={onChooseDataset}>
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="var(--ws-accent-primary)" style={{ flexShrink: 0 }}>
-                  <path d="M2 4a1 1 0 011-1h3.5l1.5 1.5H13a1 1 0 011 1V12a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" />
-                </svg>
+                <FolderChipIcon size={14} />
                 Choose dataset
               </button>
             </div>

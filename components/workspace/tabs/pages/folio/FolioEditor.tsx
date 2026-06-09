@@ -27,6 +27,8 @@ import { ShareModal } from './sidebar/ShareModal';
 import { SlashMenu } from './components/SlashMenu';
 import { FolioHeader } from './components/FolioHeader';
 import { FolioErrorBoundary } from './components/FolioErrorBoundary';
+import NotepadExportModal from './components/NotepadExportModal';
+import type { ExportFormat } from '@/lib/pages/export/types';
 import { BlockSidebar, type BlockData, type CurrentDateSettings, type LaTeXSettings, type TableSettings } from './sidebar';
 // CalloutConfig getPreset no longer needed — CalloutBlock has built-in themes
 import { QUOTE_STYLES, type QuoteSettings } from './sidebar/QuoteConfig';
@@ -61,6 +63,20 @@ interface FolioEditorProps {
   userId: string;
   readOnly?: boolean;
   onBack: () => void;
+  /** File ▸ New notepad — returns to the home grid and opens the Save modal. */
+  onNew?: () => void;
+  /** File ▸ Rename — persist the new document name. Throws on failure. */
+  onRename?: (next: string) => Promise<void> | void;
+  /** Live uniqueness check for the rename input (red-X / green-tick). */
+  checkRenameAvailable?: (next: string) => Promise<boolean>;
+  /** File ▸ Move — opens the relocate dialog (hosted by PageTab). */
+  onMove?: () => void;
+  /** Current trash state — drives the Move-to-trash / Restore toggle. */
+  trashed?: boolean;
+  /** File ▸ Move to trash — opens the confirm (hosted by PageTab). */
+  onTrash?: () => void;
+  /** File ▸ Restore from trash — opens the confirm (hosted by PageTab). */
+  onRestore?: () => void;
   onSave?: (content: string) => void;
   /** Called when user clicks a resource link — parent handles navigation */
   onNavigate?: (target: {
@@ -73,6 +89,8 @@ interface FolioEditorProps {
     url?: string;
     metadata?: Record<string, any>;
   }) => void;
+  /** Breadcrumb deep-link — opens Project & Files at the project root or a folder. */
+  onOpenInFiles?: (projectId: string, folderId?: string | null) => void;
 }
 
 // ============================================================================
@@ -127,9 +145,14 @@ const BLOCKS = [
 // COMPONENT
 // ============================================================================
 
-export function FolioEditorInner({ doc, userId, readOnly, onBack, onNavigate, onSave }: FolioEditorProps) {
+export function FolioEditorInner({ doc, userId, readOnly, onBack, onNew, onRename, checkRenameAvailable, onMove, trashed, onTrash, onRestore, onNavigate, onOpenInFiles, onSave }: FolioEditorProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const [starred, setStarred] = useState(doc.pinned || false);
+  // File ▸ Export as PDF / DOCX — drives the Notepad Export progress dialog.
+  const [exportFormat, setExportFormat] = useState<ExportFormat | null>(null);
+  // Stable accessor for the live editor element — passed to the export modal.
+  // Must be identity-stable so the modal's run-once effect isn't re-triggered.
+  const getEditorEl = useCallback(() => editorRef.current, []);
 
 
   const [showBlockMenu, setShowBlockMenu] = useState(false);
@@ -536,13 +559,22 @@ export function FolioEditorInner({ doc, userId, readOnly, onBack, onNavigate, on
       <FolioHeader
         doc={doc}
         onBack={onBack}
+        onNew={onNew}
+        onRename={onRename}
+        checkRenameAvailable={checkRenameAvailable}
+        onMove={onMove}
+        trashed={trashed}
+        onTrash={onTrash}
+        onRestore={onRestore}
         onNavigate={onNavigate}
+        onOpenInFiles={onOpenInFiles}
         starred={starred}
         setStarred={setStarred}
         readOnly={readOnly}
         saveStatus={saveStatus}
         editMode={editMode}
         setShowShareModal={setShowShareModal}
+        onExport={(f) => setExportFormat(f)}
       />
 
       {/* TOOLBAR */}
@@ -551,14 +583,14 @@ export function FolioEditorInner({ doc, userId, readOnly, onBack, onNavigate, on
           <button className={styles.toolBtn} onClick={() => exec('undo')} title="Undo">{I.undo}</button>
           <button className={styles.toolBtn} onClick={() => exec('redo')} title="Redo">{I.redo}</button>
           <div className={styles.toolDivider} />
-        <button className={styles.toolWidgetBtn} title="Insert block" onClick={() => {
+        <button className={styles.toolWidgetBtn} title="Insert widget" onClick={() => {
           // Save cursor position before picker steals focus
           const sel = window.getSelection();
           if (sel && sel.rangeCount > 0 && editorRef.current?.contains(sel.anchorNode)) {
             savedSelRange.current = sel.getRangeAt(0).cloneRange();
           }
           setShowBlockPicker(true);
-        }}>{I.widget} Block</button>
+        }}>{I.widget} Widget</button>
         <div className={styles.toolDivider} />
 
         <div style={{ position: 'relative' }}>
@@ -870,10 +902,21 @@ export function FolioEditorInner({ doc, userId, readOnly, onBack, onNavigate, on
 
       {/* Share Modal */}
       {showShareModal && (
-        <ShareModal 
-          pageId={doc.id} 
-          canManage={!readOnly} 
-          onClose={() => setShowShareModal(false)} 
+        <ShareModal
+          pageId={doc.id}
+          canManage={!readOnly}
+          onClose={() => setShowShareModal(false)}
+        />
+      )}
+
+      {/* Notepad Export — PDF / DOCX progress dialog */}
+      {exportFormat && (
+        <NotepadExportModal
+          fileId={doc.id}
+          name={doc.name}
+          format={exportFormat}
+          getEditor={getEditorEl}
+          onClose={() => setExportFormat(null)}
         />
       )}
     </div>

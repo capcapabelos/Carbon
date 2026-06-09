@@ -36,7 +36,7 @@ export interface JoinDatasetEntry {
 const TINT: Record<JoinEntryKind, string | undefined> = {
   dataset:        undefined,           // dataset uses its own helper
   transform_path: '#7C3AED',           // violet-600
-  pipeline_join:  '#14B8A6',           // teal-500
+  pipeline_join:  '#166534',           // green-800 (shared with Split)
   pipeline_split: '#166534',           // green-800
   model:          '#8B5CF6',           // violet-500 (ML family)
 };

@@ -1,7 +1,10 @@
 // lib/ml/inference/predictionOutput.test.ts
 
 import { describe, it, expect } from 'vitest';
-import { planModelOutputColumns, extractOutputRows, predictionRowCount } from './predictionOutput';
+import {
+  planModelOutputColumns, extractOutputRows, predictionRowCount,
+  buildModelOutputSchema, type ModelOutputColumn,
+} from './predictionOutput';
 import type { PredictResponse } from '@/lib/ml/runner/python/types';
 
 const base = { n_instances: 2, model: { id: 'm', version: 1, sha256: 's', size_bytes: 1 }, cache: { hit: false } } as any;
@@ -35,9 +38,18 @@ describe('planModelOutputColumns', () => {
     ]);
   });
 
-  it('falls back to a single prediction column for unknown tasks', () => {
-    expect(planModelOutputColumns('weird', [])).toEqual([
-      { channel: 'prediction', name: 'prediction', baseType: 'String' },
+  it('returns [] for an unknown task with no declared outputs (no placeholder)', () => {
+    expect(planModelOutputColumns('weird', [])).toEqual([]);
+    expect(planModelOutputColumns('', [])).toEqual([]);
+  });
+
+  it('uses declared signature outputs when the task is unknown', () => {
+    expect(planModelOutputColumns('weird', [
+      { name: 'score', type: 'double' } as any,
+      { name: 'label', type: 'string' } as any,
+    ])).toEqual([
+      { channel: 'prediction', name: 'score', baseType: 'Double' },
+      { channel: 'prediction', name: 'label', baseType: 'String' },
     ]);
   });
 });
@@ -79,5 +91,26 @@ describe('extractOutputRows', () => {
   it('predictionRowCount uses the primary channel length', () => {
     expect(predictionRowCount({ ...base, task: 'clustering', clusters: [1, 2, 3] })).toBe(3);
     expect(predictionRowCount({ ...base, task: 'regression', predictions: [1] })).toBe(1);
+  });
+});
+
+describe('buildModelOutputSchema (only the model API columns)', () => {
+  const pred = (name: string, baseType = 'Double'): ModelOutputColumn => ({
+    name, baseType, channel: 'prediction',
+  });
+
+  it('is exactly the predicted columns — no key, no passthrough', () => {
+    const schema = buildModelOutputSchema([pred('prediction'), pred('probability')]);
+    expect(schema.map((c) => c.name)).toEqual(['prediction', 'probability']);
+    expect(schema[0]).toEqual({ name: 'prediction', type: 'Double', nullable: true });
+  });
+
+  it('returns [] when the model declares no output (honest empty, no fallback)', () => {
+    expect(buildModelOutputSchema([])).toEqual([]);
+  });
+
+  it('predicted columns carry their declared base type', () => {
+    expect(buildModelOutputSchema([pred('cluster', 'Integer')]))
+      .toEqual([{ name: 'cluster', type: 'Integer', nullable: true }]);
   });
 });

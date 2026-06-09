@@ -2222,7 +2222,7 @@
   padding: 7px 22px;
   border: none;
   border-radius: 3px;
-  background: #1c8f5a;
+  background: #2D8659;
   color: #fff;
   font-size: 13px;
   font-weight: 600;
@@ -2230,7 +2230,7 @@
   cursor: pointer;
   transition: background .15s ease;
 }
-.cmSaveBtn:hover:not(:disabled) { background: #157048; }
+.cmSaveBtn:hover:not(:disabled) { background: #236B48; }
 .cmSaveBtn:disabled {
   background: #b9dec9;
   color: #fff;

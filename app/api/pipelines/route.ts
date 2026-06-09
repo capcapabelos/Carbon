@@ -90,7 +90,23 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const pipelines = data ?? [];
+    const allPipelines = data ?? [];
+
+    // Hide pipelines whose project_files row was moved to trash. The
+    // satellite row survives a soft-trash (only the file row flips
+    // trash_status), so the file row is the source of truth for "active".
+    let pipelines = allPipelines;
+    const fileIds = allPipelines.map((p) => p.file_id).filter(Boolean);
+    if (fileIds.length > 0) {
+      const { data: trashedRows } = await supabaseRLS
+        .from('project_files')
+        .select('id')
+        .in('id', fileIds)
+        .eq('trash_status', 'trashed');
+      const trashed = new Set((trashedRows ?? []).map((r: { id: string }) => r.id));
+      if (trashed.size > 0) pipelines = allPipelines.filter((p) => !trashed.has(p.file_id));
+    }
+
     const pipelineIds = pipelines.map((p) => p.id);
 
     // Inline the first-class artifacts (transform_paths) so the
@@ -192,9 +208,14 @@ export async function POST(request: NextRequest) {
       .single();
 
     if (fileErr) {
+      // Per-folder name uniqueness now lives on project_files
+      // (ux_project_files_artifact_path) — a duplicate surfaces here as
+      // 23505 rather than on the satellite insert below.
+      const status = (fileErr as { code?: string }).code === '23505' ? 409 : 500;
+      const code = status === 409 ? 'pipeline_name_taken' : 'project_file_insert_failed';
       return NextResponse.json(
-        { error: 'project_file_insert_failed', message: fileErr.message },
-        { status: 500 },
+        { error: code, message: fileErr.message },
+        { status },
       );
     }
 

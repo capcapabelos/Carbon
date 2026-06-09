@@ -34,12 +34,13 @@ import ArtifactEditPill from './ArtifactEditPill';
 import ArtifactCard, { ArtifactHandleRow } from './artifact/ArtifactCard';
 import styles from './pipelineCanvas.module.css';
 
-// Join-family hue — Blueprint `join-table` glyph in teal-500 (#14B8A6,
-// "turquesa"). Family identity holds in every state (icon glyph +
-// iconBox tint stay teal); error/running are communicated by the
-// card's border ring + alert badge + footer text colour only.
-const JOIN_COLOR = '#14B8A6';
-const JOIN_TINT  = 'rgba(20, 184, 166, 0.10)';
+// Join-family hue — Blueprint `join-table` glyph in green-800 (#166534,
+// "verde bosque", shared with Split). Family identity holds in every
+// state (icon glyph + iconBox tint stay green); error/running are
+// communicated by the card's border ring + alert badge + footer text
+// colour only.
+const JOIN_COLOR = '#166534';
+const JOIN_TINT  = 'rgba(22, 101, 52, 0.10)';
 
 export type JoinNodeStatus = 'pending' | 'running' | 'success' | 'error';
 

@@ -12,6 +12,7 @@ import type { SourceSelection } from './CreateObjectWizard';
 import FileBrowserModal from '../FileBrowserModal';
 import type { BrowsedItem } from '../FileBrowserModal';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 
 interface DataSourceStepProps {
   value: SourceSelection | null;
@@ -68,9 +69,7 @@ export default function DataSourceStep({ value, onChange, showTip, onDismissTip,
         </div>
       ) : (
         <button className={styles.dsBrowseBtn} onClick={() => setShowBrowser(true)}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-          </svg>
+          <FolderChipIcon size={16} />
           Browse files and datasets
         </button>
       )}

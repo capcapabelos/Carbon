@@ -11,9 +11,10 @@ import ObjectTypeDatasources from './ObjectTypeDatasources';
 import LinkTypesPanel from './LinkTypesPanel';
 import ObjectsList from './ObjectsList';
 import ObjectTypeMapView from '../objects/ObjectTypeMapView';
-import ObjectView from '../objects/ObjectView';
+import ObjectDetail from '@/components/workspace/tabs/objectexplorer/ObjectDetail';
 
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
+import { useDarkMode } from '@/context/DarkModeContext';
 import { renderIconByName, resolveColor } from './IconColorPicker';
 
 // ═══════════════════════════════════════════════════
@@ -132,6 +133,7 @@ type TabId = 'overview' | 'objects' | 'properties' | 'datasources' | 'map';
 
 export default function ObjectTypeView({ objectTypeId, userId, onBack, initialObjectId, initialObjectName, initialTab, initialFocusedPropertyId, onNavigateToObjectType, onNavigateToLinkType }: ObjectTypeViewProps) {
   const { trackRecent } = useWorkspace();
+  const { darkMode } = useDarkMode();
   const [objectType, setObjectType] = useState<ObjectTypeData | null>(null);
   const [properties, setProperties] = useState<PropertyData[]>([]);
   const [linkTypes, setLinkTypes] = useState<LinkTypeData[]>([]);
@@ -348,16 +350,17 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
           </span>
           <span className={styles.breadcrumb}>/ {selectedObject.name}</span>
         </div>
-        <div style={{ flex: 1, overflow: 'hidden' }}>
-          <ObjectView
+        <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+          <ObjectDetail
+            darkMode={darkMode}
             objectId={selectedObject.id}
             objectName={selectedObject.name}
-            objectTypeName={objectType.name}
-            objectTypeIcon={objectType.icon}
-            objectTypeColor={objectType.color}
-            objectTypeId={objectType.id}
+            typeId={objectType.id}
+            typeName={objectType.name}
+            typeIcon={objectType.icon || 'cube'}
+            typeColor={objectType.color || '#2d72d2'}
+            showCreateLinkButton
             userId={userId}
-            onBack={() => setSelectedObject(null)}
           />
         </div>
       </div>
@@ -423,7 +426,30 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
         </div>
 
         {/* ── Content ── */}
-        <div className={`${styles.otContent} ${propSidebarOpen ? styles.otContentSidebarOpen : ''}`}>
+        <div
+          className={`${styles.otContent} ${propSidebarOpen ? styles.otContentSidebarOpen : ''}`}
+          style={activeTab === 'objects' ? { display: 'flex', flexDirection: 'column' } : undefined}
+        >
+          {activeTab === 'objects' ? (
+            // Objects fills the content area as a real flex child so the
+            // virtualized table inherits a definite height from the flex chain
+            // (container → otLayout → otContent → here). Robust across remounts
+            // — no viewport-calc hack that collapses when re-entering the tab.
+            <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', padding: '20px 24px' }}>
+              <ObjectsList
+                objectTypeId={objectTypeId}
+                objectTypeName={objectType.name}
+                objectTypePluralName={objectType.plural_name}
+                objectTypeColor={objectType.color}
+                objectTypeIcon={objectType.icon}
+                properties={properties}
+                userId={userId}
+                onCountChange={setObjectCount}
+                onExtractComplete={refreshObjectCount}
+                onSelectObject={(obj: { id: string; name: string }) => selectObject(obj)}
+              />
+            </div>
+          ) : (
           <div className={styles.otContentInner}>
             {/* Schema warnings */}
             {hasSchemaWarnings && (
@@ -527,21 +553,6 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
               <ObjectTypeDatasources objectType={objectType} properties={properties} userId={userId} onDatasetLinked={refreshObjectCount} />
             )}
 
-            {activeTab === 'objects' && (
-              <ObjectsList
-                objectTypeId={objectTypeId}
-                objectTypeName={objectType.name}
-                objectTypePluralName={objectType.plural_name}
-                objectTypeColor={objectType.color}
-                properties={properties}
-                userId={userId}
-                onCountChange={setObjectCount}
-                onExtractComplete={refreshObjectCount}
-                onSelectObject={(obj: { id: string; name: string }) => selectObject(obj)}
-
-              />
-            )}
-
             {activeTab === 'map' && (
               <div style={{ height: 700, position: 'relative' }}>
                 <ObjectTypeMapView
@@ -556,6 +567,7 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
             )}
 
           </div>
+          )}
         </div>
       </div>
 

@@ -99,7 +99,7 @@ function getKindIcon(entry: PipelineErrorEntry): React.ReactNode {
   switch (entry.kind) {
     case 'split':     return renderIconByName('split-columns', 14, '#166534');
     case 'transform': return renderIconByName('path',          14, '#7C3AED');
-    case 'join':      return renderIconByName('join-table',    14, '#14B8A6');
+    case 'join':      return renderIconByName('join-table',    14, '#166534');
     case 'model':     return renderIconByName('learning',      14, '#8B5CF6');
     case 'output':
       switch (entry.outputKind) {

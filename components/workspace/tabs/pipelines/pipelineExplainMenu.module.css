@@ -1,22 +1,28 @@
 /* pipelineExplainMenu.module.css
    Floating "Explain" (AIP) menu, anchored just below the toolbar so the
-   toolbar (with the highlighted Explain button) stays visible. */
+   toolbar (with the highlighted Explain button) stays visible.
+
+   Anthropic-styled: Claude brand orange (#D97757) as the single accent,
+   sharp (square) edges, thin hairline borders and a slim brand rule on
+   top — reads as a first-party Anthropic surface rather than a generic
+   product popover. */
 
 .root {
   position: absolute;
-  top: 54px;
+  top: 64px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 12;
-  width: min(560px, calc(100% - 48px));
+  width: min(760px, calc(100% - 40px));
   background: var(--ws-bg-elevated);
   border: 1px solid var(--ws-border-strong);
-  border-radius: 10px;
-  box-shadow: 0 4px 16px var(--ws-shadow), 0 0 0 1px var(--ws-shadow);
-  padding: 11px 13px;
+  border-top: 2px solid #D97757;
+  border-radius: 0;
+  box-shadow: 0 8px 26px var(--ws-shadow), 0 0 0 1px var(--ws-shadow);
+  padding: 9px 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 7px;
   animation: explainIn 0.16s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
@@ -48,7 +54,7 @@
   border: none;
   background: none;
   color: var(--ws-text-tertiary);
-  border-radius: 5px;
+  border-radius: 0;
   cursor: pointer;
   transition: background 0.12s, color 0.12s;
 }
@@ -59,17 +65,17 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
-  padding: 16px 18px;
-  border: 1px dashed rgba(139, 92, 246, 0.4);
-  border-radius: 9px;
-  background: rgba(139, 92, 246, 0.04);
+  gap: 2px;
+  padding: 10px 20px;
+  border: 1px dashed rgba(217, 119, 87, 0.45);
+  border-radius: 0;
+  background: rgba(217, 119, 87, 0.05);
   text-align: center;
 }
 .dropIcon {
   display: inline-flex;
   align-items: center;
-  color: #8B5CF6;
+  color: #D97757;
   margin-bottom: 1px;
   opacity: 0.9;
 }
@@ -77,7 +83,7 @@
   margin: 0;
   font-size: 12.5px;
   font-weight: 600;
-  color: #7C3AED;
+  color: #A8492A;
   letter-spacing: -0.01em;
 }
 .dropHint {
@@ -90,18 +96,18 @@
 
 /* ── Result (streamed explanation) ── */
 .result {
-  max-height: 220px;
+  max-height: 200px;
   overflow-y: auto;
-  padding: 13px 15px;
-  border: 1px solid rgba(139, 92, 246, 0.22);
-  border-radius: 9px;
-  background: rgba(139, 92, 246, 0.05);
+  padding: 10px 16px;
+  border: 1px solid rgba(217, 119, 87, 0.25);
+  border-radius: 0;
+  background: rgba(217, 119, 87, 0.06);
 }
 .resultText {
   margin: 0;
   font-size: 12.5px;
   line-height: 1.6;
-  color: #6D45C9;
+  color: #8A4B30;
   white-space: pre-wrap;
 }
 .resultError {
@@ -117,8 +123,8 @@
   height: 13px;
   margin-left: 2px;
   vertical-align: text-bottom;
-  background: #8B5CF6;
-  border-radius: 1px;
+  background: #D97757;
+  border-radius: 0;
   animation: caretBlink 1s step-end infinite;
 }
 @keyframes caretBlink {
@@ -139,7 +145,7 @@
   padding: 0;
   font-family: inherit;
   font-size: 11.5px;
-  color: #3b82f6;
+  color: #C15F3C;
   cursor: pointer;
 }
 .accessLink:hover { text-decoration: underline; }
@@ -157,7 +163,7 @@
   height: 28px;
   border: 1px solid var(--ws-border-strong);
   background: var(--ws-bg-elevated);
-  border-radius: 6px;
+  border-radius: 0;
   color: var(--ws-text-secondary);
   cursor: pointer;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
@@ -169,16 +175,17 @@
   align-items: center;
   gap: 6px;
   height: 28px;
-  padding: 0 12px;
-  border: 1px solid #7C3AED;
-  background: #8B5CF6;
+  padding: 0 13px;
+  border: 1px solid #C15F3C;
+  background: #D97757;
   color: #fff;
   font-family: inherit;
   font-size: 12px;
   font-weight: 600;
-  border-radius: 6px;
+  letter-spacing: -0.01em;
+  border-radius: 0;
   cursor: pointer;
-  transition: background 0.12s;
+  transition: background 0.12s, border-color 0.12s;
 }
-.explainBtn:hover:not(:disabled) { background: #7C3AED; }
+.explainBtn:hover:not(:disabled) { background: #C15F3C; border-color: #A8492A; }
 .explainBtn:disabled { opacity: 0.45; cursor: not-allowed; }

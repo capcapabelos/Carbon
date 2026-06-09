@@ -7,12 +7,15 @@
 //
 // Pill variants:
 //
-//   running    → green "Active"     (Zap icon)
-//   paused     → orange "Paused"    (Pause icon)
+//   running    → green "Active"     (lightning icon)
+//   paused     → orange "Paused"    (pause icon)
 //   resuming   → blue "Resuming…"   (inline spinner, transitioning)
 //   pausing    → blue "Pausing…"    (inline spinner, transitioning)
 //   checking   → grey "Checking…"   (inline spinner, only on mount)
-//   error      → red  "Error"       (AlertCircle icon)
+//   error      → red  "Error"       (error icon)
+//
+// The box itself is neutral (matches the branch input); the state
+// colour lives on the icon + label only.
 //
 // Dropdown items adapt to the state — Pause when running, Resume when
 // paused, Retry when error. Restart is offered whenever the server is
@@ -23,16 +26,8 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  AlertCircle,
-  ChevronDown,
-  Pause,
-  Play,
-  RefreshCcw,
-  RotateCcw,
-  ScrollText,
-  Zap,
-} from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import type { LifecycleStatus } from './useNotebookServerLifecycle';
 import styles from './jupyter.module.css';
 
@@ -68,14 +63,14 @@ function getPillPresentation(status: LifecycleStatus): PillPresentation {
     case 'running':
       return {
         className: styles.statusBtnActive,
-        icon: <Zap size={13} />,
+        icon: renderIconByName('lightning', 13),
         label: 'Active',
         isLocked: false,
       };
     case 'paused':
       return {
         className: styles.statusBtnPaused,
-        icon: <Pause size={13} />,
+        icon: renderIconByName('pause', 13),
         label: 'Paused',
         isLocked: false,
       };
@@ -103,7 +98,7 @@ function getPillPresentation(status: LifecycleStatus): PillPresentation {
     case 'error':
       return {
         className: styles.statusBtnError,
-        icon: <AlertCircle size={13} />,
+        icon: renderIconByName('error', 13),
         label: 'Error',
         // Locked from the user's perspective: pause/resume don't make
         // sense until we re-check. Retry stays available.
@@ -182,7 +177,7 @@ export default function ServerStatus({
               className={styles.statusMenuItem}
               onClick={() => { setOpen(false); onRetry?.(); }}
             >
-              <span className={styles.statusMenuIcon}><RotateCcw size={14} /></span>
+              <span className={styles.statusMenuIcon}>{renderIconByName('refresh', 14)}</span>
               <span>Retry</span>
             </button>
           )}
@@ -195,7 +190,7 @@ export default function ServerStatus({
               onClick={() => { setOpen(false); onPause(); }}
               disabled={pill.isLocked}
             >
-              <span className={styles.statusMenuIcon}><Pause size={14} /></span>
+              <span className={styles.statusMenuIcon}>{renderIconByName('pause', 14)}</span>
               <span>Pause workspace</span>
             </button>
           )}
@@ -208,7 +203,7 @@ export default function ServerStatus({
               onClick={() => { setOpen(false); onResume(); }}
               disabled={pill.isLocked}
             >
-              <span className={styles.statusMenuIcon}><Play size={14} /></span>
+              <span className={styles.statusMenuIcon}>{renderIconByName('play', 14)}</span>
               <span>Resume workspace</span>
             </button>
           )}
@@ -220,7 +215,7 @@ export default function ServerStatus({
             onClick={() => { setOpen(false); onRestart(); }}
             disabled={!canRestart}
           >
-            <span className={styles.statusMenuIcon}><RefreshCcw size={14} /></span>
+            <span className={styles.statusMenuIcon}>{renderIconByName('refresh', 14)}</span>
             <span>Restart workspace</span>
           </button>
 
@@ -233,7 +228,7 @@ export default function ServerStatus({
             onClick={() => { setOpen(false); onViewLogs?.(); }}
             disabled={!onViewLogs}
           >
-            <span className={styles.statusMenuIcon}><ScrollText size={14} /></span>
+            <span className={styles.statusMenuIcon}>{renderIconByName('console', 14)}</span>
             <span>View logs</span>
           </button>
         </div>

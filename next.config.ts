@@ -41,6 +41,11 @@ const nextConfig: NextConfig = {
         "nodemailer",
         "svix",
 
+        // Folio export — PDF/DOCX generators (pdfmake ships a font vfs + does
+        // dynamic requires; keep both out of the webpack bundle, require at runtime)
+        "pdfmake",
+        "docx",
+
         // Graph DB native
         "kuzu",
         "neo4j-driver",
@@ -129,10 +134,10 @@ const nextConfig: NextConfig = {
         const csp = [
             "default-src 'self';",
             `script-src 'self' 'unsafe-inline' https://apis.google.com https://www.googleapis.com https://cdn.shopify.com ${CLERK_HOSTS} https://cdn.jsdelivr.net ` + (process.env.NODE_ENV === "development" ? "'unsafe-eval'" : "") + ";",
-            `connect-src 'self' https://${SUPABASE_HOST} https://www.googleapis.com ${CLERK_HOSTS} https://drive.google.com https://accounts.google.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com https://demotiles.maplibre.org https://cdn.jsdelivr.net;`,
+            `connect-src 'self' https://${SUPABASE_HOST} https://www.googleapis.com ${CLERK_HOSTS} https://drive.google.com https://accounts.google.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com https://demotiles.maplibre.org https://tiles.openfreemap.org https://tiles.maps.eox.at https://*.tiles.maps.eox.at https://server.arcgisonline.com https://*.arcgisonline.com https://cdn.jsdelivr.net;`,
             `frame-src 'self' ${CLERK_HOSTS} ${JUPYTER_FRAME_SRC} https://docs.google.com https://*.googleusercontent.com https://www.youtube.com https://youtube.com;`,
             "frame-ancestors https://admin.shopify.com https://*.myshopify.com;",
-            `img-src 'self' data: blob: https://cdn.shopify.com ${CLERK_HOSTS} https://${DALL_E_IMAGE_HOST} https://${SUPABASE_HOST} https://i.ytimg.com https://yt3.ggpht.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com;`,
+            `img-src 'self' data: blob: https://cdn.shopify.com ${CLERK_HOSTS} https://${DALL_E_IMAGE_HOST} https://${SUPABASE_HOST} https://i.ytimg.com https://yt3.ggpht.com https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com https://tiles.openfreemap.org https://tiles.maps.eox.at https://*.tiles.maps.eox.at https://server.arcgisonline.com https://*.arcgisonline.com;`,
             "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net;",
             "font-src 'self' https://cdn.jsdelivr.net;",
             "object-src 'none';",

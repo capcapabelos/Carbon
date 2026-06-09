@@ -1,12 +1,14 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useUser } from '@clerk/nextjs';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import ProjectLocationPicker, {
   type LocationSelection,
 } from '../projects/ProjectLocationPicker';
+import { useFavoriteLocation } from '../projects/useFavoriteLocation';
+import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import styles from './pipelines.module.css';
 import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import type { CreatePipelineInput, PipelineRow } from './PipelinesTab';
@@ -47,6 +49,9 @@ export default function CreatePipelineView({ onBack, onCreate, creating }: Props
   const [location, setLocation] = useState<LocationSelection | null>(null);
   const [showPicker, setShowPicker] = useState(false);
 
+  const { favorite } = useFavoriteLocation(userId);
+  useEffect(() => { if (favorite && !location) setLocation(favorite); }, [favorite, location]);
+
   const canCreate = !creating && name.trim().length > 0 && location !== null;
 
   const handleSubmit = async () => {
@@ -62,7 +67,7 @@ export default function CreatePipelineView({ onBack, onCreate, creating }: Props
 
   return (
     <div className={styles.appFrame}>
-      <AppTopBar icon="flow-branch" iconColor="#3b82f6" title="Pipelines" shadedIcon />
+      <AppTopBar icon="flow-branch" iconColor="#3b82f6" title="Pipeline Builder" shadedIcon />
       <div className={styles.shell}>
       <div className={styles.formInner}>
         <header className={styles.formHeader}>
@@ -203,10 +208,10 @@ export default function CreatePipelineView({ onBack, onCreate, creating }: Props
           <button
             type="button"
             disabled={!canCreate}
-            className={`${styles.primaryBtn} ${!canCreate ? styles.primaryBtnDisabled : ''}`}
+            className={`${styles.primaryBtn} ${styles.primaryBtnGreen}`}
             onClick={handleSubmit}
           >
-            {creating ? 'Creating…' : 'Create pipeline'}
+            {creating ? <ButtonSpinner /> : 'Create pipeline'}
           </button>
         </footer>
       </div>

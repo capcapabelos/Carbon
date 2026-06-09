@@ -1,0 +1,23 @@
+.star {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ws-text-quaternary, #8a8a92);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.12s, color 0.12s;
+}
+.star:hover {
+  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.06));
+  color: var(--ws-text-secondary, #c8c8cd);
+}
+.active,
+.active:hover {
+  color: #f5c518;
+}

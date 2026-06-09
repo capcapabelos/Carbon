@@ -554,8 +554,8 @@
 .modalCreateBtn {
   padding: 7px 16px;
   border-radius: 3px;
-  border: 1px solid #FBBF24;
-  background: #FBBF24;
+  border: 1px solid #2D8659;
+  background: #2D8659;
   color: #fff;
   font-size: 13px;
   font-weight: 600;
@@ -563,7 +563,7 @@
   font-family: inherit;
 }
 .modalCreateBtn:hover {
-  background: #6d28d9;
+  background: #236B48;
 }
 .modalCreateBtn:disabled {
   opacity: 0.5;

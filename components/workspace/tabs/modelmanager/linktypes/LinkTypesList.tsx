@@ -111,9 +111,9 @@ export default function LinkTypesList({ linkTypes, loading, onSelect, onNew }: P
                   <span className={s.listRowSourceText}>{lt.source_type_name || 'Source'}</span>
                 </span>
 
-                {/* Link icon */}
-                <span className={s.listRowLinkIcon}>
-                  {renderIconByName('link', 14, '#8b949e')}
+                {/* Cardinality */}
+                <span className={s.listRowLinkIcon} title={(lt.cardinality || 'one_to_many').replace(/_/g, ' ')}>
+                  {renderIconByName((lt.cardinality || 'one_to_many').replace(/_/g, '-'), 16, '#8b949e')}
                 </span>
 
                 {/* Target */}

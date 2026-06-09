@@ -34,6 +34,16 @@ import { useUser } from '@clerk/nextjs';
 import { toast } from 'sonner';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import AppTopBar from '@/components/workspace/shared/AppTopBar';
+import ArtifactBreadcrumb from '@/components/workspace/shared/ArtifactBreadcrumb';
+import AppMenuBar from '@/components/workspace/shared/AppMenuBar';
+import InlineRename from '@/components/workspace/shared/InlineRename';
+import MoveArtifactModal from '@/components/workspace/shared/MoveArtifactModal';
+import ShareResourceModal from '@/components/workspace/shared/ShareResourceModal';
+import FavoriteStar from '@/components/workspace/shared/FavoriteStar';
+import ConfirmDialog from '@/components/workspace/shared/ConfirmDialog';
+import { checkArtifactNameAvailable } from '@/lib/projects/nameAvailability';
+import { useArtifactFavorite } from '@/lib/projects/useArtifactFavorite';
+import { useArtifactTrash } from '@/lib/projects/useArtifactTrash';
 import { BacklinksButton } from '@/components/workspace/shared/BacklinksButton';
 import GraphCanvas from '../canvas/GraphCanvas';
 import GraphSourcePicker, { type PickerSource } from '../canvas/GraphSourcePicker';
@@ -68,6 +78,13 @@ interface Props {
   onBack?: () => void;
   /** Fires after a successful import — navigates back to home jobs tab. */
   onImportDone?: () => void;
+  /** File ▸ New graph — returns home and pops CreateGraphModal. */
+  onNewGraph?: () => void;
+  /** Propagate a committed rename up so the parent's active-graph name + the
+   *  home list stay in sync. */
+  onRenamed?: (name: string) => void;
+  /** Breadcrumb deep-link — opens Project & Files at the project root or a folder. */
+  onOpenInFiles?: (projectId: string, folderId?: string | null) => void;
 }
 
 /**
@@ -211,7 +228,7 @@ async function runAndPersistCatalogValidation(
   return outcome;
 }
 
-export default function GraphEmptyState({ graphId, graphName, onBack, onImportDone }: Props) {
+export default function GraphEmptyState({ graphId, graphName, onBack, onImportDone, onNewGraph, onRenamed, onOpenInFiles }: Props) {
   const { user } = useUser();
   const userId = user?.id;
 
@@ -220,6 +237,36 @@ export default function GraphEmptyState({ graphId, graphName, onBack, onImportDo
   const canPersist = !!userId && !!graphId;
 
   const [phase, setPhase] = useState<Phase>(canPersist ? 'loading' : 'picker');
+
+  // ── File ▸ Rename — inline edit of the graph (project_files) name ──
+  // displayName mirrors the prop but updates instantly on a committed
+  // rename; it also re-syncs if the parent swaps the open graph.
+  const [displayName, setDisplayName] = useState(graphName || 'Untitled graph');
+  useEffect(() => { setDisplayName(graphName || 'Untitled graph'); }, [graphName]);
+  const [renaming, setRenaming] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const trash = useArtifactTrash(graphId);
+  const [confirmAction, setConfirmAction] = useState<'trash' | 'restore' | null>(null);
+  useEffect(() => { setRenaming(false); setMoving(false); setSharing(false); setConfirmAction(null); }, [graphId]);
+  // Favourite (pinned) — shared by the top-bar star + File ▸ Favorite item.
+  const fav = useArtifactFavorite(graphId);
+
+  const handleRename = async (next: string) => {
+    if (!graphId) throw new Error('This graph has not been saved yet.');
+    const resp = await fetch('/api/projects', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: graphId, type: 'file', updates: { name: next } }),
+    });
+    if (!resp.ok) {
+      const body = await resp.json().catch(() => ({}));
+      throw new Error(typeof body?.error === 'string' ? body.error : `HTTP ${resp.status}`);
+    }
+    setDisplayName(next);
+    onRenamed?.(next);
+  };
+
   // The full PickerSource resolved by the empty-state GraphSourcePicker.
   // Stays in sync with the picker via its `onSourceChange` callback,
   // which fires on initial load (reconciling persisted credential_id),
@@ -780,31 +827,29 @@ export default function GraphEmptyState({ graphId, graphName, onBack, onImportDo
         icon="graph"
         iconColor={GRAPH_ICON_COLOR}
         shadedIcon
+        multiRow
+        onIconClick={onBack}
         content={
           <>
-        <button
-          type="button"
-          className={styles.backBtn}
-          onClick={onBack}
-          aria-label="Back to graphs"
-          title="Back to graphs"
-        >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 14 14"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden
-          >
-            <path d="M9 3.5L5 7l4 3.5" />
-          </svg>
-        </button>
-        <span className={styles.topNavTitle}>{graphName || 'Untitled graph'}</span>
-        
+            <div className={styles.navRow}>
+        <ArtifactBreadcrumb
+          fileId={graphId}
+          name={displayName}
+          fallbackRoot="Graphs"
+          onOpenInFiles={onOpenInFiles}
+          onRootClick={onBack}
+          renameNode={renaming && graphId ? (
+            <InlineRename
+              value={displayName}
+              onSubmit={handleRename}
+              onClose={() => setRenaming(false)}
+              checkAvailability={(n) => checkArtifactNameAvailable(graphId, n)}
+              width={220}
+            />
+          ) : undefined}
+          trailing={graphId ? <FavoriteStar pinned={fav.pinned} onToggle={fav.toggle} /> : undefined}
+        />
+
         <div style={{ flex: 1 }} />
         {graphId && (
           <div style={{ display: 'flex', alignItems: 'center', marginRight: phase === 'started' ? 12 : 0 }}>
@@ -824,9 +869,64 @@ export default function GraphEmptyState({ graphId, graphName, onBack, onImportDo
             {exporting ? 'Importing…' : 'Import'}
           </button>
         )}
+            </div>
+            <div className={styles.menuRow}>
+              <AppMenuBar
+                resourceNoun="graph"
+                pathLabel={`Graphs / ${displayName}`}
+                fileId={graphId}
+                onNew={onNewGraph ?? onBack}
+                onOpen={onBack}
+                onRename={graphId ? () => setRenaming(true) : undefined}
+                onMove={graphId && userId ? () => setMoving(true) : undefined}
+                onShare={graphId ? () => setSharing(true) : undefined}
+                favorite={fav.pinned}
+                onToggleFavorite={graphId ? fav.toggle : undefined}
+                trashed={trash.trashed}
+                onTrash={graphId ? () => setConfirmAction('trash') : undefined}
+                onRestore={graphId ? () => setConfirmAction('restore') : undefined}
+              />
+            </div>
           </>
         }
       />
+
+      {moving && graphId && userId && (
+        <MoveArtifactModal
+          userId={userId}
+          fileId={graphId}
+          name={displayName}
+          fileType="graph"
+          onClose={() => setMoving(false)}
+        />
+      )}
+      {sharing && graphId && (
+        <ShareResourceModal
+          fileId={graphId}
+          name={displayName}
+          fileType="graph"
+          onClose={() => setSharing(false)}
+        />
+      )}
+      {confirmAction === 'trash' && graphId && (
+        <ConfirmDialog
+          icon="warning-sign"
+          iconColor="#d9822b"
+          title={<>Move <strong>{displayName}</strong> to trash?</>}
+          body="You will be able to restore it later from this menu."
+          confirmLabel="Move to trash"
+          onConfirm={async () => { await trash.trash(); setConfirmAction(null); }}
+          onClose={() => setConfirmAction(null)}
+        />
+      )}
+      {confirmAction === 'restore' && graphId && (
+        <ConfirmDialog
+          title={<>Do you want to restore <strong>{displayName}</strong> from the trash?</>}
+          confirmLabel="Restore"
+          onConfirm={async () => { await trash.restore(); setConfirmAction(null); }}
+          onClose={() => setConfirmAction(null)}
+        />
+      )}
 
       {/* ── Body — loading | picker | live canvas ── */}
       {phase === 'started' && (

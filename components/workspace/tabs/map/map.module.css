@@ -1,0 +1,1070 @@
+/* components/workspace/tabs/map/map.module.css */
+/* Map application — geospatial & geotemporal analysis. */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--ws-bg, #f7f8fa);
+  color: var(--ws-text, #1d1d1f);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+
+/* ── Saved-map artifact chrome (top bar: route · File/Help · Save/Share) ── */
+.artDivider {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--ws-border, rgba(0, 0, 0, 0.1));
+  flex-shrink: 0;
+}
+.artRowRight {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* Share button — same muted gray as the File/Help menu letters (not black). */
+.artShareBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border: 1px solid var(--ws-border, rgba(0, 0, 0, 0.12));
+  border-radius: 4px;
+  background: var(--ws-bg-elevated, #fff);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s;
+}
+.artShareBtn:hover { background: var(--ws-bg-hover, rgba(0, 0, 0, 0.04)); }
+
+/* ── Full-screen globe canvas ── */
+.globeWrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  /* Bone / off-white pastel backdrop — matches the globe's `space-color`
+     so there's no seam, and paints elegantly during tile load. */
+  background: radial-gradient(circle at 50% 40%, #f6f2e9 0%, #efe9db 80%);
+}
+
+.globeWrap :global(.maplibregl-map) {
+  background: transparent;
+}
+
+.globeWrap :global(.maplibregl-ctrl-bottom-left) {
+  margin: 12px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   MAP CHROME — left panel + work toolbar (Foundry-style), over the globe.
+   Colors are driven by --mc-* tokens so the whole chrome flips with the
+   dark-mode context (.mapChromeDark). Icons inherit currentColor.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.mapChrome {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 10;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  pointer-events: none; /* only the panels/toolbar capture events */
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+
+  /* themeable tokens — light */
+  --mc-bg: #ffffff;
+  --mc-border: rgba(17, 20, 24, 0.1);
+  --mc-divider: rgba(17, 20, 24, 0.08);
+  --mc-text: #1b2733;
+  --mc-text-muted: #5c6b7a;
+  --mc-text-faint: #8a94a0;
+  --mc-tool-text: #3a4754;
+  --mc-hover: rgba(17, 20, 24, 0.06);
+  --mc-hover-soft: rgba(17, 20, 24, 0.05);
+  --mc-accent: #15803d;
+  --mc-accent-solid: #15803d;
+  --mc-accent-bg: rgba(21, 128, 61, 0.1);
+  --mc-disabled: #aab2bb;
+  --mc-empty-icon: #c2c9d1;
+  --mc-shadow: 0 6px 22px rgba(17, 20, 24, 0.14);
+  --mc-hist-bar: #82d3c7;
+  --mc-hist-track: rgba(17, 20, 24, 0.05);
+  --mc-hist-accent: #129a8b;
+}
+
+.mapChromeDark {
+  --mc-bg: #202023;
+  --mc-border: rgba(255, 255, 255, 0.1);
+  --mc-divider: rgba(255, 255, 255, 0.08);
+  --mc-text: #e9e9ec;
+  --mc-text-muted: rgba(255, 255, 255, 0.55);
+  --mc-text-faint: rgba(255, 255, 255, 0.4);
+  --mc-tool-text: rgba(255, 255, 255, 0.72);
+  --mc-hover: rgba(255, 255, 255, 0.08);
+  --mc-hover-soft: rgba(255, 255, 255, 0.06);
+  --mc-accent: #5cc47e;
+  --mc-accent-solid: #15803d;
+  --mc-accent-bg: rgba(92, 196, 126, 0.16);
+  --mc-disabled: rgba(255, 255, 255, 0.3);
+  --mc-empty-icon: rgba(255, 255, 255, 0.22);
+  --mc-shadow: 0 8px 26px rgba(0, 0, 0, 0.55);
+  --mc-hist-bar: #2f9384;
+  --mc-hist-track: rgba(255, 255, 255, 0.08);
+  --mc-hist-accent: #5fd0c4;
+}
+
+/* ── Left panel (expanded) ── */
+.panel {
+  pointer-events: auto;
+  width: 312px;
+  max-height: calc(100% - 24px);
+  display: flex;
+  flex-direction: column;
+  background: var(--mc-bg);
+  border: 1px solid var(--mc-border);
+  border-radius: 2px;
+  box-shadow: var(--mc-shadow);
+  overflow: hidden;
+}
+
+.panelHeader {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px;
+  border-bottom: 1px solid var(--mc-divider);
+}
+
+.panelIconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 2px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--mc-text-muted);
+  transition: background 0.12s ease;
+}
+.panelIconBtn:hover {
+  background: var(--mc-hover);
+}
+
+.panelTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 2px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--mc-text-muted);
+  font-family: inherit;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.panelTab:hover {
+  background: var(--mc-hover-soft);
+  color: var(--mc-text);
+}
+.panelTabActive,
+.panelTabActive:hover {
+  background: var(--mc-accent-bg);
+  color: var(--mc-accent);
+}
+
+.panelBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+/* ── Add to map (split button) ── */
+.addToMap {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--mc-border);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.addToMapMain {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 34px;
+  border: none;
+  cursor: pointer;
+  background: var(--mc-bg);
+  color: var(--mc-text);
+  font-size: 13px;
+  font-weight: 550;
+  font-family: inherit;
+  transition: background 0.12s ease;
+}
+.addToMapMain:hover {
+  background: var(--mc-hover-soft);
+}
+.addIcon {
+  display: inline-flex;
+  color: var(--mc-accent);
+}
+.addToMapCaret {
+  width: 32px;
+  border: none;
+  border-left: 1px solid var(--mc-border);
+  cursor: pointer;
+  background: var(--mc-bg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mc-text-muted);
+  transition: background 0.12s ease;
+}
+.addToMapCaret:hover {
+  background: var(--mc-hover-soft);
+}
+
+/* ── Empty state ── */
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 30px 16px 26px;
+  gap: 5px;
+}
+.emptyIcon {
+  display: inline-flex;
+  margin-bottom: 4px;
+  color: var(--mc-empty-icon);
+}
+.emptyTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--mc-text);
+}
+.emptyText {
+  font-size: 12px;
+  color: var(--mc-text-faint);
+}
+
+.tabPlaceholder {
+  padding: 30px 16px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--mc-text-faint);
+}
+
+/* ── Histogram empty state (layers empty) — text + "Add Objects" button ── */
+.histEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+  padding: 30px 18px 26px;
+}
+.histEmptyText {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--mc-text-faint);
+  max-width: 240px;
+}
+.histAddBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--mc-border);
+  border-radius: 2px;
+  background: var(--mc-bg);
+  color: var(--mc-text);
+  font-size: 13px;
+  font-weight: 550;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.histAddBtn:hover {
+  background: var(--mc-hover-soft);
+}
+
+/* ═══ Histogram panel (Foundry-style sections over the map's object set) ═══ */
+.hist {
+  margin: 0 -12px;
+  display: block;
+}
+.histTopBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--mc-divider);
+  flex-shrink: 0;
+}
+.histFilter {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--mc-hover-soft);
+  color: var(--mc-text-faint);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.histFilter:focus-within {
+  border-color: var(--mc-accent);
+  background: var(--mc-bg);
+}
+.histFilter input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--mc-text);
+  font-family: inherit;
+}
+.histTypeWrap { position: relative; flex-shrink: 0; }
+.histTypeBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 2px;
+  background: transparent;
+  cursor: pointer;
+  color: var(--mc-text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+}
+.histTypeBtn:hover { background: var(--mc-hover-soft); }
+.histTypeMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  min-width: 150px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--mc-bg);
+  border: 1px solid var(--mc-border);
+  border-radius: 2px;
+  box-shadow: var(--mc-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.histTypeItem {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 2px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--mc-text);
+  font-family: inherit;
+  white-space: nowrap;
+}
+.histTypeItem:hover { background: var(--mc-hover-soft); }
+.histTypeItemActive,
+.histTypeItemActive:hover {
+  background: var(--mc-accent-bg);
+  color: var(--mc-accent);
+  font-weight: 600;
+}
+.histGear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 2px;
+  background: transparent;
+  cursor: pointer;
+  color: var(--mc-text-muted);
+}
+.histGear:hover { background: var(--mc-hover); }
+
+/* Bounded scroll area so hundreds/thousands of property sections stay on
+   screen and scroll elegantly; the top bar (search) sits above it and stays. */
+.histSections {
+  display: block;
+  max-height: calc(100vh - 300px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mc-border) transparent;
+}
+.histSections::-webkit-scrollbar { width: 9px; }
+.histSections::-webkit-scrollbar-track { background: transparent; }
+.histSections::-webkit-scrollbar-thumb {
+  background: var(--mc-border);
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.histSections::-webkit-scrollbar-thumb:hover {
+  background: var(--mc-text-faint);
+  background-clip: padding-box;
+}
+.histSection { border-bottom: 1px solid var(--mc-divider); }
+.histSecHeader {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 9px 12px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+}
+.histSecHeader:hover { background: var(--mc-hover-soft); }
+.histChevron {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--mc-text-muted);
+  transition: transform 0.12s ease;
+}
+.histChevronOpen { transform: rotate(90deg); }
+.histSecTitle {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mc-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.histInfo { display: inline-flex; flex-shrink: 0; color: var(--mc-text-faint); }
+.histSecStats {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-style: italic;
+  color: var(--mc-text-faint);
+  white-space: nowrap;
+}
+.histSecMenu {
+  flex-shrink: 0;
+  color: var(--mc-text-faint);
+  font-size: 14px;
+  line-height: 1;
+  letter-spacing: 1px;
+  padding-left: 2px;
+}
+.histSecBody { padding: 0 12px 10px; }
+.histColRow,
+.histRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content minmax(72px, 0.82fr);
+  gap: 10px;
+  align-items: center;
+}
+.histColRow { padding: 1px 0 6px; }
+.histColValue,
+.histColCount,
+.histColNoBin {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+.histColValue { color: var(--mc-text-faint); }
+.histColCount { color: var(--mc-hist-accent); text-align: right; }
+.histColArrow { font-size: 9px; }
+.histColNoBin { color: var(--mc-text-faint); }
+.histRow { padding: 4px 0; }
+.histRowLabel {
+  font-size: 12.5px;
+  color: var(--mc-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.histRowCount { font-size: 12px; white-space: nowrap; text-align: right; }
+.histRowCountSel { color: var(--mc-hist-accent); font-weight: 600; }
+.histRowCountTot { color: var(--mc-text-faint); }
+.histBarTrack {
+  height: 14px;
+  border-radius: 2px;
+  background: var(--mc-hist-track);
+  overflow: hidden;
+}
+.histBar { display: block; height: 100%; border-radius: 2px; background: var(--mc-hist-bar); }
+.histEmptyRow { font-size: 12px; color: var(--mc-text-faint); padding: 6px 0; }
+.histFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 0 2px;
+}
+.histFooterLinks { display: inline-flex; gap: 14px; }
+.histFooterLinks button {
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--mc-accent);
+  padding: 0;
+}
+.histFooterLinks button:hover { text-decoration: underline; }
+.histFooterCount { font-size: 11.5px; color: var(--mc-text-faint); }
+
+/* ── Layer list (imported object types) ── */
+.layerGroup {
+  margin-top: 14px;
+}
+.layerGroupHeader {
+  padding: 0 2px 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--mc-text-faint);
+}
+.layerList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.layerItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border: 1px solid var(--mc-border);
+  border-radius: 3px;
+  background: var(--mc-bg);
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.layerItem:hover {
+  background: var(--mc-hover-soft);
+}
+.layerItemHidden {
+  opacity: 0.55;
+}
+.layerIcon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+}
+.layerInfo {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.layerName {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--mc-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.layerMeta {
+  font-size: 11.5px;
+  color: var(--mc-text-faint);
+}
+.layerActions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+.layerVisBtn,
+.layerRemoveBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 2px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--mc-text-muted);
+  transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+}
+.layerVisBtn:hover,
+.layerRemoveBtn:hover {
+  background: var(--mc-hover);
+  color: var(--mc-text);
+}
+.layerRemoveBtn:hover {
+  color: #d4351c;
+}
+/* Remove stays out of the way until the row is hovered; hide toggle is
+   always visible so a hidden layer reads as hidden at a glance. */
+.layerRemoveBtn {
+  opacity: 0;
+}
+.layerItem:hover .layerRemoveBtn {
+  opacity: 1;
+}
+
+/* ── Legend tab — one card per plotted object type (color key + visibility) ── */
+.legendList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.legendItem {
+  border: 1px solid var(--mc-border);
+  border-radius: 6px;
+  padding: 9px 11px 10px;
+  background: var(--mc-bg);
+  transition: opacity 0.12s ease;
+}
+.legendItemHidden {
+  opacity: 0.5;
+}
+.legendRow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.legendIcon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.legendName {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--mc-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.legendEye {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 2px;
+  background: transparent;
+  cursor: pointer;
+  color: var(--mc-text-muted);
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+.legendEye:hover {
+  background: var(--mc-hover);
+  color: var(--mc-text);
+}
+/* Eye only appears while the cursor is over the item. */
+.legendItem:hover .legendEye {
+  opacity: 1;
+}
+.legendBar {
+  height: 5px;
+  border-radius: 3px;
+  margin-top: 9px;
+}
+
+/* ── Collapsed rail ── */
+.panelRail {
+  pointer-events: auto;
+  width: 38px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px;
+  background: var(--mc-bg);
+  border: 1px solid var(--mc-border);
+  border-radius: 2px;
+  box-shadow: var(--mc-shadow);
+}
+.railBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 2px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--mc-text-muted);
+  transition: background 0.12s ease;
+}
+.railBtn:hover {
+  background: var(--mc-hover);
+}
+.railExpandIcon {
+  display: inline-flex;
+  transform: rotate(180deg);
+}
+.railTab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  width: 30px;
+  padding: 9px 0;
+  border-radius: 2px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--mc-text-muted);
+  font-family: inherit;
+  transition: background 0.12s ease;
+}
+.railTab:hover {
+  background: var(--mc-hover-soft);
+}
+.railTabActive {
+  background: var(--mc-accent-bg);
+  color: var(--mc-accent);
+}
+.railTabLabel {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-size: 11.5px;
+  font-weight: 550;
+  letter-spacing: 0.01em;
+  color: inherit;
+}
+
+/* ── Work toolbar ── */
+.toolbar {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  background: var(--mc-bg);
+  border: 1px solid var(--mc-border);
+  border-radius: 2px;
+  box-shadow: var(--mc-shadow);
+}
+.toolBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 2px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--mc-tool-text);
+  transition: background 0.12s ease;
+}
+.toolBtn:hover {
+  background: var(--mc-hover);
+}
+.toolBtnLabeled {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 2px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  color: var(--mc-tool-text);
+  font-family: inherit;
+  white-space: nowrap;
+  transition: background 0.12s ease;
+}
+.toolBtnLabeled:hover {
+  background: var(--mc-hover);
+}
+.toolDisabled,
+.toolDisabled:hover {
+  color: var(--mc-disabled);
+  cursor: default;
+  background: transparent;
+}
+.toolSep {
+  width: 1px;
+  height: 20px;
+  margin: 0 5px;
+  background: var(--mc-divider);
+}
+
+/* Armed tool (Select or a draw tool) */
+.toolActive,
+.toolActive:hover {
+  background: var(--mc-accent-bg);
+  color: var(--mc-accent);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   DRAW BAR — shown while a draw tool is armed. Rendered IN PLACE OF the work
+   toolbar (mutually exclusive), same height. Squared corners to match the
+   chrome. [ shape ▾ ] · instruction · Cancel
+   ═══════════════════════════════════════════════════════════════════ */
+.drawBar {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: stretch;
+  height: 38px;
+  background: var(--mc-bg);
+  border: 1px solid var(--mc-border);
+  border-radius: 2px;
+  box-shadow: var(--mc-shadow);
+  white-space: nowrap;
+}
+.drawShapeWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+}
+.drawShape {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 11px;
+  border: none;
+  border-radius: 2px 0 0 2px;
+  background: var(--mc-accent-solid);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-family: inherit;
+  cursor: pointer;
+}
+.drawShape:hover {
+  filter: brightness(1.06);
+}
+.drawHint {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 14px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--mc-text-muted);
+}
+.drawCancel {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 15px;
+  border: none;
+  border-left: 1px solid var(--mc-divider);
+  border-radius: 0 2px 2px 0;
+  background: transparent;
+  color: var(--mc-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.drawCancel:hover {
+  background: var(--mc-hover);
+}
+
+/* ── Shape action bar (Select intersecting · Search within · Modify · Delete) ── */
+.drawBarActions {
+  align-items: center;
+  gap: 1px;
+  padding: 0 3px;
+}
+.actDanger:hover {
+  color: #d4351c;
+  background: rgba(212, 53, 28, 0.08);
+}
+
+/* ── Shape switcher dropdown (opened from the chip) ── */
+.shapeMenu {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 0;
+  z-index: 30;
+  min-width: 290px;
+  padding: 6px;
+  background: var(--mc-bg);
+  border: 1px solid var(--mc-border);
+  border-radius: 2px;
+  box-shadow: var(--mc-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+/* Little upward arrow tying the menu to the chip (Foundry-style). */
+.shapeMenu::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: 22px;
+  width: 11px;
+  height: 11px;
+  background: var(--mc-bg);
+  border-top: 1px solid var(--mc-border);
+  border-left: 1px solid var(--mc-border);
+  transform: rotate(45deg);
+}
+.shapeRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 2px;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background 0.12s ease;
+}
+.shapeRow:hover {
+  background: var(--mc-hover-soft);
+}
+.shapeRowIcon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  color: var(--mc-text-muted);
+}
+.shapeRow[aria-checked='true'] .shapeRowIcon {
+  color: var(--mc-accent);
+}
+.shapeRowText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.shapeRowName {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--mc-text);
+}
+.shapeRowDesc {
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: var(--mc-text-faint);
+}
+.shapeRowCheck {
+  flex: 0 0 auto;
+  margin-top: 3px;
+  color: var(--mc-accent);
+}
+
+/* ── Buffer popup (Modify ▸ Buffer) ── */
+.bufferWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.bufferPopup {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 0;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  background: var(--mc-bg);
+  border: 1px solid var(--mc-border);
+  border-radius: 2px;
+  box-shadow: var(--mc-shadow);
+  white-space: nowrap;
+}
+.bufferPopup::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: 18px;
+  width: 11px;
+  height: 11px;
+  background: var(--mc-bg);
+  border-top: 1px solid var(--mc-border);
+  border-left: 1px solid var(--mc-border);
+  transform: rotate(45deg);
+}
+.bufferLabel {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--mc-text-muted);
+}
+.bufferInput {
+  width: 120px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--mc-border);
+  border-radius: 2px;
+  background: var(--mc-bg);
+  color: var(--mc-text);
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+}
+.bufferInput:focus {
+  border-color: var(--mc-accent);
+}
+.bufferUnit {
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--mc-border);
+  border-radius: 2px;
+  background: var(--mc-bg);
+  color: var(--mc-text);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+}

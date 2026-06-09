@@ -36,6 +36,8 @@ import {
   planModelOutputColumns,
   extractOutputRows,
   predictionRowCount,
+  buildModelOutputSchema,
+  SOURCE_ROW_KEY,
 } from '@/lib/ml/inference/predictionOutput';
 import { createDatasetArtifact } from './dataset-output-materialiser';
 
@@ -44,11 +46,6 @@ interface SchemaColumn {
   type: string;
   nullable: boolean;
 }
-
-/** Stable correlation key carried from each source row onto its
- *  prediction row, so downstream joins survive any reordering (closes
- *  the positional-zip fragility the design review flagged). */
-const SOURCE_ROW_KEY = '__source_row_index__';
 
 const WINDOW_SIZE = Math.max(
   1,
@@ -146,6 +143,9 @@ export async function materialiseModelOutput(args: MaterialiseModelArgs): Promis
     throw new ModelMaterialiseError('NO_UPSTREAM', `Upstream dataset ${sourceDatasetId} is not in this workspace.`);
   }
   const upstreamSchema = parseSchema(source.schema);
+  if (upstreamSchema.length === 0) {
+    throw new ModelMaterialiseError('NO_UPSTREAM', `Upstream dataset ${sourceDatasetId} has an empty schema.`);
+  }
   if ((source.row_count ?? 0) > MAX_ROWS) {
     throw new ModelMaterialiseError(
       'ROW_CAP_EXCEEDED',
@@ -154,18 +154,21 @@ export async function materialiseModelOutput(args: MaterialiseModelArgs): Promis
   }
 
   // ── 3. Compile the input projection (fail on bad mappings) ───────
-  const projection = compileModelInputProjection(modelNode.inputMappings, resolved.signatureInputs, upstreamSchema);
+  const projection = compileModelInputProjection(
+    modelNode.inputMappings, resolved.signatureInputs, upstreamSchema,
+  );
   if (projection.problems.length > 0) {
     const p = projection.problems[0];
     throw new ModelMaterialiseError('NO_UPSTREAM', `Model "${modelNode.name}" input "${p.inputName}": ${p.message}`);
   }
 
   // ── 4. Output schema + produced dataset (create or reuse) ────────
+  // Output = stable key + the model's PREDICTED columns (no upstream
+  // passthrough — a model's output is its result, not its input).
+  // buildModelOutputSchema is the single source of truth shared with the
+  // canvas design-time cache.
   const outputColumns = planModelOutputColumns(resolved.task, resolved.signatureOutputs);
-  const outputSchema: SchemaColumn[] = [
-    { name: SOURCE_ROW_KEY, type: 'Long', nullable: false },
-    ...outputColumns.map((c) => ({ name: c.name, type: c.baseType, nullable: true })),
-  ];
+  const outputSchema: SchemaColumn[] = buildModelOutputSchema(outputColumns);
 
   const producedDatasetId = await ensureProducedDataset({
     client, workspaceId, pipelineProjectId, deployedBy, modelNode, sourceDatasetId,
@@ -173,7 +176,15 @@ export async function materialiseModelOutput(args: MaterialiseModelArgs): Promis
   });
 
   // ── 5. Windowed predict + write ──────────────────────────────────
-  const sourceProjections = upstreamSchema.map(projectionForColumn).join(',\n      ');
+  // __source__ projects the upstream columns the input mapping references;
+  // SOURCE_ROW_KEY is excluded from the raw projection (it's aliased from
+  // row_index, and a model-output upstream carries it — would duplicate).
+  // The outer SELECT takes only the key + the mapped input projection — the
+  // output is predictions, not a passthrough of the upstream.
+  const sourceProjections = upstreamSchema
+    .filter((c) => c.name !== SOURCE_ROW_KEY)
+    .map(projectionForColumn)
+    .join(',\n      ');
   const readSql =
     `WITH __source__ AS (\n` +
     `    SELECT row_index AS "${SOURCE_ROW_KEY}"${sourceProjections ? `,\n      ${sourceProjections}` : ''}\n` +
@@ -211,14 +222,19 @@ export async function materialiseModelOutput(args: MaterialiseModelArgs): Promis
       );
     }
 
+    // Each output row's data = ONLY the predicted columns (the model API
+    // contract). Correlation to the source rides the NATIVE row_index: the
+    // output row reuses the source row's row_index, so no synthetic key
+    // column is written. `__k` (source key) + `__d` (prediction data) are
+    // transport-only wrappers unpacked by the INSERT.
     const predRows = extractOutputRows(response, outputColumns);
-    const dataBatch = predRows.map((pr, i) => ({ [SOURCE_ROW_KEY]: srcKeys[i], ...pr }));
+    const dataBatch = predRows.map((pr, i) => ({ __k: srcKeys[i], __d: pr }));
 
     await client.query(
       `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)\n` +
-      `   SELECT $1, $2, $3 + (ord - 1)::int, elem\n` +
-      `     FROM jsonb_array_elements($4::jsonb) WITH ORDINALITY AS t(elem, ord)`,
-      [producedDatasetId, transactionId, written, JSON.stringify(dataBatch)],
+      `   SELECT $1, $2, (elem->>'__k')::int, elem->'__d'\n` +
+      `     FROM jsonb_array_elements($3::jsonb) AS t(elem)`,
+      [producedDatasetId, transactionId, JSON.stringify(dataBatch)],
     );
 
     written += rows.length;
@@ -261,9 +277,12 @@ async function ensureProducedDataset(args: EnsureArgs): Promise<string> {
   const { client, workspaceId, pipelineProjectId, deployedBy, modelNode, sourceDatasetId, versionId, outputSchema } = args;
 
   if (modelNode.producedDatasetId) {
+    // Workspace-scoped existence check (admin client → no RLS): a
+    // client-minted producedDatasetId that collided with a dataset in
+    // ANOTHER workspace must NOT be reused/truncated here.
     const exists = await client.query<{ id: string }>(
-      `SELECT id FROM datasets WHERE id = $1`,
-      [modelNode.producedDatasetId],
+      `SELECT id FROM datasets WHERE id = $1 AND workspace_id = $2`,
+      [modelNode.producedDatasetId, workspaceId],
     );
     if (exists.rows[0]) {
       await client.query(`DELETE FROM dataset_rows WHERE dataset_id = $1`, [modelNode.producedDatasetId]);
@@ -272,6 +291,11 @@ async function ensureProducedDataset(args: EnsureArgs): Promise<string> {
   }
 
   const { datasetId } = await createDatasetArtifact(client, {
+    // Reuse the id the canvas node minted at spawn (producedDatasetId)
+    // so the design-time wiring (downstream source_dataset_id) and the
+    // deployed datasets row are the same id. Falls back to a DB-minted
+    // id only for legacy nodes authored before id-at-spawn.
+    id: modelNode.producedDatasetId ?? undefined,
     workspaceId,
     projectId: pipelineProjectId,
     createdBy: deployedBy,

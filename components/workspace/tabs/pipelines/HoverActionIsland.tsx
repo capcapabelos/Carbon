@@ -20,7 +20,6 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import React, { useState } from 'react';
-import { Lightbulb } from 'lucide-react';
 import { usePipelineActions } from './pipelineActionsContext';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import styles from './pipelineCanvas.module.css';
@@ -34,7 +33,7 @@ import styles from './pipelineCanvas.module.css';
 // the glyph.
 const TRANSFORM_COLOR = '#7C3AED'; // violet-600
 const SPLIT_COLOR     = '#166534'; // green-800 ("verde bosque")
-const JOIN_COLOR      = '#14B8A6'; // teal-500 ("turquesa")
+const JOIN_COLOR      = '#166534'; // green-800 ("verde bosque", shared with Split)
 // Output family — both output subkinds (dataset / object_type)
 // share the same gold while inside the island. The kind-specific
 // family colours kick in once the artifact lands on the canvas
@@ -43,6 +42,7 @@ const JOIN_COLOR      = '#14B8A6'; // teal-500 ("turquesa")
 // competing hues at this small size.
 const OUTPUT_COLOR    = '#D97706'; // amber-600 ("dorado")
 const MODEL_COLOR     = '#8B5CF6'; // violet-500 — model family (matches PipelineModelNode)
+const CLAUDE_COLOR    = '#D97757'; // Claude brand orange (matches public/logos/claude.svg)
 
 type IslandMode = 'ops' | 'outputs';
 
@@ -138,8 +138,8 @@ export default function HoverActionIsland({
     { id: 'trained-model', icon: renderIconByName('learning', 14, MODEL_COLOR), label: 'Trained model',
       color: MODEL_COLOR,
       onClick: () => actions?.createModelForDataset?.(datasetId) },
-    { id: 'explain',       icon: <Lightbulb size={14} color={MODEL_COLOR} />, label: 'Explain',
-      color: MODEL_COLOR,
+    { id: 'explain',       icon: <img src="/logos/claude.svg" width={14} height={14} alt="" />, label: 'Explain',
+      color: CLAUDE_COLOR,
       onClick: () => actions?.explainForDataset?.(datasetId) },
     // Output click does NOT call an action — it flips the island into
     // outputs mode. Kept LAST so the data/model ops read top-to-bottom

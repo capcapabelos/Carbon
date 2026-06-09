@@ -9,8 +9,10 @@
 
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import styles from '../modelmanager.module.css';
+import { useFavoriteLocation } from '../../projects/useFavoriteLocation';
+import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import DataSourceStep from './DataSourceStep';
 import MetadataStep from './MetadataStep';
 import PropertiesStep from './PropertiesStep';
@@ -98,6 +100,9 @@ export default function CreateObjectWizard({
   });
   const [properties, setProperties] = useState<PropertyDef[]>([]);
   const [saveLocation, setSaveLocation] = useState<SaveLocation | null>(null);
+
+  const { favorite } = useFavoriteLocation(userId);
+  useEffect(() => { if (favorite && !saveLocation) setSaveLocation(favorite); }, [favorite, saveLocation]);
 
   const currentIdx = STEPS.findIndex(s => s.id === currentStep);
 
@@ -190,7 +195,7 @@ export default function CreateObjectWizard({
                 className={`${styles.wizFooterBtn} ${currentStep === 'location' ? styles.wizFooterBtnCreate : styles.wizFooterBtnPrimary}`}
                 onClick={handleNext} disabled={!canNext() || submitting}
               >
-                {submitting ? 'Creating…' : currentStep === 'location' ? 'Create' : 'Next'}
+                {submitting ? <ButtonSpinner /> : (currentStep === 'location' ? 'Create' : 'Next')}
               </button>
             </div>
           </div>

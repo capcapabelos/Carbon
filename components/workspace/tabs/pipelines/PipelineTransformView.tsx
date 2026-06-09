@@ -85,13 +85,19 @@ interface Props {
   /** Fires after the server confirms a rename; the parent re-fetches
    *  the row + upserts onto the canvas to refresh dependent surfaces. */
   onRenameCommit: () => void;
+  /** Fallback columns when the source dataset isn't a materialised row
+   *  yet — a model's predictions output, whose schema is design-time
+   *  known (seeded into the canvas cache) but whose datasets row is only
+   *  minted on first downstream commit. Preferred only when the network
+   *  fetch finds no schema, so a real dataset still wins. */
+  seedColumns?: SchemaColumn[];
 }
 
 
 export default function PipelineTransformView({
   datasetId, stack, onStackChange, onCommitStack, defaultOutputName,
   onPreviewStack, onGenerateParams, onClose,
-  transformPathId, artifactName, onRenameCommit,
+  transformPathId, artifactName, onRenameCommit, seedColumns,
 }: Props) {
   const [dataset, setDataset] = useState<DatasetRecord | null>(null);
   const [loading, setLoading] = useState(true);
@@ -155,7 +161,7 @@ export default function PipelineTransformView({
   }, [datasetId]);
 
   const display = dataset?.display_name || dataset?.name || '';
-  const columns: SchemaColumn[] = dataset?.schema ?? [];
+  const columns: SchemaColumn[] = dataset?.schema ?? seedColumns ?? [];
   const columnCount = columns.length || dataset?.column_count || 0;
 
   return (

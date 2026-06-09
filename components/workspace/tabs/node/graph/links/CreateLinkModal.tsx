@@ -18,6 +18,8 @@ import { toast } from 'sonner';
 import styles from './createLinkModal.module.css';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import CreateLinkTypeWizard from '@/components/workspace/tabs/modelmanager/objecttype/CreateLinkTypeWizard';
+import { cardinalityIconName, CARDINALITY_LABEL, orientCardinality } from '@/lib/ontology/cardinality';
+import DarkTooltip from '@/components/workspace/shared/DarkTooltip';
 
 // ─────────────────────────────────────────────────────────────────
 // TYPES
@@ -99,6 +101,7 @@ interface ResolvedLinkType {
   targetTypeColor: string;
   targetTypeIcon: string;
   displayName: string; // the relationship label for this direction
+  cardinality: string; // oriented source-object → target (flipped for reverse)
 }
 
 const HIDDEN_KEYS = new Set([
@@ -112,16 +115,6 @@ function detectJoinMethod(lt: LinkTypeRecord): 'fk' | 'join_table' | 'backing_ob
   if (meta?.join_method === 'backing_object') return 'backing_object';
   if (meta?.join_method === 'join_table') return 'join_table';
   return 'fk';
-}
-
-function cardinalityLabel(card: string): string {
-  switch (card) {
-    case 'one_to_one': return '1 : 1';
-    case 'one_to_many': return '1 : N';
-    case 'many_to_one': return 'N : 1';
-    case 'many_to_many': return 'M : N';
-    default: return card;
-  }
 }
 
 function joinMethodLabel(method: string): string {
@@ -170,7 +163,23 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
   useEffect(() => { loadLinkTypes(); }, [loadLinkTypes]);
 
   // ── Resolve link types into directional options ──
+  //
+  // A relationship is persisted as TWO reciprocal rows (forward "user →
+  // hangar" + reverse "hangar → user"), cross-referenced via metadata
+  // (reverse_link_id / reverse_of). Listing by objectTypeId returns both,
+  // and each is read from the source object's point of view: the forward
+  // row surfaces as a forward option, the reverse row as a reverse option
+  // — both pointing the same way (user → hangar). Rendering both would
+  // double-count a single relationship.
+  //
+  // So we drop the reverse option whenever its reciprocal forward partner
+  // is also in the list: every reciprocal pair has exactly one row with
+  // the source object's type as source, and that row carries the label and
+  // cardinality already oriented from the source's perspective. Standalone
+  // reverse rows (auto-detected / backing FKs with no reciprocal) are kept
+  // and their cardinality is flipped so it reads correctly outward.
   const resolvedLinkTypes = useMemo((): ResolvedLinkType[] => {
+    const byId = new Map(linkTypes.map(lt => [lt.id, lt] as const));
     const result: ResolvedLinkType[] = [];
     for (const lt of linkTypes) {
       // Forward: source object's type is the source of the link type
@@ -183,10 +192,16 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
           targetTypeColor: lt.target_type_color || '#6b7280',
           targetTypeIcon: lt.target_type_icon || 'cube',
           displayName: lt.display_name || lt.name,
+          cardinality: lt.cardinality,
         });
       }
       // Reverse: source object's type is the target of the link type
       if (lt.target_type_id === sourceNode.objectTypeId) {
+        // Skip when the reciprocal forward partner is present — it already
+        // represents this relationship oriented from the source's side.
+        const partnerId = lt.metadata?.reverse_of || lt.metadata?.reverse_link_id;
+        const partner = partnerId ? byId.get(partnerId) : undefined;
+        if (partner && partner.source_type_id === sourceNode.objectTypeId) continue;
         result.push({
           linkType: lt,
           direction: 'reverse',
@@ -195,6 +210,7 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
           targetTypeColor: lt.source_type_color || '#6b7280',
           targetTypeIcon: lt.source_type_icon || 'cube',
           displayName: lt.metadata?.reverse_display_name || lt.display_name || lt.name,
+          cardinality: orientCardinality(lt.cardinality, false),
         });
       }
     }
@@ -522,13 +538,12 @@ export default function CreateLinkModal({ userId, sourceNode, onClose, onLinkCre
                     </div>
                   </div>
 
-                  {/* Badges */}
-                  <span className={styles.badge} style={{
-                    background: 'var(--ws-bg-subtle, rgba(0,0,0,0.04))',
-                    color: 'var(--ws-text-tertiary, #8b949e)',
-                  }}>
-                    {cardinalityLabel(linkType.cardinality)}
-                  </span>
+                  {/* Cardinality — canonical Blueprint glyph + regulation dark tooltip */}
+                  <DarkTooltip label={CARDINALITY_LABEL[resolved.cardinality] || resolved.cardinality}>
+                    <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0, color: 'var(--ws-text-tertiary, #8b949e)' }}>
+                      {renderIconByName(cardinalityIconName(resolved.cardinality), 16, 'var(--ws-text-tertiary, #8b949e)')}
+                    </span>
+                  </DarkTooltip>
                   <span className={styles.badge} style={{
                     background: method === 'fk' ? 'rgba(45,114,210,0.08)' : method === 'join_table' ? 'rgba(35,133,81,0.08)' : 'rgba(191,135,0,0.08)',
                     color: method === 'fk' ? '#2d72d2' : method === 'join_table' ? '#238551' : '#bf8700',

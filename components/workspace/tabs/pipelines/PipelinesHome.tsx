@@ -174,7 +174,7 @@ export default function PipelinesHome({ rows, loading, error, onNew, onRetry, on
 
   return (
     <div className={styles.appFrame}>
-      <AppTopBar icon="flow-branch" iconColor="#3b82f6" title="Pipelines" shadedIcon />
+      <AppTopBar icon="flow-branch" iconColor="#3b82f6" title="Pipeline Builder" shadedIcon />
       <div className={styles.shell}>{content}</div>
     </div>
   );

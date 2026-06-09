@@ -14,6 +14,7 @@ import { resolveColor } from '@/components/workspace/tabs/modelmanager/objecttyp
 import { FileTypeIcon } from '@/components/workspace/tabs/projects/FileTypeIcon';
 import { SERVICE_ICON_MAP } from '@/lib/nodes/service-utils';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
+import { useWorkspace, RecentItemIcon, RECENT_COLORS, type RecentItem } from '@/components/workspace/WorkspaceShell';
 
 // ─────────────────────────────────────────────────────────────────
 // TYPES
@@ -23,8 +24,6 @@ interface LineageCategory {
   id: string;
   label: string;
   icon: string;
-  iconColor: string;
-  description: string;
 }
 
 interface DatasetRecord {
@@ -90,11 +89,14 @@ interface ProjectFileRecord {
 // ─────────────────────────────────────────────────────────────────
 
 const CATEGORIES: LineageCategory[] = [
-  { id: 'object_types', label: 'Object Types',    icon: 'cube',            iconColor: '#E07B39', description: 'Trace lineage for semantic model entities' },
-  { id: 'action_types', label: 'Action Types',    icon: 'take-action',     iconColor: '#5c7080', description: 'Declarative operations over the model' },
-  { id: 'data_sources', label: 'Data Sources',     icon: 'data-cloud',      iconColor: '#2d72d2', description: 'Credentials and connected services' },
-  { id: 'datasets',     label: 'Datasets',         icon: 'th',              iconColor: '#2D8659', description: 'Ingested tables, files, and syncs' },
-  { id: 'projects',     label: 'Projects & Files', icon: 'folder-open',     iconColor: '#E8A838', description: 'Saved graphs, reports, and assets' },
+  { id: 'object_types', label: 'Object Types',    icon: 'cube' },
+  { id: 'action_types', label: 'Action Types',    icon: 'take-action' },
+  { id: 'data_sources', label: 'Data Sources',    icon: 'data-cloud' },
+  { id: 'datasets',     label: 'Datasets',        icon: 'th' },
+  { id: 'projects',     label: 'All projects',    icon: 'projects' },
+  { id: 'recent_files', label: 'Recent files',    icon: 'history' },
+  { id: 'favorites',    label: 'Favorites',       icon: 'star' },
+  { id: 'shared',       label: 'Shared with you', icon: 'people' },
 ];
 
 const DS_COLOR = '#2D8659';
@@ -197,6 +199,60 @@ export interface LineageItemSelection {
   meta?: Record<string, any>;
 }
 
+// Recents are navigation history of MANY kinds, but only those that map to a
+// first-class lineage artifact can be pushed to the canvas (mirrors GraphEditor's
+// ARTIFACT_TYPES). The rest return null → rendered disabled / unselectable.
+function recentToLineage(r: RecentItem): LineageItemSelection | null {
+  const ds = r.nav?.deepState || {};
+  const name = r.label;
+  switch (r.iconType) {
+    case 'object_type': {
+      const id = ds.objectTypeId || ds.typeId;
+      return id ? { type: 'object_type', id, name, icon: r.iconName || 'cube', color: r.color || '#2d72d2' } : null;
+    }
+    case 'dataset': {
+      const id = ds.selectedDatasetId || ds.datasetId;
+      return id ? { type: 'dataset', id, name, icon: 'th', color: r.color || '#2D8659', meta: { file_id: ds.fileId, project_id: ds.projectId } } : null;
+    }
+    case 'source': {
+      const id = ds.sourceId || ds.credentialId || ds.id;
+      return id ? { type: 'data_source', id, name, icon: 'data-cloud', color: r.color || '#2d72d2', meta: { service_type: ds.serviceType || ds.service } } : null;
+    }
+    case 'action_type': {
+      const id = ds.actionTypeId;
+      return id ? { type: 'action_type', id, name, icon: r.iconName || 'take-action', color: r.color || '#E07B39' } : null;
+    }
+    // Canvas / Graphs artifacts (iconType 'lineage' / 'graph') are intentionally
+    // NOT addable to a canvas, so they never become selectable recents.
+    default:
+      return null;
+  }
+}
+
+// A project_file (browsed or favourited) → a canvas `file` selection.
+// handleLineageSelect resolves the concrete artifact from meta.file_type
+// (source→credential, sync→sync, …). Only call for PUSHABLE_FILE_TYPES.
+function fileToLineageSelection(f: { id: string; name: string; type: string; project_id?: string; source_id?: string; metadata?: any }): LineageItemSelection {
+  const cfg = FILE_TYPE_ICONS[f.type] || { bp: 'document', color: '#78909C' };
+  return {
+    type: 'file', id: f.id, name: f.name,
+    icon: f.metadata?.icon || cfg.bp, color: f.metadata?.color || cfg.color,
+    meta: {
+      file_type: f.type,
+      project_id: f.project_id,
+      source_id: f.source_id,
+      provider: f.metadata?.provider,
+      base_model: f.metadata?.base_model,
+      model_family: f.metadata?.model_family,
+      icon: f.metadata?.icon,
+      color: f.metadata?.color,
+      ...((f.type === 'source' || f.type === 'sync') && f.metadata?.service ? { service_type: f.metadata.service } : {}),
+      ...(f.type === 'training_run' && f.metadata?.data_sources ? { data_sources: f.metadata.data_sources } : {}),
+      ...(f.type === 'trained_model' && f.metadata?.training_run_id ? { training_run_id: f.metadata.training_run_id } : {}),
+    },
+  };
+}
+
 interface Props {
   open: boolean;
   onClose: () => void;
@@ -209,6 +265,14 @@ interface Props {
 // ─────────────────────────────────────────────────────────────────
 
 export default function LineageSidebar({ open, onClose, userId, onSelectItem }: Props) {
+  const { recents } = useWorkspace();
+  // Deeper DB-backed recents (beyond the main 30) so Recent files can reach up
+  // to 30 artifact-eligible items the main list has already dropped. null until
+  // fetched; falls back to the client store (e.g. personal / no-workspace mode).
+  const [recentsDeep, setRecentsDeep] = useState<RecentItem[] | null>(null);
+  // Favourites = artifact-eligible pinned project_files.
+  const [favorites, setFavorites] = useState<ProjectFileRecord[]>([]);
+  const [loadingFav, setLoadingFav] = useState(false);
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
 
   // ── Dataset state ──
@@ -334,6 +398,34 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
     }
   }, [userId]);
 
+  // ── Fetch the deeper recents history for the artifact-eligible Recent files ──
+  const fetchRecentsDeep = useCallback(async () => {
+    try {
+      const res = await fetch('/api/recents?limit=200');
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json.data)) setRecentsDeep(json.data);
+      }
+    } catch { /* personal / no-workspace mode — fall back to the client store */ }
+  }, []);
+
+  // ── Fetch favourites (pinned project_files) — only artifact-eligible kept ──
+  const fetchFavorites = useCallback(async () => {
+    if (!userId) return;
+    setLoadingFav(true);
+    try {
+      const res = await fetch(`/api/projects?userId=${encodeURIComponent(userId)}&filter=pinned`);
+      if (res.ok) {
+        const json = await res.json();
+        setFavorites((json.files || []).filter((f: ProjectFileRecord) => PUSHABLE_FILE_TYPES.has(f.type)));
+      }
+    } catch (err) {
+      console.error('[LineageSidebar] fetch favorites:', err);
+    } finally {
+      setLoadingFav(false);
+    }
+  }, [userId]);
+
   // ── Fetch files at current level ──
   const fetchProjFiles = useCallback(async (projectId: string, parentId?: string | null) => {
     if (!userId) return;
@@ -398,11 +490,13 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
     if (activeCategory === 'data_sources' && credentials.length === 0) fetchCredentials();
     if (activeCategory === 'action_types' && actionTypes.length === 0) fetchActionTypes();
     if (activeCategory === 'projects' && projects.length === 0) fetchProjects();
-  }, [activeCategory, datasets.length, fetchDatasets, objectTypes.length, fetchObjectTypes, credentials.length, fetchCredentials, actionTypes.length, fetchActionTypes, projects.length, fetchProjects]);
+    if (activeCategory === 'recent_files' && recentsDeep === null) fetchRecentsDeep();
+    if (activeCategory === 'favorites' && favorites.length === 0) fetchFavorites();
+  }, [activeCategory, datasets.length, fetchDatasets, objectTypes.length, fetchObjectTypes, credentials.length, fetchCredentials, actionTypes.length, fetchActionTypes, projects.length, fetchProjects, recentsDeep, fetchRecentsDeep, favorites.length, fetchFavorites]);
 
   // Reset when closed
   useEffect(() => {
-    if (!open) { setActiveCategory(null); setDsSearch(''); setOtSearch(''); setSrcSearch(''); setAtSearch(''); setProjSearch(''); }
+    if (!open) { setActiveCategory(null); setDsSearch(''); setOtSearch(''); setSrcSearch(''); setAtSearch(''); setProjSearch(''); setRecentsDeep(null); setFavorites([]); }
   }, [open]);
 
   const filteredDatasets = useMemo(() => {
@@ -445,7 +539,35 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
     );
   }, [credentials, srcSearch]);
 
-  if (!open) return null;
+  // ── Expand/collapse animation (mirrors the Object Explorer home pane) ──
+  // Keep the sidebar mounted through the exit so the collapse animates too:
+  // `render` controls mount; `shown` drives the width/opacity transition.
+  const [render, setRender] = useState(open);
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (open) {
+      setRender(true);
+      // Double rAF: paint the collapsed (width 0) state once before opening,
+      // otherwise the entry transition is skipped.
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => { raf2 = requestAnimationFrame(() => setShown(true)); });
+      return () => { cancelAnimationFrame(raf1); cancelAnimationFrame(raf2); };
+    }
+    setShown(false);
+    const tm = setTimeout(() => setRender(false), 300);
+    return () => clearTimeout(tm);
+  }, [open]);
+
+  if (!render) return null;
+
+  // Same easing + timing as the Object Explorer pane (tokens.EASE).
+  const ANIM_EASE = 'cubic-bezier(0.25, 0.1, 0.25, 1)';
+  const animStyle: React.CSSProperties = {
+    width: shown ? 380 : 0,
+    opacity: shown ? 1 : 0,
+    transition: `width 0.3s ${ANIM_EASE}, opacity 0.24s ${ANIM_EASE}`,
+    overflow: 'hidden',
+  };
 
   // ── Back to categories ──
   const handleBack = () => { setActiveCategory(null); setDsSearch(''); setOtSearch(''); setSrcSearch(''); setAtSearch(''); setProjSearch(''); setProjNav(null); setProjFiles([]); };
@@ -466,14 +588,14 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
       const filteredItems = projSearch ? items.filter(f => f.name.toLowerCase().includes(searchQ)) : items;
 
       return (
-        <div className={styles.lineageSidebar}>
+        <div className={styles.lineageSidebar} style={animStyle}>
           <div className={styles.lineageSidebarHeader}>
             <div className={styles.lineageSidebarTitle}>
               <button className={styles.lineageSidebarBack} onClick={projGoBack}>
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
               </button>
-              {renderIconByName('folder-open', 16, PROJ_COLOR)}
-              <span>Projects & Files</span>
+              {renderIconByName('projects', 16, PROJ_COLOR)}
+              <span>All projects</span>
             </div>
             <button className={styles.lineageSidebarClose} onClick={onClose}>
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4l8 8M12 4l-8 8" /></svg>
@@ -537,31 +659,10 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
                   const pushable = PUSHABLE_FILE_TYPES.has(f.type);
                   return (
                     <button key={f.id} className={styles.lineageItemRow}
-                      onClick={pushable ? () => onSelectItem?.({
-                        type: 'file', id: f.id, name: f.name,
-                        icon: f.metadata?.icon || cfg.bp, color: f.metadata?.color || cfg.color,
-                        meta: {
-                          file_type: f.type,
-                          project_id: f.project_id,
-                          source_id: f.source_id,
-                          provider: f.metadata?.provider,
-                          base_model: f.metadata?.base_model,
-                          model_family: f.metadata?.model_family,
-                          icon: f.metadata?.icon,
-                          color: f.metadata?.color,
-                          ...((f.type === 'source' || f.type === 'sync') && f.metadata?.service
-                            ? { service_type: f.metadata.service }
-                            : {}),
-                          // Lineage parent references — needed by probeDirections
-                          // metadata fallback when the relation cache hasn't loaded yet.
-                          ...(f.type === 'training_run' && f.metadata?.data_sources
-                            ? { data_sources: f.metadata.data_sources }
-                            : {}),
-                          ...(f.type === 'trained_model' && f.metadata?.training_run_id
-                            ? { training_run_id: f.metadata.training_run_id }
-                            : {}),
-                        }
-                      }) : undefined}
+                      onClick={pushable ? () => onSelectItem?.(fileToLineageSelection({
+                        id: f.id, name: f.name, type: f.type,
+                        project_id: f.project_id, source_id: f.source_id, metadata: f.metadata,
+                      })) : undefined}
                       style={pushable ? undefined : { opacity: 0.55, cursor: 'not-allowed' }}
                       title={pushable ? undefined : 'Not yet supported as a lineage artifact'}
                       aria-disabled={!pushable}
@@ -590,14 +691,14 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
 
     // ── Project list (root level) ──
     return (
-      <div className={styles.lineageSidebar}>
+      <div className={styles.lineageSidebar} style={animStyle}>
         <div className={styles.lineageSidebarHeader}>
           <div className={styles.lineageSidebarTitle}>
             <button className={styles.lineageSidebarBack} onClick={handleBack}>
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
             </button>
-            {renderIconByName('folder-open', 16, PROJ_COLOR)}
-            <span>Projects & Files</span>
+            {renderIconByName('projects', 16, PROJ_COLOR)}
+            <span>All projects</span>
           </div>
           <button className={styles.lineageSidebarClose} onClick={onClose}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4l8 8M12 4l-8 8" /></svg>
@@ -641,7 +742,7 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
   // ═══ ACTION TYPES LIST VIEW ═══
   if (activeCategory === 'action_types') {
     return (
-      <div className={styles.lineageSidebar}>
+      <div className={styles.lineageSidebar} style={animStyle}>
         <div className={styles.lineageSidebarHeader}>
           <div className={styles.lineageSidebarTitle}>
             <button className={styles.lineageSidebarBack} onClick={handleBack}>
@@ -719,7 +820,7 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
   // ═══ DATA SOURCES LIST VIEW ═══
   if (activeCategory === 'data_sources') {
     return (
-      <div className={styles.lineageSidebar}>
+      <div className={styles.lineageSidebar} style={animStyle}>
         <div className={styles.lineageSidebarHeader}>
           <div className={styles.lineageSidebarTitle}>
             <button className={styles.lineageSidebarBack} onClick={handleBack}>
@@ -778,13 +879,13 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
   if (activeCategory === 'object_types') {
     const OT_COLOR = '#E07B39';
     return (
-      <div className={styles.lineageSidebar}>
+      <div className={styles.lineageSidebar} style={animStyle}>
         <div className={styles.lineageSidebarHeader}>
           <div className={styles.lineageSidebarTitle}>
             <button className={styles.lineageSidebarBack} onClick={handleBack}>
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
             </button>
-            {renderIconByName('cube', 16, OT_COLOR)}
+            {renderIconByName('cube', 16, OT_COLOR, true)}
             <span>Object Types</span>
           </div>
           <button className={styles.lineageSidebarClose} onClick={onClose}>
@@ -838,7 +939,7 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
   // ═══ DATASET LIST VIEW ═══
   if (activeCategory === 'datasets') {
     return (
-      <div className={styles.lineageSidebar}>
+      <div className={styles.lineageSidebar} style={animStyle}>
         <div className={styles.lineageSidebarHeader}>
           <div className={styles.lineageSidebarTitle}>
             <button className={styles.lineageSidebarBack} onClick={handleBack}>
@@ -902,9 +1003,147 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
     );
   }
 
+  // ═══ RECENT FILES VIEW ═══
+  // Loads the workspace recents. Only recents that map to a first-class lineage
+  // artifact are selectable; the rest render greyed-out / unselectable.
+  if (activeCategory === 'recent_files') {
+    return (
+      <div className={styles.lineageSidebar} style={animStyle}>
+        <div className={styles.lineageSidebarHeader}>
+          <div className={styles.lineageSidebarTitle}>
+            <button className={styles.lineageSidebarBack} onClick={handleBack}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
+            </button>
+            {renderIconByName('history', 16, 'var(--ws-text-secondary, #5c7080)')}
+            <span>Recent files</span>
+          </div>
+          <button className={styles.lineageSidebarClose} onClick={onClose}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </div>
+
+        <div className={styles.lineageSidebarBody}>
+          {(() => {
+            // Pull from the deeper DB history (up to 200) so we can fill up to
+            // 30 artifact-eligible items the main 30-list has dropped; fall back
+            // to the client store until/unless the deep fetch lands.
+            const source = recentsDeep ?? recents;
+            const items = source
+              .map(r => ({ r, sel: recentToLineage(r) }))
+              .filter((x): x is { r: RecentItem; sel: LineageItemSelection } => x.sel !== null)
+              .slice(0, 30);
+            if (items.length === 0) {
+              return (
+                <div className={styles.lineageSidebarEmpty}>
+                  {renderIconByName('history', 28, 'var(--ws-text-quaternary, #c9d1d9)')}
+                  <span>No recent items</span>
+                </div>
+              );
+            }
+            return items.map(({ r, sel }) => {
+              const color = r.color || RECENT_COLORS[r.iconType] || '#607D8B';
+              return (
+                <button key={r.key} className={styles.lineageItemRow} onClick={() => onSelectItem?.(sel)}>
+                  <div className={styles.lineageItemIcon} style={{ background: `${color}14` }}>
+                    <RecentItemIcon iconType={r.iconType} iconName={r.iconName} color={color} size={16} />
+                  </div>
+                  <div className={styles.lineageItemInfo}>
+                    <div className={styles.lineageItemName}>{r.label}</div>
+                    <div className={styles.lineageItemMeta}>{r.path}</div>
+                  </div>
+                  <svg className={styles.lineageCategoryChevron} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg>
+                </button>
+              );
+            });
+          })()}
+        </div>
+      </div>
+    );
+  }
+
+  // ═══ FAVORITES VIEW ═══
+  // Pinned project_files, filtered to artifact-eligible kinds (fetchFavorites).
+  // Any item can be favourited, but only the convertible ones are listed here.
+  if (activeCategory === 'favorites') {
+    return (
+      <div className={styles.lineageSidebar} style={animStyle}>
+        <div className={styles.lineageSidebarHeader}>
+          <div className={styles.lineageSidebarTitle}>
+            <button className={styles.lineageSidebarBack} onClick={handleBack}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
+            </button>
+            {renderIconByName('star', 16, 'var(--ws-text-secondary, #5c7080)')}
+            <span>Favorites</span>
+          </div>
+          <button className={styles.lineageSidebarClose} onClick={onClose}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </div>
+
+        <div className={styles.lineageSidebarBody}>
+          {loadingFav ? (
+            <div className={styles.lineageSidebarEmpty}>
+              <div className={styles.spinner} style={{ width: 18, height: 18, borderWidth: 2 }} />
+              <span>Loading favorites...</span>
+            </div>
+          ) : favorites.length === 0 ? (
+            <div className={styles.lineageSidebarEmpty}>
+              {renderIconByName('star', 28, 'var(--ws-text-quaternary, #c9d1d9)')}
+              <span>No artifact-eligible favorites</span>
+            </div>
+          ) : (
+            favorites.map(f => {
+              const cfg = FILE_TYPE_ICONS[f.type] || { bp: 'document', color: '#78909C' };
+              const color = f.metadata?.color || cfg.color;
+              return (
+                <button key={f.id} className={styles.lineageItemRow} onClick={() => onSelectItem?.(fileToLineageSelection(f))}>
+                  <div className={styles.lineageItemIcon} style={{ background: `${color}14` }}>
+                    <FileTypeIcon type={f.type} metadata={f.metadata} size={16} />
+                  </div>
+                  <div className={styles.lineageItemInfo}>
+                    <div className={styles.lineageItemName}>{f.name}</div>
+                    <div className={styles.lineageItemMeta}>{f.type.replace(/_/g, ' ')}</div>
+                  </div>
+                  <svg className={styles.lineageCategoryChevron} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ═══ SHARED (stub) — content lands in a follow-up iteration ═══
+  if (activeCategory === 'shared') {
+    const cat = CATEGORIES.find(c => c.id === activeCategory)!;
+    return (
+      <div className={styles.lineageSidebar} style={animStyle}>
+        <div className={styles.lineageSidebarHeader}>
+          <div className={styles.lineageSidebarTitle}>
+            <button className={styles.lineageSidebarBack} onClick={handleBack}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
+            </button>
+            {renderIconByName(cat.icon, 16, 'var(--ws-text-secondary, #5c7080)')}
+            <span>{cat.label}</span>
+          </div>
+          <button className={styles.lineageSidebarClose} onClick={onClose}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </div>
+        <div className={styles.lineageSidebarBody}>
+          <div className={styles.lineageSidebarEmpty}>
+            {renderIconByName(cat.icon, 28, 'var(--ws-text-quaternary, #c9d1d9)')}
+            <span>Coming soon</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // ═══ CATEGORIES VIEW (default) ═══
   return (
-    <div className={styles.lineageSidebar}>
+    <div className={styles.lineageSidebar} style={animStyle}>
       <div className={styles.lineageSidebarHeader}>
         <div className={styles.lineageSidebarTitle}>
           {renderIconByName('data-lineage', 16, '#2d72d2')}
@@ -917,15 +1156,9 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
 
       <div className={styles.lineageSidebarBody}>
         {CATEGORIES.map(cat => (
-          <button key={cat.id} className={styles.lineageCategoryCard} onClick={() => handleCategoryClick(cat.id)}>
-            <div className={styles.lineageCategoryIcon} style={{ background: `${cat.iconColor}14` }}>
-              {renderIconByName(cat.icon, 20, cat.iconColor)}
-            </div>
-            <div className={styles.lineageCategoryInfo}>
-              <div className={styles.lineageCategoryLabel}>{cat.label}</div>
-              <div className={styles.lineageCategoryDesc}>{cat.description}</div>
-            </div>
-            <svg className={styles.lineageCategoryChevron} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg>
+          <button key={cat.id} className={styles.lineageMenuRow} onClick={() => handleCategoryClick(cat.id)}>
+            <span className={styles.lineageMenuIcon}>{renderIconByName(cat.icon, 16)}</span>
+            <span className={styles.lineageMenuLabel}>{cat.label}</span>
           </button>
         ))}
       </div>

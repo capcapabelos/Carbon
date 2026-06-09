@@ -7,6 +7,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import s from './actionwizard.module.css';
 import { renderIconByName } from '../objecttype/IconColorPicker';
+import { ObjectTypeStatusIcon } from '../objecttype/objectTypeStatus';
 import type { SelectedObjectType } from './mapping/types';
 
 interface Props {
@@ -72,12 +73,7 @@ export default function ObjectTypeSelector({ value, onChange, style }: Props) {
           <>
             <span className={s.otBtnIcon}>{renderIconByName(value.icon, 16, value.color)}</span>
             <span className={s.otBtnName}>{value.name}</span>
-            {value.status === 'draft' && (
-              <span className={s.otBadge}>
-                {renderIconByName('lab-test', 11, '#B86E00')}
-                Experimental
-              </span>
-            )}
+            <ObjectTypeStatusIcon status={value.status} size={12} />
             <span className={s.otBtnClear} onClick={handleClear} title="Clear">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
             </span>
@@ -101,12 +97,7 @@ export default function ObjectTypeSelector({ value, onChange, style }: Props) {
               <div key={ot.id} className={s.otItem} onClick={() => handleSelect(ot)}>
                 <span className={s.otBtnIcon}>{renderIconByName(ot.icon, 16, ot.color)}</span>
                 <span className={s.otItemName}>{ot.name}</span>
-                {ot.status === 'draft' && (
-                  <span className={s.otBadge}>
-                    {renderIconByName('lab-test', 11, '#B86E00')}
-                    Experimental
-                  </span>
-                )}
+                <ObjectTypeStatusIcon status={ot.status} size={13} style={{ marginLeft: 'auto' }} />
               </div>
             ))
           )}

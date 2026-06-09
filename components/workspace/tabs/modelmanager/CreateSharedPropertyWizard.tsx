@@ -9,12 +9,15 @@
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
-import React, { useState, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import styles from './modelmanager.module.css';
 import sp from './sharedproperty.module.css';
 import { renderIconByName, renderDataTypeIcon, BASE_TYPES } from './objecttype/IconColorPicker';
 import ProjectLocationPicker, { type LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
+import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
+import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 
 // ── Types ──
 export interface SharedPropertyConfig {
@@ -87,6 +90,9 @@ export default function CreateSharedPropertyWizard({ userId, onClose, onComplete
   // Save location
   const [saveLocation, setSaveLocation] = useState<SharedPropertyConfig['saveLocation']>(null);
   const [showPicker, setShowPicker] = useState(false);
+
+  const { favorite } = useFavoriteLocation(userId);
+  useEffect(() => { if (favorite && !saveLocation) setSaveLocation(favorite); }, [favorite, saveLocation]);
 
   // Dropdowns
   const [baseOpen, setBaseOpen] = useState(false);
@@ -322,9 +328,7 @@ export default function CreateSharedPropertyWizard({ userId, onClose, onComplete
                     <div className={styles.locationDisplay}>
                       {saveLocation ? (
                         <div className={styles.locationSelected}>
-                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-                            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-                          </svg>
+                          <FolderChipIcon folderId={saveLocation.folderId} />
                           <span className={styles.locationName}>{saveLocation.folderPath || saveLocation.projectName}</span>
                         </div>
                       ) : (
@@ -337,9 +341,7 @@ export default function CreateSharedPropertyWizard({ userId, onClose, onComplete
                       )}
                     </div>
                     <button className={styles.locationBrowseBtn} onClick={() => setShowPicker(true)}>
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-                        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-                      </svg>
+                      <FolderChipIcon size={14} />
                       Select folder
                     </button>
                   </div>
@@ -355,7 +357,7 @@ export default function CreateSharedPropertyWizard({ userId, onClose, onComplete
                 onClick={handleNext}
                 disabled={(isLast ? !canCreate : !canAdvance) || submitting}
               >
-                {submitting ? 'Creating…' : isLast ? 'Create' : 'Next'}
+                {submitting ? <ButtonSpinner /> : (isLast ? 'Create' : 'Next')}
               </button>
             </div>
           </div>

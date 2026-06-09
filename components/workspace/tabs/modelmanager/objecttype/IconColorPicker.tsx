@@ -11,12 +11,16 @@
 
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import { BP_ICONS_16, BP_ICON_GROUPS } from './blueprintIcons.generated';
 
 // ═══════════════════════════════════════════════════
 // BLUEPRINT SVG PATHS (extracted from @blueprintjs/icons 16px grid)
 // ═══════════════════════════════════════════════════
 
-export const BP: Record<string, string[]> = {
+// Hand-curated entries (verbatim Blueprint paths, some from versions/names not in
+// the pinned package). These take precedence over the generated set on key clash,
+// so existing icon appearances never change.
+const BP_CURATED: Record<string, string[]> = {
   "regression-chart": ["M13 6.5c0 .83.67 1.5 1.5 1.5S16 7.33 16 6.5 15.33 5 14.5 5 13 5.67 13 6.5zM8.5 5c.83 0 1.5-.67 1.5-1.5S9.33 2 8.5 2 7 2.67 7 3.5 7.67 5 8.5 5zM9 9.5c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5S11.33 8 10.5 8 9 8.67 9 9.5zM4.5 8C5.33 8 6 7.33 6 6.5S5.33 5 4.5 5 3 5.67 3 6.5 3.67 8 4.5 8zM15 12H3.26l12.03-8.59-.58-.81L2 11.67V3c0-.55-.45-1-1-1s-1 .45-1 1v10c0 .55.45 1 1 1h14c.55 0 1-.45 1-1s-.45-1-1-1z"],
 "timeline-events": ["M8 11H7v1h1v-1zm-4 0H3v1h1v-1zm7-8c.6 0 1-.5 1-1V1c0-.5-.4-1-1-1s-1 .5-1 1v1c0 .5.5 1 1 1zM4 3c.5 0 1-.5 1-1V1c0-.5-.5-1-1-1S3 .5 3 1v1c0 .5.5 1 1 1zm10-2h-1v1c0 1.1-.9 2-2 2s-2-.9-2-2V1H6v1c0 1.1-.9 2-2 2s-2-.9-2-2V1H1c-.5 0-1 .5-1 1v12c0 .5.5 1 1 1h13c.6 0 1-.5 1-1V2c0-.5-.4-1-1-1zM5 13H2v-3h3v3zm0-4H2V6h3v3zm4 4H6v-3h3v3zm0-4H6V6h3v3zm4 4h-3v-3h3v3zm0-4h-3V6h3v3zm-1-2h-1v1h1V7z"],
 "learning": ["M8.441 1.104a.985.985 0 00-.882 0L.365 5c-.487.253-.487.747 0 1L7.56 9.896a.985.985 0 00.882 0L15.635 6c.487-.253.487-.747 0-1L8.44 1.104z","M14 5.5l.016 4.514c.002.548.447.99.994.99a.99.99 0 00.99-.99V5.5h-2zM3.371 9.047l4.387 2.432a.5.5 0 00.485 0l4.39-2.432a.25.25 0 01.371.218v2.955a.25.25 0 01-.134.222l-4.635 2.436a.5.5 0 01-.466 0l-4.635-2.436A.25.25 0 013 12.22V9.265a.25.25 0 01.371-.218z"],
@@ -117,6 +121,9 @@ export const BP: Record<string, string[]> = {
   // (16px grid). Reads as: small dot · pill capsule · small dot,
   // the canonical 1:1 cardinality glyph.
   "one-to-one": ["M2 8a1 1 0 102 0 1 1 0 00-2 0m3.83-1h4.34a3.001 3.001 0 110 2H5.83a3.001 3.001 0 110-2M13 7a1 1 0 100 2 1 1 0 000-2"],
+  "one-to-many": ["M14 3a1 1 0 11-2 0 1 1 0 012 0zm-3.726 1.254a3 3 0 10-.17-2.039 5.467 5.467 0 00-.51.158c-1.076.394-2.237 1.242-2.575 2.93-.161.809-.664 1.211-1.293 1.443a3 3 0 100 2.508c.629.232 1.132.634 1.293 1.442.338 1.69 1.499 2.537 2.575 2.93.17.063.342.115.51.159a3.001 3.001 0 10.17-2.04c-.629-.231-1.132-.633-1.293-1.441C8.765 9.228 8.216 8.494 7.568 8c.648-.493 1.197-1.228 1.413-2.304.161-.808.664-1.21 1.293-1.442zM13 14a1 1 0 110-2 1 1 0 010 2zM4 8a1 1 0 10-2 0 1 1 0 002 0z"],
+  "many-to-one": ["M3 2a1 1 0 100 2 1 1 0 000-2zm0-2c1.385 0 2.551.94 2.896 2.215.168.044.34.096.51.158 1.076.394 2.237 1.242 2.575 2.93.161.809.664 1.211 1.293 1.443a3 3 0 110 2.508c-.629.232-1.132.634-1.293 1.442-.338 1.69-1.499 2.537-2.575 2.93a5.436 5.436 0 01-.51.159A3.001 3.001 0 010 13a3 3 0 015.726-1.254c.629-.232 1.132-.634 1.293-1.442.216-1.076.765-1.81 1.413-2.304-.648-.493-1.197-1.228-1.413-2.304-.161-.808-.664-1.21-1.293-1.442A3 3 0 113 0zm1 13a1 1 0 10-2 0 1 1 0 002 0zm8-5a1 1 0 102 0 1 1 0 00-2 0z"],
+  "many-to-many": ["M3 3a1 1 0 100 2 1 1 0 000-2zm3 1c0 .047-.001.094-.003.14.255.081.538.209.832.41.406.28.8.676 1.171 1.225.37-.549.765-.945 1.171-1.224a3.14 3.14 0 01.832-.411 3 3 0 11.77 1.87 1.038 1.038 0 00-.47.19c-.291.2-.752.672-1.227 1.8.475 1.128.936 1.6 1.227 1.8.183.126.336.173.47.19a3 3 0 11-.77 1.87 3.141 3.141 0 01-.832-.41c-.406-.28-.8-.676-1.171-1.225-.37.549-.765.945-1.171 1.224-.294.202-.577.33-.832.411a3 3 0 11-.77-1.87c.134-.017.287-.064.47-.19.291-.2.752-.672 1.227-1.8-.475-1.128-.936-1.6-1.227-1.8a1.038 1.038 0 00-.47-.19A3 3 0 116 4zm6 0a1 1 0 112 0 1 1 0 01-2 0zm-9 7a1 1 0 100 2 1 1 0 000-2zm9 1a1 1 0 112 0 1 1 0 01-2 0z"],
   "link": ["M4.99 11.99c.28 0 .53-.11.71-.29l6-6a1.003 1.003 0 00-1.42-1.42l-6 6a1.003 1.003 0 00.71 1.71m3.85-2.02L6.4 12.41l-1 1-.01-.01c-.36.36-.85.6-1.4.6-1.1 0-2-.9-2-2 0-.55.24-1.04.6-1.4l-.01-.01 1-1 2.44-2.44c-.33-.1-.67-.16-1.03-.16-1.1 0-2.09.46-2.81 1.19l-.02-.02-1 1 .02.02c-.73.72-1.19 1.71-1.19 2.81 0 2.21 1.79 4 4 4 1.1 0 2.09-.46 2.81-1.19l.02.02 1-1-.02-.02c.73-.72 1.19-1.71 1.19-2.81 0-.35-.06-.69-.15-1.02m7.15-5.98c0-2.21-1.79-4-4-4-1.1 0-2.09.46-2.81 1.19l-.02-.02-1 1 .02.02c-.72.72-1.19 1.71-1.19 2.81 0 .36.06.69.15 1.02l2.44-2.44 1-1 .01.01c.36-.36.85-.6 1.4-.6 1.1 0 2 .9 2 2 0 .55-.24 1.04-.6 1.4l.01.01-1 1-2.43 2.45c.33.09.67.15 1.02.15 1.1 0 2.09-.46 2.81-1.19l.02.02 1-1-.02-.02a3.92 3.92 0 001.19-2.81"],
   "unlink": ["M11.998.005a3.996 3.996 0 013.997 3.998c0 1.109-.46 2.088-1.19 2.808l.02.02-.999 1-.02-.02a3.97 3.97 0 01-2.052 1.114l-.93-.929 1.583-1.595 1-1-.01-.01c.36-.36.6-.849.6-1.398 0-1.1-.9-2-2-2-.55 0-1.039.24-1.399.6l-.01-.01L8 5.172l-.924-.925A4.04 4.04 0 018.19 2.194l-.02-.02 1-1 .02.02A3.93 3.93 0 0111.997.005M2.293 2.293a1 1 0 011.414 0l10 10a1 1 0 01-1.414 1.414L8.936 10.35q.061.318.063.648c0 1.1-.46 2.089-1.189 2.808l.02.02-1 1-.02-.02a3.93 3.93 0 01-2.808 1.189 3.996 3.996 0 01-3.997-3.997c0-1.1.46-2.09 1.19-2.809l-.02-.02.999-1 .02.02a3.93 3.93 0 012.808-1.188q.334.001.649.064L2.293 3.707a1 1 0 010-1.414m5.71 7.124l-2.292 2.29a1.002 1.002 0 01-1.42-1.42l2.292-2.29-.694-.694-3.296 3.295.01.01c-.36.36-.6.85-.6 1.4 0 1.099.9 1.998 2 1.998.55 0 1.039-.24 1.399-.6l.01.01 3.295-3.295zm.702-3.54l1.584-1.585a1.002 1.002 0 011.42 1.42l-1.585 1.583z"],
   "merge-links": ["M8 7c-.55 0-1 .45-1 1s.45 1 1 1 1-.45 1-1-.45-1-1-1m0 4c-.55 0-1 .45-1 1s.45 1 1 1 1-.45 1-1-.45-1-1-1m0-8c-.55 0-1 .45-1 1s.45 1 1 1 1-.45 1-1-.45-1-1-1m6 3c-.93 0-1.71.64-1.93 1.5H11V3c0-1.66-1.34-3-3-3S5 1.34 5 3v4.5H3.93C3.71 6.64 2.93 6 2 6 .9 6 0 6.9 0 8s.9 2 2 2c.93 0 1.71-.64 1.93-1.5H5V13c0 1.66 1.34 3 3 3s3-1.34 3-3V8.5h1.07c.22.86 1 1.5 1.93 1.5 1.1 0 2-.9 2-2s-.9-2-2-2m-4 7c0 1.1-.9 2-2 2s-2-.9-2-2V3c0-1.1.9-2 2-2s2 .9 2 2z"],
@@ -317,8 +324,12 @@ export const BP: Record<string, string[]> = {
   "rig": ["M5.71 3c0 1.1.96 2 2.14 2C9.04 5 10 3.96 10 3c0-1.96-1.47-3-2.14-3H5c0 1.96 2.68 1.4.71 3m2.5 3l.01.01s0-.01-.01-.01m6.5 8.29L10 9.59V7c0-.55-.45-1-1-1H7c-.55 0-1 .45-1 1v2.58l-4.71 4.7c-.18.19-.29.44-.29.72a1.003 1.003 0 001.71.71L6 12.42V15c0 .55.45 1 1 1h2c.55 0 1-.45 1-1v-2.58l3.29 3.29a1.003 1.003 0 001.42-1.42"],
   "tank": ["M3.7 3.4a1 1 0 01.8-.4h5.086a1 1 0 01.707.293L11 4h3a1 1 0 110 2h-3v1h2.5a2.5 2.5 0 010 5h-11a2.5 2.5 0 010-5H3V4.667a1 1 0 01.2-.6zM2.5 9a.5.5 0 000 1h11a.5.5 0 000-1z"],
   "circle": ["M8 0C3.6 0 0 3.6 0 8s3.6 8 8 8 8-3.6 8-8-3.6-8-8-8m0 14c-3.3 0-6-2.7-6-6s2.7-6 6-6 6 2.7 6 6-2.7 6-6 6"],
+  "circle-arrow-right": ["M8 0C3.6 0 0 3.6 0 8s3.6 8 8 8 8-3.6 8-8-3.6-8-8-8m0 14c-3.3 0-6-2.7-6-6s2.7-6 6-6 6 2.7 6 6-2.7 6-6 6","M7 4.5L11 8L7 11.5V9.25H4.5V6.75H7Z"],
+  "pause": ["M4.8 3h2.4v10H4.8z M8.8 3h2.4v10H8.8z"],
+  "play": ["M4.5 3.5L11.5 8 4.5 12.5Z"],
   "square": ["M15 0H1C.45 0 0 .45 0 1v14c0 .55.45 1 1 1h14c.55 0 1-.45 1-1V1c0-.55-.45-1-1-1m-1 14H2V2h12z"],
   "hexagon": ["M3.63 14.496l-3.496-6a.98.98 0 010-.992l3.495-6c.182-.312.52-.504.885-.504h6.972c.366 0 .703.192.885.504l3.495 6a.98.98 0 010 .992l-3.495 6c-.182.312-.52.504-.885.504H4.514c-.366 0-.703-.192-.885-.504m6.377-2.996H5.993L3.954 8l2.04-3.5h4.013L12.046 8zm-4.9 1.5h5.788l2.913-5-2.913-5H5.106L2.193 8zM8 9c.563 0 1.02-.448 1.02-1S8.562 7 8 7s-1.02.448-1.02 1S7.438 9 8 9"],
+  "polygon-filter": ["M14 5c-.24 0-.47.05-.68.13L9.97 2.34c.01-.11.03-.22.03-.34 0-1.1-.9-2-2-2S6 .9 6 2c0 .04.01.08.01.12L2.88 4.21C2.61 4.08 2.32 4 2 4 .9 4 0 4.9 0 6c0 .74.4 1.38 1 1.72v4.55c-.6.35-1 .99-1 1.73 0 1.1.9 2 2 2 .74 0 1.38-.4 1.72-1h4.55c.35.6.98 1 1.72 1 1.1 0 2-.9 2-2 0-.37-.11-.7-.28-1L14 9c1.11-.01 2-.9 2-2s-.9-2-2-2m-4.01 7c-.73 0-1.37.41-1.71 1H3.73c-.18-.3-.43-.55-.73-.72V7.72c.6-.34 1-.98 1-1.72 0-.04-.01-.08-.01-.12l3.13-2.09c.27.13.56.21.88.21.24 0 .47-.05.68-.13l3.35 2.79c-.01.11-.03.22-.03.34 0 .37.11.7.28 1z"],
   "symbol-triangle-up": ["M12.89 11.56l-3.99-8h-.01c-.17-.32-.5-.55-.89-.55s-.72.23-.89.55H7.1l-4 8h.01c-.06.14-.11.29-.11.45 0 .55.45 1 1 1h8c.55 0 1-.45 1-1 0-.16-.05-.31-.11-.45"],
   "symbol-circle": ["M8 3a5 5 0 110 10A5 5 0 018 3"],
   "symbol-square": ["M12 3.01H4c-.55 0-1 .45-1 1v8c0 .55.45 1 1 1h8c.55 0 1-.45 1-1v-8c0-.56-.45-1-1-1"],
@@ -357,6 +368,9 @@ export const BP: Record<string, string[]> = {
   "chevron-left": ["M11.7 2.3c-.4-.4-1-.4-1.4 0L5.7 6.9c-.6.6-.6 1.6 0 2.2l4.6 4.6c.4.4 1 .4 1.4 0 .4-.4.4-1 0-1.4L7.4 8l4.3-4.3c.4-.4.4-1 0-1.4z"],
 };
 
+// Full Blueprint set (621 icons) merged in; curated entries win on key clash.
+export const BP: Record<string, string[]> = { ...BP_ICONS_16, ...BP_CURATED };
+
 
 // ═══════════════════════════════════════════════════
 // ICON CATALOG — grouped by ontology domain
@@ -367,7 +381,7 @@ interface IconCategory { name: string; icons: string[]; }
 const ICON_CATALOG: IconCategory[] = [
   { name: 'data', icons: ['cube','cube-add','cube-remove','cube-edit','cubes','database','data-cloud','data-connection','data-lineage','data-search','data-sync','bring-data','th','th-list','th-derived','th-filtered','th-add','split-columns','array','array-object','array-string','array-numeric','variable','function','property','properties'] },
   { name: 'entities', icons: ['person','people','mugshot','new-person','blocked-person','team','inherited-group','group-objects','group-item','application','applications','new-object','object-view','briefcase','office','shop','hangar','bank-account','id-number','learning','intelligence'] },
-  { name: 'structure', icons: ['graph','graph-remove','send-to-graph','diagram-tree','flow-linear','flow-branch','flow-end','flow-review','flows','git-branch','git-commit','git-merge','git-new-branch','git-pull','git-push','layout','layout-hierarchy','layout-auto','layout-grid','layout-circle','layers','new-layers','new-link','link','unlink','merge-links','linked-squares','intersection','inner-join','one-to-one'] },
+  { name: 'structure', icons: ['graph','graph-remove','send-to-graph','diagram-tree','flow-linear','flow-branch','flow-end','flow-review','flows','git-branch','git-commit','git-merge','git-new-branch','git-pull','git-push','layout','layout-hierarchy','layout-auto','layout-grid','layout-circle','layers','new-layers','new-link','link','unlink','merge-links','linked-squares','intersection','inner-join','one-to-one','one-to-many','many-to-one','many-to-many'] },
   { name: 'actions', icons: ['take-action','confirm','add','edit','duplicate','draw','search','search-around','search-template','search-text','filter','filter-list','filter-keep','filter-remove','sort','sort-asc','sort-desc','sort-alphabetical','refresh','changes','derive-column','export','import','output','download','upload','publish-function','select','pin','unpin','zoom-to-fit','random','double-chevron-left','double-chevron-right'] },
   { name: 'status', icons: ['tick','tick-circle','cross','cross-circle','ban-circle','error','warning-sign','info-sign','help','issue','issue-new','issue-closed','flag','badge','endorsed','star','star-empty','heart','lock','unlock','shield','new-shield','eye-on','eye-off','notifications','notifications-updated','high-priority','diagnosis','lab-test','clean'] },
   { name: 'documents', icons: ['document','document-open','document-share','document-code','folder-close','folder-open','folder-new','folder-shared','clipboard','annotation','bookmark','book','label','tag','tags','tag-add','tag-promote','paperclip','page-layout','presentation','print','font','numerical'] },
@@ -379,9 +393,40 @@ const ICON_CATALOG: IconCategory[] = [
   { name: 'tech', icons: ['code','code-block','console','cloud','cloud-download','cloud-upload','server','desktop','mobile-phone','sim-card','ip-address','key','key-enter','cog','settings','wrench','build','bug'] },
   { name: 'time', icons: ['time','calendar','history','stopwatch','updated','run-history','step-backward','step-forward','timeline-events'] },
   { name: 'energy', icons: ['flash','lightning','flame','power','high-voltage-pole','fuel','wind','snowflake','waves','construction','wrench','rig','tank'] },
-  { name: 'shapes', icons: ['circle','square','hexagon','symbol-triangle-up','symbol-circle','symbol-square','symbol-cross','symbol-diamond','full-circle','box','crown','target','bullseye','asterisk','tint','moon'] },
+  { name: 'shapes', icons: ['circle','square','hexagon','polygon-filter','symbol-triangle-up','symbol-circle','symbol-square','symbol-cross','symbol-diamond','full-circle','box','crown','target','bullseye','asterisk','tint','moon'] },
   { name: 'misc', icons: ['model','projects','widget','playbook','glass','gift-box','trophy','mountain','tree','torch','music','video','camera','media','headset','hand','ninja','hat','ammunition','pistol'] },
 ];
+
+// ── Full Blueprint catalog ──────────────────────────────────────────
+// The curated categories above are featured first. Every remaining Blueprint
+// icon is appended below, grouped by Blueprint's own taxonomy, so the complete
+// 621-icon set is browseable/searchable without disturbing the curated order.
+const GROUP_LABELS: Record<string, string> = {
+  action: 'more actions',
+  interface: 'interface',
+  data: 'data & charts',
+  editor: 'editor',
+  file: 'files',
+  media: 'media',
+  table: 'tables',
+  miscellaneous: 'more',
+  communication: 'communication',
+  utilities: 'utilities',
+  security: 'security',
+};
+
+const CURATED_ICON_NAMES = new Set(ICON_CATALOG.flatMap(c => c.icons));
+const CURATED_CAT_NAMES = new Set(ICON_CATALOG.map(c => c.name));
+
+const EXTRA_CATEGORIES: IconCategory[] = BP_ICON_GROUPS
+  .map(g => ({
+    name: GROUP_LABELS[g.group] ?? g.group,
+    icons: g.icons.filter(n => !CURATED_ICON_NAMES.has(n)),
+  }))
+  .filter(c => c.icons.length > 0)
+  .map(c => CURATED_CAT_NAMES.has(c.name) ? { ...c, name: `${c.name} (more)` } : c);
+
+const FULL_CATALOG: IconCategory[] = [...ICON_CATALOG, ...EXTRA_CATEGORIES];
 
 // ═══════════════════════════════════════════════════
 // PROPS
@@ -581,9 +626,9 @@ export default function IconColorPicker({ icon, color, onChangeIcon, onChangeCol
   }, [open, updatePosition]);
 
   const filteredCategories = useMemo(() => {
-    if (!search.trim()) return ICON_CATALOG;
+    if (!search.trim()) return FULL_CATALOG;
     const q = search.toLowerCase();
-    return ICON_CATALOG
+    return FULL_CATALOG
       .map(cat => ({ ...cat, icons: cat.icons.filter(n => n.includes(q)) }))
       .filter(cat => cat.icons.length > 0);
   }, [search]);

@@ -27,8 +27,6 @@ interface Props {
   onLayout: (type: LayoutType) => void;
   /** When true, toolbar shifts left to make room for the color panel */
   shifted?: boolean;
-  onLineage?: () => void;
-  lineageActive?: boolean;
   onAnnotate?: () => void;
   annotateActive?: boolean;
   onFlow?: () => void;
@@ -48,7 +46,7 @@ const LAYOUTS: { id: LayoutType; label: string; shortcut: string; icon: string }
   { id: 'horizontal',         label: 'Horizontal',         shortcut: 'H', icon: 'flow-linear' },
 ];
 
-export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, hasSelection, selectedCount = 0, onLayout, shifted, onLineage, lineageActive, onAnnotate, annotateActive, onFlow, flowActive, onColor, colorActive, sidebarCollapsed, onToggleSidebar }: Props) {
+export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, hasSelection, selectedCount = 0, onLayout, shifted, onAnnotate, annotateActive, onFlow, flowActive, onColor, colorActive, sidebarCollapsed, onToggleSidebar }: Props) {
   const [showLayoutMenu, setShowLayoutMenu] = useState(false);
   const layoutRef = useRef<HTMLDivElement>(null);
   const layoutEnabled = selectedCount >= LAYOUT_MIN_SELECTION;
@@ -186,7 +184,7 @@ export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, h
       <div className={styles.toolbarGroup}>
         <button className={`${styles.toolbarBtn} ${annotateActive ? styles.toolbarBtnActive : ''}`} onClick={onAnnotate} title="Compose">
           <span className={styles.toolbarBtnChip}>
-            {renderIconByName('annotation', 17, annotateActive ? '#2d72d2' : 'currentColor')}
+            {renderIconByName('new-drawing', 17, annotateActive ? '#2d72d2' : 'currentColor')}
           </span>
           <span className={styles.toolbarBtnLabel}>Compose</span>
         </button>
@@ -204,13 +202,13 @@ export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, h
       <div className={styles.toolbarGroup}>
         <button className={styles.toolbarBtn} onClick={onUndo} style={{ opacity: 0.4 }} title="Undo">
           <span className={styles.toolbarBtnChip}>
-            {renderIconByName('step-backward', 17, 'currentColor')}
+            {renderIconByName('undo', 17, 'currentColor')}
           </span>
           <span className={styles.toolbarBtnLabel}>Undo</span>
         </button>
         <button className={styles.toolbarBtn} onClick={onRedo} style={{ opacity: 0.4 }} title="Redo">
           <span className={styles.toolbarBtnChip}>
-            {renderIconByName('step-forward', 17, 'currentColor')}
+            {renderIconByName('redo', 17, 'currentColor')}
           </span>
           <span className={styles.toolbarBtnLabel}>Redo</span>
         </button>
@@ -227,18 +225,9 @@ export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, h
 
       <button className={`${styles.toolbarBtn} ${colorActive ? styles.toolbarBtnActive : ''}`} title="Color" onClick={onColor}>
         <span className={styles.toolbarBtnChip}>
-          {renderIconByName('tint', 17, colorActive ? '#2d72d2' : 'currentColor')}
+          {renderIconByName('style', 17, colorActive ? '#2d72d2' : 'currentColor')}
         </span>
         <span className={styles.toolbarBtnLabel}>Color</span>
-      </button>
-
-      <div className={styles.toolbarDivider} />
-
-      <button className={`${styles.toolbarBtnSquare} ${lineageActive ? styles.toolbarBtnSquareActive : ''}`} title="Data Lineage" onClick={onLineage}>
-        <span className={styles.toolbarBtnChip}>
-          {renderIconByName('data-lineage', 17, lineageActive ? '#2d72d2' : 'currentColor')}
-        </span>
-        <span className={styles.toolbarBtnLabel}>Lineage</span>
       </button>
     </div>
   </>);

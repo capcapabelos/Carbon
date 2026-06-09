@@ -144,6 +144,7 @@
   align-items: stretch;
   min-height: var(--ac-header-h);
   flex-shrink: 0;
+  transition: background-color 0.16s ease;
 }
 
 .iconBox {
@@ -156,6 +157,7 @@
   color: var(--ac-icon-color);
   border-right: var(--ac-divider-width) solid var(--ac-divider);
   border-top-left-radius: calc(var(--ac-radius) - var(--ac-border-width));
+  transition: background-color 0.16s ease, border-color 0.16s ease;
 }
 
 /* When the card has nothing below the header, the iconBox's bottom-
@@ -183,6 +185,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: color 0.16s ease;
 }
 
 .subtitle {
@@ -347,4 +350,52 @@
 }
 .cardNoIcon.cardHeaderOnly .header > .titleWrap {
   border-bottom-left-radius: calc(var(--ac-radius) - 1px);
+}
+
+/* ───────────────────────────────────────────── Search match (rail Search)
+ *
+ * The Pipelines rail Search panel marks a matching artifact by PAINTING it
+ * — amber header fill + amber border — instead of a perimeter glow. The
+ * trigger class is applied by the canvas to the ReactFlow node WRAPPER
+ * (PipelineCanvas's `nodesWithSearch` memo stamps these classes — imported
+ * there as `acStyles.searchMatch` / `acStyles.searchMiss` — onto
+ * `node.className`); these rules reach down into the card the wrapper
+ * contains. Sourced from THIS module — not globals —
+ * so the hashed names stay scoped and the paint sits next to the card
+ * internals (.header / .iconBox / .title) it overrides.
+ *
+ * `!important` on opacity beats the canvas focus-mode dim
+ * (`:has(.selected) :not(.selected){opacity:.6}`) so a match stays fully
+ * painted even when another node is selected. The match deliberately sets
+ * NO ring box-shadow — the fill is the whole signal; the perimeter glow was
+ * removed on purpose. The icon glyph is recoloured with `!important` because
+ * renderIconByName paints its fill inline on the <svg>. */
+
+.searchMatch { opacity: 1 !important; }
+
+.searchMatch .card {
+  border-color: #d97a28;
+  box-shadow: var(--ac-shadow); /* hold the resting shadow — no glow ring */
+}
+
+.searchMatch .header { background: #f3a854; }
+
+.searchMatch .iconBox {
+  background: #e58f35;
+  border-right-color: rgba(255, 255, 255, 0.32);
+}
+/* Recolour the glyph. The `svg` rule covers the common path (inline svg
+ * fill); the `path` rule also flattens per-<path> fills (shaded / camo
+ * `url(#…)`) to the solid amber-brown, since author !important beats a
+ * path's presentation attribute. Keeps every glyph variant on-palette. */
+.searchMatch .iconBox svg,
+.searchMatch .iconBox svg path { fill: #43240a !important; }
+
+.searchMatch .title { color: #3f2207; }
+
+/* Misses recede so the eye lands on the painted matches. `!important` for
+ * the same reason as above — it must win over the focus-mode dim. */
+.searchMiss {
+  opacity: 0.34 !important;
+  transition: opacity 0.16s ease;
 }

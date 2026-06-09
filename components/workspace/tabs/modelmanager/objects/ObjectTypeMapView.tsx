@@ -1,12 +1,12 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/tabs/modelmanager/objects/ObjectTypeMapView.tsx
-// Globe Map — All objects in an object type, with clustering + 3D models
+// Globe Map — All objects in an object type, as fixed pins + 3D models
 //
 // v3.0 — 3D Model Rendering:
 //   1. Three.js procedural models rendered via MapLibre custom layer
 //   2. AI auto-classification: object type name → 3D model
-//   3. ScatterplotLayer markers hidden when 3D active (but still pickable)
-//   4. Coexists with deck.gl trails, labels, clusters
+//   3. Pin markers hidden when 3D active (but still pickable)
+//   4. Coexists with deck.gl trails and labels
 //   5. All v2.0 features preserved
 // ═══════════════════════════════════════════════════════════════════
 'use client';
@@ -14,13 +14,18 @@
 import React, {
   useState, useCallback, useMemo, useEffect, useRef,
 } from 'react';
-import { Map as MapGL, Popup, NavigationControl, useControl, type MapRef } from 'react-map-gl/maplibre';
-import { MapboxOverlay } from '@deck.gl/mapbox';
-import type { DeckProps } from '@deck.gl/core';
-import { ScatterplotLayer, TextLayer } from '@deck.gl/layers';
+import { Map as MapGL, Marker, Popup, NavigationControl, type MapRef } from 'react-map-gl/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import styles from './objects.module.css';
 import { renderIconByName, resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { pinSvgMarkup, PIN_W, PIN_H, PIN_SCALE_HOVER, PIN_SCALE_SELECTED } from '@/lib/map/pin';
+// Shared, value-grounded geo SSOT — the same parser the Map app + detector use
+// (no private fork, so the three views never drift on what counts as geo).
+import { extractGeo, isCoordinateKey } from '@/lib/map/geo';
+// Shared overlap disambiguation — dense pins surface a stack menu instead of
+// hiding one another (same behaviour as the Map app + object detail map).
+import { useOverlapStacks } from '@/lib/map/useOverlapStacks';
+import OverlapMenu from '@/components/map/OverlapMenu';
 
 // 3D Model Rendering
 import { useThreeJsObjectLayer, detect3DModelType, type TrackedEntity } from '@/lib/3d/three-map-layer';
@@ -55,15 +60,6 @@ interface PositionFrame {
   timestamp: number;
 }
 
-interface ClusterNode {
-  id: string;
-  lat: number;
-  lng: number;
-  count: number;
-  entity?: MapEntity;
-  entityIds: string[];
-}
-
 export interface ObjectTypeMapViewProps {
   objectTypeId: string;
   objectTypeName: string;
@@ -78,84 +74,16 @@ export interface ObjectTypeMapViewProps {
 // ═══════════════════════════════════════════════════════════════════
 
 const CARTO_POSITRON = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json';
-const MIN_CLUSTER_R = 18;
-const MAX_CLUSTER_R = 50;
-const SINGLE_R = 8;
+const PAGE = 200;        // /api/model/objects clamps limit to 200
+const LOAD_CAP = 2000;   // DOM-marker ceiling for the single-type globe
 
+// Non-coordinate noise to hide from popups. The coordinate columns themselves
+// are filtered separately via isCoordinateKey (SSOT) so the two never drift.
 const HIDDEN_KEYS = new Set([
   'id', 'object_type_id', 'user_id', 'status',
   'created_at', 'updated_at', 'extraction_id', 'primary_key',
-  'geo_latitude', 'geo_longitude',
 ]);
-
-// ═══════════════════════════════════════════════════════════════════
-// GEO EXTRACTION
-// ═══════════════════════════════════════════════════════════════════
-
-const LAT_PAT = ['latitude', 'lat_deg', 'lat', 'location_lat', 'geo_lat', 'geo_latitude', 'y_coord'];
-const LNG_PAT = ['longitude', 'lng_deg', 'lon_deg', 'lng', 'lon', 'location_lng', 'location_lon', 'geo_lng', 'geo_lon', 'geo_longitude', 'x_coord'];
-const COORD_PAT = ['coordinates', 'coords', 'coord', 'location', 'position', 'latlng', 'latlon'];
-
-function parseCoordString(s: string): { lat: number; lng: number } | null {
-  if (!s || typeof s !== 'string') return null;
-  const dms = s.match(/(-?\d+\.?\d*)\s*°?\s*([NSns])[\s,]+(-?\d+\.?\d*)\s*°?\s*([EWew])/);
-  if (dms) {
-    let lat = parseFloat(dms[1]); let lng = parseFloat(dms[3]);
-    if (dms[2].toUpperCase() === 'S') lat = -lat;
-    if (dms[4].toUpperCase() === 'W') lng = -lng;
-    if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) return { lat, lng };
-  }
-  const plain = s.match(/(-?\d+\.?\d*)\s*[,;\s]+\s*(-?\d+\.?\d*)/);
-  if (plain) {
-    const a = parseFloat(plain[1]); const b = parseFloat(plain[2]);
-    if (a >= -90 && a <= 90 && b >= -180 && b <= 180) return { lat: a, lng: b };
-    if (b >= -90 && b <= 90 && a >= -180 && a <= 180) return { lat: b, lng: a };
-  }
-  return null;
-}
-
-function extractGeo(props: Record<string, any>): { lat: number; lng: number } | null {
-  const keys = Object.keys(props);
-  let lat: number | null = null;
-  let lng: number | null = null;
-  for (const key of keys) {
-    const lower = key.toLowerCase();
-    if (lat === null) {
-      for (const p of LAT_PAT) {
-        if (lower === p || lower.endsWith(`_${p}`) || lower.startsWith(`${p}_`)) {
-          const v = parseFloat(String(props[key]));
-          if (!isNaN(v) && v >= -90 && v <= 90) { lat = v; break; }
-        }
-      }
-    }
-    if (lng === null) {
-      for (const p of LNG_PAT) {
-        if (lower === p || lower.endsWith(`_${p}`) || lower.startsWith(`${p}_`)) {
-          const v = parseFloat(String(props[key]));
-          if (!isNaN(v) && v >= -180 && v <= 180) { lng = v; break; }
-        }
-      }
-    }
-  }
-  if (lat !== null && lng !== null) return { lat, lng };
-  for (const key of keys) {
-    const lower = key.toLowerCase();
-    for (const p of COORD_PAT) {
-      if (lower === p || lower.includes(p)) {
-        const r = parseCoordString(String(props[key]));
-        if (r) return r;
-      }
-    }
-  }
-  for (const key of keys) {
-    const val = props[key];
-    if (typeof val === 'string' && val.match(/\d+\.?\d*°?\s*[NSEWnsew]/)) {
-      const r = parseCoordString(val);
-      if (r) return r;
-    }
-  }
-  return null;
-}
+const isHiddenKey = (k: string) => HIDDEN_KEYS.has(k.toLowerCase()) || isCoordinateKey(k);
 
 // ═══════════════════════════════════════════════════════════════════
 // TRAIL EXTRACTION
@@ -168,11 +96,15 @@ function extractTrail(props: Record<string, any>): TrailPoint[] | null {
     const lower = key.toLowerCase();
     if (!ROUTE_KEYS.some(rk => lower.includes(rk))) continue;
     const val = props[key];
+    const push = (pts: TrailPoint[], la: number, lo: number) => {
+      // Only finite coords reach a <Marker>; `??`/`||` downstream can't strip NaN.
+      if (Number.isFinite(la) && Number.isFinite(lo)) pts.push({ lat: la, lng: lo });
+    };
     if (Array.isArray(val)) {
       const pts: TrailPoint[] = [];
       for (const item of val) {
-        if (typeof item === 'object' && item.lat != null && item.lng != null) pts.push({ lat: +item.lat, lng: +item.lng });
-        else if (Array.isArray(item) && item.length >= 2) pts.push({ lat: +item[1], lng: +item[0] });
+        if (item && typeof item === 'object' && !Array.isArray(item) && item.lat != null && item.lng != null) push(pts, +item.lat, +item.lng);
+        else if (Array.isArray(item) && item.length >= 2) push(pts, +item[1], +item[0]);
       }
       if (pts.length >= 2) return pts;
     }
@@ -181,7 +113,8 @@ function extractTrail(props: Record<string, any>): TrailPoint[] | null {
         const parsed = JSON.parse(val);
         if (Array.isArray(parsed)) {
           const pts: TrailPoint[] = [];
-          for (const it of parsed) { if (it?.lat != null) pts.push({ lat: +it.lat, lng: +(it.lng || it.lon) }); }
+          // `?? it.lon` (not `||`) so a legitimate longitude of 0 isn't dropped.
+          for (const it of parsed) { if (it?.lat != null) push(pts, +it.lat, +(it.lng ?? it.lon)); }
           if (pts.length >= 2) return pts;
         }
       } catch {}
@@ -191,56 +124,11 @@ function extractTrail(props: Record<string, any>): TrailPoint[] | null {
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// CLUSTERING
-// ═══════════════════════════════════════════════════════════════════
-
-function clusterEntities(entities: MapEntity[], zoom: number): ClusterNode[] {
-  if (entities.length === 0) return [];
-  if (zoom > 12) {
-    return entities.map(e => ({
-      id: e.id, lat: e.animLat ?? e.lat, lng: e.animLng ?? e.lng,
-      count: 1, entity: e, entityIds: [e.id],
-    }));
-  }
-  const cellSize = 360 / Math.pow(2, zoom + 2);
-  const grid = new Map<string, { lats: number[]; lngs: number[]; entities: MapEntity[] }>();
-  for (const e of entities) {
-    const lat = e.animLat ?? e.lat;
-    const lng = e.animLng ?? e.lng;
-    const key = `${Math.floor(lat / cellSize)}_${Math.floor(lng / cellSize)}`;
-    if (!grid.has(key)) grid.set(key, { lats: [], lngs: [], entities: [] });
-    const cell = grid.get(key)!;
-    cell.lats.push(lat); cell.lngs.push(lng); cell.entities.push(e);
-  }
-  const out: ClusterNode[] = [];
-  for (const [, cell] of grid) {
-    const avgLat = cell.lats.reduce((a, b) => a + b, 0) / cell.lats.length;
-    const avgLng = cell.lngs.reduce((a, b) => a + b, 0) / cell.lngs.length;
-    out.push({
-      id: cell.entities.length === 1 ? cell.entities[0].id : `cl-${avgLat.toFixed(3)}-${avgLng.toFixed(3)}`,
-      lat: avgLat, lng: avgLng, count: cell.entities.length,
-      entity: cell.entities.length === 1 ? cell.entities[0] : undefined,
-      entityIds: cell.entities.map(e => e.id),
-    });
-  }
-  return out;
-}
-
-function clusterR(count: number): number {
-  if (count <= 1) return SINGLE_R;
-  return Math.min(MIN_CLUSTER_R + Math.sqrt(count) * 5, MAX_CLUSTER_R);
-}
-
-// ═══════════════════════════════════════════════════════════════════
 // HELPERS
 // ═══════════════════════════════════════════════════════════════════
 
-function hexToRgba(hex: string, a: number): [number, number, number, number] {
-  const h = hex.replace('#', '');
-  return [parseInt(h.substring(0, 2), 16), parseInt(h.substring(2, 4), 16), parseInt(h.substring(4, 6), 16), Math.round(a * 255)];
-}
-
 function interpolateTrail(trail: TrailPoint[], progress: number): { lat: number; lng: number } {
+  if (trail.length < 2) { const p = trail[0]; return { lat: p?.lat ?? 0, lng: p?.lng ?? 0 }; }
   const n = trail.length - 1;
   const raw = progress * n;
   const i = Math.floor(raw) % n;
@@ -250,14 +138,46 @@ function interpolateTrail(trail: TrailPoint[], progress: number): { lat: number;
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// DECK OVERLAY
+// PIN MARKER — memoised so a hover/select toggle or an animation tick only
+// re-renders the markers whose lng/lat/scale actually changed, not all N.
 // ═══════════════════════════════════════════════════════════════════
 
-function DeckOverlay(props: DeckProps) {
-  const overlay = useControl<MapboxOverlay>(() => new MapboxOverlay({ interleaved: false }));
-  overlay.setProps(props);
-  return null;
+interface PinMarkerProps {
+  id: string;
+  lng: number;
+  lat: number;
+  html: string;
+  scale: number;
+  dim: boolean;
+  z: number;
+  onEnter: (id: string) => void;
+  onLeave: (id: string) => void;
+  onClick: (id: string) => void;
 }
+
+const PinMarker = React.memo(function PinMarker({ id, lng, lat, html, scale, dim, z, onEnter, onLeave, onClick }: PinMarkerProps) {
+  return (
+    <Marker longitude={lng} latitude={lat} anchor="bottom">
+      <div
+        onMouseEnter={() => onEnter(id)}
+        onMouseLeave={() => onLeave(id)}
+        onClick={(ev) => { ev.stopPropagation(); onClick(id); }}
+        style={{
+          width: PIN_W,
+          height: PIN_H,
+          cursor: 'pointer',
+          // 3D models replace the flat pins, but keep them clickable.
+          opacity: dim ? 0 : 1,
+          transform: scale === 1 ? 'none' : `scale(${scale})`,
+          transformOrigin: 'bottom center',
+          transition: 'transform .12s ease',
+          zIndex: z,
+        }}
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+    </Marker>
+  );
+});
 
 // ═══════════════════════════════════════════════════════════════════
 // COMPONENT
@@ -271,11 +191,12 @@ export default function ObjectTypeMapView({
   const animRef = useRef<number | null>(null);
 
   const [entities, setEntities] = useState<MapEntity[]>([]);
+  const [truncated, setTruncated] = useState(false);
   const [loading, setLoading] = useState(true);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [openStackId, setOpenStackId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [animTick, setAnimTick] = useState(0);
-  const [currentZoom, setCurrentZoom] = useState(2);
 
   const livePositions = useRef<Map<string, { lat: number; lng: number; speed?: number; heading?: number }>>(new Map());
   const [hasLiveData, setHasLiveData] = useState(false);
@@ -284,33 +205,47 @@ export default function ObjectTypeMapView({
   const [modelType, setModelType] = useState<ModelType | null>(null);
   const [has3DConfig, setHas3DConfig] = useState(false);
 
-  // ── Load objects ──
+  // ── Load objects (paginated; /api/model/objects clamps limit to 200, so a
+  //    single limit=500 fetch silently truncated to 200 and misreported the
+  //    count — loop to LOAD_CAP and surface truncation honestly) ──
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       setLoading(true);
+      const mapped: MapEntity[] = [];
+      let trunc = false;
       try {
-        const res = await fetch(`/api/model/objects?objectTypeId=${objectTypeId}&limit=500`);
-        if (!res.ok) return;
-        const data = await res.json();
-        const mapped: MapEntity[] = [];
-        for (const obj of data.objects || []) {
-          const props = obj.properties || {};
-          const geo = extractGeo(props);
-          if (!geo) continue;
-          mapped.push({ id: obj.id, name: obj.name, lat: geo.lat, lng: geo.lng, properties: props, trail: extractTrail(props) || undefined });
+        let page = 1;
+        while (mapped.length < LOAD_CAP) {
+          const res = await fetch(`/api/model/objects?objectTypeId=${objectTypeId}&limit=${PAGE}&page=${page}`);
+          if (!res.ok) break;
+          const data = await res.json();
+          const objs: any[] = data.objects || [];
+          for (const obj of objs) {
+            const props = obj.properties || {};
+            const geo = extractGeo(props);
+            if (!geo) continue;
+            mapped.push({ id: obj.id, name: obj.name, lat: geo.lat, lng: geo.lng, properties: props, trail: extractTrail(props) || undefined });
+            if (mapped.length >= LOAD_CAP) { trunc = true; break; }
+          }
+          if (!data.hasMore || objs.length === 0) break;
+          page += 1;
         }
-        setEntities(mapped);
       } catch (err) { console.error('[MapView] Load error:', err); }
-      finally { setLoading(false); }
+      if (cancelled) return;
+      setEntities(mapped);
+      setTruncated(trunc);
+      setLoading(false);
     })();
+    return () => { cancelled = true; };
   }, [objectTypeId, userId]);
 
   // ── Detect 3D model type on mount ──
   useEffect(() => {
     detect3DModelType(objectTypeId, objectTypeName, userId).then(({ modelType: mt, isConfigured }) => {
       setModelType(mt);
-      // Only hide ScatterplotLayer when user EXPLICITLY configured 3D in Tracking settings
-      // Auto-classification to 'marker' should NOT hide the default dots
+      // Only hide the pins when the user EXPLICITLY configured 3D in Tracking settings
+      // Auto-classification to 'marker' should NOT hide the default pins
       setHas3DConfig(isConfigured === true);
     });
   }, [objectTypeId, objectTypeName, userId]);
@@ -324,9 +259,14 @@ export default function ObjectTypeMapView({
       // Match frame to known entities
       const entityId = frame.objectId;
       if (!entityId) return;
+      // Live frames bypass extractGeo's range validation; a malformed/out-of-
+      // range frame (lat=999, NaN, swapped) would reach a <Marker> and break
+      // the map. Fail closed: drop it, keep the last good position.
+      const { lat, lng } = frame;
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return;
       livePositions.current.set(entityId, {
-        lat: frame.lat,
-        lng: frame.lng,
+        lat,
+        lng,
         speed: frame.speed,
         heading: frame.heading,
       });
@@ -394,11 +334,6 @@ export default function ObjectTypeMapView({
     selectedId,
   });
 
-  // ── Clusters ──
-  const clusters = useMemo(() => clusterEntities(animatedEntities, currentZoom), [animatedEntities, currentZoom]);
-  const multiClusters = useMemo(() => clusters.filter(c => c.count > 1), [clusters]);
-  const singleClusters = useMemo(() => clusters.filter(c => c.count === 1), [clusters]);
-
   // ── Map load ──
   const onMapLoad = useCallback(() => {
     const map = mapRef.current?.getMap?.() ?? (mapRef.current as any);
@@ -412,107 +347,71 @@ export default function ObjectTypeMapView({
     if (entities.length >= 2) {
       let mnLa = 90, mxLa = -90, mnLo = 180, mxLo = -180;
       for (const e of entities) { mnLa = Math.min(mnLa, e.lat); mxLa = Math.max(mxLa, e.lat); mnLo = Math.min(mnLo, e.lng); mxLo = Math.max(mxLo, e.lng); }
-      map.fitBounds([[mnLo, mnLa], [mxLo, mxLa]], { padding: 60, maxZoom: 10, duration: 1200 });
+      // A >180° lng span means the set straddles the antimeridian — a min/max
+      // box would zoom out to the wrong hemisphere; recentre across the seam.
+      if (mxLo - mnLo > 180) {
+        try { map.flyTo({ center: [(mnLo + mxLo) / 2 + 180, (mnLa + mxLa) / 2], zoom: 2, duration: 1200 }); } catch {}
+      } else {
+        try { map.fitBounds([[mnLo, mnLa], [mxLo, mxLa]], { padding: 60, maxZoom: 10, duration: 1200 }); } catch {}
+      }
     } else if (entities.length === 1) {
-      map.flyTo({ center: [entities[0].lng, entities[0].lat], zoom: 6, duration: 1200 });
+      try { map.flyTo({ center: [entities[0].lng, entities[0].lat], zoom: 6, duration: 1200 }); } catch {}
     }
   }, [entities]);
 
-  // ── Click cluster ──
-  const handleClick = useCallback((cluster: ClusterNode) => {
+  // ── Click a pin — toggle selection + centre on it ──
+  const handleClick = useCallback((entity: MapEntity) => {
     const map = mapRef.current?.getMap?.() ?? (mapRef.current as any);
     if (!map) return;
-    if (cluster.count > 1) {
-      let mnLa = 90, mxLa = -90, mnLo = 180, mxLo = -180;
-      for (const eid of cluster.entityIds) {
-        const e = entityMap.get(eid); if (!e) continue;
-        const la = e.animLat ?? e.lat; const lo = e.animLng ?? e.lng;
-        mnLa = Math.min(mnLa, la); mxLa = Math.max(mxLa, la); mnLo = Math.min(mnLo, lo); mxLo = Math.max(mxLo, lo);
-      }
-      map.fitBounds([[mnLo, mnLa], [mxLo, mxLa]], { padding: 60, maxZoom: 14, duration: 800 });
-    } else if (cluster.entity) {
-      setSelectedId(prev => prev === cluster.entity!.id ? null : cluster.entity!.id);
-      map.flyTo({ center: [cluster.lng, cluster.lat], zoom: Math.max(map.getZoom(), 8), duration: 600 });
-    }
-  }, [entityMap]);
+    setSelectedId(prev => (prev === entity.id ? null : entity.id));
+    const lng = entity.animLng ?? entity.lng;
+    const lat = entity.animLat ?? entity.lat;
+    try { map.flyTo({ center: [lng, lat], zoom: Math.max(map.getZoom(), 8), duration: 600 }); } catch {}
+  }, []);
 
-  // ═════════════════════════════════════════════════════════════════
-  // LAYERS
-  // ═════════════════════════════════════════════════════════════════
+  // ── Pin markup (one cached SVG string per colour) ──
+  const pinHtml = useMemo(() => pinSvgMarkup(objectTypeColor), [objectTypeColor]);
 
-  const layers = useMemo(() => {
-    const c = objectTypeColor;
-    const result: any[] = [];
+  // Stable handlers + a live entityMap ref so memoised <PinMarker>s don't
+  // re-render merely because an inline closure changed identity each tick.
+  const entityMapRef = useRef(entityMap);
+  entityMapRef.current = entityMap;
 
-    // Multi-clusters (always visible — 3D doesn't affect clusters)
-    if (multiClusters.length > 0) {
-      result.push(new ScatterplotLayer({
-        id: 'cl-glow', data: multiClusters, pickable: false, opacity: 0.15,
-        stroked: false, filled: true, radiusUnits: 'pixels' as const,
-        getPosition: (d: ClusterNode) => [d.lng, d.lat],
-        getRadius: (d: ClusterNode) => clusterR(d.count) * 1.6,
-        getFillColor: hexToRgba(c, 0.25),
-      }));
-      result.push(new ScatterplotLayer({
-        id: 'cl-fill', data: multiClusters, pickable: true, opacity: 0.7,
-        stroked: true, filled: true, radiusUnits: 'pixels' as const, lineWidthMinPixels: 2,
-        getPosition: (d: ClusterNode) => [d.lng, d.lat],
-        getRadius: (d: ClusterNode) => clusterR(d.count),
-        getFillColor: hexToRgba(c, 0.55),
-        getLineColor: [255, 255, 255, 140] as [number, number, number, number],
-        getLineWidth: 2,
-        onClick: (info: any) => { if (info.object) handleClick(info.object); },
-      }));
-      result.push(new TextLayer({
-        id: 'cl-labels', data: multiClusters, pickable: false,
-        getPosition: (d: ClusterNode) => [d.lng, d.lat],
-        getText: (d: ClusterNode) => String(d.count),
-        getSize: (d: ClusterNode) => Math.min(11 + d.count * 0.4, 18),
-        getColor: [255, 255, 255, 230],
-        fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif',
-        fontWeight: 700,
-        getTextAnchor: 'middle' as const,
-        getAlignmentBaseline: 'center' as const,
-      }));
-    }
+  // ── Overlap stacks (screen-space) + a hover menu so dense pins surface a
+  //    disambiguation list instead of hiding one another. Computed off the
+  //    base coords (not per-tick anim positions) and recomputed on view
+  //    settle. Refs keep the marker handlers referentially stable. ──
+  const getMap = useCallback(() => mapRef.current?.getMap?.() ?? null, []);
+  const stackOf = useOverlapStacks(getMap, entities);
+  const stackOfRef = useRef(stackOf); stackOfRef.current = stackOf;
+  const openStackRef = useRef(openStackId); openStackRef.current = openStackId;
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelClose = useCallback(() => { if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; } }, []);
+  const scheduleClose = useCallback(() => {
+    cancelClose();
+    closeTimer.current = setTimeout(() => { setOpenStackId(null); setHoveredId(null); }, 160);
+  }, [cancelClose]);
+  useEffect(() => () => cancelClose(), [cancelClose]);
 
-    // Singles — hidden when 3D active (3D models replace flat markers)
-    if (singleClusters.length > 0) {
-      result.push(new ScatterplotLayer({
-        id: 'sg-glow', data: singleClusters, pickable: false,
-        opacity: has3DConfig ? 0 : 0.2,
-        stroked: false, filled: true, radiusUnits: 'pixels' as const,
-        getPosition: (d: ClusterNode) => [d.lng, d.lat],
-        getRadius: SINGLE_R * 2.5, getFillColor: hexToRgba(c, 0.3),
-      }));
-      result.push(new ScatterplotLayer({
-        id: 'sg-markers', data: singleClusters, pickable: true,
-        opacity: has3DConfig ? 0 : 1,
-        stroked: true, filled: true, radiusUnits: 'pixels' as const, lineWidthMinPixels: 1.5,
-        getPosition: (d: ClusterNode) => [d.lng, d.lat],
-        getRadius: (d: ClusterNode) => {
-          if (d.entity?.id === selectedId) return SINGLE_R * 1.6;
-          if (d.entity?.id === hoveredId) return SINGLE_R * 1.3;
-          return SINGLE_R;
-        },
-        getFillColor: (d: ClusterNode) => hexToRgba(c, d.entity?.id === selectedId ? 1 : d.entity?.id === hoveredId ? 0.95 : 0.85),
-        getLineColor: [255, 255, 255, 200] as [number, number, number, number],
-        getLineWidth: 1.5,
-        onClick: (info: any) => { if (info.object) handleClick(info.object); },
-        onHover: (info: any) => setHoveredId(info.object?.entity?.id || null),
-        updateTriggers: { getRadius: [selectedId, hoveredId], getFillColor: [selectedId, hoveredId], opacity: [has3DConfig] },
-      }));
-    }
-
-    return result;
-  }, [multiClusters, singleClusters, objectTypeColor, selectedId, hoveredId, handleClick, has3DConfig]);
+  const onPinEnter = useCallback((id: string) => {
+    cancelClose();
+    setHoveredId(id);
+    const stack = stackOfRef.current.get(id);
+    setOpenStackId(stack && stack.length >= 2 ? id : null);
+  }, [cancelClose]);
+  // For a stacked pin, delay close so the cursor can reach the menu.
+  const onPinLeave = useCallback((id: string) => {
+    if (openStackRef.current) scheduleClose();
+    else setHoveredId((cur) => (cur === id ? null : cur));
+  }, [scheduleClose]);
+  const onPinClick = useCallback((id: string) => { const e = entityMapRef.current.get(id); if (e) handleClick(e); }, [handleClick]);
 
   // ── Popup data ──
   const hoveredEntity = useMemo(() => hoveredId ? entityMap.get(hoveredId) || null : null, [hoveredId, entityMap]);
   const popupEntries = useMemo(() => {
     if (!hoveredEntity) return [];
     return Object.entries(hoveredEntity.properties)
-      .filter(([k, v]) => v != null && v !== '' && !HIDDEN_KEYS.has(k.toLowerCase()))
+      .filter(([k, v]) => v != null && v !== '' && !isHiddenKey(k))
       .map(([k, v]) => [k.replace(/_/g, ' '), String(v).substring(0, 50)] as [string, string])
       .slice(0, 6);
   }, [hoveredEntity]);
@@ -547,15 +446,28 @@ export default function ObjectTypeMapView({
         renderWorldCopies={false}
         style={{ width: '100%', height: '100%' }}
         onLoad={onMapLoad}
-        onZoom={(e) => setCurrentZoom(Math.floor(e.viewState.zoom))}
         onClick={() => { if (!hoveredId) setSelectedId(null); }}
         cursor={hoveredId ? 'pointer' : 'grab'}
         attributionControl={false}
       >
-        <DeckOverlay layers={layers} />
+        {animatedEntities.map((e) => (
+          <PinMarker
+            key={e.id}
+            id={e.id}
+            lng={e.animLng ?? e.lng}
+            lat={e.animLat ?? e.lat}
+            html={pinHtml}
+            scale={e.id === selectedId ? PIN_SCALE_SELECTED : e.id === hoveredId ? PIN_SCALE_HOVER : 1}
+            dim={has3DConfig}
+            z={e.id === selectedId ? 3 : e.id === hoveredId ? 2 : 1}
+            onEnter={onPinEnter}
+            onLeave={onPinLeave}
+            onClick={onPinClick}
+          />
+        ))}
         <NavigationControl position="bottom-left" showCompass />
 
-        {hoveredEntity && (() => {
+        {!openStackId && hoveredEntity && (() => {
           const map = mapRef.current?.getMap?.() ?? (mapRef.current as any);
           let useAnchorTop = false;
           if (map) {
@@ -598,6 +510,24 @@ export default function ObjectTypeMapView({
             </Popup>
           );
         })()}
+
+        {/* Overlap disambiguation menu — click a row to select + drill in */}
+        {openStackId && (() => {
+          const stack = stackOf.get(openStackId);
+          const anchor = entityMap.get(openStackId);
+          if (!stack || !anchor) return null;
+          return (
+            <OverlapMenu
+              anchor={{ lng: anchor.animLng ?? anchor.lng, lat: anchor.animLat ?? anchor.lat }}
+              items={stack.map((e) => ({ id: e.id, name: e.name, color: objectTypeColor, icon: objectTypeIcon, typeName: objectTypeName }))}
+              hoveredId={hoveredId}
+              onRowEnter={setHoveredId}
+              onRowClick={(id) => { const e = entityMapRef.current.get(id); if (e) handleClick(e); setOpenStackId(null); setHoveredId(null); }}
+              onMenuEnter={cancelClose}
+              onMenuLeave={scheduleClose}
+            />
+          );
+        })()}
       </MapGL>
 
       {/* Stats */}
@@ -607,14 +537,14 @@ export default function ObjectTypeMapView({
         borderRadius: 6, fontSize: 10, color: '#656d76', fontWeight: 500, display: 'flex', gap: 10,
         backdropFilter: 'blur(8px)',
       }}>
-        <span>{entities.length} objects</span>
+        <span>{entities.length.toLocaleString()}{truncated ? '+' : ''} object{entities.length === 1 ? '' : 's'}{truncated ? ` (showing first ${LOAD_CAP.toLocaleString()})` : ''}</span>
       </div>
 
       {/* Selected panel */}
       {selectedId && (() => {
         const ent = entityMap.get(selectedId);
         if (!ent) return null;
-        const entries = Object.entries(ent.properties).filter(([k, v]) => v != null && v !== '' && !HIDDEN_KEYS.has(k.toLowerCase())).slice(0, 10);
+        const entries = Object.entries(ent.properties).filter(([k, v]) => v != null && v !== '' && !isHiddenKey(k)).slice(0, 10);
         return (
           <div style={{
             position: 'absolute', top: 12, right: 12, zIndex: 10, width: 260,

@@ -53,8 +53,8 @@ export interface OperatorPreviewData {
   name: string;
   status: 'pending' | 'running' | 'success' | 'error';
   errorMessage?: string;
-  /** Null when the artifact hasn't been applied yet (no output
-   *  dataset created). The pending state surface handles this. */
+  /** Null when the artifact hasn't been applied yet (no output dataset
+   *  created). The not-materialised state surface handles this. */
   outputDatasetId: string | null;
 }
 
@@ -64,7 +64,13 @@ interface Props {
 
 const KIND_ICON: Record<OperatorPreviewData['kind'], React.ReactNode> = {
   transform: renderIconByName('path', 14, '#7C3AED'),
-  join:      renderIconByName('join-table', 14, '#14B8A6'),
+  join:      renderIconByName('join-table', 14, '#166534'),
+};
+
+/** Right-pane message when the artifact's output isn't built yet. */
+const KIND_NOT_MATERIALISED: Record<OperatorPreviewData['kind'], string> = {
+  transform: 'Apply the transform path to preview the output.',
+  join:      'Apply the join to preview the output.',
 };
 
 function fmtNum(n: number | null | undefined): string {
@@ -82,7 +88,6 @@ function renderCell(v: unknown): string {
 
 export default function BottomPanelOperatorView({ data }: Props) {
   const isError   = data.status === 'error';
-  const isPending = data.status === 'pending';
   const hasOutput = data.outputDatasetId != null && data.outputDatasetId !== '';
   const datasetId = !isError && hasOutput ? data.outputDatasetId : null;
 
@@ -91,24 +96,29 @@ export default function BottomPanelOperatorView({ data }: Props) {
   const [totalRows, setTotalRows] = useState(0);
   const [loading, setLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  // The output dataset isn't built yet (a 404): for a model / output that's
+  // not an error — the artifact just hasn't deployed. Show the known schema
+  // and tell the user rows arrive on deploy.
+  const [notMaterialised, setNotMaterialised] = useState(false);
   const [search, setSearch] = useState('');
 
   useEffect(() => {
     if (!datasetId) {
-      setSchema([]); setRows([]); setTotalRows(0); setLoading(false); setFetchError(null);
+      setSchema([]); setRows([]); setTotalRows(0); setLoading(false);
+      setFetchError(null); setNotMaterialised(false);
       return;
     }
     let cancelled = false;
-    setLoading(true);
-    setFetchError(null);
-    setSchema([]);
-    setRows([]);
-    setTotalRows(0);
+    setLoading(true); setFetchError(null); setNotMaterialised(false);
+    setSchema([]); setRows([]); setTotalRows(0);
     (async () => {
       try {
         const params = new URLSearchParams({ datasetId, rows: 'true', pageSize: '20' });
         const r = await fetch(`/api/datasets?${params.toString()}`, { cache: 'no-store' });
         if (!r.ok) {
+          // No dataset row yet → not materialised (rows come on deploy),
+          // not a hard error. Fall back to the design-time schema.
+          if (r.status === 404) { if (!cancelled) setNotMaterialised(true); return; }
           const text = await r.text().catch(() => '');
           throw new Error(text || `HTTP ${r.status}`);
         }
@@ -141,7 +151,11 @@ export default function BottomPanelOperatorView({ data }: Props) {
     return allColumns.filter((c) => c.name.toLowerCase().includes(q));
   }, [allColumns, search]);
 
-  const showBrowser = !isError && !isPending && hasOutput && !loading && !fetchError;
+  // Rows render only when a real dataset is loaded. Before that (no output
+  // dataset / 404) we show the schema-only state — the browser still lists
+  // the columns the artifact will produce.
+  const hasMaterialised = !!datasetId && !notMaterialised && !fetchError;
+  const showBrowser = !isError && !loading && allColumns.length > 0;
 
   // In error state the sidebar has nothing meaningful to host (no
   // column browser to drive given the chain didn't compile), so we
@@ -160,7 +174,7 @@ export default function BottomPanelOperatorView({ data }: Props) {
 
   return (
     <div className={styles.root}>
-      {/* LEFT — operator chip + (error banner) + column browser */}
+      {/* LEFT — operator chip + column browser (schema, fetched or design-time) */}
       <aside className={styles.about}>
         <header className={styles.aboutHeader}>
           <span className={styles.aboutHeaderIcon}>{KIND_ICON[data.kind]}</span>
@@ -200,13 +214,9 @@ export default function BottomPanelOperatorView({ data }: Props) {
         </div>
       </aside>
 
-      {/* RIGHT — preview / pending / error fallback */}
+      {/* RIGHT — rows / not-materialised / loading / error */}
       <main className={styles.preview}>
-        {isError ? (
-          <OperatorErrorState />
-        ) : isPending || !hasOutput ? (
-          <OperatorPendingState kind={data.kind} />
-        ) : loading ? (
+        {loading ? (
           <div className={styles.fullState}>
             <Loader2 size={16} className={styles.spinner} />
             <span>Loading output…</span>
@@ -217,6 +227,8 @@ export default function BottomPanelOperatorView({ data }: Props) {
             <div>Couldn’t load output dataset.</div>
             <div className={styles.errorMsg}>{fetchError}</div>
           </div>
+        ) : !hasMaterialised ? (
+          <OperatorNotMaterialisedState kind={data.kind} />
         ) : (
           <>
             <header className={styles.previewHeader}>
@@ -300,12 +312,13 @@ function OperatorErrorState() {
   );
 }
 
-function OperatorPendingState({ kind }: { kind: OperatorPreviewData['kind'] }) {
-  const label = kind === 'transform' ? 'transform path' : 'join';
+/** The artifact's rows aren't built yet. The column browser (left) shows
+ *  the schema it WILL produce; this pane names the action that fills it. */
+function OperatorNotMaterialisedState({ kind }: { kind: OperatorPreviewData['kind'] }) {
   return (
     <div className={styles.fullState}>
       <div className={styles.fullStateIcon}>{renderIconByName('th-derived', 28, 'currentColor')}</div>
-      <div>Apply the {label} to preview the output.</div>
+      <div>{KIND_NOT_MATERIALISED[kind]}</div>
     </div>
   );
 }

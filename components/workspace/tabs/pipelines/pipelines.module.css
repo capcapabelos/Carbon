@@ -501,6 +501,12 @@
 
 .primaryBtnDisabled:hover { background: #93c5fd; border-color: #93c5fd; }
 
+/* Green variant for the pipeline "Create" action (kept off .primaryBtn so the
+   "New pipeline" / "Select location" buttons stay blue). */
+.primaryBtnGreen { background: #2D8659; border-color: #2D8659; }
+.primaryBtnGreen:hover { background: #236B48; border-color: #236B48; }
+.primaryBtnGreen:disabled { background: #2D8659; border-color: #2D8659; opacity: 0.5; cursor: not-allowed; }
+
 .outlineBtn {
   display: inline-flex;
   align-items: center;

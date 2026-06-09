@@ -1,0 +1,55 @@
+/* components/workspace/shared/ArtifactBreadcrumb.module.css
+   Shared app top-bar breadcrumb — exact Pipelines crumb spec, reused by
+   every workspace app so the path reads identically everywhere. */
+
+.trail { display: flex; align-items: center; min-width: 0; }
+
+/* Leading project glyph — mirrors the Project & Files project icon/colour,
+   sits just left of the project (root) crumb. */
+.rootIcon {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 6px;
+  flex-shrink: 0;
+}
+
+.crumb {
+  background: none;
+  border: none;
+  font-size: 13px;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  padding: 4px 4px;
+  border-radius: 4px;
+  font-family: inherit;
+  white-space: nowrap;
+}
+.crumb:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+/* Non-navigable folder segment (no id / no opener) — plain path text. */
+.folderStatic {
+  font-size: 13px;
+  color: var(--ws-text-secondary);
+  padding: 4px 4px;
+  white-space: nowrap;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.active {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text);
+  padding: 4px 4px;
+  white-space: nowrap;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sep {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ws-text-quaternary);
+}

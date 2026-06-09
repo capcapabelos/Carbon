@@ -34,6 +34,9 @@ import {
   clearBuilderStateFromUrl,
 } from '@/lib/dashboards/url-state';
 import ProjectLocationPicker from '../projects/ProjectLocationPicker';
+import { useFavoriteLocation } from '../projects/useFavoriteLocation';
+import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
+import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import AppTopBar from '@/components/workspace/shared/AppTopBar';
 
@@ -292,8 +295,19 @@ export default function DashboardTab() {
   const { organization } = useOrganization();
   const orgId = organization?.id || '';
   const ws = useWorkspace();
-  const { trackRecent } = ws;
+  const { trackRecent, navigateTo } = ws;
   const deepState = (ws.currentView as any)?.deepState as Record<string, any> | undefined;
+
+  // Breadcrumb deep-link → open Project & Files at the dashboard's project
+  // (root) or a specific ancestor folder. FilesTab consumes this deepState.
+  const openInFiles = useCallback((projectId: string, folderId?: string | null) => {
+    navigateTo({
+      id: 'files',
+      type: 'files',
+      label: 'Files',
+      deepState: folderId ? { projectId, folderId } : { projectId },
+    });
+  }, [navigateTo]);
 
   const savedNav = useRef(restoreDashNav());
 
@@ -315,6 +329,11 @@ export default function DashboardTab() {
   // Reused across Retry attempts within a single modal session so a
   // backend that honours Idempotency-Key can dedupe partial failures.
   const createIdempotencyKeyRef = useRef<string | null>(null);
+
+  const { favorite: favoriteLocation } = useFavoriteLocation(userId);
+  useEffect(() => {
+    if (showCreateModal && favoriteLocation && !newLocation) setNewLocation(favoriteLocation);
+  }, [showCreateModal, favoriteLocation, newLocation]);
 
   const [dashboardsLoading, setDashboardsLoading] = useState(true);
 
@@ -379,8 +398,8 @@ export default function DashboardTab() {
     setSelectedDashboard(dash);
     trackRecent({
       key: `dashboard:${dash.id}`, iconType: 'dashboard', label: dash.name,
-      path: `Dashboards > ${dash.name}`, color: '#2d72d2',
-      nav: { viewType: 'dashboards' as any, viewLabel: 'Dashboards', deepState: { dashboardId: dash.id } },
+      path: `Dashboard > ${dash.name}`, color: '#2d72d2',
+      nav: { viewType: 'dashboards' as any, viewLabel: 'Dashboard', deepState: { dashboardId: dash.id } },
     });
   }, [trackRecent]);
 
@@ -510,6 +529,8 @@ export default function DashboardTab() {
             onBack={handleBuilderBack}
             onUpdate={handleBuilderUpdate}
             onSave={handleBuilderSave}
+            onNew={() => { handleBuilderBack(); setShowCreateModal(true); }}
+            onOpenInFiles={openInFiles}
           />
         </DashboardErrorBoundary>
       </TelemetryProvider>
@@ -715,7 +736,7 @@ export default function DashboardTab() {
                   <div className={styles.saveLocationSelector} onClick={() => setShowLocationPicker(true)}>
                     {newLocation ? (
                       <>
-                        <svg width={16} height={16} viewBox="0 0 18 18" fill="#d4a82a" style={{ flexShrink: 0 }}><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>
+                        <FolderChipIcon folderId={newLocation.folderId} />
                         <span className={styles.saveLocationText}>{newLocation.folderPath}</span>
                       </>
                     ) : (
@@ -764,17 +785,9 @@ export default function DashboardTab() {
                 onClick={handleCreate}
                 disabled={!newName.trim() || !newLocation || isCreating}
               >
-                {isCreating ? (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <svg width="12" height="12" viewBox="0 0 12 12" style={{ animation: 'dashSaveSpin 0.7s linear infinite' }}>
-                      <circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="7 21" strokeLinecap="round" />
-                    </svg>
-                    Saving…
-                  </span>
-                ) : (createError ? 'Retry' : 'Save')}
+                {isCreating ? <ButtonSpinner /> : (createError ? 'Retry' : 'Save')}
               </button>
             </div>
-            <style>{`@keyframes dashSaveSpin { to { transform: rotate(360deg); } }`}</style>
           </div>
         </div>
       )}

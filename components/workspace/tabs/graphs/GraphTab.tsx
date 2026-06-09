@@ -37,8 +37,19 @@ interface Props {
 
 export default function GraphTab({ deepState }: Props = {}) {
   const { userId } = useAuth();
-  const { currentView } = useWorkspace();
+  const { currentView, navigateTo } = useWorkspace();
   const navToken = currentView.id;
+
+  // Breadcrumb deep-link → open Project & Files at the graph's project
+  // (root) or a specific ancestor folder. FilesTab consumes this deepState.
+  const openInFiles = (projectId: string, folderId?: string | null) => {
+    navigateTo({
+      id: 'files',
+      type: 'files',
+      label: 'Files',
+      deepState: folderId ? { projectId, folderId } : { projectId },
+    });
+  };
 
   const [view, setView] = useState<GraphView>(() => {
     if (typeof window !== 'undefined') {
@@ -53,6 +64,9 @@ export default function GraphTab({ deepState }: Props = {}) {
 
   const [activeGraph, setActiveGraph] = useState<ActiveGraph | null>(null);
   const [homeInitialTab, setHomeInitialTab] = useState<HomeInitialTab | null>(null);
+  /** One-shot: File ▸ New graph routes back to the home grid and asks it
+   *  to pop the create modal on arrival. Cleared once the home consumes it. */
+  const [homeCreateIntent, setHomeCreateIntent] = useState(false);
 
   const lastDeepKeyRef = useRef<string | null>(null);
   useEffect(() => {
@@ -65,11 +79,22 @@ export default function GraphTab({ deepState }: Props = {}) {
     setView('graph');
   }, [deepState?.graphId, deepState?.graphName, navToken]);
 
+  // File ▸ New graph from inside a graph canvas or the explorer: drop back
+  // to the home grid (instances tab) and signal it to open CreateGraphModal.
+  const goHomeAndCreate = () => {
+    setHomeInitialTab('instances');
+    setActiveGraph(null);
+    lastDeepKeyRef.current = null;
+    setHomeCreateIntent(true);
+    setView('home');
+  };
+
   if (view === 'explorer' && userId) {
     return (
       <GraphExplorer
         userId={userId}
         onBack={() => setView('home')}
+        onNewGraph={goHomeAndCreate}
       />
     );
   }
@@ -90,6 +115,9 @@ export default function GraphTab({ deepState }: Props = {}) {
           setActiveGraph(null);
           lastDeepKeyRef.current = null;
         }}
+        onNewGraph={goHomeAndCreate}
+        onRenamed={(name) => setActiveGraph((g) => (g ? { ...g, name } : g))}
+        onOpenInFiles={openInFiles}
       />
     );
   }
@@ -97,6 +125,8 @@ export default function GraphTab({ deepState }: Props = {}) {
   return (
     <GraphHome
       initialTab={homeInitialTab}
+      autoCreate={homeCreateIntent}
+      onAutoCreateConsumed={() => setHomeCreateIntent(false)}
       onOpenGraph={(graphId, graphName) => {
         setHomeInitialTab(null);
         setActiveGraph({

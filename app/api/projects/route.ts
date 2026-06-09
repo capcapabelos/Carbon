@@ -22,6 +22,7 @@
  * GET  /api/projects?projectId=Y&filter=ext_ref                    → external references
  * GET  /api/projects?scope=my_files                                → all files in workspace
  * GET  /api/projects?scope=training_runs                           → all training runs
+ * GET  /api/projects?scope=favorite_location                       → workspace favorite folder (default save location)
  * POST /api/projects                                               → create project or file
  * PUT  /api/projects                                               → update project or file
  * DELETE /api/projects?id=Y&type=project|file                      → soft delete (trash)
@@ -114,6 +115,10 @@ async function handleGET(request: NextRequest) {
     // Also captures the leaf file's parent_id — used by deep-link navigation
     // to open the folder containing the file in Project & Files.
     const segments: string[] = [];
+    // Ancestor folders (root → immediate parent), each with its id so a
+    // breadcrumb can deep-link into Project & Files. Excludes the leaf file
+    // itself (the first hop); `segments` still carries every name incl. leaf.
+    const ancestors: { id: string; name: string }[] = [];
     let currentId: string | null = fileId;
     let projectId: string | null = null;
     let parentFolderId: string | null = null;
@@ -126,6 +131,7 @@ async function handleGET(request: NextRequest) {
         .single();
       if (result.error || !result.data) break;
       segments.unshift(result.data.name);
+      if (!isFirstHop) ancestors.unshift({ id: result.data.id, name: result.data.name });
       projectId = result.data.project_id || projectId;
       if (isFirstHop) {
         parentFolderId = result.data.parent_id || null;
@@ -149,7 +155,57 @@ async function handleGET(request: NextRequest) {
     const pathParts = [space, projectName, ...segments].filter((s): s is string => Boolean(s));
     const path = pathParts.length > 0 ? `/${pathParts.join('/')}` : null;
 
-    return NextResponse.json({ path, space, projectName, segments, projectId, parentFolderId });
+    return NextResponse.json({ path, space, projectName, segments, ancestors, projectId, parentFolderId });
+  }
+
+  // ── Scope: favorite_location — the workspace's default save folder ──
+  // Returns the favorite folder as a LocationSelection so every save/create
+  // dialog can pre-select it (the user can still Browse to override). The
+  // favorite is the oldest pinned folder in the workspace (created_at asc) —
+  // i.e. the one auto-favorited on first folder creation. RLS scopes the
+  // query to the workspace, so no projectId is needed. { favorite: null }
+  // when the workspace has no pinned folder yet.
+  if (scope === 'favorite_location') {
+    const { data: fav, error: favErr } = await supabaseRLS
+      .from('project_files')
+      .select('id, name, parent_id, project_id')
+      .eq('type', 'folder')
+      .eq('pinned', true)
+      .eq('trash_status', 'active')
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+
+    if (favErr || !fav) return NextResponse.json({ favorite: null });
+
+    const { data: proj } = await supabaseRLS
+      .from('user_projects')
+      .select('name')
+      .eq('id', fav.project_id)
+      .maybeSingle();
+    if (!proj) return NextResponse.json({ favorite: null });
+
+    const segments: string[] = [fav.name];
+    let cursor: string | null = fav.parent_id;
+    for (let depth = 0; depth < 16 && cursor; depth++) {
+      const { data: p, error: pErr } = await supabaseRLS
+        .from('project_files')
+        .select('name, parent_id')
+        .eq('id', cursor)
+        .maybeSingle();
+      if (pErr || !p) break;
+      segments.unshift(p.name);
+      cursor = p.parent_id || null;
+    }
+
+    return NextResponse.json({
+      favorite: {
+        projectId: fav.project_id,
+        projectName: proj.name,
+        folderId: fav.id,
+        folderPath: `/${[proj.name, ...segments].join('/')}`,
+      },
+    });
   }
 
   // ── Scope: source_by_credential — find the single `source` file for a credential ──
@@ -337,7 +393,7 @@ async function handleGET(request: NextRequest) {
     const safeIds = ids.slice(0, 500);
     const { data, error } = await supabaseRLS
       .from('project_files')
-      .select('id, name, type, project_id, parent_id, source_id, metadata, created_at, updated_at')
+      .select('id, name, type, project_id, parent_id, source_id, metadata, pinned, created_at, updated_at')
       .in('id', safeIds)
       .eq('trash_status', 'active');
 
@@ -802,9 +858,24 @@ async function handlePOST(request: NextRequest) {
     return NextResponse.json({ error: 'projectId, name, fileType required' }, { status: 400 });
   }
 
-const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'object_type', 'object', 'graph', 'lineage', 'training_run', 'trained_model', 'workflow', 'dashboard', 'link_type', 'action_type', 'shared_property', 'knowledge', 'source', 'sync', 'pipeline', 'transform_path'];
+const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'object_type', 'object', 'graph', 'lineage', 'training_run', 'trained_model', 'workflow', 'dashboard', 'link_type', 'action_type', 'shared_property', 'knowledge', 'source', 'sync', 'pipeline', 'transform_path', 'map'];
   if (!validTypes.includes(fileType)) {
     return NextResponse.json({ error: `Invalid fileType. Must be: ${validTypes.join(', ')}` }, { status: 400 });
+  }
+
+  // First folder ever created in a workspace is auto-favorited once; the flag
+  // lives in workspaces.settings.onboarding and is consumed permanently, so
+  // deleting that folder never re-arms the behavior.
+  let autoFavorite = false;
+  let wsSettings: Record<string, any> = {};
+  if (fileType === 'folder') {
+    const { data: ws } = await supabaseRLS
+      .from('workspaces')
+      .select('settings')
+      .eq('id', workspaceId)
+      .maybeSingle();
+    wsSettings = (ws?.settings && typeof ws.settings === 'object') ? ws.settings : {};
+    autoFavorite = wsSettings?.onboarding?.firstFolderAutoFavorited !== true;
   }
 
   const { data, error } = await supabaseRLS
@@ -821,6 +892,7 @@ const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'ob
       metadata: metadata || {},
       is_autosaved: isAutosaved || false,
       ref_type: refType || null,
+      ...(autoFavorite ? { pinned: true } : {}),
     })
     .select()
     .single();
@@ -839,6 +911,14 @@ const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'ob
       );
     }
     return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  if (autoFavorite) {
+    const onboarding = (wsSettings.onboarding && typeof wsSettings.onboarding === 'object') ? wsSettings.onboarding : {};
+    await supabaseRLS
+      .from('workspaces')
+      .update({ settings: { ...wsSettings, onboarding: { ...onboarding, firstFolderAutoFavorited: true } } })
+      .eq('id', workspaceId);
   }
 
   return NextResponse.json({ file: data }, { status: 201 });
@@ -967,6 +1047,16 @@ async function handlePUT(request: NextRequest) {
     .single();
 
   if (error) {
+    // 23505 = unique_violation. With ux_project_files_artifact_path
+    // (migration 20261117) a rename that collides with a sibling of the
+    // same type in the same folder surfaces here — return a clean 409 so
+    // the inline-rename UI shows "name in use" instead of a generic 500.
+    if ((error as any).code === '23505') {
+      return NextResponse.json(
+        { error: 'name_in_use', message: 'A file with that name already exists at this path.' },
+        { status: 409 },
+      );
+    }
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 

@@ -26,6 +26,17 @@ import React, {
   useState, useCallback, useEffect, useRef, useMemo,
 } from 'react';
 import styles from '../dashboards.module.css';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
+import ArtifactBreadcrumb from '@/components/workspace/shared/ArtifactBreadcrumb';
+import AppMenuBar from '@/components/workspace/shared/AppMenuBar';
+import InlineRename from '@/components/workspace/shared/InlineRename';
+import MoveArtifactModal from '@/components/workspace/shared/MoveArtifactModal';
+import ShareResourceModal from '@/components/workspace/shared/ShareResourceModal';
+import FavoriteStar from '@/components/workspace/shared/FavoriteStar';
+import ConfirmDialog from '@/components/workspace/shared/ConfirmDialog';
+import { checkArtifactNameAvailable } from '@/lib/projects/nameAvailability';
+import { useArtifactFavorite } from '@/lib/projects/useArtifactFavorite';
+import { useArtifactTrash } from '@/lib/projects/useArtifactTrash';
 import { DataSourcePanel, type AttachedSource, type SourceField } from '../data';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
@@ -367,6 +378,10 @@ interface DashboardBuilderProps {
   onBack: () => void;
   onUpdate: (updated: Dashboard) => void;
   onSave: (dashboard: Dashboard) => Promise<SaveResult>;
+  /** File ▸ New dashboard — returns to the listing and opens the create modal. */
+  onNew?: () => void;
+  /** Breadcrumb deep-link — opens Project & Files at the project root or a folder. */
+  onOpenInFiles?: (projectId: string, folderId?: string | null) => void;
 }
 
 // ============================================================================
@@ -771,7 +786,7 @@ function TimeRangePicker({
         title="Time range filter"
         style={{
           display: 'inline-flex', alignItems: 'center', gap: 6,
-          padding: '5px 10px', borderRadius: 4,
+          padding: '4px 10px', borderRadius: 4,
           border: `1px solid ${isActive ? 'var(--ws-accent-primary-border)' : 'var(--ws-border)'}`,
           background: isActive ? 'var(--ws-accent-primary-softer)' : 'var(--ws-bg-elevated)',
           color: isActive ? 'var(--ws-accent-primary)' : 'var(--ws-text-secondary)',
@@ -920,7 +935,7 @@ function ShareLinkButton() {
       title={copied ? 'Link copied' : 'Copy shareable link'}
       style={{
         display: 'inline-flex', alignItems: 'center', gap: 6,
-        padding: '5px 10px', borderRadius: 4,
+        padding: '4px 10px', borderRadius: 4,
         border: `1px solid ${copied ? 'var(--ws-accent-success-border)' : 'var(--ws-border)'}`,
         background: copied ? 'var(--ws-accent-success-softer)' : 'var(--ws-bg-elevated)',
         color: copied ? 'var(--ws-accent-success)' : 'var(--ws-text-secondary)',
@@ -1392,14 +1407,26 @@ function ResizeHandle({ pos, onMouseDown }: { pos: string; onMouseDown: (e: Reac
 // COMPONENT
 // ============================================================================
 
-export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, onSave }: DashboardBuilderProps) {
+export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, onSave, onNew, onOpenInFiles }: DashboardBuilderProps) {
   // ── Local mirror of the dashboard (single source of truth while editing) ──
   const [dash, setDash] = useState<Dashboard>(dashboard);
+  // File ▸ Rename — inline edit of the dashboard name in the crumb.
+  const [renaming, setRenaming] = useState(false);
+  // File ▸ Move — relocate the dashboard in Project & Files.
+  const [moving, setMoving] = useState(false);
+  // File ▸ Share — resource details panel for the dashboard.
+  const [sharing, setSharing] = useState(false);
+  // File ▸ Move to trash / Restore — reversible confirm dialog.
+  const [confirmAction, setConfirmAction] = useState<'trash' | 'restore' | null>(null);
 
   // Sync if parent replaces the dashboard reference (e.g. after save assigns fileId)
   useEffect(() => {
     if (dashboard.id !== dash.id || dashboard.fileId !== dash.fileId) {
       setDash(dashboard);
+      setRenaming(false);               // never carry rename mode across dashboards
+      setMoving(false);                 // …nor an open Move dialog
+      setSharing(false);                // …nor an open Share panel
+      setConfirmAction(null);           // …nor an open Trash/Restore confirm
       clearWidgetDataCache();           // prevent stale data from previous dashboard
       setCrossFilters([]);              // scoped to the open dashboard
       setTimeRange(TIME_RANGE_DEFAULT);
@@ -1421,6 +1448,34 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
     setDash(updated);
     onUpdateRef.current(updated);
   }, []);
+
+  // Favourite (pinned) — shared by the top-bar star + File ▸ Favorite item.
+  // Seeded from the dashboard's existing `starred` flag and kept in sync.
+  const fav = useArtifactFavorite(dash.fileId, {
+    initialPinned: !!dash.starred,
+    onChange: (p) => updateDash({ ...dash, starred: p }),
+  });
+  // Reversible trash — File ▸ Move to trash / Restore from trash.
+  const trash = useArtifactTrash(dash.fileId);
+
+  // File ▸ Rename — persist the name to project_files (when already saved)
+  // then propagate so the crumb + listing reflect it. Unsaved dashboards
+  // (no fileId) just update locally; the name rides the first save.
+  const handleRename = useCallback(async (next: string) => {
+    const current = dashRef.current;
+    if (current.fileId) {
+      const resp = await fetch('/api/projects', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: current.fileId, type: 'file', updates: { name: next } }),
+      });
+      if (!resp.ok) {
+        const body = await resp.json().catch(() => ({}));
+        throw new Error(typeof body?.error === 'string' ? body.error : `HTTP ${resp.status}`);
+      }
+    }
+    updateDash({ ...current, name: next });
+  }, [updateDash]);
 
   // Refs for the ancillary state so actions can merge current datasets /
   // attachedSources without depending on their identities (which would
@@ -2285,18 +2340,69 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
 
   return (
     <div className={styles.builderContainer}>
-      {/* ── Top bar: title + actions ── */}
-      <div className={styles.builderToolbar}>
-        <button className={styles.builderBack} onClick={onBack} aria-label="Back to dashboards" title="Back to dashboards">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M10 3L5 8l5 5" /></svg>
-        </button>
-        <input
-          className={styles.builderTitleInput}
-          value={dash.name}
-          onChange={e => {
-            const updated = { ...dash, name: e.target.value };
-            updateDash(updated);
-          }}
+      {moving && dash.fileId && (
+        <MoveArtifactModal
+          userId={userId}
+          fileId={dash.fileId}
+          name={dash.name}
+          fileType="dashboard"
+          onClose={() => setMoving(false)}
+        />
+      )}
+      {sharing && dash.fileId && (
+        <ShareResourceModal
+          fileId={dash.fileId}
+          name={dash.name}
+          fileType="dashboard"
+          onClose={() => setSharing(false)}
+        />
+      )}
+      {confirmAction === 'trash' && dash.fileId && (
+        <ConfirmDialog
+          icon="warning-sign"
+          iconColor="#d9822b"
+          title={<>Move <strong>{dash.name}</strong> to trash?</>}
+          body="You will be able to restore it later from this menu."
+          confirmLabel="Move to trash"
+          onConfirm={async () => { await trash.trash(); setConfirmAction(null); }}
+          onClose={() => setConfirmAction(null)}
+        />
+      )}
+      {confirmAction === 'restore' && dash.fileId && (
+        <ConfirmDialog
+          title={<>Do you want to restore <strong>{dash.name}</strong> from the trash?</>}
+          confirmLabel="Restore"
+          onConfirm={async () => { await trash.restore(); setConfirmAction(null); }}
+          onClose={() => setConfirmAction(null)}
+        />
+      )}
+      {/* ── Normalized top bar (persists across the builder deep-state) ── */}
+      <AppTopBar
+        icon="page-layout"
+        iconColor="#2d72d2"
+        shadedIcon
+        onIconClick={onBack}
+        flush
+        multiRow
+        content={
+          <>
+          <div className={styles.builderToolbar}>
+        <ArtifactBreadcrumb
+          fileId={dash.fileId}
+          name={dash.name}
+          fallbackRoot="Dashboard"
+          onOpenInFiles={onOpenInFiles}
+          onRootClick={onBack}
+          renameNode={renaming ? (
+            <InlineRename
+              value={dash.name}
+              onSubmit={handleRename}
+              onClose={() => setRenaming(false)}
+              checkAvailability={(n) => checkArtifactNameAvailable(dash.fileId, n)}
+              width={220}
+            />
+          ) : undefined}
+          trailing={dash.fileId ? <FavoriteStar pinned={fav.pinned} onToggle={fav.toggle} /> : undefined}
         />
         <div className={styles.builderToolbarSpacer} />
         
@@ -2353,7 +2459,7 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
           disabled={saveStatus === 'saving' || saveStatus === 'saved' || saveStatus === 'idle'}
           style={{
             display: 'inline-flex', alignItems: 'center', gap: 6,
-            padding: '6px 14px', borderRadius: 4,
+            padding: '4px 12px', borderRadius: 4,
             border: saveStatus === 'error' ? '1px solid var(--ws-accent-error)' : '1px solid var(--ws-border)',
             background: saveStatus === 'unsaved' ? 'var(--ws-accent-primary)' : saveStatus === 'error' ? 'var(--ws-accent-error)' : 'var(--ws-bg-elevated)',
             color: (saveStatus === 'unsaved' || saveStatus === 'error') ? 'var(--ws-text-on-accent)' : 'var(--ws-text-secondary)',
@@ -2386,20 +2492,39 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
         </button>
       </div>
 
-      {/* ── Tab bar: Data | Page 1 | + ── */}
+      {/* ── Tab bar: File · Help | Data | Page 1 | + ── */}
       <div className={styles.builderTabBar}>
+        <AppMenuBar
+          resourceNoun="dashboard"
+          pathLabel={`Dashboard / ${dash.name}`}
+          fileId={dash.fileId}
+          onNew={onNew ?? onBack}
+          onOpen={onBack}
+          onMove={dash.fileId ? () => setMoving(true) : undefined}
+          onShare={dash.fileId ? () => setSharing(true) : undefined}
+          onRename={() => setRenaming(true)}
+          favorite={fav.pinned}
+          onToggleFavorite={dash.fileId ? fav.toggle : undefined}
+          trashed={trash.trashed}
+          onTrash={dash.fileId ? () => setConfirmAction('trash') : undefined}
+          onRestore={dash.fileId ? () => setConfirmAction('restore') : undefined}
+        />
+        <span className={styles.builderMenuSep} />
         <button className={`${styles.builderTabBtn} ${builderTab === 'data' ? styles.builderTabBtnActive : ''}`} onClick={() => setBuilderTab('data')}>
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2 6h12M2 9h12M6 3v10" /></svg>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2 6h12M2 9h12M6 3v10" /></svg>
           Data
         </button>
         <button className={`${styles.builderTabBtn} ${builderTab === 'page' ? styles.builderTabBtnActive : ''}`} onClick={() => setBuilderTab('page')}>
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="5" height="4" rx="1" /><rect x="9" y="2" width="5" height="6" rx="1" /><rect x="2" y="8" width="5" height="6" rx="1" /><rect x="9" y="10" width="5" height="4" rx="1" /></svg>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="5" height="4" rx="1" /><rect x="9" y="2" width="5" height="6" rx="1" /><rect x="2" y="8" width="5" height="6" rx="1" /><rect x="9" y="10" width="5" height="4" rx="1" /></svg>
           Untitled page
         </button>
         <button className={styles.builderTabBtnAdd} aria-label="Add page" title="Add page">
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M6 1v10M1 6h10" /></svg>
         </button>
       </div>
+          </>
+        }
+      />
 
       {/* ── TAB CONTENT ── */}
       <div className={styles.builderBody}>

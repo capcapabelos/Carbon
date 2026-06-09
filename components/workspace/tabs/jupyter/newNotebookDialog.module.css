@@ -46,6 +46,6 @@
 .footer { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 14px 24px; border-top: 1px solid var(--ws-border-subtle); background: var(--ws-bg-subtle); }
 .cancelBtn { padding: 7px 18px; border-radius: 3px; border: 1px solid var(--ws-border); background: var(--ws-bg-elevated); color: var(--ws-text-secondary); font-size: 13px; font-weight: 500; cursor: pointer; font-family: inherit; }
 .cancelBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
-.saveBtn { padding: 7px 18px; border-radius: 3px; border: 1px solid #f37726; background: #f37726; color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; font-family: inherit; }
-.saveBtn:hover { background: #e76920; border-color: #e76920; }
+.saveBtn { padding: 7px 18px; border-radius: 3px; border: 1px solid #2D8659; background: #2D8659; color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; font-family: inherit; }
+.saveBtn:hover { background: #236B48; border-color: #236B48; }
 .saveBtn:disabled { opacity: .5; cursor: not-allowed; }

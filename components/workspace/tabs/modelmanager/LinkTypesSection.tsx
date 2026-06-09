@@ -6,6 +6,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import styles from './modelmanager.module.css';
+import CardinalityBadge from '@/components/workspace/shared/CardinalityBadge';
 
 interface LinkType {
   id: string;
@@ -24,16 +25,6 @@ interface LinkType {
 }
 
 interface Props { userId: string; }
-
-const cardinalityLabel = (c: string) => {
-  switch (c) {
-    case 'one_to_one': return '1 : 1';
-    case 'one_to_many': return '1 : N';
-    case 'many_to_one': return 'N : 1';
-    case 'many_to_many': return 'N : N';
-    default: return c;
-  }
-};
 
 export default function LinkTypesSection({ userId }: Props) {
   const [links, setLinks] = useState<LinkType[]>([]);
@@ -181,7 +172,7 @@ export default function LinkTypesSection({ userId }: Props) {
                 </span>
               </div>
               <div className={styles.omRowCardinality}>
-                <code className={styles.omCode}>{cardinalityLabel(lt.cardinality)}</code>
+                <CardinalityBadge card={lt.cardinality} size={15} />
               </div>
               <div className={styles.omRowStatus}>
                 <span className={styles.omBadgeActive}>Active</span>

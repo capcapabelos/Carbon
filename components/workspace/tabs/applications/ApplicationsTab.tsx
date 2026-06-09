@@ -48,9 +48,9 @@ const CATEGORY_ORDER = [
   'Analytics & Operations',
   'Application Development',
   'Data Integration',
-  'AI / ML',
-  'Developer Toolchain',
   'Models',
+  'Developer Toolchain',
+  'Ontology',
   'Security & Governance',
 ];
 

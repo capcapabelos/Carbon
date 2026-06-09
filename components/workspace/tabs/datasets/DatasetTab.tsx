@@ -973,7 +973,7 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
         key: `dataset:${ds.id}`,
         iconType: 'dataset',
         label: ds.display_name || ds.name,
-        path: `Datasets > ${ds.display_name || ds.name}`,
+        path: `Dataset > ${ds.display_name || ds.name}`,
         nav: { viewType: 'datasets', viewLabel: ds.display_name || ds.name, deepState: { selectedDatasetId: ds.id, fileId: ds.file_id, projectId: ds.project_id } },
       });
     }
@@ -1005,7 +1005,7 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
 
   return (
     <div className={cx(s.appFrame, darkMode && s.dark)}>
-      <AppTopBar icon="th" iconColor="#2D8659" shadedIcon title="Datasets" />
+      <AppTopBar icon="th" iconColor="#2D8659" shadedIcon title="Dataset" />
       <div className={s.root}>
       <Sidebar datasets={datasets} selected={selectedId} search={sidebarSearch} loading={loadingList} onSelect={handleSelectDataset} onSearchChange={setSidebarSearch} onInsertName={(t) => insertRef.current(t)} onCreateNew={() => setShowCreateModal(true)} onDeleteDataset={(ds) => setDropTarget(ds)} onCloneDataset={(ds) => { setCloneSource(ds); setShowCreateModal(true); }} />
       {dataset ? (

@@ -32,7 +32,9 @@ import FileContextMenu from './FileContextMenu';
 import type { ContextAction, ContextMenuFile } from './FileContextMenu';
 import type { NewItemAction } from './NewDropdown';
 import RemoveSourceConfirmModal from '@/components/sources/RemoveSourceConfirmModal';
+import ConfirmDialog from '@/components/workspace/shared/ConfirmDialog';
 import SharedOrphanIndicator from '@/components/sources/OrphanIndicator';
+import { PIPELINE_COLOR } from '@/lib/icons/pipeline';
 
 // ============================================================================
 // TYPES
@@ -60,7 +62,7 @@ export interface ProjectFile {
   user_id: string;
   parent_id: string | null;
   name: string;
-  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'link_type' | 'action_type' | 'shared_property' | 'notebook' | 'object_type' | 'object' | 'graph' | 'lineage' | 'training_run' | 'trained_model' | 'workflow' | 'dashboard' | 'source' | 'sync' | 'pipeline' | 'transform_path';
+  type: 'folder' | 'file' | 'dataset' | 'page' | 'link' | 'link_type' | 'action_type' | 'shared_property' | 'notebook' | 'object_type' | 'object' | 'graph' | 'lineage' | 'training_run' | 'trained_model' | 'workflow' | 'dashboard' | 'source' | 'sync' | 'pipeline' | 'transform_path' | 'map';
   size_bytes: number;
   tags: string[];
   url: string;
@@ -138,7 +140,7 @@ function SidebarIcon({ type }: { type: string }) {
 
 /** Determine if a file type is clickable (navigable) */
 function isClickableType(type: string): boolean {
-  return ['folder', 'graph', 'lineage', 'object_type', 'object', 'workflow', 'dashboard', 'dataset', 'file', 'page', 'link_type', 'action_type', 'shared_property', 'training_run', 'trained_model', 'source', 'sync'].includes(type);
+  return ['folder', 'graph', 'lineage', 'object_type', 'object', 'workflow', 'dashboard', 'dataset', 'file', 'page', 'link_type', 'action_type', 'shared_property', 'training_run', 'trained_model', 'source', 'sync', 'map'].includes(type);
 }
 
 /** Check if a file extension is a parseable data file */
@@ -199,6 +201,10 @@ export default function ProjectDetailView({
   // the full pipeline (orphan datasets/syncs, delete credential, delete
   // the source row from project_files).
   const [sourceDeleteTarget, setSourceDeleteTarget] = useState<ProjectFile | null>(null);
+  // Reversible trash / restore confirmations — the elegant shared dialog,
+  // for ANY item or folder (mirrors the app top-bar File ▸ Move to trash flow).
+  const [trashConfirm, setTrashConfirm] = useState<{ id: string; name: string; type: string } | null>(null);
+  const [restoreConfirm, setRestoreConfirm] = useState<{ id: string; name: string; type: string } | null>(null);
 
   const [parsingFileId, setParsingFileId] = useState<string | null>(null);
 
@@ -208,6 +214,12 @@ export default function ProjectDetailView({
   const renameInputRef = useRef<HTMLInputElement>(null);
 
   const currentParentId = folderStack.length > 0 ? folderStack[folderStack.length - 1].id : null;
+  // Ref mirror of the stack so deferred callbacks (trackRecent) read the latest
+  // value without nesting a setState inside a setFolderStack updater — that
+  // updater runs in React's render phase, so a setState there warns
+  // "Cannot update WorkspaceShell while rendering ProjectDetailView".
+  const folderStackRef = useRef(folderStack);
+  folderStackRef.current = folderStack;
 
   // ── Fetch files for current view ──
   const fetchFiles = useCallback(async (parentId: string | null = null) => {
@@ -279,10 +291,14 @@ export default function ProjectDetailView({
   }, [fetchFiles, fetchPinned, currentParentId]);
 
   // ── Navigate into folder when coming from deep link — instant, no traversal ──
-  const initialFolderHandled = useRef(false);
+  // Keyed by the target id (not a one-shot bool) so a NEW deep-link folder
+  // re-runs the walk even if this view stayed mounted from a prior deep-link —
+  // otherwise a second breadcrumb click would leave the user on the previous
+  // folder ("eslabón anterior").
+  const handledFolderId = useRef<string | null>(null);
   useEffect(() => {
-    if (!initialFolderId || initialFolderHandled.current) return;
-    initialFolderHandled.current = true;
+    if (!initialFolderId || handledFolderId.current === initialFolderId) return;
+    handledFolderId.current = initialFolderId;
 
     // Single async call: resolve the full parent chain in one go
     (async () => {
@@ -390,7 +406,7 @@ export default function ProjectDetailView({
       if (inlineCreate.type === 'page' && data.file?.id) {
         ws.navigateTo({
           type: 'pages',
-          label: 'Notepads',
+          label: 'Notepad',
           deepState: {
             pageFileId: data.file.id,
             pageName: inlineName.trim(),
@@ -462,18 +478,19 @@ export default function ProjectDetailView({
         if (prev.some(f => f.id === file.id)) return prev;
         return [...prev, { id: file.id, name: file.name }];
       });
+      // Defer the recents write to a macrotask so the append above has
+      // committed; read the latest stack from the ref (NOT a setFolderStack
+      // updater) so trackRecent never fires during render.
       setTimeout(() => {
-        setFolderStack(current => {
-          const pathParts = ['Files', project.name, ...current.map(f => f.name)];
-          trackRecent({
-            key: `folder:${file.id}`,
-            iconType: 'folder',
-            label: file.name,
-            path: pathParts.join(' > '),
-            color: '#E8A838',
-            nav: { viewType: 'files', viewLabel: 'Files', deepState: { projectId: project.id, folderId: file.id, folderStack: current } },
-          });
-          return current;
+        const current = folderStackRef.current;
+        const pathParts = ['Files', project.name, ...current.map(f => f.name)];
+        trackRecent({
+          key: `folder:${file.id}`,
+          iconType: 'folder',
+          label: file.name,
+          path: pathParts.join(' > '),
+          color: '#E8A838',
+          nav: { viewType: 'files', viewLabel: 'Files', deepState: { projectId: project.id, folderId: file.id, folderStack: current } },
         });
       }, 0);
     }
@@ -675,15 +692,23 @@ export default function ProjectDetailView({
     // ── Dashboard → Dashboards tab with deep navigation ──
     if (file.type === 'dashboard') {
       const ds = { dashboardFileId: file.id, dashboardName: file.name, projectId: file.project_id };
-      ws.navigateTo({ type: 'dashboards', label: 'Dashboards', deepState: ds });
+      ws.navigateTo({ type: 'dashboards', label: 'Dashboard', deepState: ds });
       track('dashboard', 'dashboards', ds);
+      return;
+    }
+
+    // ── Map → Map app, opening this saved map artifact ──
+    if (file.type === 'map') {
+      const ds = { mapFileId: file.id, mapName: file.name, projectId: file.project_id };
+      ws.navigateTo({ type: 'map', label: file.name, deepState: ds });
+      track('map', 'map', ds, 'path-search', '#15803d');
       return;
     }
 
     // ── Page → Notepads app (Folio editor) ──
     if (file.type === 'page') {
       const ds = { pageFileId: file.id, pageName: file.name, projectId: file.project_id, projectName: project.name };
-      ws.navigateTo({ type: 'pages', label: 'Notepads', deepState: ds });
+      ws.navigateTo({ type: 'pages', label: 'Notepad', deepState: ds });
       track('page', 'pages', ds);
       return;
     }
@@ -693,6 +718,22 @@ export default function ProjectDetailView({
       const ds = { notebookId: file.id, notebookName: file.name, projectId: file.project_id };
       ws.navigateTo({ type: 'jupyter', label: file.name, deepState: ds });
       track('notebook', 'jupyter', ds, undefined, '#F37726');
+      return;
+    }
+
+    // ── Pipeline → Pipelines app, editor view ──
+    // The file row's source_id points at pipelines.id (set at create time);
+    // metadata.pipeline_id is the legacy fallback. PipelinesTab consumes
+    // { view:'editor', pipelineId } to mount straight on the canvas.
+    if (file.type === 'pipeline') {
+      const pipelineId = file.source_id || file.metadata?.pipeline_id;
+      if (!pipelineId) {
+        toast.error('Pipeline reference not found — no source_id');
+        return;
+      }
+      const ds = { view: 'editor', pipelineId };
+      ws.navigateTo({ type: 'pipelines', label: file.name, deepState: ds });
+      track('pipeline', 'pipelines', ds, 'flow-branch', PIPELINE_COLOR);
       return;
     }
 
@@ -713,7 +754,7 @@ export default function ProjectDetailView({
     if (file.type === 'dataset') {
       const datasetId = file.source_id || file.metadata?.dataset_id;
       const ds = { selectedDatasetId: datasetId, fileId: file.id, projectId: project.id };
-      ws.navigateTo({ type: 'datasets', label: 'Datasets', deepState: ds });
+      ws.navigateTo({ type: 'datasets', label: 'Dataset', deepState: ds });
       track('dataset', 'datasets', ds);
       return;
     }
@@ -738,7 +779,7 @@ export default function ProjectDetailView({
         }
         await fetchFiles(currentParentId);
         const ds = { fileId: file.id, projectId: project.id };
-        ws.navigateTo({ type: 'datasets', label: 'Datasets', deepState: ds });
+        ws.navigateTo({ type: 'datasets', label: 'Dataset', deepState: ds });
         track('dataset', 'datasets', ds);
       } catch (err) {
         toast.error('Failed to parse file');
@@ -818,7 +859,7 @@ export default function ProjectDetailView({
         handleTogglePin(file.id, true);
         break;
       case 'trash':
-        handleDeleteFile(file.id);
+        setTrashConfirm({ id: file.id, name: file.name, type: file.type });
         break;
     }
   }, [files, handleOpenFolder, handleOpenFile, project.id, handleTogglePin, handleDeleteFile]);
@@ -876,9 +917,19 @@ export default function ProjectDetailView({
   }, [userId, project.id, docText, onRefresh]);
 
   // ── Sort ──
+  // Favourites (pinned) rise to the top of their kind: pinned folders →
+  // pinned items → folders → items. So a favourited item climbs above
+  // ordinary folders but never above a favourited folder. Within a tier,
+  // the usual name/date order applies.
+  const favTier = (f: ProjectFile) => {
+    const fav = !!f.pinned;
+    const folder = f.type === 'folder';
+    return fav && folder ? 0 : fav ? 1 : folder ? 2 : 3;
+  };
   const sortedFiles = [...files].sort((a, b) => {
-    if (a.type === 'folder' && b.type !== 'folder') return -1;
-    if (a.type !== 'folder' && b.type === 'folder') return 1;
+    const ta = favTier(a);
+    const tb = favTier(b);
+    if (ta !== tb) return ta - tb;
     const cmp = sortCol === 'name' ? a.name.localeCompare(b.name) : new Date(a.updated_at).getTime() - new Date(b.updated_at).getTime();
     return sortAsc ? cmp : -cmp;
   });
@@ -1182,17 +1233,15 @@ export default function ProjectDetailView({
                                 <>
                                   {file.name}
                                   {parsingFileId === file.id && <span style={{ marginLeft: 8, fontSize: 11, color: '#2d72d2', fontWeight: 500 }}>Parsing…</span>}
-                                  {file.type === 'folder' && (
-                                    <button
-                                      title={file.pinned ? 'Unfavorite' : 'Favorite'}
-                                      className={`${styles.pdRowStar}${file.pinned ? ` ${styles.pdRowStarActive}` : ''}`}
-                                      onClick={(e) => { e.stopPropagation(); handleTogglePin(file.id, file.pinned); }}
-                                    >
-                                      <svg width="14" height="14" viewBox="0 0 16 16" fill={file.pinned ? '#f5c518' : 'none'} stroke={file.pinned ? '#f5c518' : 'currentColor'} strokeWidth="1.3">
-                                        <path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" />
-                                      </svg>
-                                    </button>
-                                  )}
+                                  <button
+                                    title={file.pinned ? 'Unfavorite' : 'Favorite'}
+                                    className={`${styles.pdRowStar}${file.pinned ? ` ${styles.pdRowStarActive}` : ''}`}
+                                    onClick={(e) => { e.stopPropagation(); handleTogglePin(file.id, file.pinned); }}
+                                  >
+                                    <svg width="14" height="14" viewBox="0 0 16 16" fill={file.pinned ? '#f5c518' : 'none'} stroke={file.pinned ? '#f5c518' : 'currentColor'} strokeWidth="1.3">
+                                      <path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" />
+                                    </svg>
+                                  </button>
                                 </>
                               )}
                             </div>
@@ -1340,7 +1389,7 @@ export default function ProjectDetailView({
                           <td>{f.trashed_at ? formatDateShort(f.trashed_at) : '—'}</td>
                           <td onClick={e => e.stopPropagation()}>
                             <div style={{ display: 'flex', gap: 8 }}>
-                              <button onClick={() => handleRestore(f.id)} style={{ padding: '3px 10px', border: '1px solid var(--ws-border)', borderRadius: 3, background: 'var(--ws-bg-elevated)', color: '#2d72d2', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}>Restore</button>
+                              <button onClick={() => setRestoreConfirm({ id: f.id, name: f.name, type: f.type })} style={{ padding: '3px 10px', border: '1px solid var(--ws-border)', borderRadius: 3, background: 'var(--ws-bg-elevated)', color: '#2d72d2', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}>Restore</button>
                               <button onClick={() => handlePermanentDelete(f)} style={{ padding: '3px 10px', border: '1px solid var(--ws-border)', borderRadius: 3, background: 'var(--ws-bg-elevated)', color: '#cd4246', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}>Delete</button>
                             </div>
                           </td>
@@ -1461,6 +1510,27 @@ export default function ProjectDetailView({
           />
         );
       })()}
+
+      {/* ── Reversible trash / restore confirmations (any item or folder) ── */}
+      {trashConfirm && (
+        <ConfirmDialog
+          icon="warning-sign"
+          iconColor="#d9822b"
+          title={<>Move <strong>{trashConfirm.name}</strong> to trash?</>}
+          body={`You will be able to restore this ${trashConfirm.type === 'folder' ? 'folder' : 'item'} later from Trash.`}
+          confirmLabel="Move to trash"
+          onConfirm={async () => { await handleDeleteFile(trashConfirm.id); setTrashConfirm(null); }}
+          onClose={() => setTrashConfirm(null)}
+        />
+      )}
+      {restoreConfirm && (
+        <ConfirmDialog
+          title={<>Do you want to restore <strong>{restoreConfirm.name}</strong> from the trash?</>}
+          confirmLabel="Restore"
+          onConfirm={async () => { await handleRestore(restoreConfirm.id); setRestoreConfirm(null); }}
+          onClose={() => setRestoreConfirm(null)}
+        />
+      )}
     </div>
   );
 }

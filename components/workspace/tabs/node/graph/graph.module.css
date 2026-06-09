@@ -17,34 +17,31 @@
    TOP BAR — Graph name + Save
    ══════════════════════════════════════════════════ */
 
-.topBar {
-  height: 48px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 24px;
-  background: var(--ws-bg, #f3f3f5);
-  border-bottom: 1px solid var(--ws-border, #e5e7eb);
-  flex-shrink: 0;
-  z-index: 20;
+.crumb {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text-secondary, #57606a);
+  background: none;
+  border: none;
+  padding: 4px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: inherit;
 }
 
-.topBarIcon {
-  width: 28px;
-  height: 28px;
-  color: #2d72d2;
-  flex-shrink: 0;
-}
+.crumb:hover { background: var(--ws-bg-hover, rgba(0, 0, 0, 0.04)); color: var(--ws-text, #1d1d1f); }
 
-.topBarName {
+.crumbSep { color: var(--ws-text-quaternary, #b0b0b8); font-size: 13px; user-select: none; }
+
+.crumbCurrent {
   font-size: 15px;
   font-weight: 600;
   color: var(--ws-text, #1d1d1f);
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: text;
 }
 
 .topBarNameInput {
@@ -64,13 +61,6 @@
   font-size: 11px;
   color: var(--ws-text-tertiary, #8b949e);
   margin-left: -6px;
-}
-
-.topBarRight {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
 }
 
 .topBarDataLabel {
@@ -669,6 +659,25 @@
 .zoomBtn:disabled {
   opacity: 0.3;
   pointer-events: none;
+}
+
+/* Active state for the Lineage toggle that tops the stack. */
+.zoomBtnActive {
+  color: #2d72d2;
+  background: var(--ws-bg-active, #e1ebfb);
+  border-color: rgba(45, 114, 210, 0.35);
+}
+
+.zoomBtnActive:hover {
+  background: var(--ws-bg-active, #e1ebfb);
+  color: #2d72d2;
+}
+
+/* Separates the Lineage tool from the view (fit/zoom) controls below it. */
+.zoomDivider {
+  height: 1px;
+  margin: 1px 5px;
+  background: var(--ws-border, #d4dbe5);
 }
 
 /* ── Bottom-left timeline label ── */
@@ -1272,64 +1281,14 @@
   top: 14px;
   right: 60px;
   z-index: 16;
-  min-width: 320px;
-  max-width: 460px;
+  min-width: 300px;
+  max-width: 360px;
   background: var(--ws-bg-elevated, #fff);
   border: 1px solid var(--ws-border, #e5e7eb);
-  border-radius: 8px;
+  border-radius: 3px;
   box-shadow: 0 4px 20px var(--ws-shadow, rgba(0, 0, 0, 0.08));
   font-family: inherit;
   user-select: none;
-}
-
-.colorGroupHeader {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
-}
-
-.colorGroupChip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 12px 5px 8px;
-  border-radius: 8px;
-  border: 1px solid var(--ws-border, #e5e7eb);
-  background: var(--ws-bg-elevated, #fff);
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ws-text, #1d1d1f);
-  cursor: pointer;
-  font-family: inherit;
-  transition: border-color 0.12s, background 0.12s;
-  white-space: nowrap;
-}
-
-.colorGroupChip:hover {
-  border-color: #2d72d2;
-  background: var(--ws-bg-hover, #f8f9fa);
-}
-
-.colorGroupChipActive {
-  border-color: #2d72d2;
-  background: var(--ws-bg-active, #f0f7ff);
-  box-shadow: 0 0 0 1px #2d72d2;
-}
-
-.colorGroupSwatch {
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
-  flex-shrink: 0;
-}
-
-.colorGroupCount {
-  font-size: 11px;
-  color: var(--ws-text-tertiary, #8b949e);
-  font-weight: 400;
-  margin-left: 2px;
 }
 
 .colorGroupToggle {
@@ -1338,12 +1297,12 @@
   justify-content: center;
   gap: 6px;
   width: 100%;
-  padding: 8px 16px;
+  padding: 6px 12px;
   border: none;
   border-top: 1px solid var(--ws-border, #e5e7eb);
   background: none;
   cursor: pointer;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
   color: #2d72d2;
   font-family: inherit;
@@ -1367,28 +1326,48 @@
 /* Expanded editor body */
 .colorGroupEditorBody {
   border-top: 1px solid var(--ws-border, #e5e7eb);
-  padding: 10px 16px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: 300px;
+  padding: 8px 12px 10px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 10px;
+  row-gap: 5px;
+  grid-auto-rows: min-content;
+  /* Clip to ~4 rows; scroll the rest */
+  max-height: 140px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ws-border-strong, #d1d5db) transparent;
+}
+
+.colorGroupEditorBody::-webkit-scrollbar {
+  width: 6px;
+}
+
+.colorGroupEditorBody::-webkit-scrollbar-thumb {
+  background: var(--ws-border-strong, #d1d5db);
+  border-radius: 3px;
+}
+
+.colorGroupEditorBody::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .colorGroupRow {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 5px 0;
+  gap: 6px;
+  padding: 3px 0;
+  min-width: 0;
 }
 
 .colorGroupRowSwatch {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
   cursor: pointer;
   flex-shrink: 0;
-  border: 1.5px solid rgba(0, 0, 0, 0.1);
+  border: 1px solid rgba(0, 0, 0, 0.1);
   position: relative;
   transition: transform 0.1s;
 }
@@ -1400,11 +1379,11 @@
 .colorGroupRowName {
   flex: 1;
   min-width: 0;
-  padding: 5px 8px;
-  border-radius: 6px;
+  padding: 4px 6px;
+  border-radius: 3px;
   border: 1px solid transparent;
   background: transparent;
-  font-size: 12px;
+  font-size: 11.5px;
   font-family: inherit;
   color: var(--ws-text, #1d1d1f);
   outline: none;
@@ -1422,20 +1401,20 @@
 }
 
 .colorGroupRowCount {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--ws-text-tertiary, #8b949e);
   flex-shrink: 0;
-  min-width: 20px;
+  min-width: 16px;
   text-align: right;
 }
 
 .colorGroupRowDelete {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
+  border-radius: 2px;
   border: none;
   background: none;
   cursor: pointer;
@@ -1449,62 +1428,241 @@
   background: rgba(239, 68, 68, 0.08);
 }
 
+/* Pinned footer holding the Add button — stays below the scrolling list */
+.colorGroupAddFooter {
+  padding: 8px 12px;
+  border-top: 1px solid var(--ws-border, #e5e7eb);
+}
+
 .colorGroupAddBtn {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   width: 100%;
-  padding: 8px;
-  border-radius: 8px;
-  border: 1px dashed var(--ws-border-strong, #d1d5db);
-  background: none;
+  padding: 7px 12px;
+  border-radius: 6px;
+  border: none;
+  background: rgba(45, 114, 210, 0.10);
   cursor: pointer;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ws-text-secondary, #57606a);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: #2d72d2;
   font-family: inherit;
-  transition: border-color 0.12s, background 0.12s, color 0.12s;
-  margin-top: 4px;
+  transition: background 0.15s ease, transform 0.08s ease;
 }
 
 .colorGroupAddBtn:hover {
-  border-color: #2d72d2;
-  background: var(--ws-bg-active, #f0f7ff);
-  color: #2d72d2;
+  background: rgba(45, 114, 210, 0.16);
 }
 
-/* Color picker popover */
-.colorPickerPopover {
-  position: absolute;
-  z-index: 100;
+.colorGroupAddBtn:active {
+  transform: scale(0.97);
+}
+
+/* Color editor popover — floats anchored to the swatch with a caret */
+.colorEditorPopover {
+  position: fixed;
+  z-index: 1200;
   background: var(--ws-bg-elevated, #fff);
   border: 1px solid var(--ws-border, #e5e7eb);
-  border-radius: 10px;
-  box-shadow: 0 8px 24px var(--ws-shadow-heavy, rgba(0, 0, 0, 0.15));
-  padding: 10px;
+  border-radius: 3px;
+  box-shadow: 0 8px 30px var(--ws-shadow-heavy, rgba(0, 0, 0, 0.16));
+}
+
+.colorEditorCaret {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background: var(--ws-bg-elevated, #fff);
+  transform: translateY(-50%) rotate(45deg);
+}
+
+/* Popover sits left of the swatch → caret on its right edge, pointing right */
+.colorEditorCaretRight {
+  right: -6px;
+  border-top: 1px solid var(--ws-border, #e5e7eb);
+  border-right: 1px solid var(--ws-border, #e5e7eb);
+}
+
+/* Popover sits right of the swatch → caret on its left edge, pointing left */
+.colorEditorCaretLeft {
+  left: -6px;
+  border-bottom: 1px solid var(--ws-border, #e5e7eb);
+  border-left: 1px solid var(--ws-border, #e5e7eb);
+}
+
+/* Full color editor (create / edit a color) */
+.colorEditor {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  width: 176px;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 11px 11px;
 }
 
-.colorPickerSwatch {
-  width: 24px;
-  height: 24px;
-  border-radius: 5px;
+.colorEditorTitle {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ws-text, #1d1d1f);
+}
+
+.colorEditorName {
+  width: 100%;
+  padding: 4px 7px;
+  border-radius: 3px;
+  border: 1px solid #2d72d2;
+  background: var(--ws-bg-elevated, #fff);
+  font-size: 11.5px;
+  font-family: inherit;
+  color: var(--ws-text, #1d1d1f);
+  outline: none;
+  box-sizing: border-box;
+}
+
+.colorEditorSv {
+  position: relative;
+  width: 100%;
+  height: 96px;
+  border-radius: 3px;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.colorEditorSvHandle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.colorEditorHueRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.colorEditorHue {
+  position: relative;
+  flex: 1;
+  height: 9px;
+  border-radius: 3px;
   cursor: pointer;
-  border: 2px solid transparent;
-  transition: transform 0.1s, border-color 0.1s;
+  touch-action: none;
 }
 
-.colorPickerSwatch:hover {
-  transform: scale(1.2);
+.colorEditorHueHandle {
+  position: absolute;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
 }
 
-.colorPickerSwatchSelected {
+.colorEditorPreview {
+  width: 28px;
+  height: 18px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  flex-shrink: 0;
+}
+
+.colorEditorInputs {
+  display: flex;
+  gap: 6px;
+}
+
+.colorEditorField {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.colorEditorInput {
+  width: 100%;
+  padding: 3px 4px;
+  border-radius: 3px;
+  border: 1px solid var(--ws-border, #e5e7eb);
+  background: var(--ws-bg-elevated, #fff);
+  font-size: 10.5px;
+  font-family: inherit;
+  color: var(--ws-text, #1d1d1f);
+  text-align: center;
+  outline: none;
+  box-sizing: border-box;
+  -moz-appearance: textfield;
+}
+
+.colorEditorInput::-webkit-outer-spin-button,
+.colorEditorInput::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.colorEditorInput:focus {
+  border-color: #2d72d2;
+}
+
+.colorEditorInputLabel {
+  font-size: 9.5px;
+  color: var(--ws-text-tertiary, #8b949e);
+}
+
+.colorEditorPresets {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 5px;
+  margin-top: 1px;
+}
+
+.colorEditorPreset {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 3px;
+  border: 1.5px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.1s;
+}
+
+.colorEditorPreset:hover {
+  transform: scale(1.12);
+}
+
+.colorEditorPresetSelected {
   border-color: var(--ws-text, #1d1d1f);
-  box-shadow: 0 0 0 1px white inset;
+  box-shadow: 0 0 0 1px #fff inset;
+}
+
+.colorEditorSave {
+  width: 100%;
+  margin-top: 3px;
+  padding: 7px;
+  border: none;
+  border-top: 1px solid var(--ws-border, #e5e7eb);
+  background: none;
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #2d72d2;
+  font-family: inherit;
+  transition: background 0.1s;
+}
+
+.colorEditorSave:hover {
+  background: var(--ws-bg-hover, #f8f9fa);
 }
 
 /* Paint mode indicator */
@@ -1639,12 +1797,8 @@
   flex-direction: column;
   flex-shrink: 0;
   z-index: 10;
-  animation: lineageSidebarIn 0.2s ease-out;
-}
-
-@keyframes lineageSidebarIn {
-  from { width: 0; opacity: 0; }
-  to   { width: 380px; opacity: 1; }
+  /* Enter/exit width+opacity transition is driven inline (see LineageSidebar
+     animStyle) so the collapse animates too, matching the Object Explorer pane. */
 }
 
 .lineageSidebarHeader {
@@ -1749,6 +1903,40 @@
 
 .lineageCategoryCard:hover .lineageCategoryChevron {
   opacity: 0.7;
+}
+
+/* ── Minimal category menu rows (monochrome icon + label, no description) ── */
+.lineageMenuRow {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  transition: background 0.12s;
+}
+
+.lineageMenuRow:hover {
+  background: var(--ws-bg-hover, #f3f4f6);
+}
+
+.lineageMenuIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--ws-text-secondary, #5c7080);
+}
+
+.lineageMenuLabel {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text, #1d1d1f);
 }
 
 /* ── Back button ── */

@@ -90,10 +90,12 @@ export interface PipelineModelNodeData {
    *  signature input name. Authored in PipelineModelInputsView (the
    *  Edit overlay) and persisted on the node via spec.nodes auto-save. */
   inputMappings?: Record<string, ConditionValue>;
-  /** Predictions dataset materialised on deploy — stamped back onto the
-   *  node by the deploy-worker (applyDeployedPatches), reused on
-   *  re-deploy so downstream nodes' sourceDatasetId stays stable. Null
-   *  until the model node has been deployed. */
+  /** The model's predictions-output dataset id. Minted at spawn (the
+   *  same id everywhere: design-time wiring, the deployed datasets row,
+   *  re-deploy reuse) so downstream artifacts can resolve and chain off
+   *  the model BEFORE any deploy — the predictions rows arrive on deploy,
+   *  the identity exists from the moment the node lands on the canvas.
+   *  Null only on legacy nodes authored before id-at-spawn. */
   producedDatasetId?: string | null;
   /** Input-mapping validation committed on Apply. Error-severity issues
    *  (unmapped required inputs, schema/type mismatches) put the node in

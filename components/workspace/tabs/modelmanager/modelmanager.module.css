@@ -1791,14 +1791,14 @@
 /* ── Create button (green like Node) ── */
 
 .wizFooterBtnCreate {
-  background: #238551;
-  border-color: #238551;
+  background: #2D8659;
+  border-color: #2D8659;
   color: #fff;
 }
 
 .wizFooterBtnCreate:hover {
-  background: #1c6e42;
-  border-color: #1c6e42;
+  background: #236B48;
+  border-color: #236B48;
   color: #fff;
 }
 
@@ -3247,13 +3247,13 @@
 /* ── Footer button variants ── */
 
 .wizFooterBtnCreate {
-  background: #238551 !important;
+  background: #2D8659 !important;
   color: #fff !important;
-  border-color: #238551 !important;
+  border-color: #2D8659 !important;
 }
 
 .wizFooterBtnCreate:hover:not(:disabled) {
-  background: #1e7347 !important;
+  background: #236B48 !important;
 }
 
 .wizFooterBtnCreate:disabled {

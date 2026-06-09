@@ -338,7 +338,7 @@
   padding: 9px 20px;
   border-radius: 3px;
   border: none;
-  background: #2d72d2;
+  background: #2D8659;
   color: #fff;
   font-size: 13px;
   font-weight: 600;
@@ -346,9 +346,9 @@
   font-family: inherit;
   transition: background .15s ease, transform .1s ease;
 }
-.nextBtn:hover:not(:disabled) { background: #215db0; }
+.nextBtn:hover:not(:disabled) { background: #236B48; }
 .nextBtn:active:not(:disabled) { transform: translateY(1px); }
 .nextBtn:disabled {
-  background: rgba(45, 114, 210, 0.35);
+  background: rgba(45, 134, 89, 0.35);
   cursor: not-allowed;
 }

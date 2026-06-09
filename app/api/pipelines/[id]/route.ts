@@ -106,6 +106,31 @@ export async function PATCH(
       return NextResponse.json({ error: 'no_fields_to_update' }, { status: 400 });
     }
 
+    // When the name changes, the per-folder uniqueness authority is the
+    // project_files row (ux_project_files_artifact_path, migration
+    // 20261117) — not the pipelines satellite. Update the file row FIRST
+    // so a same-folder collision is rejected before we touch the
+    // satellite, and so the Files tab name never drifts from the canvas.
+    if (typeof patch.name === 'string') {
+      const { data: existing, error: lookupErr } = await supabaseRLS
+        .from('pipelines')
+        .select('file_id')
+        .eq('id', id)
+        .maybeSingle<{ file_id: string }>();
+      if (lookupErr) return NextResponse.json({ error: 'pipeline_update_failed', message: lookupErr.message }, { status: 500 });
+      if (!existing) return NextResponse.json({ error: 'pipeline_not_found' }, { status: 404 });
+
+      const { error: fileErr } = await supabaseRLS
+        .from('project_files')
+        .update({ name: patch.name })
+        .eq('id', existing.file_id);
+      if (fileErr) {
+        const status = (fileErr as { code?: string }).code === '23505' ? 409 : 500;
+        const code = status === 409 ? 'pipeline_name_taken' : 'pipeline_update_failed';
+        return NextResponse.json({ error: code, message: fileErr.message }, { status });
+      }
+    }
+
     const { data, error } = await supabaseRLS
       .from('pipelines')
       .update(patch)

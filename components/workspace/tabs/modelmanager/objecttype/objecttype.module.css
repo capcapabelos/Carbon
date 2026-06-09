@@ -502,9 +502,10 @@
 .ovMetaMuted { color: var(--ws-text-tertiary, #8b949e); font-style: italic; }
 
 /* Sidebar cards */
-.sideCard { border: 1px solid var(--ws-border, rgba(0,0,0,0.06)); border-radius: 8px; overflow: hidden; }
+.sideCard { border: 1px solid var(--ws-border, rgba(0,0,0,0.06)); border-radius: 8px; }
 
 .sideCardHeader {
+  border-radius: 8px 8px 0 0;
   padding: 10px 14px;
   font-size: 11px;
   font-weight: 600;

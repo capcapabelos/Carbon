@@ -101,6 +101,8 @@ const SqlEditorTab      = dynamic(() => import('./tabs/editor/SqlEditorTab'),   
 const PageTab           = dynamic(() => import('./tabs/pages/PageTab'),               { loading: () => <ViewLoader />, ssr: false });
 const DatasetTab        = dynamic(() => import('./tabs/datasets/DatasetTab'),         { loading: () => <ViewLoader />, ssr: false });
 const PipelinesTab      = dynamic(() => import('./tabs/pipelines/PipelinesTab'),      { loading: () => <ViewLoader />, ssr: false });
+const MapTab            = dynamic(() => import('./tabs/map/MapTab'),                   { loading: () => <ViewLoader />, ssr: false });
+const ObjectExplorerTab = dynamic(() => import('./tabs/objectexplorer/ObjectExplorerTab'), { loading: () => <ViewLoader />, ssr: false });
 const OrganizationTab   = dynamic(() => import('./tabs/organization/OrganizationTab'), { loading: () => <ViewLoader />, ssr: false });
 const CiroPanel         = dynamic(() => import('./tabs/ciro/CiroPanel'),              { ssr: false });
 
@@ -123,6 +125,8 @@ const APP_VIEW_MAP: Record<string, TabType> = {
   'pages': 'pages',
   'datasets-studio': 'datasets',
   'pipelines': 'pipelines',
+  'map': 'map',
+  'object-explorer': 'object-explorer',
 };
 
 // 3×3 grid icon matching the Palantir screenshot
@@ -191,7 +195,7 @@ export type TabType =
   | 'analysis' | 'workflows' | 'integrations' | 'ai-studio'
   | 'settings' | 'files' | 'model' | 'twin' | 'studio' | 'dashboards'
   | 'sql-editor' | 'pages' | 'datasets' | 'organization' | 'jupyter'
-  | 'pipelines';
+  | 'pipelines' | 'map' | 'object-explorer';
 
 export interface WorkspaceTab {
   id: string;
@@ -263,6 +267,8 @@ interface WorkspaceContextType {
   openOrganization: () => void;
   openJupyter: () => void;
   openPipelines: () => void;
+  openMap: () => void;
+  openObjectExplorer: () => void;
   openGlobalSearch: () => void;
   appDefinitions: AppDefinition[];
   favorites: string[];
@@ -345,6 +351,8 @@ const C: Record<string, string> = {
   organization: '#8B5CF6',
   jupyter: '#F37726',
   pipelines: '#3b82f6',
+  map: '#15803d',
+  'object-explorer': '#6366f1',
 };
 
 const VIEW_ICONS: Record<TabType, any> = {
@@ -359,6 +367,8 @@ const VIEW_ICONS: Record<TabType, any> = {
   organization: Layers,
   jupyter: Brain,
   pipelines: Network,
+  map: Network,
+  'object-explorer': Search,
 };
 
 const VIEW_LABELS: Record<TabType, string> = {
@@ -366,15 +376,17 @@ const VIEW_LABELS: Record<TabType, string> = {
   analysis: 'Analysis', workflows: 'Workflow Builder',
   integrations: 'Data Connection', 'ai-studio': 'AI Studio',
   settings: 'Settings', files: 'Files', model: 'Ontology Manager',
-  twin: 'Graph Builder',
+  twin: 'Graph Designer',
   studio: 'Training Studio',
-  dashboards: 'Dashboards',
+  dashboards: 'Dashboard',
   'sql-editor': 'SQL Editor',
-  pages: 'Notepads',
-  datasets: 'Datasets',
+  pages: 'Notepad',
+  datasets: 'Dataset',
   organization: 'Organization',
   jupyter: 'Jupyter',
-  pipelines: 'Pipelines',
+  pipelines: 'Pipeline Builder',
+  map: 'Map',
+  'object-explorer': 'Object Explorer',
 };
 
 // ============================================================================
@@ -404,6 +416,10 @@ const RECENT_ICON_MAP: Record<string, string> = {
 };
 
 export function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconType: RecentIconType; iconName?: string; color: string; size?: number }) {
+  // The Canvas / lineage artifact has a bespoke silver+gold glyph (CanvasIcon) —
+  // the single source of truth shown wherever the canvas icon appears, so it
+  // wins over any stored iconName/color.
+  if (iconType === 'lineage') return <CanvasIcon size={size} />;
   // If a custom iconName is provided (e.g. object with its type icon), use it
   if (iconName) return <BpIcon name={iconName} size={size} color={color} />;
   const bpName = RECENT_ICON_MAP[iconType] || 'document';
@@ -414,8 +430,9 @@ export const RECENT_COLORS: Partial<Record<RecentIconType, string>> = {
   folder: '#E8A838', project: '#E8A838', dataset: DATASET_COLOR, notebook: '#845EF7',
   source: '#2D8659', object: '#06B6D4', link: '#6366f1', app: '#26A69A',
   file: '#78909C', workflow: '#F59E0B',
-  // graph = new Graphs feature (blue), lineage = Canvas/lineage editor (red).
-  graph: '#2d72d2', lineage: '#CF3F38',
+  // graph = new Graphs feature (blue); lineage = Canvas (silver+gold CanvasIcon,
+  // gold accent for the tinted backdrop — no longer the legacy red).
+  graph: '#2d72d2', lineage: '#C9A227',
   search: '#6366f1', model: '#E07B39', settings: '#8E8E93',
   studio: '#8B5CF6', object_type: '#2d72d2', action_type: '#E07B39',
   dashboard: '#2d72d2',
@@ -632,7 +649,7 @@ function ToolRail({
   onOpenGraph, onOpenWorkflows, onOpenIntegrations,
   onOpenTwin, onOpenStudio, onOpenDashboards,
   onOpenPages, onOpenDatasets, onOpenOrganization, onOpenJupyter,
-  onOpenPipelines,
+  onOpenPipelines, onOpenMap, onOpenObjectExplorer,
   onToggleRecents, onOpenGlobalSearch, onOpenAskCiro,
   onOpenAppsModal, onOpenApp,
   onToggleFavorite,
@@ -655,6 +672,8 @@ function ToolRail({
   onOpenOrganization: () => void;
   onOpenJupyter: () => void;
   onOpenPipelines: () => void;
+  onOpenMap: () => void;
+  onOpenObjectExplorer: () => void;
   onToggleRecents: () => void;
   onOpenGlobalSearch: () => void;
   onOpenAskCiro: () => void;
@@ -685,6 +704,8 @@ function ToolRail({
     'datasets-studio': onOpenDatasets,
     'jupyter': onOpenJupyter,
     'pipelines': onOpenPipelines,
+    'map': onOpenMap,
+    'object-explorer': onOpenObjectExplorer,
   };
 
   // Map app id → viewType for active detection
@@ -700,6 +721,8 @@ function ToolRail({
     'datasets-studio': 'datasets',
     'jupyter': 'jupyter',
     'pipelines': 'pipelines',
+    'map': 'map',
+    'object-explorer': 'object-explorer',
   };
 
   // Sidebar visibility set: grows with favorites/active, but unpinning does
@@ -730,11 +753,13 @@ function ToolRail({
     'canvas': <BpIcon name="flow-branch" size={18} color={C.workflows} />,
     'dashboards': <BpIcon name="page-layout" size={18} color={C.dashboards} />,
     'data-connection': <BpIcon name="database" size={18} color={C.integrations} />,
-    'training-studio': <BpIcon name="layers" size={18} color={C.studio} />,
+    'training-studio': <BpIcon name="predictive-analysis" size={18} color={C.studio} />,
     'pages': <BpIcon name="document" size={18} color={C.pages} />,
     'datasets-studio': <BpIcon name="th" size={18} color={C.datasets} />,
     'jupyter': <img src="/logos/jupyter.svg" alt="" width={22} height={22} style={{ display: 'block' }} />,
     'pipelines': <BpIcon name="flow-branch" size={18} color={C.pipelines} />,
+    'map': <BpIcon name="path-search" size={18} color={C.map} />,
+    'object-explorer': <BpIcon name="data-search" size={18} color={C['object-explorer']} />,
   };
 
   const Btn = ({ icon: Icon, label, active, color, onClick, badge, customIcon, noActiveBg }: { icon?: any; label: string; active?: boolean; color?: string; onClick: () => void; badge?: number; customIcon?: React.ReactNode; noActiveBg?: boolean }) => {
@@ -932,17 +957,19 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
   // Build app definitions (with React icons) — memoized
   const appDefinitions = useMemo<AppDefinition[]>(() => [
-    { id: 'model-manager', name: 'Ontology Manager', description: 'Define and manage ontology paradigms', category: 'Models', icon: <BpIcon name="cube" size={18} color={C.model} shaded />, color: C.model, viewType: 'model' },
+    { id: 'model-manager', name: 'Ontology Manager', description: 'Define and manage ontology paradigms', category: 'Ontology', icon: <BpIcon name="cube" size={18} color={C.model} shaded />, color: C.model, viewType: 'model' },
+    { id: 'object-explorer', name: 'Object Explorer', description: 'Search, analyze and browse your ontology data — find objects across every object type from one search surface.', category: 'Ontology', icon: <BpIcon name="data-search" size={18} color={C['object-explorer']} />, color: C['object-explorer'], viewType: 'object-explorer' },
     { id: 'node-graph', name: 'Canvas', description: 'Visualize and create relationships between objects and explore your data lineage.', category: 'Analytics & Operations', icon: <CanvasIcon size={18} />, color: C.graph, viewType: 'graph' },
-    { id: 'twin', name: 'Graph Builder', description: 'Build navigable graphs over your data — explore, model and investigate connections.', category: 'Analytics & Operations', icon: <BpIcon name="graph" size={18} color="#2d72d2" />, color: '#2d72d2', viewType: 'twin' },
+    { id: 'twin', name: 'Graph Designer', description: 'Build navigable graphs over your data — explore, model and investigate connections.', category: 'Analytics & Operations', icon: <BpIcon name="graph" size={18} color="#2d72d2" />, color: '#2d72d2', viewType: 'twin' },
     { id: 'canvas', name: 'Workflow Builder', description: 'Design and orchestrate automated workflows with a visual editor.', category: 'Application Development', icon: <BpIcon name="flow-branch" size={18} color={C.workflows} />, color: C.workflows, viewType: 'workflows' },
-    { id: 'dashboards', name: 'Dashboards', description: 'Visualize, analyze, and build interactive dashboards from object and time series data.', category: 'Analytics & Operations', icon: <BpIcon name="page-layout" size={18} color={C.dashboards} />, color: C.dashboards, viewType: 'dashboards' },
+    { id: 'dashboards', name: 'Dashboard', description: 'Visualize, analyze, and build interactive dashboards from object and time series data.', category: 'Analytics & Operations', icon: <BpIcon name="page-layout" size={18} color={C.dashboards} />, color: C.dashboards, viewType: 'dashboards' },
     { id: 'data-connection', name: 'Data Connection', description: 'Connect to external data sources and configure live sync integrations.', category: 'Data Integration', icon: <BpIcon name="database" size={18} color={C.integrations} />, color: C.integrations, viewType: 'integrations' },
-    { id: 'training-studio', name: 'Training Studio', description: 'Train, fine-tune, and evaluate machine learning models.', category: 'AI / ML', icon: <BpIcon name="layers" size={18} color={C.studio} />, color: C.studio, viewType: 'studio' },
-    { id: 'pages', name: 'Notepads', description: 'Create rich-text documents, embed charts and data widgets, and generate templated reports.', category: 'Analytics & Operations', icon: <BpIcon name="document" size={18} color={C.pages} />, color: C.pages, viewType: 'pages' },
-    { id: 'datasets-studio', name: 'Datasets', description: 'Browse, inspect, filter, and iterate on all your datasets from a unified data studio.', category: 'Data Integration', icon: <BpIcon name="th" size={18} color={C.datasets} />, color: C.datasets, viewType: 'datasets' },
+    { id: 'training-studio', name: 'Training Studio', description: 'Train, fine-tune, and evaluate machine learning models.', category: 'Models', icon: <BpIcon name="predictive-analysis" size={18} color={C.studio} />, color: C.studio, viewType: 'studio' },
+    { id: 'pages', name: 'Notepad', description: 'Create rich-text documents, embed charts and data widgets, and generate templated reports.', category: 'Analytics & Operations', icon: <BpIcon name="document" size={18} color={C.pages} />, color: C.pages, viewType: 'pages' },
+    { id: 'datasets-studio', name: 'Dataset', description: 'Browse, inspect, filter, and iterate on all your datasets from a unified data studio.', category: 'Data Integration', icon: <BpIcon name="th" size={18} color={C.datasets} />, color: C.datasets, viewType: 'datasets' },
     { id: 'jupyter', name: 'Jupyter', description: 'Notebooks, code and data work — analytics, ML, ETL and reports under one governed roof.', category: 'Analytics & Operations', icon: <img src="/logos/jupyter.svg" alt="" width={22} height={22} style={{ display: 'block' }} />, color: C.jupyter, viewType: 'jupyter' },
-    { id: 'pipelines', name: 'Pipelines', description: 'Build batch and streaming data pipelines on Spark, DataFusion or external compute.', category: 'Data Integration', icon: <BpIcon name="flow-branch" size={18} color={C.pipelines} />, color: C.pipelines, viewType: 'pipelines' },
+    { id: 'pipelines', name: 'Pipeline Builder', description: 'Build batch and streaming data pipelines on Spark, DataFusion or external compute.', category: 'Data Integration', icon: <BpIcon name="flow-branch" size={18} color={C.pipelines} />, color: C.pipelines, viewType: 'pipelines' },
+    { id: 'map', name: 'Map', description: 'Analyze geospatial and geotemporal data on an interactive map — explore your objects and datasets across space and time.', category: 'Analytics & Operations', icon: <BpIcon name="path-search" size={18} color={C.map} />, color: C.map, viewType: 'map' },
   ], []);
 
   // handleOpenApp defined after navigateTo
@@ -1077,15 +1104,17 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openIntegrations = useCallback(() => navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Connection' }), [navigateTo]);
   const openFiles        = useCallback(() => navigateTo({ id: 'files', type: 'files', label: 'Files' }), [navigateTo]);
   const openModel        = useCallback(() => navigateTo({ id: 'model', type: 'model', label: 'Ontology Manager' }), [navigateTo]);
-  const openTwin         = useCallback(() => navigateTo({ id: 'twin', type: 'twin', label: 'Graph Builder' }), [navigateTo]);
+  const openTwin         = useCallback(() => navigateTo({ id: 'twin', type: 'twin', label: 'Graph Designer' }), [navigateTo]);
   const openStudio       = useCallback(() => navigateTo({ type: 'studio', label: 'Training Studio' }), [navigateTo]);
   const openJupyter      = useCallback(() => navigateTo({ id: 'jupyter', type: 'jupyter', label: 'Jupyter' }), [navigateTo]);
-  const openDashboards   = useCallback(() => navigateTo({ id: 'dashboards', type: 'dashboards', label: 'Dashboards' }), [navigateTo]);
+  const openDashboards   = useCallback(() => navigateTo({ id: 'dashboards', type: 'dashboards', label: 'Dashboard' }), [navigateTo]);
   const openSqlEditor    = useCallback(() => navigateTo({ id: 'sql-editor', type: 'sql-editor', label: 'SQL Editor' }), [navigateTo]);
-  const openPages        = useCallback(() => navigateTo({ id: 'pages', type: 'pages', label: 'Notepads' }), [navigateTo]);
-  const openDatasets     = useCallback(() => navigateTo({ id: 'datasets', type: 'datasets', label: 'Datasets' }), [navigateTo]);
+  const openPages        = useCallback(() => navigateTo({ id: 'pages', type: 'pages', label: 'Notepad' }), [navigateTo]);
+  const openDatasets     = useCallback(() => navigateTo({ id: 'datasets', type: 'datasets', label: 'Dataset' }), [navigateTo]);
   const openOrganization = useCallback(() => navigateTo({ id: 'organization', type: 'organization', label: 'Organization' }), [navigateTo]);
-  const openPipelines    = useCallback(() => navigateTo({ id: 'pipelines', type: 'pipelines', label: 'Pipelines' }), [navigateTo]);
+  const openPipelines    = useCallback(() => navigateTo({ id: 'pipelines', type: 'pipelines', label: 'Pipeline Builder' }), [navigateTo]);
+  const openMap          = useCallback(() => navigateTo({ id: 'map', type: 'map', label: 'Map' }), [navigateTo]);
+  const openObjectExplorer = useCallback(() => navigateTo({ id: 'object-explorer', type: 'object-explorer', label: 'Object Explorer' }), [navigateTo]);
   const openHome = useCallback(() => {
   setCurrentView({ ...HOME_VIEW });
   setActivePanel(null);
@@ -1128,7 +1157,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
   const value = useMemo<WorkspaceContextType>(() => ({
     currentView, navigateTo, trackRecent, recents,
-    openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization, openJupyter, openPipelines,
+    openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization, openJupyter, openPipelines, openMap, openObjectExplorer,
     openGlobalSearch, activePanel, setActivePanel, togglePanel, railExpanded, setRailExpanded,
     appDefinitions, favorites, toggleFavorite, openApp: handleOpenApp, openApplicationsModal,
     openTab: navigateTo, tabs: [currentView], activeTabId: currentView.id,
@@ -1136,7 +1165,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     closeOtherTabs: () => {}, closeAllTabs: () => openHome(),
     pinTab: () => {}, unpinTab: () => {},
     updateTab: (id: string, u: Partial<WorkspaceTab>) => { setCurrentView(prev => prev.id === id ? { ...prev, ...u } : prev); },
-  }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization, openJupyter, openPipelines, openGlobalSearch, activePanel, togglePanel, railExpanded, openHome, appDefinitions, favorites, toggleFavorite, handleOpenApp, openApplicationsModal]);
+  }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization, openJupyter, openPipelines, openMap, openObjectExplorer, openGlobalSearch, activePanel, togglePanel, railExpanded, openHome, appDefinitions, favorites, toggleFavorite, handleOpenApp, openApplicationsModal]);
 
   const hasPanel = activePanel !== null;
 
@@ -1144,9 +1173,9 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     <WorkspaceContext.Provider value={value}>
       <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}`}</style>
       <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
-        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onOpenJupyter={openJupyter} onOpenPipelines={openPipelines} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
+        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onOpenJupyter={openJupyter} onOpenPipelines={openPipelines} onOpenMap={openMap} onOpenObjectExplorer={openObjectExplorer} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
         <div style={{ marginLeft: railW, flex: 1, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? PANEL_W : 0 }}>
-          <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets') ? 'hidden' : 'auto', position: 'relative' }}>
+          <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets' || currentView.type === 'map' || currentView.type === 'object-explorer') ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
             {currentView.type === 'object'       && <ObjectTab tab={currentView} />}
             {currentView.type === 'explorer'     && <ExplorerTab tab={currentView} />}
@@ -1165,6 +1194,8 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'organization' && <OrganizationTab deepState={currentView.deepState} />}
             {currentView.type === 'jupyter'      && <JupyterTab deepState={currentView.deepState} />}
             {currentView.type === 'pipelines'    && <PipelinesTab deepState={currentView.deepState} />}
+            {currentView.type === 'map'          && <MapTab deepState={currentView.deepState} />}
+            {currentView.type === 'object-explorer' && <ObjectExplorerTab deepState={currentView.deepState} />}
             {currentView.type === 'ai-studio' && (
               <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, opacity: 0.45 }}>
                 <div style={{ width: 56, height: 56, borderRadius: 18, background: `${C['ai-studio']}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Brain size={28} style={{ color: C['ai-studio'] }} /></div>

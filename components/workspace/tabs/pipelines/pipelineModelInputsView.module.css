@@ -304,9 +304,6 @@
 .moreMenuItem:hover:not(:disabled) { background: var(--ws-bg-subtle); }
 .moreMenuItem:disabled { opacity: 0.4; cursor: default; }
 
-.moreMenuItemDanger { color: #dc2626; }
-.moreMenuItemDanger:hover:not(:disabled) { background: rgba(220, 38, 38, 0.08); }
-
 /* ── Loading / empty / error states ───────────────────────────────── */
 
 .stateMsg {

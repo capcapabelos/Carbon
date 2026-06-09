@@ -483,6 +483,12 @@ export default function FilesTab() {
                             navigateTo({ type: 'jupyter', label: item.name, deepState: { notebookId: item.id, notebookName: item.name, projectId: item.projectId } });
                             return;
                           }
+                          if (item.type === 'pipeline') {
+                            const pipelineId = item.sourceId || meta?.pipeline_id;
+                            if (!pipelineId) return;
+                            navigateTo({ type: 'pipelines', label: item.name, deepState: { view: 'editor', pipelineId } });
+                            return;
+                          }
                           if (item.type === 'training_run' || item.type === 'trained_model') {
                             navigateTo({ type: 'studio', label: item.name, deepState: { mlModelFileId: item.id, mlModelName: item.name, mlModelProjectId: item.projectId, mlModelMetadata: meta } });
                             return;

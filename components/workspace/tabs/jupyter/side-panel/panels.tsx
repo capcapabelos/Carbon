@@ -26,15 +26,15 @@ export interface RailPanel {
   Body: React.ComponentType<RailPanelBodyProps>;
 }
 
+// Neutral, uncoloured rail glyphs — they inherit the rail's grey via
+// currentColor (Foundry/Microsoft style; selection is a grey fill, not a tint).
 const DatabaseIcon = ({ size }: { size?: number }) =>
   renderIconByName("database", size);
 const BoxIcon = ({ size }: { size?: number }) => renderIconByName("box", size);
-// Amber matches WorkspaceShell's model/cube colour (C.model)
-const CubeIcon = ({ size }: { size?: number }) =>
-  renderIconByName("cube", size, "#E07B39");
-// Violet-blue for ML — distinct from the amber model cube
-const BrainIcon = ({ size }: { size?: number }) =>
-  renderIconByName("brain", size, "#7C6FF7");
+const CubeIcon = ({ size }: { size?: number }) => renderIconByName("cube", size);
+// Official model glyph — the graduation cap.
+const ModelIcon = ({ size }: { size?: number }) =>
+  renderIconByName("learning", size);
 
 export const RAIL_PANELS: readonly RailPanel[] = [
   {
@@ -45,7 +45,7 @@ export const RAIL_PANELS: readonly RailPanel[] = [
   },
   { id: "libraries", label: "Libraries", icon: BoxIcon, Body: LibrariesPanel },
   { id: "sdk", label: "Ontology SDK", icon: CubeIcon, Body: SdkPanel },
-  { id: "ml", label: "ML", icon: BrainIcon, Body: MLPanel },
+  { id: "ml", label: "ML", icon: ModelIcon, Body: MLPanel },
 ] as const;
 
 export function getRailPanel(id: RailPanelId | null): RailPanel | null {

@@ -8,6 +8,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom';
 import s from './linktypes.module.css';
 import { renderIconByName, renderDataTypeIcon } from '../objecttype/IconColorPicker';
+import CardinalityBadge from '@/components/workspace/shared/CardinalityBadge';
 import type { LinkTypeRecord } from './types';
 import SwitchToDatasetModal from './SwitchToDatasetModal';
 import LinkSchemaHealthBanner from './schema-resolution/LinkSchemaHealthBanner';
@@ -46,16 +47,6 @@ function cardinalityText(c: string) {
     case 'one_to_many': return 'One-to-many';
     case 'many_to_one': return 'Many-to-one';
     case 'many_to_many': return 'Many-to-many';
-    default: return c;
-  }
-}
-
-function cardinalityLabel(c: string) {
-  switch (c) {
-    case 'one_to_one': return '1 : 1';
-    case 'one_to_many': return '1 : N';
-    case 'many_to_one': return 'N : 1';
-    case 'many_to_many': return 'N : N';
     default: return c;
   }
 }
@@ -1275,7 +1266,7 @@ export default function LinkTypeDetailView({ linkType: lt, userId, onBack, onUpd
                   </div>
                   <div className={s.sideCardRow}>
                     <span className={s.sideCardLabel}>Cardinality</span>
-                    <span className={s.sideCardValue}>{cardinalityLabel(lt.cardinality)}</span>
+                    <span className={s.sideCardValue}><CardinalityBadge card={lt.cardinality} size={15} color="var(--ws-text-secondary, #57606a)" /></span>
                   </div>
                   {lt.auto_detected && (
                     <div className={s.sideCardRow}>

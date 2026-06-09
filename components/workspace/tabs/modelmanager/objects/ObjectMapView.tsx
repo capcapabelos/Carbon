@@ -7,13 +7,16 @@
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
-import React, { useState, useMemo, useCallback, useRef } from 'react';
-import { Map as MapGL, Popup, NavigationControl, useControl, type MapRef } from 'react-map-gl/maplibre';
-import { MapboxOverlay } from '@deck.gl/mapbox';
-import type { DeckProps } from '@deck.gl/core';
-import { ScatterplotLayer } from '@deck.gl/layers';
+import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react';
+import { Map as MapGL, Marker, Popup, NavigationControl, type MapRef } from 'react-map-gl/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import styles from './objects.module.css';
+import { pinSvgMarkup, PIN_W, PIN_H, PIN_SCALE_HOVER, PIN_SCALE_SELECTED } from '@/lib/map/pin';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+// Shared overlap disambiguation — coincident pins surface a hover menu rather
+// than hiding one another (same behaviour as the Map app + object-type globe).
+import { useOverlapStacks } from '@/lib/map/useOverlapStacks';
+import OverlapMenu from '@/components/map/OverlapMenu';
 
 // ═══════════════════════════════════════════════════════════════════
 // TYPES
@@ -26,6 +29,7 @@ interface GeoMarker {
   lng: number;
   properties: Record<string, any>;
   color: string;
+  icon: string;
   typeName: string;
   isSelf: boolean;
 }
@@ -37,6 +41,7 @@ export interface ObjectMapViewProps {
     properties: Record<string, any>;
     typeColor?: string;
     typeName?: string;
+    typeIcon?: string;
   }>;
   selfObject?: {
     id: string;
@@ -45,6 +50,8 @@ export interface ObjectMapViewProps {
   } | null;
   typeColor: string;
   typeName: string;
+  /** BP icon of the host object type (the self pin + its popup header). */
+  typeIcon?: string;
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -53,10 +60,6 @@ export interface ObjectMapViewProps {
 
 const CARTO_POSITRON = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json';
 const MAP_HEIGHT = 560;
-const SELF_RADIUS = 12;
-const LINKED_RADIUS = 8;
-const OVERLAP_THRESHOLD = 0.005;
-const OFFSET_DISTANCE = 0.012;
 
 const HIDDEN_KEYS = new Set([
   'id', 'object_type_id', 'user_id', 'status',
@@ -134,35 +137,19 @@ function extractGeo(props: Record<string, any>): { lat: number; lng: number } | 
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// HELPERS
-// ═══════════════════════════════════════════════════════════════════
-
-function hexToRgba(hex: string, alpha: number): [number, number, number, number] {
-  const h = hex.replace('#', '');
-  return [parseInt(h.substring(0, 2), 16), parseInt(h.substring(2, 4), 16), parseInt(h.substring(4, 6), 16), Math.round(alpha * 255)];
-}
-
-function DeckOverlay(props: DeckProps) {
-  const overlay = useControl<MapboxOverlay>(() => new MapboxOverlay({ interleaved: false }));
-  overlay.setProps(props);
-  return null;
-}
-
-// ═══════════════════════════════════════════════════════════════════
 // COMPONENT
 // ═══════════════════════════════════════════════════════════════════
 
 export default function ObjectMapView({
-  linkedObjects, selfObject, typeColor, typeName,
+  linkedObjects, selfObject, typeColor, typeName, typeIcon,
 }: ObjectMapViewProps) {
   const mapRef = useRef<MapRef>(null);
-  const [hovered, setHovered] = useState<GeoMarker | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   // ── Build all markers ──
   const { selfMarkers, linkedMarkers, allMarkers } = useMemo(() => {
     const self: GeoMarker[] = [];
     const linked: GeoMarker[] = [];
-    let selfLat = 0, selfLng = 0, hasSelf = false;
 
     if (selfObject) {
       const geo = extractGeo(selfObject.properties);
@@ -171,42 +158,22 @@ export default function ObjectMapView({
           id: selfObject.id, name: selfObject.name,
           lat: geo.lat, lng: geo.lng,
           properties: selfObject.properties,
-          color: typeColor, typeName, isSelf: true,
+          color: typeColor, icon: typeIcon || 'cube', typeName, isSelf: true,
         });
-        selfLat = geo.lat; selfLng = geo.lng; hasSelf = true;
       }
     }
 
-    // Count overlapping linked objects for sunburst offset
-    let overlapIdx = 0;
-    const overlapCount = hasSelf
-      ? linkedObjects.filter(obj => {
-          const geo = extractGeo(obj.properties);
-          if (!geo) return false;
-          return Math.abs(geo.lat - selfLat) < OVERLAP_THRESHOLD && Math.abs(geo.lng - selfLng) < OVERLAP_THRESHOLD;
-        }).length
-      : 0;
-
+    // Pins stay at their TRUE coordinates — coincident objects are surfaced via
+    // the overlap hover menu (computeStacks) instead of being scattered around
+    // a fake sunburst, which mislocated them on the map.
     for (const obj of linkedObjects) {
       const geo = extractGeo(obj.properties);
-      // Debug log — remove after confirming links work
-      console.log('[ObjectMapView] Link:', obj.name, '| type:', obj.typeName, '| geo:', geo, '| propKeys:', Object.keys(obj.properties || {}));
       if (!geo) continue;
-
-      let lat = geo.lat;
-      let lng = geo.lng;
-
-      if (hasSelf && Math.abs(lat - selfLat) < OVERLAP_THRESHOLD && Math.abs(lng - selfLng) < OVERLAP_THRESHOLD) {
-        const angle = (overlapIdx / Math.max(overlapCount, 1)) * 2 * Math.PI;
-        lat = selfLat + OFFSET_DISTANCE * Math.cos(angle);
-        lng = selfLng + OFFSET_DISTANCE * Math.sin(angle);
-        overlapIdx++;
-      }
-
       linked.push({
-        id: obj.id, name: obj.name, lat, lng,
+        id: obj.id, name: obj.name, lat: geo.lat, lng: geo.lng,
         properties: obj.properties,
         color: obj.typeColor || typeColor,
+        icon: obj.typeIcon || 'cube',
         typeName: obj.typeName || typeName,
         isSelf: false,
       });
@@ -217,7 +184,7 @@ export default function ObjectMapView({
       linkedMarkers: linked,
       allMarkers: [...self, ...linked],
     };
-  }, [linkedObjects, selfObject, typeColor, typeName]);
+  }, [linkedObjects, selfObject, typeColor, typeName, typeIcon]);
 
   // ── Legend: ALL link types with geo status ──
   const legend = useMemo(() => {
@@ -243,6 +210,37 @@ export default function ObjectMapView({
     }
     return { mnLa, mxLa, mnLo, mxLo };
   }, [allMarkers]);
+
+  // ── Overlap stacks + hover menu — the SAME state machine as the Map app
+  //    (MapDataLayer): refs keep the handlers stable, a stacked pin opens a
+  //    disambiguation menu, and a close delay lets the cursor reach it. ──
+  const [openStackId, setOpenStackId] = useState<string | null>(null);
+  const getMap = useCallback(() => mapRef.current?.getMap?.() ?? null, []);
+  const stackOf = useOverlapStacks(getMap, allMarkers);
+  const markerById = useMemo(() => new Map(allMarkers.map(m => [m.id, m])), [allMarkers]);
+  const hovered = hoveredId ? markerById.get(hoveredId) ?? null : null;
+
+  const stackOfRef = useRef(stackOf); stackOfRef.current = stackOf;
+  const openStackRef = useRef(openStackId); openStackRef.current = openStackId;
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelClose = useCallback(() => { if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; } }, []);
+  const scheduleClose = useCallback(() => {
+    cancelClose();
+    closeTimer.current = setTimeout(() => { setOpenStackId(null); setHoveredId(null); }, 160);
+  }, [cancelClose]);
+  useEffect(() => () => cancelClose(), [cancelClose]);
+
+  const onPinEnter = useCallback((id: string) => {
+    cancelClose();
+    setHoveredId(id);
+    const stack = stackOfRef.current.get(id);
+    setOpenStackId(stack && stack.length >= 2 ? id : null);
+  }, [cancelClose]);
+  // For a stacked pin, delay close so the cursor can reach the menu.
+  const onPinLeave = useCallback((id: string) => {
+    if (openStackRef.current) scheduleClose();
+    else setHoveredId((cur) => (cur === id ? null : cur));
+  }, [scheduleClose]);
 
   // ── Map load — same globe setup as ObjectTypeMapView ──
   const onMapLoad = useCallback(() => {
@@ -280,69 +278,12 @@ export default function ObjectMapView({
     }
   }, [allMarkers, bounds]);
 
-  // ═════════════════════════════════════════════════════════════════
-  // LAYERS — Self FIRST (bottom), Linked ON TOP
-  // ═════════════════════════════════════════════════════════════════
-
-  const layers = useMemo(() => {
-    const result: any[] = [];
-
-    if (selfMarkers.length > 0) {
-      result.push(new ScatterplotLayer({
-        id: 'self-glow', data: selfMarkers,
-        pickable: false, opacity: 0.3, stroked: false, filled: true,
-        radiusUnits: 'pixels' as const,
-        getPosition: (d: GeoMarker) => [d.lng, d.lat],
-        getRadius: SELF_RADIUS * 3,
-        getFillColor: (d: GeoMarker) => hexToRgba(d.color, 0.2),
-      }));
-      result.push(new ScatterplotLayer({
-        id: 'self-marker', data: selfMarkers,
-        pickable: true, opacity: 1, stroked: true, filled: true,
-        radiusUnits: 'pixels' as const, lineWidthMinPixels: 2.5,
-        getPosition: (d: GeoMarker) => [d.lng, d.lat],
-        getRadius: (d: GeoMarker) => d.id === hovered?.id ? SELF_RADIUS * 1.3 : SELF_RADIUS,
-        getFillColor: (d: GeoMarker) => hexToRgba(d.color, 1),
-        getLineColor: [255, 255, 255, 255] as [number, number, number, number],
-        getLineWidth: 2.5,
-        onHover: (info: any) => setHovered(info.object || null),
-        updateTriggers: { getRadius: [hovered?.id] },
-      }));
-    }
-
-    if (linkedMarkers.length > 0) {
-      result.push(new ScatterplotLayer({
-        id: 'link-glow', data: linkedMarkers,
-        pickable: false, opacity: 0.25, stroked: false, filled: true,
-        radiusUnits: 'pixels' as const,
-        getPosition: (d: GeoMarker) => [d.lng, d.lat],
-        getRadius: LINKED_RADIUS * 2.5,
-        getFillColor: (d: GeoMarker) => hexToRgba(d.color, 0.3),
-      }));
-      result.push(new ScatterplotLayer({
-        id: 'link-markers', data: linkedMarkers,
-        pickable: true, opacity: 1, stroked: true, filled: true,
-        radiusUnits: 'pixels' as const, lineWidthMinPixels: 1.5,
-        getPosition: (d: GeoMarker) => [d.lng, d.lat],
-        getRadius: (d: GeoMarker) => d.id === hovered?.id ? LINKED_RADIUS * 1.5 : LINKED_RADIUS,
-        getFillColor: (d: GeoMarker) => hexToRgba(d.color, d.id === hovered?.id ? 1 : 0.85),
-        getLineColor: [255, 255, 255, 200] as [number, number, number, number],
-        getLineWidth: 1.5,
-        onHover: (info: any) => setHovered(info.object || null),
-        updateTriggers: { getRadius: [hovered?.id], getFillColor: [hovered?.id] },
-      }));
-    }
-
-    return result;
-  }, [selfMarkers, linkedMarkers, hovered?.id]);
-
   // ── Popup entries ──
   const popupEntries = useMemo(() => {
     if (!hovered) return [];
     return Object.entries(hovered.properties)
       .filter(([k, v]) => v != null && v !== '' && !HIDDEN_KEYS.has(k.toLowerCase()))
-      .map(([k, v]) => [k.replace(/_/g, ' '), String(v).substring(0, 60)] as [string, string])
-      .slice(0, 8);
+      .map(([k, v]) => [k.replace(/_/g, ' '), String(v).substring(0, 60)] as [string, string]);
   }, [hovered]);
 
   // ═════════════════════════════════════════════════════════════════
@@ -358,6 +299,7 @@ export default function ObjectMapView({
 
   return (
     <div className={styles.mapSection}>
+      <style>{`.objMapPopupScroll{scrollbar-width:thin;scrollbar-color:#c9d1d9 transparent}.objMapPopupScroll::-webkit-scrollbar{width:6px}.objMapPopupScroll::-webkit-scrollbar-thumb{background:#c9d1d9;border-radius:3px}.objMapPopupScroll::-webkit-scrollbar-thumb:hover{background:#aab1ba}.objMapPopupScroll::-webkit-scrollbar-track{background:transparent}`}</style>
       <div className={styles.mapHeader}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
           <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6" />
@@ -383,14 +325,30 @@ export default function ObjectMapView({
           renderWorldCopies={false}
           style={{ width: '100%', height: '100%' }}
           onLoad={onMapLoad}
+          onClick={() => { setHoveredId(null); setOpenStackId(null); }}
           attributionControl={false}
           cursor={hovered ? 'pointer' : 'grab'}
         >
-          <DeckOverlay layers={layers} />
+          {/* Teardrop pins — same visual as the Map app (lib/map/pin.ts).
+              Self renders slightly larger; both scale on hover. */}
+          {allMarkers.map(m => {
+            const hov = hovered?.id === m.id;
+            const scale = m.isSelf ? (hov ? PIN_SCALE_SELECTED : 1.18) : (hov ? PIN_SCALE_HOVER : 1);
+            return (
+              <Marker key={m.id} longitude={m.lng} latitude={m.lat} anchor="bottom" style={{ zIndex: hov ? 20 : (m.isSelf ? 10 : 1) }}>
+                <div
+                  onMouseEnter={() => onPinEnter(m.id)}
+                  onMouseLeave={() => onPinLeave(m.id)}
+                  style={{ width: PIN_W, height: PIN_H, cursor: 'pointer', transform: `scale(${scale})`, transformOrigin: 'bottom center', transition: 'transform 0.12s ease' }}
+                  dangerouslySetInnerHTML={{ __html: pinSvgMarkup(m.color) }}
+                />
+              </Marker>
+            );
+          })}
           <NavigationControl position="top-left" showCompass={false} />
 
-          {/* Adaptive popup */}
-          {hovered && (() => {
+          {/* Adaptive popup (suppressed while a stack menu is open) */}
+          {!openStackId && hovered && (() => {
             const map = mapRef.current?.getMap?.() ?? (mapRef.current as any);
             let anchorTop = false;
             if (map) {
@@ -409,35 +367,62 @@ export default function ObjectMapView({
                 anchor={anchorTop ? 'top' : 'bottom'}
                 style={{ zIndex: 100 }}
               >
-                <div style={{ minWidth: 200, maxWidth: 280, fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif' }}>
+                <div style={{ width: 244, fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, paddingBottom: 6, borderBottom: '1px solid #eaeef2' }}>
                     <div style={{
                       width: 18, height: 18, borderRadius: 4, background: hovered.color,
                       display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
                     }}>
-                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5">
-                        <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                      </svg>
+                      {renderIconByName(hovered.icon || 'cube', 11, 'white')}
                     </div>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, fontSize: 12, color: '#24292f', lineHeight: 1.2 }}>{hovered.name}</div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 600, fontSize: 12, color: '#24292f', lineHeight: 1.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{hovered.name}</div>
                       <div style={{ fontSize: 10, color: '#8b949e' }}>
                         {hovered.typeName}{hovered.isSelf ? ' (this object)' : ''}
                       </div>
                     </div>
+                    <button
+                      onClick={() => { setHoveredId(null); setOpenStackId(null); }}
+                      title="Close"
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#8b949e', padding: 2, display: 'flex', flexShrink: 0, borderRadius: 4 }}
+                    >
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+                    </button>
                   </div>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
-                    <tbody>
-                      {popupEntries.map(([k, v]) => (
-                        <tr key={k}>
-                          <td style={{ padding: '2px 10px 2px 0', color: '#8b949e', whiteSpace: 'nowrap', textTransform: 'capitalize' }}>{k}</td>
-                          <td style={{ padding: '2px 0', color: '#24292f', textAlign: 'right', fontWeight: 500 }}>{v}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  {/* Fixed-height body so the card stays the same size no matter how
+                      many properties an object has — overflow scrolls elegantly. */}
+                  <div className="objMapPopupScroll" style={{ maxHeight: 220, overflowY: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
+                      <tbody>
+                        {popupEntries.map(([k, v]) => (
+                          <tr key={k}>
+                            <td style={{ padding: '2px 10px 2px 0', color: '#8b949e', whiteSpace: 'nowrap', textTransform: 'capitalize', verticalAlign: 'top' }}>{k}</td>
+                            <td style={{ padding: '2px 0', color: '#24292f', textAlign: 'right', fontWeight: 500 }}>{v}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </Popup>
+            );
+          })()}
+
+          {/* Overlap disambiguation menu — hover a row to preview, click to pin it */}
+          {openStackId && (() => {
+            const stack = stackOf.get(openStackId);
+            const anchor = markerById.get(openStackId);
+            if (!stack || !anchor) return null;
+            return (
+              <OverlapMenu
+                anchor={{ lng: anchor.lng, lat: anchor.lat }}
+                items={stack.map(m => ({ id: m.id, name: m.name, color: m.color, icon: m.icon, typeName: m.isSelf ? `${m.typeName} (this object)` : m.typeName }))}
+                hoveredId={hoveredId}
+                onRowEnter={setHoveredId}
+                onRowClick={(id) => { setHoveredId(id); setOpenStackId(null); }}
+                onMenuEnter={cancelClose}
+                onMenuLeave={scheduleClose}
+              />
             );
           })()}
         </MapGL>

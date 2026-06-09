@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { PURPOSES, getPurpose, type MLPurpose } from './mlPurposes';
 import type { CreatedMLModel } from './CreateMLModelModal';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 import FileBrowserModal, { type BrowsedItem } from '@/components/workspace/tabs/modelmanager/FileBrowserModal';
 import TrainingDatasetCard, { DEFAULT_COLUMN_MAPPING, type ColumnMapping } from './TrainingDatasetCard';
 import TrainingConfigStep, {
@@ -504,9 +505,7 @@ export default function MLModelWizard({
                                 className={s.chooseDatasetBtn}
                                 onClick={() => setPickerOpen('test')}
                               >
-                                <svg width="14" height="14" viewBox="0 0 16 16" fill="var(--ws-accent-primary)" style={{ flexShrink: 0 }}>
-                                  <path d="M2 4a1 1 0 011-1h3.5l1.5 1.5H13a1 1 0 011 1V12a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" />
-                                </svg>
+                                <FolderChipIcon size={14} />
                                 {testDataset ? 'Change' : 'Choose dataset'}
                               </button>
                             </div>

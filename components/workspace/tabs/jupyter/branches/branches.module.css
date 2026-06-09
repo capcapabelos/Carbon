@@ -355,101 +355,167 @@
   align-items: center;
 }
 
-.selectorBadge {
-  display: flex;
+/* Trigger — labelled "Branch" pill + current name + chevron */
+.selectorTrigger {
+  display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 10px 3px 8px;
-  border-radius: 20px;
-  border: 1px solid var(--ws-border);
-  background: rgba(255,255,255,0.04);
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px 0 6px;
+  min-width: 250px;
+  max-width: 360px;
+  border: 1px solid var(--ws-border-strong, var(--ws-border, #d0d7de));
+  border-radius: 2px;
+  background: var(--ws-bg-elevated, #fff);
   color: var(--ws-text);
-  font-size: 12px;
+  font-size: 12.5px;
+  font-family: inherit;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
-  white-space: nowrap;
-  max-width: 180px;
+  transition: background 0.12s, border-color 0.12s;
 }
 
-.selectorBadge:hover {
-  background: rgba(255,255,255,0.08);
-  border-color: rgba(255,255,255,0.2);
+.selectorTrigger:hover { background: var(--ws-bg-hover); }
+
+.selectorTriggerOpen {
+  background: var(--ws-bg-active, var(--ws-bg-hover));
+  border-color: var(--ws-border-strong, var(--ws-border));
 }
 
-.selectorBadgeIcon { color: #4ade80; flex-shrink: 0; }
+.selectorChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 2px;
+  background: var(--ws-bg-subtle, var(--ws-bg-hover));
+  color: var(--ws-text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
 
-.selectorBranchName {
+.selectorChipIcon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ws-accent-primary, #2d72d2);
+  flex-shrink: 0;
+}
+
+.selectorTriggerName {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 500;
+  color: var(--ws-text);
 }
 
-.selectorChevron { color: var(--ws-text-tertiary); flex-shrink: 0; }
+.selectorChevron { color: var(--ws-text-tertiary); flex-shrink: 0; margin-left: 2px; }
 
-/* Dropdown */
-.selectorDropdown {
+/* Popover */
+.selectorMenu {
   position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  min-width: 220px;
-  background: var(--ws-bg-elevated);
-  border: 1px solid var(--ws-border);
-  border-radius: 8px;
-  box-shadow: 0 8px 32px rgba(0,0,0,0.4);
-  overflow: hidden;
+  top: calc(100% + 4px);
+  right: 0;
+  width: 300px;
+  background: var(--ws-bg-elevated, #fff);
+  border: 1px solid var(--ws-border-strong, var(--ws-border));
+  border-radius: 2px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
   z-index: 500;
+  padding: 8px;
 }
 
-.selectorDropdownHeader {
-  padding: 8px 12px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+/* Filter */
+.selectorFilterWrap { position: relative; margin-bottom: 6px; }
+
+.selectorFilterIcon {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
   color: var(--ws-text-tertiary);
-  border-bottom: 1px solid var(--ws-border-subtle);
+  pointer-events: none;
 }
 
-.selectorDropdownList {
-  max-height: 240px;
-  overflow-y: auto;
-  padding: 4px 0;
+.selectorFilterInput {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px 0 28px;
+  border: 1px solid var(--ws-border, #d0d7de);
+  border-radius: 2px;
+  background: var(--ws-bg-elevated, #fff);
+  color: var(--ws-text);
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 
-.selectorDropdownItem {
+.selectorFilterInput::placeholder { color: var(--ws-text-tertiary); }
+
+.selectorFilterInput:focus {
+  border-color: var(--ws-accent-primary, #2d72d2);
+  box-shadow: 0 0 0 2px var(--ws-accent-primary-softer, rgba(45, 114, 210, 0.18));
+}
+
+/* Create row */
+.selectorCreate,
+.selectorItem {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 12px;
-  cursor: pointer;
-  font-size: 12px;
-  color: var(--ws-text);
-  transition: background 0.1s;
+  width: 100%;
+  padding: 7px 8px;
   border: none;
   background: none;
-  width: 100%;
+  border-radius: 2px;
+  color: var(--ws-text);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
   text-align: left;
+  transition: background 0.1s;
 }
 
-.selectorDropdownItem:hover { background: rgba(255,255,255,0.06); }
+.selectorCreate:hover,
+.selectorItem:hover:not(:disabled) { background: var(--ws-bg-hover); }
 
-.selectorDropdownItemActive {
-  color: #4ade80;
-  font-weight: 500;
+.selectorCreateIcon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ws-text-secondary);
+  flex-shrink: 0;
 }
 
-.selectorDropdownCheck { color: #4ade80; flex-shrink: 0; }
-.selectorDropdownSpacer { width: 14px; flex-shrink: 0; }
+/* List */
+.selectorList { max-height: 240px; overflow-y: auto; margin-top: 2px; }
 
-.selectorDropdownName {
+.selectorItemActive,
+.selectorItemActive:hover {
+  background: var(--ws-accent-primary-softer, rgba(45, 114, 210, 0.12));
+  cursor: default;
+}
+
+.selectorItemIcon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ws-accent-primary, #2d72d2);
+  flex-shrink: 0;
+}
+
+.selectorItemName {
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.selectorLoading {
-  padding: 12px;
+.selectorItemLock { color: var(--ws-text-tertiary); flex-shrink: 0; }
+
+.selectorEmpty {
+  padding: 12px 8px;
   text-align: center;
   color: var(--ws-text-tertiary);
   font-size: 12px;

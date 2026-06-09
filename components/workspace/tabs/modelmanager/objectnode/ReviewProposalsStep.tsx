@@ -10,6 +10,7 @@
 
 import React, { useState, useCallback } from 'react';
 import styles from '../modelmanager.module.css';
+import CardinalityBadge from '@/components/workspace/shared/CardinalityBadge';
 
 // ============================================================================
 // TYPES
@@ -70,12 +71,6 @@ interface ReviewProposalsStepProps {
 // CARDINALITY LABELS
 // ============================================================================
 
-const CARDINALITY_LABELS: Record<string, string> = {
-  one_to_one: '1 : 1',
-  one_to_many: '1 : N',
-  many_to_one: 'N : 1',
-  many_to_many: 'N : N',
-};
 
 // ============================================================================
 // COMPONENT
@@ -349,7 +344,7 @@ export default function ReviewProposalsStep({
                 </span>
                 <span className={styles.reviewLinkTarget}>{link.targetTypeName}</span>
                 <span className={styles.reviewLinkCardinality}>
-                  {CARDINALITY_LABELS[link.cardinality] || link.cardinality}
+                  <CardinalityBadge card={link.cardinality} size={14} />
                 </span>
               </div>
             ))}

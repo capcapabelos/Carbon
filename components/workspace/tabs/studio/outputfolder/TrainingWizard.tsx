@@ -17,6 +17,9 @@ import { toast } from 'sonner';
 import { createPortal } from 'react-dom';
 import ProjectLocationPicker from '../../projects/ProjectLocationPicker';
 import type { LocationSelection } from '../../projects/ProjectLocationPicker';
+import { useFavoriteLocation } from '../../projects/useFavoriteLocation';
+import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
+import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import DataSourceSelector from './DataSourceSelector';
 import type { SelectedDataSource } from './DataSourceSelector';
 import PurposeConfigurator from './PurposeConfigurator';
@@ -113,6 +116,9 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
   const [modelType, setModelType] = useState<ModelType>('llm-finetune');
   const [outputFolder, setOutputFolder] = useState<LocationSelection | null>(null);
   const [showPicker, setShowPicker] = useState(false);
+
+  const { favorite } = useFavoriteLocation(userId);
+  useEffect(() => { if (favorite && !outputFolder) setOutputFolder(favorite); }, [favorite, outputFolder]);
 
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
 
@@ -350,18 +356,18 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
                         <div className={wizStyles.locationDisplay}>
                           {outputFolder ? (
                             <div className={wizStyles.locationSelected}>
-                              <svg width="16" height="16" viewBox="0 0 18 18" fill="#D4A82A"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>
+                              <FolderChipIcon folderId={outputFolder.folderId} />
                               <span className={wizStyles.locationName}>{outputFolder.folderPath}</span>
                             </div>
                           ) : (
                             <div className={wizStyles.locationEmpty}>
-                              <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" /></svg>
+                              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
                               <span>No location selected</span>
                             </div>
                           )}
                         </div>
                         <button className={wizStyles.locationBrowseBtn} onClick={() => setShowPicker(true)}>
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" /></svg>
+                          <FolderChipIcon size={14} />
                           {outputFolder ? 'Change' : 'Select folder'}
                         </button>
                       </div>
@@ -534,8 +540,8 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
                       </button>
                     )}
                     {step === 'review' ? (
-                      <button className={wizStyles.wizFooterBtnPrimary} onClick={handleCreate} disabled={isCreating} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        {isCreating ? <><div className={styles.spinner} style={{ width: 14, height: 14 }} /> Creating…</> : (
+                      <button className={wizStyles.wizFooterBtnCreate} onClick={handleCreate} disabled={isCreating} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        {isCreating ? <ButtonSpinner /> : (
                           <><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="20 6 9 17 4 12" /></svg>Create training</>
                         )}
                       </button>

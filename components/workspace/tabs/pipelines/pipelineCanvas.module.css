@@ -37,16 +37,16 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px;
-  height: 38px;
+  padding: 0 10px;
+  height: 30px;
 }
 
 .topBarRow2 {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 0 10px 6px;
-  height: 26px;
+  padding: 0 10px;
+  height: 20px;
   font-size: 12.5px;
   color: var(--ws-text-secondary);
 }
@@ -114,6 +114,7 @@
   font-family: inherit;
 }
 .menuBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+.menuBtnActive { background: var(--ws-bg-hover); color: var(--ws-text); }
 
 .row2Branch {
   display: inline-flex;
@@ -513,6 +514,12 @@
 .canvasViewport :global(.react-flow__edge-path) {
   transition: opacity 0.16s ease;
 }
+
+/* SEARCH MODE — driven by the rail Search panel. The match/miss classes
+ * are stamped onto each node wrapper by PipelineCanvas's `nodesWithSearch`
+ * memo, but the actual treatment (amber PAINT on hits, dim on misses)
+ * lives in artifactCard.module.css next to the card internals it repaints.
+ * Nothing to add here — kept as a pointer so the two halves stay findable. */
 
 /* ─────────────────────────────────────────── EDGE STROKES (theme-aware)
  * React Flow ships a fixed `#b1b1b7` stroke for `.react-flow__edge-path`

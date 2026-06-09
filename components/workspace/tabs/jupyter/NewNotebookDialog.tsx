@@ -8,10 +8,13 @@
 
 'use client';
 
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState, useEffect } from 'react';
 import Image from 'next/image';
 import { createPortal } from 'react-dom';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
+import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
+import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import type { Notebook } from '@/lib/notebooks/types';
 import m from './newNotebookDialog.module.css';
 
@@ -35,6 +38,9 @@ export default function NewNotebookDialog({ userId, onCreated, onClose }: Props)
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const { favorite } = useFavoriteLocation(userId);
+  useEffect(() => { if (favorite && !location) setLocation(favorite); }, [favorite, location]);
 
   const canSave = name.trim().length > 0 && location !== null && !saving;
   const savingRef = useRef(false);
@@ -128,9 +134,7 @@ export default function NewNotebookDialog({ userId, onCreated, onClose }: Props)
                 <div className={m.locationSelector} onClick={() => setShowLocationPicker(true)}>
                   {location ? (
                     <>
-                      <svg width={16} height={16} viewBox="0 0 18 18" fill="#d4a82a" style={{ flexShrink: 0 }}>
-                        <path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" />
-                      </svg>
+                      <FolderChipIcon folderId={location.folderId} />
                       <span className={m.locationText}>{location.folderPath}</span>
                     </>
                   ) : (
@@ -154,7 +158,7 @@ export default function NewNotebookDialog({ userId, onCreated, onClose }: Props)
           <div className={m.footer}>
             <button className={m.cancelBtn} onClick={onClose}>Cancel</button>
             <button className={m.saveBtn} onClick={handleSave} disabled={!canSave}>
-              {saving ? 'Saving…' : 'Save'}
+              {saving ? <ButtonSpinner /> : 'Save'}
             </button>
           </div>
         </div>

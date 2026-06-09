@@ -13,6 +13,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import styles from './projects.module.css';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 
 // ============================================================================
 // TYPES
@@ -114,11 +115,7 @@ const ITEMS: DropdownItem[] = [
 function ItemIcon({ type }: { type: string }) {
   switch (type) {
     case 'folder':
-      return (
-        <svg className={`${styles.newDropdownItemIcon} ${styles.newDropdownItemFolderIcon}`} viewBox="0 0 18 18" fill="currentColor">
-          <path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" />
-        </svg>
-      );
+      return <FolderChipIcon size={18} className={styles.newDropdownItemIcon} />;
     case 'link':
       return (
         <svg className={styles.newDropdownItemIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">

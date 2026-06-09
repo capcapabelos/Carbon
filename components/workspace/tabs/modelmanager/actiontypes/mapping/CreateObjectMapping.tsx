@@ -9,6 +9,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import s from '../actionwizard.module.css';
 import { renderIconByName } from '../../objecttype/IconColorPicker';
+import { ObjectTypeStatusIcon } from '../../objecttype/objectTypeStatus';
 import { IdBadge } from '../../objecttype/PropertyRoleBadges';
 import { propertyRoleIcon, propertyRoleIconFromFlags } from './_propertyIcon';
 import {
@@ -343,12 +344,7 @@ export default function CreateObjectMapping({ value, onChange }: Props) {
             <>
               <span className={s.otBtnIcon}>{renderIconByName(value.objectType.icon, 16, value.objectType.color)}</span>
               <span className={s.otBtnName}>{value.objectType.name}</span>
-              {value.objectType.status === 'draft' && (
-                <span className={s.otBadge}>
-                  {renderIconByName('lab-test', 11, '#B86E00')}
-                  Experimental
-                </span>
-              )}
+              <ObjectTypeStatusIcon status={value.objectType.status} size={12} />
               <span className={s.otBtnClear} onClick={handleClearOt} title="Clear">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
               </span>
@@ -372,12 +368,9 @@ export default function CreateObjectMapping({ value, onChange }: Props) {
                 <div key={ot.id} className={s.otItem} onClick={() => handleSelectOt(ot)}>
                   <span className={s.otBtnIcon}>{renderIconByName(ot.icon, 16, ot.color)}</span>
                   <span className={s.otItemName}>{ot.name}</span>
-                  {ot.status === 'draft' && (
-                    <span className={s.otBadge}>
-                      {renderIconByName('lab-test', 11, '#B86E00')}
-                      Experimental
-                    </span>
-                  )}
+                  <span style={{ marginLeft: 'auto', display: 'inline-flex' }}>
+                    <ObjectTypeStatusIcon status={ot.status} size={13} />
+                  </span>
                 </div>
               ))
             )}

@@ -19,7 +19,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 
-const MAX_RECENTS = 30;
+// The main recents surfaces show the latest DEFAULT_LIMIT. We RETAIN a much
+// deeper history in the DB, though, so type-filtered surfaces (the lineage
+// sidebar's Recent files, which keeps only artifact-eligible recents) can reach
+// items the main 30-list has already dropped — they're archived, not deleted.
+const RETAIN = 200;
+const DEFAULT_LIMIT = 30;
 
 // ── GET — list ───────────────────────────────────────────────────
 
@@ -27,16 +32,20 @@ export async function GET(req: NextRequest) {
   return withRLSContext(() => handleGET(req));
 }
 
-async function handleGET(_req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const ctx = await requirePermission('view');
   if (!ctx.ok) return ctx.response;
+
+  // `?limit=` lets a type-filtered consumer pull a deeper slice (clamped to the
+  // retained history); the main surfaces omit it and get DEFAULT_LIMIT.
+  const limit = Math.min(Math.max(1, Number(new URL(req.url).searchParams.get('limit')) || DEFAULT_LIMIT), RETAIN);
 
   try {
     const { data, error } = await supabaseRLS
       .from('user_recents')
       .select('key, data, accessed_at')
       .order('accessed_at', { ascending: false })
-      .limit(MAX_RECENTS);
+      .limit(limit);
 
     if (error) {
       // Missing table on a pristine instance — return empty rather than 500.
@@ -107,8 +116,8 @@ async function handlePOST(req: NextRequest) {
       .select('id')
       .order('accessed_at', { ascending: false });
 
-    if (all && all.length > MAX_RECENTS) {
-      const toDelete = all.slice(MAX_RECENTS).map((r: any) => r.id);
+    if (all && all.length > RETAIN) {
+      const toDelete = all.slice(RETAIN).map((r: any) => r.id);
       await supabaseRLS.from('user_recents').delete().in('id', toDelete);
     }
 

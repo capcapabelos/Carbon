@@ -28,6 +28,7 @@ export async function GET(req: NextRequest) {
   if (!ctx.ok) return ctx.response;
 
   const id = req.nextUrl.searchParams.get('id');
+  const containsObject = req.nextUrl.searchParams.get('containsObject');
 
   try {
     if (id) {
@@ -40,6 +41,25 @@ export async function GET(req: NextRequest) {
       if (error) throw error;
       if (!data) return NextResponse.json({ error: 'Graph not found' }, { status: 404 });
       return NextResponse.json({ graph: data });
+    }
+
+    // ── Find graphs whose canvas contains a given object as a node ──
+    // Used by the object detail "new link" shortcut to reopen the canvas
+    // where an object's relationships were authored, most-recent first.
+    if (containsObject) {
+      const { data, error } = await supabaseRLS
+        .from('node_graphs')
+        .select('id, name, graph_data, updated_at')
+        .order('updated_at', { ascending: false })
+        .limit(300);
+      if (error) {
+        if (error.code === '42P01' || error.message?.includes('does not exist')) return NextResponse.json({ graphs: [] });
+        throw error;
+      }
+      const graphs = (data || [])
+        .filter((g: any) => Array.isArray(g.graph_data?.nodes) && g.graph_data.nodes.some((n: any) => n?.objectId === containsObject))
+        .map((g: any) => ({ id: g.id, name: g.name }));
+      return NextResponse.json({ graphs });
     }
 
     const { data, error } = await supabaseRLS

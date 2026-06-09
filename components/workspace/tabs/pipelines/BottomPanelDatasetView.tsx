@@ -35,6 +35,15 @@ interface DatasetRowItem {
 
 interface Props {
   datasetId: string;
+  /** Override the title shown (chip + sidebar header). Used when previewing
+   *  an artifact whose CONTENT is this dataset but whose IDENTITY differs —
+   *  e.g. an output node previews its source/produced data under the
+   *  output's own name, not the underlying dataset's. */
+  displayName?: string;
+  /** Hide the left metadata sidebar — show the content only, full-width.
+   *  Used for outputs: the panel is the artifact's preview, not its
+   *  source dataset's, so the source's metadata sidebar would mislead. */
+  hideAbout?: boolean;
 }
 
 function fmtNum(n: number | null | undefined): string {
@@ -76,7 +85,7 @@ function StatusPill({ status, syncActive }: { status: string | null; syncActive:
   return <span className={`${styles.statusPill} ${styles.statusReady}`}>{status || 'Ready'}</span>;
 }
 
-export default function BottomPanelDatasetView({ datasetId }: Props) {
+export default function BottomPanelDatasetView({ datasetId, displayName, hideAbout }: Props) {
   const [dataset, setDataset] = useState<DatasetRecord | null>(null);
   const [rows, setRows] = useState<DatasetRowItem[]>([]);
   const [totalRows, setTotalRows] = useState(0);
@@ -161,7 +170,7 @@ export default function BottomPanelDatasetView({ datasetId }: Props) {
     );
   }
 
-  const display = dataset.display_name || dataset.name;
+  const display = displayName || dataset.display_name || dataset.name;
   const aboutRows: Array<{ label: string; value: React.ReactNode }> = [
     { label: 'Name', value: display },
     { label: 'Type', value: 'Dataset' },
@@ -175,24 +184,28 @@ export default function BottomPanelDatasetView({ datasetId }: Props) {
   ];
 
   return (
-    <div className={styles.root}>
-      {/* LEFT — About */}
-      <aside className={styles.about}>
-        <header className={styles.aboutHeader}>
-          <span className={styles.aboutHeaderIcon}>{renderDatasetIcon(14)}</span>
-          <span className={styles.aboutHeaderName} title={display}>{display}</span>
-        </header>
-        <div className={styles.aboutBody}>
-          <dl className={styles.aboutGrid}>
-            {aboutRows.map((r, i) => (
-              <React.Fragment key={i}>
-                <dt className={styles.aboutLabel}>{r.label}</dt>
-                <dd className={styles.aboutValue}>{r.value}</dd>
-              </React.Fragment>
-            ))}
-          </dl>
-        </div>
-      </aside>
+    <div className={hideAbout ? styles.rootFullPane : styles.root}>
+      {/* LEFT — About (suppressed for outputs: the panel previews the
+          artifact, not its source dataset, so the source's metadata
+          sidebar would misrepresent it). */}
+      {!hideAbout && (
+        <aside className={styles.about}>
+          <header className={styles.aboutHeader}>
+            <span className={styles.aboutHeaderIcon}>{renderDatasetIcon(14)}</span>
+            <span className={styles.aboutHeaderName} title={display}>{display}</span>
+          </header>
+          <div className={styles.aboutBody}>
+            <dl className={styles.aboutGrid}>
+              {aboutRows.map((r, i) => (
+                <React.Fragment key={i}>
+                  <dt className={styles.aboutLabel}>{r.label}</dt>
+                  <dd className={styles.aboutValue}>{r.value}</dd>
+                </React.Fragment>
+              ))}
+            </dl>
+          </div>
+        </aside>
+      )}
 
       {/* RIGHT — Preview */}
       <main className={styles.preview}>

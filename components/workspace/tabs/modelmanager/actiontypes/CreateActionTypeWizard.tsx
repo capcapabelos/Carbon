@@ -7,9 +7,11 @@
 
 'use client';
 
-import React, { useState, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import styles from '../modelmanager.module.css';
+import { useFavoriteLocation } from '../../projects/useFavoriteLocation';
+import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import s from './actionwizard.module.css';
 import { renderIconByName } from '../objecttype';
 import ActionTypeStep, {
@@ -157,6 +159,9 @@ export default function CreateActionTypeWizard({
     targetObject: null,
     backing: { rows: [] },
   });
+
+  const { favorite } = useFavoriteLocation(userId);
+  useEffect(() => { if (favorite && !saveLocation) setSaveLocation(favorite); }, [favorite, saveLocation]);
 
   // ── Dynamic step order (Delete + Governed skip Mapping) ──
   const isDelete = step1.kind === 'object' && step1.objectOperation === 'delete';
@@ -452,7 +457,7 @@ export default function CreateActionTypeWizard({
                   className={`${styles.wizFooterBtn} ${currentStep === 'location' ? styles.wizFooterBtnCreate : styles.wizFooterBtnPrimary}`}
                   onClick={advance} disabled={!canNext() || submitting}
                 >
-                  {submitting ? 'Creating…' : currentStep === 'location' ? 'Create' : 'Next'}
+                  {submitting ? <ButtonSpinner /> : (currentStep === 'location' ? 'Create' : 'Next')}
                 </button>
               </span>
             </div>

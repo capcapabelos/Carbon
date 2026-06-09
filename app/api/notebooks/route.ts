@@ -308,6 +308,15 @@ export async function POST(request: NextRequest) {
         .single();
 
       if (fileErr) {
+        // Per-folder name uniqueness now lives on project_files
+        // (ux_project_files_artifact_path) — a duplicate surfaces here as
+        // 23505 rather than on the satellite insert below.
+        if ((fileErr as { code?: string }).code === '23505') {
+          return NextResponse.json(
+            { error: 'notebook_name_taken', message: 'A notebook with that name already exists at this path.' },
+            { status: 409 },
+          );
+        }
         return NextResponse.json(
           { error: 'project_file_insert_failed', message: fileErr.message },
           { status: 500 },

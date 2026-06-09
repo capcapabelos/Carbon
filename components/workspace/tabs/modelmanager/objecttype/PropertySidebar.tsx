@@ -11,6 +11,8 @@ import type { PropertyData } from './ObjectTypeView';
 import { renderDataTypeIcon, renderIconByName, BASE_TYPES, getCompatGroup } from './IconColorPicker';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import { PkBadge, TitleBadge, RoleTooltip, formatTypeLabel } from './PropertyRoleBadges';
+import { ObjectTypeStatusIcon } from './objectTypeStatus';
+import { useObjectTypeStatus } from '../../../shared/useObjectTypeStatus';
 import DeprecationBadge from './schema-resolution/DeprecationBadge';
 import ResolutionPanel from './schema-resolution/ResolutionPanel';
 import type { RebindDatasetMeta } from './schema-resolution/useRebindCandidates';
@@ -45,6 +47,7 @@ export default function PropertySidebar({
   onClose, onUpdated, onDeleted,
 }: Props) {
   const ws = useWorkspace();
+  const statusOf = useObjectTypeStatus();
   const [name, setName] = useState(property.display_name);
   const [description, setDescription] = useState(property.description || '');
   const [dataType, setDataType] = useState(property.data_type);
@@ -135,8 +138,6 @@ export default function PropertySidebar({
     setTypeDropdownOpen(false);
     setShowPKModal(false);
   }, [property.id, property.display_name, property.data_type, (property as any).shared_property_id]);
-
-  const sourceGroup = useMemo(() => getCompatGroup(property.data_type), [property.data_type]);
 
   // Activity timeline ref — lets the ResolutionPanel "Show activity"
   // button expand the collapsed section without lifting state up.
@@ -376,6 +377,7 @@ export default function PropertySidebar({
             </RoleTooltip>
           )}
           <span className={styles.propSidebarTitle}>{name || property.column_name}</span>
+          <ObjectTypeStatusIcon status={statusOf(objectTypeId)} size={13} />
           {isPK    && <PkBadge />}
           {isTitle && <TitleBadge />}
           {property.deprecated_at && <DeprecationBadge property={property} variant="compact" />}
@@ -520,7 +522,6 @@ export default function PropertySidebar({
                   {(() => {
                     let lastGroup = '';
                     return BASE_TYPES.map(bt => {
-                      const compatible = bt.compatGroup === sourceGroup || sourceGroup === 'unknown';
                       const showGroup = bt.group !== lastGroup;
                       lastGroup = bt.group;
                       return (
@@ -529,9 +530,8 @@ export default function PropertySidebar({
                             <div className={styles.propSidebarTypeGroup}>{bt.group}</div>
                           )}
                           <button
-                            className={`${styles.propSidebarTypeOption} ${bt.value === dataType ? styles.propSidebarTypeOptionActive : ''} ${!compatible ? styles.propSidebarTypeOptionDisabled : ''}`}
-                            onClick={() => { if (compatible) { setDataType(bt.value); setTypeDropdownOpen(false); } }}
-                            disabled={!compatible}
+                            className={`${styles.propSidebarTypeOption} ${bt.value === dataType ? styles.propSidebarTypeOptionActive : ''}`}
+                            onClick={() => { setDataType(bt.value); setTypeDropdownOpen(false); }}
                             type="button"
                           >
                             <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>

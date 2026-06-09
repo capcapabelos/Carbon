@@ -20,6 +20,7 @@ import { CreateObjectWizard, type ObjectTypeConfig } from './newobjecttype';
 import ObjectExplorer from './ObjectExplorer';
 import { ObjectTypeView, renderIconByName, resolveColor } from './objecttype';
 import { RoleTooltip } from './objecttype/PropertyRoleBadges';
+import { ObjectTypeStatusIcon } from './objecttype/objectTypeStatus';
 import TrackingSection from './TrackingSection';
 import LinkTypesManager from './linktypes/LinkTypesManager';
 import LinkTypeDetailView from './linktypes/LinkTypeDetailView';
@@ -692,7 +693,7 @@ export default function ModelTab() {
               {isLoading && !hasObjectTypes && (
                 <div className={styles.emptyState}>
                   <div className={styles.emptyIcon}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" style={{ animation: 'spin 1s linear infinite' }}><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg></div>
-                  <h3 className={styles.emptyTitle}>Loading model…</h3>
+                  <h3 className={styles.emptyTitle}>Loading object types…</h3>
                 </div>
               )}
               {!isLoading && hasObjectTypes ? (
@@ -726,7 +727,7 @@ export default function ModelTab() {
                                   </span>
                                 </RoleTooltip>
                               )}
-                              <span className={styles.objectCardStatus} data-status={obj.status} />
+                              <ObjectTypeStatusIcon status={obj.status} size={14} />
                             </div>
                           </div>
                           <div className={styles.objectCardName}>{obj.name}</div>

@@ -39,6 +39,7 @@ import {
 import { WriteModeConfigError } from './dataset-write-strategies/errors';
 import { assertWorkspaceMatch } from './workspace-guards';
 import { runModelPrePass, type PrePassSpec } from './model-prepass';
+import { runModelDownstreamReapply } from './model-downstream-reapply';
 import { supabaseAdmin } from '@/lib/db/client';
 import { runWithPatchRetry } from './spec-patch';
 import { errorContext } from './error-context';
@@ -739,7 +740,7 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
       //     their predictions datasets before the output loop, so a
       //     downstream output sourcing a model's producedDataset finds
       //     it ready. No-op when the pipeline has no connected models.
-      await runModelPrePass({
+      const prePass = await runModelPrePass({
         db: supabaseAdmin,
         pipelineId,
         workspaceId,
@@ -749,6 +750,24 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
         isCancelled: () => checkCancelled(deploymentId),
         nowIso: new Date().toISOString(),
       });
+
+      // 2d. Model-downstream re-apply — re-materialise the transform /
+      //     split / join artifacts fed (transitively) by a model's
+      //     predictions dataset, so a model→transform→output chain reads
+      //     the model's freshly-filled rows. The deploy worker is not a
+      //     DAG executor; without this, those artifacts keep the empty
+      //     output they last produced at design-time (when the model's
+      //     predictions didn't exist yet) and the downstream output
+      //     materialises empty. No-op when no model was materialised.
+      if (prePass.producedDatasetIds.length > 0) {
+        await runModelDownstreamReapply({
+          pipelineId,
+          workspaceId,
+          appliedBy: deployedBy,
+          modelOutputIds: prePass.producedDatasetIds,
+          isCancelled: () => checkCancelled(deploymentId),
+        });
+      }
     }
 
     // 3. Build outputs — materialise one at a time, flipping each

@@ -20,6 +20,7 @@ import type {
 import type { MouseEventCallbacks } from '@neo4j-nvl/react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import AppTopBar from '@/components/workspace/shared/AppTopBar';
+import AppMenuBar from '@/components/workspace/shared/AppMenuBar';
 import * as d3 from 'd3-force';
 import {
   NodeStyleEditor,
@@ -79,11 +80,13 @@ interface SavedView {
 interface Props {
   userId: string;
   onBack: () => void;
+  /** File ▸ New graph — returns home and pops CreateGraphModal. */
+  onNewGraph?: () => void;
 }
 
 // ── Component ───────────────────────────────────────────────────
 
-export default function GraphExplorer({ userId, onBack }: Props) {
+export default function GraphExplorer({ userId, onBack, onNewGraph }: Props) {
   const nvlRef = useRef<NVLClass | null>(null);
   const [colorSidebarOpen, setColorSidebarOpen] = useState(true);
   const [configSidebarOpen, setConfigSidebarOpen] = useState(false);
@@ -913,17 +916,29 @@ export default function GraphExplorer({ userId, onBack }: Props) {
         icon="graph"
         iconColor={GRAPH_ICON_COLOR}
         shadedIcon
+        multiRow
         content={
           <>
-            <button type="button" className={styles.backBtn} onClick={onBack}>
-              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M9 3.5L5 7l4 3.5" />
-              </svg>
-            </button>
-            <span className={styles.topNavTitle}>Graph Explorer</span>
-            <span className={styles.topNavStats}>
-              {canvasNodes.size} nodes · {canvasEdges.size} edges
-            </span>
+            <div className={styles.navRow}>
+              <button type="button" className={styles.backBtn} onClick={onBack}>
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 3.5L5 7l4 3.5" />
+                </svg>
+              </button>
+              <span className={styles.topNavTitle}>Graph Explorer</span>
+              <div style={{ flex: 1 }} />
+              <span className={styles.topNavStats}>
+                {canvasNodes.size} nodes · {canvasEdges.size} edges
+              </span>
+            </div>
+            <div className={styles.menuRow}>
+              <AppMenuBar
+                resourceNoun="exploration"
+                pathLabel="Graphs / Graph Explorer"
+                onNew={onNewGraph ?? onBack}
+                onOpen={onBack}
+              />
+            </div>
           </>
         }
       />

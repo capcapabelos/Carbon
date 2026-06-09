@@ -17,6 +17,7 @@
 
 import React from 'react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import CardinalityBadge from '@/components/workspace/shared/CardinalityBadge';
 
 // ============================================================================
 // TYPES — narrow shape of the metadata.link blob persisted by the wizard
@@ -94,16 +95,6 @@ function operationVerb(operation: string): { verb: string; color: string } {
   return { verb: 'Operates on', color: '#5c7080' };
 }
 
-function cardinalityLabel(c?: string): string {
-  switch (c) {
-    case 'one_to_one':   return '1 : 1';
-    case 'one_to_many':  return '1 : N';
-    case 'many_to_one':  return 'N : 1';
-    case 'many_to_many': return 'N : N';
-    default: return c ?? '';
-  }
-}
-
 // ============================================================================
 // COMPONENT
 // ============================================================================
@@ -138,9 +129,7 @@ export default function LinkActionTypeSummary({ link, operation, backingRows }: 
             <path d="M2 5 H32 M27 1 L32 5 L27 9" />
           </svg>
           {link.cardinality && (
-            <span style={{ fontSize: 9.5, color: 'var(--ws-text-tertiary, #8b949e)', fontFamily: 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)' }}>
-              {cardinalityLabel(link.cardinality)}
-            </span>
+            <CardinalityBadge card={link.cardinality} size={13} />
           )}
         </div>
 

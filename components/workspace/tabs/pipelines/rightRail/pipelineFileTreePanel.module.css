@@ -1,0 +1,225 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--ws-bg);
+  border-left: 1px solid var(--ws-border-strong);
+  min-height: 0;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ws-border-strong);
+  background: var(--ws-bg-elevated);
+  flex-shrink: 0;
+}
+
+.title {
+  flex: 1;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.headerActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+}
+.iconBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+.iconBtn:disabled { opacity: 0.4; cursor: default; }
+.iconBtn:disabled:hover { background: transparent; color: var(--ws-text-tertiary); }
+
+/* ───────────────────────────────────────────────────────────── TREE */
+
+.tree {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+  padding: 6px 6px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
+}
+/* Whole-panel target — dropping on empty space ungroups the artifact. */
+.rootDropActive {
+  background: rgba(59, 130, 246, 0.05);
+  box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.35);
+}
+
+/* ─────────────────────────────────────────────────────────── FOLDER */
+
+.folder {
+  display: flex;
+  flex-direction: column;
+  border-radius: 5px;
+}
+.folderDropActive {
+  background: rgba(59, 130, 246, 0.10);
+  box-shadow: inset 0 0 0 1px #93c5fd;
+}
+
+.folderHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 6px 0 4px;
+  border-radius: 5px;
+  cursor: pointer;
+  user-select: none;
+}
+.folderHeader:hover { background: var(--ws-bg-hover); }
+
+.folderChevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  color: var(--ws-text-tertiary);
+  flex-shrink: 0;
+}
+.folderIcon { color: #6b7280; flex-shrink: 0; }
+
+.folderName {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.renameInput {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ws-text);
+  background: var(--ws-bg);
+  border: 1px solid #3b82f6;
+  border-radius: 3px;
+  padding: 2px 5px;
+  outline: none;
+}
+
+.folderDelete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  color: var(--ws-text-quaternary);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.folderHeader:hover .folderDelete { opacity: 1; }
+.folderDelete:hover { background: var(--ws-bg-hover); color: #dc2626; }
+
+.folderBody {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 1px 0 2px;
+}
+
+.folderEmpty {
+  padding: 5px 10px 5px 36px;
+  font-size: 11px;
+  font-style: italic;
+  color: var(--ws-text-quaternary);
+}
+
+/* ──────────────────────────────────────────────────────── ROOT GROUP */
+
+.rootGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 2px;
+}
+
+/* ─────────────────────────────────────────────────────────── NODE ROW */
+
+.node {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.node:hover { background: var(--ws-bg-hover); }
+.node:active { cursor: grabbing; }
+
+.nodeIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.nodeName {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ──────────────────────────────────────────────────────── EMPTY STATE */
+
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: 1;
+  padding: 40px 28px;
+  text-align: center;
+}
+.emptyIcon { color: var(--ws-text-quaternary); opacity: 0.7; }
+.emptyTitle {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--ws-text-tertiary);
+}
+.emptyHint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ws-text-quaternary);
+}

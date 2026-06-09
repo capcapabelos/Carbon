@@ -5,6 +5,7 @@ import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import styles from './objecttype.module.css';
 import type { LinkTypeData, ObjectTypeData } from './ObjectTypeView';
 import { renderIconByName, resolveColor } from './IconColorPicker';
+import CardinalityBadge from '@/components/workspace/shared/CardinalityBadge';
 import CreateLinkTypeWizard from './CreateLinkTypeWizard';
 
 interface Props {
@@ -36,10 +37,6 @@ interface PopoverData {
 }
 
 type ViewMode = 'graph' | 'list';
-
-function cardinalityLabel(c: string) {
-  return c.replace(/_/g, ' : ').replace('one', '1').replace('many', 'N');
-}
 
 // Clip a line going from card center (cx, cy) toward (tx, ty) so it ends
 // exactly on the card's perimeter (with a small padding) instead of cutting
@@ -541,7 +538,7 @@ export default function LinkTypesPanel({ objectType, linkTypes, userId, onCreate
                         {lt.target_type_name || '—'}
                       </td>
                       <td style={{ padding: '10px 16px', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)', textAlign: 'right', fontWeight: 500 }}>
-                        {cardinalityLabel(lt.cardinality)}
+                        <CardinalityBadge card={lt.cardinality} size={14} />
                       </td>
                     </tr>
                   ))}

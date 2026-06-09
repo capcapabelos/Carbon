@@ -153,12 +153,23 @@ export async function GET(request: NextRequest) {
 
     const objectNameMap = new Map<string, { name: string; typeName: string; typeId: string; typeColor: string; typeIcon: string; properties: Record<string, any> }>();
     if (objectIds.size > 0) {
-      const { data: objData } = await supabaseRLS
-        .from('objects').select('id, name, properties, object_type_id, object_types!inner(name, color, icon)')
-        .in('id', Array.from(objectIds));
+      const ids = Array.from(objectIds);
+      // Property values come from objects_resolved (the view that merges
+      // dataset_rows.data), not raw objects.properties — which is empty `{}`
+      // for dataset-backed object types. Keyed by column_name, matching the
+      // object type schema. Type chrome (name/color/icon) is joined from objects.
+      const [{ data: objData }, { data: resolvedData }] = await Promise.all([
+        supabaseRLS
+          .from('objects').select('id, name, properties, object_type_id, object_types!inner(name, color, icon)')
+          .in('id', ids),
+        supabaseRLS
+          .from('objects_resolved').select('id, properties')
+          .in('id', ids),
+      ]);
+      const resolvedProps = new Map((resolvedData || []).map((r: any) => [r.id, r.properties || {}]));
       for (const obj of objData || []) {
         const ot = (obj as any).object_types;
-        objectNameMap.set(obj.id, { name: obj.name, typeName: ot?.name || '', typeId: obj.object_type_id, typeColor: ot?.color || '#2d72d2', typeIcon: ot?.icon || 'cube', properties: obj.properties || {} });
+        objectNameMap.set(obj.id, { name: obj.name, typeName: ot?.name || '', typeId: obj.object_type_id, typeColor: ot?.color || '#2d72d2', typeIcon: ot?.icon || 'cube', properties: resolvedProps.get(obj.id) || obj.properties || {} });
       }
     }
 

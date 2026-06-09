@@ -28,6 +28,9 @@ import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
+import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
+import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import s from './mlPanel.module.css';
 import { keys } from '@/lib/query/keys';
@@ -57,6 +60,9 @@ export default function CreateModelModal({ userId, onCreated, onClose }: Props) 
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const { favorite } = useFavoriteLocation(userId);
+  useEffect(() => { if (favorite && !location) setLocation(favorite); }, [favorite, location]);
 
   const trimmed = name.trim();
   const canSave = trimmed.length > 0 && location !== null && !saving;
@@ -167,7 +173,7 @@ export default function CreateModelModal({ userId, onCreated, onClose }: Props) 
                 onClick={() => setShowLocationPicker(true)}
                 disabled={saving}
               >
-                <FolderIcon />
+                <FolderChipIcon folderId={location?.folderId} />
                 <span className={location ? s.cmLocationValue : s.cmLocationPlaceholder}>
                   {location ? location.folderPath : 'Select a location...'}
                 </span>
@@ -190,7 +196,7 @@ export default function CreateModelModal({ userId, onCreated, onClose }: Props) 
             Cancel
           </button>
           <button type="button" className={s.cmSaveBtn} onClick={handleSave} disabled={!canSave}>
-            {saving ? 'Saving…' : 'Save'}
+            {saving ? <ButtonSpinner /> : 'Save'}
           </button>
         </div>
 
@@ -223,14 +229,6 @@ function CloseIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
       <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
-    </svg>
-  );
-}
-
-function FolderIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="#E0A030" stroke="#a87a16" strokeWidth="0.8" strokeLinejoin="round" aria-hidden="true">
-      <path d="M1.5 4.5h4.5l1.5 1.5h7v7.5h-13z" />
     </svg>
   );
 }

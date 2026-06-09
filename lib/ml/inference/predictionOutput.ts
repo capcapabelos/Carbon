@@ -24,6 +24,36 @@ export interface ModelOutputColumn {
   channel: OutputChannel;
 }
 
+/** Read-side alias for the source row's native row_index inside the
+ *  materialiser's predict window. The output dataset does NOT carry this
+ *  as a data column — correlation to the source is preserved by reusing
+ *  the source row_index as the OUTPUT row's native row_index, so the
+ *  output contains only the model API's columns. */
+export const SOURCE_ROW_KEY = '__source_row_index__';
+
+export interface PredictionsSchemaColumn {
+  name: string;
+  type: string;
+  nullable: boolean;
+}
+
+/** The produced predictions dataset's schema = ONLY the model's predicted
+ *  columns (the model API output contract). A model node is a transform
+ *  whose result is its predictions; its output relays neither the upstream
+ *  features nor a synthetic key (correlation rides the native row_index).
+ *  When the model declares no output, returns [] — the dataset is honestly
+ *  empty rather than falling back to the upstream's columns.
+ *
+ *  Single source of truth: the deploy materialiser builds the deployed
+ *  row's schema from here, the canvas seeds the same shape into its
+ *  design-time schema cache, and the model editor's "Model outputs"
+ *  section lists it — so what's shown is exactly what's produced. */
+export function buildModelOutputSchema(
+  predictionColumns: ModelOutputColumn[],
+): PredictionsSchemaColumn[] {
+  return predictionColumns.map((c) => ({ name: c.name, type: c.baseType, nullable: true }));
+}
+
 interface ChannelDefault {
   channel: OutputChannel;
   name: string;
@@ -50,27 +80,36 @@ const TASK_CHANNELS: Record<string, ChannelDefault[]> = {
   ],
 };
 
-const FALLBACK_CHANNELS: ChannelDefault[] = [
-  { channel: 'prediction', name: 'prediction', baseType: 'String' },
-];
-
-/** Plan the produced dataset's output columns for a task. Signature
- *  outputs (when declared) override the default name + base type by
- *  position; extra defaults beyond the declared outputs are kept so the
- *  dataset always carries the model's full response. */
+/** Plan the produced dataset's predicted columns. When the task is known
+ *  (a real algorithm), its channels drive the columns, with the model's
+ *  declared signature outputs overriding name + base type by position.
+ *  When the task is NOT known (e.g. design-time before the algorithm
+ *  resolves), the model's declared outputs are used if present; otherwise
+ *  the model declares NO output → returns [] so the produced dataset is
+ *  honestly empty rather than inventing a placeholder `prediction` column. */
 export function planModelOutputColumns(
   task: string,
   signatureOutputs: ModelSignatureField[],
 ): ModelOutputColumn[] {
-  const defaults = TASK_CHANNELS[task] ?? FALLBACK_CHANNELS;
-  return defaults.map((d, i) => {
-    const sig = signatureOutputs[i];
-    return {
-      channel: d.channel,
-      name: sig?.name ?? d.name,
-      baseType: sig ? signatureTypeToBaseType(sig.type) : d.baseType,
-    };
-  });
+  const channels = TASK_CHANNELS[task];
+  if (channels) {
+    return channels.map((d, i) => {
+      const sig = signatureOutputs[i];
+      return {
+        channel: d.channel,
+        name: sig?.name ?? d.name,
+        baseType: sig ? signatureTypeToBaseType(sig.type) : d.baseType,
+      };
+    });
+  }
+  if (signatureOutputs.length > 0) {
+    return signatureOutputs.map((sig) => ({
+      channel: 'prediction' as OutputChannel,
+      name: sig.name,
+      baseType: signatureTypeToBaseType(sig.type),
+    }));
+  }
+  return [];
 }
 
 function maxOrNull(arr: number[] | undefined): number | null {

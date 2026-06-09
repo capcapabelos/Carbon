@@ -5,6 +5,8 @@
 // and PipelineRightSidebar both consume this list without changes.
 
 import type { ComponentType } from 'react';
+import { PipelineSearchPanel } from './PipelineSearchPanel';
+import { PipelineFileTreePanel } from './PipelineFileTreePanel';
 import { PipelineOutputsPanel } from './PipelineOutputsPanel';
 import { PipelineDeployPanel } from './PipelineDeployPanel';
 
@@ -25,6 +27,18 @@ export interface RailPanelDef {
 }
 
 export const RIGHT_RAIL_PANELS: RailPanelDef[] = [
+  {
+    id: 'search',
+    label: 'Search pipeline',
+    iconName: 'search',
+    Component: PipelineSearchPanel,
+  },
+  {
+    id: 'files',
+    label: 'Pipeline file tree',
+    iconName: 'folder-open',
+    Component: PipelineFileTreePanel,
+  },
   {
     id: 'outputs',
     label: 'Pipeline outputs',

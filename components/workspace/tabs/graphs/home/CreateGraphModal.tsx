@@ -14,9 +14,12 @@
 
 'use client';
 
-import React, { useState, useCallback, useRef } from 'react';
+import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
+import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
+import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import m from './createGraphModal.module.css';
 
@@ -60,6 +63,9 @@ export default function CreateGraphModal({
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const { favorite } = useFavoriteLocation(userId);
+  useEffect(() => { if (favorite && !location) setLocation(favorite); }, [favorite, location]);
 
   const canSave = name.trim().length > 0 && location !== null && !saving;
   const savingRef = useRef(false);
@@ -164,7 +170,7 @@ export default function CreateGraphModal({
                 <div className={m.locationSelector} onClick={() => setShowLocationPicker(true)}>
                   {location ? (
                     <>
-                      {renderIconByName('folder-close', 16, '#d4a82a')}
+                      <FolderChipIcon folderId={location.folderId} />
                       <span className={m.locationText}>{location.folderPath}</span>
                     </>
                   ) : (
@@ -188,7 +194,7 @@ export default function CreateGraphModal({
           <div className={m.footer}>
             <button className={m.cancelBtn} onClick={onClose}>Cancel</button>
             <button className={m.saveBtn} onClick={handleSave} disabled={!canSave}>
-              {saving ? 'Saving…' : 'Save'}
+              {saving ? <ButtonSpinner /> : 'Save'}
             </button>
           </div>
         </div>

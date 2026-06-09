@@ -250,6 +250,25 @@ export default function NodeTab() {
     }
   }, [currentView, userId]);
 
+  // Resolve the graph's project_files mirror row (type 'lineage', whose
+  // source_id == node_graphs.id) so the top-bar breadcrumb can render the real
+  // Project & Files path. Opened/deep-linked graphs only carry the node_graphs
+  // id; the fileId is otherwise only known right after a save.
+  useEffect(() => {
+    if (!activeGraph?.id || savedFileId || tempGraph || !userId) return;
+    const graphId = activeGraph.id;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/projects?scope=file_by_source&sourceId=${encodeURIComponent(graphId)}&type=lineage`);
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (!cancelled && data?.file?.id) setSavedFileId(data.file.id);
+      } catch { /* leave null → breadcrumb falls back to "Canvas" */ }
+    })();
+    return () => { cancelled = true; };
+  }, [activeGraph?.id, savedFileId, tempGraph, userId]);
+
   // ── Handlers ──
   const handleNewExploration = useCallback(() => {
     setShowNewGraphModal(true);
@@ -273,16 +292,15 @@ export default function NodeTab() {
     setDeepLinkBuilder(null);
     setView('editor');
     ws.trackRecent({
-      // `lineage` icon type so the recents flyout shows the red bp
-      // data-lineage glyph that matches the Canvas tab in the rail.
-      // The key prefix stays `graph:` for back-compat with previously
-      // persisted entries — the migration filter at load time leaves
-      // these untouched.
+      // `lineage` icon type so the recents flyout shows the bespoke silver+gold
+      // CanvasIcon that matches the Canvas tab in the rail. The key prefix stays
+      // `graph:` for back-compat with previously persisted entries — the
+      // migration filter at load time leaves these untouched.
       key: `graph:${graph.id}`,
       iconType: 'lineage',
       label: graph.name,
       path: `Canvas > ${graph.name}`,
-      color: '#CF3F38',
+      color: '#C9A227',
       nav: { viewType: 'graph', viewLabel: graph.name, deepState: { graphId: graph.id, graphName: graph.name } },
     });
   }, [ws]);
@@ -374,6 +392,7 @@ export default function NodeTab() {
         linkBuilderSourceNode={tempGraph?.linkBuilderSourceNode || deepLinkBuilder?.sourceNode}
         isTemporary={!!tempGraph}
         fileId={savedFileId}
+        onOpenInFiles={(projectId, folderId) => ws.navigateTo({ id: 'files', type: 'files', label: 'Files', deepState: folderId ? { projectId, folderId } : { projectId } })}
       />
     );
   }

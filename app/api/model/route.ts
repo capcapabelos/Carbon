@@ -26,7 +26,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
-import { supabaseRLS } from '@/lib/db/supabase-rls';
+import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { syncDatasetToObjects } from '@/app/api/model/objects/sync';
 import { setSyncStatus, patchSyncStatus } from '@/app/api/model/objects/sync-status';
@@ -144,6 +144,10 @@ async function resolveDatasetId(rawId: string | null | undefined): Promise<strin
 // ============================================================================
 
 export async function GET(request: NextRequest) {
+  return withRLSContext(() => handleGET(request));
+}
+
+async function handleGET(request: NextRequest) {
   const ctx = await requirePermission('view');
   if (!ctx.ok) return ctx.response;
   const { userId, workspaceId } = ctx;
@@ -348,6 +352,10 @@ export async function GET(request: NextRequest) {
 // ============================================================================
 
 export async function POST(request: NextRequest) {
+  return withRLSContext(() => handlePOST(request));
+}
+
+async function handlePOST(request: NextRequest) {
   const ctx = await requirePermission('write');
   if (!ctx.ok) return ctx.response;
   const { userId, workspaceId } = ctx;
@@ -884,6 +892,10 @@ async function handleReinstantiateLinks(body: any) {
 // ============================================================================
 
 export async function PUT(request: NextRequest) {
+  return withRLSContext(() => handlePUT(request));
+}
+
+async function handlePUT(request: NextRequest) {
   const ctx = await requirePermission('write');
   if (!ctx.ok) return ctx.response;
   const { userId, workspaceId } = ctx;
@@ -1211,6 +1223,10 @@ export async function PUT(request: NextRequest) {
 // ============================================================================
 
 export async function DELETE(request: NextRequest) {
+  return withRLSContext(() => handleDELETE(request));
+}
+
+async function handleDELETE(request: NextRequest) {
   const ctx = await requirePermission('write');
   if (!ctx.ok) return ctx.response;
   const { userId, workspaceId } = ctx;

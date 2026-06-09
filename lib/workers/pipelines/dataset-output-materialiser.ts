@@ -421,6 +421,11 @@ async function datasetExists(
 }
 
 export interface DatasetArtifactInput {
+  /** Pre-minted dataset id to create the row under. When omitted the DB
+   *  generates one (legacy / output path). The model path supplies the
+   *  id its canvas node already carries (`producedDatasetId`, minted at
+   *  spawn) so the design-time wiring and the deployed row share one id. */
+  id?: string;
   workspaceId: string;
   projectId: string;
   createdBy: string;
@@ -450,11 +455,11 @@ export async function createDatasetArtifact(
 
   const dsRes = await client.query<{ id: string }>(
     `INSERT INTO datasets
-       (workspace_id, created_by, project_id, file_id, service,
+       (id, workspace_id, created_by, project_id, file_id, service,
         name, display_name, schema, column_count, status)
-     VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, 'active')
+     VALUES (COALESCE($1, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $7, $8, $9, 'active')
      RETURNING id`,
-    [input.workspaceId, input.createdBy, input.projectId, fileId, input.service, input.name, JSON.stringify(input.schema), input.schema.length],
+    [input.id ?? null, input.workspaceId, input.createdBy, input.projectId, fileId, input.service, input.name, JSON.stringify(input.schema), input.schema.length],
   );
   return { datasetId: dsRes.rows[0].id, fileId };
 }

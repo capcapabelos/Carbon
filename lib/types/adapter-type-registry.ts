@@ -337,6 +337,10 @@ export function inferTypeStrict(
 /**
  * Batch-infer types for a table of rows. Returns a type per column name.
  * Used by schema-less adapters (Excel, CosmosDB, APIs).
+ *
+ * Geo is intentionally NOT special-cased here — geographic mappability is a
+ * Map-feature concern resolved on demand by the Map layer (lib/map), not a
+ * base-type the deterministic inference engine should guess.
  */
 export function inferSchemaFromRows(
   rows: Record<string, unknown>[],

@@ -71,13 +71,16 @@ export function TopBarButton({
   onClick,
   children,
   ariaLabel,
+  variant = 'default',
 }: {
   onClick?: () => void;
   children: React.ReactNode;
   ariaLabel?: string;
+  variant?: 'default' | 'primary';
 }) {
+  const cls = `${styles.actionBtn}${variant === 'primary' ? ` ${styles.actionBtnPrimary}` : ''}`;
   return (
-    <button type="button" className={styles.actionBtn} onClick={onClick} aria-label={ariaLabel}>
+    <button type="button" className={cls} onClick={onClick} aria-label={ariaLabel}>
       {children}
     </button>
   );

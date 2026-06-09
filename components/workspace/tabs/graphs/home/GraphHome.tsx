@@ -276,6 +276,10 @@ interface GraphHomeProps {
   initialTab?: HomeTab | null;
   /** Fires when the user clicks "Explore the graph". */
   onOpenExplorer?: () => void;
+  /** When true on mount, pop CreateGraphModal immediately (File ▸ New
+   *  graph arriving from a canvas / the explorer). */
+  autoCreate?: boolean;
+  onAutoCreateConsumed?: () => void;
 }
 
 // Exit animation duration — must match the .windowRemoving CSS
@@ -319,7 +323,7 @@ const VALIDATION_TOAST_STYLE: React.CSSProperties = {
   letterSpacing: '0.01em',
 };
 
-export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer }: GraphHomeProps = {}) {
+export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer, autoCreate, onAutoCreateConsumed }: GraphHomeProps = {}) {
   const { userId } = useAuth();
   // trackRecent is sourced directly from the workspace ctx so opening
   // a graph card from the home grid pins it under the new `'graph'`
@@ -340,6 +344,14 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer }: G
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
+
+  // File ▸ New graph hand-off: open CreateGraphModal once, then clear the
+  // parent's intent so re-entering the home doesn't re-pop it.
+  useEffect(() => {
+    if (!autoCreate) return;
+    setShowCreateModal(true);
+    onAutoCreateConsumed?.();
+  }, [autoCreate, onAutoCreateConsumed]);
   // Graph currently targeted by the Run Import modal (null = closed).
   const [importTarget, setImportTarget] = useState<{ id: string; name: string; catalogId: string } | null>(null);
   // ID of the graph currently being validated before an import. While
@@ -655,7 +667,7 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer }: G
   return (
     <div className={styles.root}>
       {/* ── Persistent top nav ── */}
-      <AppTopBar icon="graph" iconColor={GRAPH_ICON_COLOR} shadedIcon title="Graph Builder" />
+      <AppTopBar icon="graph" iconColor={GRAPH_ICON_COLOR} shadedIcon title="Graph Designer" />
 
       <div className={styles.pageWrap}>
         <div className={styles.pageInner}>

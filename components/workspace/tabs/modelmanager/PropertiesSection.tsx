@@ -10,6 +10,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import s from './properties.module.css';
 import { renderIconByName, renderDataTypeIcon, resolveColor } from './objecttype/IconColorPicker';
 import { PkBadge, TitleBadge, RoleTooltip, formatTypeLabel } from './objecttype/PropertyRoleBadges';
+import { ObjectTypeStatusIcon } from './objecttype/objectTypeStatus';
 
 interface Property {
   id: string;
@@ -230,6 +231,7 @@ export default function PropertiesSection({ userId, onCountChange, onOpenPropert
                       {renderIconByName(g.icon, 15, g.color)}
                     </span>
                     <span className={s.groupName}>{g.name}</span>
+                    <ObjectTypeStatusIcon status={g.status} size={13} style={{ marginLeft: 2 }} />
                     <span className={s.groupCount}>({g.props.length})</span>
                   </span>
                   <span className={s.cGear}>

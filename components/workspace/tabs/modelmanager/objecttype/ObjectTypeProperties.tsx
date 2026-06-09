@@ -8,6 +8,7 @@ import { renderDataTypeIcon, renderIconByName } from './IconColorPicker';
 import ColumnMapping from './ColumnMapping';
 import PropertySidebar from './PropertySidebar';
 import { PkBadge, TitleBadge, RoleTooltip, formatTypeLabel } from './PropertyRoleBadges';
+import { ObjectTypeStatusIcon } from './objectTypeStatus';
 import DeprecationBadge from './schema-resolution/DeprecationBadge';
 import BulkResolutionPanel from './schema-resolution/BulkResolutionPanel';
 import type { RebindDatasetMeta } from './schema-resolution/useRebindCandidates';
@@ -222,8 +223,10 @@ export default function ObjectTypeProperties({
                     )}
                     <span style={{
                       flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                      display: 'inline-flex', alignItems: 'center', gap: 6,
                     }}>
                       {p.display_name}
+                      <ObjectTypeStatusIcon status={objectType?.status} size={13} />
                     </span>
                     {isPk    && <PkBadge />}
                     {isTitle && <TitleBadge />}
@@ -298,6 +301,7 @@ export default function ObjectTypeProperties({
                             </RoleTooltip>
                           )}
                           {p.display_name}
+                          <ObjectTypeStatusIcon status={objectType?.status} size={13} />
                         </span>
                       </td>
                       <td>

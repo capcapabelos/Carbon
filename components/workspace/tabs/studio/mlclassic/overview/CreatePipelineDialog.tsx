@@ -28,6 +28,9 @@ import { toast } from 'sonner';
 import ProjectLocationPicker, {
   type LocationSelection,
 } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
+import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
+import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import { renderPipelineIcon } from '@/lib/icons/pipeline';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 
@@ -84,6 +87,10 @@ function buildBootstrapSpec(bootstrap: BootstrapModel) {
           alias: bootstrap.alias ?? null,
           runId: bootstrap.runId ?? null,
           errorMessage: null,
+          // Stable output id minted at spawn — the predictions datasets
+          // row is created under this id on deploy, so downstream wiring
+          // resolves the model's output at design-time (before any deploy).
+          producedDatasetId: crypto.randomUUID(),
         },
       },
     ],
@@ -113,6 +120,9 @@ export default function CreatePipelineDialog({
   const [location, setLocation] = useState<LocationSelection | null>(null);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const { favorite } = useFavoriteLocation(userId);
+  useEffect(() => { if (favorite && !location) setLocation(favorite); }, [favorite, location]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -189,7 +199,7 @@ export default function CreatePipelineDialog({
       navigateTo({
         id: 'pipelines',
         type: 'pipelines',
-        label: 'Pipelines',
+        label: 'Pipeline Builder',
         deepState: {
           view: 'editor',
           pipelineId: newPipelineId,
@@ -248,7 +258,7 @@ export default function CreatePipelineDialog({
               <label style={styleFieldLabel}>Location</label>
               <div style={styleLocationRow}>
                 <div style={styleLocationDisplay}>
-                  <FolderIcon />
+                  <FolderChipIcon folderId={location?.folderId} />
                   <span
                     style={{
                       flex: 1,
@@ -289,7 +299,7 @@ export default function CreatePipelineDialog({
               disabled={!canSave}
               style={canSave ? styleSaveBtn : styleSaveBtnDisabled}
             >
-              {saving ? 'Saving…' : 'Save'}
+              {saving ? <ButtonSpinner /> : 'Save'}
             </button>
           </footer>
         </div>
@@ -331,15 +341,6 @@ function CheckCircleIcon() {
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
       <circle cx="8" cy="8" r="7" fill="var(--ws-accent-success)" />
       <path d="M4.5 8l2.5 2.5L11.5 5.5" stroke="var(--ws-text-on-accent)" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-
-function FolderIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M2 4a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4z" />
     </svg>
   );
 }
@@ -515,8 +516,8 @@ const styleSaveBtn: React.CSSProperties = {
   padding: '7px 18px',
   border: 'none',
   borderRadius: 4,
-  background: 'var(--ws-accent-success)',
-  color: 'var(--ws-text-on-accent)',
+  background: '#2D8659',
+  color: '#fff',
   fontSize: 12.5,
   fontWeight: 500,
   fontFamily: 'inherit',
@@ -525,6 +526,6 @@ const styleSaveBtn: React.CSSProperties = {
 
 const styleSaveBtnDisabled: React.CSSProperties = {
   ...styleSaveBtn,
-  background: 'var(--ws-accent-success-soft)',
+  opacity: 0.5,
   cursor: 'not-allowed',
 };

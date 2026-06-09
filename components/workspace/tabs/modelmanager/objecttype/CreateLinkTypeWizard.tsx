@@ -6,9 +6,12 @@ import { createPortal } from 'react-dom';
 import wiz from '../modelmanager.module.css';
 import lk from './CreateLinkTypeWizard.module.css';
 import IconColorPicker, { renderIconByName, renderDataTypeIcon } from './IconColorPicker';
+import { ObjectTypeStatusIcon } from './objectTypeStatus';
 import { PkBadge, RoleTooltip, formatTypeLabel } from './PropertyRoleBadges';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
+import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import FileBrowserModal, { type BrowsedItem } from '../FileBrowserModal';
 
 // ── Types ──
@@ -323,7 +326,10 @@ function SearchableSelect<T>({
 // MAIN WIZARD
 // ═══════════════════════════════════════════════════════════
 
-export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose, onCreated }: Props) {
+export default function CreateLinkTypeWizard({ sourceObjectType: sourceProp, userId, onClose, onCreated }: Props) {
+  // Source is fixed when a caller passes a known parent OT; user-selectable when invoked from the main entry (empty prop).
+  const sourceFixed = !!sourceProp.id;
+  const [pickedSourceId, setPickedSourceId] = useState('');
   const [step, setStep] = useState<Step>('relationship');
   const [relType, setRelType] = useState<RelType>('fk');
 
@@ -373,6 +379,16 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
   const [saveFolderPath, setSaveFolderPath] = useState('');
   const [showLocationPicker, setShowLocationPicker] = useState(false);
 
+  const { favorite } = useFavoriteLocation(userId);
+  useEffect(() => {
+    if (favorite && !saveProjectId) {
+      setSaveProjectId(favorite.projectId);
+      setSaveProjectName(favorite.projectName);
+      setSaveFolderId(favorite.folderId);
+      setSaveFolderPath(favorite.folderPath);
+    }
+  }, [favorite, saveProjectId]);
+
   // Data
   const [allTypes, setAllTypes] = useState<ObjectTypeOption[]>([]);
   const [sourceProps, setSourceProps] = useState<PropertyOption[]>([]);
@@ -382,6 +398,10 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
   // Existing API names for uniqueness check (from existing link types + properties of source/target)
   const [existingApiNames, setExistingApiNames] = useState<Set<string>>(new Set());
   const [existingTargetApiNames, setExistingTargetApiNames] = useState<Set<string>>(new Set());
+
+  const sourceObjectType = sourceFixed
+    ? sourceProp
+    : (allTypes.find(t => t.id === pickedSourceId) || { id: '', name: '', color: '#2d72d2', icon: 'cube' });
 
   // Load all object types
   useEffect(() => {
@@ -641,7 +661,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
     if (!revApiName || revApiName === `${tgtSlug}.${srcSlug}` || revApiName === `${tgtSlug}.${pluralize(srcSlug)}`) {
       setRevApiName(`${tgtSlug}.${revSlugSuggested}`);
     }
-  }, [selectedTarget, fwdCardinality, revCardinality]);
+  }, [selectedTarget, sourceObjectType.name, fwdCardinality, revCardinality]);
 
   // Location handler
   const handleLocationSelect = useCallback((loc: LocationSelection) => {
@@ -671,6 +691,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
   const canNext = useCallback(() => {
     if (step === 'relationship') return true;
     if (step === 'resources') {
+      if (!sourceFixed && !pickedSourceId) return false;
       if (!targetTypeId) return false;
       if (relType === 'fk') return !!fkColumn && typesCompatible;
       if (relType === 'join_table') return !!joinDataset && !!joinSourceColumn && !!joinTargetColumn && joinSourceColumn !== joinTargetColumn;
@@ -698,7 +719,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
     if (step === 'location') return !!saveProjectId;
     if (step === 'summary') return true;
     return false;
-  }, [step, relType, targetTypeId, fkColumn, typesCompatible, fwdName, revName, fwdApiName, revApiName, fwdCardinality, revCardinality, joinDataset, joinSourceColumn, joinTargetColumn, saveProjectId, existingApiNames, backingTypeId, backingMode, sourceObjectType.id, newOtName, newOtProperties, newOtPkProp, newOtFkLeftProp, newOtFkRightProp, hasManyToOne]);
+  }, [step, relType, sourceFixed, pickedSourceId, targetTypeId, fkColumn, typesCompatible, fwdName, revName, fwdApiName, revApiName, fwdCardinality, revCardinality, joinDataset, joinSourceColumn, joinTargetColumn, saveProjectId, existingApiNames, backingTypeId, backingMode, sourceObjectType.id, newOtName, newOtProperties, newOtPkProp, newOtFkLeftProp, newOtFkRightProp, hasManyToOne]);
 
   // Dynamic steps based on relType + backingMode
   const steps = useMemo(() => {
@@ -825,6 +846,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
     <>
       {renderIconByName(ot.icon, 16, ot.color)}
       <span className={lk.ddTriggerName}>{ot.name}</span>
+      <ObjectTypeStatusIcon status={ot.status} size={12} />
     </>
   ), []);
 
@@ -832,12 +854,8 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
     <>
       {renderIconByName(ot.icon, 16, ot.color)}
       <span className={lk.ddItemName}>{ot.name}</span>
-      <span className={lk.ddItemMeta}>
-        <span className={`${lk.ddItemStatusBadge} ${
-          ot.status === 'active' ? lk.ddItemStatusActive
-          : ot.status === 'draft' ? lk.ddItemStatusDraft
-          : lk.ddItemStatusArchived
-        }`} />
+      <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center' }}>
+        <ObjectTypeStatusIcon status={ot.status} size={13} />
       </span>
     </>
   ), []);
@@ -942,9 +960,10 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
   const backingDisabledFn = useCallback((ot: ObjectTypeOption): string | null => {
     if (ot.id === sourceObjectType.id) return 'Backing object type cannot be the same as the object type on either side';
     if (targetTypeId && ot.id === targetTypeId) return 'Backing object type cannot be the same as the object type on either side';
+    if (!sourceObjectType.id) return 'Select the source object type first';
     if (!hasManyToOne(ot.id, sourceObjectType.id)) return `The backing object type must have a many-to-one link type with "${sourceObjectType.name}". Create a FK link from "${ot.name}" to "${sourceObjectType.name}" first.`;
     return null;
-  }, [sourceObjectType.id, targetTypeId, hasManyToOne]);
+  }, [sourceObjectType.id, sourceObjectType.name, targetTypeId, hasManyToOne]);
 
   // Disabled function for right-side OT dropdown (existing backing mode)
   const rightSideDisabledFn = useCallback((ot: ObjectTypeOption): string | null => {
@@ -958,6 +977,13 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
     if (ot.id === sourceObjectType.id) return 'Cannot be the same as the source object type';
     return null;
   }, [sourceObjectType.id]);
+
+  // Disabled function for the source OT dropdown (only shown when source is user-selectable)
+  const sourceDisabledFn = useCallback((ot: ObjectTypeOption): string | null => {
+    if (targetTypeId && ot.id === targetTypeId) return 'Cannot be the same as the target object type';
+    if (relType === 'backing_object' && backingTypeId && ot.id === backingTypeId) return 'Cannot be the same as the backing object type';
+    return null;
+  }, [targetTypeId, relType, backingTypeId]);
 
   return (<>
     {createPortal(
@@ -1143,12 +1169,29 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
 
                       {/* 3 dropdowns: Source (fixed) | Backing OT | Target OT */}
                       <div className={lk.backingSelectors}>
-                        {/* Left: Source (fixed) */}
+                        {/* Left: Source — fixed chip or picker */}
                         <div className={lk.backingSelectorField}>
-                          <div className={lk.resSourceFixed}>
-                            {renderIconByName(sourceObjectType.icon || 'cube', 16, srcColor)}
-                            <span className={lk.resSourceName}>{sourceObjectType.name}</span>
-                          </div>
+                          {sourceFixed ? (
+                            <div className={lk.resSourceFixed}>
+                              {renderIconByName(sourceObjectType.icon || 'cube', 16, srcColor)}
+                              <span className={lk.resSourceName}>{sourceObjectType.name}</span>
+                            </div>
+                          ) : (
+                            <SearchableSelect<ObjectTypeOption>
+                              items={allTypes}
+                              value={pickedSourceId}
+                              onChange={id => { setPickedSourceId(id); setBackingTypeId(''); }}
+                              getKey={ot => ot.id}
+                              placeholder="Select object type"
+                              searchPlaceholder="Search..."
+                              renderTriggerValue={renderOTTriggerValue}
+                              renderItem={renderOTItem}
+                              renderDetail={renderOTDetail}
+                              filterFn={filterOT}
+                              disabledFn={sourceDisabledFn}
+                              popoverClassName={lk.ddPopoverWide}
+                            />
+                          )}
                         </div>
 
                         {/* Middle: Backing OT — searchable (existing) or static chip (new) */}
@@ -1297,12 +1340,29 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
 
                   {/* Selectors — 2×2 grid: OT row + key row */}
                   <div className={lk.resSelectors}>
-                    {/* Row 1 left: Source (fixed) */}
+                    {/* Row 1 left: Source — fixed chip or picker */}
                     <div className={`${lk.resField} ${lk.resR1C1}`}>
-                      <div className={lk.resSourceFixed}>
-                        {renderIconByName(sourceObjectType.icon || 'cube', 16, srcColor)}
-                        <span className={lk.resSourceName}>{sourceObjectType.name}</span>
-                      </div>
+                      {sourceFixed ? (
+                        <div className={lk.resSourceFixed}>
+                          {renderIconByName(sourceObjectType.icon || 'cube', 16, srcColor)}
+                          <span className={lk.resSourceName}>{sourceObjectType.name}</span>
+                        </div>
+                      ) : (
+                        <SearchableSelect<ObjectTypeOption>
+                          items={allTypes}
+                          value={pickedSourceId}
+                          onChange={id => { if (id !== pickedSourceId) { setPickedSourceId(id); setFkColumn(''); } }}
+                          getKey={ot => ot.id}
+                          placeholder="Select object type"
+                          searchPlaceholder="Search..."
+                          renderTriggerValue={renderOTTriggerValue}
+                          renderItem={renderOTItem}
+                          renderDetail={renderOTDetail}
+                          filterFn={filterOT}
+                          disabledFn={sourceDisabledFn}
+                          popoverClassName={lk.ddPopoverWide}
+                        />
+                      )}
                     </div>
 
                     {/* Row 1 right: Target type — searchable */}
@@ -2042,7 +2102,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType, userId, onClose
                 onClick={handleNext}
                 disabled={!canNext() || saving}
               >
-                {saving ? 'Creating...' : stepIdx === steps.length - 1 ? 'Create' : 'Next'}
+                {saving ? <ButtonSpinner /> : (stepIdx === steps.length - 1 ? 'Create' : 'Next')}
               </button>
             </div>
           </div>

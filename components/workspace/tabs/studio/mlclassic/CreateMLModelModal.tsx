@@ -4,6 +4,9 @@ import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
+import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
+import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import { PURPOSES, type MLPurpose } from './mlPurposes';
 import m from './createMLModelModal.module.css';
 
@@ -42,6 +45,9 @@ export default function CreateMLModelModal({ userId, initialName, initialDesc, o
   const [location, setLocation] = useState<LocationSelection | null>(null);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const { favorite } = useFavoriteLocation(userId);
+  useEffect(() => { if (favorite && !location) setLocation(favorite); }, [favorite, location]);
 
   // ─── Live duplicate-name validation ─────────────────────────────
   // When the user picks a location, we fetch the active training_run
@@ -228,9 +234,7 @@ export default function CreateMLModelModal({ userId, initialName, initialDesc, o
               <label className={m.label}>Location</label>
               <div className={m.locationRow}>
                 <div className={m.locationSelector} onClick={() => setShowLocationPicker(true)}>
-                  <svg width={16} height={16} viewBox="0 0 18 18" fill="var(--ws-accent-amber)" style={{ flexShrink: 0 }}>
-                    <path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" />
-                  </svg>
+                  <FolderChipIcon folderId={location?.folderId} />
                   <span className={location ? m.locationText : m.locationPlaceholder}>
                     {location ? location.folderPath : 'Select a location…'}
                   </span>
@@ -243,7 +247,7 @@ export default function CreateMLModelModal({ userId, initialName, initialDesc, o
 
             <div className={m.footer}>
               <button className={m.nextBtn} onClick={handleSave} disabled={!canSave}>
-                {saving ? 'Saving…' : 'Next'}
+                {saving ? <ButtonSpinner /> : 'Next'}
                 {!saving && (
                   <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M3 8h10M9 4l4 4-4 4" />

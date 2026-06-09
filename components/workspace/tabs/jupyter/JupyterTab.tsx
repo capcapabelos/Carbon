@@ -19,7 +19,6 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronLeft,
   Settings,
 } from 'lucide-react';
 import { useOrganization, useUser } from '@clerk/nextjs';
@@ -38,6 +37,17 @@ import PullRequestsView from './PullRequestsView';
 import BranchSelector from './branches/BranchSelector';
 import styles from './jupyter.module.css';
 import AppTopBar from '@/components/workspace/shared/AppTopBar';
+import ArtifactBreadcrumb from '@/components/workspace/shared/ArtifactBreadcrumb';
+import AppMenuBar from '@/components/workspace/shared/AppMenuBar';
+import { useWorkspace } from '@/components/workspace/WorkspaceShell';
+import InlineRename from '@/components/workspace/shared/InlineRename';
+import MoveArtifactModal from '@/components/workspace/shared/MoveArtifactModal';
+import ShareResourceModal from '@/components/workspace/shared/ShareResourceModal';
+import FavoriteStar from '@/components/workspace/shared/FavoriteStar';
+import ConfirmDialog from '@/components/workspace/shared/ConfirmDialog';
+import { checkArtifactNameAvailable } from '@/lib/projects/nameAvailability';
+import { useArtifactFavorite } from '@/lib/projects/useArtifactFavorite';
+import { useArtifactTrash } from '@/lib/projects/useArtifactTrash';
 
 const GitBranchIcon = ({ size }: { size?: number }) => renderIconByName('git-branch', size);
 const GitPullIcon = ({ size }: { size?: number }) => renderIconByName('git-pull', size);
@@ -77,6 +87,18 @@ interface JupyterTabProps {
 export default function JupyterTab({ deepState }: JupyterTabProps) {
   const { user, isLoaded: userLoaded } = useUser();
   const { organization, membership, isLoaded: orgLoaded } = useOrganization();
+  const { navigateTo } = useWorkspace();
+
+  // Breadcrumb deep-link → open Project & Files at the notebook's project
+  // (root) or a specific ancestor folder. FilesTab consumes this deepState.
+  const openInFiles = useCallback((projectId: string, folderId?: string | null) => {
+    navigateTo({
+      id: 'files',
+      type: 'files',
+      label: 'Files',
+      deepState: folderId ? { projectId, folderId } : { projectId },
+    });
+  }, [navigateTo]);
 
   const role = useMemo(
     () => normaliseRole(membership?.role),
@@ -97,6 +119,36 @@ export default function JupyterTab({ deepState }: JupyterTabProps) {
   const [activePanel, setActivePanel] = useState<RailPanelId | null>(null);
   const [branchesOpen, setBranchesOpen] = useState(false);
   const [pullRequestsOpen, setPullRequestsOpen] = useState(false);
+  /** One-shot: File ▸ New notebook returns to the home grid and asks it
+   *  to pop the create dialog on arrival. Cleared once the home consumes it. */
+  const [homeCreateIntent, setHomeCreateIntent] = useState(false);
+  /** File ▸ Rename — inline edit of the open notebook's name in the breadcrumb. */
+  const [renaming, setRenaming] = useState(false);
+  /** File ▸ Move — relocate the open notebook in Project & Files. */
+  const [moving, setMoving] = useState(false);
+  /** File ▸ Share — resource details panel for the open notebook. */
+  const [sharing, setSharing] = useState(false);
+  // Favourite (pinned) — shared by the top-bar star + File ▸ Favorite item.
+  const fav = useArtifactFavorite(selected?.fileId);
+  // Reversible trash — File ▸ Move to trash / Restore from trash.
+  const trash = useArtifactTrash(selected?.fileId);
+  const [confirmAction, setConfirmAction] = useState<'trash' | 'restore' | null>(null);
+
+  const handleRename = useCallback(async (next: string) => {
+    if (!selected) return;
+    const res = await fetch(`/api/notebooks/${selected.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: next }),
+    });
+    const body = await res.json().catch(() => ({} as any));
+    if (!res.ok) throw new Error(body?.message || body?.error || `HTTP ${res.status}`);
+    setSelected((curr) => (curr ? { ...curr, ...(body.notebook ?? { name: next }) } : curr));
+  }, [selected]);
+
+  // Leave rename mode whenever the open notebook changes (back to home or
+  // opening a different one) so the input never bleeds across notebooks.
+  useEffect(() => { setRenaming(false); setMoving(false); setSharing(false); setConfirmAction(null); }, [selected?.id]);
 
   // ── Deep navigation: open a specific notebook on mount ──
   // Called from "Analyze in Jupyter" on a deployed dataset output
@@ -213,32 +265,56 @@ export default function JupyterTab({ deepState }: JupyterTabProps) {
   // ── Embed mode: a notebook is selected ──
   if (selected) {
     return (
+      <>
       <Shell
+        onBack={handleBack}
         breadcrumb={
-          <>
-            <button
-              type="button"
-              className={styles.backButton}
-              onClick={handleBack}
-              aria-label="Back to notebooks"
-            >
-              <ChevronLeft size={14} />
-              <span>Notebooks</span>
-            </button>
-            <span className={styles.breadcrumbSep}>/</span>
-            <span className={styles.breadcrumbCurrent} title={selected.name}>{selected.name}</span>
-            <BranchSelector notebookId={selected.id} />
-          </>
+          <ArtifactBreadcrumb
+            fileId={selected.fileId}
+            name={selected.name}
+            fallbackRoot="Notebooks"
+            onOpenInFiles={openInFiles}
+            onRootClick={handleBack}
+            renameNode={renaming ? (
+              <InlineRename
+                value={selected.name}
+                onSubmit={handleRename}
+                onClose={() => setRenaming(false)}
+                checkAvailability={(n) => checkArtifactNameAvailable(selected.fileId, n)}
+              />
+            ) : undefined}
+            trailing={<FavoriteStar pinned={fav.pinned} onToggle={fav.toggle} />}
+          />
+        }
+        menuBar={
+          <AppMenuBar
+            resourceNoun="notebook"
+            pathLabel={`Notebooks / ${selected.name}`}
+            fileId={selected.fileId}
+            onNew={() => { handleBack(); setHomeCreateIntent(true); }}
+            onOpen={handleBack}
+            onRename={() => setRenaming(true)}
+            onMove={() => setMoving(true)}
+            onShare={() => setSharing(true)}
+            favorite={fav.pinned}
+            onToggleFavorite={fav.toggle}
+            trashed={trash.trashed}
+            onTrash={() => setConfirmAction('trash')}
+            onRestore={() => setConfirmAction('restore')}
+          />
         }
         actions={
-          <ServerStatus
-            status={lifecycle.status}
-            errorMessage={lifecycle.error}
-            onPause={lifecycle.pause}
-            onResume={lifecycle.resume}
-            onRestart={lifecycle.restart}
-            onRetry={lifecycle.refresh}
-          />
+          <>
+            <BranchSelector notebookId={selected.id} />
+            <ServerStatus
+              status={lifecycle.status}
+              errorMessage={lifecycle.error}
+              onPause={lifecycle.pause}
+              onResume={lifecycle.resume}
+              onRestart={lifecycle.restart}
+              onRetry={lifecycle.refresh}
+            />
+          </>
         }
       >
         <div className={styles.embedBody}>
@@ -277,13 +353,55 @@ export default function JupyterTab({ deepState }: JupyterTabProps) {
           )}
         </div>
       </Shell>
+      {moving && (
+        <MoveArtifactModal
+          userId={user.id}
+          fileId={selected.fileId}
+          name={selected.name}
+          fileType="notebook"
+          onClose={() => setMoving(false)}
+        />
+      )}
+      {sharing && (
+        <ShareResourceModal
+          fileId={selected.fileId}
+          name={selected.name}
+          fileType="notebook"
+          onClose={() => setSharing(false)}
+        />
+      )}
+      {confirmAction === 'trash' && (
+        <ConfirmDialog
+          icon="warning-sign"
+          iconColor="#d9822b"
+          title={<>Move <strong>{selected.name}</strong> to trash?</>}
+          body="You will be able to restore it later from this menu."
+          confirmLabel="Move to trash"
+          onConfirm={async () => { await trash.trash(); setConfirmAction(null); }}
+          onClose={() => setConfirmAction(null)}
+        />
+      )}
+      {confirmAction === 'restore' && (
+        <ConfirmDialog
+          title={<>Do you want to restore <strong>{selected.name}</strong> from the trash?</>}
+          confirmLabel="Restore"
+          onConfirm={async () => { await trash.restore(); setConfirmAction(null); }}
+          onClose={() => setConfirmAction(null)}
+        />
+      )}
+      </>
     );
   }
 
   // ── Home: notebooks grid ──
   return (
     <Shell>
-      <JupyterHomeView userId={user.id} onOpen={handleOpen} />
+      <JupyterHomeView
+        userId={user.id}
+        onOpen={handleOpen}
+        autoCreate={homeCreateIntent}
+        onAutoCreateConsumed={() => setHomeCreateIntent(false)}
+      />
     </Shell>
   );
 }
@@ -297,20 +415,46 @@ function Shell({
   children,
   breadcrumb,
   actions,
+  menuBar,
+  onBack,
 }: {
   children: React.ReactNode;
   breadcrumb?: React.ReactNode;
   actions?: React.ReactNode;
+  /** File/Help menu strip — when set the top bar splits into two rows
+   *  (nav on top, menu strip below) like the Pipelines builder. */
+  menuBar?: React.ReactNode;
+  /** Icon-block back affordance — set in embed mode to return to the
+   *  notebooks home (the breadcrumb root then deep-links to the project). */
+  onBack?: () => void;
 }) {
+  const multiRow = !!menuBar;
   return (
     <div className={styles.container}>
       <AppTopBar
         iconNode={<img src="/logos/jupyter.svg" alt="" width={28} height={28} />}
         iconColor="#F37726"
         iconBg="#F3772614"
+        onIconClick={onBack}
         title={breadcrumb ? undefined : 'Jupyter'}
-        content={breadcrumb ? <div className={styles.breadcrumb}>{breadcrumb}</div> : undefined}
-        right={actions ?? undefined}
+        multiRow={multiRow}
+        content={
+          breadcrumb
+            ? multiRow
+              ? (
+                <>
+                  <div className={styles.navRow}>
+                    {breadcrumb}
+                    <div style={{ flex: 1 }} />
+                    {actions}
+                  </div>
+                  <div className={styles.menuRow}>{menuBar}</div>
+                </>
+              )
+              : <div className={styles.breadcrumb}>{breadcrumb}</div>
+            : undefined
+        }
+        right={multiRow ? undefined : (actions ?? undefined)}
       />
       <div className={styles.body}>{children}</div>
 

@@ -19,10 +19,16 @@ import { toast } from 'sonner';
 import { useUser } from '@clerk/nextjs';
 import { useWorkspace } from '../../WorkspaceShell';
 import ProjectLocationPicker, { type LocationSelection } from '../projects/ProjectLocationPicker';
+import { useFavoriteLocation } from '../projects/useFavoriteLocation';
+import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import { FolioEditor } from './folio';
 import styles from './pages.module.css';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import AppTopBar from '@/components/workspace/shared/AppTopBar';
+import MoveArtifactModal from '@/components/workspace/shared/MoveArtifactModal';
+import ConfirmDialog from '@/components/workspace/shared/ConfirmDialog';
+import { checkArtifactNameAvailable } from '@/lib/projects/nameAvailability';
+import { useArtifactTrash } from '@/lib/projects/useArtifactTrash';
 import { useWorkspaceRole } from '@/lib/hooks/useWorkspaceRole';
 
 // ============================================================================
@@ -50,38 +56,14 @@ interface PageDocument {
 
 type FilterTab = 'recents' | 'created-by-me' | 'favorites' | 'all';
 
-/** A recent location entry — folder or project root */
-interface RecentLocation {
-  projectId: string;
-  projectName: string;
-  folderId: string | null;
-  folderName: string;
-  folderPath: string;
-  icon: 'folder' | 'project';
-}
-
 // ============================================================================
 // SESSION / LOCAL PERSISTENCE
 // ============================================================================
 
 const PG_SESSION_KEY = 'pages_tab_nav';
-const RECENT_LOCS_KEY = 'pages_recent_locations';
 
 function savePageNav(f: FilterTab) { try { sessionStorage.setItem(PG_SESSION_KEY, JSON.stringify({ filterTab: f })); } catch {} }
 function restorePageNav(): FilterTab { try { const r = sessionStorage.getItem(PG_SESSION_KEY); if (r) { const p = JSON.parse(r); if (p?.filterTab) return p.filterTab; } } catch {} return 'recents'; }
-
-function loadRecentLocations(): RecentLocation[] {
-  try { const r = localStorage.getItem(RECENT_LOCS_KEY); if (r) return JSON.parse(r); } catch {} return [];
-}
-function saveRecentLocations(locs: RecentLocation[]) {
-  try { localStorage.setItem(RECENT_LOCS_KEY, JSON.stringify(locs.slice(0, 10))); } catch {}
-}
-function pushRecentLocation(loc: RecentLocation) {
-  const existing = loadRecentLocations();
-  const key = `${loc.projectId}::${loc.folderId || 'root'}`;
-  const filtered = existing.filter(l => `${l.projectId}::${l.folderId || 'root'}` !== key);
-  saveRecentLocations([loc, ...filtered]);
-}
 
 // ============================================================================
 // ICONS
@@ -135,24 +117,39 @@ export default function PageTab() {
   const { trackRecent, currentView, navigateTo } = useWorkspace();
   const { role, canWrite, isLoaded: roleLoaded } = useWorkspaceRole();
 
+  // Breadcrumb deep-link → open Project & Files at the notepad's project
+  // (root) or a specific ancestor folder. FilesTab consumes this deepState.
+  const openInFiles = useCallback((projectId: string, folderId?: string | null) => {
+    navigateTo({
+      id: 'files',
+      type: 'files',
+      label: 'Files',
+      deepState: folderId ? { projectId, folderId } : { projectId },
+    });
+  }, [navigateTo]);
+
   const [filterTab, setFilterTab] = useState<FilterTab>(restorePageNav());
   const [documents, setDocuments] = useState<PageDocument[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
 
+  const { favorite } = useFavoriteLocation(userId);
+
   // Save modal state
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [newDocName, setNewDocName] = useState('');
-  const [selectedLocation, setSelectedLocation] = useState<RecentLocation | null>(null);
-  const [recentLocations, setRecentLocations] = useState<RecentLocation[]>([]);
-  const [showLocDropdown, setShowLocDropdown] = useState(false);
+  const [selectedLocation, setSelectedLocation] = useState<LocationSelection | null>(null);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<{ id: string; content: string } | null>(null);
-  const locDropdownRef = useRef<HTMLDivElement>(null);
 
   // Open doc / context menu
   const [openDoc, setOpenDoc] = useState<PageDocument | null>(null);
+  // File ▸ Move — relocate the open notepad in Project & Files.
+  const [moving, setMoving] = useState(false);
+  // File ▸ Move to trash / Restore — reversible confirm dialog.
+  const trash = useArtifactTrash(openDoc?.id);
+  const [confirmAction, setConfirmAction] = useState<'trash' | 'restore' | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; doc: PageDocument } | null>(null);
 
   // ── Handle deepState: open doc directly from ProjectDetailView ──
@@ -191,42 +188,6 @@ export default function PageTab() {
   }, [currentView, userId]);
 
   useEffect(() => { savePageNav(filterTab); }, [filterTab]);
-
-  // ── Build available locations (projects + root folders only — lightweight) ──
-  const buildAvailableLocations = useCallback(async (): Promise<RecentLocation[]> => {
-    if (!userId) return [];
-    try {
-      const projRes = await fetch(`/api/projects?userId=${userId}`);
-      if (!projRes.ok) return [];
-      const projects = (await projRes.json()).projects || [];
-      const locs: RecentLocation[] = [];
-
-      // Fetch root folders for each project (parallel, fast)
-      await Promise.all(projects.map(async (p: any) => {
-        try {
-          const fRes = await fetch(`/api/projects?userId=${userId}&projectId=${p.id}`);
-          if (!fRes.ok) return;
-          const folders = ((await fRes.json()).files || []).filter((f: any) => f.type === 'folder' && f.trash_status !== 'trashed');
-          for (const f of folders) {
-            locs.push({
-              projectId: p.id, projectName: p.name,
-              folderId: f.id, folderName: f.name,
-              folderPath: `/${p.name}/${f.name}`,
-              icon: 'folder',
-            });
-          }
-        } catch {}
-        // Project root
-        locs.push({
-          projectId: p.id, projectName: p.name,
-          folderId: null, folderName: p.name,
-          folderPath: `/${p.name}`,
-          icon: 'project',
-        });
-      }));
-      return locs;
-    } catch { return []; }
-  }, [userId]);
 
   // ── Fetch documents ──
   const fetchDocuments = useCallback(async () => {
@@ -272,34 +233,21 @@ export default function PageTab() {
 
   useEffect(() => { if (isLoaded && userId) fetchDocuments(); }, [isLoaded, userId, fetchDocuments]);
 
-  // ── Open Save modal — load locations & set default ──
-  const openSaveModal = useCallback(async (template?: { id: string; content: string }) => {
+  // ── Open Save modal — default to the workspace favorite folder ──
+  const openSaveModal = useCallback((template?: { id: string; content: string }) => {
     const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
     setNewDocName(`New Document - ${ts}`);
     setIsCreating(false);
-    setShowLocDropdown(false);
     setSelectedTemplate(template || null);
+    setSelectedLocation(favorite ?? null);
     setShowSaveModal(true);
+  }, [favorite]);
 
-    // Load persisted recents
-    const persisted = loadRecentLocations();
-
-    // Build all available locations
-    const allLocs = await buildAvailableLocations();
-
-    // Merge: persisted first (in order), then rest
-    const seen = new Set<string>();
-    const merged: RecentLocation[] = [];
-    for (const loc of [...persisted, ...allLocs]) {
-      const key = `${loc.projectId}::${loc.folderId || 'root'}`;
-      if (!seen.has(key)) { seen.add(key); merged.push(loc); }
-    }
-    setRecentLocations(merged);
-
-    // Auto-select: first persisted, or first available
-    const defaultLoc = merged[0] || null;
-    setSelectedLocation(defaultLoc);
-  }, [buildAvailableLocations]);
+  // Seed the favorite once it resolves if the modal opened before the fetch
+  // landed (and the user hasn't picked a location yet).
+  useEffect(() => {
+    if (showSaveModal && favorite && !selectedLocation) setSelectedLocation(favorite);
+  }, [showSaveModal, favorite, selectedLocation]);
 
   // ── Create page ──
   const handleCreate = useCallback(async () => {
@@ -321,13 +269,11 @@ export default function PageTab() {
       if (res.ok) {
         const data = await res.json();
         toast.success('Document created');
-        // Persist location as recent
-        pushRecentLocation(selectedLocation);
         setShowSaveModal(false);
         trackRecent({
           key: `page:${data.file?.id || Date.now()}`, iconType: 'page', label: newDocName.trim(),
-          path: `Notepads > ${selectedLocation.folderPath}`,
-          nav: { viewType: 'pages', viewLabel: 'Notepads' },
+          path: `Notepad > ${selectedLocation.folderPath}`,
+          nav: { viewType: 'pages', viewLabel: 'Notepad' },
         });
         // Auto-open the newly created document with correct location info
         const newFile = data.file;
@@ -346,7 +292,7 @@ export default function PageTab() {
             created_at: new Date().toISOString(),
             updated_at: new Date().toISOString(),
             project_name: selectedLocation.projectName,
-            folder_name: selectedLocation.folderId ? selectedLocation.folderName : undefined,
+            folder_name: selectedLocation.folderId ? (selectedLocation.folderPath.split('/').filter(Boolean).pop() || undefined) : undefined,
             folder_path: selectedLocation.folderPath,
             author_name: user?.fullName || user?.username || 'You',
           });
@@ -399,34 +345,17 @@ export default function PageTab() {
     // ALWAYS fetch the latest content from the server — never trust cached metadata
     const freshMetadata = await fetchPageContent(doc.id);
     setOpenDoc({ ...doc, metadata: freshMetadata });
-    trackRecent({ key: `page:${doc.id}`, iconType: 'page', label: doc.name, path: `Notepads > ${doc.project_name || ''} > ${doc.name}`, nav: { viewType: 'pages', viewLabel: doc.name } });
+    trackRecent({ key: `page:${doc.id}`, iconType: 'page', label: doc.name, path: `Notepad > ${doc.project_name || ''} > ${doc.name}`, nav: { viewType: 'pages', viewLabel: doc.name } });
   }, [trackRecent, fetchPageContent]);
 
-  // ── Location picker → convert to RecentLocation ──
+  // ── Location picker → set the chosen location ──
   const handleBrowseSelect = useCallback((loc: LocationSelection) => {
-    const rl: RecentLocation = {
-      projectId: loc.projectId, projectName: loc.projectName,
-      folderId: loc.folderId, folderName: loc.folderPath.split('/').filter(Boolean).pop() || loc.projectName,
-      folderPath: loc.folderPath, icon: loc.folderId ? 'folder' : 'project',
-    };
-    setSelectedLocation(rl);
+    setSelectedLocation(loc);
     setShowLocationPicker(false);
-    // Add to recents
-    pushRecentLocation(rl);
-    setRecentLocations(prev => {
-      const key = `${rl.projectId}::${rl.folderId || 'root'}`;
-      return [rl, ...prev.filter(l => `${l.projectId}::${l.folderId || 'root'}` !== key)];
-    });
   }, []);
 
   // ── Close handlers ──
   useEffect(() => { if (!ctxMenu) return; const h = () => setCtxMenu(null); document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h); }, [ctxMenu]);
-  useEffect(() => {
-    if (!showLocDropdown) return;
-    const h = (e: MouseEvent) => { if (locDropdownRef.current && !locDropdownRef.current.contains(e.target as Node)) setShowLocDropdown(false); };
-    const t = setTimeout(() => document.addEventListener('mousedown', h), 10);
-    return () => { clearTimeout(t); document.removeEventListener('mousedown', h); };
-  }, [showLocDropdown]);
 
   // ── Filter & search ──
   const filtered = documents
@@ -435,6 +364,24 @@ export default function PageTab() {
       switch (filterTab) { case 'created-by-me': return doc.user_id === userId; case 'favorites': return doc.pinned; default: return true; }
     })
     .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
+
+  // ── Rename the open document (File ▸ Rename) ──
+  // Persists to project_files then syncs both the open doc (breadcrumb)
+  // and the home grid row. Throws on failure so InlineRename stays open.
+  const handleRenameDoc = useCallback(async (next: string) => {
+    if (!openDoc) return;
+    const res = await fetch('/api/projects', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: openDoc.id, type: 'file', updates: { name: next } }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(typeof body?.error === 'string' ? body.error : `HTTP ${res.status}`);
+    }
+    setOpenDoc((curr) => (curr ? { ...curr, name: next } : curr));
+    setDocuments((prev) => prev.map((d) => (d.id === openDoc.id ? { ...d, name: next } : d)));
+  }, [openDoc]);
 
   // ── Save content via dedicated lightweight endpoint ──
   const handleSaveContent = useCallback(async (content: string) => {
@@ -531,7 +478,7 @@ export default function PageTab() {
       case 'dashboard':
         navigateTo({
           type: 'dashboards',
-          label: 'Dashboards',
+          label: 'Dashboard',
           deepState: {
             dashboardFileId: itemId,
             dashboardName: name,
@@ -543,7 +490,7 @@ export default function PageTab() {
       case 'page':
         navigateTo({
           type: 'pages',
-          label: 'Notepads',
+          label: 'Notepad',
           deepState: {
             pageFileId: itemId,
             pageName: name,
@@ -594,6 +541,7 @@ export default function PageTab() {
   // ══════════════════════════════════════════════════════════════════
   if (openDoc) {
     return (
+      <>
       <FolioEditor
         doc={{
           id: openDoc.id,
@@ -608,9 +556,47 @@ export default function PageTab() {
         userId={userId}
         readOnly={!canWrite}
         onBack={() => setOpenDoc(null)}
+        onNew={canWrite ? () => { setOpenDoc(null); openSaveModal(); } : undefined}
+        onRename={canWrite ? handleRenameDoc : undefined}
+        checkRenameAvailable={(n) => checkArtifactNameAvailable(openDoc.id, n)}
+        onMove={canWrite ? () => setMoving(true) : undefined}
+        trashed={trash.trashed}
+        onTrash={canWrite ? () => setConfirmAction('trash') : undefined}
+        onRestore={canWrite ? () => setConfirmAction('restore') : undefined}
         onSave={canWrite ? handleSaveContent : undefined}
         onNavigate={handleNavigateToResource}
+        onOpenInFiles={openInFiles}
       />
+      {moving && (
+        <MoveArtifactModal
+          userId={userId}
+          fileId={openDoc.id}
+          name={openDoc.name}
+          fileType="page"
+          onClose={() => setMoving(false)}
+          onMoved={() => { setOpenDoc(null); fetchDocuments(); }}
+        />
+      )}
+      {confirmAction === 'trash' && (
+        <ConfirmDialog
+          icon="warning-sign"
+          iconColor="#d9822b"
+          title={<>Move <strong>{openDoc.name}</strong> to trash?</>}
+          body="You will be able to restore it later from this menu."
+          confirmLabel="Move to trash"
+          onConfirm={async () => { await trash.trash(); setConfirmAction(null); }}
+          onClose={() => setConfirmAction(null)}
+        />
+      )}
+      {confirmAction === 'restore' && (
+        <ConfirmDialog
+          title={<>Do you want to restore <strong>{openDoc.name}</strong> from the trash?</>}
+          confirmLabel="Restore"
+          onConfirm={async () => { await trash.restore(); setConfirmAction(null); }}
+          onClose={() => setConfirmAction(null)}
+        />
+      )}
+      </>
     );
   }
 
@@ -624,7 +610,7 @@ export default function PageTab() {
         icon="document"
         iconColor="#FBBF24"
         shadedIcon
-        title="Notepads"
+        title="Notepad"
         right={
           <>
             <div className={styles.topBarSearch}>
@@ -746,7 +732,7 @@ export default function PageTab() {
           SAVE MODAL
          ══════════════════════════════════════════════════════════════ */}
       {showSaveModal && (
-        <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) { setShowSaveModal(false); setShowLocDropdown(false); } }}>
+        <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setShowSaveModal(false); }}>
           <div className={styles.modal}>
             <div className={styles.modalHeader}>
               <h3 className={styles.modalTitle}>Save</h3>
@@ -766,54 +752,27 @@ export default function PageTab() {
               {/* Location */}
               <div className={styles.modalField}>
                 <label className={styles.modalLabel}>Location</label>
-                <div className={styles.saveLocationRow} ref={locDropdownRef}>
-                  {/* Selector */}
-                  <div className={styles.saveLocationSelector} onClick={() => setShowLocDropdown(p => !p)}>
+                <div className={styles.saveLocationRow}>
+                  {/* Selector — opens the project/folder browser */}
+                  <div className={styles.saveLocationSelector} onClick={() => setShowLocationPicker(true)}>
                     {selectedLocation ? (
-                      <>{selectedLocation.icon === 'folder' ? <FolderIcon16 /> : <ProjectIcon16 />}<span className={styles.saveLocationText}>{selectedLocation.folderPath}</span></>
+                      <>{selectedLocation.folderId ? <FolderIcon16 /> : <ProjectIcon16 />}<span className={styles.saveLocationText}>{selectedLocation.folderPath}</span></>
                     ) : (
                       <span className={styles.saveLocationPlaceholder}>Select a location…</span>
                     )}
-                    <svg width={12} height={12} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ marginLeft: 'auto', flexShrink: 0, transform: showLocDropdown ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}><path d="M3 4.5l3 3 3-3" /></svg>
+                    <svg width={12} height={12} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ marginLeft: 'auto', flexShrink: 0 }}><path d="M3 4.5l3 3 3-3" /></svg>
                   </div>
                   {/* Browse button */}
-                  <button className={styles.saveBrowseBtn} onClick={() => { setShowLocDropdown(false); setShowLocationPicker(true); }}>
+                  <button className={styles.saveBrowseBtn} onClick={() => setShowLocationPicker(true)}>
                     Browse <svg width={10} height={10} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M3 4.5l3 3 3-3" /></svg>
                   </button>
-
-                  {/* ── Recent locations dropdown ── */}
-                  {showLocDropdown && (
-                    <div className={styles.locDropdown}>
-                      <div className={styles.locDropdownHeader}>Recent locations</div>
-                      <div className={styles.locDropdownList}>
-                        {recentLocations.length === 0 ? (
-                          <div className={styles.locDropdownEmpty}>No locations yet. Use Browse to select one.</div>
-                        ) : recentLocations.map((loc, i) => {
-                          const isSelected = selectedLocation && selectedLocation.projectId === loc.projectId && selectedLocation.folderId === loc.folderId;
-                          return (
-                            <div key={`${loc.projectId}-${loc.folderId || 'root'}-${i}`} className={`${styles.locDropdownItem} ${isSelected ? styles.locDropdownItemActive : ''}`} onClick={() => { setSelectedLocation(loc); setShowLocDropdown(false); }}>
-                              {loc.icon === 'folder' ? <FolderIcon16 /> : <ProjectIcon16 />}
-                              <div className={styles.locDropdownItemInfo}>
-                                <div className={styles.locDropdownItemName}>{loc.folderName}</div>
-                                <div className={styles.locDropdownItemPath}>{loc.folderPath}</div>
-                              </div>
-                              {isSelected && <svg width={16} height={16} viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}><path d="M3 8.5l3 3 7-7" stroke="#238551" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>}
-                            </div>
-                          );
-                        })}
-                      </div>
-                      <div className={styles.locDropdownFooter}>
-                        <span className={styles.locDropdownFooterLink} onClick={() => { setShowLocDropdown(false); setShowLocationPicker(true); }}>Search all projects</span>
-                      </div>
-                    </div>
-                  )}
                 </div>
               </div>
             </div>
 
             <div className={styles.modalFooter}>
               <button className={styles.modalCancelBtn} onClick={() => setShowSaveModal(false)}>Cancel</button>
-              <button className={styles.modalCreateBtn} onClick={handleCreate} disabled={!newDocName.trim() || !selectedLocation || isCreating}>{isCreating ? 'Saving…' : 'Save'}</button>
+              <button className={styles.modalCreateBtn} onClick={handleCreate} disabled={!newDocName.trim() || !selectedLocation || isCreating}>{isCreating ? <ButtonSpinner /> : 'Save'}</button>
             </div>
           </div>
         </div>

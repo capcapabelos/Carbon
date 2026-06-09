@@ -654,7 +654,7 @@ function DatasetLink({ dataset }: { dataset: { datasetId: string; datasetName: s
     ev.preventDefault();
     navigateTo({
       type: 'datasets',
-      label: 'Datasets',
+      label: 'Dataset',
       deepState: {
         selectedDatasetId: dataset.datasetId,
         fileId: dataset.datasetFileId ?? undefined,

@@ -70,3 +70,15 @@
 }
 
 .actionBtn:hover { background: var(--ws-bg-hover, rgba(0, 0, 0, 0.04)); }
+
+.actionBtnPrimary {
+  border-color: #2d72d2;
+  background: #2d72d2;
+  color: #fff;
+  border-radius: 2px;
+  padding: 6px 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.actionBtnPrimary:hover { background: #2660ba; border-color: #2660ba; }

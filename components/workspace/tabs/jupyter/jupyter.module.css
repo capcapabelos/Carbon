@@ -129,8 +129,8 @@
 
 .railItem:focus-visible {
   outline: none;
-  border-color: rgba(243, 119, 38, 0.6);
-  box-shadow: 0 0 0 2px rgba(243, 119, 38, 0.15);
+  border-color: var(--ws-border-strong, rgba(128, 128, 128, 0.5));
+  box-shadow: 0 0 0 2px var(--ws-bg-hover, rgba(128, 128, 128, 0.18));
 }
 
 .railItem:disabled {
@@ -140,14 +140,14 @@
 
 .railItemActive {
   composes: railItem;
-  color: #f37726;
-  background: rgba(243, 119, 38, 0.12);
-  border-color: rgba(243, 119, 38, 0.30);
+  color: var(--ws-text);
+  background: var(--ws-bg-active, var(--ws-bg-hover, rgba(128, 128, 128, 0.12)));
+  border-color: var(--ws-border-strong, var(--ws-border, rgba(128, 128, 128, 0.18)));
 }
 
 .railItemActive:hover {
-  background: rgba(243, 119, 38, 0.16);
-  border-color: rgba(243, 119, 38, 0.40);
+  background: var(--ws-bg-active, var(--ws-bg-hover, rgba(128, 128, 128, 0.16)));
+  border-color: var(--ws-border-strong, rgba(128, 128, 128, 0.24));
 }
 
 
@@ -222,6 +222,8 @@
   display: inline-flex;
 }
 
+/* Neutral box — matches the branch input to its left (same height,
+   border + 2px corners). State tint lives on the content below. */
 .statusBtnActive,
 .statusBtnPaused,
 .statusBtnTransitioning,
@@ -231,75 +233,31 @@
   align-items: center;
   gap: 6px;
   height: 28px;
-  padding: 0 10px 0 8px;
-  border-radius: 999px;
-  border: 1px solid transparent;
+  padding: 0 8px;
+  border-radius: 2px;
+  border: 1px solid var(--ws-border-strong, var(--ws-border, #d0d7de));
+  background: var(--ws-bg-elevated, #fff);
   font-size: 12px;
   font-weight: 600;
   font-family: inherit;
   cursor: pointer;
-  transition: background 0.12s, border-color 0.12s, color 0.12s;
+  transition: background 0.12s, border-color 0.12s;
 }
 
-.statusBtnActive {
-  background: rgba(45, 134, 89, 0.12);
-  color: #2D8659;
-  border-color: rgba(45, 134, 89, 0.30);
-}
-
-.statusBtnActive:hover {
-  background: rgba(45, 134, 89, 0.18);
-  border-color: rgba(45, 134, 89, 0.45);
-}
-
-.statusBtnPaused {
-  background: rgba(243, 119, 38, 0.12);
-  color: #f37726;
-  border-color: rgba(243, 119, 38, 0.32);
-}
-
-.statusBtnPaused:hover {
-  background: rgba(243, 119, 38, 0.18);
-  border-color: rgba(243, 119, 38, 0.48);
-}
-
-/* Transitioning — informational tone (blue) so it never gets confused
-   with paused or error. */
-.statusBtnTransitioning {
-  background: rgba(45, 114, 210, 0.12);
-  color: #2d72d2;
-  border-color: rgba(45, 114, 210, 0.30);
-}
-
-.statusBtnTransitioning:hover {
-  background: rgba(45, 114, 210, 0.18);
-  border-color: rgba(45, 114, 210, 0.45);
-}
-
-/* Checking — neutral grey; only seen briefly on mount. */
-.statusBtnChecking {
-  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.05));
-  color: var(--ws-text-tertiary);
-  border-color: var(--ws-border, rgba(255, 255, 255, 0.10));
-}
-
-.statusBtnChecking:hover {
-  background: var(--ws-bg-hover, rgba(255, 255, 255, 0.08));
-  color: var(--ws-text-secondary);
-}
-
-/* Error — red, eye-catching but bounded; the actual error message
-   surfaces in the tooltip + the overlay. */
-.statusBtnError {
-  background: rgba(214, 50, 47, 0.12);
-  color: #d6322f;
-  border-color: rgba(214, 50, 47, 0.32);
-}
-
+.statusBtnActive:hover,
+.statusBtnPaused:hover,
+.statusBtnTransitioning:hover,
+.statusBtnChecking:hover,
 .statusBtnError:hover {
-  background: rgba(214, 50, 47, 0.18);
-  border-color: rgba(214, 50, 47, 0.48);
+  background: var(--ws-bg-hover);
 }
+
+/* State colour — applied to the icon (currentColor) + label only. */
+.statusBtnActive { color: #2D8659; }
+.statusBtnPaused { color: #f37726; }
+.statusBtnTransitioning { color: #2d72d2; }
+.statusBtnChecking { color: var(--ws-text-tertiary); }
+.statusBtnError { color: #d6322f; }
 
 .statusBtnIcon {
   display: inline-flex;
@@ -334,8 +292,8 @@
   min-width: 200px;
   padding: 4px;
   background: var(--ws-bg-elevated, var(--ws-bg));
-  border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
-  border-radius: 8px;
+  border: 1px solid var(--ws-border-strong, var(--ws-border, rgba(255, 255, 255, 0.08)));
+  border-radius: 2px;
   box-shadow:
     0 4px 12px rgba(0, 0, 0, 0.10),
     0 1px 2px rgba(0, 0, 0, 0.06);
@@ -357,7 +315,7 @@
   padding: 8px 10px;
   border: none;
   background: transparent;
-  border-radius: 6px;
+  border-radius: 2px;
   color: var(--ws-text);
   font-size: 12.5px;
   font-family: inherit;
@@ -633,6 +591,18 @@
   min-width: 0;
   flex: 1;
 }
+
+/* Two-row top bar (mirrors the Pipelines builder: nav on top, menu strip below). */
+.navRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  font-size: 13px;
+  color: var(--ws-text);
+  min-width: 0;
+}
+.menuRow { display: flex; align-items: center; height: 20px; }
 
 .backButton {
   display: inline-flex;

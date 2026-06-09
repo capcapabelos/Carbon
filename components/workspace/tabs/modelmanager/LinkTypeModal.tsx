@@ -6,6 +6,7 @@
 
 import React, { useState, useEffect } from 'react';
 import styles from './modelmanager.module.css';
+import CardinalityBadge from '@/components/workspace/shared/CardinalityBadge';
 
 interface LinkTypeInfo {
   id: string;
@@ -30,16 +31,6 @@ interface Props {
   userId: string;
   onClose: () => void;
 }
-
-const cardinalityLabel = (c: string) => {
-  switch (c) {
-    case 'one_to_one': return '1 : 1';
-    case 'one_to_many': return '1 : N';
-    case 'many_to_one': return 'N : 1';
-    case 'many_to_many': return 'N : N';
-    default: return c;
-  }
-};
 
 const cardinalityDesc = (c: string) => {
   switch (c) {
@@ -200,15 +191,7 @@ export default function LinkTypeModal({ linkType, linkCount, userId, onClose }: 
                 Cardinality
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{
-                  fontSize: 13, fontWeight: 700, fontFamily: "'SF Mono', monospace",
-                  color: 'var(--ws-text, #24292f)',
-                  padding: '2px 8px', borderRadius: 4,
-                  background: 'var(--ws-bg-subtle, #f6f8fa)',
-                  border: '1px solid var(--ws-border, #e1e4e8)',
-                }}>
-                  {cardinalityLabel(linkType.cardinality)}
-                </span>
+                <CardinalityBadge card={linkType.cardinality} size={18} color="var(--ws-text-secondary, #57606a)" />
               </div>
               <div style={{ fontSize: 11, color: 'var(--ws-text-quaternary, #8b949e)', marginTop: 3 }}>
                 {cardinalityDesc(linkType.cardinality)}

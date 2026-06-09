@@ -39,7 +39,7 @@ export default function DropConfirmDialog({ datasetName, onConfirm, onCancel }: 
 
         {/* Header */}
         <div className={s.header}>
-          You are about to <span className={s.headerBold}>permanently</span> drop this dataset and all its rows. References from object types, dashboards, or other modules will lose their data source.
+          You are about to <span className={s.headerBold}>permanently</span> drop this dataset and all its rows. References downstreamypes will lose their data source.
         </div>
 
         {/* SQL preview */}

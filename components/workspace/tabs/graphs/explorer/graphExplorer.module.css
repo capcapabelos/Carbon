@@ -57,11 +57,11 @@
   font-size: 14px;
   font-weight: 600;
   color: var(--ws-text, #e6e6e8);
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .topNavStats {
@@ -70,6 +70,10 @@
   color: var(--ws-text-tertiary, #8a8a92);
   flex-shrink: 0;
 }
+
+/* Two-row top bar (mirrors the Pipelines builder: nav on top, menu strip below). */
+.navRow { display: flex; align-items: center; gap: 8px; padding: 0 10px; height: 30px; }
+.menuRow { display: flex; align-items: center; padding: 0 10px; height: 20px; }
 
 .emptyCanvas {
   display: flex;

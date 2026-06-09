@@ -45,38 +45,49 @@ export interface BaseTypeEntry {
 //   Byte           → collapsed into Short (we don't model 8-bit ints)
 //   Map + Struct   → collapsed into Object
 //   everything else → 1:1
+// Plus one Node-specific addition beyond Foundry's primitives: GeoPoint
+// (Geospatial, icon 'globe') — a first-class lat/lng type so synced geo
+// columns (postgres `point`, etc.) persist as ontology properties and map.
+
+// Every base type renders in one neutral gray — type icons are monochrome
+// platform-wide. Recolor all of them by changing this single value.
+const BASE_TYPE_COLOR = '#5c7080';
 
 export const BASE_TYPES: BaseTypeEntry[] = [
   // ── String ──
-  { value: 'String',        group: 'String',       compatGroup: 'string',   icon: 'font',           color: '#5c7080', description: 'Text value' },
+  { value: 'String',        group: 'String',       compatGroup: 'string',   icon: 'font',           color: BASE_TYPE_COLOR, description: 'Text value' },
 
   // ── Numeric — integer ──
-  { value: 'Short',         group: 'Numeric',      compatGroup: 'numeric',  icon: 'numerical',      color: '#2965cc', description: '16-bit signed integer' },
-  { value: 'Integer',       group: 'Numeric',      compatGroup: 'numeric',  icon: 'numerical',      color: '#2965cc', description: '32-bit signed integer' },
-  { value: 'Long',          group: 'Numeric',      compatGroup: 'numeric',  icon: 'numerical',      color: '#2965cc', description: '64-bit signed integer' },
+  { value: 'Short',         group: 'Numeric',      compatGroup: 'numeric',  icon: 'numerical',      color: BASE_TYPE_COLOR, description: '16-bit signed integer' },
+  { value: 'Integer',       group: 'Numeric',      compatGroup: 'numeric',  icon: 'numerical',      color: BASE_TYPE_COLOR, description: '32-bit signed integer' },
+  { value: 'Long',          group: 'Numeric',      compatGroup: 'numeric',  icon: 'numerical',      color: BASE_TYPE_COLOR, description: '64-bit signed integer' },
 
   // ── Numeric — floating point ──
-  { value: 'Float',         group: 'Numeric',      compatGroup: 'numeric',  icon: 'percentage',     color: '#634dbf', description: '32-bit floating point' },
-  { value: 'Double',        group: 'Numeric',      compatGroup: 'numeric',  icon: 'percentage',     color: '#634dbf', description: '64-bit floating point' },
-  { value: 'Decimal',       group: 'Numeric',      compatGroup: 'decimal',  icon: 'percentage',     color: '#634dbf', description: 'Arbitrary-precision decimal' },
+  { value: 'Float',         group: 'Numeric',      compatGroup: 'numeric',  icon: 'percentage',     color: BASE_TYPE_COLOR, description: '32-bit floating point' },
+  { value: 'Double',        group: 'Numeric',      compatGroup: 'numeric',  icon: 'percentage',     color: BASE_TYPE_COLOR, description: '64-bit floating point' },
+  { value: 'Decimal',       group: 'Numeric',      compatGroup: 'decimal',  icon: 'percentage',     color: BASE_TYPE_COLOR, description: 'Arbitrary-precision decimal' },
 
   // ── Boolean ──
-  { value: 'Boolean',       group: 'Boolean',      compatGroup: 'boolean',  icon: 'tick-circle',    color: '#0d8050', description: 'True / False' },
+  { value: 'Boolean',       group: 'Boolean',      compatGroup: 'boolean',  icon: 'tick-circle',    color: BASE_TYPE_COLOR, description: 'True / False' },
 
   // ── Date & Time ── (separate compatGroups: Date and Timestamp
   // are not freely interchangeable in SQL — comparing them needs an
   // explicit cast. Keeping them separate makes the type-aligned
   // target render a bare editor for each instead of a Date↔Timestamp
   // TypeSelector chip which Foundry doesn't surface) ───────────────
-  { value: 'Date',          group: 'Date & Time',  compatGroup: 'date',      icon: 'calendar',       color: '#d9822b', description: 'Date without time' },
-  { value: 'Timestamp',     group: 'Date & Time',  compatGroup: 'timestamp', icon: 'stopwatch',      color: '#d9822b', description: 'Date + time with timezone' },
+  { value: 'Date',          group: 'Date & Time',  compatGroup: 'date',      icon: 'calendar',       color: BASE_TYPE_COLOR, description: 'Date without time' },
+  { value: 'Timestamp',     group: 'Date & Time',  compatGroup: 'timestamp', icon: 'stopwatch',      color: BASE_TYPE_COLOR, description: 'Date + time with timezone' },
 
   // ── Structured ──
-  { value: 'Object',        group: 'Structured',   compatGroup: 'json',     icon: 'code-block',     color: '#5c7080', description: 'JSON object / map / struct', ontologyAllowed: false },
-  { value: 'Array',         group: 'Structured',   compatGroup: 'array',    icon: 'array',          color: '#5c7080', description: 'Ordered list of values',       ontologyAllowed: false },
+  { value: 'Object',        group: 'Structured',   compatGroup: 'json',     icon: 'code-block',     color: BASE_TYPE_COLOR, description: 'JSON object / map / struct', ontologyAllowed: false },
+  { value: 'Array',         group: 'Structured',   compatGroup: 'array',    icon: 'array',          color: BASE_TYPE_COLOR, description: 'Ordered list of values',       ontologyAllowed: false },
 
   // ── Binary ──
-  { value: 'Binary',        group: 'Binary',       compatGroup: 'binary',   icon: 'document-code',  color: '#5c7080', description: 'Raw bytes / blob',             ontologyAllowed: false },
+  { value: 'Binary',        group: 'Binary',       compatGroup: 'binary',   icon: 'document-code',  color: BASE_TYPE_COLOR, description: 'Raw bytes / blob',             ontologyAllowed: false },
+
+  // ── Geospatial ── (Node-specific, beyond Foundry's primitives — a
+  // first-class lat/lng type so synced geo columns persist + map)
+  { value: 'GeoPoint',      group: 'Geospatial',   compatGroup: 'geo',      icon: 'globe',          color: BASE_TYPE_COLOR, description: 'Latitude / longitude pair' },
 ];
 
 // Legacy / deprecated types — never surface in selectors. Kept here so
@@ -86,24 +97,24 @@ export const BASE_TYPES: BaseTypeEntry[] = [
 //
 // Migration intent: Email/URL/Phone/UUID/Text/Enum collapse to String;
 // Attachment/Media collapse to Binary; Vector collapses to Array;
-// GeoPoint/Geohash/Geometry/TimeSeries/Time have no Foundry equivalent
-// — store as Object or String at the storage layer.
+// Geohash/Geometry/TimeSeries/Time have no Foundry equivalent — store as
+// Object or String at the storage layer. (GeoPoint was promoted to the
+// active set as a first-class geospatial type.)
 
 export const LEGACY_BASE_TYPES: BaseTypeEntry[] = [
-  { value: 'Text',          group: 'String',       compatGroup: 'string',   icon: 'document',       color: '#5c7080', description: 'Long text / multi-line', deprecated: true },
-  { value: 'Enum',          group: 'String',       compatGroup: 'string',   icon: 'properties',     color: '#5c7080', description: 'Fixed set of values', deprecated: true },
-  { value: 'Time',          group: 'Date & Time',  compatGroup: 'datetime', icon: 'time',           color: '#d9822b', description: 'Time without date', deprecated: true },
-  { value: 'GeoPoint',      group: 'Geospatial',   compatGroup: 'geo',      icon: 'map-marker',     color: '#c23030', description: 'Latitude / longitude pair', deprecated: true, ontologyAllowed: false },
-  { value: 'Geohash',       group: 'Geospatial',   compatGroup: 'geo',      icon: 'heatmap',        color: '#c23030', description: 'Geohash-encoded location', deprecated: true, ontologyAllowed: false },
-  { value: 'Geometry',      group: 'Geospatial',   compatGroup: 'geo',      icon: 'path',           color: '#c23030', description: 'Polygon, line, or point', deprecated: true, ontologyAllowed: false },
-  { value: 'Vector',        group: 'Structured',   compatGroup: 'array',    icon: 'scatter-plot',   color: '#634dbf', description: 'Embedding / numeric array', deprecated: true, ontologyAllowed: false },
-  { value: 'Attachment',    group: 'Binary',       compatGroup: 'binary',   icon: 'paperclip',      color: '#5c7080', description: 'File attachment', deprecated: true, ontologyAllowed: false },
-  { value: 'Media',         group: 'Binary',       compatGroup: 'binary',   icon: 'media',          color: '#5c7080', description: 'Image, video, or audio', deprecated: true, ontologyAllowed: false },
-  { value: 'Email',         group: 'Identity',     compatGroup: 'string',   icon: 'envelope',       color: '#9179f2', description: 'Email address', deprecated: true },
-  { value: 'URL',           group: 'Identity',     compatGroup: 'string',   icon: 'link',           color: '#2b95d6', description: 'Web link', deprecated: true },
-  { value: 'Phone',         group: 'Identity',     compatGroup: 'string',   icon: 'phone',          color: '#9179f2', description: 'Phone number', deprecated: true },
-  { value: 'UUID',          group: 'Identity',     compatGroup: 'string',   icon: 'key',            color: '#5c7080', description: 'Universally unique identifier', deprecated: true },
-  { value: 'TimeSeries',    group: 'Series',       compatGroup: 'json',     icon: 'timeline-line-chart', color: '#d9822b', description: 'Time-indexed sequence', deprecated: true, ontologyAllowed: false },
+  { value: 'Text',          group: 'String',       compatGroup: 'string',   icon: 'document',       color: BASE_TYPE_COLOR, description: 'Long text / multi-line', deprecated: true },
+  { value: 'Enum',          group: 'String',       compatGroup: 'string',   icon: 'properties',     color: BASE_TYPE_COLOR, description: 'Fixed set of values', deprecated: true },
+  { value: 'Time',          group: 'Date & Time',  compatGroup: 'datetime', icon: 'time',           color: BASE_TYPE_COLOR, description: 'Time without date', deprecated: true },
+  { value: 'Geohash',       group: 'Geospatial',   compatGroup: 'geo',      icon: 'heatmap',        color: BASE_TYPE_COLOR, description: 'Geohash-encoded location', deprecated: true, ontologyAllowed: false },
+  { value: 'Geometry',      group: 'Geospatial',   compatGroup: 'geo',      icon: 'path',           color: BASE_TYPE_COLOR, description: 'Polygon, line, or point', deprecated: true, ontologyAllowed: false },
+  { value: 'Vector',        group: 'Structured',   compatGroup: 'array',    icon: 'scatter-plot',   color: BASE_TYPE_COLOR, description: 'Embedding / numeric array', deprecated: true, ontologyAllowed: false },
+  { value: 'Attachment',    group: 'Binary',       compatGroup: 'binary',   icon: 'paperclip',      color: BASE_TYPE_COLOR, description: 'File attachment', deprecated: true, ontologyAllowed: false },
+  { value: 'Media',         group: 'Binary',       compatGroup: 'binary',   icon: 'media',          color: BASE_TYPE_COLOR, description: 'Image, video, or audio', deprecated: true, ontologyAllowed: false },
+  { value: 'Email',         group: 'Identity',     compatGroup: 'string',   icon: 'envelope',       color: BASE_TYPE_COLOR, description: 'Email address', deprecated: true },
+  { value: 'URL',           group: 'Identity',     compatGroup: 'string',   icon: 'link',           color: BASE_TYPE_COLOR, description: 'Web link', deprecated: true },
+  { value: 'Phone',         group: 'Identity',     compatGroup: 'string',   icon: 'phone',          color: BASE_TYPE_COLOR, description: 'Phone number', deprecated: true },
+  { value: 'UUID',          group: 'Identity',     compatGroup: 'string',   icon: 'key',            color: BASE_TYPE_COLOR, description: 'Universally unique identifier', deprecated: true },
+  { value: 'TimeSeries',    group: 'Series',       compatGroup: 'json',     icon: 'timeline-line-chart', color: BASE_TYPE_COLOR, description: 'Time-indexed sequence', deprecated: true, ontologyAllowed: false },
 ];
 
 // ── Lookup helpers ─────────────────────────────────────────────
@@ -205,7 +216,7 @@ export function isOntologyAllowed(type: string): boolean {
   return true;
 }
 
-const FALLBACK_META = { icon: 'property', color: '#8a9ba8' };
+const FALLBACK_META = { icon: 'property', color: BASE_TYPE_COLOR };
 
 // ── Alias maps ────────────────────────────────────────────────
 // Maps raw DB types / lowercase variants → canonical base type value

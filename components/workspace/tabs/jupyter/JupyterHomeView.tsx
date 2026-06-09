@@ -26,9 +26,13 @@ type HomeTab = 'recents' | 'all';
 interface JupyterHomeViewProps {
   userId: string;
   onOpen: (notebook: Notebook) => void;
+  /** When true on mount, pop the New-notebook dialog immediately
+   *  (File ▸ New notebook arriving from an open notebook). */
+  autoCreate?: boolean;
+  onAutoCreateConsumed?: () => void;
 }
 
-export default function JupyterHomeView({ userId, onOpen }: JupyterHomeViewProps) {
+export default function JupyterHomeView({ userId, onOpen, autoCreate, onAutoCreateConsumed }: JupyterHomeViewProps) {
   const [tab, setTab] = useState<HomeTab>('recents');
   const [notebooks, setNotebooks] = useState<Notebook[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -58,6 +62,14 @@ export default function JupyterHomeView({ userId, onOpen }: JupyterHomeViewProps
   }, []);
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  // File ▸ New notebook hand-off: open the create dialog once, then clear
+  // the parent's intent so re-entering the home doesn't re-pop it.
+  useEffect(() => {
+    if (!autoCreate) return;
+    setDialogOpen(true);
+    onAutoCreateConsumed?.();
+  }, [autoCreate, onAutoCreateConsumed]);
 
   // Close any open row menu on outside click
   useEffect(() => {

@@ -629,7 +629,7 @@ export default function BlockPicker({ onInsert, onClose }: BlockPickerProps) {
           <input
             ref={searchRef}
             className={styles.searchInput}
-            placeholder="Search for a block"
+            placeholder="Search for a widget"
             value={search}
             onChange={e => setSearch(e.target.value)}
           />

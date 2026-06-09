@@ -127,9 +127,50 @@ export interface ModelPrePassArgs {
   nowIso: string;
 }
 
-export async function runModelPrePass(args: ModelPrePassArgs): Promise<{ materialised: number }> {
-  const models = extractConnectedModelNodes(args.spec);
-  if (models.length === 0) return { materialised: 0 };
+/** Order models so an upstream model is materialised before a model that
+ *  consumes its predictions (model→model). A model's upstream resolves to
+ *  another model's producedDatasetId; that producer must run first so its
+ *  rows exist when the consumer reads them. Non-model upstreams don't gate
+ *  here (datasets exist; transforms are refreshed in the downstream
+ *  re-apply step). A residual cycle appends in spec order as a fallback. */
+function orderModelsTopologically(
+  models: ModelNodeSpec[],
+  nodes: SpecNodeLite[],
+  edges: SpecEdgeLite[],
+  resolveArtifact: (id: string) => string | null,
+): ModelNodeSpec[] {
+  const byOutput = new Map<string, ModelNodeSpec>();
+  for (const m of models) if (m.producedDatasetId) byOutput.set(m.producedDatasetId, m);
+
+  const done = new Set<string>();
+  const ordered: ModelNodeSpec[] = [];
+  let progress = true;
+  while (ordered.length < models.length && progress) {
+    progress = false;
+    for (const m of models) {
+      if (done.has(m.nodeId)) continue;
+      const upstreamId = resolveModelUpstreamDatasetId(m.nodeId, nodes, edges, resolveArtifact);
+      const producer = upstreamId ? byOutput.get(upstreamId) : undefined;
+      if (producer && producer.nodeId !== m.nodeId && !done.has(producer.nodeId)) continue;
+      ordered.push(m);
+      done.add(m.nodeId);
+      progress = true;
+    }
+  }
+  const cyclic = models.filter((m) => !done.has(m.nodeId));
+  if (cyclic.length > 0) {
+    workerLogger.warn(
+      { nodeIds: cyclic.map((m) => m.nodeId) },
+      '[PipelineDeploy] cyclic model→model dependency — materialising in spec order (a consumer may read a stale upstream)',
+    );
+    ordered.push(...cyclic);
+  }
+  return ordered;
+}
+
+export async function runModelPrePass(args: ModelPrePassArgs): Promise<{ materialised: number; producedDatasetIds: string[] }> {
+  const unordered = extractConnectedModelNodes(args.spec);
+  if (unordered.length === 0) return { materialised: 0, producedDatasetIds: [] };
 
   const runnerUrl = process.env.ML_RUNNER_URL;
   const runnerToken = process.env.ML_RUNNER_TOKEN;
@@ -140,6 +181,10 @@ export async function runModelPrePass(args: ModelPrePassArgs): Promise<{ materia
 
   const artifactLookup = await buildArtifactLookup(args.pipelineId);
   const resolveArtifact = (id: string) => artifactLookup.get(id) ?? null;
+
+  const models = orderModelsTopologically(
+    unordered, args.spec.nodes ?? [], args.spec.edges ?? [], resolveArtifact,
+  );
 
   const patches: ModelPatch[] = [];
   for (const modelNode of models) {
@@ -179,5 +224,5 @@ export async function runModelPrePass(args: ModelPrePassArgs): Promise<{ materia
 
   if (patches.length > 0) await stampModelPatches(args.pipelineId, patches);
   workerLogger.info({ pipelineId: args.pipelineId, materialised: patches.length }, '[PipelineDeploy] model pre-pass complete');
-  return { materialised: patches.length };
+  return { materialised: patches.length, producedDatasetIds: patches.map((p) => p.producedDatasetId) };
 }

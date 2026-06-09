@@ -7,12 +7,15 @@
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import ProjectLocationPicker, { type LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
+import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
+import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import m from '@/components/workspace/tabs/datasets/createDatasetModal.module.css';
 
 // ─────────────────────────────────────────────────────────────────
@@ -46,6 +49,9 @@ export default function SaveToProjectModal({ userId, defaultName, graphId, graph
   const [showPicker, setShowPicker] = useState(false);
   const [location, setLocation] = useState<{ projectId: string; projectName: string; folderId: string | null; folderPath: string } | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+
+  const { favorite } = useFavoriteLocation(userId);
+  useEffect(() => { if (favorite && !location) setLocation(favorite); }, [favorite, location]);
 
   const handleLocationSelect = (loc: LocationSelection) => {
     setLocation(loc);
@@ -145,9 +151,7 @@ export default function SaveToProjectModal({ userId, defaultName, graphId, graph
                 <div className={m.locationSelector} onClick={() => setShowPicker(true)}>
                   {location ? (
                     <>
-                      <svg width={16} height={16} viewBox="0 0 18 18" fill="#d4a82a" style={{ flexShrink: 0 }}>
-                        <path d="M2 4a1 1 0 011-1h4.5l1.5 1.5H15a1 1 0 011 1V14a1 1 0 01-1 1H3a1 1 0 01-1-1V4z" />
-                      </svg>
+                      <FolderChipIcon folderId={location.folderId} />
                       <span className={m.locationText}>{location.folderPath}</span>
                     </>
                   ) : (
@@ -169,7 +173,7 @@ export default function SaveToProjectModal({ userId, defaultName, graphId, graph
           <div className={m.footer}>
             <button className={m.cancelBtn} onClick={onClose}>Cancel</button>
             <button className={m.saveBtn} onClick={handleSave} disabled={!canSave}>
-              {isSaving ? 'Saving…' : 'Save'}
+              {isSaving ? <ButtonSpinner /> : 'Save'}
             </button>
           </div>
         </div>

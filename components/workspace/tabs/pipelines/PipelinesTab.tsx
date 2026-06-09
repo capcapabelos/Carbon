@@ -64,7 +64,18 @@ export default function PipelinesTab({ deepState }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [activePipelineId, setActivePipelineId] = useState<string | null>(null);
-  const { trackRecent } = useWorkspace();
+  const { trackRecent, navigateTo } = useWorkspace();
+
+  // Breadcrumb deep-link → open Project & Files at the pipeline's project
+  // (root) or a specific ancestor folder. FilesTab consumes this deepState.
+  const openInFiles = useCallback((projectId: string, folderId?: string | null) => {
+    navigateTo({
+      id: 'files',
+      type: 'files',
+      label: 'Files',
+      deepState: folderId ? { projectId, folderId } : { projectId },
+    });
+  }, [navigateTo]);
 
   const fetchRows = useCallback(async () => {
     setLoading(true);
@@ -129,7 +140,7 @@ export default function PipelinesTab({ deepState }: Props) {
       key: `pipeline:${row.id}`,
       iconType: 'pipeline',
       label: row.name,
-      path: `Pipelines > ${row.name}`,
+      path: `Pipeline Builder > ${row.name}`,
       color: PIPELINE_COLOR,
       nav: { viewType: 'pipelines', viewLabel: row.name, deepState: { view: 'editor', pipelineId: row.id } },
     });
@@ -165,6 +176,25 @@ export default function PipelinesTab({ deepState }: Props) {
     }
   }, []);
 
+  const handleRename = useCallback(async (next: string) => {
+    if (!activePipelineId) return;
+    const resp = await fetch(`/api/pipelines/${activePipelineId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: next }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(
+        data?.error === 'pipeline_name_taken'
+          ? 'A pipeline with that name already exists in this workspace.'
+          : data?.message || `HTTP ${resp.status}`,
+      );
+    }
+    const name = data?.pipeline?.name ?? next;
+    setRows((prev) => prev.map((r) => (r.id === activePipelineId ? { ...r, name } : r)));
+  }, [activePipelineId]);
+
   if (view === 'create') {
     return (
       <CreatePipelineView
@@ -182,6 +212,9 @@ export default function PipelinesTab({ deepState }: Props) {
       <PipelineCanvas
         pipeline={activeRow}
         onBack={() => { setView('home'); setActivePipelineId(null); }}
+        onNew={() => { setActivePipelineId(null); setView('create'); }}
+        onRename={handleRename}
+        onOpenInFiles={openInFiles}
       />
     );
   }

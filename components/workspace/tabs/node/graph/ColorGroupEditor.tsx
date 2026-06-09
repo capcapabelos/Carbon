@@ -7,8 +7,11 @@
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useCallback, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import styles from './graph.module.css';
+import ColorEditorPanel, { PALETTE } from './ColorEditorPanel';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 
 // ── Public types ──
 
@@ -31,64 +34,28 @@ interface Props {
   onHighlightGroup: (groupId: string | null) => void;
 }
 
-// ── Palette ──
-
-const PALETTE = [
-  '#2d72d2', '#2196f3', '#00bcd4', '#009688',
-  '#4caf50', '#8bc34a', '#cddc39', '#ffc107',
-  '#ff9800', '#ff5722', '#e91e63', '#9c27b0',
-  '#673ab7', '#3f51b5', '#795548', '#607d8b',
-  '#ef4444', '#f97316', '#eab308', '#22c55e',
-  '#06b6d4', '#8b5cf6', '#ec4899', '#1d1d1f',
-];
-
 let _nextId = 1;
 function uid() { return `cg-${Date.now()}-${_nextId++}`; }
 
-// ── Color Picker Popover ──
-
-function ColorPicker({ currentColor, onPick, onClose }: {
-  currentColor: string;
-  onPick: (color: string) => void;
-  onClose: () => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const h = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
-    };
-    document.addEventListener('mousedown', h);
-    return () => document.removeEventListener('mousedown', h);
-  }, [onClose]);
-
-  return (
-    <div ref={ref} className={styles.colorPickerPopover}>
-      {PALETTE.map(c => (
-        <div key={c}
-          className={`${styles.colorPickerSwatch} ${c === currentColor ? styles.colorPickerSwatchSelected : ''}`}
-          style={{ background: c }}
-          onClick={() => { onPick(c); onClose(); }}
-        />
-      ))}
-    </div>
-  );
-}
-
 // ── Main Component ──
 
-export default function ColorGroupEditor({ groups, onChange, activeGroupId, onActivatePaint, highlightedGroupId, onHighlightGroup }: Props) {
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [pickingColorFor, setPickingColorFor] = useState<string | null>(null);
-  const pickerAnchorRef = useRef<HTMLDivElement>(null);
+type EditorTarget = { mode: 'create' } | { mode: 'edit'; id: string };
 
-  const addGroup = useCallback(() => {
-    const idx = groups.length + 1;
-    const color = PALETTE[(idx - 1) % PALETTE.length];
-    const newGroup: ColorGroup = { id: uid(), name: `New color (${idx})`, color, nodeIds: [] };
-    onChange([...groups, newGroup]);
-    setEditorOpen(true);
-  }, [groups, onChange]);
+export default function ColorGroupEditor({ groups, onChange, activeGroupId, onActivatePaint }: Props) {
+  const [editorOpen, setEditorOpen] = useState(true);
+  const [colorEditor, setColorEditor] = useState<EditorTarget | null>(null);
+  // Bounding rect of the swatch / button the popover is anchored to (the "cuadradito")
+  const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const panelNodeRef = useRef<HTMLDivElement | null>(null);
+
+  const closeEditor = useCallback(() => { setColorEditor(null); setAnchorRect(null); }, []);
+
+  const openEditor = useCallback((target: EditorTarget, e: React.MouseEvent) => {
+    setAnchorRect(e.currentTarget.getBoundingClientRect());
+    setColorEditor(target);
+  }, []);
 
   const removeGroup = useCallback((id: string) => {
     if (activeGroupId === id) onActivatePaint(null);
@@ -99,48 +66,58 @@ export default function ColorGroupEditor({ groups, onChange, activeGroupId, onAc
     onChange(groups.map(g => g.id === id ? { ...g, ...patch } : g));
   }, [groups, onChange]);
 
-  const handleChipClick = useCallback((groupId: string) => {
-    // Single click = toggle highlight (filter view)
-    // If already painting this group, stop painting
-    if (activeGroupId === groupId) {
-      onActivatePaint(null);
-      return;
+  const handleSave = useCallback((name: string, color: string) => {
+    if (colorEditor?.mode === 'edit') {
+      updateGroup(colorEditor.id, { name, color });
+    } else {
+      onChange([...groups, { id: uid(), name, color, nodeIds: [] }]);
     }
-    // Toggle highlight
-    onHighlightGroup(highlightedGroupId === groupId ? null : groupId);
-  }, [activeGroupId, onActivatePaint, highlightedGroupId, onHighlightGroup]);
+    closeEditor();
+  }, [colorEditor, groups, onChange, updateGroup, closeEditor]);
+
+  // Close on outside click (delayed so the opening click doesn't immediately close it)
+  useEffect(() => {
+    if (!colorEditor) return;
+    const h = (e: MouseEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) closeEditor();
+    };
+    const t = setTimeout(() => document.addEventListener('mousedown', h), 50);
+    return () => { clearTimeout(t); document.removeEventListener('mousedown', h); };
+  }, [colorEditor, closeEditor]);
+
+  // Over the menu, the wheel scrolls the list — not the canvas (zoom) or shell (page).
+  const handleWheel = useCallback((e: WheelEvent) => {
+    e.stopPropagation();
+    const body = bodyRef.current;
+    if (!body) return;
+    e.preventDefault();
+    const factor = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? body.clientHeight : 1;
+    body.scrollTop += e.deltaY * factor;
+  }, []);
+
+  // Callback ref: (re)binds the native wheel listener to the live panel node on
+  // every mount, surviving remounts / fast-refresh better than an effect.
+  const setPanelRef = useCallback((node: HTMLDivElement | null) => {
+    if (panelNodeRef.current) panelNodeRef.current.removeEventListener('wheel', handleWheel);
+    panelNodeRef.current = node;
+    if (node) node.addEventListener('wheel', handleWheel, { passive: false });
+  }, [handleWheel]);
+
+  // ── Popover geometry — anchored beside the swatch with a caret pointing at it ──
+  const POP_W = 212, POP_H = 400, GAP = 12;
+  const editing = colorEditor?.mode === 'edit' ? groups.find(g => g.id === colorEditor.id) : null;
+  let placeLeft = true, popLeft = 0, popTop = 0, caretTop = 0;
+  if (anchorRect) {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    placeLeft = anchorRect.left - POP_W - GAP >= 8;
+    popLeft = placeLeft ? anchorRect.left - POP_W - GAP : Math.min(anchorRect.right + GAP, vw - POP_W - 8);
+    const cy = anchorRect.top + anchorRect.height / 2;
+    popTop = Math.min(Math.max(8, cy - 28), Math.max(8, vh - POP_H - 8));
+    caretTop = Math.max(14, Math.min(cy - popTop, POP_H - 14));
+  }
 
   return (
-    <div className={styles.colorGroupPanel}>
-      {/* ── Chips row ── */}
-      <div className={styles.colorGroupHeader}>
-        {groups.map(g => {
-          const isActive = activeGroupId === g.id || highlightedGroupId === g.id;
-          const isDimmed = highlightedGroupId !== null && highlightedGroupId !== g.id;
-          return (
-            <button key={g.id}
-              className={`${styles.colorGroupChip} ${isActive ? styles.colorGroupChipActive : ''}`}
-              onClick={() => handleChipClick(g.id)}
-              onDoubleClick={() => onActivatePaint(activeGroupId === g.id ? null : g.id)}
-              title="Click to highlight · Double-click to paint"
-              style={{ opacity: isDimmed ? 0.35 : 1, transition: 'opacity 0.2s' }}
-            >
-              <span className={styles.colorGroupSwatch} style={{ background: g.color }} />
-              {g.name}
-              <span className={styles.colorGroupCount}>({g.nodeIds.length})</span>
-            </button>
-          );
-        })}
-        {groups.length === 0 && (
-          <button className={styles.colorGroupChip} onClick={addGroup} style={{ borderStyle: 'dashed' }}>
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <circle cx="8" cy="8" r="6" /><path d="M8 5.5v5M5.5 8h5" />
-            </svg>
-            Add color
-          </button>
-        )}
-      </div>
-
+    <div ref={setPanelRef} className={styles.colorGroupPanel}>
       {/* ── Toggle button ── */}
       <button className={styles.colorGroupToggle} onClick={() => setEditorOpen(!editorOpen)}>
         {editorOpen ? 'Hide' : 'Show'} Color Group Editor
@@ -152,24 +129,15 @@ export default function ColorGroupEditor({ groups, onChange, activeGroupId, onAc
 
       {/* ── Expanded editor ── */}
       {editorOpen && (
-        <div className={styles.colorGroupEditorBody}>
+        <div ref={bodyRef} className={styles.colorGroupEditorBody}>
           {groups.map(g => (
-            <div key={g.id} className={styles.colorGroupRow} ref={pickingColorFor === g.id ? pickerAnchorRef : undefined}>
-              {/* Color swatch — click to open picker */}
+            <div key={g.id} className={styles.colorGroupRow}>
+              {/* Color swatch — click to open the color editor anchored here */}
               <div className={styles.colorGroupRowSwatch}
                 style={{ background: g.color }}
-                onClick={() => setPickingColorFor(pickingColorFor === g.id ? null : g.id)}
+                onClick={e => openEditor({ mode: 'edit', id: g.id }, e)}
+                title="Edit color"
               />
-              {/* Inline color picker popover */}
-              {pickingColorFor === g.id && (
-                <div style={{ position: 'absolute', left: 44, zIndex: 100 }}>
-                  <ColorPicker
-                    currentColor={g.color}
-                    onPick={(c) => updateGroup(g.id, { color: c })}
-                    onClose={() => setPickingColorFor(null)}
-                  />
-                </div>
-              )}
               {/* Editable name */}
               <input className={styles.colorGroupRowName}
                 value={g.name}
@@ -186,14 +154,35 @@ export default function ColorGroupEditor({ groups, onChange, activeGroupId, onAc
               </button>
             </div>
           ))}
-          {/* Add button */}
-          <button className={styles.colorGroupAddBtn} onClick={addGroup}>
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M8 3v10M3 8h10" />
-            </svg>
+        </div>
+      )}
+
+      {/* ── Add color group — pinned footer, outside the scroll, always visible ── */}
+      {editorOpen && (
+        <div className={styles.colorGroupAddFooter}>
+          <button className={styles.colorGroupAddBtn} onClick={e => openEditor({ mode: 'create' }, e)}>
+            {renderIconByName('add', 15, 'currentColor')}
             Add color group
           </button>
         </div>
+      )}
+
+      {/* ── Color editor popover — anchored to the swatch with a caret ── */}
+      {colorEditor && anchorRect && typeof document !== 'undefined' && createPortal(
+        <div ref={popoverRef} className={styles.colorEditorPopover} style={{ left: popLeft, top: popTop, width: POP_W }}>
+          <span
+            className={`${styles.colorEditorCaret} ${placeLeft ? styles.colorEditorCaretRight : styles.colorEditorCaretLeft}`}
+            style={{ top: caretTop }}
+          />
+          <ColorEditorPanel
+            mode={colorEditor.mode}
+            initialName={editing ? editing.name : 'New color'}
+            initialColor={editing ? editing.color : PALETTE[groups.length % PALETTE.length]}
+            onSave={handleSave}
+            onCancel={closeEditor}
+          />
+        </div>,
+        document.body
       )}
     </div>
   );

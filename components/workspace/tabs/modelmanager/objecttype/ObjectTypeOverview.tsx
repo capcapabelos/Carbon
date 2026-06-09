@@ -7,6 +7,8 @@ import styles from './objecttype.module.css';
 import type { ObjectTypeData, PropertyData, LinkTypeData } from './ObjectTypeView';
 import LinkTypeModal from '../LinkTypeModal';
 import IconColorPicker, { renderIconByName } from './IconColorPicker';
+import { STATUS_DEFS, findStatusDef, StatusBadge, ObjectTypeStatusIcon } from './objectTypeStatus';
+import DarkTooltip from '../../../shared/DarkTooltip';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
@@ -140,14 +142,35 @@ function InlineSelect({ value, options, field, onSave }: {
 }
 
 // ═══════════════════════════════════════════════════
-// STATUS DROPDOWN (sidebar)
+// STATUS CONTROL (sidebar)
 // ═══════════════════════════════════════════════════
 
-const STATUS_OPTIONS = ['active', 'experimental', 'archived'];
+interface OtOption { id: string; name: string; color: string; icon?: string; status?: string }
 
-function StatusDropdown({ value, onSave }: { value: string; onSave: (s: string) => void }) {
+const NOTICE_TEXT = 'The new status of this object type will also be applied to all properties of this object type and all link types that refer to this object type.';
+
+function StatusControl({ value, onSave, objectTypeId }: { value: string; onSave: (s: string) => void; objectTypeId: string }) {
+  const { darkMode } = useDarkMode();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const current = findStatusDef(value);
+  const [sel, setSel] = useState(current.value);
+
+  // Deprecation form (UI-only for now — only `status` is persisted)
+  const [reason, setReason] = useState('');
+  const [deadline, setDeadline] = useState('');
+  const [replacedBy, setReplacedBy] = useState<OtOption | null>(null);
+  const [replacedOpen, setReplacedOpen] = useState(false);
+  const [otList, setOtList] = useState<OtOption[]>([]);
+
+  useEffect(() => {
+    if (!open) return;
+    setSel(current.value);
+    setReason('');
+    setReplacedBy(null);
+    setReplacedOpen(false);
+    setDeadline(new Date().toISOString().slice(0, 10));
+  }, [open, current.value]);
 
   useEffect(() => {
     if (!open) return;
@@ -158,45 +181,184 @@ function StatusDropdown({ value, onSave }: { value: string; onSave: (s: string) 
     return () => document.removeEventListener('mousedown', handler);
   }, [open]);
 
-  const statusColor = value === 'active' ? '#1a7f37' : value === 'archived' ? '#8a9ba8' : '#d97706';
+  // Lazily load sibling object types for the "Replaced by" selector
+  useEffect(() => {
+    if (sel !== 'deprecated' || otList.length) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/model?');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (cancelled) return;
+        setOtList(((data.objectTypes || []) as OtOption[]).filter(o => o.id !== objectTypeId && o.status !== 'archived'));
+      } catch { /* selector stays empty */ }
+    })();
+    return () => { cancelled = true; };
+  }, [sel, objectTypeId, otList.length]);
+
+  const isDeprecated = sel === 'deprecated';
+  const canSubmit = sel !== current.value && (!isDeprecated || (reason.trim().length > 0 && deadline.trim().length > 0));
+
+  const labelStyle: React.CSSProperties = { fontSize: 12.5, fontWeight: 600, color: 'var(--ws-text, #1c2127)' };
+  const helpStyle: React.CSSProperties = { fontSize: 11.5, color: 'var(--ws-text-tertiary, #8a9ba8)' };
+  const reqStyle: React.CSSProperties = { color: 'var(--ws-text-tertiary, #8a9ba8)', fontWeight: 500 };
 
   return (
     <div ref={ref} style={{ position: 'relative' }}>
       <button onClick={() => setOpen(v => !v)} style={{
         display: 'flex', alignItems: 'center', gap: 5,
-        padding: '3px 8px', borderRadius: 4, border: '1px solid var(--ws-border, rgba(0,0,0,0.08))',
+        padding: '3px 8px', borderRadius: 3, border: '1px solid var(--ws-border, rgba(0,0,0,0.08))',
         background: 'var(--ws-bg-elevated, #fff)', cursor: 'pointer', fontSize: 12, fontWeight: 600,
-        color: statusColor, fontFamily: 'inherit', textTransform: 'capitalize',
+        color: current.color, fontFamily: 'inherit',
       }}>
-        {value || 'active'}
+        {current.label}
         <svg width="8" height="8" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M4 6l4 4 4-4" /></svg>
       </button>
+
       {open && (
-        <div style={{
-          position: 'absolute', top: '100%', right: 0, marginTop: 4, width: 140,
-          borderRadius: 6, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, rgba(0,0,0,0.08))',
-          boxShadow: '0 4px 12px var(--ws-shadow-heavy, rgba(0,0,0,0.1))', zIndex: 100, overflow: 'hidden',
-        }}>
-          {STATUS_OPTIONS.map(s => (
-            <button key={s} onClick={() => { onSave(s); setOpen(false); }}
-              style={{
-                display: 'block', width: '100%', padding: '8px 12px', border: 'none',
-                background: s === value ? 'var(--ws-bg-hover, rgba(0,0,0,0.04))' : 'transparent',
-                color: s === 'active' ? '#1a7f37' : s === 'archived' ? 'var(--ws-text-tertiary, #8a9ba8)' : '#d97706',
-                fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
-                textAlign: 'left', textTransform: 'capitalize',
-              }}
-              onMouseEnter={e => { e.currentTarget.style.background = 'var(--ws-bg-hover, rgba(0,0,0,0.04))'; }}
-              onMouseLeave={e => { e.currentTarget.style.background = s === value ? 'var(--ws-bg-hover, rgba(0,0,0,0.04))' : 'transparent'; }}
-            >
-              {s}
-              {s === value && (
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" style={{ marginLeft: 8, verticalAlign: -1 }}>
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-              )}
-            </button>
-          ))}
+        <div style={{ position: 'absolute', top: '100%', right: 0, marginTop: 9, zIndex: 100, width: 560, maxWidth: 'calc(100vw - 32px)' }}>
+          <div style={{
+            position: 'relative', display: 'flex', flexDirection: 'column', maxHeight: 'min(72vh, 640px)',
+            borderRadius: 4, background: 'var(--ws-bg-elevated, #fff)',
+            border: `1px solid ${darkMode ? 'rgba(255,255,255,0.14)' : 'rgba(17,20,24,0.18)'}`,
+            boxShadow: darkMode ? '0 10px 34px rgba(0,0,0,0.55)' : '0 10px 30px rgba(17,20,24,0.18)', overflow: 'hidden',
+          }}>
+            <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto', minHeight: 0 }}>
+              {STATUS_DEFS.map(d => {
+                const selected = sel === d.value;
+                const isCurrent = d.value === current.value;
+                return (
+                  <div key={d.value} onClick={() => setSel(d.value)} style={{
+                    display: 'flex', flexDirection: 'column', gap: 7, textAlign: 'left',
+                    padding: '11px 12px', borderRadius: 3, cursor: 'pointer',
+                    border: `1px solid ${selected ? '#2d72d2' : 'var(--ws-border, rgba(0,0,0,0.08))'}`,
+                    background: selected ? 'rgba(45,114,210,0.06)' : 'transparent',
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{
+                        width: 15, height: 15, borderRadius: '50%', flexShrink: 0,
+                        border: `2px solid ${selected ? '#2d72d2' : 'var(--ws-border-strong, #c0c7cf)'}`,
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      }}>
+                        {selected && <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#2d72d2' }} />}
+                      </span>
+                      <StatusBadge def={d} />
+                      {isCurrent && <span style={{ fontSize: 12, color: 'var(--ws-text-tertiary, #8a9ba8)' }}>(current)</span>}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--ws-text-secondary, #5c7080)', lineHeight: 1.5 }}>{d.desc}</div>
+
+                    {selected && d.value !== 'active' && d.value !== 'promoted' && (
+                      <div onClick={e => e.stopPropagation()} style={{ display: 'flex', flexDirection: 'column', gap: 13, marginTop: 4, cursor: 'default' }}>
+                        {/* Info notice */}
+                        <div style={{
+                          display: 'flex', gap: 9, padding: '10px 12px', borderRadius: 3,
+                          background: 'rgba(45,114,210,0.08)', border: '1px solid rgba(45,114,210,0.20)',
+                        }}>
+                          <span style={{ flexShrink: 0, marginTop: 1, color: '#2d72d2', display: 'inline-flex' }}>{renderIconByName('info-sign', 14, '#2d72d2')}</span>
+                          <span style={{ fontSize: 12, color: darkMode ? '#9cc2f5' : '#2862b0', lineHeight: 1.5 }}>{NOTICE_TEXT}</span>
+                        </div>
+
+                        {d.value === 'deprecated' && (
+                          <>
+                            {/* Description (required) */}
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                              <label style={labelStyle}>Description <span style={reqStyle}>(required)</span></label>
+                              <textarea value={reason} onChange={e => setReason(e.target.value)} rows={3} style={{
+                                width: '100%', resize: 'vertical', padding: '8px 10px', borderRadius: 3, fontFamily: 'inherit', fontSize: 13,
+                                border: `1px solid ${reason.trim() ? 'var(--ws-border, rgba(0,0,0,0.15))' : '#d1545a'}`,
+                                background: 'var(--ws-bg-elevated, #fff)', color: 'var(--ws-text, #1c2127)', outline: 'none', boxSizing: 'border-box',
+                              }} />
+                              <span style={helpStyle}>Why is this being deprecated?</span>
+                            </div>
+
+                            {/* Deadline (required) */}
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                              <label style={labelStyle}>Deadline <span style={reqStyle}>(required)</span></label>
+                              <input type="date" value={deadline} onChange={e => setDeadline(e.target.value)} style={{
+                                width: '100%', padding: '7px 10px', borderRadius: 3, fontFamily: 'inherit', fontSize: 13,
+                                border: `1px solid ${deadline.trim() ? 'var(--ws-border, rgba(0,0,0,0.15))' : '#d1545a'}`,
+                                background: 'var(--ws-bg-elevated, #fff)', color: 'var(--ws-text, #1c2127)', outline: 'none', boxSizing: 'border-box',
+                              }} />
+                              <span style={helpStyle}>When should people stop using this by?</span>
+                            </div>
+
+                            {/* Replaced by (optional) */}
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                              <label style={labelStyle}>Replaced by <span style={reqStyle}>(optional)</span></label>
+                              <div>
+                                <button type="button" onClick={() => setReplacedOpen(o => !o)} style={{
+                                  width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+                                  padding: '7px 10px', borderRadius: 3, border: '1px solid var(--ws-border, rgba(0,0,0,0.15))',
+                                  background: 'var(--ws-bg-elevated, #fff)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13,
+                                  color: replacedBy ? 'var(--ws-text, #1c2127)' : 'var(--ws-text-tertiary, #8a9ba8)',
+                                }}>
+                                  {replacedBy ? (
+                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                                      {renderIconByName(replacedBy.icon || 'cube', 16, replacedBy.color)}
+                                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{replacedBy.name}</span>
+                                      <ObjectTypeStatusIcon status={replacedBy.status} size={12} />
+                                    </span>
+                                  ) : <span>Select an object type…</span>}
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                                    {replacedBy && (
+                                      <span role="button" onClick={(e) => { e.stopPropagation(); setReplacedBy(null); }} style={{ display: 'inline-flex', color: 'var(--ws-text-tertiary, #8a9ba8)' }}>
+                                        {renderIconByName('small-cross', 14, 'currentColor')}
+                                      </span>
+                                    )}
+                                    <span style={{ display: 'inline-flex', color: 'var(--ws-text-tertiary, #8a9ba8)' }}>{renderIconByName('chevron-down', 14, 'currentColor')}</span>
+                                  </span>
+                                </button>
+                                {replacedOpen && (
+                                  <div style={{
+                                    marginTop: 4, border: '1px solid var(--ws-border, rgba(0,0,0,0.12))', borderRadius: 3,
+                                    background: 'var(--ws-bg-elevated, #fff)', maxHeight: 180, overflowY: 'auto',
+                                  }}>
+                                    {otList.length === 0 && (
+                                      <div style={{ padding: '10px 12px', fontSize: 12.5, color: 'var(--ws-text-tertiary, #8a9ba8)' }}>No other object types</div>
+                                    )}
+                                    {otList.map(ot => (
+                                      <button key={ot.id} type="button" onClick={() => { setReplacedBy(ot); setReplacedOpen(false); }} style={{
+                                        width: '100%', display: 'flex', alignItems: 'center', gap: 8, textAlign: 'left',
+                                        padding: '8px 10px', border: 'none', background: 'transparent', cursor: 'pointer',
+                                        fontFamily: 'inherit', fontSize: 13, color: 'var(--ws-text, #1c2127)',
+                                      }}
+                                        onMouseEnter={e => (e.currentTarget.style.background = 'var(--ws-bg, rgba(0,0,0,0.04))')}
+                                        onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
+                                        {renderIconByName(ot.icon || 'cube', 16, ot.color)}
+                                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ot.name}</span>
+                                        <ObjectTypeStatusIcon status={ot.status} size={13} style={{ marginLeft: 'auto' }} />
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                              <span style={helpStyle}>Is there another object type people should use instead of this one?</span>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div style={{ flexShrink: 0, padding: '10px 12px', borderTop: '1px solid var(--ws-border, rgba(0,0,0,0.06))', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button onClick={() => setOpen(false)} style={{ padding: '7px 14px', borderRadius: 3, border: '1px solid var(--ws-border, rgba(0,0,0,0.08))', background: 'var(--ws-bg-elevated, #fff)', color: 'var(--ws-text, #1c2127)', fontSize: 13, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}>Cancel</button>
+              <button disabled={!canSubmit} onClick={() => { onSave(sel); setOpen(false); }}
+                style={{ padding: '7px 14px', borderRadius: 3, border: 'none', background: '#2d72d2', color: '#fff', fontSize: 13, fontWeight: 600, cursor: canSubmit ? 'pointer' : 'not-allowed', fontFamily: 'inherit', opacity: canSubmit ? 1 : 0.5 }}>
+                Change status
+              </button>
+            </div>
+          </div>
+          {/* Caret pointing up toward the trigger */}
+          <span style={{
+            position: 'absolute', top: -6, right: 28, width: 11, height: 11, pointerEvents: 'none',
+            background: 'var(--ws-bg-elevated, #fff)',
+            borderTop: `1px solid ${darkMode ? 'rgba(255,255,255,0.14)' : 'rgba(17,20,24,0.18)'}`,
+            borderLeft: `1px solid ${darkMode ? 'rgba(255,255,255,0.14)' : 'rgba(17,20,24,0.18)'}`,
+            transform: 'rotate(45deg)', borderTopLeftRadius: 2,
+          }} />
         </div>
       )}
     </div>
@@ -273,10 +435,6 @@ export default function ObjectTypeOverview({
 
   const columnOptions = properties.map(p => p.column_name);
 
-  const cardinalityLabel = (c: string) => {
-    switch (c) { case 'one_to_one': return '1 : 1'; case 'one_to_many': return '1 : N'; case 'many_to_one': return 'N : 1'; case 'many_to_many': return 'N : N'; default: return c; }
-  };
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       {/* ── Header (full width, above the 2-column grid) ── */}
@@ -313,22 +471,41 @@ export default function ObjectTypeOverview({
                 boxShadow: darkMode ? '0 4px 16px rgba(0,0,0,0.4)' : '0 4px 16px rgba(0,0,0,0.12)',
                 zIndex: 100, overflow: 'hidden',
               }}>
-                {/* Delete */}
-                <button
-                  onClick={() => { setShowActions(false); setShowDeleteConfirm(true); }}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '10px 14px',
-                    border: 'none', background: 'transparent', color: '#c23030',
-                    fontSize: 13, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left',
-                  }}
-                  onMouseEnter={e => (e.currentTarget.style.background = darkMode ? 'rgba(194,48,48,0.1)' : '#fff5f5')}
-                  onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c23030" strokeWidth="1.8" strokeLinecap="round">
-                    <polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                  </svg>
-                  Delete object type
-                </button>
+                {/* Delete — Promoted object types must be deprecated first */}
+                {objectType.status === 'promoted' ? (
+                  <DarkTooltip
+                    label="Deprecate this object type before it can be permanently deleted."
+                    maxWidth={240}
+                    style={{ width: '100%', display: 'block', cursor: 'not-allowed' }}
+                  >
+                    <div style={{
+                      display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '10px 14px',
+                      color: 'var(--ws-text-tertiary, #8a9ba8)', fontSize: 13, textAlign: 'left',
+                      pointerEvents: 'none', boxSizing: 'border-box',
+                    }}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                        <polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                      </svg>
+                      Delete object type
+                    </div>
+                  </DarkTooltip>
+                ) : (
+                  <button
+                    onClick={() => { setShowActions(false); setShowDeleteConfirm(true); }}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '10px 14px',
+                      border: 'none', background: 'transparent', color: '#c23030',
+                      fontSize: 13, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left',
+                    }}
+                    onMouseEnter={e => (e.currentTarget.style.background = darkMode ? 'rgba(194,48,48,0.1)' : '#fff5f5')}
+                    onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c23030" strokeWidth="1.8" strokeLinecap="round">
+                      <polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                    </svg>
+                    Delete object type
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -384,7 +561,7 @@ export default function ObjectTypeOverview({
           <div className={styles.sideCardBody}>
             <div className={styles.sideRow}>
               <span className={styles.sideRowLabel}>Status</span>
-              <StatusDropdown value={objectType.status || 'active'} onSave={handleStatusChange} />
+              <StatusControl value={objectType.status || 'active'} onSave={handleStatusChange} objectTypeId={objectType.id} />
             </div>
             <div className={styles.sideRow}><span className={styles.sideRowLabel}>Properties</span><span className={styles.sideRowValue}>{properties.length}</span></div>
             <div className={styles.sideRow}><span className={styles.sideRowLabel}>Objects</span><span className={styles.sideRowValue}>{objectCount}</span></div>

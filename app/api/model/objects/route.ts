@@ -37,6 +37,7 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const objectTypeId = searchParams.get('objectTypeId');
   const objectId = searchParams.get('objectId');
+  const idsParam = searchParams.get('ids');
   const search = searchParams.get('search') || '';
   // Keyset cursor — composite (name, id) so we can break ties on duplicate
   // names. Sent back to the client as `nextCursor`. When supplied, replaces
@@ -62,6 +63,20 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ object: rawObj });
       }
       return NextResponse.json({ object: obj });
+    }
+
+    // ── Batch lookup by id — re-hydrate a saved selection (e.g. the Map
+    //    app's `selected` layers) in one round trip. RLS scopes the rows. ──
+    if (idsParam) {
+      const ids = idsParam.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 500);
+      if (ids.length === 0) return NextResponse.json({ objects: [] });
+      const { data, error } = await supabaseRLS
+        .from('objects_resolved').select('*').in('id', ids);
+      if (error) {
+        const { data: raw } = await supabaseRLS.from('objects').select('*').in('id', ids);
+        return NextResponse.json({ objects: raw || [] });
+      }
+      return NextResponse.json({ objects: data || [] });
     }
 
     if (!objectTypeId && !search.trim()) return NextResponse.json({ error: 'objectTypeId or search required' }, { status: 400 });

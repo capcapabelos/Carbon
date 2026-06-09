@@ -178,10 +178,15 @@ export async function getNotebookByIdOrFileId(
   return rowToNotebook(data);
 }
 
-/** Look up a notebook by its `(workspace_id, name)` pair — the same
- *  shape as the UNIQUE index that drives `NOTEBOOK_NAME_TAKEN`. Returns
- *  null instead of throwing on miss so callers can do an explicit
- *  find-or-create branch without try/catch. */
+/** Look up a notebook by its `(workspace_id, name)` pair. Returns null
+ *  instead of throwing on miss so callers can do an explicit
+ *  find-or-create branch without try/catch.
+ *
+ *  Name uniqueness moved from per-workspace to per-folder (migration
+ *  20261117), so a workspace CAN now hold several notebooks with the
+ *  same name in different folders. This is a best-effort "find-or-append"
+ *  helper (canvas "Analyze in Jupyter"); we return the oldest match and
+ *  cap at one row so the call never throws on a multi-row result. */
 export async function findNotebookByName(
   db: SupabaseClient,
   input: { workspaceId: string; name: string },
@@ -191,6 +196,8 @@ export async function findNotebookByName(
     .select(NOTEBOOK_COLS)
     .eq('workspace_id', input.workspaceId)
     .eq('name', input.name)
+    .order('created_at', { ascending: true })
+    .limit(1)
     .maybeSingle<NotebookRow>();
 
   if (error) throw new NotebookError('NOTEBOOK_LOOKUP_FAILED', error.message, error);
@@ -220,7 +227,22 @@ export async function listNotebooks(
     .returns<NotebookRow[]>();
 
   if (error) throw new NotebookError('NOTEBOOK_LIST_FAILED', error.message, error);
-  return (data ?? []).map(rowToNotebook);
+
+  // Hide notebooks whose project_files row was moved to trash. The
+  // satellite row survives a soft-trash, so the file row is the source of
+  // truth for "active" — same pattern as the pipelines list.
+  let rows = data ?? [];
+  const fileIds = rows.map((r) => r.file_id).filter(Boolean);
+  if (fileIds.length > 0) {
+    const { data: trashedRows } = await db
+      .from('project_files')
+      .select('id')
+      .in('id', fileIds)
+      .eq('trash_status', 'trashed');
+    const trashed = new Set((trashedRows ?? []).map((r: { id: string }) => r.id));
+    if (trashed.size > 0) rows = rows.filter((r) => !trashed.has(r.file_id));
+  }
+  return rows.map(rowToNotebook);
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -257,6 +279,32 @@ export async function updateNotebook(
 
   if (Object.keys(dbPatch).length === 0) {
     return getNotebookById(db, id);
+  }
+
+  // Per-folder name uniqueness lives on the project_files row
+  // (ux_project_files_artifact_path, migration 20261117), not on the
+  // notebooks satellite. When the name changes, update the file row
+  // FIRST so a same-folder collision is rejected before the satellite,
+  // and so the Files tab name stays in sync with the notebook.
+  if (patch.name !== undefined) {
+    const { data: nb, error: lookupErr } = await db
+      .from('notebooks')
+      .select('file_id')
+      .eq('id', id)
+      .maybeSingle<{ file_id: string }>();
+    if (lookupErr) throw new NotebookError('NOTEBOOK_UPDATE_FAILED', lookupErr.message, lookupErr);
+    if (!nb) throw new NotebookNotFoundError(`id=${id}`);
+
+    const { error: fileErr } = await db
+      .from('project_files')
+      .update({ name: patch.name })
+      .eq('id', nb.file_id);
+    if (fileErr) {
+      if ((fileErr as { code?: string }).code === '23505') {
+        throw new NotebookNameTakenError(String(patch.name));
+      }
+      throw new NotebookError('NOTEBOOK_UPDATE_FAILED', fileErr.message, fileErr);
+    }
   }
 
   const { data, error } = await db

@@ -12,6 +12,7 @@ import styles from '../modelmanager.module.css';
 import type { OutputConfig } from './AutoDetectWizard';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 
 interface OutputLocationStepProps {
   config: OutputConfig;
@@ -67,9 +68,7 @@ export default function OutputLocationStep({ config, onChange, userId }: OutputL
           <div className={styles.locationDisplay}>
             {hasLocation ? (
               <div className={styles.locationSelected}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-                </svg>
+                <FolderChipIcon folderId={config.folderId} />
                 <span className={styles.locationName}>{config.folderPath || config.projectName}</span>
               </div>
             ) : (
@@ -82,9 +81,7 @@ export default function OutputLocationStep({ config, onChange, userId }: OutputL
             )}
           </div>
           <button className={styles.locationBrowseBtn} onClick={() => setShowPicker(true)}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-            </svg>
+            <FolderChipIcon size={14} />
             Select folder
           </button>
         </div>

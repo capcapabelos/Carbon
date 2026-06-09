@@ -25,6 +25,8 @@ import CreateLinkModal from './links/CreateLinkModal';
 import type { LinkSourceNode, CreateLinkResult } from './links/CreateLinkModal';
 import { BP, renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
+import ArtifactBreadcrumb from '@/components/workspace/shared/ArtifactBreadcrumb';
 import { ORPHAN_ORANGE } from '@/components/sources/OrphanIndicator';
 import { resolveColor, isCamoColor, getCamoRectSvg } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
@@ -198,6 +200,8 @@ interface Props {
   linkBuilderSourceNode?: LinkSourceNode;
   isTemporary?: boolean;
   fileId?: string | null;
+  /** Breadcrumb deep-link — opens Project & Files at the project root or a folder. */
+  onOpenInFiles?: (projectId: string, folderId?: string | null) => void;
 }
 
 type RightTab = 'model_config' | 'simulation' | 'search_around';
@@ -885,7 +889,7 @@ function LineageEdgeElement({ edge, sourceNode, targetNode, isGraphNode, dimmed,
 // GRAPH EDITOR — Main (v8)
 // ───────────────────────────────────────────────���─────────────────
 
-export default function GraphEditor({ graph, userId, onBack, onSave, onMaterialize, linkBuilderMode, linkBuilderSourceNode }: Props) {
+export default function GraphEditor({ graph, userId, onBack, onSave, onMaterialize, linkBuilderMode, linkBuilderSourceNode, fileId, onOpenInFiles }: Props) {
   const [graphName, setGraphName] = useState(graph.name);
   const [isEditingName, setIsEditingName] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('overview');
@@ -2468,23 +2472,32 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
 
   return (
     <div className={styles.container}>
-      <div className={styles.topBar}>
-        {/* Canvas brand icon — matches NerveCenterTopNav position exactly */}
-        <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><CanvasIcon size={20} /></span>
-        <button onClick={onBack} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px 12px', borderRadius: 6, border: '1px solid var(--ws-border, #e5e7eb)', background: 'var(--ws-bg-elevated, #fff)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, fontWeight: 500, color: 'var(--ws-text-secondary, #57606a)', lineHeight: 1, whiteSpace: 'nowrap', transition: 'border-color 0.12s, color 0.12s' }}
-          onMouseEnter={e => { e.currentTarget.style.borderColor = '#2d72d2'; e.currentTarget.style.color = '#2d72d2'; }}
-          onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--ws-border, #e5e7eb)'; e.currentTarget.style.color = 'var(--ws-text-secondary, #57606a)'; }}>
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
-          Back
-        </button>
-        <div style={{ width: 1, height: 20, background: 'var(--ws-border, #e5e7eb)', flexShrink: 0 }} />
-        {isEditingName ? (<input className={styles.topBarNameInput} value={graphName} onChange={e => setGraphName(e.target.value)} onBlur={() => setIsEditingName(false)} onKeyDown={e => { if (e.key === 'Enter') setIsEditingName(false); }} autoFocus />) : (<span className={styles.topBarName} onDoubleClick={() => setIsEditingName(true)}>{graphName}</span>)}
-        <div className={styles.topBarRight}>
-          {autoSaveStatus === 'saving' && (<span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)', fontWeight: 500 }}><div className={styles.spinner} style={{ width: 12, height: 12, borderWidth: 1.5 }} />Saving…</span>)}
-          {autoSaveStatus === 'saved' && (<span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#34d399', fontWeight: 500 }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 8l3.5 3.5L13 5" /></svg>Saved</span>)}
-          {autoSaveStatus === 'error' && (<span style={{ fontSize: 11, color: '#ef4444', fontWeight: 500 }}>Save failed</span>)}
-        </div>
-      </div>
+      <AppTopBar
+        iconNode={<CanvasIcon />}
+        iconColor="#C9A227"
+        iconBg="rgba(255,196,0,0.12)"
+        onIconClick={onBack}
+        content={
+          <ArtifactBreadcrumb
+            fileId={fileId}
+            name={graphName}
+            fallbackRoot="Canvas"
+            onOpenInFiles={onOpenInFiles}
+            onRootClick={onBack}
+            onLeafDoubleClick={() => setIsEditingName(true)}
+            renameNode={isEditingName ? (
+              <input className={styles.topBarNameInput} value={graphName} onChange={e => setGraphName(e.target.value)} onBlur={() => setIsEditingName(false)} onKeyDown={e => { if (e.key === 'Enter') setIsEditingName(false); }} autoFocus />
+            ) : undefined}
+          />
+        }
+        right={
+          <>
+            {autoSaveStatus === 'saving' && (<span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)', fontWeight: 500 }}><div className={styles.spinner} style={{ width: 12, height: 12, borderWidth: 1.5 }} />Saving…</span>)}
+            {autoSaveStatus === 'saved' && (<span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#34d399', fontWeight: 500 }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 8l3.5 3.5L13 5" /></svg>Saved</span>)}
+            {autoSaveStatus === 'error' && (<span style={{ fontSize: 11, color: '#ef4444', fontWeight: 500 }}>Save failed</span>)}
+          </>
+        }
+      />
 
       <div className={styles.body}>
         <GraphSidebar
@@ -2512,7 +2525,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
 
         <div ref={canvasRef} className={styles.canvas} onContextMenu={ann.canvasHandlers.onContextMenu || (e => { if (!(e.target as HTMLElement).closest('g')) { e.preventDefault(); setContextMenu(null); setArtifactContextMenu(null); } })} onMouseMove={pendingPlacement ? handlePlacementMouseMove : ann.canvasHandlers.onMouseMove} onMouseDown={ann.canvasHandlers.onMouseDown} onClick={pendingPlacement ? handlePlacementClick : ann.canvasHandlers.onClick} style={(pendingPlacement || ann.active) ? { cursor: ann.canvasHandlers.cursor || 'crosshair' } : undefined}>
           {/* Selection bridge: prefer the auto-selection set from artifact expansion (multi); fall back to single-select. */}
-          <GraphToolbar onAddObjects={() => setShowAddModal(true)} onRemove={() => selectedNodeId && removeNode(selectedNodeId)} hasSelection={!!selectedNodeId} selectedCount={expandSelectionIds?.size ?? (selectedNodeId ? 1 : 0)} onLayout={handleLayout} shifted={isAnyLineageActive} onLineage={() => setLineageSidebarOpen(p => !p)} lineageActive={lineageSidebarOpen} onAnnotate={ann.toggle} annotateActive={ann.pickerOpen || ann.active} onFlow={toggleFlow} flowActive={flowActive} onColor={() => setColorPanelOpen(p => !p)} colorActive={colorPanelOpen} sidebarCollapsed={sidebarCollapsed} onToggleSidebar={() => setSidebarCollapsed(p => !p)} />
+          <GraphToolbar onAddObjects={() => setShowAddModal(true)} onRemove={() => selectedNodeId && removeNode(selectedNodeId)} hasSelection={!!selectedNodeId} selectedCount={expandSelectionIds?.size ?? (selectedNodeId ? 1 : 0)} onLayout={handleLayout} shifted={isAnyLineageActive} onAnnotate={ann.toggle} annotateActive={ann.pickerOpen || ann.active} onFlow={toggleFlow} flowActive={flowActive} onColor={() => setColorPanelOpen(p => !p)} colorActive={colorPanelOpen} sidebarCollapsed={sidebarCollapsed} onToggleSidebar={() => setSidebarCollapsed(p => !p)} />
           {isLoadingLinks && (<div style={{ position: 'absolute', top: 56, left: '50%', transform: 'translateX(-50%)', zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 16px', borderRadius: 8, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', boxShadow: '0 2px 8px var(--ws-shadow, rgba(0,0,0,0.06))', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}><div className={styles.spinner} /> Discovering links…</div>)}
           {loadingLineage && (<div style={{ position: 'absolute', top: 56, left: '50%', transform: 'translateX(-50%)', zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 16px', borderRadius: 8, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', boxShadow: '0 2px 8px var(--ws-shadow, rgba(0,0,0,0.06))', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}><div className={styles.spinner} /> Loading data lineage…</div>)}
           {isEmpty && !pendingPlacement && !ann.active ? (<div className={styles.canvasEmpty}><div className={styles.canvasEmptyIcon}>{renderIconByName('data-lineage', 64, '#8b8b96')}</div><p className={styles.canvasEmptyPhrase}><button className={styles.canvasEmptyLink} onClick={() => setShowAddModal(true)}>Add objects</button> or <button className={styles.canvasEmptyLink} onClick={() => setLineageSidebarOpen(true)}>add artifacts</button> to get started.</p></div>) : (
@@ -2703,6 +2716,10 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
             );
           })()}
           <div className={styles.zoomControls}>
+            <button className={`${styles.zoomBtn} ${lineageSidebarOpen ? styles.zoomBtnActive : ''}`} title="Data Lineage" onClick={() => setLineageSidebarOpen(p => !p)}>
+              {renderIconByName('data-lineage', 15, lineageSidebarOpen ? '#2d72d2' : 'currentColor')}
+            </button>
+            <div className={styles.zoomDivider} />
             <button className={styles.zoomBtn} title="Fit" onClick={handleFitView}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 6V3a1 1 0 011-1h3M10 2h3a1 1 0 011 1v3M14 10v3a1 1 0 01-1 1h-3M6 14H3a1 1 0 01-1-1v-3" /></svg></button>
             <button className={styles.zoomBtn} title="Zoom in" disabled={zoom >= 3} onClick={() => { const canvas = canvasRef.current; if (!canvas) return; const rect = canvas.getBoundingClientRect(); const sW = sidebarCollapsed ? 20 : 360; const cx = sW + (rect.width - sW) / 2; const cy = rect.height / 2; const z = zoomRef.current; if (z >= 3) return; const vo = viewOffsetRef.current; const worldX = (cx - vo.x) / z; const worldY = (cy - vo.y) / z; const nz = Math.min(3, z * 1.25); setZoom(nz); setViewOffset({ x: cx - worldX * nz, y: cy - worldY * nz }); }}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3M7 5v4M5 7h4" /></svg></button>
             <button className={styles.zoomBtn} title="Zoom out" disabled={zoom <= 0.2} onClick={() => { const canvas = canvasRef.current; if (!canvas) return; const rect = canvas.getBoundingClientRect(); const sW = sidebarCollapsed ? 20 : 360; const cx = sW + (rect.width - sW) / 2; const cy = rect.height / 2; const z = zoomRef.current; if (z <= 0.2) return; const vo = viewOffsetRef.current; const worldX = (cx - vo.x) / z; const worldY = (cy - vo.y) / z; const nz = Math.max(0.2, z * 0.8); setZoom(nz); setViewOffset({ x: cx - worldX * nz, y: cy - worldY * nz }); }}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3M5 7h4" /></svg></button>

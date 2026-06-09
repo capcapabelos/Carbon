@@ -21,6 +21,58 @@ import { validateColumn } from './rightRail/columnValidation';
 
 export type { AddedColumn };
 
+/** Node "kind" as the Search + File-tree panels group + glyph them.
+ *  Mirrors the canvas `nodeIconFor` variants so a row echoes its node. */
+export type PipelineSearchVariant =
+  | 'dataset'
+  | 'source'
+  | 'split'
+  | 'transform'
+  | 'join'
+  | 'model'
+  | 'output';
+
+/** A user-created organisational folder in the rail File-tree panel.
+ *  Pure presentation grouping — it does NOT change the pipeline DAG. */
+export interface PipelineFileTreeFolder {
+  id: string;
+  name: string;
+}
+
+/** The File-tree panel's organisation overlay, persisted in the pipeline
+ *  spec so the grouping survives reloads. `assignments` maps a node id to
+ *  the folder that holds it; a node absent here (or pointing at a deleted
+ *  folder) renders at the root level. */
+export interface PipelineFileTree {
+  folders: PipelineFileTreeFolder[];
+  assignments: Record<string, string>;
+}
+
+export const EMPTY_FILE_TREE: PipelineFileTree = { folders: [], assignments: {} };
+
+/** Lightweight, search-ready projection of one canvas node. The
+ *  Search panel matches `label` against the query and calls
+ *  `goToNode(id)` to select + centre the canvas on a hit. Computed
+ *  by the canvas (it owns the per-type label logic) and forwarded
+ *  here so the panel never reaches into node internals. */
+export interface PipelineSearchNode {
+  /** ReactFlow node id — passed straight to `goToNode`. */
+  id: string;
+  /** Display name shown in the result row (e.g. `schema.table`). */
+  label: string;
+  variant: PipelineSearchVariant;
+  /** Blueprint icon name + colour resolved to MATCH the node's actual
+   *  on-canvas glyph — kind + deploy status + custom icon for outputs
+   *  (e.g. a dataset output is `th-add` while pending, `th` once
+   *  deployed; an object_type output uses its custom icon/colour). The
+   *  canvas owns this resolution since it holds the node data. */
+  icon: string;
+  color: string;
+  /** Source nodes render a brand logo image instead of a glyph; when
+   *  set, panels show the image and ignore `icon`. */
+  logo?: string;
+}
+
 export interface PipelineOutputSummary {
   /** ReactFlow node id — use this to focus / scroll the canvas to
    *  the output card when the user clicks one in the panel. */
@@ -150,6 +202,27 @@ interface CanvasContextValue {
    *  — without it, output ids added within the 400ms debounce window
    *  can be missing from BD when the worker validates the request. */
   flushPendingSave: () => Promise<void>;
+  /** Every canvas node, projected for the Search panel. Re-derived
+   *  whenever the node array changes so a fresh search always sees
+   *  the live graph. */
+  searchNodes: PipelineSearchNode[];
+  /** Select a node on the canvas + pan/zoom the viewport onto it.
+   *  Backed by the canvas's "Go to node" handler — the same one the
+   *  Pipeline errors list uses. */
+  goToNode: (nodeId: string) => void;
+  /** Publish the node ids currently matching the Search panel's query
+   *  so the canvas can mark them (amber ring) + dim the rest. The
+   *  panel pushes the live match set on every keystroke and clears it
+   *  (null) when the query empties or the panel unmounts. A render-only
+   *  signal — never persisted into spec.nodes. */
+  setSearchMatches: (nodeIds: string[] | null) => void;
+  /** The File-tree panel's folder/grouping overlay. Read by the panel
+   *  to render folders + per-folder membership. */
+  fileTree: PipelineFileTree;
+  /** Replace the file-tree overlay. The canvas owns the state + folds it
+   *  into the same debounced spec auto-save as nodes/edges, so folder
+   *  creates + drag-drops persist. */
+  setFileTree: (next: PipelineFileTree) => void;
 }
 
 const PipelineCanvasContext = createContext<CanvasContextValue | null>(null);
@@ -162,6 +235,11 @@ export function PipelineCanvasProvider({
   updateOutputData,
   upstreamSchemas,
   flushPendingSave,
+  searchNodes,
+  goToNode,
+  setSearchMatches,
+  fileTree,
+  setFileTree,
   children,
 }: {
   pipelineId: string;
@@ -171,6 +249,11 @@ export function PipelineCanvasProvider({
   updateOutputData: (outputId: string, patch: OutputDataPatch) => void;
   upstreamSchemas: Map<string, SchemaColumn[]>;
   flushPendingSave: () => Promise<void>;
+  searchNodes: PipelineSearchNode[];
+  goToNode: (nodeId: string) => void;
+  setSearchMatches: (nodeIds: string[] | null) => void;
+  fileTree: PipelineFileTree;
+  setFileTree: (next: PipelineFileTree) => void;
   children: ReactNode;
 }) {
   const outputs = useMemo<PipelineOutputSummary[]>(() => {
@@ -242,9 +325,9 @@ export function PipelineCanvasProvider({
 
   const value = useMemo<CanvasContextValue>(
     () => ({
-      pipelineId, outputs, selectedOutputId, setSelectedOutputId, updateOutputData, upstreamSchemas, flushPendingSave,
+      pipelineId, outputs, selectedOutputId, setSelectedOutputId, updateOutputData, upstreamSchemas, flushPendingSave, searchNodes, goToNode, setSearchMatches, fileTree, setFileTree,
     }),
-    [pipelineId, outputs, selectedOutputId, setSelectedOutputId, updateOutputData, upstreamSchemas, flushPendingSave],
+    [pipelineId, outputs, selectedOutputId, setSelectedOutputId, updateOutputData, upstreamSchemas, flushPendingSave, searchNodes, goToNode, setSearchMatches, fileTree, setFileTree],
   );
 
   return (
@@ -336,4 +419,39 @@ export function useSelectedOutput(): {
     selectedId: ctx.selectedOutputId,
     setSelectedId: ctx.setSelectedOutputId,
   };
+}
+
+/** Live, search-ready list of every node on the canvas. Empty array
+ *  outside the provider so the Search panel stays render-safe. */
+export function usePipelineSearchNodes(): PipelineSearchNode[] {
+  const ctx = useContext(PipelineCanvasContext);
+  return ctx?.searchNodes ?? [];
+}
+
+/** The canvas's "select + centre" action. Returns a no-op outside the
+ *  provider so callers don't have to null-check. */
+export function useGoToNode(): (nodeId: string) => void {
+  const ctx = useContext(PipelineCanvasContext);
+  return ctx?.goToNode ?? (() => { /* no-op outside the provider */ });
+}
+
+/** Push the Search panel's current match set to the canvas so it can
+ *  highlight hits + dim misses. No-op outside the provider. */
+export function useSetSearchMatches(): (nodeIds: string[] | null) => void {
+  const ctx = useContext(PipelineCanvasContext);
+  return ctx?.setSearchMatches ?? (() => { /* no-op outside the provider */ });
+}
+
+/** The File-tree panel's folder/grouping overlay. Empty tree outside the
+ *  provider so the panel stays render-safe. */
+export function usePipelineFileTree(): PipelineFileTree {
+  const ctx = useContext(PipelineCanvasContext);
+  return ctx?.fileTree ?? EMPTY_FILE_TREE;
+}
+
+/** Replace the file-tree overlay (folder creates, renames, drag-drops).
+ *  No-op outside the provider. */
+export function useSetFileTree(): (next: PipelineFileTree) => void {
+  const ctx = useContext(PipelineCanvasContext);
+  return ctx?.setFileTree ?? (() => { /* no-op outside the provider */ });
 }
