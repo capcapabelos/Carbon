@@ -145,7 +145,7 @@
   background: none;
   padding: 0 4px;
   cursor: pointer;
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--ws-text-secondary);
   font-family: inherit;
@@ -205,8 +205,9 @@
   justify-content: center;
   width: 40px;
   height: 34px;
-  border: 1px solid var(--ws-border-strong);
-  border-radius: 4px;
+  /* Profiled like the artifact cards — see .actionBtnChip. */
+  border: 1px solid var(--ws-text-tertiary, rgba(15, 23, 42, 0.4));
+  border-radius: 3px;
   background: var(--ws-bg-elevated);
   box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.6);
   color: var(--ws-text-secondary);
@@ -257,8 +258,10 @@
   gap: 4px;
   width: 40px;
   height: 34px;
-  border-radius: 4px;
-  border: 1px solid var(--ws-border-strong);
+  /* Profiled like the artifact cards — same border colour (--ac-border)
+   * and corner radius (--ac-radius) so the top chrome matches the canvas. */
+  border-radius: 3px;
+  border: 1px solid var(--ws-text-tertiary, rgba(15, 23, 42, 0.4));
   background: var(--ws-bg-elevated);
   box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.6);
   color: var(--ws-text-secondary);
@@ -452,8 +455,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 8px 6px;
+  gap: 6px;
+  padding: 12px 9px;
   flex-shrink: 0;
   background: var(--ws-bg-elevated);
   border-left: 1px solid var(--ws-border-strong);
@@ -465,11 +468,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 36px;
+  height: 36px;
   border: none;
   background: transparent;
-  border-radius: 5px;
+  border-radius: 7px;
   cursor: pointer;
   color: var(--ws-text-tertiary);
 }
@@ -1472,7 +1475,7 @@
   gap: 1px;
   padding: 2px;
   background: var(--ws-bg-elevated);
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 3px;
   box-shadow: 0 3px 10px var(--ws-shadow-heavy), 0 0 0 1px var(--ws-shadow);
   z-index: 10;

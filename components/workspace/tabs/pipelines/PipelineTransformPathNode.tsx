@@ -24,7 +24,7 @@
 
 import React, { memo, useState } from 'react';
 import { Handle, Position, type NodeProps, type Node as FlowNode } from 'reactflow';
-import { usePipelineActions, useHoverIsland } from './pipelineActionsContext';
+import { usePipelineActions, useHoverIsland, useNodeReadMode } from './pipelineActionsContext';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import HoverActionIsland from './HoverActionIsland';
 import ArtifactEditPill from './ArtifactEditPill';
@@ -73,6 +73,7 @@ function PipelineTransformPathNodeImpl({
   const [menuExpanded, setMenuExpanded] = useState(false);
   const actions = usePipelineActions();
   const { openId, setOpenId } = useHoverIsland();
+  const readMode = useNodeReadMode(id);
   const islandOpen = openId === id;
 
   // Action island targets the artifact's OUTPUT dataset — that's
@@ -113,6 +114,7 @@ function PipelineTransformPathNodeImpl({
       <ArtifactCard
         state={data.status}
         selected={selected}
+        readMode={readMode}
         icon={renderIconByName('path', 18, TRANSFORM_COLOR)}
         iconTint={TRANSFORM_TINT}
         iconColor={TRANSFORM_COLOR}

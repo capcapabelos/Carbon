@@ -18,6 +18,7 @@ import {
 } from './TrainingConfigStep';
 import { DEFAULT_RESOURCE_CONFIG } from './ResourceConfigStep';
 import MLModelWizard from './MLModelWizard';
+import { type BrowsedItem } from '@/components/workspace/tabs/modelmanager/FileBrowserModal';
 import MLModelOverview, {
   type TrainingRun,
   type TrainingRunStatus,
@@ -115,6 +116,9 @@ function isRunInFlight(r: TrainingRun): boolean {
 interface MLClassicTabProps {
   userId: string;
   deepState?: Record<string, any>;
+  /** Pre-selected training dataset (BrowsedItem) seeded into the wizard once
+   *  the model artifact is created — e.g. Pipelines "Train in Training Studio". */
+  initialTrainingDataset?: BrowsedItem | null;
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -233,7 +237,7 @@ async function ensureDevScratchModel(): Promise<CreatedMLModel> {
 //     back on top while preserving its in-progress state (CSS-hidden).
 // ─────────────────────────────────────────────────────────────────────
 
-export default function MLClassicTab({ userId, deepState }: MLClassicTabProps) {
+export default function MLClassicTab({ userId, deepState, initialTrainingDataset }: MLClassicTabProps) {
   const { trackRecent } = useWorkspace();
   const [currentModel, setCurrentModel] = useState<CreatedMLModel | null>(null);
   // Local "rich" runs — populated by the wizard submit handler. These
@@ -640,6 +644,7 @@ export default function MLClassicTab({ userId, deepState }: MLClassicTabProps) {
             onConfigurationSaved={handleConfigurationSaved}
             existingVersionNames={configurations.map((c) => c.name)}
             initialConfig={latestConfiguration?.config ?? null}
+            initialTrainingDataset={initialTrainingDataset}
           />
         </div>
       )}

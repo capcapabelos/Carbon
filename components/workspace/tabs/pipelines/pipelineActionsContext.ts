@@ -20,6 +20,7 @@
 
 import { createContext, useContext } from 'react';
 import type { JoinDatasetEntry } from './PipelineJoinPrompt';
+import type { ReadMode } from '@/lib/pipelines/readMode';
 
 // ── Bridge from custom nodes back to the canvas-level modal state ──
 // Custom node types are instantiated by ReactFlow with only the `data`
@@ -135,4 +136,16 @@ export function useHoverIsland(): HoverIslandState {
   // standalone storybooks). Returns a no-op shape so call sites don't
   // need to defend against null on every read.
   return ctx ?? { openId: null, setOpenId: () => {} };
+}
+
+// ── Propagated read mode (computation mode) per node ──────────────────
+// The canvas resolves every artifact's mode from the leaf datasets'
+// requested modes + the DAG topology (see `propagateReadModes`) and
+// exposes the result here. Nodes read their own mode by id to render a
+// consistent indicator — derived, never persisted, so it stays out of
+// node.data / the saved spec.
+export const ReadModeContext = createContext<Map<string, ReadMode>>(new Map());
+
+export function useNodeReadMode(nodeId: string): ReadMode {
+  return useContext(ReadModeContext).get(nodeId) ?? 'snapshot';
 }

@@ -55,6 +55,7 @@ import {
   pkMatchClause,
   pkIdentList,
 } from './projection-sql';
+import { deltaPredicate } from '@/lib/pipelines/incremental';
 
 interface StatRow {
   source_count: number;
@@ -73,7 +74,11 @@ export async function apply(ctx: WriteContext): Promise<WriteResult> {
     upstreamSchema,
     outputSchema,
     output,
+    sourceDelta,
   } = ctx;
+  // Incremental: narrow the source scan to the (low, high] delta ($4/$5)
+  // — the previous-output read ($2) is always full (the merge needs it).
+  const sourceDeltaSql = sourceDelta ? `\n    AND ${deltaPredicate('$1', '$4', '$5')}` : '';
 
   // PK lookup: materialiser already validated that every name in
   // `primaryKeys` exists in `outputSchema`, so `.get(...)!` is safe.
@@ -95,7 +100,7 @@ export async function apply(ctx: WriteContext): Promise<WriteResult> {
     `    row_index AS "__src_row_index__",\n` +
     `    ${sourceProjections}\n` +
     `  FROM dataset_rows\n` +
-    `  WHERE dataset_id = $1\n` +
+    `  WHERE dataset_id = $1${sourceDeltaSql}\n` +
     `),\n` +
     `__final__ AS (\n` +
     `  SELECT\n` +
@@ -162,6 +167,7 @@ export async function apply(ctx: WriteContext): Promise<WriteResult> {
     sourceDatasetId,
     targetDatasetId,
     transactionId,
+    ...(sourceDelta ? [sourceDelta.low, sourceDelta.high] : []),
   ]);
   const stat = res.rows[0] ?? {
     source_count: 0, new_count: 0, preserved_count: 0, inserted_count: 0,

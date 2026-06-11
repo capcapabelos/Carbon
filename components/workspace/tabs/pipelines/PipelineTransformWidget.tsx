@@ -88,18 +88,26 @@ import {
   AGGREGATION_FUNCTIONS,
   coerceAggregations,
   defaultParams,
+  getColumnCanonicalType,
   getColumnGroup,
   getFieldErrors,
   getTransformSpec,
+  isFieldRequired,
+  isFieldVisible,
   isParamsValid,
+  normalizeEnumOptions,
   parseColumnOrLiteral,
+  parseKeyValueList,
+  parseValueList,
+  serializeKeyValueList,
+  serializeValueList,
   type AggregationItem,
   type ColumnOrLiteralValue,
   type FieldSpec,
   type FieldValue,
   type WidgetState,
 } from '@/lib/pipelines/transformSpecs';
-import { validateChainSchema } from '@/lib/pipelines/sqlCompiler';
+import { validateChain, type ProblemReport } from '@/lib/pipelines/sqlCompiler';
 import TransformPickerBody from './TransformPickerBody';
 import EditableArtifactTitle from './EditableArtifactTitle';
 import { UpstreamChip, type UpstreamArtifactKind } from './UpstreamChip';
@@ -243,7 +251,9 @@ export default function PipelineTransformWidget({
         const compileErr = chainCompileErrors.get(w.id) ?? null;
         let errMsg: string | null = compileErr;
         if (!errMsg && wSpec) {
-          const fieldErrs = getFieldErrors(wSpec, w.params, columns);
+          // Phase F3 — position-aware schema, matching the per-widget gate.
+          const wSchema = chain.inputSchemaByWidget.get(w.id) ?? columns;
+          const fieldErrs = getFieldErrors(wSpec, w.params, wSchema);
           const count = Object.keys(fieldErrs).length;
           if (count > 0) {
             errMsg = `${count} field error${count === 1 ? '' : 's'}`;
@@ -324,10 +334,30 @@ export default function PipelineTransformWidget({
   // in the stack. Cheap (text-only compile, no DB roundtrip) and runs
   // on every widget/schema change so the UI can light up the error
   // indicators without waiting for Apply.
-  const chainCompileErrors = useMemo(() => {
-    if (columns.length === 0) return new Map<string, string>();
-    return validateChainSchema(widgets, columns);
+  const chain = useMemo(() => {
+    if (columns.length === 0) {
+      return {
+        compileErrors: new Map<string, string>(),
+        problems: [] as ProblemReport[],
+        inputSchemaByWidget: new Map<string, SchemaColumn[]>(),
+      };
+    }
+    return validateChain(widgets, columns);
   }, [widgets, columns]);
+  const chainCompileErrors = chain.compileErrors;
+
+  // Phase F2 — structured problems grouped per widget, so each card can
+  // render actionable hints + amber warnings (not just a bare error
+  // string) pre-Apply.
+  const problemsByWidget = useMemo(() => {
+    const m = new Map<string, ProblemReport[]>();
+    for (const p of chain.problems) {
+      const arr = m.get(p.widgetId);
+      if (arr) arr.push(p);
+      else m.set(p.widgetId, [p]);
+    }
+    return m;
+  }, [chain]);
 
   // Aggregate per-widget field validation across the stack. Drives
   // the toolbar Apply-all button colour: blue when every widget has
@@ -340,10 +370,14 @@ export default function PipelineTransformWidget({
     for (const w of widgets) {
       const sp = getTransformSpec(w.type);
       if (!sp) continue;
-      if (Object.keys(getFieldErrors(sp, w.params, columns)).length > 0) return true;
+      // Phase F3 — validate each widget against its position-aware
+      // input schema, not the root, so a downstream widget referencing
+      // an upstream-produced column isn't falsely flagged.
+      const wSchema = chain.inputSchemaByWidget.get(w.id) ?? columns;
+      if (Object.keys(getFieldErrors(sp, w.params, wSchema)).length > 0) return true;
     }
     return false;
-  }, [widgets, columns]);
+  }, [widgets, columns, chain]);
 
   const applyAllHasIssues = chainCompileErrors.size > 0 || stackHasFieldErrors;
 
@@ -493,8 +527,12 @@ export default function PipelineTransformWidget({
               <Widget
                 key={w.id}
                 instance={w}
-                columns={columns}
-                compileError={chainCompileErrors.get(w.id) ?? null}
+                // Phase F3 — each widget sees the schema evolved by the
+                // widgets before it (columns an upstream step produced
+                // are pickable here), falling back to the root schema
+                // when the pre-flight couldn't compute it.
+                columns={chain.inputSchemaByWidget.get(w.id) ?? columns}
+                compileProblems={problemsByWidget.get(w.id) ?? []}
                 onChange={(next) => updateWidget(w.id, next)}
                 onRemove={() => removeWidget(w.id)}
                 onPreview={async (snapshot) => {
@@ -555,11 +593,14 @@ export default function PipelineTransformWidget({
 interface WidgetProps {
   instance: WidgetState;
   columns: SchemaColumn[];
-  /** Pre-flight compile error attributed to this widget by
-   *  `validateChainSchema` — covers schema-drift (column dropped
-   *  upstream), missing compiler, malformed expressions, etc. Null
-   *  when the chain compiles cleanly through this widget. */
-  compileError: string | null;
+  /** Phase F2 — the structured problems for this widget (errors +
+   *  warnings + info, each with `actionable` and `severity`), from the
+   *  pre-flight `validateChain`. Covers schema-drift (column dropped
+   *  upstream), missing compiler, type guards, malformed expressions,
+   *  output collisions, etc. Drives the header indicator's rich tooltip
+   *  and amber-vs-red colour. Empty when the chain compiles cleanly
+   *  through this widget. */
+  compileProblems: ProblemReport[];
   onChange: (next: WidgetState) => void;
   onRemove: () => void;
   /** Phase G — runs a read-only preview of the chain up through this
@@ -578,7 +619,7 @@ interface WidgetProps {
   onGenerate: (prompt: string) => Promise<Record<string, unknown>>;
 }
 
-function Widget({ instance, columns, compileError, onChange, onRemove, onPreview, onApply, onGenerate }: WidgetProps) {
+function Widget({ instance, columns, compileProblems, onChange, onRemove, onPreview, onApply, onGenerate }: WidgetProps) {
   const spec = getTransformSpec(instance.type);
 
   // Local handlers just compute the next snapshot and propagate up to
@@ -631,25 +672,61 @@ function Widget({ instance, columns, compileError, onChange, onRemove, onPreview
 
   const allFieldErrors = spec ? getFieldErrors(spec, params, columns) : {};
 
-  // Aggregated error list for the WidgetErrorIndicator. Three signals
-  // all surface here once Apply has been attempted:
-  //   • allFieldErrors  — required-empty / type-mismatch params
-  //   • compileError    — schema drift / chain compile failure
-  //   • previewError    — preview or canvas-commit failure
-  // Stays empty before the first Apply attempt (per the post-Apply
-  // rule). Once the user clicks Apply, anything that goes wrong lights
-  // up the header icon.
-  const aggregatedErrors = useMemo(() => {
-    if (!spec) return [] as string[];
-    if (!showAllErrors && !previewError) return [];
-    const lines: string[] = [];
-    for (const [fieldId, msg] of Object.entries(allFieldErrors)) {
-      lines.push(`${fieldId}: ${msg}`);
+  // Phase F1 — the column an `outputName` field substitutes for `{col}`
+  // in its live preview: the first filled single-column field, else the
+  // first entry of a multi-column field. Best-effort — covers the
+  // single-in/single-out cards that use the `{col}` convention.
+  const boundColumn: string | undefined = (() => {
+    if (!spec) return undefined;
+    for (const f of spec.fields) {
+      if (f.type === 'column') {
+        const v = params[f.id];
+        if (typeof v === 'string' && v) return v;
+      }
     }
-    if (compileError) lines.push(`compile: ${compileError}`);
-    if (previewError) lines.push(`apply: ${previewError}`);
-    return lines;
-  }, [spec, allFieldErrors, showAllErrors, compileError, previewError]);
+    for (const f of spec.fields) {
+      if (f.type === 'columns' || f.type === 'orderedColumns') {
+        const v = params[f.id];
+        if (Array.isArray(v) && v.length > 0 && typeof v[0] === 'string') return v[0];
+      }
+    }
+    return undefined;
+  })();
+
+  // The header issue indicator is APPLY-DRIVEN: it surfaces only once
+  // this widget has been Applied (per-widget or via Apply-all, which
+  // sets `applied` / `localShowAllErrors`) or a preview/commit failed —
+  // `showAllErrors = localShowAllErrors || instance.applied`. A freshly
+  // spawned widget is never in error just for being empty (its
+  // default-seeded fields don't count as "engaged"), and an applied
+  // sibling never contaminates an un-applied one — each widget's gate is
+  // its own. Apply/Apply-all is when errors compile and show.
+  //
+  // F2's richness (structured problems → severity, actionable hint,
+  // labelled field errors) is preserved for WHEN errors do surface.
+  const aggregated = useMemo(() => {
+    type Line = { severity: 'error' | 'warning'; text: string; actionable?: string };
+    if (!spec) return [] as Line[];
+    const labelFor = (id: string) => spec.fields.find((f) => f.id === id)?.label ?? id;
+    const out: Line[] = [];
+    if (showAllErrors || previewError) {
+      for (const [fieldId, msg] of Object.entries(allFieldErrors)) {
+        out.push({ severity: 'error', text: `${labelFor(fieldId)}: ${msg}` });
+      }
+      for (const p of compileProblems) {
+        out.push({
+          severity: p.severity === 'warning' ? 'warning' : 'error',
+          text: p.message,
+          actionable: p.actionable,
+        });
+      }
+    }
+    if (previewError) out.push({ severity: 'error', text: previewError });
+    return out;
+  }, [spec, allFieldErrors, compileProblems, showAllErrors, previewError]);
+
+  const hasError = aggregated.some((a) => a.severity === 'error');
+  const hasWarning = aggregated.length > 0 && !hasError;
 
   // Phase H.3 — Generate AI inline panel state.
   const [generateOpen, setGenerateOpen]       = useState(false);
@@ -771,14 +848,21 @@ function Widget({ instance, columns, compileError, onChange, onRemove, onPreview
         </span>
         <span className={styles.widgetTitle}>{spec.name}</span>
         <span className={styles.widgetSpacer} />
-        {aggregatedErrors.length > 0 && (
+        {aggregated.length > 0 && (
           <Tooltip
             placement="top"
-            maxWidth={320}
+            maxWidth={340}
             content={
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                {aggregatedErrors.map((line, i) => (
-                  <div key={i}>{line}</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {aggregated.map((line, i) => (
+                  <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                    <div style={{ color: line.severity === 'warning' ? '#fbbf24' : undefined }}>
+                      {line.text}
+                    </div>
+                    {line.actionable && (
+                      <div style={{ opacity: 0.7, fontSize: 11 }}>{line.actionable}</div>
+                    )}
+                  </div>
                 ))}
               </div>
             }
@@ -793,9 +877,15 @@ function Widget({ instance, columns, compileError, onChange, onRemove, onPreview
                 onChange({ ...instance, collapsed: false });
                 setLocalShowAllErrors(true);
               }}
-              aria-label={`${aggregatedErrors.length} error${aggregatedErrors.length === 1 ? '' : 's'}`}
+              aria-label={
+                hasError
+                  ? `${aggregated.length} issue${aggregated.length === 1 ? '' : 's'}`
+                  : `${aggregated.length} warning${aggregated.length === 1 ? '' : 's'}`
+              }
             >
-              {renderIconByName('error', 14, '#dc2626')}
+              {hasWarning
+                ? renderIconByName('warning-sign', 14, '#d97706')
+                : renderIconByName('error', 14, '#dc2626')}
             </button>
           </Tooltip>
         )}
@@ -890,7 +980,10 @@ function Widget({ instance, columns, compileError, onChange, onRemove, onPreview
         )}
 
         <div className={styles.fieldList}>
-          {spec.fields.map((field) => {
+          {/* Phase F0 — hide fields whose `visibleWhen` predicate is
+              false; they are also exempt from validation (fieldError
+              returns null) so an irrelevant field never blocks Apply. */}
+          {spec.fields.filter((field) => isFieldVisible(field, params)).map((field) => {
             const errMsg = allFieldErrors[field.id];
             // Phase H.2 + C.5 — required-empty errors stay quiet
             // until the user touches the field or clicks Apply.
@@ -907,7 +1000,7 @@ function Widget({ instance, columns, compileError, onChange, onRemove, onPreview
               >
                 <label className={styles.fieldLabel}>
                   {field.label}
-                  {field.required && <span className={styles.fieldRequired}> *</span>}
+                  {isFieldRequired(field, params) && <span className={styles.fieldRequired}> *</span>}
                 </label>
                 <div className={styles.fieldControl}>
                   {/* @contract: C3 — DO NOT pass `disabled={applied}` here.
@@ -919,6 +1012,7 @@ function Widget({ instance, columns, compileError, onChange, onRemove, onPreview
                     value={params[field.id] ?? null}
                     onChange={(v) => handleParamChange(field.id, v)}
                     columns={columns}
+                    boundColumn={boundColumn}
                     invalid={showError}
                   />
                   {showError ? (
@@ -1044,26 +1138,39 @@ interface FieldRendererProps {
   value: FieldValue;
   onChange: (value: FieldValue) => void;
   columns: SchemaColumn[];
+  /** Phase F1 — the column an `outputName` field substitutes for `{col}`
+   *  in its live preview. */
+  boundColumn?: string;
   disabled?: boolean;
   invalid?: boolean;
 }
 
-function FieldRenderer({ field, value, onChange, columns, disabled, invalid }: FieldRendererProps) {
+function FieldRenderer({ field, value, onChange, columns, boundColumn, disabled, invalid }: FieldRendererProps) {
   switch (field.type) {
     case 'column':
       return <ColumnPicker field={field} value={value as string | null} onChange={onChange} columns={columns} disabled={disabled} invalid={invalid} />;
     case 'columns':
       return <ColumnsPicker field={field} value={(value as string[]) ?? []} onChange={onChange} columns={columns} disabled={disabled} invalid={invalid} />;
+    case 'orderedColumns':
+      return <OrderedColumnsInput field={field} value={(value as string[]) ?? []} onChange={onChange} columns={columns} disabled={disabled} invalid={invalid} />;
     case 'enum':
       return <EnumSelect field={field} value={value as string | null} onChange={onChange} disabled={disabled} invalid={invalid} />;
+    case 'toggle':
+      return <ToggleInput field={field} value={(value as string) ?? ''} onChange={onChange} disabled={disabled} />;
     case 'text':
       return <TextInput field={field} value={(value as string) ?? ''} onChange={onChange} disabled={disabled} invalid={invalid} />;
+    case 'outputName':
+      return <OutputNameInput field={field} value={(value as string) ?? ''} onChange={onChange} columns={columns} boundColumn={boundColumn} disabled={disabled} invalid={invalid} />;
     case 'number':
       return <NumberInput field={field} value={value as number | null} onChange={onChange} disabled={disabled} invalid={invalid} />;
     case 'expression':
       return <ExpressionInput field={field} value={(value as string) ?? ''} onChange={onChange} disabled={disabled} invalid={invalid} />;
     case 'pattern':
       return <PatternInput field={field} value={(value as string) ?? ''} onChange={onChange} disabled={disabled} invalid={invalid} />;
+    case 'valueList':
+      return <ValueListInput field={field} value={(value as string) ?? '[]'} onChange={onChange} disabled={disabled} invalid={invalid} />;
+    case 'keyValueList':
+      return <KeyValueListInput field={field} value={(value as string) ?? '{}'} onChange={onChange} disabled={disabled} invalid={invalid} />;
     case 'aggregationList':
       return <AggregationListInput value={(value as AggregationItem[]) ?? []} onChange={onChange} columns={columns} disabled={disabled} />;
     case 'columnOrLiteral':
@@ -1071,13 +1178,22 @@ function FieldRenderer({ field, value, onChange, columns, disabled, invalid }: F
   }
 }
 
-// Filter columns by the field's `acceptsGroups` (when declared).
+// Filter columns by the field's `acceptsGroups` (group level) and
+// `acceptsTypes` (sub-group precision, e.g. integer-family only). Phase
+// F0 activates acceptsTypes in the picker — previously it was declared
+// on specs but ignored here, so wrong columns were offered.
 function filterColumns(columns: SchemaColumn[], field: FieldSpec): SchemaColumn[] {
-  if (!field.acceptsGroups || field.acceptsGroups.length === 0) return columns;
-  return columns.filter((c) => {
-    const group = getColumnGroup(c.type);
-    return group !== null && field.acceptsGroups!.includes(group);
-  });
+  let out = columns;
+  if (field.acceptsGroups && field.acceptsGroups.length > 0) {
+    out = out.filter((c) => {
+      const group = getColumnGroup(c.type);
+      return group !== null && field.acceptsGroups!.includes(group);
+    });
+  }
+  if (field.acceptsTypes && field.acceptsTypes.length > 0) {
+    out = out.filter((c) => field.acceptsTypes!.includes(getColumnCanonicalType(c.type)));
+  }
+  return out;
 }
 
 // ── ColumnPicker (single) ─────────────────────────────────────────
@@ -1212,6 +1328,12 @@ function EnumSelect({
   disabled?: boolean;
   invalid?: boolean;
 }) {
+  const opts = normalizeEnumOptions(field);
+  // Phase F0 — a field that carries a `default` is never legitimately
+  // empty (defaultParams seeds it), so suppress the synthetic blank
+  // "Choose…" option that previously let users clear it into a phantom
+  // unset state the compiler silently resolved to the default.
+  const showEmpty = field.default === undefined;
   return (
     <select
       className={`${styles.select} ${invalid ? styles.controlInvalid : ''}`}
@@ -1219,11 +1341,347 @@ function EnumSelect({
       onChange={(e) => onChange(e.target.value || null)}
       disabled={disabled}
     >
-      <option value="">{field.placeholder ?? 'Choose…'}</option>
-      {(field.options ?? []).map((opt) => (
-        <option key={opt} value={opt}>{opt}</option>
+      {showEmpty && <option value="">{field.placeholder ?? 'Choose…'}</option>}
+      {opts.map((opt) => (
+        <option key={opt.value} value={opt.value}>{opt.label}</option>
       ))}
     </select>
+  );
+}
+
+// ── ToggleInput (Phase F1) ────────────────────────────────────────
+// Two-state switch over options[0] (on) / options[1] (off). Stores the
+// SAME string values the Yes/No enum did, so the compiler is unchanged.
+
+function ToggleInput({
+  field, value, onChange, disabled,
+}: {
+  field: FieldSpec;
+  value: string;
+  onChange: (v: FieldValue) => void;
+  disabled?: boolean;
+}) {
+  const opts = normalizeEnumOptions(field);
+  const on = opts[0] ?? { value: 'Yes', label: 'Yes' };
+  const off = opts[1] ?? { value: 'No', label: 'No' };
+  const checked = value === on.value;
+  return (
+    <label className={`${styles.toggleWrap} ${disabled ? styles.toggleWrapDisabled : ''}`}>
+      <input
+        type="checkbox"
+        className={styles.toggleCheckbox}
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked ? on.value : off.value)}
+        disabled={disabled}
+      />
+      <span className={`${styles.toggleTrack} ${checked ? styles.toggleTrackOn : ''}`}>
+        <span className={styles.toggleThumb} />
+      </span>
+      <span className={styles.toggleStateLabel}>{checked ? on.label : off.label}</span>
+    </label>
+  );
+}
+
+// ── OutputNameInput (Phase F1) ────────────────────────────────────
+// Text input + live resolved-name preview ({col} substitution) + an
+// inline collision hint when the resolved name clashes with an input
+// column. Same persisted value (a string) as the plain `text` output
+// fields it replaces. Collision is a visual hint here; F2 wires it into
+// the Apply gate (the compiler already blocks it as OUTPUT_COLLISION).
+
+function OutputNameInput({
+  field, value, onChange, columns, boundColumn, disabled, invalid,
+}: {
+  field: FieldSpec;
+  value: string;
+  onChange: (v: FieldValue) => void;
+  columns: SchemaColumn[];
+  boundColumn?: string;
+  disabled?: boolean;
+  invalid?: boolean;
+}) {
+  const resolved = useMemo(
+    () => (boundColumn ? value.replace(/\{col\}/g, boundColumn) : value),
+    [value, boundColumn],
+  );
+  const showsResolved = value.includes('{col}') && !!boundColumn;
+  const collision = resolved.trim() !== '' && columns.some((c) => c.name === resolved);
+  return (
+    <div className={styles.outputNameWrap}>
+      <input
+        type="text"
+        className={`${styles.input} ${(invalid || collision) ? styles.controlInvalid : ''}`}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={field.placeholder ?? 'output_column_name'}
+        disabled={disabled}
+        spellCheck={false}
+      />
+      {collision ? (
+        <div className={styles.outputNameCollision}>
+          “{resolved}” already exists in the input — pick another name
+        </div>
+      ) : showsResolved ? (
+        <div className={styles.outputNamePreview}>→ {resolved}</div>
+      ) : null}
+    </div>
+  );
+}
+
+// ── ValueListInput (Phase F1) ─────────────────────────────────────
+// Chips editor that PRESERVES the persisted JSON-array string of the
+// `expression` fields it replaces (Is in, Create null value, Pivot
+// values, path lists, …). Type a value + Enter to add. Unparseable
+// legacy JSON degrades to a raw text input so no data is lost.
+
+function ValueListInput({
+  field, value, onChange, disabled, invalid,
+}: {
+  field: FieldSpec;
+  value: string;
+  onChange: (v: FieldValue) => void;
+  disabled?: boolean;
+  invalid?: boolean;
+}) {
+  const items = parseValueList(value);
+  const [draft, setDraft] = useState('');
+
+  if (items === null) {
+    // Malformed JSON — let the user repair it as text rather than
+    // silently discarding their input.
+    return (
+      <input
+        type="text"
+        className={`${styles.input} ${styles.controlInvalid}`}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={disabled}
+        spellCheck={false}
+      />
+    );
+  }
+
+  const add = () => {
+    const t = draft.trim();
+    if (t === '') return;
+    onChange(serializeValueList([...items, t]));
+    setDraft('');
+  };
+  const remove = (i: number) => onChange(serializeValueList(items.filter((_, idx) => idx !== i)));
+
+  return (
+    <div className={`${styles.colsPickerChips} ${invalid ? styles.controlInvalid : ''}`}>
+      {items.map((it, i) => (
+        <span key={`${it}_${i}`} className={styles.colChip}>
+          <span>{it === '' ? '∅' : it}</span>
+          {!disabled && (
+            <button type="button" className={styles.colChipRemove} onClick={() => remove(i)} aria-label={`Remove ${it}`}>
+              <X size={10} />
+            </button>
+          )}
+        </span>
+      ))}
+      {!disabled && (
+        <input
+          type="text"
+          className={styles.valueListDraft}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }}
+          onBlur={add}
+          placeholder={items.length === 0 ? (field.placeholder ?? 'Type a value, press Enter') : 'Add…'}
+          spellCheck={false}
+        />
+      )}
+    </div>
+  );
+}
+
+// ── KeyValueListInput (Phase F1) ──────────────────────────────────
+// from→to row editor preserving the persisted JSON-object string of the
+// `expression` fields it replaces (Map values, Rename columns). Local
+// row state is bridged to the object so transient empty/duplicate keys
+// while typing don't collapse; re-syncs when an external value lands.
+
+function KeyValueListInput({
+  field, value, onChange, disabled, invalid,
+}: {
+  field: FieldSpec;
+  value: string;
+  onChange: (v: FieldValue) => void;
+  disabled?: boolean;
+  invalid?: boolean;
+}) {
+  const parsed = parseKeyValueList(value);
+  const [rows, setRows] = useState<Array<[string, string]>>(() => parsed ?? []);
+  const lastSerialized = useRef(value);
+
+  useEffect(() => {
+    if (value !== lastSerialized.current) {
+      const p = parseKeyValueList(value);
+      if (p) { setRows(p); lastSerialized.current = value; }
+    }
+  }, [value]);
+
+  if (parsed === null) {
+    return (
+      <textarea
+        className={`${styles.expression} ${styles.controlInvalid}`}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        rows={2}
+        disabled={disabled}
+        spellCheck={false}
+      />
+    );
+  }
+
+  const commit = (next: Array<[string, string]>) => {
+    setRows(next);
+    const s = serializeKeyValueList(next);
+    lastSerialized.current = s;
+    onChange(s);
+  };
+  const keys = rows.map(([k]) => k.trim());
+
+  return (
+    <div className={`${styles.kvList} ${invalid ? styles.controlInvalid : ''}`}>
+      {rows.map(([k, v], i) => {
+        const dup = k.trim() !== '' && keys.indexOf(k.trim()) !== i;
+        return (
+          <div className={styles.kvRow} key={i}>
+            <input
+              type="text"
+              className={`${styles.input} ${dup ? styles.controlInvalid : ''}`}
+              value={k}
+              onChange={(e) => commit(rows.map((r, idx) => (idx === i ? [e.target.value, r[1]] : r)))}
+              placeholder={field.placeholder ?? 'from'}
+              disabled={disabled}
+              spellCheck={false}
+            />
+            <span className={styles.kvArrow}>→</span>
+            <input
+              type="text"
+              className={styles.input}
+              value={v}
+              onChange={(e) => commit(rows.map((r, idx) => (idx === i ? [r[0], e.target.value] : r)))}
+              placeholder="to"
+              disabled={disabled}
+              spellCheck={false}
+            />
+            {!disabled && (
+              <button type="button" className={styles.kvRemove} onClick={() => commit(rows.filter((_, idx) => idx !== i))} aria-label="Remove mapping">
+                <X size={11} />
+              </button>
+            )}
+          </div>
+        );
+      })}
+      {!disabled && (
+        <button type="button" className={styles.colsPickerAdd} onClick={() => commit([...rows, ['', '']])}>
+          <Plus size={11} />
+          <span>Add mapping</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ── OrderedColumnsInput (Phase F1) ────────────────────────────────
+// Multi-column picker where order is semantic (Coalesce priority,
+// Concatenate order, Rollup hierarchy). Same string[] value as
+// `columns`; adds numbered chips with up/down reordering.
+
+function OrderedColumnsInput({
+  field, value, onChange, columns, disabled, invalid,
+}: {
+  field: FieldSpec;
+  value: string[];
+  onChange: (v: FieldValue) => void;
+  columns: SchemaColumn[];
+  disabled?: boolean;
+  invalid?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const opts = useMemo(() => filterColumns(columns, field), [columns, field]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [open]);
+
+  const toggle = (name: string) => {
+    const next = value.includes(name) ? value.filter((n) => n !== name) : [...value, name];
+    onChange(next);
+  };
+  const remove = (name: string) => onChange(value.filter((n) => n !== name));
+  const move = (i: number, dir: -1 | 1) => {
+    const j = i + dir;
+    if (j < 0 || j >= value.length) return;
+    const next = [...value];
+    [next[i], next[j]] = [next[j], next[i]];
+    onChange(next);
+  };
+
+  return (
+    <div className={styles.colsPicker} ref={ref}>
+      <div className={`${styles.orderedChips} ${invalid ? styles.controlInvalid : ''}`}>
+        {value.map((name, i) => (
+          <span key={name} className={styles.orderedChip}>
+            <span className={styles.orderedRank}>{i + 1}</span>
+            <span className={styles.orderedName}>{name}</span>
+            {!disabled && (
+              <span className={styles.orderedBtns}>
+                <button type="button" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Move ${name} up`}>
+                  <ChevronUp size={11} />
+                </button>
+                <button type="button" disabled={i === value.length - 1} onClick={() => move(i, 1)} aria-label={`Move ${name} down`}>
+                  <ChevronDown size={11} />
+                </button>
+                <button type="button" onClick={() => remove(name)} aria-label={`Remove ${name}`}>
+                  <X size={10} />
+                </button>
+              </span>
+            )}
+          </span>
+        ))}
+        {!disabled && (
+          <button type="button" className={styles.colsPickerAdd} onClick={() => setOpen((v) => !v)}>
+            <Plus size={11} />
+            <span>{value.length === 0 ? 'Select columns' : 'Add'}</span>
+            <ChevronDown size={10} />
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className={styles.colsDropdown}>
+          {opts.length === 0 ? (
+            <div className={styles.colsDropdownEmpty}>No matching columns.</div>
+          ) : (
+            opts.map((c) => {
+              const selected = value.includes(c.name);
+              return (
+                <button
+                  key={c.name}
+                  type="button"
+                  className={`${styles.colsDropdownItem} ${selected ? styles.colsDropdownItemActive : ''}`}
+                  onClick={() => toggle(c.name)}
+                >
+                  <input type="checkbox" checked={selected} readOnly />
+                  <span className={styles.colsDropdownName}>{c.name}</span>
+                  <span className={styles.colsDropdownType}>{c.type}</span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -1271,6 +1729,11 @@ function NumberInput({
         onChange(v === '' ? null : Number(v));
       }}
       placeholder={field.placeholder}
+      // Phase F0 — advertise the numeric domain so the browser stepper
+      // and inline fieldError agree (integer ⇒ step 1 unless overridden).
+      min={field.min}
+      max={field.max}
+      step={field.step ?? (field.integer ? 1 : undefined)}
       disabled={disabled}
     />
   );

@@ -35,6 +35,7 @@
 import React from 'react';
 import { Loader2 } from 'lucide-react';
 import { renderIconByName } from '../../modelmanager/objecttype/IconColorPicker';
+import type { ReadMode } from '@/lib/pipelines/readMode';
 import styles from './artifactCard.module.css';
 
 export type ArtifactCardState =
@@ -95,6 +96,11 @@ export interface ArtifactCardProps {
    *  (typed as ReactNode) so this module stays free of ReactFlow
    *  type imports. */
   handles?: React.ReactNode;
+
+  /** Propagated computation mode for this artifact. `incremental`
+   *  renders a small footer pill so the whole DAG reads consistently;
+   *  `snapshot` (the default) renders nothing to avoid clutter. */
+  readMode?: ReadMode;
 }
 
 function footerClassForState(state: ArtifactCardState): string {
@@ -120,7 +126,7 @@ function defaultBadgeForState(state: ArtifactCardState): React.ReactNode | null 
       // mark looks deliberate, not stamped over the artifact.
       return (
         <span className={`${styles.badge} ${styles.badgeError}`}>
-          {renderIconByName('error', 18, '#ef4444')}
+          {renderIconByName('error', 18, '#b91c1c')}
         </span>
       );
     case 'warning':
@@ -163,10 +169,12 @@ export function ArtifactCard({
   interactive,
   compact,
   handles,
+  readMode,
 }: ArtifactCardProps) {
   const isInteractive = interactive ?? (!!onClick || !!onDoubleClick);
   const hasIcon = icon !== null && icon !== undefined;
-  const hasMeta = meta !== null && meta !== undefined;
+  const incremental = readMode === 'incremental';
+  const hasMeta = (meta !== null && meta !== undefined) || incremental;
   const hasHandleRows = !!handleRows;
   const headerOnly = !hasMeta && !hasHandleRows;
 
@@ -222,8 +230,15 @@ export function ArtifactCard({
       </div>
 
       {hasMeta && (
-        <div className={`${styles.footer} ${footerClassForState(state)}`}>
-          {meta}
+        <div className={`${styles.footer} ${footerClassForState(state)}${incremental ? ` ${styles.footerRow}` : ''}`}>
+          {incremental ? (
+            <>
+              {(meta !== null && meta !== undefined) && <span className={styles.footerText}>{meta}</span>}
+              <span className={styles.readModePill} title="Incremental computation — propagated from this artifact's inputs">
+                Incremental
+              </span>
+            </>
+          ) : meta}
         </div>
       )}
 

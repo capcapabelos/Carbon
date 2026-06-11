@@ -6,7 +6,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { describe, expect, it } from 'vitest';
-import { compileStack, getCompiler, validateChainSchema, type SchemaColumn } from './sqlCompiler';
+import { compileStack, getCompiler, validateChain, validateChainSchema, type SchemaColumn } from './sqlCompiler';
 import type { WidgetState } from './transformSpecs';
 
 // ── Fixtures ─────────────────────────────────────────────────────
@@ -719,13 +719,15 @@ describe('Q.String iteration — Foundry parity additions', () => {
     expect(out.outputSchema.at(-1)?.type).toBe('Boolean');
   });
 
-  it('Ends with uses LIKE with right anchor', () => {
+  it('Ends with compares the right-hand slice (literal-safe, no LIKE wildcards)', () => {
     const fn = getCompiler('Ends with')!;
     const out = fn(
       widget('Ends with', { column: 'email', suffix: '@gmail.com', output: 'is_gmail' }),
       't0', stringSchema,
     );
-    expect(out.sql).toContain(`("email" LIKE '%' || '@gmail.com')`);
+    // F4 — `RIGHT(col, LENGTH(suffix)) = suffix` treats the suffix as a
+    // literal; the old `LIKE '%' || suffix` let `%`/`_` act as wildcards.
+    expect(out.sql).toContain(`(RIGHT("email", LENGTH('@gmail.com')) = '@gmail.com')`);
   });
 
   it('String contains case-sensitive uses POSITION', () => {
@@ -879,13 +881,15 @@ describe('Numeric compilers', () => {
     expect(out.sql).toContain('("age" + "spend") AS "total"');
   });
 
-  it('Divide guards with NULLIF', () => {
+  it('Divide casts to numeric and guards with NULLIF', () => {
     const fn = getCompiler('Divide')!;
     const out = fn(
       widget('Divide', { numerator: 'spend', denominator: 'age', output: 'spend_per_year' }),
       't0', customers,
     );
-    expect(out.sql).toContain('("spend" / NULLIF("age", 0))');
+    // F4 — ::numeric on the numerator so Integer/Integer isn't truncated
+    // by Postgres integer division while we declare the output Decimal.
+    expect(out.sql).toContain('("spend"::numeric / NULLIF("age", 0))');
   });
 
   it('Modulo refuses zero divisor', () => {
@@ -1396,7 +1400,7 @@ describe('JSONB lambda — Array filter / All / Any', () => {
       }),
       't0', orders,
     );
-    expect(out.sql).toContain(`__e->>'label' = 'x is here'`);
+    expect(out.sql).toContain(`(__e->>'label') = 'x is here'`);
   });
 });
 
@@ -2984,7 +2988,7 @@ describe('Q.Date Phase C — Extract date part (generic)', () => {
 });
 
 describe('Q.Date Phase D — Change timestamp time zone', () => {
-  it('emits the canonical AT TIME ZONE x AT TIME ZONE y idiom', () => {
+  it('emits a single AT TIME ZONE for a zone-aware (timestamptz) column', () => {
     const fn = getCompiler('Change timestamp time zone')!;
     const out = fn(
       widget('Change timestamp time zone', {
@@ -2992,8 +2996,12 @@ describe('Q.Date Phase D — Change timestamp time zone', () => {
       }),
       't0', events,
     );
+    // F4 — event_at is `Timestamp` (timestamptz). The instant is
+    // absolute, so expressing it in another zone is a SINGLE AT TIME
+    // ZONE; the old double form re-anchored the wall time and SHIFTED
+    // the actual instant. `from` is irrelevant for a zone-aware input.
     expect(out.sql).toBe(
-      `  SELECT *, (("event_at" AT TIME ZONE 'UTC') AT TIME ZONE 'America/New_York') AS "event_ny"\n  FROM t0`,
+      `  SELECT *, ("event_at" AT TIME ZONE 'America/New_York') AS "event_ny"\n  FROM t0`,
     );
   });
 
@@ -3110,8 +3118,12 @@ describe('Q.Geospatial Phase B — distance / bearing', () => {
     // Phase 4 — wrapped in `CASE WHEN NOT ST_Equals(...) THEN ...
     // ELSE NULL END` so identical points yield NULL instead of a
     // runtime "cannot compute azimuth on identical points" error.
+    // F4 — ST_Azimuth on ::geography gives the true great-circle bearing;
+    // the old ::geometry form measured a planar angle in lon/lat degree
+    // space (wrong away from the equator). The identical-point guard
+    // stays on ::geometry (ST_Equals is a planar predicate, fine here).
     expect(out.sql).toContain(
-      `MOD(degrees(ST_Azimuth("point"::geometry, "point2"::geometry)) + 360, 360)`,
+      `MOD(degrees(ST_Azimuth("point"::geography, "point2"::geography)) + 360, 360)`,
     );
     expect(out.sql).toContain(`NOT ST_Equals("point"::geometry, "point2"::geometry)`);
     expect(out.outputSchema.find((c) => c.name === 'b')?.type).toBe('Decimal');
@@ -3649,7 +3661,7 @@ describe('Q.Series Phase C — Cumulative + shift family', () => {
     );
   });
 
-  it('Percentage change wraps with NULLIF for divide-by-zero safety', () => {
+  it('Percentage change casts to numeric and wraps with NULLIF', () => {
     const fn = getCompiler('Percentage change')!;
     const out = fn(
       widget('Percentage change', {
@@ -3658,8 +3670,10 @@ describe('Q.Series Phase C — Cumulative + shift family', () => {
       }),
       't0', series,
     );
+    // F4 — ::numeric on BOTH sides of the division, so an integer-family
+    // revenue column reports a real fraction instead of integer-divided 0.
     expect(out.sql).toContain(
-      `(("revenue" - LAG("revenue", 1) OVER (ORDER BY "event_at")) / NULLIF(LAG("revenue", 1) OVER (ORDER BY "event_at"), 0)) AS "rev_pct"`,
+      `(("revenue" - LAG("revenue", 1) OVER (ORDER BY "event_at"))::numeric / NULLIF(LAG("revenue", 1) OVER (ORDER BY "event_at"), 0)::numeric) AS "rev_pct"`,
     );
   });
 
@@ -3890,8 +3904,10 @@ describe('Q.Cyber — IPv6 to canonical format', () => {
       widget('IPv6 to canonical format', { column: 'addr', output: 'addr_canon' }),
       't0', network,
     );
+    // F4 — gate on family = 6 so an IPv4 string isn't passed through
+    // unchanged by a card named "IPv6 to canonical format".
     expect(out.sql).toBe(
-      `  SELECT *, CASE WHEN pg_input_is_valid("addr"::text, 'inet') THEN ("addr"::inet)::text ELSE NULL END AS "addr_canon"\n  FROM t0`,
+      `  SELECT *, CASE WHEN pg_input_is_valid("addr"::text, 'inet') AND family("addr"::inet) = 6 THEN ("addr"::inet)::text ELSE NULL END AS "addr_canon"\n  FROM t0`,
     );
     expect(out.outputSchema.find((c) => c.name === 'addr_canon')?.type).toBe('String');
   });
@@ -4170,25 +4186,28 @@ describe('Q.Binary Phase A — bit shifts', () => {
 });
 
 describe('Q.Binary Phase B — hex codecs', () => {
-  it('Encode hex casts source to bytea so String columns work transparently', () => {
+  it('Encode hex encodes a String column over its UTF-8 bytes (convert_to)', () => {
     const fn = getCompiler('Encode hex')!;
     const out = fn(
       widget('Encode hex', { column: 'token', output: 'token_hex' }),
       't0', blobs,
     );
+    // F4 — convert_to(col, 'UTF8') is the real byte view; the old
+    // `col::bytea` was an I/O reparse that aborted on backslashes and
+    // mis-encoded '\x…'-prefixed strings.
     expect(out.sql).toBe(
-      `  SELECT *, ENCODE("token"::bytea, 'hex') AS "token_hex"\n  FROM t0`,
+      `  SELECT *, ENCODE(convert_to("token", 'UTF8'), 'hex') AS "token_hex"\n  FROM t0`,
     );
     expect(out.outputSchema.find((c) => c.name === 'token_hex')?.type).toBe('String');
   });
 
-  it('Encode hex on a Binary column keeps the same SQL (cast is no-op at runtime)', () => {
+  it('Encode hex on a Binary column passes the bytea straight to ENCODE', () => {
     const fn = getCompiler('Encode hex')!;
     const out = fn(
       widget('Encode hex', { column: 'payload', output: 'payload_hex' }),
       't0', blobs,
     );
-    expect(out.sql).toContain(`ENCODE("payload"::bytea, 'hex') AS "payload_hex"`);
+    expect(out.sql).toContain(`ENCODE("payload", 'hex') AS "payload_hex"`);
   });
 
   it('Decode hex parses a hex string back to Binary', () => {
@@ -4697,9 +4716,12 @@ describe('Phase 3 — type inference for literals (Add constant / If condition /
 
   it('If condition — same-typed THEN/ELSE infer Integer output', () => {
     const fn = getCompiler('If condition')!;
+    // Uses the safe column/operator/value predicate (the raw-`expression`
+    // form was removed for SQL-injection safety).
     const out = fn(
       widget('If condition', {
-        expression: '"price" > 100', then_value: '1', else_value: '0', output: 'flag',
+        column: 'price', operator: '>', value: '100',
+        then_value: '1', else_value: '0', output: 'flag',
       }),
       't0', phase3Schema,
     );
@@ -4711,7 +4733,8 @@ describe('Phase 3 — type inference for literals (Add constant / If condition /
     const fn = getCompiler('If condition')!;
     const out = fn(
       widget('If condition', {
-        expression: '"price" > 100', then_value: '42', else_value: 'cheap', output: 'flag',
+        column: 'price', operator: '>', value: '100',
+        then_value: '42', else_value: 'cheap', output: 'flag',
       }),
       't0', phase3Schema,
     );
@@ -5641,9 +5664,13 @@ describe('Phase 8 — capability snapshot (every cap-gated transform is gated)',
 
   const capGatedTransforms = TRANSFORMS.filter((t) => !!t.requiresCapability);
 
-  it('snapshot: exactly 22 transforms declare a requiresCapability tag', () => {
-    expect(capGatedTransforms.length).toBe(22);
+  it('snapshot: exactly 24 transforms declare a requiresCapability tag', () => {
+    expect(capGatedTransforms.length).toBe(24);
   });
+
+  // pg13-gated transforms need a runtime BELOW 13 to trigger the gate
+  // (OLD_PG is exactly 13, which satisfies pg13 but not pg14).
+  const VERY_OLD_PG: RuntimeCapabilities = { postgis: true, pgcrypto: true, pgVersion: 12 };
 
   it.each(capGatedTransforms.map((t) => [t.name, t.requiresCapability!] as [string, CapabilityKey]))(
     'gate fires for %s when its required cap is missing',
@@ -5652,6 +5679,7 @@ describe('Phase 8 — capability snapshot (every cap-gated transform is gated)',
       const missingCaps =
         required === 'postgis'  ? NO_POSTGIS  :
         required === 'pgcrypto' ? NO_PGCRYPTO :
+        required === 'pg13'     ? VERY_OLD_PG :
                                   OLD_PG;
       const compiled = compileStack([widgetState], 't0', phase8Schema, { capabilities: missingCaps });
       const cap = compiled.problems.find((p) => p.code === 'MISSING_CAPABILITY');
@@ -5708,5 +5736,170 @@ describe('Phase 8 — every ProblemCode has at least one test that emits it', ()
       if (!re.test(allSources)) missing.push(code);
     }
     expect(missing, `ProblemCodes without a test reference: ${missing.join(', ')}`).toEqual([]);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// Phase F0 — compileStack fills empty (''/null) params that carry a
+// spec default before compiling, so clearing a templated field no
+// longer trips a phantom MISSING_PARAM (the per-compiler
+// `params.output ?? default` only caught nullish, never '').
+// ═══════════════════════════════════════════════════════════════════
+
+describe('compileStack — Phase F0 default normalisation', () => {
+  it('a cleared output field falls back to its spec default instead of MISSING_PARAM', () => {
+    // 'Lower case' has output default '{col}_lower'. Clearing it to ''
+    // must NOT error — the default is substituted and compiled.
+    const out = compileStack(
+      [widget('Lower case', { column: 'country', output: '' })],
+      '__src__',
+      customers,
+      { requireApplied: false },
+    );
+    expect(out.compileErrors.size).toBe(0);
+    expect(out.sql).toContain('country_lower');
+    expect(out.outputSchema.some((c) => c.name === 'country_lower')).toBe(true);
+  });
+
+  it('an explicit output name still wins over the default', () => {
+    const out = compileStack(
+      [widget('Lower case', { column: 'country', output: 'lc' })],
+      '__src__',
+      customers,
+      { requireApplied: false },
+    );
+    expect(out.compileErrors.size).toBe(0);
+    expect(out.outputSchema.some((c) => c.name === 'lc')).toBe(true);
+  });
+
+  it('does NOT fabricate a value for a required field that has no default', () => {
+    // 'Rename column' new_name is required with no default — an empty
+    // value must still surface an error, not be silently filled.
+    const out = compileStack(
+      [widget('Rename column', { column: 'country', new_name: '' })],
+      '__src__',
+      customers,
+      { requireApplied: false },
+    );
+    expect(out.compileErrors.size).toBe(1);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// Phase F2 — validateChain exposes structured problems (code, severity,
+// actionable) per widget, not just the legacy message Map, so the UI
+// can render actionable hints + warnings pre-Apply.
+// ═══════════════════════════════════════════════════════════════════
+
+describe('validateChain — Phase F2 structured problems', () => {
+  it('returns the same widget id keys as the legacy compileErrors Map, with codes + actionable', () => {
+    const w = widget('Rename column', { column: 'country', new_name: 'id' }); // collides with existing 'id'
+    const { compileErrors, problems } = validateChain([w], customers);
+    expect(compileErrors.size).toBe(1);
+    expect(problems.length).toBeGreaterThan(0);
+    const p = problems.find((x) => x.widgetId === w.id)!;
+    expect(p.code).toBe('OUTPUT_COLLISION');
+    expect(p.severity).toBe('error');
+    expect(p.actionable).toBeTruthy();
+  });
+
+  it('a clean chain yields no problems', () => {
+    const { problems } = validateChain(
+      [widget('Lower case', { column: 'country', output: 'c_lower' })],
+      customers,
+    );
+    expect(problems).toEqual([]);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// Phase F3 — position-aware input schema. Each widget's input schema is
+// the chain evolved by the widgets before it, so a column produced
+// upstream (e.g. a Boolean from Equals) is visible to a downstream
+// widget — unblocking compose-then-combine for the Boolean family.
+// ═══════════════════════════════════════════════════════════════════
+
+describe('compileStack — Phase F3 position-aware input schema', () => {
+  it('a downstream widget sees a column produced upstream (Boolean compose unblocked)', () => {
+    const w1 = widget('Equals', {
+      left: 'country',
+      right: { kind: 'literal', value: 'ES', literalType: 'String' },
+      output: 'is_es',
+    });
+    const w2 = widget('And', { columns: ['is_es'], output: 'flag' });
+    const { inputSchemaByWidget, compileErrors } = validateChain([w1, w2], customers);
+
+    // w1 reads the root schema — `is_es` doesn't exist yet.
+    expect(inputSchemaByWidget.get(w1.id)!.some((c) => c.name === 'is_es')).toBe(false);
+    // w2 reads the schema AFTER Equals — `is_es` (Boolean) is present,
+    // so And's Boolean-only picker can offer it.
+    const w2In = inputSchemaByWidget.get(w2.id)!;
+    expect(w2In.find((c) => c.name === 'is_es')?.type).toBe('Boolean');
+    // …and the whole chain compiles cleanly end-to-end.
+    expect(compileErrors.size).toBe(0);
+  });
+
+  it('a broken upstream widget does not advance the schema for its successor', () => {
+    const w1 = widget('Rename column', { column: 'country', new_name: '' }); // broken
+    const w2 = widget('Lower case', { column: 'country', output: 'c_lower' });
+    const { inputSchemaByWidget } = validateChain([w1, w2], customers);
+    // w2 still sees the original columns (w1 didn't compile → no advance).
+    expect(inputSchemaByWidget.get(w2.id)!.map((c) => c.name)).toEqual(customers.map((c) => c.name));
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// Phase F4 — SQL correctness fixes that aren't covered by an updated
+// snapshot above. Each pins a specific data-correctness bug.
+// ═══════════════════════════════════════════════════════════════════
+
+describe('Phase F4 — SQL correctness regressions', () => {
+  it('Regex extract group 0 wraps the pattern so [1] is the full match', () => {
+    const fn = getCompiler('Regex extract')!;
+    const txt: SchemaColumn[] = [{ name: 'txt', type: 'String', nullable: true }];
+    const g0 = fn(widget('Regex extract', { column: 'txt', pattern: '(\\d+)-(\\d+)', group: 0, output: 'm' }), 't0', txt);
+    // group 0 → outer-wrapped pattern, read [1] = the whole match even
+    // though the user pattern already has capture groups.
+    expect(g0.sql).toContain(`(regexp_match("txt", '((\\d+)-(\\d+))'))[1]`);
+    const g1 = fn(widget('Regex extract', { column: 'txt', pattern: '(\\d+)-(\\d+)', group: 1, output: 'm' }), 't0', txt);
+    // group >= 1 keeps the original pattern and reads the Nth capture.
+    expect(g1.sql).toContain(`(regexp_match("txt", '(\\d+)-(\\d+)'))[1]`);
+  });
+
+  it('Array max folds only number elements (JSON null / strings no longer abort)', () => {
+    const fn = getCompiler('Array max')!;
+    const arr: SchemaColumn[] = [{ name: 'nums', type: 'Array', nullable: true }];
+    const out = fn(widget('Array max', { column: 'nums', output: 'mx' }), 't0', arr);
+    expect(out.sql).toContain(`WHERE jsonb_typeof(__elem) = 'number'`);
+  });
+
+  it('Window LAST_VALUE gets an explicit full-partition frame', () => {
+    const fn = getCompiler('Window')!;
+    const out = fn(
+      widget('Window', { fn: 'Last value', column: 'spend', order_by: 'id', output: 'last_spend' }),
+      't0', customers,
+    );
+    expect(out.sql).toContain('ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING');
+  });
+
+  it('Window rejects an output name that collides with an input column', () => {
+    const fn = getCompiler('Window')!;
+    expect(() =>
+      fn(widget('Window', { fn: 'Row number', order_by: 'id', output: 'country' }), 't0', customers),
+    ).toThrow(/collides/);
+  });
+
+  it('Rollup rejects an alias that collides with a group-by column', () => {
+    const fn = getCompiler('Rollup')!;
+    expect(() =>
+      fn(widget('Rollup', { group_by: ['country'], fn: 'Sum', column: 'spend', output: 'country' }), 't0', customers),
+    ).toThrow(/collides/);
+  });
+
+  it('Decode base64 casts the source to text', () => {
+    const fn = getCompiler('Decode base64')!;
+    const s: SchemaColumn[] = [{ name: 'b64', type: 'String', nullable: true }];
+    const out = fn(widget('Decode base64', { column: 'b64', output: 'raw' }), 't0', s);
+    expect(out.sql).toContain(`DECODE("b64"::text, 'base64')`);
   });
 });

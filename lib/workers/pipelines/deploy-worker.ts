@@ -36,6 +36,7 @@ import {
   materialiseObjectTypeOutput,
   type ObjectTypeOutputNodeSpec,
 } from './object-type-output-materialiser';
+import { propagateReadModes, type ReadMode } from '@/lib/pipelines/readMode';
 import { WriteModeConfigError } from './dataset-write-strategies/errors';
 import { assertWorkspaceMatch } from './workspace-guards';
 import { runModelPrePass, type PrePassSpec } from './model-prepass';
@@ -517,6 +518,7 @@ async function materialiseOneOutput(
   deployedBy: string,
   outputData: PipelineOutputNodeSpecData,
   outputFolderId: string | null | undefined,
+  readMode: ReadMode,
 ): Promise<MaterialiseResult> {
   if (outputData.kind !== 'dataset' && outputData.kind !== 'object_type') {
     throw new Error(`Output "${outputData.name}": unknown output kind "${outputData.kind}"`);
@@ -549,6 +551,7 @@ async function materialiseOneOutput(
           deployedBy,
           output: spec,
           outputParentId: outputFolderId,
+          readMode,
         });
         await client.query('COMMIT');
         // Surface the write-strategy outcome at the deploy-worker
@@ -683,6 +686,10 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
     //    catches structural problems (deleted nodes, missing
     //    sourceDatasetId) before any heavy materialise work.
     let resolvedOutputs: PipelineOutputNodeSpecData[] = [];
+    // Propagated computation mode per output (keyed by outputId). Resolved
+    // from the full spec DAG so each output inherits incremental/snapshot
+    // from its upstream chain — drives delta vs full reads at materialise.
+    const readModeByOutputId = new Map<string, ReadMode>();
     let pipelineProjectId = '';
     {
       const pipelineRow = await loadPipelineRow(pipelineId);
@@ -702,11 +709,18 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
       pipelineProjectId = pipelineRow.project_id;
 
       const byOutputId = extractOutputNodes(pipelineRow.spec);
+      const propagatedReadModes = propagateReadModes(
+        (pipelineRow.spec?.nodes ?? []) as Parameters<typeof propagateReadModes>[0],
+        (pipelineRow.spec?.edges ?? []) as Parameters<typeof propagateReadModes>[1],
+      );
       const missing: string[] = [];
       for (const oid of selectedOutputIds) {
         const found = byOutputId.get(oid);
         if (!found) missing.push(oid);
-        else resolvedOutputs.push(found.node.data!);
+        else {
+          resolvedOutputs.push(found.node.data!);
+          readModeByOutputId.set(oid, propagatedReadModes.get(found.node.id) ?? 'snapshot');
+        }
       }
       if (missing.length > 0) {
         // The user selected outputs whose spec entries can't be
@@ -821,6 +835,7 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
       try {
         mResult = await materialiseOneOutput(
           workspaceId, pipelineProjectId, deployedBy, output, job.data.outputFolderId,
+          readModeByOutputId.get(output.outputId) ?? 'snapshot',
         );
       } catch (err) {
         // Surface `WriteModeConfigError` (and any future config-tier

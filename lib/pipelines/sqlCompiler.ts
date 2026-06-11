@@ -19,7 +19,7 @@ import {
   type CapabilityKey,
   type RuntimeCapabilities,
 } from './capabilities';
-import { getTransformSpec, type WidgetState } from './transformSpecs';
+import { getTransformSpec, type WidgetParams, type WidgetState } from './transformSpecs';
 
 // Re-export the compiler-side types so existing callers don't need
 // to change imports.
@@ -65,6 +65,40 @@ export interface CompiledStack {
    *  the schema as it was BEFORE the failure. Execution endpoints
    *  refuse to run the SQL when this map is non-empty. */
   compileErrors: Map<string, string>;
+  /** Phase F3 — the INPUT schema each widget sees: the chain's schema
+   *  evolved by every widget BEFORE it (the same `currentSchema` the
+   *  compiler threads). Lets the editor give each widget a
+   *  position-aware column list instead of the root schema, so a
+   *  column produced by an upstream widget (e.g. a Boolean from Equals)
+   *  is pickable downstream. Keyed by widget.id. A widget that fails to
+   *  compile doesn't advance the schema — its successors see the
+   *  pre-failure columns. */
+  inputSchemaByWidget: Map<string, SchemaColumn[]>;
+}
+
+/**
+ * Phase F0 — fill empty (''/null) params that carry a spec `default`
+ * before compiling, so a user who clears a templated field (e.g. an
+ * output name pre-filled with `{col}_lower`) doesn't trip a phantom
+ * MISSING_PARAM: the spec default IS the value when unspecified. The
+ * per-compiler `params.output ?? default` fallback only catches
+ * nullish, never the empty string, which is the actual bug. Fields
+ * WITHOUT a default are untouched — a genuinely-required-but-empty
+ * field still surfaces its normal error.
+ */
+function normalizeWidgetParams(widget: WidgetState): WidgetState {
+  const spec = getTransformSpec(widget.type);
+  if (!spec) return widget;
+  let next: WidgetParams | null = null;
+  for (const f of spec.fields) {
+    if (f.default === undefined) continue;
+    const v = widget.params[f.id];
+    if (v == null || v === '') {
+      if (!next) next = { ...widget.params };
+      next[f.id] = f.default;
+    }
+  }
+  return next ? { ...widget, params: next } : widget;
 }
 
 /**
@@ -107,17 +141,22 @@ export function compileStack(
       steps: [],
       problems: [],
       compileErrors: new Map(),
+      inputSchemaByWidget: new Map(),
     };
   }
 
   const ctes: string[] = [];
   const steps: CompiledStepInfo[] = [];
   const problems: ProblemReport[] = [];
+  const inputSchemaByWidget = new Map<string, SchemaColumn[]>();
   let currentRef = rootTable;
   let currentSchema = rootSchema;
 
   for (let i = 0; i < filtered.length; i++) {
-    const widget = filtered[i];
+    const widget = normalizeWidgetParams(filtered[i]);
+    // Phase F3 — record the schema this widget reads BEFORE compiling
+    // it, so the editor can offer columns produced by upstream widgets.
+    inputSchemaByWidget.set(widget.id, currentSchema);
     try {
       const compileFn: CompileFn | undefined = getCompiler(widget.type);
       if (!compileFn) {
@@ -180,7 +219,7 @@ export function compileStack(
     }
   }
 
-  return { sql, outputSchema: currentSchema, steps, problems, compileErrors };
+  return { sql, outputSchema: currentSchema, steps, problems, compileErrors, inputSchemaByWidget };
 }
 
 /**
@@ -197,6 +236,32 @@ export function validateChainSchema(
   rootSchema: SchemaColumn[],
 ): Map<string, string> {
   return compileStack(widgets, '__validation__', rootSchema, { requireApplied: false }).compileErrors;
+}
+
+/**
+ * Phase F2 — richer pre-flight than `validateChainSchema`: returns the
+ * full structured `problems` (errors + warnings + info, each with
+ * `code`, `severity`, `actionable`, `context`) alongside the legacy
+ * `compileErrors` Map. The widget UI groups `problems` by `widgetId`
+ * to render actionable hints and amber warnings pre-Apply instead of a
+ * bare error string. Same text-only compile (no DB roundtrip), so it's
+ * cheap to run on every edit.
+ */
+export function validateChain(
+  widgets: WidgetState[],
+  rootSchema: SchemaColumn[],
+): {
+  compileErrors: Map<string, string>;
+  problems: ProblemReport[];
+  /** Phase F3 — per-widget input schema (see `CompiledStack`). */
+  inputSchemaByWidget: Map<string, SchemaColumn[]>;
+} {
+  const c = compileStack(widgets, '__validation__', rootSchema, { requireApplied: false });
+  return {
+    compileErrors: c.compileErrors,
+    problems: c.problems,
+    inputSchemaByWidget: c.inputSchemaByWidget,
+  };
 }
 
 // Suppress unused-import warning for COMPILERS — it's intentionally

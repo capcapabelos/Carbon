@@ -1043,7 +1043,7 @@ export default function StudioTab({ deepState }: { deepState?: Record<string, an
 
       {/* ML Classic stays mounted across tab switches so modal state persists */}
       <div style={{ display: topTab === 'ml-classic' ? 'flex' : 'none', flex: 1, minHeight: 0, flexDirection: 'column' }}>
-        <MLClassicTab userId={userId} deepState={deepState} />
+        <MLClassicTab userId={userId} deepState={deepState} initialTrainingDataset={deepState?.initialTrainingDataset} />
       </div>
 
       {showWizard && (

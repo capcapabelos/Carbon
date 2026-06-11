@@ -114,6 +114,10 @@ export async function POST(
         appliedBy:       ctx.userId,
         transformPathId,
         widgets,
+        // Propagated computation mode for this artifact (from the canvas).
+        // Defaults to snapshot server-side when absent — the build gate
+        // downgrades to snapshot anyway unless the source actually appended.
+        readMode:        body?.readMode === 'incremental' ? 'incremental' : 'snapshot',
       });
       return NextResponse.json(result);
     } catch (err: any) {

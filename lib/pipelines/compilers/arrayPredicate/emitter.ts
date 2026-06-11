@@ -41,33 +41,49 @@ import type {
  *  (in structured.ts) doesn't need any change. */
 export const ARRAY_LAMBDA_ELEMENT_ALIAS = '__e';
 
-/** Emit SQL for a parsed predicate. Returns a fragment intended to
- *  live inside `WHERE …` or `WHERE NOT (…)` — never includes the
- *  surrounding parens, so callers control grouping. */
+/** Emit SQL for a parsed predicate. Minimal-paren style: leaf
+ *  predicates (compare / IS NULL / IN / LIKE) emit BARE and are
+ *  parenthesised once by their context — the top level here, a NOT, or
+ *  an AND/OR group — so nested booleans read unambiguously without
+ *  redundant wrapping. The result lives inside `WHERE …`. */
 export function emitPredicate(p: Predicate): string {
-  return emit(p);
+  // A standalone leaf gets one wrap; AND/OR/NOT already self-parenthesise.
+  return isLeaf(p) ? `(${emit(p)})` : emit(p);
 }
 
 // ─────────────────────────────────────────────── Internal recursive emit
 
+function isLeaf(p: Predicate): boolean {
+  return p.kind === 'compare' || p.kind === 'isNull' || p.kind === 'in'
+    || p.kind === 'like' || p.kind === 'bool';
+}
+
+/** A child of NOT (or any context that needs its operand grouped): wrap
+ *  a leaf in parens; a boolean predicate already parenthesises itself. */
+function emitChild(p: Predicate): string {
+  return isLeaf(p) ? `(${emit(p)})` : emit(p);
+}
+
 function emit(p: Predicate): string {
   switch (p.kind) {
     case 'and':
-      // Parenthesise children so `a OR b AND c` (parser made into
-      // `a OR (b AND c)`) emits unambiguously.
+      // Parenthesise the binary group so `a OR b AND c` (parser made
+      // into `a OR (b AND c)`) emits unambiguously.
       return `(${emit(p.left)} AND ${emit(p.right)})`;
     case 'or':
       return `(${emit(p.left)} OR ${emit(p.right)})`;
     case 'not':
-      return `(NOT ${emit(p.inner)})`;
+      return `(NOT ${emitChild(p.inner)})`;
     case 'compare':
       return emitCompare(p.op, p.left, p.right);
+    case 'bool':
+      return p.value ? 'TRUE' : 'FALSE';
     case 'isNull':
-      return `(${emitOperandText(p.operand)} IS ${p.negated ? 'NOT ' : ''}NULL)`;
+      return `${emitOperandText(p.operand)} IS ${p.negated ? 'NOT ' : ''}NULL`;
     case 'in':
       return emitIn(p.operand, p.values, p.negated);
     case 'like':
-      return `(${emitOperandText(p.operand)} ${p.negated ? 'NOT ' : ''}LIKE ${quoteLiteral(p.pattern)})`;
+      return `${emitOperandText(p.operand)} ${p.negated ? 'NOT ' : ''}LIKE ${quoteLiteral(p.pattern)}`;
   }
 }
 
@@ -84,7 +100,9 @@ function emitCompare(op: BinOp, left: Operand, right: Operand): string {
   const op2 = sqlOp === '!=' ? '<>' : sqlOp; // emit '<>' for portability
 
   const cast = inferComparisonCast(op, left, right);
-  return `(${emitOperand(left, cast)} ${op2} ${emitOperand(right, cast)})`;
+  // Bare — the caller (emitPredicate / NOT / AND-OR group) supplies the
+  // surrounding parens.
+  return `${emitOperand(left, cast)} ${op2} ${emitOperand(right, cast)}`;
 }
 
 function emitIn(operand: Operand, values: Literal[], negated: boolean): string {
@@ -96,7 +114,8 @@ function emitIn(operand: Operand, values: Literal[], negated: boolean): string {
 
   const left  = emitOperand(operand, cast);
   const items = values.map((v) => emitLiteralFor(v, cast)).join(', ');
-  return `(${left} ${negated ? 'NOT IN' : 'IN'} (${items}))`;
+  // Bare — wrapped once by the caller (see emitPredicate).
+  return `${left} ${negated ? 'NOT IN' : 'IN'} (${items})`;
 }
 
 // ─────────────────────────────────────────────── Operands
@@ -142,10 +161,11 @@ function emitOperandText(operand: Operand): string {
 // ─────────────────────────────────────────────── Path → JSONB extraction
 
 function emitPathWithCast(segments: PathSegment[], cast: CastKind): string {
+  // `emitPathText` already parenthesises the extraction, so the cast
+  // attaches directly — no extra wrap (which produced `((…))::numeric`).
   const textExtraction = emitPathText(segments);
-  if (cast === 'text')    return textExtraction;
-  if (cast === 'numeric') return `(${textExtraction})::numeric`;
-  if (cast === 'boolean') return `(${textExtraction})::boolean`;
+  if (cast === 'numeric') return `${textExtraction}::numeric`;
+  if (cast === 'boolean') return `${textExtraction}::boolean`;
   return textExtraction;
 }
 

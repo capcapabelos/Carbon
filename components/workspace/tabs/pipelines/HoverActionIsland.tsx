@@ -32,8 +32,8 @@ import styles from './pipelineCanvas.module.css';
 // matching colour so the colour-coding is the affordance, not just
 // the glyph.
 const TRANSFORM_COLOR = '#7C3AED'; // violet-600
-const SPLIT_COLOR     = '#166534'; // green-800 ("verde bosque")
-const JOIN_COLOR      = '#166534'; // green-800 ("verde bosque", shared with Split)
+const SPLIT_COLOR     = '#5cb87f'; // pastel green (shared with Join)
+const JOIN_COLOR      = '#5cb87f'; // pastel green (shared with Split)
 // Output family — both output subkinds (dataset / object_type)
 // share the same gold while inside the island. The kind-specific
 // family colours kick in once the artifact lands on the canvas

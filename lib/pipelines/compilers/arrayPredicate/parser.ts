@@ -67,6 +67,7 @@ export type Predicate =
   | { kind: 'or';      left: Predicate;  right: Predicate }
   | { kind: 'not';     inner: Predicate }
   | { kind: 'compare'; op: BinOp;        left: Operand;   right: Operand }
+  | { kind: 'bool';    value: boolean }
   | { kind: 'isNull';  operand: Operand; negated: boolean }
   | { kind: 'in';      operand: Operand; values: Literal[]; negated: boolean }
   | { kind: 'like';    operand: Operand; pattern: string;   negated: boolean };
@@ -392,6 +393,13 @@ export function parsePredicate(
       }
       const right = parseOperand();
       return { kind: 'compare', op, left, right };
+    }
+
+    // Bare boolean literal as a standalone predicate (`true` / `false`)
+    // — "keep all" / "keep none". Anything else with no operator is an
+    // error (a bare path or string isn't a predicate on its own).
+    if (left.kind === 'literal' && left.literal.kind === 'boolean') {
+      return { kind: 'bool', value: left.literal.value };
     }
 
     throw new ParseError(

@@ -336,7 +336,9 @@
 }
 
 .transformItem {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
   width: 100%;
   text-align: left;
   padding: 6px 16px;
@@ -349,6 +351,17 @@
   transition: background 0.1s;
 }
 .transformItem:hover { background: var(--ws-bg-hover); }
+
+/* Phase F5 — name + one-line description in the picker. */
+.transformItemName { font-size: 12.5px; color: var(--ws-text); }
+.transformItemDesc {
+  font-size: 11px;
+  color: var(--ws-text-tertiary);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* Phase 5 — capability missing: dim + remove pointer feedback. */
 .transformItemDisabled {

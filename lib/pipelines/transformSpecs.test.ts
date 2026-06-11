@@ -13,11 +13,20 @@ import { describe, expect, it } from 'vitest';
 import {
   coerceAggregations,
   defaultParams,
+  evalFieldPredicate,
   fieldError,
+  getColumnCanonicalType,
   getFieldErrors,
+  isFieldRequired,
+  isFieldVisible,
   isParamsValid,
   getTransformSpec,
+  normalizeEnumOptions,
   parseColumnOrLiteral,
+  parseKeyValueList,
+  parseValueList,
+  serializeKeyValueList,
+  serializeValueList,
   type AggregationItem,
   type ColumnLike,
   type ColumnOrLiteralValue,
@@ -466,3 +475,338 @@ describe('fieldError — Phase 6 columnOrLiteral required check', () => {
     expect(err).toContain('Numeric');
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════
+// Phase F0 — the field contract: numeric domains, conditional
+// requiredness / visibility, acceptsTypes, and the structured-enum +
+// predicate helpers. These lock in the vocabulary the per-category
+// phases build on.
+// ═══════════════════════════════════════════════════════════════════
+
+describe('fieldError — Phase F0 numeric domain', () => {
+  const intField: FieldSpec = {
+    id: 'n', label: 'N', type: 'number', required: true, integer: true, min: 1,
+  };
+
+  it('rejects a non-integer when integer:true', () => {
+    expect(fieldError(intField, 2.5)).toBe('Must be a whole number');
+  });
+
+  it('rejects a value below min', () => {
+    expect(fieldError(intField, 0)).toBe('Must be at least 1');
+  });
+
+  it('accepts a value at the boundary', () => {
+    expect(fieldError(intField, 1)).toBeNull();
+  });
+
+  it('rejects a value above max', () => {
+    const f: FieldSpec = { id: 'p', label: 'P', type: 'number', max: 100 };
+    expect(fieldError(f, 150)).toBe('Must be at most 100');
+  });
+
+  it('coerces a stringified number before range-checking (persisted / AI params)', () => {
+    expect(fieldError(intField, '0' as unknown as number)).toBe('Must be at least 1');
+  });
+
+  it('required-empty wins over domain checks', () => {
+    expect(fieldError(intField, null)).toBe('Enter a number');
+  });
+});
+
+describe('fieldError — Phase F0 conditional requiredness (requiredWhen)', () => {
+  // Models Cast's default_value: required only when on_error is
+  // "Set to default".
+  const field: FieldSpec = {
+    id: 'default_value', label: 'Default', type: 'text',
+    requiredWhen: { field: 'on_error', equals: 'Set to default' },
+  };
+
+  it('is required when the predicate matches', () => {
+    expect(fieldError(field, '', undefined, { on_error: 'Set to default' })).toBe('Required');
+  });
+
+  it('is optional when the predicate does not match', () => {
+    expect(fieldError(field, '', undefined, { on_error: 'Abort' })).toBeNull();
+  });
+
+  it('falls back to optional when params are not supplied (legacy callers)', () => {
+    expect(fieldError(field, '')).toBeNull();
+  });
+
+  it('drives the real Cast as Integer spec end-to-end', () => {
+    const spec = getTransformSpec('Cast as Integer')!;
+    const base = { columns: ['country'] };
+    // Abort mode → default_value irrelevant, params valid.
+    expect(isParamsValid(spec, { ...base, on_error: 'Abort' }, customers)).toBe(true);
+    // Set to default + empty default_value → invalid.
+    expect(isParamsValid(spec, { ...base, on_error: 'Set to default', default_value: '' }, customers)).toBe(false);
+    // Set to default + a value → valid again.
+    expect(isParamsValid(spec, { ...base, on_error: 'Set to default', default_value: '0' }, customers)).toBe(true);
+  });
+});
+
+describe('fieldError — Phase F0 conditional visibility (visibleWhen)', () => {
+  const field: FieldSpec = {
+    id: 'default_value', label: 'Default', type: 'text', required: true,
+    visibleWhen: { field: 'on_error', equals: 'Set to default' },
+  };
+
+  it('a hidden field is exempt from validation even when required+empty', () => {
+    expect(fieldError(field, '', undefined, { on_error: 'Abort' })).toBeNull();
+  });
+
+  it('a visible required field still validates', () => {
+    expect(fieldError(field, '', undefined, { on_error: 'Set to default' })).toBe('Required');
+  });
+});
+
+describe('fieldError — Phase F0 acceptsTypes (sub-group precision)', () => {
+  // Models Bit shift: Numeric group, but integer-family only.
+  const field: FieldSpec = {
+    id: 'column', label: 'Column', type: 'column', required: true,
+    acceptsGroups: ['Numeric'], acceptsTypes: ['Short', 'Integer', 'Long'],
+  };
+
+  it('accepts an integer-family column', () => {
+    expect(fieldError(field, 'id', customers)).toBeNull();
+  });
+
+  it('rejects a Decimal column the group would have allowed', () => {
+    const err = fieldError(field, 'spend', customers);
+    expect(err).toMatch(/"spend" is Decimal — incompatible/);
+    expect(err).toContain('Accepts: Short, Integer, Long');
+  });
+
+  it('resolves raw db-type aliases before matching (int8 → Long)', () => {
+    const raw: ColumnLike[] = [{ name: 'big', type: 'int8' }];
+    expect(fieldError(field, 'big', raw)).toBeNull();
+  });
+});
+
+describe('Phase F0 helpers — predicates, visibility, options, canonical type', () => {
+  it('evalFieldPredicate handles equals / in / notIn', () => {
+    expect(evalFieldPredicate({ field: 'm', equals: 'x' }, { m: 'x' })).toBe(true);
+    expect(evalFieldPredicate({ field: 'm', equals: 'x' }, { m: 'y' })).toBe(false);
+    expect(evalFieldPredicate({ field: 'm', in: ['a', 'b'] }, { m: 'b' })).toBe(true);
+    expect(evalFieldPredicate({ field: 'm', notIn: ['a'] }, { m: 'a' })).toBe(false);
+  });
+
+  it('isFieldRequired layers requiredWhen on top of static required', () => {
+    const f: FieldSpec = { id: 'x', label: 'X', type: 'text', requiredWhen: { field: 'm', equals: 'on' } };
+    expect(isFieldRequired(f, { m: 'on' })).toBe(true);
+    expect(isFieldRequired(f, { m: 'off' })).toBe(false);
+    expect(isFieldRequired({ id: 'y', label: 'Y', type: 'text', required: true })).toBe(true);
+  });
+
+  it('isFieldVisible defaults to visible without a predicate or params', () => {
+    const f: FieldSpec = { id: 'x', label: 'X', type: 'text', visibleWhen: { field: 'm', equals: 'on' } };
+    expect(isFieldVisible(f, { m: 'on' })).toBe(true);
+    expect(isFieldVisible(f, { m: 'off' })).toBe(false);
+    expect(isFieldVisible(f)).toBe(true); // no params → assume visible
+    expect(isFieldVisible({ id: 'y', label: 'Y', type: 'text' }, {})).toBe(true);
+  });
+
+  it('normalizeEnumOptions widens bare strings and passes EnumOptions through', () => {
+    const f: FieldSpec = {
+      id: 'e', label: 'E', type: 'enum',
+      options: ['Abort', { value: 'null', label: 'Set to NULL', description: 'Replace bad rows' }],
+    };
+    expect(normalizeEnumOptions(f)).toEqual([
+      { value: 'Abort', label: 'Abort' },
+      { value: 'null', label: 'Set to NULL', description: 'Replace bad rows' },
+    ]);
+  });
+
+  it('getColumnCanonicalType resolves aliases and leaves opaque types verbatim', () => {
+    expect(getColumnCanonicalType('int8')).toBe('Long');
+    expect(getColumnCanonicalType('Integer')).toBe('Integer');
+    expect(getColumnCanonicalType('WeirdType')).toBe('WeirdType');
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// Phase F1 — production field types. The five new controls PRESERVE
+// the persisted value shape of the fields they replace, so these tests
+// pin both the parsers (back-compat with old JSON snapshots) and the
+// validation wired into fieldError.
+// ═══════════════════════════════════════════════════════════════════
+
+describe('Phase F1 — valueList parser', () => {
+  it('parses a JSON scalar-array string into display strings', () => {
+    expect(parseValueList('["ES","FR",42,true]')).toEqual(['ES', 'FR', '42', 'true']);
+  });
+  it('empty string → empty list', () => {
+    expect(parseValueList('')).toEqual([]);
+    expect(parseValueList('[]')).toEqual([]);
+  });
+  it('tolerates a real array (legacy / AI)', () => {
+    expect(parseValueList(['a', 1])).toEqual(['a', '1']);
+  });
+  it('returns null for malformed JSON or a non-array', () => {
+    expect(parseValueList('[broken')).toBeNull();
+    expect(parseValueList('{"a":1}')).toBeNull();
+    expect(parseValueList('["ok", {"nested":1}]')).toBeNull(); // non-scalar member
+  });
+  it('serializeValueList round-trips', () => {
+    expect(serializeValueList(['ES', 'FR'])).toBe('["ES","FR"]');
+  });
+});
+
+describe('Phase F1 — keyValueList parser', () => {
+  it('parses a JSON object string into ordered rows', () => {
+    expect(parseKeyValueList('{"M":"Male","F":"Female"}')).toEqual([['M', 'Male'], ['F', 'Female']]);
+  });
+  it('empty string → empty rows', () => {
+    expect(parseKeyValueList('')).toEqual([]);
+    expect(parseKeyValueList('{}')).toEqual([]);
+  });
+  it('returns null for malformed JSON or a non-object', () => {
+    expect(parseKeyValueList('{broken')).toBeNull();
+    expect(parseKeyValueList('["a","b"]')).toBeNull();
+  });
+  it('serializeKeyValueList drops blank keys and last-wins on dups', () => {
+    expect(serializeKeyValueList([['a', '1'], ['', 'x'], ['a', '2']])).toBe('{"a":"2"}');
+  });
+});
+
+describe('Phase F1 — fieldError for the new list types', () => {
+  it('valueList: required + empty fails, populated passes, malformed flagged', () => {
+    const f: FieldSpec = { id: 'values', label: 'Values', type: 'valueList', required: true };
+    expect(fieldError(f, '[]')).toBe('Add at least one value');
+    expect(fieldError(f, '["ES"]')).toBeNull();
+    expect(fieldError(f, '[broken')).toBe('Invalid list');
+  });
+  it('valueList: malformed non-empty flagged even when optional', () => {
+    const f: FieldSpec = { id: 'values', label: 'Values', type: 'valueList' };
+    expect(fieldError(f, '[broken')).toBe('Invalid list');
+    expect(fieldError(f, '[]')).toBeNull();
+  });
+  it('keyValueList: required empty fails, populated passes, malformed flagged', () => {
+    const f: FieldSpec = { id: 'm', label: 'Mappings', type: 'keyValueList', required: true };
+    expect(fieldError(f, '{}')).toBe('Add at least one mapping');
+    expect(fieldError(f, '{"M":"Male"}')).toBeNull();
+    expect(fieldError(f, '{broken')).toBe('Invalid mapping');
+  });
+  it('orderedColumns: behaves like columns (required + compat)', () => {
+    const f: FieldSpec = {
+      id: 'columns', label: 'Columns', type: 'orderedColumns', required: true,
+      acceptsGroups: ['Numeric'],
+    };
+    expect(fieldError(f, [])).toBe('Pick at least one column');
+    expect(fieldError(f, ['spend'], customers)).toBeNull();
+    expect(fieldError(f, ['country'], customers)).toMatch(/"country" is String — incompatible/);
+  });
+  it('outputName: required-empty behaves like text', () => {
+    const f: FieldSpec = { id: 'output', label: 'Output', type: 'outputName', required: true };
+    expect(fieldError(f, '')).toBe('Required');
+    expect(fieldError(f, 'result')).toBeNull();
+  });
+});
+
+describe('Phase F1 — defaultParams for the new types', () => {
+  it('seeds the right empty shape per type', () => {
+    const spec = {
+      name: 'X', fields: [
+        { id: 'a', label: 'A', type: 'valueList' as const },
+        { id: 'b', label: 'B', type: 'keyValueList' as const },
+        { id: 'c', label: 'C', type: 'orderedColumns' as const },
+        { id: 'd', label: 'D', type: 'outputName' as const },
+        { id: 'e', label: 'E', type: 'toggle' as const, default: 'No' },
+      ],
+    };
+    expect(defaultParams(spec)).toEqual({ a: '[]', b: '{}', c: [], d: '', e: 'No' });
+  });
+});
+
+describe('Phase F1 — pilot catalog wiring uses the new types', () => {
+  it('Is in uses valueList for its values', () => {
+    const f = getTransformSpec('Is in')!.fields.find((x) => x.id === 'values');
+    expect(f?.type).toBe('valueList');
+  });
+  it('Map values uses keyValueList + conditional default_value', () => {
+    const spec = getTransformSpec('Map values')!;
+    expect(spec.fields.find((x) => x.id === 'mappings')?.type).toBe('keyValueList');
+    expect(spec.fields.find((x) => x.id === 'default_value')?.requiredWhen)
+      .toEqual({ field: 'on_error', equals: 'Set to default' });
+  });
+  it('Coalesce uses orderedColumns + outputName', () => {
+    const spec = getTransformSpec('Coalesce')!;
+    expect(spec.fields.find((x) => x.id === 'columns')?.type).toBe('orderedColumns');
+    expect(spec.fields.find((x) => x.id === 'output')?.type).toBe('outputName');
+  });
+  it('Clean string toggles still default to the same string values', () => {
+    const spec = getTransformSpec('Clean string')!;
+    const trim = spec.fields.find((x) => x.id === 'trim');
+    expect(trim?.type).toBe('toggle');
+    expect(defaultParams(spec).trim).toBe('Yes');
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// Phase F2 — fieldError mirrors the compiler's format validation
+// (regex / array-predicate) inline, attributed to the field, with the
+// parser's caret-position message.
+// ═══════════════════════════════════════════════════════════════════
+
+describe('Phase F2 — fieldError format: regex', () => {
+  const f: FieldSpec = { id: 'pattern', label: 'Pattern', type: 'text', required: true, format: 'regex' };
+  it('passes a valid pattern', () => {
+    expect(fieldError(f, '^[a-z]+$')).toBeNull();
+  });
+  it('flags an invalid pattern with the JS error', () => {
+    const err = fieldError(f, '[unclosed');
+    expect(err).toMatch(/^Invalid regex —/);
+  });
+  it('empty still owned by the required check', () => {
+    expect(fieldError(f, '')).toBe('Required');
+  });
+  it('real Match regex spec carries format: regex', () => {
+    expect(getTransformSpec('Match regex')!.fields.find((x) => x.id === 'pattern')?.format).toBe('regex');
+  });
+});
+
+describe('Phase F2 — fieldError format: arrayPredicate', () => {
+  const f: FieldSpec = { id: 'expression', label: 'Predicate', type: 'expression', required: true, format: 'arrayPredicate' };
+  it('passes a valid predicate', () => {
+    expect(fieldError(f, 'x.price > 100')).toBeNull();
+  });
+  it('flags a malformed predicate with a caret column', () => {
+    const err = fieldError(f, 'x.price >');
+    expect(err).toMatch(/Array predicate:/);
+    expect(err).toMatch(/column \d+/);
+  });
+  it('real Array filter spec carries format: arrayPredicate', () => {
+    expect(getTransformSpec('Array filter')!.fields.find((x) => x.id === 'expression')?.format).toBe('arrayPredicate');
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// Phase F5 — picker copy, recategorisation, and capability gates.
+// ═══════════════════════════════════════════════════════════════════
+
+describe('Phase F5 — picker categorisation + capability gates', () => {
+  it('Current date / Current timestamp surface under Date & Time (pickerGroups)', () => {
+    expect(getTransformSpec('Current date')!.pickerGroups).toEqual(['Date & Time']);
+    expect(getTransformSpec('Current timestamp')!.pickerGroups).toEqual(['Date & Time']);
+  });
+
+  it('Convert between time units shows under both Numeric and Date & Time', () => {
+    expect(getTransformSpec('Convert between time units')!.pickerGroups).toEqual(['Numeric', 'Date & Time']);
+  });
+
+  it('PG13-only transforms are capability-gated', () => {
+    expect(getTransformSpec('Unicode normalize')!.requiresCapability).toBe('pg13');
+    expect(getTransformSpec('Generate UUID v4')!.requiresCapability).toBe('pg13');
+  });
+
+  it('popular transforms carry a one-line description for the picker', () => {
+    for (const t of getPopularNames()) {
+      expect(getTransformSpec(t)?.description, `${t} should have a description`).toBeTruthy();
+    }
+  });
+});
+
+function getPopularNames(): string[] {
+  return ['Aggregate', 'Filter rows', 'Coalesce', 'Limit', 'Round', 'Equals', 'Is null', 'Date difference'];
+}

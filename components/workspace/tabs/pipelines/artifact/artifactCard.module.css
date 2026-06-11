@@ -31,7 +31,7 @@
    * artifact reads "label up top, body below" rather than two
    * equally-weighted bands. Corner radius is small (5px) — almost
    * square — to match the Foundry-style canvas chrome the user wants. */
-  --ac-radius: 5px;
+  --ac-radius: 3px;
   --ac-min-width: 244px;
   --ac-max-width: 320px;
   --ac-header-h: 32px;
@@ -47,8 +47,8 @@
    * inner dividers stay slightly thinner (1.5px) and softer so the
    * card hierarchy reads outline → cells, not a uniform wireframe. */
   --ac-bg: var(--ws-bg-elevated, #ffffff);
-  --ac-border: var(--ws-border-strong, rgba(15, 23, 42, 0.42));
-  --ac-border-width: 2px;
+  --ac-border: var(--ws-text-tertiary, rgba(15, 23, 42, 0.4));
+  --ac-border-width: 1px;
   --ac-divider: var(--ws-border-subtle, rgba(15, 23, 42, 0.18));
   --ac-divider-width: 1.5px;
   --ac-shadow: 0 1px 2px rgba(15, 23, 42, 0.10), 0 1px 0 rgba(15, 23, 42, 0.05);
@@ -60,7 +60,7 @@
 
   /* State rings */
   --ac-ring-selected: 0 0 0 2px rgba(59, 130, 246, 0.22);
-  --ac-ring-error:    0 0 0 2px rgba(239, 68, 68, 0.18);
+  --ac-ring-error:    0 0 0 2px rgba(185, 28, 28, 0.2);
   --ac-ring-running:  0 0 0 2px rgba(245, 158, 11, 0.18);
 
   position: relative;
@@ -88,20 +88,24 @@
 
 /* ─────────────────────────────────────────────────────────── States */
 
+/* Selection = a slightly darker grey perimeter only — no blue, no glow
+ * ring. Keeps the resting shadow so the card doesn't flatten on select. */
 .stateSelected {
-  border-color: #3b82f6;
-  box-shadow: var(--ac-ring-selected), var(--ac-shadow);
+  border-color: var(--ws-text-secondary, #475569);
+  box-shadow: var(--ac-shadow);
 }
 .stateSelected:hover {
-  box-shadow: var(--ac-ring-selected), var(--ac-shadow-hover);
+  box-shadow: var(--ac-shadow-hover);
 }
 
 .stateError {
-  border-color: rgba(239, 68, 68, 0.55);
+  border-color: #b91c1c;
 }
+/* Error + selected = the error red, just a touch darker on the border —
+ * no ring, no glow (matches the clean grey selection above). */
 .stateError.stateSelected {
-  border-color: #ef4444;
-  box-shadow: var(--ac-ring-error), var(--ac-shadow);
+  border-color: #991b1b;
+  box-shadow: var(--ac-shadow);
 }
 
 .stateRunning {
@@ -214,7 +218,7 @@
    * so the meta text integrates into the body rather than reading as
    * a separate "section". The header → footer transition is marked
    * only by the hairline divider, not a colour shift. */
-  border-top: var(--ac-divider-width) solid var(--ac-divider);
+  border-top: var(--ac-border-width) solid var(--ac-border);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -234,6 +238,33 @@
 .footerError   { color: #b91c1c; font-weight: 500; }
 .footerWarning { color: #b45309; font-weight: 500; }
 .footerRunning { color: #b45309; font-weight: 500; }
+
+/* Footer carrying the read-mode pill: flex row, meta truncates, pill
+ * pinned right. Only applied when the artifact is incremental, so
+ * snapshot footers keep their original single-child layout. */
+.footerRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: visible;
+}
+.footerText {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.readModePill {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #1d4ed8;
+  background: rgba(59, 130, 246, 0.12);
+}
 
 .footerDot {
   display: inline-block;
@@ -267,7 +298,7 @@
   padding: 0 var(--ac-pad-x);
   font-size: 11.5px;
   color: var(--ws-text-secondary, #475569);
-  border-top: var(--ac-divider-width) solid var(--ac-divider);
+  border-top: var(--ac-border-width) solid var(--ac-border);
 }
 
 .handleRow:last-child {
@@ -399,3 +430,40 @@
   opacity: 0.34 !important;
   transition: opacity 0.16s ease;
 }
+
+/* ── Color-group paint ──────────────────────────────────────────────
+ * The canvas stamps `.coloredNode` + the `--ac-paint` custom property
+ * (the group's colour) onto the ReactFlow node WRAPPER, mirroring the
+ * search-paint mechanism above. We paint the HEADER zone with the group
+ * colour — not a perimeter ring — so the artifact's top reads as the
+ * group's colour while the footer / handle rows stay neutral. The icon
+ * compartment (the artifact-symbol square) is deliberately NOT painted:
+ * it keeps its per-kind tint, made opaque (tint over the card bg) so the
+ * painted header behind it doesn't bleed through. The title flips to
+ * white for contrast on the saturated legend palette. The card border +
+ * status/selection rings are left untouched, so a coloured node that is
+ * also selected or errored still shows those signals. */
+.coloredNode .header {
+  background: var(--ac-paint);
+  /* Follow the card's rounded corners so the fill never pokes a square
+   * edge past the curve (top corners always; the icon compartment owns
+   * the top-left visually but rounding the header too keeps the paint
+   * from bleeding into the corner triangle beside the square). */
+  border-top-left-radius: calc(var(--ac-radius) - var(--ac-border-width));
+  border-top-right-radius: calc(var(--ac-radius) - var(--ac-border-width));
+}
+
+/* Header-only cards: the header is also the card's bottom, so round its
+ * bottom corners too. With a footer/handle rows the header bottom is an
+ * internal edge and stays square. */
+.coloredNode .cardHeaderOnly .header {
+  border-bottom-left-radius: calc(var(--ac-radius) - var(--ac-border-width));
+  border-bottom-right-radius: calc(var(--ac-radius) - var(--ac-border-width));
+}
+
+.coloredNode .iconBox {
+  background: linear-gradient(var(--ac-icon-tint), var(--ac-icon-tint)), var(--ac-bg);
+}
+
+.coloredNode .title { color: #fff; }
+.coloredNode .subtitle { color: rgba(255, 255, 255, 0.85); }

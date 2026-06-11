@@ -126,7 +126,7 @@ interface ArtifactDiagnosis {
 /** Maps the widget editor's terse field-error messages onto Foundry's
  *  "Missing parameter with ID: <id>" pattern for required-empty cases.
  *  Other messages pass through with the field id prefix. */
-function formatProblem(fieldId: string, msg: string): string {
+function formatProblem(label: string, msg: string): string {
   const m = msg.trim();
   if (
     /^required$/i.test(m) ||
@@ -135,11 +135,11 @@ function formatProblem(fieldId: string, msg: string): string {
     /^choose an option$/i.test(m) ||
     /^expression is required$/i.test(m) ||
     /^enter a number$/i.test(m) ||
-    /^add at least one aggregation$/i.test(m)
+    /^add at least one (aggregation|value|mapping)$/i.test(m)
   ) {
-    return `Missing parameter with ID: ${fieldId}`;
+    return `Missing required field: ${label}`;
   }
-  return `${fieldId}: ${m}`;
+  return `${label}: ${m}`;
 }
 
 /** Diagnose a transform_path's widget stack. */
@@ -153,7 +153,8 @@ function diagnoseTransform(widgets: WidgetState[]): BoardIssues[] {
     } else {
       const errs = getFieldErrors(spec, w.params);
       for (const [fieldId, msg] of Object.entries(errs)) {
-        issues.push({ severity: 'error', message: formatProblem(fieldId, msg) });
+        const label = spec.fields.find((f) => f.id === fieldId)?.label ?? fieldId;
+        issues.push({ severity: 'error', message: formatProblem(label, msg) });
       }
     }
     if (w.errorMessage && !issues.some((i) => i.message.includes(w.errorMessage!))) {

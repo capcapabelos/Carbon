@@ -38,8 +38,10 @@ export interface RuntimeCapabilities {
 
 /** Names of capability-flag keys — used by `requiresCapability` in
  *  TransformSpec. Keep in sync with `RuntimeCapabilities` keys for
- *  the boolean caps; `'pg14'` maps to `pgVersion >= 14`. */
-export type CapabilityKey = 'postgis' | 'pgcrypto' | 'pg14';
+ *  the boolean caps; `'pg13'`/`'pg14'` map to `pgVersion >= 13/14`.
+ *  ('pg13' gates NORMALIZE() and core gen_random_uuid(); 'pg14' gates
+ *  pg_input_is_valid for the IP validators.) */
+export type CapabilityKey = 'postgis' | 'pgcrypto' | 'pg13' | 'pg14';
 
 /** Function shape `probeCapabilities` accepts. Decouples the probe
  *  from pg's `Pool`/`Client` so the logic is unit-testable with a
@@ -83,6 +85,7 @@ export function hasCapability(
   switch (key) {
     case 'postgis':  return caps.postgis;
     case 'pgcrypto': return caps.pgcrypto;
+    case 'pg13':     return caps.pgVersion >= 13;
     case 'pg14':     return caps.pgVersion >= 14;
   }
 }
@@ -93,6 +96,7 @@ export function capabilityLabel(key: CapabilityKey): string {
   switch (key) {
     case 'postgis':  return 'the PostGIS extension';
     case 'pgcrypto': return 'the pgcrypto extension';
+    case 'pg13':     return 'PostgreSQL 13 or newer';
     case 'pg14':     return 'PostgreSQL 14 or newer';
   }
 }

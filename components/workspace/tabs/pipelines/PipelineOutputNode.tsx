@@ -21,7 +21,7 @@
 import React, { memo } from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
 import { Loader2 } from 'lucide-react';
-import { useHoverIsland, usePipelineActions } from './pipelineActionsContext';
+import { useHoverIsland, usePipelineActions, useNodeReadMode } from './pipelineActionsContext';
 import { usePipelineOutputs } from './pipelineCanvasContext';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import Tooltip from '@/components/ui/Tooltip';
@@ -197,6 +197,7 @@ function PipelineOutputNodeImpl({ id, data, selected }: NodeProps<PipelineOutput
   const meta = KIND_META[data.kind as PipelineOutputKind];
   const { openId, setOpenId } = useHoverIsland();
   const actions = usePipelineActions();
+  const readMode = useNodeReadMode(id);
   const islandOpen = openId === id;
   if (!meta) {
     return (
@@ -271,6 +272,7 @@ function PipelineOutputNodeImpl({ id, data, selected }: NodeProps<PipelineOutput
       <ArtifactCard
         selected={selected}
         compact
+        readMode={readMode}
         state={issueState}
         icon={iconElement}
         iconTint={effectiveTint}

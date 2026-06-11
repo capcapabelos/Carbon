@@ -68,6 +68,9 @@ interface CreateObjectWizardProps {
   onComplete: (config: ObjectTypeConfig) => void;
   isFirstTime?: boolean;
   userId: string;
+  /** Pre-selected backing source — opens the wizard with the dataset
+   *  already chosen (e.g. the Pipelines "Create new object type" action). */
+  initialSource?: SourceSelection | null;
 }
 
 // ============================================================================
@@ -88,13 +91,13 @@ type StepId = typeof STEPS[number]['id'];
 // ============================================================================
 
 export default function CreateObjectWizard({
-  onClose, onComplete, isFirstTime = true, userId,
+  onClose, onComplete, isFirstTime = true, userId, initialSource = null,
 }: CreateObjectWizardProps) {
   const [currentStep, setCurrentStep] = useState<StepId>('datasource');
   const [showTips, setShowTips] = useState(isFirstTime);
 
   const [submitting, setSubmitting] = useState(false);
-  const [source, setSource] = useState<SourceSelection | null>(null);
+  const [source, setSource] = useState<SourceSelection | null>(initialSource);
   const [metadata, setMetadata] = useState<ObjectMetadata>({
     name: '', pluralName: '', description: '', icon: 'cube', iconColor: '#E07B39',
   });

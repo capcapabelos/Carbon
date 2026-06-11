@@ -23,6 +23,7 @@
 
 import type { WriteContext, WriteResult, WriteStrategy } from './types';
 import { sourceProjection, buildOutputProjection } from './projection-sql';
+import { deltaPredicate } from '@/lib/pipelines/incremental';
 
 export async function apply(ctx: WriteContext): Promise<WriteResult> {
   const {
@@ -32,12 +33,17 @@ export async function apply(ctx: WriteContext): Promise<WriteResult> {
     transactionId,
     upstreamSchema,
     output,
+    sourceDelta,
   } = ctx;
 
   const sourceProjections = upstreamSchema
     .map((c) => sourceProjection(c))
     .join(',\n    ');
   const outputProjections = buildOutputProjection(upstreamSchema, output);
+
+  // Incremental: narrow the source scan to the (low, high] delta. $4/$5
+  // bind the window bounds (appended to params below). Absent → full scan.
+  const sourceDeltaSql = sourceDelta ? `\n    AND ${deltaPredicate('$1', '$4', '$5')}` : '';
 
   // `COALESCE(MAX(row_index), -1) + row_number()` gives:
   //   • empty target → -1 + 1, -1 + 2, … → 0, 1, … (clean start)
@@ -48,7 +54,7 @@ export async function apply(ctx: WriteContext): Promise<WriteResult> {
     `WITH __source__ AS (\n` +
     `  SELECT\n    ${sourceProjections}\n` +
     `  FROM dataset_rows\n` +
-    `  WHERE dataset_id = $1\n` +
+    `  WHERE dataset_id = $1${sourceDeltaSql}\n` +
     `),\n` +
     `__final__ AS (\n` +
     `  SELECT\n    ${outputProjections}\n` +
@@ -67,6 +73,7 @@ export async function apply(ctx: WriteContext): Promise<WriteResult> {
     sourceDatasetId,
     targetDatasetId,
     transactionId,
+    ...(sourceDelta ? [sourceDelta.low, sourceDelta.high] : []),
   ]);
   const rowsWritten = insertRes.rowCount ?? 0;
 

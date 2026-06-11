@@ -51,6 +51,10 @@ interface Props {
   /** Latest saved configuration for this model — used to hydrate the
    *  wizard form. Pass null when there's no saved config yet. */
   initialConfig?: Record<string, any> | null;
+  /** Pre-selected training dataset for a fresh wizard (no saved config yet) —
+   *  e.g. the Pipelines "Train in Training Studio" action. `initialConfig`
+   *  still wins when editing an existing configuration. */
+  initialTrainingDataset?: BrowsedItem | null;
 }
 
 function Chevron({ up }: { up: boolean }) {
@@ -150,7 +154,7 @@ function hydrateTabularConfig<T extends RegressionTrainingConfig | Classificatio
 
 export default function MLModelWizard({
   userId, model, onDiscard, onConfigurationSaved,
-  existingVersionNames, initialConfig,
+  existingVersionNames, initialConfig, initialTrainingDataset,
 }: Props) {
   // Initial values: hydrate from initialConfig when present (the user has
   // already saved at least one config for this model and is editing).
@@ -164,7 +168,7 @@ export default function MLModelWizard({
   const [trainExpanded, setTrainExpanded] = useState(true);
   const [testExpanded, setTestExpanded] = useState(false);
   const [trainingDataset, setTrainingDataset] = useState<BrowsedItem | null>(
-    (initialConfig?.datasetSnapshot as BrowsedItem | undefined) ?? null,
+    (initialConfig?.datasetSnapshot as BrowsedItem | undefined) ?? initialTrainingDataset ?? null,
   );
   const [testDataset, setTestDataset] = useState<BrowsedItem | null>(
     (initialConfig?.testDatasetSnapshot as BrowsedItem | undefined) ?? null,

@@ -218,10 +218,13 @@ const compilePercentageChange: CompileFn = (state, inputRef, inputSchema) => {
     : '';
   const lagExpr =
     `LAG(${quoteIdent(column)}, ${Math.floor(periods)}) OVER (${partitionClause}ORDER BY ${quoteIdent(orderBy)})`;
-  // NULLIF avoids divide-by-zero when the previous value is 0; result
-  // is NULL in that case, which is the safe default.
+  // Phase F4 — cast to numeric BEFORE dividing. For integer-family
+  // columns (counts, quantities — the common series input) plain
+  // `(cur - lag) / lag` is Postgres integer division: a 10% change
+  // truncates to 0. The ::numeric cast makes the declared 'Decimal'
+  // output true. NULLIF still guards a zero base (→ NULL).
   const expr =
-    `((${quoteIdent(column)} - ${lagExpr}) / NULLIF(${lagExpr}, 0))`;
+    `((${quoteIdent(column)} - ${lagExpr})::numeric / NULLIF(${lagExpr}, 0)::numeric)`;
   return addColumnStep(inputRef, inputSchema, expr, output, 'Decimal');
 };
 

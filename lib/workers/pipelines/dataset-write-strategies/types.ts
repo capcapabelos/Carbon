@@ -52,6 +52,15 @@ export interface WriteContext {
    *  / typeOverrides / addedColumns). Strategies pass it through to
    *  the projection-sql helpers to compute the final SELECT. */
   output: DatasetOutputNodeSpec;
+  /** Incremental computation: when set, the strategy narrows its SOURCE
+   *  read (`dataset_rows WHERE dataset_id = $1`) to only the delta —
+   *  rows whose transaction committed in `(low, high]`. Both are the
+   *  actual timestamp VALUES; each strategy appends them to its own
+   *  param array (always at $4/$5 — every strategy shares the
+   *  [source, target, txn] prefix) and AND-s the predicate onto the
+   *  source scan only (never the previous-output read). Absent → full
+   *  snapshot scan (the legacy path, byte-identical SQL). */
+  sourceDelta?: { low: string; high: string };
 }
 
 export interface WriteResult {

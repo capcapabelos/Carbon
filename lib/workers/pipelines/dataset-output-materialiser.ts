@@ -28,6 +28,8 @@ import {
   writeModeRequiresPrimaryKeys,
   type WriteMode,
 } from '@/lib/pipelines/writeMode';
+import type { ReadMode } from '@/lib/pipelines/readMode';
+import { watermarkLowerBound, windowAllowsDelta } from '@/lib/pipelines/incremental';
 import { resolveStrategy } from './dataset-write-strategies';
 import type { WriteResult } from './dataset-write-strategies/types';
 import { validatePkColumns } from './dataset-write-strategies/pk-validation';
@@ -79,6 +81,12 @@ export interface MaterialiseDatasetOutputInput {
    *                  expected to have already verified the folder
    *                  exists + belongs to the pipeline's project. */
   outputParentId?: string | null;
+  /** Propagated computation mode for this output (from the canvas via
+   *  the deploy worker's `propagateReadModes`). 'incremental' narrows
+   *  the SOURCE read to the delta window; the per-build gate downgrades
+   *  to a full read when the source's new transactions aren't append-
+   *  only. Defaults to snapshot (the safe, legacy path). */
+  readMode?: ReadMode;
 }
 
 export interface MaterialiseDatasetOutputResult {
@@ -235,6 +243,41 @@ export async function materialiseDatasetOutput(
   //    line per output with mode + counts + duration — the deploy
   //    worker propagates it further into the structured worker log
   //    so operators can grep by `[dataset-write-strategy]`.
+  // ── Incremental computation: resolve the delta window. The requested
+  //    mode is propagated from the canvas; the per-build gate downgrades
+  //    to a full read unless EVERY source transaction since the watermark
+  //    is an append (a SNAPSHOT rewrite can't be merged as a delta).
+  //    `buildStart` bounds the window so commits during the build land in
+  //    the NEXT one (race-safe).
+  const buildStart = new Date().toISOString();
+  let sourceDelta: { low: string; high: string } | undefined;
+  if ((input.readMode ?? 'snapshot') === 'incremental') {
+    const wmRes = await client.query<{ source_watermark: string | null }>(
+      `SELECT source_watermark FROM datasets WHERE id = $1`,
+      [producedDatasetId],
+    );
+    const low = watermarkLowerBound(wmRes.rows[0]?.source_watermark ?? null);
+    const kindsRes = await client.query<{ type: string }>(
+      `SELECT type FROM dataset_transactions_all
+        WHERE dataset_id = $1 AND status = 'committed'
+          AND committed_at > $2::timestamptz AND committed_at <= $3::timestamptz`,
+      [output.sourceDatasetId, low, buildStart],
+    );
+    if (windowAllowsDelta(kindsRes.rows.map((r) => r.type))) {
+      sourceDelta = { low, high: buildStart };
+    }
+  }
+
+  // The transaction TYPE describes the WRITE for downstream consumers,
+  // independent of the read: append modes grow the output (APPEND),
+  // replace modes rewrite it whole (SNAPSHOT). The read-side delta
+  // (`sourceDelta`) only narrows what the strategy scans.
+  const outputTxnType: 'SNAPSHOT' | 'APPEND' =
+    effectiveWriteMode === 'append_new' || effectiveWriteMode === 'append_always'
+      ? 'APPEND'
+      : 'SNAPSHOT';
+  const transactionId = randomUUID();
+
   const strategy = resolveStrategy(effectiveWriteMode);
   const t0 = performance.now();
   const writeResult = await strategy.apply({
@@ -242,12 +285,26 @@ export async function materialiseDatasetOutput(
     targetDatasetId: producedDatasetId,
     sourceDatasetId: output.sourceDatasetId,
     primaryKeys,
-    transactionId: randomUUID(),
+    transactionId,
     upstreamSchema,
     outputSchema,
     output,
+    sourceDelta,
   });
   const durationMs = Math.round(performance.now() - t0);
+
+  // Emit the build transaction (so other pipelines can delta off this
+  // output) + advance the watermark to this build's upper bound.
+  await client.query(
+    `INSERT INTO pipeline_build_transactions
+       (id, dataset_id, workspace_id, type, status, row_count, committed_at)
+     VALUES ($1, $2, $3, $4, 'committed', $5, $6::timestamptz)`,
+    [transactionId, producedDatasetId, workspaceId, outputTxnType, writeResult.rowsWritten, buildStart],
+  );
+  await client.query(
+    `UPDATE datasets SET source_watermark = $1::timestamptz WHERE id = $2`,
+    [buildStart, producedDatasetId],
+  );
   workerLogger.info(
     {
       outputId: output.outputId,

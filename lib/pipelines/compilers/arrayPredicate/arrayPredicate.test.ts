@@ -111,6 +111,15 @@ describe('compileArrayPredicate — grammar', () => {
       `((__e->>'name') NOT LIKE 'B%')`,
     );
   });
+
+  it('accepts a bare boolean literal as a standalone predicate (keep all / none)', () => {
+    expect(compileArrayPredicate(`true`)).toBe(`(TRUE)`);
+    expect(compileArrayPredicate(`false`)).toBe(`(FALSE)`);
+    // …and composes inside AND/OR like any other leaf.
+    expect(compileArrayPredicate(`x.a = 'y' OR true`)).toBe(
+      `((__e->>'a') = 'y' OR TRUE)`,
+    );
+  });
 });
 
 // ─────────────────────────────────────────────── 2. Cast inference

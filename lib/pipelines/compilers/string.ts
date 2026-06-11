@@ -140,8 +140,11 @@ const compileStartsWith: CompileFn = (state, inputRef, inputSchema) =>
 const compileEndsWith: CompileFn = (state, inputRef, inputSchema) =>
   predicateStep(
     state, inputRef, inputSchema, 'suffix',
-    // No native ends-with operator; right-anchor a LIKE.
-    (col, val) => `(${col} LIKE '%' || ${val})`,
+    // Phase F4 — literal-safe ends-with. The old `col LIKE '%' || suffix`
+    // treated the user's suffix as a LIKE pattern, so a `%` or `_` in
+    // the value silently became a wildcard ('100%' matched as CONTAINS).
+    // Comparing the right-hand slice is exact: RIGHT(col, len) = suffix.
+    (col, val) => `(RIGHT(${col}, LENGTH(${val})) = ${val})`,
     'ends_with', 'Ends with',
   );
 
@@ -264,17 +267,15 @@ const compileRegexExtract: CompileFn = (state, inputRef, inputSchema) => {
   validateRegexSyntax(pattern, 'Regex extract');
 
   const colRef = quoteIdent(column);
-  const patternLit = quoteLiteral(pattern);
-  // group=0 returns the full match. group>=1 returns the Nth capture
-  // group. Use regexp_match (not regexp_matches) — returns NULL when
-  // there's no match instead of an empty set.
+  // Phase F4 — group=0 must be the FULL match even when the pattern has
+  // its own capture groups. The old `[1]` returned the first CAPTURE in
+  // that case, not the whole match. Wrapping the pattern in an outer
+  // group and reading `[1]` yields the full match regardless of inner
+  // groups (those shift to [2]…, which we don't read for group 0).
+  // group>=1 keeps the original pattern and reads the Nth user capture.
   const expr = groupN === 0
-    ? `(regexp_match(${colRef}, ${patternLit}))[1]`
-    : `(regexp_match(${colRef}, ${patternLit}))[${Math.floor(groupN)}]`;
-  // group=0 is a slight lie above — we use [1] to access the first
-  // element of the result array, which IS the full match in the
-  // no-capture-group case OR the first capture in the capture case.
-  // Documented for the user via helperText.
+    ? `(regexp_match(${colRef}, ${quoteLiteral('(' + pattern + ')')}))[1]`
+    : `(regexp_match(${colRef}, ${quoteLiteral(pattern)}))[${Math.floor(groupN)}]`;
   return addColumnStep(inputRef, inputSchema, expr, output, 'String');
 };
 

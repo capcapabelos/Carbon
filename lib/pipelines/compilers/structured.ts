@@ -138,9 +138,15 @@ function arrayMinMax(which: 'MAX' | 'MIN'): CompileFn {
     const column = requireString(state.params.column, `Array ${which.toLowerCase()}: column`);
     const output = String(state.params.output ?? `{col}_${which.toLowerCase()}`).replace(/\{col\}/g, column);
     requireColumn(inputSchema, column, `Array ${which.toLowerCase()}`);
-    // Numeric array assumed — caller's responsibility.
+    // Phase F4 — only fold NUMBER elements. The old form cast every
+    // element `__elem::text::numeric`, so a JSON null ('null'::numeric)
+    // or a string element aborted the whole run — even in lenient mode,
+    // whose guard only checked `jsonb_typeof(col) = 'array'`, not the
+    // elements. Filtering to number elements makes MAX/MIN skip them
+    // (as SQL MAX skips NULL); an all-non-number array yields NULL.
     const strictExpr =
-      `(SELECT ${which}(__elem::text::numeric) FROM jsonb_array_elements(${quoteIdent(column)}) AS __elem)`;
+      `(SELECT ${which}(__elem::text::numeric) FROM jsonb_array_elements(${quoteIdent(column)}) AS __elem ` +
+      `WHERE jsonb_typeof(__elem) = 'number')`;
     const { expr, runtimeFallbacks } = withArrayShapeGuard(state, column, strictExpr);
     const step = addColumnStep(inputRef, inputSchema, expr, output, 'Decimal');
     return runtimeFallbacks ? { ...step, runtimeFallbacks } : step;

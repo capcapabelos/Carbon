@@ -1,0 +1,141 @@
+/* Rename modal — shared across all pipeline artifacts. Foundry-style:
+ * a centered card with a "this affects everywhere" warning + a single
+ * name input, Save / Cancel. Theme-aware via the --ws-* tokens. */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.32);
+  backdrop-filter: blur(1px);
+}
+
+.modal {
+  width: 840px;
+  max-width: calc(100vw - 32px);
+  background: var(--ws-bg-elevated, #ffffff);
+  border: 1px solid var(--ws-border, #e5e7eb);
+  border-radius: 0;
+  box-shadow: 0 12px 40px rgba(15, 23, 42, 0.22);
+  font-family: inherit;
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 14px 7px 16px;
+  border-bottom: 1px solid var(--ws-border-subtle, #eef0f3);
+}
+
+.title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ws-text, #1d1d1f);
+}
+
+.close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: none;
+  border-radius: 4px;
+  color: var(--ws-text-tertiary, #94a3b8);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.close:hover {
+  background: var(--ws-bg-hover, #f1f3f5);
+  color: var(--ws-text, #1d1d1f);
+}
+
+.body {
+  padding: 10px 16px;
+}
+
+.desc {
+  margin: 0 0 7px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--ws-text-secondary, #475569);
+}
+
+.inputWrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  height: 32px;
+  border: 1px solid var(--ws-border-strong, #cbd5e1);
+  border-radius: 0;
+  background: var(--ws-bg-elevated, #ffffff);
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+.inputWrap:focus-within {
+  border-color: #2d72d2;
+  box-shadow: 0 0 0 3px rgba(45, 114, 210, 0.15);
+}
+
+.inputIcon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--ws-text-secondary, #64748b);
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: none;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text, #1d1d1f);
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 16px 11px;
+}
+
+.btn {
+  padding: 6px 16px;
+  border-radius: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background 0.12s, border-color 0.12s, opacity 0.12s;
+}
+
+.btnSave {
+  background: #2d72d2;
+  color: #fff;
+}
+.btnSave:hover:not(:disabled) {
+  background: #2563c0;
+}
+.btnSave:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btnCancel {
+  background: var(--ws-bg-elevated, #fff);
+  border-color: var(--ws-border-strong, #cbd5e1);
+  color: var(--ws-text-secondary, #475569);
+}
+.btnCancel:hover {
+  background: var(--ws-bg-hover, #f8f9fa);
+}

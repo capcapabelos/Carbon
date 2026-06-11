@@ -287,8 +287,13 @@ const compileIpv6ToCanonical: CompileFn = (state, inputRef, inputSchema) => {
   const output = String(state.params.output ?? '{col}_canonical').replace(/\{col\}/g, column);
   requireColumn(inputSchema, column, 'IPv6 to canonical format');
   const col = quoteIdent(column);
+  // Phase F4 — gate on family = 6. Without it, an IPv4 string ('1.2.3.4')
+  // is a valid `inet` and passes straight through unchanged, so a card
+  // named "IPv6 to canonical format" silently emitted IPv4 values
+  // instead of NULLing them. The family() check is safe inside the THEN
+  // branch (the input is already validated by pg_input_is_valid).
   const expr =
-    `CASE WHEN pg_input_is_valid(${col}::text, 'inet') ` +
+    `CASE WHEN pg_input_is_valid(${col}::text, 'inet') AND family(${col}::inet) = 6 ` +
     `THEN (${col}::inet)::text ELSE NULL END`;
   return addColumnStep(inputRef, inputSchema, expr, output, 'String');
 };

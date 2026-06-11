@@ -729,7 +729,7 @@ export default function PipelineJoinView({
               className={styles.titleChip}
               value={artifactName || 'Join'}
               transformPathId={transformPathIdRef.current}
-              icon={<span className={styles.titleChipIcon}>{renderIconByName('join-table', 13, '#166534')}</span>}
+              icon={<span className={styles.titleChipIcon}>{renderIconByName('join-table', 13, '#5cb87f')}</span>}
               onCommit={(canonical) => {
                 setArtifactName(canonical);
                 if (transformPathIdRef.current) {
@@ -739,7 +739,7 @@ export default function PipelineJoinView({
             />
           ) : (
             <span className={styles.titleChip}>
-              <span className={styles.titleChipIcon}>{renderIconByName('join-table', 13, '#166534')}</span>
+              <span className={styles.titleChipIcon}>{renderIconByName('join-table', 13, '#5cb87f')}</span>
               <span>Join</span>
             </span>
           )}

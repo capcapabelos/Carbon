@@ -53,9 +53,12 @@ const compileDivide: CompileFn = (state, inputRef, inputSchema) => {
   const output      = requireString(state.params.output,      'Divide: output');
   requireColumn(inputSchema, numerator,   'Divide numerator');
   requireColumn(inputSchema, denominator, 'Divide denominator');
+  // Phase F4 — cast the numerator to numeric so Integer/Integer does
+  // true division (7/2 = 3.5), not Postgres integer division (3) that
+  // silently truncates while we declare the output 'Decimal'.
   return addColumnStep(
     inputRef, inputSchema,
-    `(${quoteIdent(numerator)} / NULLIF(${quoteIdent(denominator)}, 0))`,
+    `(${quoteIdent(numerator)}::numeric / NULLIF(${quoteIdent(denominator)}, 0))`,
     output, 'Decimal',
   );
 };

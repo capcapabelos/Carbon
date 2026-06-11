@@ -4,8 +4,9 @@ import React, { memo, useState } from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import HoverActionIsland from './HoverActionIsland';
-import { useHoverIsland } from './pipelineActionsContext';
+import { useHoverIsland, useNodeReadMode } from './pipelineActionsContext';
 import ArtifactCard from './artifact/ArtifactCard';
+import type { ReadMode } from '@/lib/pipelines/readMode';
 import styles from './pipelineCanvas.module.css';
 
 export interface PipelineDatasetNodeData {
@@ -14,6 +15,12 @@ export interface PipelineDatasetNodeData {
   columnCount?: number;
   datasetId?: string;
   sourceId?: string;
+  /** Requested input computation mode. Persisted on the node (rides
+   *  the spec autosave → pipelines.spec JSONB), restored on refresh.
+   *  Missing → snapshot (the default). As a leaf input this IS the
+   *  node's mode; the canvas propagates it downstream to every
+   *  artifact (see `propagateReadModes`). */
+  defaultReadMode?: ReadMode;
 }
 
 // Dataset family hue (#2D8659) reused from the workspace shell Datasets
@@ -27,6 +34,7 @@ function PipelineDatasetNodeImpl({ id, data, selected }: NodeProps<PipelineDatas
   // which now lives in HoverIslandContext.
   const [menuExpanded, setMenuExpanded] = useState(false);
   const { openId, setOpenId } = useHoverIsland();
+  const readMode = useNodeReadMode(id);
   const islandOpen = openId === id;
 
   const display = data.schema
@@ -48,6 +56,7 @@ function PipelineDatasetNodeImpl({ id, data, selected }: NodeProps<PipelineDatas
         iconColor={DATASET_COLOR}
         title={display}
         meta={meta}
+        readMode={readMode}
         onClick={() => setOpenId(islandOpen ? null : id)}
         handles={
           // Datasets are sources for downstream operations (Transform

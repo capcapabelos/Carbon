@@ -30,7 +30,7 @@
 
 import React, { memo, useEffect, useState } from 'react';
 import { Handle, Position, type NodeProps, type Node as FlowNode } from 'reactflow';
-import { usePipelineActions, useHoverIsland } from './pipelineActionsContext';
+import { usePipelineActions, useHoverIsland, useNodeReadMode } from './pipelineActionsContext';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import HoverActionIsland from './HoverActionIsland';
 import ArtifactEditPill from './ArtifactEditPill';
@@ -103,6 +103,7 @@ function PipelineSplitNodeImpl({
   const [pendingAction, setPendingAction] = useState<PendingBranchAction | null>(null);
   const actions = usePipelineActions();
   const { openId, setOpenId } = useHoverIsland();
+  const readMode = useNodeReadMode(id);
   const islandOpen = openId === id;
 
   // Drop any in-flight branch selection when the island unmounts so
@@ -161,6 +162,7 @@ function PipelineSplitNodeImpl({
       <ArtifactCard
         state={data.status}
         selected={selected}
+        readMode={readMode}
         icon={renderIconByName('split-columns', 18, SPLIT_COLOR)}
         iconTint={SPLIT_TINT}
         iconColor={SPLIT_COLOR}

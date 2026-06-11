@@ -17,7 +17,7 @@ import {
   type WidgetState,
 } from '../transformSpecs';
 import { problem, ProblemReportError } from '../problems';
-import { getBaseType } from '@/lib/types/base-types';
+import { getBaseType, toCanonicalName } from '@/lib/types/base-types';
 
 // Re-export so per-category compilers can import the problem factory
 // from a single surface (`./_helpers`) without a second import line.
@@ -285,8 +285,14 @@ export function inferAggOutputType(fn: string, inputType: string): string {
 // that as "can't classify, allow" to avoid false positives on opaque
 // types from external sources).
 
+// Phase F0 — unify with the UI resolver (transformSpecs.getColumnGroup):
+// resolve known raw db-type aliases ('int8' → 'Long' → Numeric) via
+// toCanonicalName so a column stored as a raw type is type-guarded
+// here exactly as the picker filters it. Genuinely opaque types
+// (no canonical, no BASE_TYPES entry) stay 'Unknown' → permissive,
+// preserving the compiler's "don't block what we can't classify" policy.
 function getColumnGroupForType(type: string): string {
-  const entry = getBaseType(type);
+  const entry = getBaseType(toCanonicalName(type));
   return entry?.group ?? 'Unknown';
 }
 
@@ -462,10 +468,14 @@ export function assertColumnType(
   label: string,
 ): SchemaColumn {
   const col = requireColumn(schema, colName, label);
-  if (allowedTypes.includes(col.type)) return col;
+  // Phase F0 — resolve raw db-type aliases ('int8' → 'Long') before
+  // matching so a column stored as a raw type still satisfies a spec's
+  // canonical acceptsTypes list.
+  const canonical = toCanonicalName(col.type);
+  if (allowedTypes.includes(canonical)) return col;
   // Opaque types: be conservative and let it through (same policy as
   // assertColumnGroup) — we can't classify what we can't recognise.
-  if (!getBaseType(col.type)) return col;
+  if (!getBaseType(canonical)) return col;
   throw problem({
     severity: 'error',
     dimension: 'type-guard',

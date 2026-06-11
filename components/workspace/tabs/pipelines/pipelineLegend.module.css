@@ -7,8 +7,9 @@
   height: 34px;
   padding: 0 10px;
   background: var(--ws-bg-elevated);
-  border: 1px solid var(--ws-border-strong);
-  border-radius: 4px;
+  /* Profiled like the artifact cards — --ac-border / --ac-radius. */
+  border: 1px solid var(--ws-text-tertiary, rgba(15, 23, 42, 0.4));
+  border-radius: 3px;
   box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.6);
   cursor: pointer;
   font-family: inherit;
@@ -21,17 +22,16 @@
 .title {
   font-size: 13px;
   font-weight: 600;
-  color: #a35d2a;
+  color: var(--ws-text-secondary);
   letter-spacing: -0.01em;
 }
 .caret { color: var(--ws-text-tertiary); flex-shrink: 0; }
 
 .panel {
-  min-width: 180px;
-  max-width: 340px;
+  width: 336px;
   background: var(--ws-bg-elevated);
-  border: 1px solid var(--ws-border-strong);
-  border-radius: 4px;
+  border: 1px solid var(--ws-text-tertiary, rgba(15, 23, 42, 0.4));
+  border-radius: 3px;
   box-shadow: 0 4px 20px var(--ws-shadow);
   padding: 8px 10px 10px;
 }
@@ -65,20 +65,52 @@
 }
 
 .chip {
+  flex: 1 1 calc(50% - 4px);
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  font-family: inherit;
+  white-space: nowrap;
+}
+.chip:hover { background: var(--ws-bg-hover); }
+.chipActive { border-color: var(--ws-border-strong); background: var(--ws-bg-subtle); }
+
+.chipMain {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
+  padding: 0;
+  border: none;
+  background: none;
   cursor: pointer;
   font-family: inherit;
   font-size: 12.5px;
   color: var(--ws-text);
 }
-.chip:hover { background: var(--ws-bg-hover); }
-.chipActive { border-color: var(--ws-border-strong); background: var(--ws-bg-subtle); }
+
+.chipEdit {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border: none;
+  background: none;
+  border-radius: 999px;
+  cursor: pointer;
+  color: var(--ws-text-tertiary);
+  opacity: 0;
+  transition: opacity 0.12s, background 0.12s, color 0.12s;
+}
+.chip:hover .chipEdit { opacity: 1; }
+.chipEdit:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
 
 .chipSwatch {
   width: 13px;
@@ -90,17 +122,20 @@
 .chipCount { color: var(--ws-text-tertiary); }
 
 .addBtn {
+  flex: 1 1 calc(50% - 4px);
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  padding: 5px 12px;
+  padding: 3px 10px;
   border: 1px solid #2d72d2;
-  border-radius: 5px;
+  border-radius: 3px;
   background: transparent;
   color: #2d72d2;
   cursor: pointer;
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
 }
 .addBtn:hover { background: rgba(45, 114, 210, 0.08); }

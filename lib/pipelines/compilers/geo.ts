@@ -143,8 +143,15 @@ const compileGetBearing: CompileFn = (state, inputRef, inputSchema): CompiledSte
   const rRef = quoteIdent(right);
   // ST_Azimuth returns radians; convert to degrees for ergonomic
   // outputs. Wrap in MOD(..., 360) to normalise the [0, 360) range.
+  // Phase F4 — compute on ::geography, NOT ::geometry. ST_Azimuth on a
+  // planar geometry measures the angle in raw lon/lat degree space,
+  // where the east-west axis is compressed by cos(latitude) — so the
+  // "compass bearing" the card promises was systematically wrong away
+  // from the equator. The geography form gives the true great-circle
+  // initial bearing. (geography ST_Azimuth still throws on coincident
+  // points, so the identical-point guard below stays.)
   const strictExpr =
-    `MOD(degrees(ST_Azimuth(${lRef}::geometry, ${rRef}::geometry)) + 360, 360)`;
+    `MOD(degrees(ST_Azimuth(${lRef}::geography, ${rRef}::geography)) + 360, 360)`;
   const safeGuard = `NOT ST_Equals(${lRef}::geometry, ${rRef}::geometry)`;
   const { expr, fallback } = buildLenientGuard({
     column: left,

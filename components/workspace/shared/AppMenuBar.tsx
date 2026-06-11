@@ -73,7 +73,7 @@ export default function AppMenuBar({ resourceNoun, pathLabel, fileId, onNew, onO
     { id: 'new', label: `New ${resourceNoun}` },
     { id: 'open', label: `Open ${resourceNoun}…` },
     { id: 'div-1', label: '', divider: true },
-    ...(onRename ? [{ id: 'rename', label: 'Rename', iconName: 'edit' as const }] : []),
+    ...(onRename ? [{ id: 'rename', label: 'Rename', iconName: 'text-highlight' as const }] : []),
     ...(onMove ? [{ id: 'move', label: 'Move…', iconName: 'circle-arrow-right' as const }] : []),
     { id: 'copy-path', label: 'Copy full path', iconName: 'duplicate' },
     { id: 'div-2', label: '', divider: true },

@@ -180,6 +180,9 @@ export default function ColorGroupEditor({ groups, onChange, activeGroupId, onAc
             initialColor={editing ? editing.color : PALETTE[groups.length % PALETTE.length]}
             onSave={handleSave}
             onCancel={closeEditor}
+            onDelete={colorEditor.mode === 'edit'
+              ? () => { removeGroup(colorEditor.id); closeEditor(); }
+              : undefined}
           />
         </div>,
         document.body

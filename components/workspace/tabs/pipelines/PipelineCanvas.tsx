@@ -22,18 +22,15 @@ import {
   ChevronDown,
   ChevronsDown,
   ChevronsUp,
-  GitBranch,
   Plus,
   Minus,
   Maximize2,
-  Trash2,
   Download,
   Upload,
   Info,
   Database,
   PlusCircle,
   X,
-  AlertOctagon,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUser } from '@clerk/nextjs';
@@ -52,6 +49,12 @@ import { findFreePosition } from './layoutHelpers';
 import PipelineEdge from './PipelineEdge';
 import { transformPathArtifact, type TransformPathRow } from './artifacts/transformPath';
 import { splitArtifact, type SplitPairRow } from './artifacts/split';
+import { buildArtifactCopyPayload } from '@/lib/pipelines/copyPayload';
+import { type ClipboardImport, DATASET_RID_RE } from '@/lib/pipelines/parseClipboardImport';
+import { resolveReadMode, propagateReadModes, type ReadMode } from '@/lib/pipelines/readMode';
+import { diffSpecToEvents, emitPipelineEvents, type AuditSpecSnapshot } from '@/lib/pipelines/auditEvents';
+import ReadModeExampleModal from './ReadModeExampleModal';
+import type { JoinSpec } from '@/lib/pipelines/joinSpec';
 import { useArtifactSync } from './artifacts/useArtifactSync';
 import { findSourceNode } from './artifacts/findSourceNode';
 import PipelineModelNode, { type PipelineModelNodeData, type ModelInputIssue } from './PipelineModelNode';
@@ -76,6 +79,7 @@ import PipelineExplainMenu from './PipelineExplainMenu';
 import {
   PipelineActionsContext,
   HoverIslandContext,
+  ReadModeContext,
 } from './pipelineActionsContext';
 import type {
   PipelineActions,
@@ -96,6 +100,9 @@ import {
   type ProducedArtifactDescriptor,
 } from '@/lib/pipelines/cleanup-produced-artifact';
 import PipelineNodeContextMenu, { type PipelineContextMenuItem } from './PipelineNodeContextMenu';
+import PipelineArtifactMenu, { type ArtifactKind } from './PipelineArtifactMenu';
+import { downloadDatasetCsv } from './downloadDatasetCsv';
+import RenameModal from './RenameModal';
 import AddDataModal, { type SelectedDataset } from './AddDataModal';
 import AddDataToNodeModal from './AddDataToNodeModal';
 import SourceDataModal from './SourceDataModal';
@@ -134,6 +141,33 @@ interface Props {
    *  folderId) or at a specific folder. Threaded from the tab so the canvas
    *  stays decoupled from the shell's navigation context. */
   onOpenInFiles?: (projectId: string, folderId?: string | null) => void;
+  /** Artifact menu ▸ Open — switches to the Datasets app with this dataset
+   *  pre-selected. Threaded from the tab (same decoupling as onOpenInFiles). */
+  onOpenDataset?: (datasetId: string) => void;
+  /** Artifact menu ▸ Actions ▸ Analyze in Jupyter — creates/reuses a notebook
+   *  seeded with the dataset and opens the Jupyter app on it. */
+  onAnalyzeInJupyter?: (datasetId: string, datasetName: string) => void;
+  /** Artifact menu ▸ Actions ▸ Create new pipeline — opens the creation view
+   *  with this dataset seeded as the new pipeline's first node. */
+  onCreatePipelineWithDataset?: (datasetNode: { id: string; type: string; position: { x: number; y: number }; data: Record<string, unknown> }) => void;
+  /** Artifact menu ▸ Actions ▸ Create new object type — opens the Ontology
+   *  Manager with the create-object-type wizard, dataset pre-selected. The
+   *  shape matches the wizard's SourceSelection. */
+  onCreateObjectType?: (source: {
+    sourceId: string; sourceName: string; sourceIcon: string;
+    sourceService: string; datasetId: string; datasetName: string;
+  }) => void;
+  /** Artifact menu ▸ Actions ▸ Explore in canvas — opens the data-lineage
+   *  canvas as an unsaved scratch sheet with this dataset placed as a node. */
+  onExploreInCanvas?: (dataset: { datasetId: string; table: string; schema?: string; columnCount?: number }) => void;
+  /** Artifact menu ▸ Actions ▸ Train in Training Studio — opens the Studio's
+   *  normal create flow; the post-create wizard opens with this dataset
+   *  pre-selected. The shape matches the wizard's BrowsedItem. */
+  onTrainInStudio?: (dataset: {
+    id: string; name: string; displayName: string; type: string;
+    projectId: string; projectName: string; sourceId?: string;
+    metadata?: Record<string, unknown>;
+  }) => void;
 }
 
 type FlowNode = Node;
@@ -151,6 +185,10 @@ interface PipelineSpec {
    *  doesn't touch the DAG. Persisted here so folders + drag-drops
    *  survive reloads. */
   fileTree?: PipelineFileTree;
+  /** Legend color groups (swatch + name + painted node ids). Persisted
+   *  here so the Legend survives reload, mirroring how the graph editor
+   *  stores them in graph_data.colorGroups. */
+  colorGroups?: ColorGroup[];
 }
 
 const NODE_TYPES: NodeTypes = {
@@ -209,7 +247,7 @@ const FILE_MENU_ITEMS: PipelineContextMenuItem[] = [
   { id: 'new', label: 'New pipeline' },
   { id: 'open', label: 'Open pipeline…' },
   { id: 'div-1', label: '', divider: true },
-  { id: 'rename', label: 'Rename', iconName: 'edit' },
+  { id: 'rename', label: 'Rename', iconName: 'text-highlight' },
   { id: 'move', label: 'Move…', iconName: 'circle-arrow-right' },
   { id: 'copy-path', label: 'Copy full path', iconName: 'duplicate' },
   { id: 'div-2', label: '', divider: true },
@@ -237,6 +275,7 @@ function deserializeSpec(spec: Record<string, unknown> | null | undefined): Pipe
   if (Array.isArray((spec as PipelineSpec).nodes)) out.nodes = (spec as PipelineSpec).nodes;
   if (Array.isArray((spec as PipelineSpec).edges)) out.edges = (spec as PipelineSpec).edges;
   if (Array.isArray((spec as PipelineSpec).importedModels)) out.importedModels = (spec as PipelineSpec).importedModels;
+  if (Array.isArray((spec as PipelineSpec).colorGroups)) out.colorGroups = (spec as PipelineSpec).colorGroups;
   const ft = (spec as PipelineSpec).fileTree;
   if (ft && typeof ft === 'object' && Array.isArray(ft.folders) && ft.assignments && typeof ft.assignments === 'object') {
     out.fileTree = { folders: ft.folders, assignments: ft.assignments };
@@ -309,7 +348,7 @@ function resolveModelUpstreamDatasetId(
   }
 }
 
-function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles }: Props) {
+function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles, onOpenDataset, onAnalyzeInJupyter, onCreatePipelineWithDataset, onCreateObjectType, onExploreInCanvas, onTrainInStudio }: Props) {
   const initialSpec = useMemo(() => deserializeSpec(pipeline.spec), [pipeline.spec]);
   const { user } = useUser();
   const userId = user?.id ?? '';
@@ -564,12 +603,114 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
   const [zoom, setZoom] = useState(1);
   const [showAddData, setShowAddData] = useState(false);
   const [showAddDataToNode, setShowAddDataToNode] = useState(false);
-  const [colorGroups, setColorGroups] = useState<ColorGroup[]>([]);
+  const [colorGroups, setColorGroups] = useState<ColorGroup[]>(initialSpec.colorGroups ?? []);
   const [activeColorGroupId, setActiveColorGroupId] = useState<string | null>(null);
+
+  // nodeId → group color, derived from the legend groups' nodeIds. Drives
+  // both the per-node paint (below) and the "Color nodes" menu's check.
+  const nodeColorById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const g of colorGroups) for (const id of g.nodeIds) m.set(id, g.color);
+    return m;
+  }, [colorGroups]);
+
+  // Layer the legend paint over `nodesWithSearch`: stamp `.coloredNode`
+  // + the `--ac-paint` custom property onto painted nodes so the card
+  // draws its colour ring (artifactCard.module.css). Returns the search
+  // array by reference when nothing is painted — zero ReactFlow churn.
+  const nodesDecorated = useMemo(() => {
+    if (nodeColorById.size === 0) return nodesWithSearch;
+    return nodesWithSearch.map((n) => {
+      const paint = nodeColorById.get(n.id);
+      if (!paint) return n;
+      return {
+        ...n,
+        className: [n.className, acStyles.coloredNode].filter(Boolean).join(' '),
+        style: { ...n.style, '--ac-paint': paint } as React.CSSProperties,
+      };
+    });
+  }, [nodesWithSearch, nodeColorById]);
+
+  // Paint the given node with a color group (or null to clear). The node
+  // belongs to at most one group, so we drop it from every other group
+  // first. Persists via the spec auto-save (colorGroups is a saved field).
+  const paintNodeColor = useCallback((nodeId: string, groupId: string | null) => {
+    setColorGroups((prev) => prev.map((g) => {
+      const has = g.nodeIds.includes(nodeId);
+      if (g.id === groupId) return has ? g : { ...g, nodeIds: [...g.nodeIds, nodeId] };
+      return has ? { ...g, nodeIds: g.nodeIds.filter((id) => id !== nodeId) } : g;
+    }));
+  }, []);
+
+  // Create a new legend group from the "Color nodes ▸ New color" picker and
+  // paint the node with it (dropping it from any prior group first).
+  const createColorForNode = useCallback((nodeId: string, name: string, color: string) => {
+    setColorGroups((prev) => {
+      const cleaned = prev.map((g) => g.nodeIds.includes(nodeId) ? { ...g, nodeIds: g.nodeIds.filter((id) => id !== nodeId) } : g);
+      return [...cleaned, { id: `cg-${Date.now()}-${prev.length + 1}`, name, color, nodeIds: [nodeId] }];
+    });
+  }, []);
+
+  // ── Color inheritance ──────────────────────────────────────────────
+  // A node CREATED from a painted node inherits its colour group; nodes
+  // that already existed downstream when their parent was painted are NOT
+  // swept (the paint stays on the single clicked node). We track which ids
+  // we've seen: any id appearing AFTER the first commit is a fresh
+  // creation and adopts the group of its upstream (incoming-edge) parent,
+  // if painted. A pending map tolerates the node landing one commit before
+  // its edge (the spawn handlers batch them, but the sync layer may not).
+  const seenNodeIdsRef = useRef<Set<string> | null>(null);
+  const pendingInheritRef = useRef<Map<string, number>>(new Map());
+  useEffect(() => {
+    // First commit: seed the baseline so pre-existing nodes (spec +
+    // artifact rows, all present synchronously) are never back-filled.
+    if (seenNodeIdsRef.current === null) {
+      seenNodeIdsRef.current = new Set(nodes.map((n) => n.id));
+      return;
+    }
+    const seen = seenNodeIdsRef.current;
+    for (const n of nodes) {
+      if (seen.has(n.id)) continue;
+      seen.add(n.id);
+      // Roots have no upstream to inherit from.
+      if (n.type !== 'dataset' && n.type !== 'source') pendingInheritRef.current.set(n.id, 0);
+    }
+    if (pendingInheritRef.current.size === 0) return;
+
+    const groupOf = new Map<string, string>();
+    for (const g of colorGroups) for (const id of g.nodeIds) groupOf.set(id, g.id);
+    const liveIds = new Set(nodes.map((n) => n.id));
+
+    const inherit: Array<{ nodeId: string; groupId: string }> = [];
+    for (const [nodeId, waited] of Array.from(pendingInheritRef.current.entries())) {
+      if (!liveIds.has(nodeId) || groupOf.has(nodeId)) { pendingInheritRef.current.delete(nodeId); continue; }
+      const incoming = edges.filter((e) => e.target === nodeId);
+      if (incoming.length > 0) {
+        const parentGroupId = incoming.map((e) => groupOf.get(e.source)).find(Boolean);
+        if (parentGroupId) inherit.push({ nodeId, groupId: parentGroupId });
+        pendingInheritRef.current.delete(nodeId); // lineage established — resolve either way
+      } else if (waited >= 2) {
+        pendingInheritRef.current.delete(nodeId); // no edge ever arrived — give up
+      } else {
+        pendingInheritRef.current.set(nodeId, waited + 1);
+      }
+    }
+    if (inherit.length === 0) return;
+
+    setColorGroups((prev) => prev.map((g) => {
+      const add = inherit.filter((i) => i.groupId === g.id).map((i) => i.nodeId).filter((id) => !g.nodeIds.includes(id));
+      return add.length ? { ...g, nodeIds: [...g.nodeIds, ...add] } : g;
+    }));
+  }, [nodes, edges, colorGroups]);
   const [contextMenu, setContextMenu] = useState<{
     nodeId: string;
+    kind: string;
     position: { x: number; y: number };
   } | null>(null);
+  // Artifact "Rename" modal target — current name pre-filled from the node.
+  const [renameTarget, setRenameTarget] = useState<{ nodeId: string; name: string } | null>(null);
+  // Dataset ▸ Read mode ▸ Example help modal.
+  const [readModeExampleOpen, setReadModeExampleOpen] = useState(false);
   const [bottomExpanded, setBottomExpanded] = useState(true);
   const [bottomTab, setBottomTab] = useState<ActiveBottomTab>({ kind: 'selection' });
 
@@ -602,6 +743,33 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
     () => ({ openId: hoverIslandOpenId, setOpenId: setHoverIslandOpenId }),
     [hoverIslandOpenId],
   );
+  // Computation mode propagated through the DAG: leaf datasets carry
+  // their requested read mode, every downstream artifact inherits it
+  // (incremental only when ALL its inputs are incremental). Derived from
+  // the live graph, exposed to nodes via context — never persisted.
+  //
+  // Memoised on a SIGNATURE of only the propagation-relevant shape (node
+  // id/type/mode + edges), not the whole nodes array — so selection /
+  // drag / position changes don't churn the context Map and re-render
+  // every node each frame. The Map ref only changes when a mode or the
+  // topology actually changes.
+  const readModeSig = useMemo(
+    () =>
+      nodes.map((n) => `${n.id} ${n.type ?? ''} ${(n.data as { defaultReadMode?: string } | undefined)?.defaultReadMode ?? ''}`).join('')
+      + ''
+      + edges.map((e) => `${e.source} ${e.target}`).join(''),
+    [nodes, edges],
+  );
+  const propagatedReadModes = useMemo(
+    () => propagateReadModes(nodes, edges),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [readModeSig],
+  );
+  // Mirror into a ref so imperative callbacks (commitTransformPath, the
+  // deploy trigger) can read the current propagated mode without taking
+  // the map as a dependency.
+  const propagatedReadModesRef = useRef(propagatedReadModes);
+  propagatedReadModesRef.current = propagatedReadModes;
   const [pinnedTabs, setPinnedTabs] = useState<PinnedTab[]>([]);
 
   // Persistence — pinned tabs + active tab survive page refresh per
@@ -1425,7 +1593,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
         case 'pipeline_split': {
           const d = node.data as PipelineSplitNodeData | undefined;
           if (!d) break;
-          out.push({ id: node.id, label: d.name || 'Split', variant: 'split', icon: 'split-columns', color: '#166534' });
+          out.push({ id: node.id, label: d.name || 'Split', variant: 'split', icon: 'split-columns', color: '#5cb87f' });
           break;
         }
         case 'transform_path': {
@@ -1437,7 +1605,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
         case 'pipeline_join': {
           const d = node.data as PipelineJoinNodeData | undefined;
           if (!d) break;
-          out.push({ id: node.id, label: d.name || 'Join', variant: 'join', icon: 'join-table', color: '#166534' });
+          out.push({ id: node.id, label: d.name || 'Join', variant: 'join', icon: 'join-table', color: '#5cb87f' });
           break;
         }
         case 'model': {
@@ -2042,6 +2210,18 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
     });
     if (!r.ok) {
       const body = await r.json().catch(() => ({}));
+      // Phase F2 — a 422 compile_errors response carries a per-widget
+      // map. Surface the message for the widget being applied (the last
+      // in the slice), falling back to the first error, instead of
+      // discarding it for the generic "one or more widgets failed".
+      const perWidget = body?.compileErrors as Record<string, string> | undefined;
+      if (perWidget && typeof perWidget === 'object') {
+        const currentId = widgetsSlice[widgetsSlice.length - 1]?.id;
+        const specific =
+          (currentId && perWidget[currentId]) ||
+          Object.values(perWidget)[0];
+        if (specific) throw new Error(specific);
+      }
       throw new Error(body?.message || `HTTP ${r.status}`);
     }
     return await r.json() as { rows: Record<string, unknown>[]; schema: any[]; rowCount: number };
@@ -2133,7 +2313,12 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
         const r = await fetch(`/api/transform-paths/${tpId}/apply`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ widgets }),
+          body: JSON.stringify({
+            widgets,
+            // Propagated computation mode for this transform_path — drives
+            // delta-append vs full rebuild server-side.
+            readMode: propagatedReadModesRef.current.get(`transform_path_${tpId}`) ?? 'snapshot',
+          }),
         });
         if (!r.ok) {
           const body = await r.json().catch(() => ({}));
@@ -2738,6 +2923,10 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
   const latestFileTreeRef = useRef(fileTree);
   useEffect(() => { latestFileTreeRef.current = fileTree; }, [fileTree]);
   const lastSavedFileTreeRef = useRef<string>(JSON.stringify(initialSpec.fileTree ?? EMPTY_FILE_TREE));
+  // Legend color groups ride the same persistence path too.
+  const latestColorGroupsRef = useRef(colorGroups);
+  useEffect(() => { latestColorGroupsRef.current = colorGroups; }, [colorGroups]);
+  const lastSavedColorGroupsRef = useRef<string>(JSON.stringify(initialSpec.colorGroups ?? []));
 
   const existingDatasetIds = useMemo(
     () => nodes.filter((n) => n.type === 'dataset').map((n) => n.id),
@@ -2795,6 +2984,271 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
     setShowAddData(false);
   }, [setNodes]);
 
+  // Rebuild a transform_path / join artifact server-side and place it on
+  // the canvas: POST create → PATCH the widget snapshot → re-fetch the
+  // fresh row → upsert. The upsert wires the node to whatever currently
+  // produces `sourceDatasetId` (its parent) and leaves it unconnected
+  // when no such node is on the canvas — which is exactly the behaviour
+  // both Paste and Duplicate want. Shared by both.
+  const rebuildArtifact = useCallback(async (
+    sourceDatasetId: string,
+    rightDatasetId: string | null,
+    snapshot: WidgetState[] | JoinSpec,
+  ): Promise<void> => {
+    const r = await fetch(`/api/pipelines/${pipeline.id}/transform-paths`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(rightDatasetId ? { sourceDatasetId, rightDatasetId } : { sourceDatasetId }),
+    });
+    if (!r.ok) {
+      const b = await r.json().catch(() => ({}));
+      throw new Error(b?.error === 'dataset_not_found' ? 'source dataset not found' : (b?.message || `HTTP ${r.status}`));
+    }
+    const { transformPath } = (await r.json()) as { transformPath: TransformPathRow };
+    const p = await fetch(`/api/transform-paths/${transformPath.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ widgetSnapshot: snapshot }),
+    });
+    if (!p.ok) {
+      const b = await p.json().catch(() => ({}));
+      throw new Error(b?.message || `save HTTP ${p.status}`);
+    }
+    const fresh = await transformPathArtifact.fetchOne(transformPath.id);
+    if (fresh) transformPathSync.upsert(fresh);
+  }, [pipeline.id, transformPathSync]);
+
+  // Paste ▸ import — the flyout already validated the format and handed
+  // us a parsed import (a copy envelope or dataset RIDs). Two halves:
+  //   1. Datasets: explicit refs (RIDs / datasetNodes) + every operator
+  //      cluster's upstream are resolved and added as canvas nodes.
+  //   2. Operators: each transform_path / join cluster is rebuilt as a
+  //      real artifact (POST create → PATCH widget_snapshot → upsert),
+  //      landing wired to its (now present) source. Split / model /
+  //      source / output reconstruction is the remaining gap.
+  const handlePasteImport = useCallback(async (imp: ClipboardImport) => {
+    const ridToId = (rid: string): string | null => rid.match(DATASET_RID_RE)?.[1] ?? null;
+    const clusters = imp.kind === 'payload' ? (imp.payload.clusters ?? []) : [];
+    const payload = imp.kind === 'payload' ? imp.payload : null;
+
+    // ── 1. Datasets to ensure on the canvas: explicit refs + every
+    //       cluster's upstream sources (so a pasted transform connects).
+    const wantIds = new Set<string>(imp.datasets.map((d) => d.datasetId));
+    for (const c of clusters) {
+      for (const rid of c.sourceRids ?? []) {
+        const id = ridToId(rid);
+        if (id) wantIds.add(id);
+      }
+    }
+
+    const present = new Set(
+      nodesRef.current
+        .filter((n) => n.type === 'dataset')
+        .map((n) => (n.data as { datasetId?: string } | undefined)?.datasetId)
+        .filter(Boolean) as string[],
+    );
+    const toResolve = [...wantIds].filter((id) => !present.has(id));
+
+    let datasetsAdded = 0;
+    let datasetsMissing = 0;
+    if (toResolve.length > 0) {
+      const rows = await Promise.all(toResolve.map(async (id) => {
+        try {
+          const res = await fetch(`/api/datasets?datasetId=${encodeURIComponent(id)}`, { cache: 'no-store' });
+          if (!res.ok) return null;
+          const j = (await res.json()) as {
+            dataset?: { id: string; file_id?: string; name?: string; column_count?: number | null; source_id?: string | null };
+          };
+          return j.dataset ?? null;
+        } catch {
+          return null;
+        }
+      }));
+
+      // Read mode carried by a copy envelope (datasetNodes[].defaultReadMode),
+      // keyed by datasets.id — restored onto the pasted node so copy/paste
+      // preserves the input's computation mode. Absent for bare-RID pastes.
+      const readModeById = new Map(
+        imp.datasets.filter((r) => r.readMode).map((r) => [r.datasetId, r.readMode!]),
+      );
+      const baseCount = nodesRef.current.length;
+      const newNodes: Node[] = [];
+      rows.forEach((ds, i) => {
+        if (!ds) { datasetsMissing += 1; return; }
+        const { schema, table } = parseDatasetName(ds.name ?? 'dataset');
+        const readMode = readModeById.get(ds.id);
+        newNodes.push({
+          // file_id is the canonical dataset node id (matches the Add-data
+          // flow); fall back to datasets.id when a row predates file_id.
+          id: ds.file_id ?? ds.id,
+          type: 'dataset',
+          position: { x: 120, y: 120 + (baseCount + i) * 110 },
+          data: {
+            schema,
+            table,
+            columnCount: typeof ds.column_count === 'number' ? ds.column_count : undefined,
+            datasetId: ds.id,
+            sourceId: ds.source_id ?? undefined,
+            ...(readMode ? { defaultReadMode: readMode } : {}),
+          },
+        });
+      });
+      datasetsAdded = newNodes.length;
+      // Commit dataset nodes BEFORE rebuilding operators — the operator
+      // upserts (below) read nodesRef to wire their source edge, and the
+      // awaited POSTs give React time to flush this state first.
+      if (newNodes.length > 0) setNodes((prev) => [...prev, ...newNodes]);
+    }
+
+    // ── 2. Rebuild operator clusters (transform_path / join). ──
+    let opsBuilt = 0;
+    const opsErrors: string[] = [];
+    for (const c of clusters) {
+      const sourceId = ridToId(c.sourceRids?.[0] ?? '');
+      if (!sourceId) { opsErrors.push(`${c.name}: missing source`); continue; }
+      if (c.kind === 'split') { opsErrors.push(`${c.name}: splits can't be pasted yet`); continue; }
+      try {
+        if (c.kind === 'join') {
+          const rightId = ridToId(c.sourceRids?.[1] ?? '');
+          if (!rightId) { opsErrors.push(`${c.name}: missing right source`); continue; }
+          const t = payload!.instantiatedTransforms.find((it) => payload!.transformIdToClusterId[it.id] === c.id);
+          await rebuildArtifact(sourceId, rightId, (t?.arguments ?? null) as JoinSpec);
+        } else {
+          const widgets: WidgetState[] = payload!.instantiatedTransforms
+            .filter((it) => payload!.transformIdToClusterId[it.id] === c.id)
+            .map((it) => ({
+              id: it.id,
+              type: it.transformId,
+              params: (it.arguments ?? {}) as WidgetState['params'],
+              applied: it.applied ?? false,
+            }));
+          await rebuildArtifact(sourceId, null, widgets);
+        }
+        opsBuilt += 1;
+      } catch (e: any) {
+        opsErrors.push(`${c.name}: ${e?.message ?? 'failed'}`);
+      }
+    }
+
+    // ── 3. Summary toast. ──
+    // Unsupported-artifact-only payload (model / source / output / split
+    // with nothing else to show for it).
+    if (datasetsAdded === 0 && datasetsMissing === 0 && opsBuilt === 0 && opsErrors.length === 0) {
+      if (imp.datasets.length > 0) toast.message('Already on the canvas.');
+      else toast.message('Pasting this artifact type isn’t supported yet.');
+      return;
+    }
+
+    const parts: string[] = [];
+    if (opsBuilt > 0) parts.push(`${opsBuilt} transform${opsBuilt > 1 ? 's' : ''}`);
+    if (datasetsAdded > 0) parts.push(`${datasetsAdded} dataset${datasetsAdded > 1 ? 's' : ''}`);
+    const hadFailure = datasetsMissing > 0 || opsErrors.length > 0;
+
+    if (parts.length > 0) {
+      const tail = hadFailure
+        ? `; couldn’t import ${[
+            datasetsMissing > 0 ? `${datasetsMissing} dataset${datasetsMissing > 1 ? 's' : ''}` : '',
+            ...opsErrors,
+          ].filter(Boolean).join(', ')}`
+        : '';
+      toast[hadFailure ? 'warning' : 'success'](`Imported ${parts.join(' + ')}${tail}.`);
+    } else {
+      toast.error(`Couldn’t import — ${[...(datasetsMissing > 0 ? ['datasets unresolved'] : []), ...opsErrors].join(', ')}.`);
+    }
+  }, [setNodes, rebuildArtifact]);
+
+  // Duplicate ▸ — clone the right-clicked artifact, wired to the SAME
+  // parent the original is connected to (via its incoming edge), or
+  // left loose when the original has no parent on the canvas. Datasets
+  // and source connectors are intentionally excluded (the menu disables
+  // them). Joins can't be cloned — the DB enforces one join per dataset
+  // pair per pipeline — and splits are deferred.
+  const handleDuplicateNode = useCallback(async (node: Node) => {
+    // Server artifacts: rebuild a twin off the same source. The shared
+    // rebuilder wires it to the existing parent (or leaves it loose),
+    // matching the original's connectivity.
+    if (node.type === 'transform_path') {
+      const d = node.data as PipelineTransformPathNodeData;
+      try {
+        await rebuildArtifact(d.sourceDatasetId, null, d.widgetSnapshot ?? []);
+        toast.success('Transform duplicated.');
+      } catch (e: any) {
+        toast.error(`Couldn’t duplicate — ${e?.message ?? 'failed'}.`);
+      }
+      return;
+    }
+
+    // spec.nodes artifacts (model / output): clone the node with a fresh
+    // identity and replicate its incoming edges so the twin hangs off the
+    // same source. No server row — the 400ms auto-save persists it.
+    if (node.type === 'model' || node.type === 'pipeline_output') {
+      const position = findFreePosition(
+        { x: node.position.x + 40, y: node.position.y + 40 },
+        nodesRef.current,
+      );
+      let id: string;
+      let data: Record<string, unknown>;
+      if (node.type === 'model') {
+        id = `model-${(node.data as PipelineModelNodeData).modelId}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+        // Fresh predictions-output id; everything else (mappings, alias) rides along.
+        data = { ...(node.data as PipelineModelNodeData), producedDatasetId: crypto.randomUUID() };
+      } else {
+        const od = node.data as PipelineOutputNodeData;
+        id = `output_${od.kind}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        // Reset deploy-time identity/state — the twin hasn't been built yet.
+        data = {
+          ...od,
+          outputId: id,
+          name: `${od.name} copy`,
+          status: 'pending',
+          producedDatasetId: null,
+          producedObjectTypeId: null,
+          deployedAt: null,
+          buildState: null,
+        };
+      }
+      const twin: Node = { ...node, id, position, selected: false, data };
+      const inEdges = edgesRef.current.filter((e) => e.target === node.id);
+      const newEdges: Edge[] = inEdges.map((e) => ({
+        ...e,
+        id: `e_${e.source}_${id}${e.targetHandle ? `_${e.targetHandle}` : ''}`,
+        target: id,
+        selected: false,
+      }));
+      setNodes((prev) => [...prev, twin]);
+      if (newEdges.length > 0) setEdges((prev) => [...prev, ...newEdges]);
+      toast.success(`${node.type === 'model' ? 'Model' : 'Output'} duplicated.`);
+      return;
+    }
+
+    if (node.type === 'pipeline_join') {
+      toast.message('A join is unique per dataset pair — it can’t be duplicated.');
+      return;
+    }
+    if (node.type === 'pipeline_split') {
+      toast.message('Duplicating splits isn’t supported yet.');
+      return;
+    }
+    // dataset / source fall through — the menu disables Duplicate for them.
+  }, [rebuildArtifact, setNodes, setEdges]);
+
+  // Dataset ▸ Read mode — persist the requested computation mode on the
+  // node. Rides the spec autosave to pipelines.spec (JSONB), so it
+  // survives refresh. Snapshot is the default; we drop the field when
+  // snapshot is chosen to keep specs lean (resolveReadMode treats a
+  // missing value as snapshot). The EFFECTIVE mode (whether incremental
+  // actually runs) is resolved against the input's transactions at
+  // render/build time — see lib/pipelines/readMode.ts.
+  const setNodeReadMode = useCallback((nodeId: string, mode: ReadMode) => {
+    setNodes((prev) => prev.map((n) => {
+      if (n.id !== nodeId || n.type !== 'dataset') return n;
+      const data = { ...(n.data as PipelineDatasetNodeData) };
+      if (mode === 'snapshot') delete (data as { defaultReadMode?: ReadMode }).defaultReadMode;
+      else data.defaultReadMode = mode;
+      return { ...n, data };
+    }));
+  }, [setNodes]);
+
   const onConnect = useCallback(
     (params: Connection) => {
       setEdges((es) => {
@@ -2825,7 +3279,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
   // ── Right-click context menu on a node ────────────────
   const handleNodeContextMenu = useCallback((event: React.MouseEvent, node: Node) => {
     event.preventDefault();
-    setContextMenu({ nodeId: node.id, position: { x: event.clientX, y: event.clientY } });
+    setContextMenu({ nodeId: node.id, kind: node.type ?? '', position: { x: event.clientX, y: event.clientY } });
   }, []);
 
   // Remove a node from the canvas. For artifact-derived nodes
@@ -2969,8 +3423,149 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
     if (!contextMenu) return;
     const { nodeId } = contextMenu;
     setContextMenu(null);
-    if (itemId === 'remove') handleRemoveNode(nodeId);
-  }, [contextMenu, handleRemoveNode]);
+    if (itemId === 'remove') { handleRemoveNode(nodeId); return; }
+    // Rename → pop the shared modal, pre-filled with the artifact's name.
+    if (itemId === 'rename') {
+      const node = nodesRef.current.find((n) => n.id === nodeId);
+      if (node) {
+        const dd = (node.data ?? {}) as Record<string, any>;
+        const name = node.type === 'dataset'
+          ? (dd.schema ? `"${dd.schema}"."${dd.table}"` : (dd.table ?? ''))
+          : (dd.name ?? dd.modelName ?? dd.outputName ?? dd.label ?? '');
+        setRenameTarget({ nodeId, name });
+      }
+      return;
+    }
+    // Open → jump to the Datasets app with this dataset selected.
+    if (itemId === 'open') {
+      const node = nodesRef.current.find((n) => n.id === nodeId);
+      const datasetId = (node?.data as { datasetId?: string } | undefined)?.datasetId;
+      if (datasetId) onOpenDataset?.(datasetId);
+      return;
+    }
+    // Copy RID → put the dataset's resource identifier on the clipboard.
+    // Mirrors Palantir's `ri.{service}.{branch}.{type}.{uuid}` convention
+    // (the dataset UUID is globally unique + stable) so an SDK/CLI can
+    // address the artifact by a single copyable string.
+    if (itemId === 'copy-rid') {
+      const node = nodesRef.current.find((n) => n.id === nodeId);
+      const datasetId = (node?.data as { datasetId?: string } | undefined)?.datasetId;
+      if (datasetId) {
+        navigator.clipboard.writeText(`ri.node.main.dataset.${datasetId}`)
+          .then(() => toast.success('RID copied to clipboard'))
+          .catch(() => toast.error('Failed to copy RID'));
+      }
+      return;
+    }
+    // Copy → serialise the artifact's full metadata into the
+    // `builder-copy-v2` clipboard envelope (so a future Paste can
+    // reconstruct it, not just reference an id). Joins carry only
+    // metadata on the node, so the JoinSpec is fetched first.
+    if (itemId === 'copy') {
+      const node = nodesRef.current.find((n) => n.id === nodeId);
+      if (!node) return;
+      void (async () => {
+        try {
+          let joinSpec: JoinSpec | null = null;
+          if (node.type === 'pipeline_join') {
+            const tpId = (node.data as PipelineJoinNodeData).transformPathId;
+            const row = await transformPathArtifact.fetchOne(tpId);
+            joinSpec = (row?.widget_snapshot ?? null) as JoinSpec | null;
+          }
+          const payload = buildArtifactCopyPayload(node, { colorGroups, joinSpec });
+          await navigator.clipboard.writeText(JSON.stringify(payload));
+          toast.success('Copied to clipboard');
+        } catch {
+          toast.error('Failed to copy');
+        }
+      })();
+      return;
+    }
+    // Duplicate → clone the artifact wired to the same parent (or loose).
+    if (itemId === 'duplicate') {
+      const node = nodesRef.current.find((n) => n.id === nodeId);
+      if (node) void handleDuplicateNode(node);
+      return;
+    }
+    // Actions ▸ Analyze in Jupyter → create/reuse a seeded notebook + open it.
+    if (itemId === 'analyze-jupyter') {
+      const node = nodesRef.current.find((n) => n.id === nodeId);
+      const d = node?.data as { datasetId?: string; table?: string } | undefined;
+      if (d?.datasetId) onAnalyzeInJupyter?.(d.datasetId, d.table ?? 'Untitled notebook');
+      return;
+    }
+    // Actions ▸ Create new pipeline → seed this dataset as the new pipeline's
+    // first node (reuse the node's own data, reset to the top-left).
+    if (itemId === 'create-pipeline') {
+      const node = nodesRef.current.find((n) => n.id === nodeId);
+      if (node?.type === 'dataset' && (node.data as { datasetId?: string } | undefined)?.datasetId) {
+        onCreatePipelineWithDataset?.({
+          id: node.id,
+          type: 'dataset',
+          position: { x: 120, y: 120 },
+          data: node.data as Record<string, unknown>,
+        });
+      }
+      return;
+    }
+    // Actions ▸ Create new object type → open the Ontology Manager wizard with
+    // this dataset pre-selected as the backing source (matches SourceSelection).
+    if (itemId === 'create-object-type') {
+      const node = nodesRef.current.find((n) => n.id === nodeId);
+      const d = node?.data as { datasetId?: string; table?: string; schema?: string; sourceId?: string } | undefined;
+      if (d?.datasetId) {
+        onCreateObjectType?.({
+          sourceId: d.sourceId ?? d.datasetId,
+          sourceName: d.schema ?? '',
+          sourceIcon: '',
+          sourceService: 'dataset',
+          datasetId: d.datasetId,
+          datasetName: d.table ?? 'dataset',
+        });
+      }
+      return;
+    }
+    // Actions ▸ Download as CSV → fetch the export attachment + save it locally
+    // (self-contained browser action, no shell navigation).
+    if (itemId === 'download-csv') {
+      const node = nodesRef.current.find((n) => n.id === nodeId);
+      const d = node?.data as { datasetId?: string; table?: string } | undefined;
+      if (d?.datasetId) void downloadDatasetCsv(d.datasetId, d.table ?? 'dataset');
+      return;
+    }
+    // Actions ▸ Explore in canvas → open the data-lineage canvas as an unsaved
+    // sheet with this dataset placed as a node.
+    if (itemId === 'explore-canvas') {
+      const node = nodesRef.current.find((n) => n.id === nodeId);
+      const d = node?.data as { datasetId?: string; table?: string; schema?: string; columnCount?: number } | undefined;
+      if (d?.datasetId) {
+        onExploreInCanvas?.({ datasetId: d.datasetId, table: d.table ?? 'dataset', schema: d.schema, columnCount: d.columnCount });
+      }
+      return;
+    }
+    // Actions ▸ Train in Training Studio → open the Studio's create flow; the
+    // post-create wizard pre-selects this dataset. The wizard's training id is
+    // the FILE id (BrowsedItem.id from FileBrowserModal browses project_files),
+    // which is this node's id; the datasets.id rides in metadata.
+    if (itemId === 'train-studio') {
+      const node = nodesRef.current.find((n) => n.id === nodeId);
+      const d = node?.data as { datasetId?: string; table?: string; schema?: string; sourceId?: string; columnCount?: number } | undefined;
+      if (node && d?.datasetId) {
+        const display = d.schema ? `"${d.schema}"."${d.table}"` : (d.table ?? 'Dataset');
+        onTrainInStudio?.({
+          id: node.id,
+          name: d.table ?? 'Dataset',
+          displayName: display,
+          type: 'dataset',
+          projectId: pipeline.project_id,
+          projectName: '',
+          sourceId: d.sourceId,
+          metadata: { datasetId: d.datasetId, schema: d.schema, columnCount: d.columnCount },
+        });
+      }
+      return;
+    }
+  }, [contextMenu, handleRemoveNode, handleDuplicateNode, onOpenDataset, onAnalyzeInJupyter, onCreatePipelineWithDataset, onCreateObjectType, onExploreInCanvas, onTrainInStudio, pipeline.project_id, colorGroups]);
 
   // Pressing Delete/Backspace removes any selected nodes — keyboard parity
   // with the right-click action. Routes through the same artifact-aware
@@ -2988,10 +3583,6 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [nodes, handleRemoveNode]);
-
-  const contextMenuItems: PipelineContextMenuItem[] = useMemo(() => [
-    { id: 'remove', label: 'Remove', icon: Trash2, shortcut: 'Del', danger: true },
-  ], []);
 
   const handleZoomIn = () => rfInstance?.zoomIn();
   const handleZoomOut = () => rfInstance?.zoomOut();
@@ -3024,10 +3615,12 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
     const nextSerialized = serializeNodesForSave(nodes);
     const importedModelsJson = JSON.stringify(importableModels);
     const fileTreeJson = JSON.stringify(fileTree);
+    const colorGroupsJson = JSON.stringify(colorGroups);
     if (
       nodesEqualForSave(lastSavedNodesRef.current, nextSerialized) &&
       importedModelsJson === lastSavedImportedModelsRef.current &&
-      fileTreeJson === lastSavedFileTreeRef.current
+      fileTreeJson === lastSavedFileTreeRef.current &&
+      colorGroupsJson === lastSavedColorGroupsRef.current
     ) {
       return;
     }
@@ -3043,7 +3636,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            spec: { nodes: nextSerialized, edges, importedModels: importableModels, fileTree },
+            spec: { nodes: nextSerialized, edges, importedModels: importableModels, fileTree, colorGroups },
           }),
           signal: controller.signal,
         });
@@ -3054,6 +3647,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
         lastSavedNodesRef.current = nextSerialized;
         lastSavedImportedModelsRef.current = importedModelsJson;
         lastSavedFileTreeRef.current = fileTreeJson;
+        lastSavedColorGroupsRef.current = colorGroupsJson;
         pendingSaveRef.current = false;
         setSaveState('saved');
       } catch (e: any) {
@@ -3071,7 +3665,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
       }
       controller.abort();
     };
-  }, [nodes, edges, importableModels, fileTree, pipeline.id]);
+  }, [nodes, edges, importableModels, fileTree, colorGroups, pipeline.id]);
 
   // Imperative flush — used by surfaces that need the persisted
   // spec to match canvas state RIGHT NOW (e.g. the deploy panel
@@ -3093,10 +3687,12 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
     const nextSerialized = serializeNodesForSave(latestNodesRef.current);
     const importedModelsJson = JSON.stringify(latestImportedModelsRef.current);
     const fileTreeJson = JSON.stringify(latestFileTreeRef.current);
+    const colorGroupsJson = JSON.stringify(latestColorGroupsRef.current);
     if (
       nodesEqualForSave(lastSavedNodesRef.current, nextSerialized) &&
       importedModelsJson === lastSavedImportedModelsRef.current &&
-      fileTreeJson === lastSavedFileTreeRef.current
+      fileTreeJson === lastSavedFileTreeRef.current &&
+      colorGroupsJson === lastSavedColorGroupsRef.current
     ) {
       pendingSaveRef.current = false;
       setSaveState('saved');
@@ -3108,7 +3704,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          spec: { nodes: nextSerialized, edges: latestEdgesRef.current, importedModels: latestImportedModelsRef.current, fileTree: latestFileTreeRef.current },
+          spec: { nodes: nextSerialized, edges: latestEdgesRef.current, importedModels: latestImportedModelsRef.current, fileTree: latestFileTreeRef.current, colorGroups: latestColorGroupsRef.current },
         }),
       });
       if (!r.ok) {
@@ -3118,6 +3714,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
       lastSavedNodesRef.current = nextSerialized;
       lastSavedImportedModelsRef.current = importedModelsJson;
       lastSavedFileTreeRef.current = fileTreeJson;
+      lastSavedColorGroupsRef.current = colorGroupsJson;
       pendingSaveRef.current = false;
       setSaveState('saved');
     } catch (e: any) {
@@ -3125,6 +3722,30 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
       throw e;
     }
   }, [pipeline.id]);
+
+  // ── Audit event log ─────────────────────────────────────────────
+  // Derive pipeline_events from the spec diff (old → new) on a debounce,
+  // independent of the autosave equality check (which ignores edges).
+  // One funnel captures node create/remove/rename/reconfigure + link
+  // connect/disconnect, stamped with the actor + a server timestamp.
+  // See lib/pipelines/auditEvents + the View changes rail panel.
+  const auditPrevRef = useRef<AuditSpecSnapshot>({
+    nodes: serializeNodesForSave(initialSpec.nodes ?? []) as unknown as AuditSpecSnapshot['nodes'],
+    edges: (initialSpec.edges ?? []) as unknown as AuditSpecSnapshot['edges'],
+  });
+  const auditActorName = user?.fullName || user?.firstName || user?.username || 'You';
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const next: AuditSpecSnapshot = {
+        nodes: serializeNodesForSave(latestNodesRef.current) as unknown as AuditSpecSnapshot['nodes'],
+        edges: latestEdgesRef.current as unknown as AuditSpecSnapshot['edges'],
+      };
+      const evs = diffSpecToEvents(auditPrevRef.current, next);
+      auditPrevRef.current = next;
+      if (evs.length) emitPipelineEvents(pipeline.id, evs, auditActorName);
+    }, 600);
+    return () => clearTimeout(t);
+  }, [nodes, edges, pipeline.id, auditActorName]);
 
   // ── Flush pending save on tab close / refresh / back-navigation ──
   // The auto-save above debounces by 400ms; without this effect a fast
@@ -3151,6 +3772,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
               edges: latestEdgesRef.current,
               importedModels: latestImportedModelsRef.current,
               fileTree: latestFileTreeRef.current,
+              colorGroups: latestColorGroupsRef.current,
             },
           }),
           keepalive: true,
@@ -3158,6 +3780,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
         lastSavedNodesRef.current = sanitized;
         lastSavedImportedModelsRef.current = JSON.stringify(latestImportedModelsRef.current);
         lastSavedFileTreeRef.current = JSON.stringify(latestFileTreeRef.current);
+        lastSavedColorGroupsRef.current = JSON.stringify(latestColorGroupsRef.current);
         pendingSaveRef.current = false;
       } catch {
         // Best-effort — if the browser already cut us off there is
@@ -3189,7 +3812,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
       setFileTree={setFileTree}
     >
     <div className={styles.canvasShell}>
-      <TopBar pipeline={pipeline} onBack={onBack} onNew={onNew} onRename={onRename} onOpenInFiles={onOpenInFiles} userId={userId} />
+      <TopBar pipeline={pipeline} onBack={onBack} onNew={onNew} onRename={onRename} onOpenInFiles={onOpenInFiles} userId={userId} onOpenDeploy={() => setActiveRailPanel('deploy')} />
 
       <div className={styles.canvasBody}>
         <LeftToolRail />
@@ -3200,6 +3823,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
               onAddNodeData={() => setShowAddData(true)}
               onAddDataToNode={() => setShowAddDataToNode(true)}
               datasetOpsEnabled={hasDatasetSelected}
+              onSearch={() => toggleRailPanel('search')}
               onTransform={handleOpenTransform}
               onSplit={handleOpenSplit}
               onJoin={handleOpenJoin}
@@ -3207,9 +3831,6 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
             />
           )}
           <div className={styles.legendBar}>
-            <button type="button" className={styles.legendBarBtn} aria-label="Search" title="Search" onClick={() => toggleRailPanel('search')}>
-              {renderIconByName('search', 15, 'currentColor')}
-            </button>
             <button type="button" className={styles.legendBarBtn} aria-label="Group objects" title="Group objects">
               {renderIconByName('group-objects', 15, 'currentColor')}
             </button>
@@ -3272,8 +3893,9 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
           )}
           <PipelineActionsContext.Provider value={pipelineActions}>
            <HoverIslandContext.Provider value={hoverIslandValue}>
+            <ReadModeContext.Provider value={propagatedReadModes}>
             <ReactFlow
-              nodes={nodesWithSearch}
+              nodes={nodesDecorated}
               edges={edgesWithFocus}
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
@@ -3309,6 +3931,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
                 color={darkMode ? 'rgba(255,255,255,0.08)' : '#d1d5db'}
               />
             </ReactFlow>
+            </ReadModeContext.Provider>
            </HoverIslandContext.Provider>
           </PipelineActionsContext.Provider>
 
@@ -3526,12 +4149,40 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles 
         />
       )}
 
-      <PipelineNodeContextMenu
+      <PipelineArtifactMenu
+        kind={(contextMenu?.kind ?? 'dataset') as ArtifactKind}
         open={!!contextMenu}
         position={contextMenu?.position ?? { x: 0, y: 0 }}
-        items={contextMenuItems}
+        colorGroups={colorGroups}
+        currentColorGroupId={contextMenu ? colorGroups.find((g) => g.nodeIds.includes(contextMenu.nodeId))?.id ?? null : null}
+        onPaint={(groupId) => {
+          if (contextMenu) paintNodeColor(contextMenu.nodeId, groupId);
+          setContextMenu(null);
+        }}
+        onCreate={(name, color) => {
+          if (contextMenu) createColorForNode(contextMenu.nodeId, name, color);
+          setContextMenu(null);
+        }}
+        onPaste={handlePasteImport}
+        currentReadMode={resolveReadMode(
+          contextMenu
+            ? (nodesRef.current.find((n) => n.id === contextMenu.nodeId)?.data as PipelineDatasetNodeData | undefined)?.defaultReadMode
+            : undefined,
+        )}
+        onSelectReadMode={(mode) => { if (contextMenu) setNodeReadMode(contextMenu.nodeId, mode); }}
+        onShowReadModeExample={() => setReadModeExampleOpen(true)}
         onAction={handleContextMenuAction}
         onClose={() => setContextMenu(null)}
+      />
+
+      <ReadModeExampleModal open={readModeExampleOpen} onClose={() => setReadModeExampleOpen(false)} />
+
+      <RenameModal
+        open={!!renameTarget}
+        currentName={renameTarget?.name ?? ''}
+        iconName="text-highlight"
+        onSave={() => { setRenameTarget(null); }}
+        onClose={() => setRenameTarget(null)}
       />
 
       {sourceDataModal && (
@@ -3600,7 +4251,7 @@ export default function PipelineCanvas(props: Props) {
 
 // ───────────────────────────────────────────────────────── TOP BAR
 
-function TopBar({ pipeline, onBack, onNew, onRename, onOpenInFiles, userId }: { pipeline: PipelineRow; onBack: () => void; onNew?: () => void; onRename?: (next: string) => Promise<void> | void; onOpenInFiles?: (projectId: string, folderId?: string | null) => void; userId: string }) {
+function TopBar({ pipeline, onBack, onNew, onRename, onOpenInFiles, userId, onOpenDeploy }: { pipeline: PipelineRow; onBack: () => void; onNew?: () => void; onRename?: (next: string) => Promise<void> | void; onOpenInFiles?: (projectId: string, folderId?: string | null) => void; userId: string; onOpenDeploy: () => void }) {
   const fileBtnRef = useRef<HTMLButtonElement>(null);
   const helpBtnRef = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<{ kind: 'file' | 'help'; x: number; y: number } | null>(null);
@@ -3707,14 +4358,14 @@ function TopBar({ pipeline, onBack, onNew, onRename, onOpenInFiles, userId }: { 
                   {renderIconByName('upload', 13, 'currentColor')}
                   <span>Save</span>
                 </button>
-                <button type="button" className={styles.btnDeploy}>
+                <button type="button" className={styles.btnDeploy} onClick={onOpenDeploy}>
                   {renderIconByName('build', 13, 'currentColor')}
                   <span>Deploy</span>
                 </button>
               </div>
               <div className={`${styles.topBarDivider} ${styles.shareSep}`} />
-              <button type="button" className={styles.btnShare}>
-                {renderIconByName('people', 17, 'currentColor')}
+              <button type="button" className={styles.btnShare} onClick={() => setSharing(true)}>
+                {renderIconByName('people', 14, 'currentColor')}
                 <span>Share</span>
               </button>
             </div>
@@ -3773,11 +4424,12 @@ function TopBar({ pipeline, onBack, onNew, onRename, onOpenInFiles, userId }: { 
 // ───────────────────────────────────────────────────────── ACTION BAR
 
 function ActionBar({
-  onAddNodeData, onAddDataToNode, datasetOpsEnabled, onTransform, onSplit, onJoin, onModel,
+  onAddNodeData, onAddDataToNode, datasetOpsEnabled, onSearch, onTransform, onSplit, onJoin, onModel,
 }: {
   onAddNodeData: () => void;
   onAddDataToNode: () => void;
   datasetOpsEnabled: boolean;
+  onSearch: () => void;
   onTransform: () => void;
   onSplit: () => void;
   onJoin: () => void;
@@ -3813,7 +4465,9 @@ function ActionBar({
       <ActionBtn label="Remove">{renderIconByName('graph-remove', 15, 'currentColor')}</ActionBtn>
       <ActionBtn label="Layout">{renderIconByName('layout', 15, 'currentColor')}</ActionBtn>
 
-      <div ref={addDataAnchorRef} className={`${styles.addDataAnchor}${addDataOpen ? ` ${styles.addDataAnchorOpen}` : ''}`}>
+      <ActionBtn label="Search" onClick={onSearch}>{renderIconByName('search', 15, 'currentColor')}</ActionBtn>
+
+      <div ref={addDataAnchorRef} className={`${styles.addDataAnchor}${addDataOpen ? ` ${styles.addDataAnchorOpen}` : ''}`} style={{ marginLeft: 6 }}>
         <ActionBtn
           label="Add data"
           wide
@@ -3848,10 +4502,10 @@ function ActionBar({
         {renderIconByName('path', 15, '#7C3AED')}
       </ActionBtn>
       <ActionBtn label="Split"     disabled={!datasetOpsEnabled} onClick={onSplit}>
-        {renderIconByName('split-columns', 15, '#166534')}
+        {renderIconByName('split-columns', 15, '#5cb87f')}
       </ActionBtn>
       <ActionBtn label="Join"      disabled={!datasetOpsEnabled} onClick={onJoin}>
-        {renderIconByName('join-table', 15, '#166534')}
+        {renderIconByName('join-table', 15, '#5cb87f')}
       </ActionBtn>
       <ActionBtn label="Model"     disabled={!datasetOpsEnabled} onClick={onModel}>
         {renderIconByName('learning', 15, '#8B5CF6')}
@@ -3915,7 +4569,7 @@ function RightRail({
         title={p.label}
         onClick={() => onTogglePanel(p.id)}
       >
-        {renderIconByName(p.iconName, 14, active ? '#1d4ed8' : '#6b7280')}
+        {renderIconByName(p.iconName, 16, active ? '#1d4ed8' : '#6b7280')}
       </button>
     );
   };
@@ -3932,22 +4586,7 @@ function RightRail({
   return (
     <div className={styles.rightRail}>
       {searchPanel && renderPanelButton(searchPanel)}
-
-      <button type="button" className={styles.railBtn} aria-label="Columns">
-        {renderIconByName('th-list', 14, '#6b7280')}
-      </button>
-      <button type="button" className={styles.railBtn} aria-label="Branch"><GitBranch size={14} /></button>
-      <button type="button" className={styles.railBtn} aria-label="Menu">
-        {renderIconByName('properties', 14, '#6b7280')}
-      </button>
       {filesPanel && renderPanelButton(filesPanel)}
-      <button type="button" className={styles.railBtn} aria-label="Queue">
-        {renderIconByName('layers', 14, '#6b7280')}
-      </button>
-      <button type="button" className={styles.railBtn} aria-label="Download">
-        <Download size={14} />
-      </button>
-
       {trailingPanels.map(renderPanelButton)}
     </div>
   );
@@ -4314,8 +4953,8 @@ function BottomBar({
             onClick={() => onChangeTab({ kind: 'errors' })}
             title={`${pipelineErrors.length} ${pipelineErrors.length === 1 ? 'error' : 'errors'} on the canvas`}
           >
-            <AlertOctagon size={14} color="#dc2626" />
-            <span>Pipeline errors</span>
+            {renderIconByName('error', 16, '#b91c1c')}
+            <span style={{ color: '#b91c1c' }}>Pipeline errors</span>
           </button>
         )}
 

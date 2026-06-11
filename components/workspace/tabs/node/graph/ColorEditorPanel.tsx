@@ -76,9 +76,11 @@ interface Props {
   initialColor: string;
   onSave: (name: string, color: string) => void;
   onCancel: () => void;
+  /** Edit mode only — removes the color group. Omit to hide Delete. */
+  onDelete?: () => void;
 }
 
-export default function ColorEditorPanel({ mode, initialName, initialColor, onSave, onCancel }: Props) {
+export default function ColorEditorPanel({ mode, initialName, initialColor, onSave, onCancel, onDelete }: Props) {
   const initRgb = hexToRgb(initialColor) || { r: 45, g: 114, b: 210 };
   const [name, setName] = useState(initialName);
   const [hsv, setHsv] = useState<Hsv>(() => rgbToHsv(initRgb.r, initRgb.g, initRgb.b));
@@ -227,9 +229,31 @@ export default function ColorEditorPanel({ mode, initialName, initialColor, onSa
         })}
       </div>
 
-      <button className={styles.colorEditorSave} onClick={() => onSave(name.trim() || 'New color', cssColor)}>
-        Save
-      </button>
+      <div className={styles.colorEditorActions}>
+        <button
+          type="button"
+          className={`${styles.colorEditorBtn} ${styles.colorEditorBtnSave}`}
+          onClick={() => onSave(name.trim() || 'New color', cssColor)}
+        >
+          Save
+        </button>
+        {mode === 'edit' && onDelete && (
+          <button
+            type="button"
+            className={`${styles.colorEditorBtn} ${styles.colorEditorBtnDelete}`}
+            onClick={onDelete}
+          >
+            Delete
+          </button>
+        )}
+        <button
+          type="button"
+          className={`${styles.colorEditorBtn} ${styles.colorEditorBtnCancel}`}
+          onClick={onCancel}
+        >
+          Cancel
+        </button>
+      </div>
     </div>
   );
 }

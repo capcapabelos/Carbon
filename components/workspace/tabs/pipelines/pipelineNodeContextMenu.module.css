@@ -5,18 +5,18 @@
 .menu {
   position: fixed;
   z-index: 9999;
-  min-width: 200px;
-  max-width: 280px;
+  min-width: 180px;
+  max-width: 240px;
   background: var(--card-bg-light, #ffffff);
   border: 1px solid var(--border-color-light, rgba(0, 0, 0, 0.08));
-  border-radius: 12px;
+  border-radius: 6px;
   box-shadow:
     0 0 0 1px rgba(0, 0, 0, 0.04),
     0 4px 8px rgba(0, 0, 0, 0.08),
     0 12px 24px rgba(0, 0, 0, 0.12);
   overflow: hidden;
   backdrop-filter: blur(12px);
-  padding: 6px;
+  padding: 5px;
 }
 
 .backdrop {
@@ -33,10 +33,10 @@
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  padding: 8px 12px;
+  padding: 6px 11px;
   background: transparent;
   border: none;
-  border-radius: 8px;
+  border-radius: 4px;
   font-size: 13px;
   font-weight: 500;
   color: var(--text-color-primary, #1a1a2e);
@@ -80,7 +80,7 @@
 .itemContent {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   flex: 1;
   min-width: 0;
 }
@@ -143,7 +143,176 @@
 .divider {
   height: 1px;
   background: var(--border-color-light, #e5e7eb);
-  margin: 6px 4px;
+  margin: 5px 4px;
+}
+
+/* ── Submenu flyout ──────────────────────────────────────────────────
+ * Portaled to <body> (the menu itself is overflow:hidden + transformed,
+ * so a child flyout would be clipped) and positioned beside the hovered
+ * item by the renderer. Mirrors the menu's own surface. */
+.flyout {
+  position: fixed;
+  z-index: 10000;
+  background: var(--card-bg-light, #ffffff);
+  border: 1px solid var(--border-color-light, rgba(0, 0, 0, 0.08));
+  border-radius: 6px;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.04),
+    0 4px 8px rgba(0, 0, 0, 0.08),
+    0 12px 24px rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(12px);
+  padding: 5px;
+}
+
+.colorRow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 6px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-color-primary, #1a1a2e);
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s ease;
+}
+
+.colorRow:hover {
+  background: var(--input-bg-color, #f5f5f7);
+}
+
+.colorSwatch {
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+}
+
+.colorName {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.colorCheck {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: flex;
+  color: var(--text-color-secondary, #6b7280);
+}
+
+.colorNewIcon {
+  flex-shrink: 0;
+  color: var(--text-color-secondary, #6b7280);
+}
+
+.flyoutEmpty {
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-color-secondary, #9ca3af);
+  white-space: nowrap;
+}
+
+/* ── Paste panel ─────────────────────────────────────────────────────
+ * Rendered inside the Paste flyout. A description line, an input row
+ * (textarea + teal submit) and an inline error slot. */
+.pastePanel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px;
+}
+
+.pasteHeader {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--text-color-secondary, #6b7280);
+}
+
+.pasteInputRow {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.pasteInput {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  padding: 7px 9px;
+  font-family: ui-monospace, 'SF Mono', 'Menlo', monospace;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-color-primary, #1a1a2e);
+  background: var(--input-bg-color, #f5f5f7);
+  border: 1px solid var(--border-color-light, rgba(0, 0, 0, 0.1));
+  border-radius: 6px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.pasteInput::placeholder {
+  color: var(--text-color-secondary, #9ca3af);
+  font-family: inherit;
+}
+
+.pasteInput:focus {
+  border-color: var(--primary, #0e9aa7);
+  box-shadow: 0 0 0 2px rgba(14, 154, 167, 0.18);
+}
+
+.pasteInput.invalid {
+  border-color: var(--color-danger, #ef4444);
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.15);
+}
+
+.pasteSubmit {
+  flex-shrink: 0;
+  align-self: stretch;
+  width: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0e9aa7;
+  color: #ffffff;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+
+.pasteSubmit:hover:not(:disabled) {
+  background: #0c8895;
+}
+
+.pasteSubmit:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pasteError {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--color-danger, #ef4444);
+}
+
+.pasteError svg {
+  flex-shrink: 0;
+  margin-top: 1px;
 }
 
 :global(.dark) .menu,
@@ -186,4 +355,47 @@
 :global([data-theme="dark"]) .divider,
 :global(body.dark) .divider {
   background: rgba(255, 255, 255, 0.1);
+}
+
+:global(.dark) .flyout,
+:global([data-theme="dark"]) .flyout,
+:global(body.dark) .flyout {
+  background: #232323;
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.03),
+    0 4px 8px rgba(0, 0, 0, 0.3),
+    0 12px 24px rgba(0, 0, 0, 0.4);
+}
+
+:global(.dark) .colorRow,
+:global([data-theme="dark"]) .colorRow,
+:global(body.dark) .colorRow {
+  color: var(--text-color-primary, #f3f4f6);
+}
+
+:global(.dark) .colorRow:hover,
+:global([data-theme="dark"]) .colorRow:hover,
+:global(body.dark) .colorRow:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+:global(.dark) .colorSwatch,
+:global([data-theme="dark"]) .colorSwatch,
+:global(body.dark) .colorSwatch {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+:global(.dark) .pasteInput,
+:global([data-theme="dark"]) .pasteInput,
+:global(body.dark) .pasteInput {
+  color: var(--text-color-primary, #f3f4f6);
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+:global(.dark) .pasteHeader,
+:global([data-theme="dark"]) .pasteHeader,
+:global(body.dark) .pasteHeader {
+  color: var(--text-color-secondary, #9ca3af);
 }

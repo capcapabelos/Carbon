@@ -15,6 +15,7 @@ import {
   requireNumber,
   requireString,
 } from './_helpers';
+import { toCanonicalName } from '@/lib/types/base-types';
 
 // Phase 4 — pre-validation regexes for lenient codec modes. Match the
 // allowed alphabet of each format; rows that don't match return NULL
@@ -49,7 +50,10 @@ const compileDecodeBase64: CompileFn = (state, inputRef, inputSchema): CompiledS
   const output = String(state.params.output ?? '{col}_decoded').replace(/\{col\}/g, column);
   requireColumn(inputSchema, column, 'Decode base64');
   const colRef = quoteIdent(column);
-  const strictExpr = `DECODE(${colRef}, 'base64')`;
+  // Phase F4 — DECODE takes TEXT; the base64 lives in a String column.
+  // The `::text` makes the cast explicit (no-op for a String column)
+  // instead of failing "function decode(bytea, unknown) does not exist".
+  const strictExpr = `DECODE(${colRef}::text, 'base64')`;
   // Phase 4 — `on_error: 'Set to NULL'` pre-validates the base64
   // alphabet so malformed input returns NULL instead of aborting.
   const onError = String(state.params.on_error ?? 'Abort');
@@ -133,12 +137,20 @@ const compileBitShiftRight = bitShiftCompiler('Bit shift right', '>>', 'shr');
 const compileEncodeHex: CompileFn = (state, inputRef, inputSchema) => {
   const column = requireString(state.params.column, 'Encode hex: column');
   const output = String(state.params.output ?? '{col}_hex').replace(/\{col\}/g, column);
-  requireColumn(inputSchema, column, 'Encode hex');
-  // Cast to bytea so a String column is encoded over its UTF-8 bytes;
-  // already-bytea columns no-op the cast.
+  const inputCol = requireColumn(inputSchema, column, 'Encode hex');
+  // Phase F4 — type-dispatch the input. `col::bytea` on TEXT is an
+  // I/O reparse through byteain, NOT a byte view: a lone backslash
+  // ('C:\temp') aborts the run and a '\x…'-prefixed string silently
+  // re-encodes the wrong bytes. `convert_to(col, 'UTF8')` is the real
+  // UTF-8 byte view and is total over text. Already-bytea columns pass
+  // straight to ENCODE.
+  const colRef = quoteIdent(column);
+  const byteExpr = toCanonicalName(inputCol.type) === 'Binary'
+    ? colRef
+    : `convert_to(${colRef}, 'UTF8')`;
   return addColumnStep(
     inputRef, inputSchema,
-    `ENCODE(${quoteIdent(column)}::bytea, 'hex')`,
+    `ENCODE(${byteExpr}, 'hex')`,
     output, 'String',
   );
 };

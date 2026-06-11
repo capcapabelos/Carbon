@@ -7,6 +7,16 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import type { SchemaColumn } from './sqlCompiler';
+import { deltaPredicate } from './incremental';
+
+/** When present, the source CTE reads only the delta — rows whose
+ *  transaction committed in `(low, high]`. `lowParam` / `highParam` are
+ *  SQL parameter placeholders the caller binds (watermark + build start).
+ *  Omit for a full snapshot scan (the default / legacy behaviour). */
+export interface SourceCteDelta {
+  lowParam: string;
+  highParam: string;
+}
 
 // BASE_TYPES.value → Postgres SQL type the JSONB cast produces.
 export const SQL_CAST: Record<string, string> = {
@@ -52,8 +62,8 @@ export function projectionForColumn(col: SchemaColumn): string {
  * case — preserved so existing callers (and tests) don't need to pass
  * the CTE name / param index explicitly.
  */
-export function buildSourceCTE(schema: SchemaColumn[]): string {
-  return buildNamedSourceCTE('__source__', schema, 1);
+export function buildSourceCTE(schema: SchemaColumn[], delta?: SourceCteDelta): string {
+  return buildNamedSourceCTE('__source__', schema, 1, delta);
 }
 
 /**
@@ -70,16 +80,24 @@ export function buildNamedSourceCTE(
   cteName: string,
   schema: SchemaColumn[],
   paramIndex: number,
+  delta?: SourceCteDelta,
 ): string {
   if (schema.length === 0) {
     throw new Error('Cannot project a dataset with empty schema');
   }
   const projections = schema.map(projectionForColumn).join(',\n    ');
+  // Incremental computation: when a delta window is supplied, narrow the
+  // scan to only the rows whose transaction committed in (low, high] —
+  // the new data since the last build. Without it, a full snapshot scan
+  // (the legacy behaviour, and what snapshot mode always uses).
+  const where = delta
+    ? `WHERE dataset_id = $${paramIndex}\n    AND ${deltaPredicate(`$${paramIndex}`, delta.lowParam, delta.highParam)}`
+    : `WHERE dataset_id = $${paramIndex}`;
   return (
     `${cteName} AS (\n` +
     `  SELECT\n    ${projections}\n` +
     `  FROM dataset_rows\n` +
-    `  WHERE dataset_id = $${paramIndex}\n` +
+    `  ${where}\n` +
     `)`
   );
 }

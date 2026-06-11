@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import PipelinesHome from './PipelinesHome';
 import CreatePipelineView from './CreatePipelineView';
 import PipelineCanvas from './PipelineCanvas';
+import { createAnalysisNotebook } from './analyzeInJupyter';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { PIPELINE_COLOR } from '@/lib/icons/pipeline';
 
@@ -39,6 +40,16 @@ export interface CreatePipelineInput {
   description?: string;
 }
 
+// A spec node to seed into a freshly-created pipeline — used by the canvas
+// "Create new pipeline" dataset action so the new pipeline opens with that
+// dataset already placed as its first artifact.
+export interface PipelineSeedNode {
+  id: string;
+  type: string;
+  position: { x: number; y: number };
+  data: Record<string, unknown>;
+}
+
 type View = 'home' | 'create' | 'editor';
 
 const NAV_KEY = 'pipelines_tab_nav';
@@ -64,6 +75,9 @@ export default function PipelinesTab({ deepState }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [activePipelineId, setActivePipelineId] = useState<string | null>(null);
+  // Dataset seeded into the next created pipeline (canvas "Create new
+  // pipeline" action). Cleared once created or on a fresh File ▸ New.
+  const [seedNode, setSeedNode] = useState<PipelineSeedNode | null>(null);
   const { trackRecent, navigateTo } = useWorkspace();
 
   // Breadcrumb deep-link → open Project & Files at the pipeline's project
@@ -74,6 +88,104 @@ export default function PipelinesTab({ deepState }: Props) {
       type: 'files',
       label: 'Files',
       deepState: folderId ? { projectId, folderId } : { projectId },
+    });
+  }, [navigateTo]);
+
+  // Artifact menu ▸ Open → switch to the Datasets app with this dataset
+  // selected. DatasetTab consumes deepState.selectedDatasetId.
+  const openDataset = useCallback((datasetId: string) => {
+    navigateTo({
+      id: 'datasets',
+      type: 'datasets',
+      label: 'Dataset',
+      deepState: { selectedDatasetId: datasetId },
+    });
+  }, [navigateTo]);
+
+  // Artifact menu ▸ Actions ▸ Analyze in Jupyter → create/reuse a notebook
+  // seeded with this dataset and open it (shared helper owns fetch + toasts).
+  const analyzeInJupyter = useCallback(async (datasetId: string, datasetName: string) => {
+    const target = await createAnalysisNotebook(datasetId, datasetName);
+    if (target) {
+      navigateTo({
+        type: 'jupyter',
+        label: target.label,
+        deepState: { notebookId: target.notebookId, defaultTabPath: target.defaultTabPath },
+      });
+    }
+  }, [navigateTo]);
+
+  // Artifact menu ▸ Actions ▸ Create new pipeline → go to the creation view
+  // with this dataset stashed as the seed; handleCreate plants it as the new
+  // pipeline's first node.
+  const createPipelineWithDataset = useCallback((datasetNode: PipelineSeedNode) => {
+    setSeedNode(datasetNode);
+    setActivePipelineId(null);
+    setView('create');
+  }, []);
+
+  // Artifact menu ▸ Actions ▸ Create new object type → jump to the Ontology
+  // Manager (type 'model') and auto-open the create wizard with this dataset
+  // pre-selected. ModelTab consumes deepState.createObjectTypeSource.
+  const createObjectType = useCallback((source: {
+    sourceId: string; sourceName: string; sourceIcon: string;
+    sourceService: string; datasetId: string; datasetName: string;
+  }) => {
+    // No fixed `id` → navigateTo mints a unique view id per call, so ModelTab's
+    // viewId-keyed deep-link effect re-fires every time (repeated use works).
+    navigateTo({
+      type: 'model',
+      label: 'Ontology Manager',
+      deepState: { createObjectTypeSource: source },
+    });
+  }, [navigateTo]);
+
+  // Artifact menu ▸ Actions ▸ Explore in canvas → open the data-lineage canvas
+  // (type 'graph') as an UNSAVED temp sheet seeded with this dataset as a node.
+  // NodeTab consumes deepState.graphData → a `temp-` graph (no persisted row;
+  // it stays unsaved until the user explicitly Saves to a project). The seed
+  // node mirrors the graph editor's own add-item shape (GraphNode +
+  // isLineageMode) so it renders as a lineage artifact card.
+  const exploreInCanvas = useCallback((dataset: { datasetId: string; table: string; schema?: string; columnCount?: number }) => {
+    const display = dataset.schema ? `"${dataset.schema}"."${dataset.table}"` : dataset.table;
+    navigateTo({
+      type: 'graph',
+      label: 'Canvas',
+      deepState: {
+        graphData: {
+          name: `Explore: ${display}`,
+          nodes: [{
+            id: `node-${dataset.datasetId}-${Date.now()}`,
+            objectId: dataset.datasetId,
+            objectTypeId: '',
+            objectTypeName: display,
+            color: '#2D8659',
+            icon: 'th',
+            label: display,
+            properties: { datasetId: dataset.datasetId, table: dataset.table, schema: dataset.schema, columnCount: dataset.columnCount },
+            x: 0,
+            y: 0,
+            isLineageMode: true,
+          }],
+          edges: [],
+          viewport: { x: 0, y: 0, zoom: 1 },
+        },
+      },
+    });
+  }, [navigateTo]);
+
+  // Artifact menu ▸ Actions ▸ Train in Training Studio → open the Studio's
+  // normal create flow; the post-create wizard pre-selects this dataset.
+  // StudioTab → MLClassicTab → MLModelWizard thread `initialTrainingDataset`.
+  const trainInStudio = useCallback((dataset: {
+    id: string; name: string; displayName: string; type: string;
+    projectId: string; projectName: string; sourceId?: string;
+    metadata?: Record<string, unknown>;
+  }) => {
+    navigateTo({
+      type: 'studio',
+      label: 'Training Studio',
+      deepState: { initialTrainingDataset: dataset },
     });
   }, [navigateTo]);
 
@@ -149,10 +261,14 @@ export default function PipelinesTab({ deepState }: Props) {
   const handleCreate = useCallback(async (input: CreatePipelineInput) => {
     setCreating(true);
     try {
+      // Seed the new pipeline's spec with the dataset node when launched
+      // from the canvas "Create new pipeline" action, so it opens with the
+      // dataset already in place as the first artifact.
+      const payload = seedNode ? { ...input, spec: { nodes: [seedNode] } } : input;
       const resp = await fetch('/api/pipelines', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
+        body: JSON.stringify(payload),
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
@@ -165,6 +281,7 @@ export default function PipelinesTab({ deepState }: Props) {
       const created: PipelineRow = data.pipeline;
       setRows((prev) => [created, ...prev]);
       setActivePipelineId(created.id);
+      setSeedNode(null);
       setView('editor');
       toast.success(`Created pipeline “${created.name}”.`);
       return true;
@@ -174,7 +291,7 @@ export default function PipelinesTab({ deepState }: Props) {
     } finally {
       setCreating(false);
     }
-  }, []);
+  }, [seedNode]);
 
   const handleRename = useCallback(async (next: string) => {
     if (!activePipelineId) return;
@@ -198,7 +315,7 @@ export default function PipelinesTab({ deepState }: Props) {
   if (view === 'create') {
     return (
       <CreatePipelineView
-        onBack={() => setView('home')}
+        onBack={() => { setSeedNode(null); setView('home'); }}
         onCreate={handleCreate}
         creating={creating}
       />
@@ -212,9 +329,15 @@ export default function PipelinesTab({ deepState }: Props) {
       <PipelineCanvas
         pipeline={activeRow}
         onBack={() => { setView('home'); setActivePipelineId(null); }}
-        onNew={() => { setActivePipelineId(null); setView('create'); }}
+        onNew={() => { setActivePipelineId(null); setSeedNode(null); setView('create'); }}
         onRename={handleRename}
         onOpenInFiles={openInFiles}
+        onOpenDataset={openDataset}
+        onAnalyzeInJupyter={analyzeInJupyter}
+        onCreatePipelineWithDataset={createPipelineWithDataset}
+        onCreateObjectType={createObjectType}
+        onExploreInCanvas={exploreInCanvas}
+        onTrainInStudio={trainInStudio}
       />
     );
   }
@@ -266,7 +389,7 @@ export default function PipelinesTab({ deepState }: Props) {
       rows={rows}
       loading={loading}
       error={error}
-      onNew={() => setView('create')}
+      onNew={() => { setSeedNode(null); setView('create'); }}
       onRetry={fetchRows}
       onOpen={(row) => { setActivePipelineId(row.id); setView('editor'); }}
     />

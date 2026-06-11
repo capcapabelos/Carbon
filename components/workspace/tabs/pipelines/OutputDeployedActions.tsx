@@ -17,24 +17,11 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import React, { useState } from 'react';
-import { toast } from 'sonner';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import { useWorkspace } from '../../WorkspaceShell';
-import { buildDatasetReadSnippet, derivePythonVarName } from '@/lib/sdk/snippets';
+import { createAnalysisNotebook } from './analyzeInJupyter';
 import type { PipelineOutputKind } from './PipelineOutputNode';
 import styles from './pipelineCanvas.module.css';
-
-// Maps server error codes from `POST /api/notebooks` to user-facing
-// strings. Unknown codes fall through to a generic message so this
-// stays forward-compat with new error codes added server-side.
-const NOTEBOOK_CREATE_ERROR_LABEL: Record<string, string> = {
-  HUB_AUTH_FAILED: 'Jupyter Hub rejected your session. Refresh the page and try again — if it persists, the Hub authenticator may need to be reconfigured.',
-  HUB_USER_TOKEN_MISSING: 'Could not authenticate to Jupyter Hub. Try signing out and back in.',
-  HUB_LOGIN_FAILED: 'Jupyter Hub login failed. Check that the Hub service is reachable.',
-  source_dataset_not_found: 'This dataset was deleted before the notebook could be created.',
-  no_clerk_token: 'Session expired — refresh the page to continue.',
-  provision_failed: 'Jupyter Hub could not spawn a server for this notebook. Check the Hub service health.',
-};
 
 // Per-app icons + colours pulled from `WorkspaceShell.tsx` so the
 // menu reads as "this routes to that app" with the same glyph the
@@ -163,97 +150,14 @@ export default function OutputDeployedActions({
     ? async () => {
         setAnalyzingInJupyter(true);
         try {
-          // Pre-build the canonical `Dataset.read_table` snippet using
-          // the deployed output's name as both the SDK lookup key
-          // (Dataset.get("…")) and the Python var name (snake_cased).
-          // Foundry parity: when the user clicks Analyze, the .ipynb
-          // they land on already has a working read cell — they hit
-          // Shift+Enter and the DataFrame is in their kernel.
-          const datasetName = outputName ?? 'Untitled notebook';
-          const seedCellCode = buildDatasetReadSnippet({
-            datasetName,
-            varName: derivePythonVarName(datasetName, 'ds'),
-            format: 'pandas',
-          });
-          const res = await fetch('/api/notebooks', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              fromDatasetId: producedDatasetId,
-              name: datasetName,
-              seedCellCode,
-            }),
-          });
-          if (!res.ok) {
-            // Surface the failure to the user via sonner — the canvas
-            // doesn't have inline error state, so a toast is the right
-            // affordance. Map the server's error code to a human label;
-            // unknown codes show the raw server message so debugging
-            // stays possible without a code update.
-            let serverError: { error?: string; message?: string } = {};
-            try { serverError = await res.json(); } catch { /* non-JSON body */ }
-            const label = serverError.error && NOTEBOOK_CREATE_ERROR_LABEL[serverError.error];
-            const fallback = serverError.message ?? `Notebook creation failed (HTTP ${res.status}).`;
-            toast.error('Could not open in Jupyter', {
-              description: label ?? fallback,
-              duration: 8000,
-            });
-            console.error('[Analyze in Jupyter] notebook create failed', res.status, serverError);
-            return;
-          }
-          const body = await res.json() as {
-            notebook?: { id: string; name: string };
-            defaultTabPath?: string | null;
-            seedError?: string | null;
-            /** Set when the server reused an existing notebook with
-             *  the same name and appended a new cell instead of
-             *  creating a duplicate. Drives an informational toast so
-             *  the user knows the click landed somewhere familiar. */
-            reused?: boolean;
-          };
-          if (!body?.notebook?.id) {
-            toast.error('Could not open in Jupyter', {
-              description: 'The server returned no notebook id. Try again in a moment.',
-              duration: 6000,
-            });
-            console.error('[Analyze in Jupyter] notebook create returned no notebook id');
-            return;
-          }
-          // Best-effort seed: if the .ipynb write failed (Hub blip,
-          // contents API rejection), the notebook still exists and is
-          // fully usable — we just couldn't pre-bake the read cell.
-          // Surface a non-fatal toast so the user knows to paste the
-          // snippet themselves via the side-panel.
-          if (body.seedError) {
-            toast.warning(
-              body.reused ? 'Could not add a new cell' : 'Notebook created without the seed cell',
-              {
-                description: body.reused
-                  ? 'Open the notebook and drop a snippet from the side-panel manually.'
-                  : 'Use the Datasets side-panel inside the notebook to drop a read snippet.',
-                duration: 6000,
-              },
-            );
-          } else if (body.reused) {
-            toast.info('Opening existing notebook', {
-              description: 'Added a new read cell to the analysis notebook you already have for this dataset.',
-              duration: 4500,
+          const target = await createAnalysisNotebook(producedDatasetId, outputName ?? 'Untitled notebook');
+          if (target) {
+            navigateTo({
+              type: 'jupyter',
+              label: target.label,
+              deepState: { notebookId: target.notebookId, defaultTabPath: target.defaultTabPath },
             });
           }
-          navigateTo({
-            type: 'jupyter',
-            label: body.notebook.name,
-            deepState: {
-              notebookId: body.notebook.id,
-              defaultTabPath: body.defaultTabPath ?? null,
-            },
-          });
-        } catch (err) {
-          toast.error('Could not open in Jupyter', {
-            description: err instanceof Error ? err.message : 'Network error.',
-            duration: 6000,
-          });
-          console.error('[Analyze in Jupyter] notebook create threw', err);
         } finally {
           setAnalyzingInJupyter(false);
         }

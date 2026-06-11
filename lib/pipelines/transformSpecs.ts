@@ -11,8 +11,13 @@
 // so column-group filters map 1:1 without a translation table.
 // ═══════════════════════════════════════════════════════════════════
 
-import { BASE_TYPES, getBaseType, normalizeDbType } from '@/lib/types/base-types';
+import { BASE_TYPES, getBaseType, normalizeDbType, toCanonicalName } from '@/lib/types/base-types';
 import type { CapabilityKey } from './capabilities';
+// Phase F2 — the array-predicate parser is dependency-free pure TS
+// (no imports), so importing it here for client-side inline validation
+// creates no cycle. Mirrors the compiler's ParseError pre-Apply with
+// the same caret-position message.
+import { parsePredicate, ParseError } from './compilers/arrayPredicate/parser';
 
 // ── Domain types ─────────────────────────────────────────────────
 
@@ -38,7 +43,15 @@ export type FieldType =
   | 'expression'       // multi-line free expression (Phase D parses this)
   | 'pattern'          // freeform string with a presets dropdown (C.3)
   | 'aggregationList'  // ordered list of aggregations (Q.Aggregate)
-  | 'columnOrLiteral'; // Phase 6 — toggle between column reference and typed literal
+  | 'columnOrLiteral'  // Phase 6 — toggle between column reference and typed literal
+  // ── Phase F1 — production controls. All five PRESERVE the persisted
+  //    value shape of the field they replace, so they need no compiler
+  //    change and deserialise old snapshots unchanged:
+  | 'outputName'       // text + live {col} preview + inline collision hint (value: string)
+  | 'toggle'           // two-state switch over options[0]/options[1] (value: string)
+  | 'valueList'        // chips editor; value: JSON-encoded scalar array string
+  | 'keyValueList'     // from→to row editor; value: JSON-encoded object string
+  | 'orderedColumns';  // multi-column picker with explicit reorder (value: string[])
 
 /** Q.Aggregate — one entry inside an `aggregationList` field.
  *  - `fn = 'Percentile'` → `column` + `percentile` (0-100).
@@ -62,13 +75,42 @@ export interface AggregationItem {
   alias: string;
 }
 
+/** Phase F0 — structured enum option. Lets a spec separate the stored
+ *  machine value from the user-facing label (and an optional one-line
+ *  hint) instead of forcing the display string to double as the value.
+ *  `options: string[]` stays valid — a bare string `s` is treated as
+ *  `{ value: s, label: s }`. */
+export interface EnumOption {
+  value: string;
+  label: string;
+  description?: string;
+}
+
+/** Phase F0 — declarative cross-field predicate, evaluated against the
+ *  widget's full params map. Drives `requiredWhen` (conditional
+ *  requiredness) and `visibleWhen` (conditional visibility). Exactly
+ *  one of `equals` / `in` / `notIn` is expected; when several are set
+ *  they are AND-ed. */
+export interface FieldPredicate {
+  /** Id of the sibling field whose value is tested. */
+  field: string;
+  /** Matches when the sibling's value strictly equals this. */
+  equals?: string | number | boolean;
+  /** Matches when the sibling's value is one of these. */
+  in?: (string | number | boolean)[];
+  /** Matches when the sibling's value is NOT one of these. */
+  notIn?: (string | number | boolean)[];
+}
+
 export interface FieldSpec {
   /** Stable id used as the key in `WidgetParams`. */
   id: string;
   label: string;
   type: FieldType;
-  /** Closed list of options — only for `type: 'enum'`. */
-  options?: string[];
+  /** Closed list of options — only for `type: 'enum'`. Bare strings
+   *  are treated as `{ value, label }`; use `EnumOption` to separate
+   *  the stored value from a friendlier label + hint. */
+  options?: (string | EnumOption)[];
   /** Named presets that fill the value with one click — only for
    *  `type: 'pattern'`. The dropdown also offers a synthetic
    *  "Custom" entry for freeform editing. */
@@ -96,6 +138,35 @@ export interface FieldSpec {
    *  type group (e.g. Array max / Array min require numeric elements).
    *  Drives compiler-side guards in Phase 3. */
   acceptsArrayElement?: TypeGroup;
+  /** Phase F0 — numeric domain for `type: 'number'`. Honoured by the
+   *  NumberInput control (min/max/step HTML attrs) AND by `fieldError`
+   *  (inline range/integer validation), so the Apply gate matches the
+   *  compiler instead of deferring positivity/integrality to a
+   *  post-Apply throw. */
+  min?: number;
+  max?: number;
+  step?: number;
+  /** Phase F0 — when true, non-integer input is rejected inline and the
+   *  control advertises an integer step (unless `step` overrides). */
+  integer?: boolean;
+  /** Phase F0 — conditional requiredness. The field is required only
+   *  when this predicate holds against the sibling params. Use this
+   *  INSTEAD of `required` for fields that matter only in some modes
+   *  (e.g. Cast's `default_value` is required only when
+   *  `on_error === 'Set to default'`). */
+  requiredWhen?: FieldPredicate;
+  /** Phase F0 — conditional visibility. When set and the predicate is
+   *  false, the field is hidden in the widget AND skipped by all
+   *  validation (`fieldError` returns null), so an irrelevant field
+   *  can never block Apply or clutter the card. */
+  visibleWhen?: FieldPredicate;
+  /** Phase F2 — inline format validation that mirrors the compiler's
+   *  pre-Apply, attributed to THIS field (red border + caret message):
+   *    - 'regex'         → the string must compile as a RegExp
+   *    - 'arrayPredicate' → the string must parse under the safe array
+   *                         lambda grammar (ParseError carries a column)
+   *  JSON list/object shapes are handled by `valueList`/`keyValueList`. */
+  format?: 'regex' | 'arrayPredicate';
   placeholder?: string;
   helperText?: string;
 }
@@ -106,6 +177,17 @@ export interface TransformSpec {
   name: string;
   operation?: Operation;
   acceptsGroups?: TypeGroup[];
+  /** Phase F5 — one-line summary shown under the name in the picker so
+   *  165 transforms aren't a flat list of bare names. */
+  description?: string;
+  /** Phase F5 — picker categorisation, decoupled from `acceptsGroups`
+   *  (which drives column FILTERING). Use when a transform belongs in a
+   *  type category it doesn't take a column of — e.g. Current date has
+   *  no input column but belongs under "Date & Time", and Convert
+   *  between time units takes a Numeric column but is a duration helper
+   *  that should also appear under "Date & Time". When omitted the
+   *  picker falls back to `acceptsGroups`. */
+  pickerGroups?: TypeGroup[];
   fields: FieldSpec[];
   popular?: boolean;
   reusable?: boolean;
@@ -341,6 +423,7 @@ export const TRANSFORMS: TransformSpec[] = [
   // `coerceAggregations` so persisted state survives the merge.
   {
     name: 'Aggregate', operation: 'Aggregate', popular: true,
+    description: 'Group rows and compute sums, averages, counts, and more.',
     fields: [
       { id: 'group_by',     label: 'Group by',     type: 'columns' },
       { id: 'aggregations', label: 'Aggregations', type: 'aggregationList', required: true,
@@ -349,6 +432,7 @@ export const TRANSFORMS: TransformSpec[] = [
   },
   {
     name: 'Pivot', operation: 'Aggregate', popular: true,
+    description: 'Turn distinct values of a column into new columns.',
     fields: [
       { id: 'index',        label: 'Row dimensions',           type: 'columns', required: true,
         helperText: 'Columns kept as-is (rows of the pivoted output).' },
@@ -385,6 +469,7 @@ export const TRANSFORMS: TransformSpec[] = [
   },
   {
     name: 'Top rows', operation: 'Aggregate', popular: true,
+    description: 'Keep the top N rows overall or per group, by a sort key.',
     fields: [
       { id: 'group_by',  label: 'Per group',  type: 'columns' },
       { id: 'order_by',  label: 'Order by',   type: 'column', required: true },
@@ -393,7 +478,8 @@ export const TRANSFORMS: TransformSpec[] = [
       { id: 'nulls',     label: 'Nulls',      type: 'enum', default: 'Default',
         options: ['Default', 'NULLS FIRST', 'NULLS LAST'],
         helperText: 'Default: NULLS LAST for ASC, NULLS FIRST for DESC (Postgres default).' },
-      { id: 'n',         label: 'Top N',      type: 'number', default: 10, required: true },
+      { id: 'n',         label: 'Top N',      type: 'number', default: 10, required: true,
+        integer: true, min: 1 },
     ],
   },
   {
@@ -414,8 +500,10 @@ export const TRANSFORMS: TransformSpec[] = [
   // (Phase C.2): when "Set to NULL", the compiler emits a regex-
   // validated CASE WHEN so a single bad row can't abort the run.
   { name: 'Cast as String',    operation: 'Cast', popular: true,
+    description: 'Convert columns to text.',
     fields: [{ id: 'columns', label: 'Columns', type: 'columns', required: true }] },
   { name: 'Cast as Integer',   operation: 'Cast', popular: true,
+    description: 'Convert columns to whole numbers, with a policy for bad values.',
     fields: [
       { id: 'columns',  label: 'Columns', type: 'columns', required: true,
         acceptsGroups: ['String','Numeric'] },
@@ -423,7 +511,9 @@ export const TRANSFORMS: TransformSpec[] = [
         options: ['Abort', 'Set to NULL', 'Set to default'],
         helperText: 'What to do when a row contains a value that cannot be cast' },
       { id: 'default_value', label: 'Default value', type: 'text', placeholder: '0',
-        helperText: 'Used when "Set to default" is selected. Must be castable to the target type.' },
+        visibleWhen: { field: 'on_error', equals: 'Set to default' },
+        requiredWhen: { field: 'on_error', equals: 'Set to default' },
+        helperText: 'Must be castable to the target type.' },
     ] },
   { name: 'Cast as Double',    operation: 'Cast',
     fields: [
@@ -431,24 +521,37 @@ export const TRANSFORMS: TransformSpec[] = [
         acceptsGroups: ['String','Numeric'] },
       { id: 'on_error', label: 'On bad value', type: 'enum', default: 'Abort',
         options: ['Abort', 'Set to NULL', 'Set to default'] },
-      { id: 'default_value', label: 'Default value', type: 'text', placeholder: '0.0' },
+      { id: 'default_value', label: 'Default value', type: 'text', placeholder: '0.0',
+        visibleWhen: { field: 'on_error', equals: 'Set to default' },
+        requiredWhen: { field: 'on_error', equals: 'Set to default' } },
     ] },
   { name: 'Cast as Decimal',   operation: 'Cast',
     fields: [
       { id: 'columns',   label: 'Columns',   type: 'columns', required: true,
         acceptsGroups: ['String','Numeric'] },
-      { id: 'precision', label: 'Precision', type: 'number', default: 18 },
-      { id: 'scale',     label: 'Scale',     type: 'number', default: 2 },
+      { id: 'precision', label: 'Precision', type: 'number', default: 18,
+        integer: true, min: 1, max: 1000 },
+      { id: 'scale',     label: 'Scale',     type: 'number', default: 2,
+        integer: true, min: 0, max: 1000 },
       { id: 'on_error',  label: 'On bad value', type: 'enum', default: 'Abort',
         options: ['Abort', 'Set to NULL', 'Set to default'] },
-      { id: 'default_value', label: 'Default value', type: 'text', placeholder: '0.00' },
+      { id: 'default_value', label: 'Default value', type: 'text', placeholder: '0.00',
+        visibleWhen: { field: 'on_error', equals: 'Set to default' },
+        requiredWhen: { field: 'on_error', equals: 'Set to default' } },
     ] },
   { name: 'Cast as Boolean',   operation: 'Cast',
     fields: [
-      { id: 'columns',  label: 'Columns', type: 'columns', required: true },
+      // String/Boolean always cast cleanly; numeric→boolean needs an
+      // explicit ::int4 route in the compiler (deferred to F4), so the
+      // picker stays narrow rather than offering Float/Decimal columns
+      // that would fail at runtime.
+      { id: 'columns',  label: 'Columns', type: 'columns', required: true,
+        acceptsGroups: ['String','Boolean'] },
       { id: 'on_error', label: 'On bad value', type: 'enum', default: 'Abort',
         options: ['Abort', 'Set to NULL', 'Set to default'] },
-      { id: 'default_value', label: 'Default value', type: 'text', placeholder: 'false' },
+      { id: 'default_value', label: 'Default value', type: 'text', placeholder: 'false',
+        visibleWhen: { field: 'on_error', equals: 'Set to default' },
+        requiredWhen: { field: 'on_error', equals: 'Set to default' } },
     ] },
   { name: 'Cast as Date',      operation: 'Cast',
     fields: [
@@ -464,7 +567,9 @@ export const TRANSFORMS: TransformSpec[] = [
       { id: 'on_error', label: 'On bad value', type: 'enum', default: 'Abort',
         options: ['Abort', 'Set to NULL', 'Set to default'],
         helperText: 'Lenient/default modes require the default ISO format (no custom pattern)' },
-      { id: 'default_value', label: 'Default value', type: 'text', placeholder: '1970-01-01' },
+      { id: 'default_value', label: 'Default value', type: 'text', placeholder: '1970-01-01',
+        visibleWhen: { field: 'on_error', equals: 'Set to default' },
+        requiredWhen: { field: 'on_error', equals: 'Set to default' } },
     ] },
   { name: 'Cast as Timestamp', operation: 'Cast',
     fields: [
@@ -474,7 +579,11 @@ export const TRANSFORMS: TransformSpec[] = [
         placeholder: 'YYYY-MM-DD HH24:MI:SS',
         presets: [
           { name: 'Default (ISO 8601)',     value: '' },
-          { name: 'ISO with timezone',      value: 'YYYY-MM-DD"T"HH24:MI:SSOF' },
+          // Phase F4 — `OF` is a to_char-only template; to_timestamp (the
+          // path a non-empty format takes) supports TZH:TZM. The old
+          // preset raised "formatting field OF is only supported in
+          // to_char" on every row.
+          { name: 'ISO with timezone',      value: 'YYYY-MM-DD"T"HH24:MI:SSTZH:TZM' },
           { name: 'US date + time',         value: 'MM/DD/YYYY HH24:MI:SS' },
           { name: 'EU date + time',         value: 'DD/MM/YYYY HH24:MI:SS' },
           { name: 'Date only (no time)',    value: 'YYYY-MM-DD' },
@@ -482,12 +591,15 @@ export const TRANSFORMS: TransformSpec[] = [
       { id: 'on_error', label: 'On bad value', type: 'enum', default: 'Abort',
         options: ['Abort', 'Set to NULL', 'Set to default'],
         helperText: 'Lenient/default modes require the default ISO format (no custom pattern)' },
-      { id: 'default_value', label: 'Default value', type: 'text', placeholder: '1970-01-01 00:00:00' },
+      { id: 'default_value', label: 'Default value', type: 'text', placeholder: '1970-01-01 00:00:00',
+        visibleWhen: { field: 'on_error', equals: 'Set to default' },
+        requiredWhen: { field: 'on_error', equals: 'Set to default' } },
     ] },
 
   // ────────────────────────────────────────────────── Data preparation
   {
     name: 'Filter rows', operation: 'Data preparation', popular: true,
+    description: 'Keep only rows matching a condition.',
     fields: [
       { id: 'column', label: 'Column', type: 'column', required: true },
       { id: 'operator', label: 'Operator', type: 'enum', required: true,
@@ -505,10 +617,12 @@ export const TRANSFORMS: TransformSpec[] = [
   },
   {
     name: 'Drop column', operation: 'Data preparation', popular: true,
+    description: 'Remove one or more columns from the dataset.',
     fields: [{ id: 'columns', label: 'Columns to drop', type: 'columns', required: true }],
   },
   {
     name: 'Rename column', operation: 'Data preparation', popular: true,
+    description: 'Rename a single column.',
     fields: [
       { id: 'column',   label: 'Column',   type: 'column', required: true },
       { id: 'new_name', label: 'New name', type: 'text',   required: true },
@@ -523,6 +637,7 @@ export const TRANSFORMS: TransformSpec[] = [
   },
   {
     name: 'Fill nulls', operation: 'Data preparation', popular: true,
+    description: 'Replace NULLs in selected columns with a value.',
     fields: [
       { id: 'columns', label: 'Columns',           type: 'columns', required: true },
       { id: 'value',   label: 'Replacement value', type: 'text',    required: true },
@@ -530,18 +645,22 @@ export const TRANSFORMS: TransformSpec[] = [
   },
   {
     name: 'Drop duplicates', operation: 'Data preparation', popular: true,
+    description: 'Remove duplicate rows (whole-row or by chosen columns).',
     fields: [{ id: 'columns', label: 'Based on columns', type: 'columns',
-      helperText: 'Empty = compare entire rows' }],
+      helperText: 'Empty = compare entire rows. When a subset is given, an arbitrary row is kept among duplicates.' }],
   },
   {
     name: 'Coalesce', operation: 'Data preparation', popular: true,
+    description: 'First non-NULL value across columns, in priority order.',
     fields: [
-      { id: 'columns', label: 'Columns (in priority order)', type: 'columns', required: true },
-      { id: 'output',  label: 'Output column name', type: 'text', required: true },
+      { id: 'columns', label: 'Columns (in priority order)', type: 'orderedColumns', required: true,
+        helperText: 'First non-NULL value wins. Reorder to set priority.' },
+      { id: 'output',  label: 'Output column name', type: 'outputName', required: true },
     ],
   },
   {
     name: 'Order by', operation: 'Data preparation', popular: true,
+    description: 'Sort rows by a column (ascending or descending).',
     fields: [
       { id: 'column',    label: 'Column',    type: 'column', required: true },
       { id: 'direction', label: 'Direction', type: 'enum', default: 'Ascending',
@@ -553,7 +672,9 @@ export const TRANSFORMS: TransformSpec[] = [
   },
   {
     name: 'Limit', operation: 'Data preparation', popular: true,
-    fields: [{ id: 'n', label: 'Number of rows', type: 'number', default: 100, required: true }],
+    description: 'Keep only the first N rows.',
+    fields: [{ id: 'n', label: 'Number of rows', type: 'number', default: 100, required: true,
+      integer: true, min: 1 }],
   },
   {
     // Phase 2 — `seed` field removed: it was declared in the spec but
@@ -565,11 +686,13 @@ export const TRANSFORMS: TransformSpec[] = [
     name: 'Sample', operation: 'Data preparation',
     fields: [
       { id: 'fraction', label: 'Fraction (0–1)',  type: 'number', default: 0.1, required: true,
+        max: 1, step: 0.05,
         helperText: 'Bernoulli sampling — each row passes with this probability. Non-deterministic between runs.' },
     ],
   },
   {
     name: 'If condition', operation: 'Data preparation', popular: true,
+    description: 'Add a column from an if/then/else rule.',
     fields: [
       // Safe predicate: column + operator + value (no raw SQL splice).
       // Mirrors the Filter rows pattern — see the compiler header for
@@ -597,25 +720,26 @@ export const TRANSFORMS: TransformSpec[] = [
     name: 'Create null value', operation: 'Data preparation',
     fields: [
       { id: 'columns', label: 'Columns', type: 'columns', required: true },
-      { id: 'values',  label: 'Values to NULL (JSON array)', type: 'expression', required: true,
-        placeholder: '["N/A", "-", "unknown", ""]',
-        helperText: 'JSON array. Each occurrence of these values is replaced with NULL in place.' },
+      { id: 'values',  label: 'Values to NULL', type: 'valueList', required: true,
+        placeholder: 'e.g. N/A — press Enter',
+        helperText: 'Each occurrence of these values is replaced with NULL in place. Matching is on the value’s text.' },
     ],
   },
   {
     name: 'Map values', operation: 'Data preparation',
     fields: [
       { id: 'column',         label: 'Column', type: 'column', required: true },
-      { id: 'mappings',       label: 'Mappings (JSON object)', type: 'expression', required: true,
-        placeholder: '{"M":"Male","F":"Female"}',
-        helperText: 'JSON object mapping original values to replacement values.' },
+      { id: 'mappings',       label: 'Mappings', type: 'keyValueList', required: true,
+        placeholder: 'original',
+        helperText: 'Each row maps an original value to its replacement.' },
       { id: 'on_error',       label: 'Unmapped values', type: 'enum', default: 'Keep original',
         options: ['Keep original', 'Set to NULL', 'Set to default'],
         helperText: 'What to do with values that aren\'t in the mappings table' },
       { id: 'default_value',  label: 'Default value', type: 'text',
         placeholder: 'unknown',
-        helperText: 'Used when "Set to default" is selected.' },
-      { id: 'output',         label: 'Output column name', type: 'text', default: '{col}_mapped' },
+        visibleWhen: { field: 'on_error', equals: 'Set to default' },
+        requiredWhen: { field: 'on_error', equals: 'Set to default' } },
+      { id: 'output',         label: 'Output column name', type: 'outputName', default: '{col}_mapped' },
     ],
   },
   {
@@ -643,27 +767,28 @@ export const TRANSFORMS: TransformSpec[] = [
     name: 'Clean string', operation: 'Data preparation',
     fields: [
       { id: 'column', label: 'Column', type: 'column', required: true, acceptsGroups: ['String'] },
-      { id: 'trim',   label: 'Trim leading/trailing whitespace', type: 'enum', default: 'Yes',
+      { id: 'trim',   label: 'Trim leading/trailing whitespace', type: 'toggle', default: 'Yes',
         options: ['Yes', 'No'] },
-      { id: 'collapse_whitespace', label: 'Collapse internal whitespace runs', type: 'enum', default: 'Yes',
+      { id: 'collapse_whitespace', label: 'Collapse internal whitespace runs', type: 'toggle', default: 'Yes',
         options: ['Yes', 'No'],
         helperText: 'Multiple spaces/tabs/newlines → single space.' },
-      { id: 'remove_control_chars', label: 'Remove control characters', type: 'enum', default: 'No',
+      { id: 'remove_control_chars', label: 'Remove control characters', type: 'toggle', default: 'No',
         options: ['Yes', 'No'],
         helperText: 'Strips non-printable bytes (NUL, BEL, etc.). Useful for messy CSV imports.' },
-      { id: 'output', label: 'Output column name', type: 'text', default: '{col}_clean' },
+      { id: 'output', label: 'Output column name', type: 'outputName', default: '{col}_clean' },
     ],
   },
   {
     name: 'Rename columns', operation: 'Data preparation',
     fields: [
-      { id: 'mappings', label: 'Mappings (JSON object)', type: 'expression', required: true,
-        placeholder: '{"old_name": "new_name", "fname": "first_name"}',
-        helperText: 'JSON object {old → new}. Renames N columns at once; columns not in the map are unchanged.' },
+      { id: 'mappings', label: 'Mappings', type: 'keyValueList', required: true,
+        placeholder: 'old name',
+        helperText: 'Each row renames one column (old → new). Columns not listed are unchanged.' },
     ],
   },
   {
     name: 'Unicode normalize', operation: 'Data preparation',
+    description: 'Normalise Unicode text (NFC/NFD/NFKC/NFKD). Needs PostgreSQL 13+.',
     fields: [
       { id: 'column', label: 'Column', type: 'column', required: true, acceptsGroups: ['String'] },
       { id: 'form',   label: 'Form',   type: 'enum', default: 'NFC',
@@ -675,25 +800,30 @@ export const TRANSFORMS: TransformSpec[] = [
 
   // ────────────────────────────────────────────────── String
   { name: 'Lower case', acceptsGroups: ['String'], popular: true,
+    description: 'Convert a string column to lowercase.',
     fields: [
       { id: 'column', label: 'Column', type: 'column', required: true, acceptsGroups: ['String'] },
-      { id: 'output', label: 'Output column name', type: 'text', default: '{col}_lower' },
+      { id: 'output', label: 'Output column name', type: 'outputName', default: '{col}_lower' },
     ] },
   { name: 'Upper case', acceptsGroups: ['String'],
     fields: [
       { id: 'column', label: 'Column', type: 'column', required: true, acceptsGroups: ['String'] },
-      { id: 'output', label: 'Output column name', type: 'text', default: '{col}_upper' },
+      { id: 'output', label: 'Output column name', type: 'outputName', default: '{col}_upper' },
     ] },
   { name: 'Trim', acceptsGroups: ['String'], popular: true,
+    description: 'Remove leading and trailing spaces from a string.',
     fields: [
-      { id: 'column', label: 'Column', type: 'column', required: true, acceptsGroups: ['String'] },
-      { id: 'output', label: 'Output column name', type: 'text', default: '{col}_trimmed' },
+      { id: 'column', label: 'Column', type: 'column', required: true, acceptsGroups: ['String'],
+        helperText: 'Strips spaces only (not tabs or newlines). For those, use Clean string.' },
+      { id: 'output', label: 'Output column name', type: 'outputName', default: '{col}_trimmed' },
     ] },
   { name: 'Substring', acceptsGroups: ['String'],
     fields: [
       { id: 'column', label: 'Column',                  type: 'column', required: true, acceptsGroups: ['String'] },
-      { id: 'start',  label: 'Start position (1-based)', type: 'number', default: 1, required: true },
-      { id: 'length', label: 'Length',                  type: 'number', required: true },
+      { id: 'start',  label: 'Start position (1-based)', type: 'number', default: 1, required: true,
+        integer: true, min: 1 },
+      { id: 'length', label: 'Length',                  type: 'number', required: true,
+        integer: true, min: 0 },
       { id: 'output', label: 'Output column name',      type: 'text', default: '{col}_substr' },
     ] },
   { name: 'Length', acceptsGroups: ['String'],
@@ -703,9 +833,10 @@ export const TRANSFORMS: TransformSpec[] = [
     ] },
   { name: 'Concatenate strings', acceptsGroups: ['String'],
     fields: [
-      { id: 'columns',   label: 'Columns',             type: 'columns', required: true, acceptsGroups: ['String'] },
+      { id: 'columns',   label: 'Columns',             type: 'orderedColumns', required: true, acceptsGroups: ['String'],
+        helperText: 'Joined left-to-right in this order. NULLs are skipped.' },
       { id: 'separator', label: 'Separator',           type: 'text', default: '' },
-      { id: 'output',    label: 'Output column name',  type: 'text', required: true },
+      { id: 'output',    label: 'Output column name',  type: 'outputName', required: true },
     ] },
   { name: 'Replace', acceptsGroups: ['String'],
     fields: [
@@ -720,8 +851,8 @@ export const TRANSFORMS: TransformSpec[] = [
   { name: 'Match regex', acceptsGroups: ['String'],
     fields: [
       { id: 'column',  label: 'Column',             type: 'column', required: true, acceptsGroups: ['String'] },
-      { id: 'pattern', label: 'Regex pattern',      type: 'text', required: true },
-      { id: 'output',  label: 'Output column name', type: 'text', default: '{col}_match' },
+      { id: 'pattern', label: 'Regex pattern',      type: 'text', required: true, format: 'regex' },
+      { id: 'output',  label: 'Output column name', type: 'outputName', default: '{col}_match' },
     ] },
 
   // ── Foundry parity additions (Q.String iteration). Daily-use
@@ -748,9 +879,11 @@ export const TRANSFORMS: TransformSpec[] = [
       { id: 'output',    label: 'Output column name', type: 'text', default: '{col}_contains' },
     ] },
   { name: 'Title case', acceptsGroups: ['String'],
+    description: 'Capitalise the first letter of each word.',
     fields: [
-      { id: 'column', label: 'Column',             type: 'column', required: true, acceptsGroups: ['String'] },
-      { id: 'output', label: 'Output column name', type: 'text', default: '{col}_titled' },
+      { id: 'column', label: 'Column',             type: 'column', required: true, acceptsGroups: ['String'],
+        helperText: 'Capitalises after every non-letter, so "don\'t" → "Don\'T" and "e-mail" → "E-Mail".' },
+      { id: 'output', label: 'Output column name', type: 'outputName', default: '{col}_titled' },
     ] },
   { name: 'Nullify empty string', acceptsGroups: ['String'],
     fields: [
@@ -795,9 +928,9 @@ export const TRANSFORMS: TransformSpec[] = [
   { name: 'Regex extract', acceptsGroups: ['String'],
     fields: [
       { id: 'column',  label: 'Column',             type: 'column', required: true, acceptsGroups: ['String'] },
-      { id: 'pattern', label: 'Regex pattern',      type: 'text', required: true,
+      { id: 'pattern', label: 'Regex pattern',      type: 'text', required: true, format: 'regex',
         helperText: 'Use parentheses for capture groups. The first group is returned; if none, the whole match.' },
-      { id: 'group',   label: 'Capture group',      type: 'number', default: 1,
+      { id: 'group',   label: 'Capture group',      type: 'number', default: 1, integer: true, min: 0,
         helperText: 'Which capture group to return (1-based). Use 0 for the full match.' },
       { id: 'output',  label: 'Output column name', type: 'text', default: '{col}_extracted' },
     ] },
@@ -848,6 +981,7 @@ export const TRANSFORMS: TransformSpec[] = [
       { id: 'output',      label: 'Output column name', type: 'text', required: true },
     ] },
   { name: 'Round', acceptsGroups: ['Numeric'], popular: true,
+    description: 'Round a number to a given number of decimal places.',
     fields: [
       { id: 'column',   label: 'Column',             type: 'column', required: true, acceptsGroups: ['Numeric'] },
       { id: 'decimals', label: 'Decimal places',     type: 'number', default: 0 },
@@ -1001,10 +1135,11 @@ export const TRANSFORMS: TransformSpec[] = [
   // Pre-Phase-6 raw-string persistence is recovered by
   // `parseColumnOrLiteral` (see transformSpecs.ts).
   { name: 'Equals', popular: true,
+    description: 'Boolean column: is the left value equal to the right?',
     fields: [
       { id: 'left',   label: 'Left',                type: 'column', required: true },
       { id: 'right',  label: 'Right',               type: 'columnOrLiteral', required: true,
-        helperText: 'Column reference or typed literal value.' },
+        helperText: 'Column reference or typed literal value. NULL on either side yields NULL (not false).' },
       { id: 'output', label: 'Output column name',  type: 'text', required: true },
     ] },
   { name: 'Greater than',
@@ -1039,32 +1174,36 @@ export const TRANSFORMS: TransformSpec[] = [
   { name: 'Is in',
     fields: [
       { id: 'column', label: 'Column',                       type: 'column', required: true },
-      { id: 'values', label: 'Values (JSON array)',          type: 'expression', required: true,
-        placeholder: '["ES", "FR", "DE"]',
-        helperText: 'JSON array. Each value is compared as text against the column.' },
-      { id: 'output', label: 'Output column name',           type: 'text', required: true },
+      { id: 'values', label: 'Values',                       type: 'valueList', required: true,
+        placeholder: 'e.g. ES — press Enter',
+        helperText: 'Each value is compared as text against the column.' },
+      { id: 'output', label: 'Output column name',           type: 'outputName', required: true },
     ] },
   { name: 'Least',
+    description: 'Row-wise minimum across columns (returns the input type, not a flag).',
     fields: [
-      { id: 'columns', label: 'Columns',             type: 'columns', required: true,
-        helperText: 'Returns the smallest non-NULL value across these columns per row.' },
-      { id: 'output',  label: 'Output column name',  type: 'text', required: true },
+      { id: 'columns', label: 'Columns',             type: 'orderedColumns', required: true,
+        helperText: 'Smallest non-NULL value across these columns per row. Columns must share a type; output keeps that type.' },
+      { id: 'output',  label: 'Output column name',  type: 'outputName', required: true },
     ] },
   { name: 'Greatest',
+    description: 'Row-wise maximum across columns (returns the input type, not a flag).',
     fields: [
-      { id: 'columns', label: 'Columns',             type: 'columns', required: true,
-        helperText: 'Returns the largest non-NULL value across these columns per row.' },
-      { id: 'output',  label: 'Output column name',  type: 'text', required: true },
+      { id: 'columns', label: 'Columns',             type: 'orderedColumns', required: true,
+        helperText: 'Largest non-NULL value across these columns per row. Columns must share a type; output keeps that type.' },
+      { id: 'output',  label: 'Output column name',  type: 'outputName', required: true },
     ] },
   { name: 'Is null', popular: true,
+    description: 'Boolean column: is the value NULL?',
     fields: [
       { id: 'column', label: 'Column',             type: 'column', required: true },
-      { id: 'output', label: 'Output column name', type: 'text', default: '{col}_is_null' },
+      { id: 'output', label: 'Output column name', type: 'outputName', default: '{col}_is_null' },
     ] },
   { name: 'Is not null',
+    description: 'Boolean column: is the value present (not NULL)?',
     fields: [
       { id: 'column', label: 'Column',             type: 'column', required: true },
-      { id: 'output', label: 'Output column name', type: 'text', default: '{col}_is_not_null' },
+      { id: 'output', label: 'Output column name', type: 'outputName', default: '{col}_is_not_null' },
     ] },
   // Q.Boolean Phase E — "Not any" composition. Predicate that returns
   // TRUE iff none of the input booleans is TRUE. Cheaper to express
@@ -1078,14 +1217,17 @@ export const TRANSFORMS: TransformSpec[] = [
 
   // ────────────────────────────────────────────────── Date & Time
   { name: 'Date difference', acceptsGroups: ['Date & Time'], popular: true,
+    description: 'Difference between two dates in a chosen unit (fractional).',
     fields: [
       { id: 'left',   label: 'Later date',          type: 'column', required: true, acceptsGroups: ['Date & Time'] },
       { id: 'right',  label: 'Earlier date',        type: 'column', required: true, acceptsGroups: ['Date & Time'] },
       { id: 'unit',   label: 'Unit',                type: 'enum', default: 'Days',
-        options: ['Seconds','Minutes','Hours','Days','Weeks','Months','Years'] },
-      { id: 'output', label: 'Output column name',  type: 'text', required: true },
+        options: ['Seconds','Minutes','Hours','Days','Weeks','Months','Years'],
+        helperText: 'Result is fractional (e.g. 1.5 days). Months ≈ 30.44 days and Years ≈ 365.25 days — approximate, not calendar-exact.' },
+      { id: 'output', label: 'Output column name',  type: 'outputName', required: true },
     ] },
   { name: 'Date format', acceptsGroups: ['Date & Time'], popular: true,
+    description: 'Render a date/timestamp as a formatted String.',
     fields: [
       { id: 'column',  label: 'Column',             type: 'column', required: true, acceptsGroups: ['Date & Time'] },
       { id: 'pattern', label: 'Format pattern',     type: 'pattern', default: 'YYYY-MM-DD',
@@ -1102,38 +1244,48 @@ export const TRANSFORMS: TransformSpec[] = [
       { id: 'output',  label: 'Output column name', type: 'text', default: '{col}_formatted' },
     ] },
   { name: 'Add value to date', acceptsGroups: ['Date & Time'],
+    description: 'Shift a date/timestamp forward by an amount and unit.',
     fields: [
       { id: 'column', label: 'Date column',         type: 'column', required: true, acceptsGroups: ['Date & Time'] },
-      { id: 'amount', label: 'Amount',              type: 'number', required: true },
+      { id: 'amount', label: 'Amount',              type: 'number', required: true,
+        helperText: 'Use a negative amount to shift backwards. Adding Months clamps end-of-month dates (Jan 31 + 1 month = Feb 28).' },
       { id: 'unit',   label: 'Unit',                type: 'enum', default: 'Days',
         options: ['Seconds','Minutes','Hours','Days','Weeks','Months','Years'] },
-      { id: 'output', label: 'Output column name',  type: 'text', default: '{col}_shifted' },
+      { id: 'output', label: 'Output column name',  type: 'outputName', default: '{col}_shifted' },
     ] },
   { name: 'Truncate date', acceptsGroups: ['Date & Time'],
+    description: 'Round a date/timestamp down to the start of a unit (day, month, …).',
     fields: [
       { id: 'column', label: 'Column',              type: 'column', required: true, acceptsGroups: ['Date & Time'] },
       { id: 'unit',   label: 'Truncate to',         type: 'enum', default: 'Day',
-        options: ['Second','Minute','Hour','Day','Week','Month','Year'] },
-      { id: 'output', label: 'Output column name',  type: 'text', default: '{col}_truncated' },
+        options: ['Second','Minute','Hour','Day','Week','Month','Year'],
+        helperText: 'Week starts Monday (ISO 8601). Boundaries are computed in UTC for timezone-aware timestamps.' },
+      { id: 'output', label: 'Output column name',  type: 'outputName', default: '{col}_truncated' },
     ] },
   { name: 'Extract year', acceptsGroups: ['Date & Time'],
+    description: 'Pull the 4-digit year out of a date/timestamp.',
     fields: [
-      { id: 'column', label: 'Column',             type: 'column', required: true, acceptsGroups: ['Date & Time'] },
-      { id: 'output', label: 'Output column name', type: 'text', default: '{col}_year' },
+      { id: 'column', label: 'Column',             type: 'column', required: true, acceptsGroups: ['Date & Time'],
+        helperText: 'For timezone-aware timestamps the year is taken in UTC — year-boundary rows can differ from local.' },
+      { id: 'output', label: 'Output column name', type: 'outputName', default: '{col}_year' },
     ] },
   { name: 'Extract month', acceptsGroups: ['Date & Time'],
+    description: 'Pull the month number (1–12) out of a date/timestamp.',
     fields: [
-      { id: 'column', label: 'Column',             type: 'column', required: true, acceptsGroups: ['Date & Time'] },
-      { id: 'output', label: 'Output column name', type: 'text', default: '{col}_month' },
+      { id: 'column', label: 'Column',             type: 'column', required: true, acceptsGroups: ['Date & Time'],
+        helperText: 'Returns 1–12 in UTC for timezone-aware timestamps. For month names use Date format with FMMonth.' },
+      { id: 'output', label: 'Output column name', type: 'outputName', default: '{col}_month' },
     ] },
 
   // ── Q.Date Phase A — period boundaries ────────────────────────────
   { name: 'Last day of period', acceptsGroups: ['Date & Time'],
+    description: 'Get the last calendar day of the week/month/quarter/year a date falls in.',
     fields: [
       { id: 'column', label: 'Date column',        type: 'column', required: true, acceptsGroups: ['Date & Time'] },
       { id: 'period', label: 'Period',             type: 'enum', default: 'Month',
-        options: ['Week', 'Month', 'Quarter', 'Year'] },
-      { id: 'output', label: 'Output column name', type: 'text', default: '{col}_last_day' },
+        options: ['Week', 'Month', 'Quarter', 'Year'],
+        helperText: 'Week = ISO 8601 (Mon–Sun); the result is that week’s Sunday.' },
+      { id: 'output', label: 'Output column name', type: 'outputName', default: '{col}_last_day' },
     ] },
   { name: 'Next day', acceptsGroups: ['Date & Time'],
     fields: [
@@ -1146,15 +1298,17 @@ export const TRANSFORMS: TransformSpec[] = [
 
   // ── Q.Date Phase B — now / current ────────────────────────────────
   // No `column` field — these emit a constant value per row.
-  { name: 'Current date',
+  { name: 'Current date', pickerGroups: ['Date & Time'],
+    description: 'Add today’s date (UTC) as a column on every row.',
     fields: [
-      { id: 'output', label: 'Output column name', type: 'text', required: true,
-        helperText: 'Adds CURRENT_DATE as a new column on every row.' },
+      { id: 'output', label: 'Output column name', type: 'outputName', required: true,
+        helperText: 'Adds CURRENT_DATE (the server/UTC day) on every row. Re-evaluated on each build.' },
     ] },
-  { name: 'Current timestamp',
+  { name: 'Current timestamp', pickerGroups: ['Date & Time'],
+    description: 'Add the current timestamp as a column on every row.',
     fields: [
-      { id: 'output', label: 'Output column name', type: 'text', required: true,
-        helperText: 'Adds NOW() as a new column on every row.' },
+      { id: 'output', label: 'Output column name', type: 'outputName', required: true,
+        helperText: 'Adds NOW() (transaction start, timezone-aware) on every row. Re-evaluated on each build.' },
     ] },
 
   // ── Q.Date Phase C — mirror of Add + generic part extract ─────────
@@ -1200,8 +1354,11 @@ export const TRANSFORMS: TransformSpec[] = [
 
   // ── Q.Date Phase E — time unit conversion ─────────────────────────
   { name: 'Convert between time units', acceptsGroups: ['Numeric'],
+    pickerGroups: ['Numeric', 'Date & Time'],
+    description: 'Convert a numeric duration between units (e.g. seconds → hours).',
     fields: [
-      { id: 'column', label: 'Numeric duration column', type: 'column', required: true, acceptsGroups: ['Numeric'] },
+      { id: 'column', label: 'Numeric duration column', type: 'column', required: true, acceptsGroups: ['Numeric'],
+        helperText: 'A numeric column holding a duration expressed in the From unit.' },
       { id: 'from',   label: 'From',                    type: 'enum',   required: true,
         options: ['Milliseconds', 'Seconds', 'Minutes', 'Hours', 'Days', 'Weeks'] },
       { id: 'to',     label: 'To',                      type: 'enum',   required: true,
@@ -1227,7 +1384,9 @@ export const TRANSFORMS: TransformSpec[] = [
   { name: 'Geohash from point', acceptsGroups: ['Geospatial'],
     fields: [
       { id: 'point',     label: 'Point column',       type: 'column', required: true, acceptsGroups: ['Geospatial'] },
-      { id: 'precision', label: 'Precision',          type: 'number', default: 6 },
+      { id: 'precision', label: 'Precision',          type: 'number', default: 6,
+        integer: true, min: 1, max: 20,
+        helperText: 'Geohash characters (1–20). ~6 ≈ 1.2 km × 0.6 km cells.' },
       { id: 'output',    label: 'Output column name', type: 'text', default: '{col}_geohash' },
     ] },
 
@@ -1392,7 +1551,7 @@ export const TRANSFORMS: TransformSpec[] = [
     fields: [
       { id: 'column',     label: 'Array column',         type: 'column', required: true,
         acceptsGroups: ['Structured'] },
-      { id: 'expression', label: 'Filter expression',    type: 'expression', required: true,
+      { id: 'expression', label: 'Filter expression',    type: 'expression', required: true, format: 'arrayPredicate',
         placeholder: 'e.g. x.price > 100',
         helperText: 'Reference the element as `x` (use x.field, x.a.b, x[0]). Allowed: AND / OR / NOT, parens, =, !=, <, >, <=, >=, IS [NOT] NULL, [NOT] IN (…), [NOT] LIKE \'…\'. Casts are inferred from the literal (number → numeric, true/false → boolean). Subqueries, function calls, and explicit ::casts are not allowed.' },
       { id: 'on_error', label: 'On non-array input', type: 'enum', default: 'Abort',
@@ -1430,7 +1589,7 @@ export const TRANSFORMS: TransformSpec[] = [
   { name: 'All array elements satisfy', acceptsGroups: ['Structured'],
     fields: [
       { id: 'column',     label: 'Array column',        type: 'column', required: true, acceptsGroups: ['Structured'] },
-      { id: 'expression', label: 'Predicate',           type: 'expression', required: true,
+      { id: 'expression', label: 'Predicate',           type: 'expression', required: true, format: 'arrayPredicate',
         placeholder: 'e.g. x.qty > 0',
         helperText: 'Element ref: `x` (x.field, x.a.b, x[0]). Same grammar as Array filter. Returns TRUE for empty arrays (vacuous truth).' },
       { id: 'on_error', label: 'On non-array input', type: 'enum', default: 'Abort',
@@ -1440,7 +1599,7 @@ export const TRANSFORMS: TransformSpec[] = [
   { name: 'Any array element satisfies', acceptsGroups: ['Structured'],
     fields: [
       { id: 'column',     label: 'Array column',        type: 'column', required: true, acceptsGroups: ['Structured'] },
-      { id: 'expression', label: 'Predicate',           type: 'expression', required: true,
+      { id: 'expression', label: 'Predicate',           type: 'expression', required: true, format: 'arrayPredicate',
         placeholder: 'e.g. x.status = \'active\'',
         helperText: 'Element ref: `x` (x.field, x.a.b, x[0]). Same grammar as Array filter. Returns FALSE for empty arrays.' },
       { id: 'on_error', label: 'On non-array input', type: 'enum', default: 'Abort',
@@ -1517,9 +1676,12 @@ export const TRANSFORMS: TransformSpec[] = [
   // (Decode base64 / hex with invalid chars, Decode base64 to string
   // with invalid UTF-8). Lenient mode pre-validates the syntax via
   // regex and emits NULL for rows that wouldn't decode cleanly.
-  { name: 'Decode base64', acceptsGroups: ['Binary'],
+  // Phase F4 — base64 text lives in String columns; DECODE needs text,
+  // not bytea. The picker now offers String (was Binary-only, which
+  // made every pickable column fail at plan time).
+  { name: 'Decode base64', acceptsGroups: ['String'],
     fields: [
-      { id: 'column', label: 'Column',             type: 'column', required: true, acceptsGroups: ['Binary'] },
+      { id: 'column', label: 'Column',             type: 'column', required: true, acceptsGroups: ['String'] },
       { id: 'on_error', label: 'On invalid input', type: 'enum', default: 'Abort',
         options: ['Abort', 'Set to NULL'],
         helperText: 'Lenient mode pre-validates the base64 alphabet (A-Z, a-z, 0-9, +/=) and returns NULL for malformed rows.' },
@@ -1548,6 +1710,7 @@ export const TRANSFORMS: TransformSpec[] = [
       { id: 'column', label: 'Column',             type: 'column', required: true,
         acceptsGroups: ['Numeric'], acceptsTypes: ['Short', 'Integer', 'Long'] },
       { id: 'bits',   label: 'Bits to shift',      type: 'number', required: true, default: 1,
+        integer: true, min: 0,
         helperText: 'Shifts left by N bit positions. Multiplies by 2^N for unsigned ints.' },
       { id: 'output', label: 'Output column name', type: 'text', default: '{col}_shl' },
     ] },
@@ -1556,6 +1719,7 @@ export const TRANSFORMS: TransformSpec[] = [
       { id: 'column', label: 'Column',             type: 'column', required: true,
         acceptsGroups: ['Numeric'], acceptsTypes: ['Short', 'Integer', 'Long'] },
       { id: 'bits',   label: 'Bits to shift',      type: 'number', required: true, default: 1,
+        integer: true, min: 0,
         helperText: 'Shifts right by N bit positions. Divides by 2^N (floor) for unsigned ints.' },
       { id: 'output', label: 'Output column name', type: 'text', default: '{col}_shr' },
     ] },
@@ -1620,8 +1784,10 @@ export const TRANSFORMS: TransformSpec[] = [
         helperText: 'Strips non-digit characters (keeps the leading +). For E.164 / National / International formats, install pg_libphonenumber.' },
     ] },
   { name: 'Generate UUID v4', acceptsGroups: ['Identity'],
+    description: 'Add a random UUID v4 to every row. Needs PostgreSQL 13+.',
     fields: [
-      { id: 'output', label: 'Output column name', type: 'text', required: true },
+      { id: 'output', label: 'Output column name', type: 'outputName', required: true,
+        helperText: 'A fresh random UUID per row — values change on every run, so don’t join on it across builds.' },
     ] },
   // ── Q.Identity Phase A — predicate validators ─────────────────────
   { name: 'Is valid URL', acceptsGroups: ['Identity', 'String'],
@@ -1705,7 +1871,8 @@ export const TRANSFORMS: TransformSpec[] = [
   { name: 'Rolling average', acceptsGroups: ['Series'],
     fields: [
       { id: 'column',       label: 'Column',              type: 'column', required: true, acceptsGroups: ['Numeric'] },
-      { id: 'window',       label: 'Window size',         type: 'number', default: 7, required: true },
+      { id: 'window',       label: 'Window size',         type: 'number', default: 7, required: true,
+        integer: true, min: 1 },
       { id: 'order_by',     label: 'Order by',            type: 'column', required: true },
       { id: 'partition_by', label: 'Per-entity (optional)', type: 'columns',
         helperText: 'Columns to partition the window by. Empty = single global window.' },
@@ -1715,7 +1882,8 @@ export const TRANSFORMS: TransformSpec[] = [
   { name: 'Rolling sum', acceptsGroups: ['Series'],
     fields: [
       { id: 'column',       label: 'Column',              type: 'column', required: true, acceptsGroups: ['Numeric'] },
-      { id: 'window',       label: 'Window size',         type: 'number', default: 7, required: true },
+      { id: 'window',       label: 'Window size',         type: 'number', default: 7, required: true,
+        integer: true, min: 1 },
       { id: 'order_by',     label: 'Order by',            type: 'column', required: true },
       { id: 'partition_by', label: 'Per-entity (optional)', type: 'columns' },
       { id: 'output',       label: 'Output column name',  type: 'text', default: '{col}_rolling_sum' },
@@ -1723,7 +1891,8 @@ export const TRANSFORMS: TransformSpec[] = [
   { name: 'Rolling min', acceptsGroups: ['Series'],
     fields: [
       { id: 'column',       label: 'Column',              type: 'column', required: true, acceptsGroups: ['Numeric'] },
-      { id: 'window',       label: 'Window size',         type: 'number', default: 7, required: true },
+      { id: 'window',       label: 'Window size',         type: 'number', default: 7, required: true,
+        integer: true, min: 1 },
       { id: 'order_by',     label: 'Order by',            type: 'column', required: true },
       { id: 'partition_by', label: 'Per-entity (optional)', type: 'columns' },
       { id: 'output',       label: 'Output column name',  type: 'text', default: '{col}_rolling_min' },
@@ -1742,6 +1911,7 @@ export const TRANSFORMS: TransformSpec[] = [
       { id: 'column',       label: 'Column',              type: 'column', required: true, acceptsGroups: ['Numeric'] },
       { id: 'order_by',     label: 'Order by',            type: 'column', required: true },
       { id: 'periods',      label: 'Periods to shift back', type: 'number', default: 1, required: true,
+        integer: true, min: 1,
         helperText: '1 = previous row, 7 = 7 rows back, etc. Result is col - col[t-N].' },
       { id: 'partition_by', label: 'Per-entity (optional)', type: 'columns' },
       { id: 'output',       label: 'Output column name',  type: 'text', default: '{col}_delta' },
@@ -1751,6 +1921,7 @@ export const TRANSFORMS: TransformSpec[] = [
       { id: 'column',       label: 'Column',              type: 'column', required: true, acceptsGroups: ['Numeric'] },
       { id: 'order_by',     label: 'Order by',            type: 'column', required: true },
       { id: 'periods',      label: 'Periods to shift back', type: 'number', default: 1, required: true,
+        integer: true, min: 1,
         helperText: 'Returns a fraction (0.05 = 5%). Multiply ×100 to display as percent.' },
       { id: 'partition_by', label: 'Per-entity (optional)', type: 'columns' },
       { id: 'output',       label: 'Output column name',  type: 'text', default: '{col}_pct_change' },
@@ -1776,12 +1947,20 @@ const PGCRYPTO_TRANSFORMS = new Set<string>([
 const PG14_TRANSFORMS = new Set<string>([
   'Is valid IPv4', 'Is valid IPv6', 'IPv6 to canonical format',
 ]);
+// Phase F5 — PG13+ features that were silently ungated: NORMALIZE()
+// (Unicode normalize) and core gen_random_uuid() (Generate UUID v4).
+// On a pre-13 runtime they'd fail with an opaque PG error; the gate
+// dims them in the picker and emits MISSING_CAPABILITY instead.
+const PG13_TRANSFORMS = new Set<string>([
+  'Unicode normalize', 'Generate UUID v4',
+]);
 
 for (const t of TRANSFORMS) {
   if (t.requiresCapability) continue;
   if (POSTGIS_TRANSFORMS.has(t.name))       t.requiresCapability = 'postgis';
   else if (PGCRYPTO_TRANSFORMS.has(t.name)) t.requiresCapability = 'pgcrypto';
   else if (PG14_TRANSFORMS.has(t.name))     t.requiresCapability = 'pg14';
+  else if (PG13_TRANSFORMS.has(t.name))     t.requiresCapability = 'pg13';
 }
 
 // ── Helpers ──────────────────────────────────────────────────────
@@ -1803,11 +1982,16 @@ export function defaultParams(spec: TransformSpec): WidgetParams {
       continue;
     }
     switch (f.type) {
-      case 'columns':         out[f.id] = []; break;
+      case 'columns':
+      case 'orderedColumns':  out[f.id] = []; break;
       case 'aggregationList': out[f.id] = []; break;
       case 'text':
+      case 'outputName':
       case 'expression':
-      case 'pattern':         out[f.id] = ''; break;
+      case 'pattern':
+      case 'toggle':          out[f.id] = ''; break;
+      case 'valueList':       out[f.id] = '[]'; break;
+      case 'keyValueList':    out[f.id] = '{}'; break;
       case 'number':
       case 'column':
       case 'enum':            out[f.id] = null; break;
@@ -1828,26 +2012,162 @@ export interface ColumnLike {
   type: string;
 }
 
-/** Phase C.5 — verify a single column reference is compatible with the
- *  field's `acceptsGroups`. Returns null when compatible, an empty
- *  schema, or no constraint declared. */
+// ── Phase F0 — declarative field-contract helpers ─────────────────
+// One implementation of "given the params, is this field visible /
+// required / what are its options", shared by the validators here and
+// the widget renderer, so the spec is the single source of truth.
+
+/** Evaluate a `FieldPredicate` against the widget's params. A missing
+ *  sibling field resolves to `undefined`. `equals` / `in` / `notIn`
+ *  are AND-ed when several are present. */
+export function evalFieldPredicate(pred: FieldPredicate, params: WidgetParams): boolean {
+  const v = params[pred.field];
+  if (pred.equals !== undefined && v !== pred.equals) return false;
+  if (pred.in && !pred.in.includes(v as string | number | boolean)) return false;
+  if (pred.notIn && pred.notIn.includes(v as string | number | boolean)) return false;
+  return true;
+}
+
+/** Whether a field should render and be validated. A field with no
+ *  `visibleWhen` is always visible. When `params` is omitted (legacy
+ *  callers), visibility defaults to true. */
+export function isFieldVisible(field: FieldSpec, params?: WidgetParams): boolean {
+  if (!field.visibleWhen || !params) return true;
+  return evalFieldPredicate(field.visibleWhen, params);
+}
+
+/** Whether a field is required given the current params: `required`
+ *  (static) OR a matching `requiredWhen` (conditional). When `params`
+ *  is omitted, only the static flag counts. */
+export function isFieldRequired(field: FieldSpec, params?: WidgetParams): boolean {
+  if (field.required) return true;
+  if (field.requiredWhen && params) return evalFieldPredicate(field.requiredWhen, params);
+  return false;
+}
+
+/** Normalise a field's `options` to the structured `EnumOption` shape.
+ *  Bare strings become `{ value: s, label: s }`. */
+export function normalizeEnumOptions(field: FieldSpec): EnumOption[] {
+  return (field.options ?? []).map((o) =>
+    typeof o === 'string' ? { value: o, label: o } : o,
+  );
+}
+
+/** Canonical base-type name for a raw column type (e.g. 'int8' →
+ *  'Long'), used for `acceptsTypes` matching in the picker and the
+ *  validators. Unresolvable types are returned verbatim. */
+export function getColumnCanonicalType(rawType: string): string {
+  return toCanonicalName(rawType);
+}
+
+// ── Phase F1 — valueList / keyValueList shape parsers ─────────────
+// The chips / row editors PRESERVE the persisted value of the
+// `expression` fields they replace: a JSON-encoded scalar array
+// (valueList) or a JSON-encoded object (keyValueList). These parse the
+// stored string into editable rows, returning null when the string
+// isn't the expected JSON shape so callers can flag it inline instead
+// of failing at compile.
+
+/** Parse a `valueList` value (JSON-encoded scalar array string) into a
+ *  string[] for the chips editor. Tolerates a real array (legacy/AI).
+ *  Returns null when the JSON isn't an array of scalars. Empty string
+ *  → []. Scalar members are stringified (the target compilers compare
+ *  via `::text`, so a uniform string list is the faithful shape). */
+export function parseValueList(raw: unknown): string[] | null {
+  const fromArray = (arr: unknown[]): string[] | null => {
+    if (!arr.every((x) => x === null || ['string', 'number', 'boolean'].includes(typeof x))) return null;
+    return arr.map((x) => (x == null ? '' : String(x)));
+  };
+  if (Array.isArray(raw)) return fromArray(raw);
+  if (typeof raw !== 'string') return null;
+  const t = raw.trim();
+  if (t === '') return [];
+  try {
+    const parsed = JSON.parse(t);
+    return Array.isArray(parsed) ? fromArray(parsed) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Serialise a chips array back to the persisted JSON-array string. */
+export function serializeValueList(values: string[]): string {
+  return JSON.stringify(values);
+}
+
+/** Parse a `keyValueList` value (JSON-encoded object string) into
+ *  ordered [key, value] pairs. Tolerates a real object (legacy/AI).
+ *  Returns null when the JSON isn't a plain object. Empty string → []. */
+export function parseKeyValueList(raw: unknown): Array<[string, string]> | null {
+  const fromObj = (obj: Record<string, unknown>): Array<[string, string]> =>
+    Object.entries(obj).map(([k, v]) => [k, v == null ? '' : String(v)] as [string, string]);
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return fromObj(raw as Record<string, unknown>);
+  if (typeof raw !== 'string') return null;
+  const t = raw.trim();
+  if (t === '') return [];
+  try {
+    const parsed = JSON.parse(t);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return fromObj(parsed as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}
+
+/** Serialise key/value rows back to the persisted JSON-object string.
+ *  Last write wins on duplicate keys (matches the compilers' JSON.parse
+ *  semantics); blank keys are dropped. */
+export function serializeKeyValueList(rows: Array<[string, string]>): string {
+  const obj: Record<string, string> = {};
+  for (const [k, v] of rows) {
+    if (k.trim() !== '') obj[k] = v;
+  }
+  return JSON.stringify(obj);
+}
+
+/** Verify a single column reference is compatible with the field's
+ *  `acceptsTypes` (sub-group precision) and `acceptsGroups` (group
+ *  level). Returns null when compatible, when no schema is available
+ *  (still loading), or when no type constraint is declared.
+ *
+ *  A reference to a column the held schema doesn't expose returns null:
+ *  it may be produced by an earlier widget in the stack, whose schema
+ *  the editor doesn't see until position-aware schemas land (F3). The
+ *  compiler validates such references against the true chained schema. */
 function checkColumnCompat(
   field: FieldSpec,
   colName: string,
   columns?: ColumnLike[],
 ): string | null {
-  if (!columns || !field.acceptsGroups || field.acceptsGroups.length === 0) return null;
+  if (!columns || columns.length === 0) return null;
   const col = columns.find((c) => c.name === colName);
   if (!col) return null;
-  const grp = getColumnGroup(col.type);
-  // Unknown column types (no entry in BASE_TYPES) we can't classify —
-  // silently allow rather than false-flagging an opaque type.
-  if (!grp) return null;
-  if (field.acceptsGroups.includes(grp)) return null;
-  return (
-    `Column "${col.name}" is ${grp} — incompatible. ` +
-    `Accepts: ${field.acceptsGroups.join(', ')}.`
-  );
+
+  // acceptsTypes — sub-group precision (e.g. integer-family only),
+  // checked before the coarser acceptsGroups.
+  if (field.acceptsTypes && field.acceptsTypes.length > 0) {
+    const canonical = getColumnCanonicalType(col.type);
+    if (!field.acceptsTypes.includes(canonical)) {
+      return (
+        `Column "${col.name}" is ${canonical} — incompatible. ` +
+        `Accepts: ${field.acceptsTypes.join(', ')}.`
+      );
+    }
+  }
+
+  if (field.acceptsGroups && field.acceptsGroups.length > 0) {
+    const grp = getColumnGroup(col.type);
+    // Unknown column types (no entry in BASE_TYPES) we can't classify —
+    // silently allow rather than false-flagging an opaque type.
+    if (grp && !field.acceptsGroups.includes(grp)) {
+      return (
+        `Column "${col.name}" is ${grp} — incompatible. ` +
+        `Accepts: ${field.acceptsGroups.join(', ')}.`
+      );
+    }
+  }
+
+  return null;
 }
 
 /** Per-field error message — `null` when the field is valid. Drives
@@ -1863,9 +2183,14 @@ export function fieldError(
   field: FieldSpec,
   value: FieldValue,
   columns?: ColumnLike[],
+  params?: WidgetParams,
 ): string | null {
-  // 1. Required-presence check (Phase H.2)
-  if (field.required) {
+  // Phase F0 — a hidden field (visibleWhen=false) is irrelevant to the
+  // current configuration: never validate it, so it can't block Apply.
+  if (!isFieldVisible(field, params)) return null;
+
+  // 1. Required-presence check (Phase H.2; Phase F0 adds requiredWhen)
+  if (isFieldRequired(field, params)) {
     switch (field.type) {
       case 'column':
         if (value == null || value === '') return 'Pick a column';
@@ -1874,12 +2199,26 @@ export function fieldError(
         if (value == null || value === '') return 'Choose an option';
         break;
       case 'columns':
+      case 'orderedColumns':
         if (!Array.isArray(value) || value.length === 0) return 'Pick at least one column';
         break;
       case 'text':
       case 'pattern':
+      case 'outputName':
         if (typeof value !== 'string' || value.trim() === '') return 'Required';
         break;
+      case 'valueList': {
+        const list = parseValueList(value);
+        if (list === null) return 'Invalid list';
+        if (list.length === 0) return 'Add at least one value';
+        break;
+      }
+      case 'keyValueList': {
+        const rows = parseKeyValueList(value);
+        if (rows === null) return 'Invalid mapping';
+        if (rows.filter(([k]) => k.trim() !== '').length === 0) return 'Add at least one mapping';
+        break;
+      }
       case 'expression':
         if (typeof value !== 'string' || value.trim() === '') return 'Expression is required';
         break;
@@ -1906,6 +2245,17 @@ export function fieldError(
     }
   }
 
+  // Phase F0 — numeric domain (integer / min / max) for `number`
+  // fields. Mirrors the compiler's positivity/range throws inline so
+  // the Apply gate is honest instead of deferring to a post-Apply error.
+  if (field.type === 'number' && value != null && value !== '') {
+    const num = typeof value === 'number' ? value : Number(value);
+    if (!Number.isFinite(num)) return 'Enter a valid number';
+    if (field.integer && !Number.isInteger(num)) return 'Must be a whole number';
+    if (field.min != null && num < field.min) return `Must be at least ${field.min}`;
+    if (field.max != null && num > field.max) return `Must be at most ${field.max}`;
+  }
+
   // 2. Type compatibility check (Phase C.5) — only when we have the
   // schema. Optional `columns` argument keeps the helper backward
   // compatible with callers that haven't been updated.
@@ -1913,10 +2263,42 @@ export function fieldError(
     const compatErr = checkColumnCompat(field, value, columns);
     if (compatErr) return compatErr;
   }
-  if (field.type === 'columns' && Array.isArray(value)) {
+  if ((field.type === 'columns' || field.type === 'orderedColumns') && Array.isArray(value)) {
     for (const name of value as string[]) {
       const compatErr = checkColumnCompat(field, name, columns);
       if (compatErr) return compatErr;
+    }
+  }
+
+  // Phase F1 — JSON-shape validity for the list editors even when the
+  // field is optional: a malformed non-empty value surfaces inline
+  // rather than failing at compile.
+  if (field.type === 'valueList' && typeof value === 'string' && value.trim() !== '' && value.trim() !== '[]') {
+    if (parseValueList(value) === null) return 'Invalid list';
+  }
+  if (field.type === 'keyValueList' && typeof value === 'string' && value.trim() !== '' && value.trim() !== '{}') {
+    if (parseKeyValueList(value) === null) return 'Invalid mapping';
+  }
+
+  // Phase F2 — format validation mirrors the compiler's pre-Apply,
+  // attributed to this field. Runs only on a non-blank string so the
+  // required check above owns the empty case.
+  if (field.format && typeof value === 'string' && value.trim() !== '') {
+    if (field.format === 'regex') {
+      try {
+        // eslint-disable-next-line no-new
+        new RegExp(value);
+      } catch (e) {
+        return `Invalid regex — ${(e as Error)?.message ?? 'syntax error'}`;
+      }
+    } else if (field.format === 'arrayPredicate') {
+      try {
+        parsePredicate(value);
+      } catch (e) {
+        // ParseError's message already carries the caret column.
+        if (e instanceof ParseError) return e.message;
+        return e instanceof Error ? e.message : 'Invalid expression';
+      }
     }
   }
 
@@ -1979,7 +2361,7 @@ export function isParamsValid(
   columns?: ColumnLike[],
 ): boolean {
   for (const f of spec.fields) {
-    if (fieldError(f, params[f.id] ?? null, columns) !== null) return false;
+    if (fieldError(f, params[f.id] ?? null, columns, params) !== null) return false;
   }
   return true;
 }
@@ -1994,7 +2376,7 @@ export function getFieldErrors(
 ): Record<string, string> {
   const out: Record<string, string> = {};
   for (const f of spec.fields) {
-    const err = fieldError(f, params[f.id] ?? null, columns);
+    const err = fieldError(f, params[f.id] ?? null, columns, params);
     if (err) out[f.id] = err;
   }
   return out;

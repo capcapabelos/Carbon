@@ -15,7 +15,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useUser } from '@clerk/nextjs';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import styles from './modelmanager.module.css';
-import { CreateObjectWizard, type ObjectTypeConfig } from './newobjecttype';
+import { CreateObjectWizard, type ObjectTypeConfig, type SourceSelection } from './newobjecttype';
 
 import ObjectExplorer from './ObjectExplorer';
 import { ObjectTypeView, renderIconByName, resolveColor } from './objecttype';
@@ -149,6 +149,9 @@ export default function ModelTab() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [showWizard, setShowWizard] = useState(false);
+  // Pre-selected backing source for the create-object-type wizard, set by the
+  // deep-link from the Pipelines "Create new object type" action.
+  const [wizardInitialSource, setWizardInitialSource] = useState<SourceSelection | null>(null);
   const [showManualInfo, setShowManualInfo] = useState(false);
   const [showNewMenu, setShowNewMenu] = useState(false);
   const [showLinkTypeWizard, setShowLinkTypeWizard] = useState(false);
@@ -217,6 +220,23 @@ export default function ModelTab() {
   }, [userId]);
 
   useEffect(() => { loadObjectTypes(); }, [loadObjectTypes]);
+
+  // ── Deep-link: auto-open the create-object-type wizard with a pre-selected
+  // dataset (Pipelines "Create new object type" action). Kept separate from
+  // the navigation effect below because it must fire even with zero object
+  // types — i.e. the very first object type a workspace ever creates. ──
+  const consumedCreateViewId = useRef<string | null>(null);
+  useEffect(() => {
+    const viewId = currentView?.id || null;
+    if (!viewId || consumedCreateViewId.current === viewId) return;
+    const ds = (currentView as any).deepState as Record<string, any> | undefined;
+    const src = ds?.createObjectTypeSource as SourceSelection | undefined;
+    if (src && src.datasetId) {
+      setWizardInitialSource(src);
+      setShowWizard(true);
+      consumedCreateViewId.current = viewId;
+    }
+  }, [currentView]);
 
   // ── Deep navigation from WorkspaceShell (OmniSearch / Recents / GraphEditor / intra-tab links) ──
   useEffect(() => {
@@ -504,10 +524,11 @@ export default function ModelTab() {
     <>
       {showWizard && (
         <CreateObjectWizard
-          onClose={() => setShowWizard(false)}
-          onComplete={handleCreateComplete}
+          onClose={() => { setShowWizard(false); setWizardInitialSource(null); }}
+          onComplete={(cfg) => { setWizardInitialSource(null); handleCreateComplete(cfg); }}
           isFirstTime={objectTypes.length === 0}
           userId={userId}
+          initialSource={wizardInitialSource}
         />
       )}
       {showLinkTypeWizard && (

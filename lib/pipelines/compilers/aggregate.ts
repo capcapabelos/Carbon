@@ -28,6 +28,7 @@ import {
   requireColumn,
   requireNumber,
   requireString,
+  validateOutputName,
   type SchemaColumn,
 } from './_helpers';
 
@@ -141,6 +142,10 @@ const compileRollup: CompileFn = (state, inputRef, inputSchema): CompiledStep =>
   const inputCol = requireColumn(inputSchema, column, 'Rollup column');
   assertFnRequiredGroup(fn, column, inputSchema, 'Rollup');
   const alias = applyOutputPattern(pattern, column, fn);
+  // Phase F4 — the output is GROUP BY cols + the aggregate alias; reject
+  // an alias that collides with a group-by column (would emit two
+  // same-named output columns → ambiguous downstream reference).
+  validateOutputName(groupBySchema, alias, { label: 'Rollup output column name' });
   const aggExpr = aggExpression(fn, quoteIdent(column));
 
   const select = [
@@ -255,7 +260,21 @@ const compileWindow: CompileFn = (state, inputRef, inputSchema): CompiledStep =>
     ? `PARTITION BY ${partitionBy.map((g) => quoteIdent(g)).join(', ')}`
     : '';
   const orderClause = orderBy ? `ORDER BY ${quoteIdent(orderBy)}` : '';
-  const overInner = [partitionClause, orderClause].filter(Boolean).join(' ');
+  // Phase F4 — FIRST_VALUE / LAST_VALUE need an explicit full-partition
+  // frame when ORDER BY is present. Postgres' default frame is
+  // `RANGE UNBOUNDED PRECEDING AND CURRENT ROW`, so LAST_VALUE returns
+  // the CURRENT row's value (the classic footgun), not the partition's
+  // last. Without ORDER BY the default frame is already the whole
+  // partition, so the frame is only needed alongside an order clause.
+  const needsFullFrame = (meta.sql === 'LAST_VALUE' || meta.sql === 'FIRST_VALUE') && !!orderBy;
+  const frameClause = needsFullFrame ? 'ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING' : '';
+  const overInner = [partitionClause, orderClause, frameClause].filter(Boolean).join(' ');
+
+  // Phase F4 — guard the output name against an input-column collision
+  // (the spec documents validateOutputCollision as default-on for
+  // 'output' fields; compileWindow previously skipped it, so naming the
+  // result after an existing column produced ambiguous duplicate names).
+  validateOutputName(inputSchema, output, { label: 'Window output column name' });
 
   const winExpr = `${meta.sql}(${argExpr}) OVER (${overInner})`;
   const sql = `  SELECT *, ${winExpr} AS ${quoteIdent(output)}\n  FROM ${inputRef}`;

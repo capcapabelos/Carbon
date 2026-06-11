@@ -32,6 +32,8 @@ import {
   buildNamedSourceCTE,
   combineSourceWithChain,
 } from './sourceCte';
+import type { ReadMode } from './readMode';
+import { planArtifactBuild, watermarkLowerBound, windowAllowsDelta } from './incremental';
 import type { WidgetState } from './transformSpecs';
 import type { ProblemReport } from './problems';
 import {
@@ -113,6 +115,13 @@ export interface ApplyTransformPathInput {
    *  `widget_snapshot`. Atomic: snapshot save + materialisation
    *  succeed or fail together. */
   widgets: WidgetState[];
+  /** Propagated computation mode for this transform_path (from the
+   *  canvas — `propagateReadModes`). 'incremental' makes the apply
+   *  read only the source delta and APPEND it; 'snapshot' (default,
+   *  and the safe fallback) truncates + rebuilds. The substrate gate
+   *  still downgrades incremental to snapshot when the source's new
+   *  transactions aren't append-only. */
+  readMode?: ReadMode;
 }
 
 export interface ApplyTransformPathResult {
@@ -263,41 +272,96 @@ export async function applyTransformPath(
         }
         outputSchema = compiled.outputSchema;
 
-        // Truncate previous materialisation + refresh schema. Both are
-        // inside the SAVEPOINT — rolled back atomically if the
-        // subsequent INSERT throws.
-        await client.query(
-          `DELETE FROM dataset_rows WHERE dataset_id = $1`,
-          [outputDatasetId],
-        );
+        // ── Resolve the build strategy: incremental delta-append vs
+        //    full snapshot rebuild. Requested mode comes from the canvas
+        //    propagation; the per-build gate downgrades to snapshot
+        //    unless EVERY source transaction since the watermark is an
+        //    append (a SNAPSHOT rewrite in the window can't be appended).
+        //    `buildStart` is the delta window's upper bound — bounding
+        //    by it makes the read race-safe (commits during the build
+        //    land in the NEXT window, never half-read here).
+        const buildStart = new Date().toISOString();
+        let watermarkLow = watermarkLowerBound(null);
+        let plan = planArtifactBuild('snapshot');
+        if ((input.readMode ?? 'snapshot') === 'incremental') {
+          const wmRes = await client.query<{ source_watermark: string | null }>(
+            `SELECT source_watermark FROM datasets WHERE id = $1`,
+            [outputDatasetId],
+          );
+          watermarkLow = watermarkLowerBound(wmRes.rows[0]?.source_watermark ?? null);
+          const kindsRes = await client.query<{ type: string }>(
+            `SELECT type FROM dataset_transactions_all
+              WHERE dataset_id = $1 AND status = 'committed'
+                AND committed_at > $2::timestamptz AND committed_at <= $3::timestamptz`,
+            [tp.source_dataset_id, watermarkLow, buildStart],
+          );
+          plan = planArtifactBuild(
+            windowAllowsDelta(kindsRes.rows.map((r) => r.type)) ? 'incremental' : 'snapshot',
+          );
+        }
+        const isDelta = plan.strategy === 'append-delta';
+
+        // Snapshot truncates + replaces; append-delta keeps existing rows
+        // and appends only the new ones. Both inside the SAVEPOINT.
+        if (plan.truncate) {
+          await client.query(`DELETE FROM dataset_rows WHERE dataset_id = $1`, [outputDatasetId]);
+        }
         await client.query(
           `UPDATE datasets SET schema = $1::jsonb, column_count = $2 WHERE id = $3`,
           [JSON.stringify(outputSchema), outputSchema.length, outputDatasetId],
         );
 
-        // Materialise. transaction_id is the per-apply "write batch"
-        // identifier. dataset_rows requires it NOT NULL (the FK to the
-        // legacy `dataset_transactions` table was dropped by migration
-        // 20260633, so we generate the uuid here without a satellite
-        // registry row — pipeline writes are atomic at the tx level
-        // already, no audit row needed).
+        // Emit a real transaction (SNAPSHOT | APPEND) into the owned
+        // pipeline registry so DOWNSTREAM artifacts can in turn delta off
+        // this output. transaction_id stamps the rows we write this build.
         const txnId = randomUUID();
-        const sourceCte = buildSourceCTE(inputSchema);
+        await client.query(
+          `INSERT INTO pipeline_build_transactions
+             (id, dataset_id, workspace_id, type, status, committed_at)
+           VALUES ($1, $2, $3, $4, 'committed', $5::timestamptz)`,
+          [txnId, outputDatasetId, tp.workspace_id, plan.outputTxnType, buildStart],
+        );
+
+        // Source read: delta-windowed for incremental ($4=low, $5=high),
+        // full scan for snapshot. On append, row_index continues from the
+        // current max so new keys never collide with the existing rows
+        // (the scalar subquery is an InitPlan — evaluated once).
+        const sourceCte = isDelta
+          ? buildSourceCTE(inputSchema, { lowParam: '$4', highParam: '$5' })
+          : buildSourceCTE(inputSchema);
         const { ctes, finalSelect } = combineSourceWithChain(sourceCte, compiled.sql);
+        const rowIndexBase = isDelta
+          ? `(SELECT COALESCE(MAX(row_index), -1) + 1 FROM dataset_rows WHERE dataset_id = $2)`
+          : '0';
         const fullSql =
           `WITH ${ctes}\n` +
           `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)\n` +
           `SELECT $2::uuid, $3::uuid,\n` +
-          `       (row_number() OVER () - 1)::int,\n` +
+          `       (${rowIndexBase} + row_number() OVER () - 1)::int,\n` +
           `       to_jsonb(__final_rows__.*)\n` +
           `FROM (${finalSelect}) AS __final_rows__`;
 
-        const insertRes = await client.query(fullSql, [tp.source_dataset_id, outputDatasetId, txnId]);
-        rowCount = insertRes.rowCount ?? 0;
+        const insertParams = isDelta
+          ? [tp.source_dataset_id, outputDatasetId, txnId, watermarkLow, buildStart]
+          : [tp.source_dataset_id, outputDatasetId, txnId];
+        const insertRes = await client.query(fullSql, insertParams);
+        const rowsWritten = insertRes.rowCount ?? 0;
 
+        // Stamp the txn's row_count, recompute the dataset total (append
+        // adds, snapshot replaces), and advance the watermark to this
+        // build's upper bound.
         await client.query(
-          `UPDATE datasets SET row_count = $1 WHERE id = $2`,
-          [rowCount, outputDatasetId],
+          `UPDATE pipeline_build_transactions SET row_count = $1 WHERE id = $2`,
+          [rowsWritten, txnId],
+        );
+        const totalRes = await client.query<{ n: string }>(
+          `SELECT count(*)::text AS n FROM dataset_rows WHERE dataset_id = $1`,
+          [outputDatasetId],
+        );
+        rowCount = parseInt(totalRes.rows[0]?.n ?? '0', 10);
+        await client.query(
+          `UPDATE datasets SET row_count = $1, source_watermark = $2::timestamptz WHERE id = $3`,
+          [rowCount, buildStart, outputDatasetId],
         );
       } catch (e) {
         phaseBError = e instanceof Error ? e.message : String(e);

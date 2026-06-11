@@ -8,6 +8,7 @@ import type { ComponentType } from 'react';
 import { PipelineSearchPanel } from './PipelineSearchPanel';
 import { PipelineFileTreePanel } from './PipelineFileTreePanel';
 import { PipelineOutputsPanel } from './PipelineOutputsPanel';
+import { PipelineChangesPanel } from './PipelineChangesPanel';
 import { PipelineDeployPanel } from './PipelineDeployPanel';
 
 export interface RailPanelProps {
@@ -44,6 +45,12 @@ export const RIGHT_RAIL_PANELS: RailPanelDef[] = [
     label: 'Pipeline outputs',
     iconName: 'output',
     Component: PipelineOutputsPanel,
+  },
+  {
+    id: 'changes',
+    label: 'View changes',
+    iconName: 'comparison',
+    Component: PipelineChangesPanel,
   },
   {
     id: 'deploy',

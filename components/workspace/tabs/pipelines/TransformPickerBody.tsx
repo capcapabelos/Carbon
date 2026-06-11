@@ -48,18 +48,25 @@ export default function TransformPickerBody({
   const filteredTransforms = useMemo(() => {
     const q = query.trim().toLowerCase();
     return TRANSFORMS.filter((t) => {
-      if (q && !t.name.toLowerCase().includes(q)) return false;
+      // Phase F5 — match name OR description so search finds a transform
+      // by what it does, not only its exact name.
+      if (q && !t.name.toLowerCase().includes(q) && !t.description?.toLowerCase().includes(q)) {
+        return false;
+      }
+      // Phase F5 — categorise by `pickerGroups` when present, else fall
+      // back to the column-filtering `acceptsGroups`.
+      const groups = t.pickerGroups ?? t.acceptsGroups;
       switch (activeCategory) {
         case 'All':       return true;
         case 'Popular':   return !!t.popular;
         case 'Reusables': return !!t.reusable;
-        case 'Other':     return !t.operation && !t.acceptsGroups;
+        case 'Other':     return !t.operation && !groups;
       }
       if ((OPERATIONS as string[]).includes(activeCategory)) {
         return t.operation === activeCategory;
       }
       if ((TYPE_GROUPS as string[]).includes(activeCategory)) {
-        return t.acceptsGroups?.includes(activeCategory as TypeGroup) ?? false;
+        return groups?.includes(activeCategory as TypeGroup) ?? false;
       }
       return false;
     });
@@ -111,7 +118,10 @@ export default function TransformPickerBody({
                       className={`${styles.transformItem} ${styles.transformItemDisabled}`}
                       title={`Requires ${capabilityLabel(t.requiresCapability!)} (not available in this workspace).`}
                     >
-                      {t.name}
+                      <span className={styles.transformItemName}>{t.name}</span>
+                      {t.description && (
+                        <span className={styles.transformItemDesc}>{t.description}</span>
+                      )}
                     </button>
                   );
                 }
@@ -122,7 +132,10 @@ export default function TransformPickerBody({
                     className={styles.transformItem}
                     onClick={() => onPick(t.name)}
                   >
-                    {t.name}
+                    <span className={styles.transformItemName}>{t.name}</span>
+                    {t.description && (
+                      <span className={styles.transformItemDesc}>{t.description}</span>
+                    )}
                   </button>
                 );
               })

@@ -12,6 +12,7 @@ import {
   requireNumber,
   requireString,
 } from './_helpers';
+import { toCanonicalName } from '@/lib/types/base-types';
 
 const UNIT_DIVISOR_SECONDS: Record<string, number> = {
   Seconds: 1,
@@ -230,10 +231,16 @@ const compileExtractDatePart: CompileFn = (state, inputRef, inputSchema) => {
 };
 
 // ── Q.Date Phase D — timezone ───────────────────────────────────────
-// `(col AT TIME ZONE from) AT TIME ZONE to` — first projects col into
-// timestamptz interpreted as `from`, then back to a naive timestamp
-// in `to`. Works for both timestamp and timestamptz inputs (the first
-// AT TIME ZONE inverts the meaning depending on input type).
+// Phase F4 — the operation depends on whether the input already carries
+// a zone:
+//   • timestamptz (our canonical `Timestamp` — "Date + time with
+//     timezone"): the instant is absolute, so expressing it in another
+//     zone is a SINGLE `AT TIME ZONE to`. The old double form
+//     `(col AT TIME ZONE from) AT TIME ZONE to` re-anchored the wall
+//     time and SHIFTED THE ACTUAL INSTANT (12:00Z with from=NY became
+//     07:00Z) — a silent corruption of the product's main timestamp type.
+//   • naive timestamp (no zone): keep the double form — interpret the
+//     wall time AS `from`, then express it in `to`.
 
 const compileChangeTimeZone: CompileFn = (state, inputRef, inputSchema) => {
   const column = requireString(state.params.column, 'Change timestamp time zone: column');
@@ -243,7 +250,11 @@ const compileChangeTimeZone: CompileFn = (state, inputRef, inputSchema) => {
   const inputCol = requireColumn(inputSchema, column, 'Change timestamp time zone');
   // We DON'T validate the IANA zone strings — Postgres errors are
   // surfaced via the preview path with a clear message.
-  const expr = `((${quoteIdent(column)} AT TIME ZONE ${quoteLiteral(from)}) AT TIME ZONE ${quoteLiteral(to)})`;
+  const colRef = quoteIdent(column);
+  const isZoneAware = toCanonicalName(inputCol.type) === 'Timestamp';
+  const expr = isZoneAware
+    ? `(${colRef} AT TIME ZONE ${quoteLiteral(to)})`
+    : `((${colRef} AT TIME ZONE ${quoteLiteral(from)}) AT TIME ZONE ${quoteLiteral(to)})`;
   return addColumnStep(inputRef, inputSchema, expr, output, inputCol.type);
 };
 
