@@ -148,6 +148,11 @@
   align-items: stretch;
   min-height: var(--ac-header-h);
   flex-shrink: 0;
+  /* Optional per-card header wash (e.g. the collapsed color-group card
+   * carries its group colour). Transparent by default → white header. */
+  background: var(--ac-header-tint, transparent);
+  border-top-left-radius: calc(var(--ac-radius) - var(--ac-border-width));
+  border-top-right-radius: calc(var(--ac-radius) - var(--ac-border-width));
   transition: background-color 0.16s ease;
 }
 
@@ -185,7 +190,7 @@
   font-size: 13px;
   font-weight: 500;
   line-height: 1.3;
-  color: var(--ws-text, #111);
+  color: var(--ac-header-text, var(--ws-text, #111));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -266,6 +271,19 @@
   background: rgba(59, 130, 246, 0.12);
 }
 
+/* Intermediate-dataset chip — muted grey twin of the readMode pill so a
+   utilitarian pipeline-operation output reads as scaffolding. */
+.intermediatePill {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #5c7080;
+  background: rgba(138, 155, 168, 0.16);
+}
+
 .footerDot {
   display: inline-block;
   width: 7px;
@@ -336,6 +354,29 @@
   border-radius: 999px;
   z-index: 1;
   pointer-events: auto;
+}
+
+/* Checkpoint flag — solid blue disc with a white flag, top-right. Sits
+   in the same slot as the status badge; shifts left when one is present
+   so both read clearly. */
+.checkpointBadge {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #2d72d2;
+  border: 1.5px solid var(--ac-bg);
+  border-radius: 999px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.18);
+  z-index: 2;
+  pointer-events: none;
+}
+.checkpointBadgeShifted {
+  right: 13px;
 }
 
 /* Error: bare slot. The Blueprint `error` glyph is a filled red disc

@@ -21,6 +21,14 @@ export interface ColorGroup {
   color: string;
   /** IDs of graph nodes or lineage artifacts assigned to this group */
   nodeIds: string[];
+  /** Pipeline canvas only — when true the group's member nodes are
+   *  hidden behind a single collapsed card on the canvas. */
+  collapsed?: boolean;
+  /** Pipeline canvas only — each member's offset from the collapsed
+   *  card's anchor, captured at collapse time so expand restores the
+   *  block's relative layout (edge bends + inter-node distances) even
+   *  if the collapsed card was moved. */
+  collapsedLayout?: { offsets: Record<string, { x: number; y: number }> };
 }
 
 interface Props {

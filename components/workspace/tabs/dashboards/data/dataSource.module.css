@@ -11,16 +11,16 @@
 .searchRow { display:flex; align-items:center; gap:8px; margin-bottom:14px; }
 .searchBox { flex:1; display:flex; align-items:center; position:relative; }
 .searchIcon { position:absolute; left:12px; color:var(--ws-text-tertiary); pointer-events:none; }
-.searchInput { width:100%; padding:9px 40px 9px 36px; border:1px solid var(--ws-border); border-radius:4px; font-size:14px; color:var(--ws-text); font-family:inherit; background:var(--ws-input-bg); }
+.searchInput { width:100%; padding:9px 40px 9px 36px; border:1px solid var(--ws-border); border-radius:3px; font-size:14px; color:var(--ws-text); font-family:inherit; background:var(--ws-input-bg); }
 .searchInput:focus { outline:none; border-color:var(--ws-accent-primary); box-shadow:0 0 0 1px var(--ws-accent-primary); }
 .searchInput::placeholder { color:var(--ws-text-tertiary); }
 .searchFilterBtn { position:absolute; right:8px; width:28px; height:28px; border:none; background:none; color:var(--ws-text-quaternary); cursor:pointer; border-radius:3px; display:flex; align-items:center; justify-content:center; }
 .searchFilterBtn:hover { background:var(--ws-bg-hover); color:var(--ws-text-secondary); }
-.searchRefreshBtn { width:36px; height:36px; border:1px solid var(--ws-border); border-radius:4px; background:var(--ws-bg-elevated); color:var(--ws-text-tertiary); cursor:pointer; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+.searchRefreshBtn { width:36px; height:36px; border:1px solid var(--ws-border); border-radius:3px; background:var(--ws-bg-elevated); color:var(--ws-text-tertiary); cursor:pointer; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
 .searchRefreshBtn:hover { background:var(--ws-bg-hover); color:var(--ws-text-secondary); }
 
 .filterTabs { display:flex; gap:6px; }
-.filterTab { padding:6px 16px; border-radius:20px; border:1px solid var(--ws-border); background:var(--ws-bg-elevated); color:var(--ws-text-secondary); font-size:12.5px; font-weight:500; cursor:pointer; font-family:inherit; transition:all .12s; }
+.filterTab { padding:5px 14px; border-radius:3px; border:1px solid var(--ws-border); background:var(--ws-bg-elevated); color:var(--ws-text-secondary); font-size:12.5px; font-weight:500; cursor:pointer; font-family:inherit; transition:all .15s ease; }
 .filterTab:hover { background:var(--ws-bg-hover); color:var(--ws-text); }
 .filterTabActive { background:var(--ws-accent-primary); border-color:var(--ws-accent-primary); color:var(--ws-text-on-accent); }
 .filterTabActive:hover { background:var(--ws-accent-primary-hover); }
@@ -60,9 +60,9 @@
 .modalFooter { display:flex; align-items:center; justify-content:space-between; padding:14px 28px; border-top:1px solid var(--ws-border-subtle); background:var(--ws-bg-subtle); flex-shrink:0; }
 .footerStatus { font-size:13px; color:var(--ws-text-tertiary); font-weight:500; }
 .footerActions { display:flex; gap:10px; }
-.cancelBtn { padding:8px 20px; border-radius:4px; border:1px solid var(--ws-border); background:var(--ws-bg-elevated); color:var(--ws-text-secondary); font-size:13px; font-weight:500; cursor:pointer; font-family:inherit; transition:all .12s; }
+.cancelBtn { padding:8px 20px; border-radius:3px; border:1px solid var(--ws-border); background:var(--ws-bg-elevated); color:var(--ws-text-secondary); font-size:13px; font-weight:500; cursor:pointer; font-family:inherit; transition:all .15s ease; }
 .cancelBtn:hover { background:var(--ws-bg-hover); color:var(--ws-text); }
-.confirmBtn { padding:8px 24px; border-radius:4px; border:1px solid var(--ws-accent-primary); background:var(--ws-accent-primary); color:var(--ws-text-on-accent); font-size:13px; font-weight:600; cursor:pointer; font-family:inherit; transition:all .12s; }
+.confirmBtn { padding:8px 24px; border-radius:3px; border:1px solid var(--ws-accent-primary); background:var(--ws-accent-primary); color:var(--ws-text-on-accent); font-size:13px; font-weight:600; cursor:pointer; font-family:inherit; transition:all .15s ease; }
 .confirmBtn:hover { background:var(--ws-accent-primary-hover); }
 .confirmBtn:disabled { opacity:.4; cursor:not-allowed; }
 

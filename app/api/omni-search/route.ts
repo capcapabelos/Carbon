@@ -13,12 +13,9 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-);
+import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
+import { KEEP_NON_INTERMEDIATE_FILES_OR } from '@/lib/datasets/intermediate';
 
 // ── Helpers ───────────────────────────────────────────────────────
 
@@ -77,47 +74,50 @@ function extractSnippet(plainText: string, term: string, maxLen = 120): string |
 // ── GET handler ───────────────────────────────────────────────────
 
 export async function GET(request: NextRequest) {
+  return withRLSContext(async () => {
+  const ctx = await requirePermission('view');
+  if (!ctx.ok) return ctx.response;
+
   const { searchParams } = new URL(request.url);
-  const userId = searchParams.get('userId');
   const q = searchParams.get('q')?.trim();
   const limit = Math.min(parseInt(searchParams.get('limit') || '8', 10), 20);
 
-  if (!userId || !q || q.length < 2) {
+  if (!q || q.length < 2) {
     return NextResponse.json({ objectTypes: [], objects: [], files: [], pages: [] });
   }
 
   const pattern = `%${q}%`;
 
   try {
-    // Run all 4 queries in parallel
+    // Run all 4 queries in parallel. The RLS client scopes every query to the
+    // caller's WORKSPACE (not just rows they created), so search spans every
+    // item in the workspace — mirrors /api/projects?scope=search.
     const [typesRes, objectsRes, filesRes, pagesRes] = await Promise.all([
       // 1. Object types
-      supabaseAdmin
+      supabaseRLS
         .from('object_types')
         .select('id, name, plural_name, color, icon, status')
-        .eq('created_by', userId)
         .neq('status', 'archived')
         .ilike('name', pattern)
         .order('name')
         .limit(limit),
 
       // 2. Objects (with type info via join)
-      supabaseAdmin
+      supabaseRLS
         .from('objects')
         .select('id, name, object_type_id, properties, object_types!inner(name, color, icon)')
-        .eq('user_id', userId)
         .neq('status', 'archived')
         .ilike('name', pattern)
         .order('name')
         .limit(limit),
 
-      // 3. Project files (title match)
-      supabaseAdmin
+      // 3. Project files (title match) — intermediate datasets hidden
+      supabaseRLS
         .from('project_files')
-        .select('id, name, type, project_id, parent_id, metadata, url')
-        .eq('created_by', userId)
+        .select('id, name, type, project_id, parent_id, source_id, metadata, url')
         .eq('trash_status', 'active')
         .ilike('name', pattern)
+        .or(KEEP_NON_INTERMEDIATE_FILES_OR)
         .order('name')
         .limit(limit),
 
@@ -125,10 +125,9 @@ export async function GET(request: NextRequest) {
       // Searches inside metadata->>'content' for pages whose body
       // mentions the search term. Ordered by updated_at DESC so the
       // most recently edited pages surface first.
-      supabaseAdmin
+      supabaseRLS
         .from('project_files')
         .select('id, name, type, project_id, parent_id, metadata, url, updated_at')
-        .eq('created_by', userId)
         .eq('trash_status', 'active')
         .eq('type', 'page')
         .ilike('metadata->>content', pattern)
@@ -166,6 +165,7 @@ export async function GET(request: NextRequest) {
       type: f.type,
       projectId: f.project_id,
       parentId: f.parent_id,
+      sourceId: f.source_id || null,
       url: f.url,
       metadata: f.metadata || null,
     }));
@@ -202,4 +202,5 @@ export async function GET(request: NextRequest) {
     console.error('[OmniSearch API] Error:', err);
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
+  });
 }

@@ -5,7 +5,7 @@
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import s from './modelsection.module.css';
 import { renderIconByName, renderDataTypeIcon } from './objecttype/IconColorPicker';
 import { RoleTooltip, formatTypeLabel } from './objecttype/PropertyRoleBadges';
@@ -21,6 +21,9 @@ interface Props {
   userId: string;
   onNew?: () => void;
   onCountChange?: (count: number) => void;
+  /** Deep-link target — select this row (by project_files id) once it loads
+   *  and open its sidebar. Used when a shared_property is opened from Files. */
+  initialSelectedId?: string | null;
 }
 
 const VIS_META: Record<string, { label: string; icon: string }> = {
@@ -29,12 +32,13 @@ const VIS_META: Record<string, { label: string; icon: string }> = {
   hidden: { label: 'Hidden', icon: 'eye-off' },
 };
 
-export default function SharedPropertiesSection({ userId, onNew, onCountChange }: Props) {
+export default function SharedPropertiesSection({ userId, onNew, onCountChange, initialSelectedId }: Props) {
   const [items, setItems] = useState<SharedProp[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [showSearch, setShowSearch] = useState(false);
   const [selected, setSelected] = useState<SharedProp | null>(null);
+  const consumedInitial = useRef(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -53,6 +57,15 @@ export default function SharedPropertiesSection({ userId, onNew, onCountChange }
   }, [onCountChange]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Deep-link: once the list loads, select the targeted row (opening its
+  // sidebar). One-shot per mount so the user can deselect afterwards; the
+  // host remounts this section for a fresh target.
+  useEffect(() => {
+    if (consumedInitial.current || !initialSelectedId || items.length === 0) return;
+    const match = items.find(i => i.id === initialSelectedId);
+    if (match) { setSelected(match); consumedInitial.current = true; }
+  }, [initialSelectedId, items]);
 
   const filtered = useMemo(() => {
     if (!search.trim()) return items;

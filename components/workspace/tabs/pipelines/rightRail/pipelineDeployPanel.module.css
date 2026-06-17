@@ -4,14 +4,14 @@
   width: 100%;
   height: 100%;
   background: var(--ws-bg);
-  border-left: 1px solid var(--ws-border-strong);
+  border-left: 1px solid var(--ws-text-tertiary);
   min-height: 0;
 }
 
 /* ── Header ──────────────────────────────────────────────── */
 .header {
   padding: 10px 12px 8px;
-  border-bottom: 1px solid var(--ws-border-subtle);
+  border-bottom: 1px solid var(--ws-text-tertiary);
   background: var(--ws-bg-elevated);
   flex-shrink: 0;
 }
@@ -34,7 +34,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--ws-border-subtle);
+  border-bottom: 1px solid var(--ws-text-tertiary);
   flex-shrink: 0;
 }
 .lastDeploymentLabel {
@@ -47,7 +47,7 @@
   font-weight: 500;
   color: var(--ws-text-secondary);
   background: var(--ws-bg-subtle);
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 999px;
 }
 .lastDeploymentRowChips {
@@ -76,7 +76,7 @@
 .lastDeploymentChipCancelled {
   color: var(--ws-text-secondary);
   background: var(--ws-bg-subtle);
-  border-color: var(--ws-border-strong);
+  border-color: var(--ws-text-tertiary);
 }
 .lastDeploymentChipRunning {
   color: #1d4ed8;
@@ -88,7 +88,7 @@
 .tabBar {
   display: flex;
   gap: 0;
-  border-bottom: 1px solid var(--ws-border-strong);
+  border-bottom: 1px solid var(--ws-text-tertiary);
   flex-shrink: 0;
 }
 .tab {
@@ -178,7 +178,7 @@
   font-weight: 500;
   color: var(--ws-text);
   background: var(--ws-bg-elevated);
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   cursor: pointer;
 }
@@ -191,7 +191,7 @@
   justify-content: space-between;
   padding: 8px 12px;
   background: var(--ws-bg-elevated);
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
 }
 .profileName {
@@ -208,7 +208,7 @@
   padding: 10px 12px;
   margin: 0;
   background: var(--ws-bg-elevated);
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 6px;
   cursor: pointer;
   text-align: left;
@@ -219,7 +219,7 @@
 .optionCard + .optionCard { margin-top: 8px; }
 .optionCard:hover {
   background: var(--ws-bg-hover);
-  border-color: var(--ws-border-strong);
+  border-color: var(--ws-text-tertiary);
 }
 .optionCardSelected {
   border-color: #3b82f6;
@@ -236,7 +236,7 @@
   width: 14px;
   height: 14px;
   border-radius: 999px;
-  border: 1.5px solid var(--ws-border-strong);
+  border: 1.5px solid var(--ws-text-tertiary);
   background: transparent;
   position: relative;
 }
@@ -290,7 +290,7 @@
   font-size: 11px;
   font-weight: 500;
   background: var(--ws-bg-subtle);
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   color: var(--ws-text);
 }
@@ -307,7 +307,7 @@
   gap: 8px;
   padding: 8px 12px;
   background: var(--ws-bg-elevated);
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   font-size: 12px;
   color: var(--ws-text);
@@ -348,7 +348,7 @@
   font-weight: 500;
   color: var(--ws-text-secondary);
   background: var(--ws-bg-subtle);
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 999px;
 }
 
@@ -356,7 +356,7 @@
 .tree {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   overflow: hidden;
@@ -370,7 +370,7 @@
   padding-right: 8px;
   font-size: 12px;
   color: var(--ws-text);
-  border-bottom: 1px solid var(--ws-border-subtle);
+  border-bottom: 1px solid var(--ws-text-tertiary);
 }
 .treeRow:last-child { border-bottom: none; }
 .treeRowDisabled {
@@ -447,7 +447,7 @@
   flex-direction: column;
   gap: 8px;
   padding: 8px 10px 10px;
-  border-top: 1px solid var(--ws-border-strong);
+  border-top: 1px solid var(--ws-text-tertiary);
   background: var(--ws-bg-elevated);
   flex-shrink: 0;
 }
@@ -487,7 +487,7 @@
   font-weight: 500;
   color: var(--ws-text);
   background: var(--ws-bg);
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   cursor: pointer;
 }
@@ -537,7 +537,7 @@
   font-weight: 600;
   color: #9ca3af;
   background: var(--ws-bg-subtle);
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   cursor: not-allowed;
 }
@@ -643,7 +643,7 @@
   font-weight: 600;
   color: var(--ws-text);
   background: var(--ws-bg-elevated);
-  border-bottom: 1px solid var(--ws-border-strong);
+  border-bottom: 1px solid var(--ws-text-tertiary);
   flex-shrink: 0;
 }
 .deployingSpinner {
@@ -658,7 +658,7 @@
   flex-direction: column;
   gap: 4px;
   padding: 12px;
-  border-bottom: 1px solid var(--ws-border-subtle);
+  border-bottom: 1px solid var(--ws-text-tertiary);
   flex-shrink: 0;
 }
 .deployingMetaRow {
@@ -791,7 +791,7 @@
 .taskChipPreserved {
   color: var(--ws-text-secondary);
   background: var(--ws-bg-subtle);
-  border-color: var(--ws-border-subtle);
+  border-color: var(--ws-text-tertiary);
 }
 
 /* Actionable amber chip — failed tasks with WriteModeConfigError.
@@ -833,7 +833,7 @@
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px 12px;
-  border-top: 1px solid var(--ws-border-strong);
+  border-top: 1px solid var(--ws-text-tertiary);
   background: var(--ws-bg-elevated);
   flex-shrink: 0;
 }

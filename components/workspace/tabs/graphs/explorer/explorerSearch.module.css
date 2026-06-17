@@ -20,7 +20,7 @@
   gap: 6px;
   padding: 4px 6px 4px 14px;
   min-height: 46px;
-  border-radius: 12px;
+  border-radius: 4px;
   border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
   background: var(--ws-bg-elevated, #1a1a1f);
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
@@ -33,7 +33,8 @@
 .inputBar::-webkit-scrollbar { display: none; }
 
 .inputBar:focus-within {
-  border-color: rgba(45, 114, 210, 0.5);
+  border-color: #2d72d2;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.15), 0 4px 20px rgba(0, 0, 0, 0.25);
 }
 
 .icon {
@@ -82,7 +83,7 @@
   display: inline-flex;
   align-items: center;
   padding: 4px 12px;
-  border-radius: 6px;
+  border-radius: 3px;
   background: var(--ws-bg-hover, rgba(255, 255, 255, 0.08));
   color: #111;
   font-size: 12px;
@@ -183,7 +184,7 @@
   width: 34px;
   height: 34px;
   border: none;
-  border-radius: 8px;
+  border-radius: 3px;
   background: #238551;
   color: #fff;
   cursor: pointer;
@@ -191,24 +192,21 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: background 0.12s, transform 0.1s;
+  transition: background 0.12s;
   margin-left: auto;
 }
 
 .playBtn:hover {
   background: #1e7347;
-  transform: scale(1.04);
 }
 
 .playBtn:active {
   background: #196a3e;
-  transform: scale(0.97);
 }
 
 .playBtn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-  transform: none;
 }
 
 .clearBtn {
@@ -255,12 +253,12 @@
 .operatorBtn {
   background: var(--ws-bg-subtle, rgba(255, 255, 255, 0.04));
   border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
-  border-radius: 6px;
+  border-radius: 3px;
   color: var(--ws-text-secondary, #b4b4ba);
   font-size: 12px;
   padding: 4px 10px;
   cursor: pointer;
-  transition: all 0.1s;
+  transition: all 0.15s ease;
 }
 .operatorBtn:hover {
   background: var(--ws-bg-hover, rgba(255, 255, 255, 0.08));
@@ -283,14 +281,15 @@
   flex: 1;
   background: var(--ws-bg-subtle, rgba(255, 255, 255, 0.04));
   border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
-  border-radius: 6px;
+  border-radius: 3px;
   color: var(--ws-text, #e6e6e8);
   font-size: 13px;
   padding: 6px 10px;
   outline: none;
 }
 .betweenInput:focus {
-  border-color: rgba(45, 114, 210, 0.5);
+  border-color: #2d72d2;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.15);
 }
 .betweenSep {
   color: var(--ws-text-tertiary, #8a8a92);
@@ -303,10 +302,10 @@
   margin-top: 6px;
   max-height: 360px;
   overflow-y: auto;
-  border-radius: 10px;
+  border-radius: 4px;
   border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
   background: var(--ws-bg-elevated, #1a1a1f);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   padding: 6px;
 }
 
@@ -332,7 +331,7 @@
   padding: 9px 10px;
   border: none;
   background: none;
-  border-radius: 6px;
+  border-radius: 3px;
   cursor: pointer;
   text-align: left;
   font-family: inherit;
@@ -366,7 +365,7 @@
   padding: 9px 10px;
   border: none;
   background: none;
-  border-radius: 6px;
+  border-radius: 3px;
   cursor: pointer;
   text-align: left;
   font-family: inherit;
@@ -399,7 +398,7 @@
   padding: 9px 10px;
   border: none;
   background: none;
-  border-radius: 6px;
+  border-radius: 3px;
   cursor: pointer;
   text-align: left;
   font-family: inherit;
@@ -429,7 +428,7 @@
   padding: 9px 10px;
   border: none;
   background: none;
-  border-radius: 6px;
+  border-radius: 3px;
   cursor: pointer;
   text-align: left;
   font-family: inherit;
@@ -464,7 +463,7 @@
   gap: 8px;
   padding: 10px 12px;
   margin: 4px;
-  border-radius: 6px;
+  border-radius: 4px;
   background: rgba(232, 168, 72, 0.08);
   border: 1px solid rgba(232, 168, 72, 0.18);
   font-size: 12.5px;
@@ -509,14 +508,14 @@
   color: white;
   border: none;
   padding: 6px 12px;
-  border-radius: 6px;
+  border-radius: 3px;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
-  transition: opacity 0.15s;
+  transition: background 0.15s ease;
 }
 .saveViewBtn:hover {
-  opacity: 0.9;
+  background: #215db0;
 }
 
 .clearTabularBtn {
@@ -524,11 +523,11 @@
   color: var(--ws-text, #e6e6e8);
   border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
   padding: 6px 12px;
-  border-radius: 6px;
+  border-radius: 3px;
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background 0.15s ease;
 }
 .clearTabularBtn:hover {
   background: rgba(255, 255, 255, 0.12);

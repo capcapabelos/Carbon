@@ -28,6 +28,7 @@ import { Loader2, Search } from 'lucide-react';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import TypeBadge from '@/components/workspace/shared/TypeBadge';
 import styles from './bottomPanelDataset.module.css';
+import { renderPreviewCell } from './previewCell';
 
 interface SchemaColumn { name: string; type: string; nullable: boolean }
 
@@ -80,11 +81,6 @@ function fmtNum(n: number | null | undefined): string {
   return n.toLocaleString();
 }
 
-function renderCell(v: unknown): string {
-  if (v === null || v === undefined) return '';
-  if (typeof v === 'object') return JSON.stringify(v);
-  return String(v);
-}
 
 export default function BottomPanelOperatorView({ data }: Props) {
   const isError   = data.status === 'error';
@@ -273,7 +269,7 @@ export default function BottomPanelOperatorView({ data }: Props) {
                             <td className={styles.tdNum}>{(row.row_index ?? idx) + 1}</td>
                             {filteredColumns.map((col) => (
                               <td key={col.name} className={styles.td}>
-                                {renderCell(row.data[col.name])}
+                                {renderPreviewCell(row.data[col.name])}
                               </td>
                             ))}
                           </tr>

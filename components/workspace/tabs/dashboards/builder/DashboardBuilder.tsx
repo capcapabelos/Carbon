@@ -1213,7 +1213,7 @@ function CanvasWithGrid({
           style={{
             display: 'flex', alignItems: 'center', gap: 6,
             padding: '8px 20px', border: '2px dashed var(--ws-border)',
-            borderRadius: 8, background: 'transparent',
+            borderRadius: 4, background: 'transparent',
             color: 'var(--ws-text-tertiary)', fontSize: 13, fontWeight: 500,
             cursor: 'pointer', fontFamily: 'inherit',
           }}
@@ -2378,8 +2378,8 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
       )}
       {/* ── Normalized top bar (persists across the builder deep-state) ── */}
       <AppTopBar
-        icon="page-layout"
-        iconColor="#2d72d2"
+        icon="timeline-area-chart"
+        iconColor="#7c3aed"
         shadedIcon
         onIconClick={onBack}
         flush

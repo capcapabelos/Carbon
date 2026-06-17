@@ -1,0 +1,151 @@
+/* Colors menu — legend-sibling button + dropdown. Trigger traced from
+   .legendBarBtn; dropdown traced from the Legend panel. */
+
+.anchor { position: relative; }
+
+.trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 34px;
+  border: 1px solid var(--ws-text-tertiary, rgba(15, 23, 42, 0.4));
+  border-radius: 3px;
+  background: var(--ws-bg-elevated);
+  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+}
+.trigger:hover {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+.triggerActive {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  width: 230px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-text-tertiary, rgba(15, 23, 42, 0.4));
+  border-radius: 4px;
+  box-shadow: 0 4px 20px var(--ws-shadow);
+  padding: 4px;
+  animation: colorsMenuIn 0.12s ease-out;
+}
+@keyframes colorsMenuIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* Up-caret pointing at the trigger. */
+.caret {
+  position: absolute;
+  top: -5px;
+  right: 15px;
+  width: 9px;
+  height: 9px;
+  background: var(--ws-bg-elevated);
+  border-left: 1px solid var(--ws-text-tertiary, rgba(15, 23, 42, 0.4));
+  border-top: 1px solid var(--ws-text-tertiary, rgba(15, 23, 42, 0.4));
+  transform: rotate(45deg);
+}
+
+.collapseRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+}
+.collapseRow:hover { background: var(--ws-bg-hover); }
+.collapseIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ws-text-secondary);
+  flex-shrink: 0;
+}
+.collapseLabel {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text-secondary);
+}
+
+.list {
+  max-height: 220px;
+  overflow-y: auto;
+  margin-top: 2px;
+  padding-top: 2px;
+  border-top: 1px solid var(--ws-border-subtle);
+}
+
+.colorRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+}
+.colorRow:hover { background: var(--ws-bg-hover); }
+.colorRowCollapsed { background: var(--ws-bg-subtle); }
+
+.colorAction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--ws-text-tertiary);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.colorRow:hover .colorAction,
+.colorRowCollapsed .colorAction { opacity: 1; }
+
+.swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+.colorName {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ws-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.colorCount {
+  font-size: 12px;
+  color: var(--ws-text-tertiary);
+  flex-shrink: 0;
+}
+
+.empty {
+  margin: 0;
+  padding: 10px 8px;
+  font-size: 12px;
+  color: var(--ws-text-tertiary);
+  text-align: center;
+}

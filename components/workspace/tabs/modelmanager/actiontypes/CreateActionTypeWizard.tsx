@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom';
 import styles from '../modelmanager.module.css';
 import { useFavoriteLocation } from '../../projects/useFavoriteLocation';
 import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
+import { useCreateAutosave } from '@/lib/projects/useCreateAutosave';
 import s from './actionwizard.module.css';
 import { renderIconByName } from '../objecttype';
 import ActionTypeStep, {
@@ -60,6 +61,9 @@ interface CreateActionTypeWizardProps {
   onClose: () => void;
   onComplete: (config: ActionTypeConfig) => void;
   userId: string;
+  /** Pre-populated save location (the +New deep-create seed). When present it
+   *  wins over the workspace favorite-location default; absence = favorite. */
+  initialLocation?: SaveLocation | null;
 }
 
 // ============================================================================
@@ -111,7 +115,7 @@ function extractHandshake(
 // ============================================================================
 
 export default function CreateActionTypeWizard({
-  onClose, onComplete, userId,
+  onClose, onComplete, userId, initialLocation = null,
 }: CreateActionTypeWizardProps) {
   const [currentStep, setCurrentStep] = useState<StepId>('type');
   const [submitting, setSubmitting] = useState(false);
@@ -145,7 +149,7 @@ export default function CreateActionTypeWizard({
     roles: [],
     userIds: [],
   });
-  const [saveLocation, setSaveLocation] = useState<SaveLocation | null>(null);
+  const [saveLocation, setSaveLocation] = useState<SaveLocation | null>(initialLocation);
   const [connectorMapping, setConnectorMapping] = useState<ConnectorMappingValue>({
     service: '',
     resource: '',
@@ -161,7 +165,17 @@ export default function CreateActionTypeWizard({
   });
 
   const { favorite } = useFavoriteLocation(userId);
-  useEffect(() => { if (favorite && !saveLocation) setSaveLocation(favorite); }, [favorite, saveLocation]);
+  // Seeded +New flow pre-populates the location itself; don't override with
+  // the favorite default. Manual Browse still overrides either source.
+  useEffect(() => { if (favorite && !saveLocation && !initialLocation) setSaveLocation(favorite); }, [favorite, saveLocation, initialLocation]);
+
+  const { markDone } = useCreateAutosave({
+    enabled: metadata.name.trim().length > 0 && !!saveLocation?.projectId,
+    type: 'action_type',
+    name: metadata.name,
+    projectId: saveLocation?.projectId ?? null,
+    folderId: saveLocation?.folderId ?? null,
+  });
 
   // ── Dynamic step order (Delete + Governed skip Mapping) ──
   const isDelete = step1.kind === 'object' && step1.objectOperation === 'delete';
@@ -322,6 +336,7 @@ export default function CreateActionTypeWizard({
       setCurrentStep(stepOrder[idx + 1]);
     } else if (!submitting) {
       setSubmitting(true);
+      markDone();
       onComplete({
         step1,
         mapping: {
@@ -335,7 +350,7 @@ export default function CreateActionTypeWizard({
         saveLocation,
       });
     }
-  }, [stepOrder, currentStep, step1, createObjectMapping, modifyObjectMapping, connectorMapping, linkMapping, metadata, submission, saveLocation, onComplete, submitting]);
+  }, [stepOrder, currentStep, step1, createObjectMapping, modifyObjectMapping, connectorMapping, linkMapping, metadata, submission, saveLocation, onComplete, submitting, markDone]);
 
   const handleSkip = useCallback(() => { advance(); }, [advance]);
 
@@ -349,9 +364,14 @@ export default function CreateActionTypeWizard({
     if (targetIdx >= 0 && targetIdx < currentIdx) setCurrentStep(stepId);
   }, [steps, currentIdx]);
 
+  const handleClose = useCallback(() => {
+    markDone();
+    onClose();
+  }, [markDone, onClose]);
+
   const handleOverlayClick = useCallback((e: React.MouseEvent) => {
-    if (e.target === e.currentTarget) onClose();
-  }, [onClose]);
+    if (e.target === e.currentTarget) handleClose();
+  }, [handleClose]);
 
   return (
     <div className={styles.wizOverlay} onClick={handleOverlayClick}>
@@ -361,7 +381,7 @@ export default function CreateActionTypeWizard({
             {renderIconByName('take-action', 18, ACTION_ACCENT)}
             Create a new action type
           </span>
-          <button className={styles.wizHeaderClose} onClick={onClose}>
+          <button className={styles.wizHeaderClose} onClick={handleClose}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
             </svg>

@@ -14,7 +14,7 @@
      the floating button slides exactly to the panel edge when the
      drawer is out — keep this in sync with graphDataSourceSidebar. */
   --gc-data-sidebar-w: 380px;
-  --gc-base-color: #4999f7;
+  --gc-base-color: #2d72d2;
   --gc-active-color: var(--gc-base-color);
   --gc-group-color: #525fe1;
   --gc-selection-color: #04ddcb;
@@ -83,9 +83,8 @@
   justify-content: center;
   border: 1px solid var(--ws-border-light);
   background: var(--ws-bg-elevated);
-  box-shadow: 0 6px 24px var(--ws-shadow-heavy),
-              0 1px 2px var(--ws-shadow);
-  border-radius: 12px;
+  box-shadow: 0 2px 10px var(--ws-shadow-heavy);
+  border-radius: 4px;
   color: var(--ws-text-secondary);
   cursor: pointer;
   outline: none;
@@ -98,8 +97,8 @@
   /* Match the panel slide easing/duration so the button glides in
      lockstep with the drawer rather than racing it. */
   transition: left 0.32s cubic-bezier(0.22, 0.61, 0.36, 1),
-              background 0.15s, color 0.15s, transform 0.08s,
-              border-color 0.2s, box-shadow 0.2s;
+              background 0.15s ease, color 0.15s ease, transform 0.08s,
+              border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .cornerBtn:hover {
@@ -112,7 +111,7 @@
 }
 
 .cornerBtn:focus-visible {
-  outline: 2px solid #4999f7;
+  outline: 2px solid #2d72d2;
   outline-offset: 1px;
 }
 
@@ -124,9 +123,9 @@
      the button hugs the inside of the panel edge instead of dangling
      off into the canvas. */
   left: calc(var(--gc-data-sidebar-w) - 24px);
-  color: #4999f7;
+  color: #2d72d2;
   background: var(--ws-bg-elevated);
-  border-color: rgba(73, 153, 247, 0.35);
+  border-color: rgba(45, 114, 210, 0.35);
 }
 
 .cornerBtnActive:hover {

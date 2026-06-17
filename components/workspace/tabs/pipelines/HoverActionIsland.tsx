@@ -98,11 +98,16 @@ interface Props {
   onTransform?: () => void;
   onSplit?: () => void;
   onJoin?: () => void;
+  /** Restrict + order the ops menu to these ids. Omit = all six. Used by the
+   *  unstructured-dataset artifact, which only offers a subset. */
+  ops?: Array<'split' | 'join' | 'transform' | 'trained-model' | 'explain' | 'output'>;
+  /** Restrict + order the outputs submenu. Omit = both. */
+  outputs?: Array<'new-dataset' | 'new-object-type'>;
 }
 
 export default function HoverActionIsland({
   datasetId, sourceNodeId, displayName, sourceKind, sourceBranch, expanded, onExpandedChange,
-  onTransform, onSplit, onJoin,
+  onTransform, onSplit, onJoin, ops, outputs,
 }: Props) {
   const [mode, setMode] = useState<IslandMode>('ops');
   const actions = usePipelineActions();
@@ -110,7 +115,7 @@ export default function HoverActionIsland({
   // Each T/S/J action prefers a caller-provided override; falls back
   // to the canonical PipelineActions dispatch when undefined. Output
   // has no override path on purpose (see Props docs).
-  const opsItems: MenuItem[] = [
+  const allOps: MenuItem[] = [
     { id: 'split',     icon: renderIconByName('split-columns', 14, SPLIT_COLOR), label: 'Split',
       color: SPLIT_COLOR,
       onClick: () => onSplit
@@ -155,7 +160,7 @@ export default function HoverActionIsland({
   // visual noise; reading the menu as "this whole strip is the
   // output area" works better. Family colours return once the
   // artifact is actually placed on the canvas.
-  const outputsItems: MenuItem[] = [
+  const allOutputs: MenuItem[] = [
     { id: 'new-dataset',     icon: renderIconByName('th-add', 14, OUTPUT_COLOR), label: 'New dataset',
       color: OUTPUT_COLOR,
       onClick: () => actions?.createDatasetOutput?.(sourceNodeId, datasetId) },
@@ -163,6 +168,15 @@ export default function HoverActionIsland({
       color: OUTPUT_COLOR,
       onClick: () => actions?.createObjectTypeOutput?.(sourceNodeId, datasetId) },
   ];
+
+  // Optional whitelist+order from the caller (e.g. the unstructured dataset
+  // offers only Transform/Split/Explain/Output, and just New dataset).
+  const opsItems = ops
+    ? ops.map((id) => allOps.find((it) => it.id === id)).filter((x): x is MenuItem => !!x)
+    : allOps;
+  const outputsItems = outputs
+    ? outputs.map((id) => allOutputs.find((it) => it.id === id)).filter((x): x is MenuItem => !!x)
+    : allOutputs;
 
   const items = mode === 'ops' ? opsItems : outputsItems;
 

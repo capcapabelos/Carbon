@@ -10,7 +10,7 @@
 // hardcoded path. `folders` excludes the artifact's own name (the leaf) — the
 // host renders that itself so a live rename shows immediately without a refetch.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 export interface ArtifactFolder {
   /** project_files.id of the folder — open it via { projectId, folderId }.
@@ -41,9 +41,14 @@ export function useArtifactPath(fileId: string | null | undefined): ArtifactPath
   const [path, setPath] = useState<ArtifactPath>(() =>
     fileId ? { ...EMPTY, loading: true } : EMPTY,
   );
+  // Bump to force a re-resolve (e.g. an ancestor folder was renamed); folders
+  // are kept in a ref so the rename listener can tell if the change is an
+  // ancestor of this artifact without re-subscribing.
+  const [bump, setBump] = useState(0);
+  const foldersRef = useRef<ArtifactFolder[]>([]);
 
   useEffect(() => {
-    if (!fileId) { setPath(EMPTY); return; }
+    if (!fileId) { setPath(EMPTY); foldersRef.current = []; return; }
     let cancelled = false;
     setPath((p) => ({ ...p, loading: true }));
     (async () => {
@@ -65,6 +70,7 @@ export function useArtifactPath(fileId: string | null | undefined): ArtifactPath
           : (Array.isArray(d?.segments)
               ? d.segments.slice(0, -1).map((name: string) => ({ id: '', name }))
               : []);
+        foldersRef.current = folders;
         setPath({
           projectName: d?.projectName ?? null,
           space: d?.space ?? null,
@@ -78,6 +84,19 @@ export function useArtifactPath(fileId: string | null | undefined): ArtifactPath
       }
     })();
     return () => { cancelled = true; };
+  }, [fileId, bump]);
+
+  // Re-resolve when an ANCESTOR folder of this artifact is renamed elsewhere,
+  // so the breadcrumb path reflects the new folder name immediately. (The
+  // artifact's own leaf rename is handled by ArtifactBreadcrumb directly.)
+  useEffect(() => {
+    if (!fileId) return;
+    const onRenamed = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      if (d?.fileId && foldersRef.current.some((f) => f.id === d.fileId)) setBump((b) => b + 1);
+    };
+    window.addEventListener('node:artifact-renamed', onRenamed);
+    return () => window.removeEventListener('node:artifact-renamed', onRenamed);
   }, [fileId]);
 
   return path;

@@ -175,6 +175,7 @@ export async function POST(
         type:        'transform_path',
         source_id:   '',
         metadata: {
+          intermediate: true,
           service: 'transform_path',
           pipeline_id: pipelineId,
           source_dataset_id: sourceDatasetId,

@@ -10,6 +10,7 @@ import { fetchRunArtifactJson } from '@/lib/ml/runs/use-run-artifact';
 import type { RunDetailResponse, RunSummaryWire } from '@/lib/ml/runs/types-detail';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import CreateMLModelModal, { type CreatedMLModel } from './CreateMLModelModal';
+import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import { DEFAULT_COLUMN_MAPPING } from './TrainingDatasetCard';
 import {
   DEFAULT_CLASSIFICATION_CONFIG,
@@ -237,9 +238,46 @@ async function ensureDevScratchModel(): Promise<CreatedMLModel> {
 //     back on top while preserving its in-progress state (CSS-hidden).
 // ─────────────────────────────────────────────────────────────────────
 
+// +New deep-link discriminator → which classical purpose the create modal
+// boots locked to. Only `trained_model` lands in this classic "New model"
+// flow; `fine_tuned_model` is handled by StudioTab (Fine tuning tab → the
+// "New training" TrainingWizard), so it is deliberately absent here.
+const CREATE_KIND_TO_PURPOSE: Record<string, MLPurpose> = {
+  trained_model: 'forecast',
+};
+
 export default function MLClassicTab({ userId, deepState, initialTrainingDataset }: MLClassicTabProps) {
   const { trackRecent } = useWorkspace();
   const [currentModel, setCurrentModel] = useState<CreatedMLModel | null>(null);
+
+  // ── +New auto-create (uniform deepState contract) ──
+  // ProjectDetailView fires deepState.create ∈ {trained_model, fine_tuned_model}
+  // with the destination (locationProjectId/locationFolderId/locationFolderName).
+  // The create modal is already auto-shown by this tab whenever there is no
+  // current model; here we capture the seed (destination + locked purpose) ONCE
+  // so it pre-populates CreateMLModelModal's location INSTEAD OF the favorite
+  // default, and locks the purpose to the discriminator kind. The one-shot ref
+  // keeps the seed from re-applying after the user discards and creates a second
+  // model manually (then the favorite default + free purpose picker take over).
+  // Captured ONCE on mount via a lazy initializer (pure — no render-phase
+  // mutation). Fresh +New navigations remount this tab, so the seed re-reads;
+  // cleared after the first create so a later manual create falls back to the
+  // favorite default + free purpose picker.
+  const [createSeed, setCreateSeed] = useState<{ location: LocationSelection; purpose: MLPurpose } | null>(() => {
+    const kind = deepState?.create;
+    if (!kind || !CREATE_KIND_TO_PURPOSE[kind] || typeof deepState?.locationProjectId !== 'string') return null;
+    const folderName: string | null = deepState.locationFolderName ?? null;
+    return {
+      location: {
+        projectId: deepState.locationProjectId,
+        projectName: '',
+        folderId: deepState.locationFolderId ?? null,
+        folderPath: folderName ?? '/',
+      },
+      purpose: CREATE_KIND_TO_PURPOSE[kind],
+    };
+  });
+
   // Local "rich" runs — populated by the wizard submit handler. These
   // keep the user-facing dataset BrowsedItem payloads that don't live
   // server-side. When the same id is also returned by the workspace
@@ -493,6 +531,10 @@ export default function MLClassicTab({ userId, deepState, initialTrainingDataset
   }, []);
 
   const handleCreated = useCallback((model: CreatedMLModel) => {
+    // The +New seed is single-use: once the deep-linked model exists, a later
+    // discard → re-create goes through the modal's normal favorite-default +
+    // free purpose picker rather than re-applying the original destination.
+    setCreateSeed(null);
     setCurrentModel(model);
     trackRecent({
       key: `training_run:${model.id}`,
@@ -612,6 +654,8 @@ export default function MLClassicTab({ userId, deepState, initialTrainingDataset
       <div className={styles.container}>
         <CreateMLModelModal
           userId={userId}
+          initialLocation={createSeed?.location ?? null}
+          lockedPurpose={createSeed?.purpose}
           onCreated={handleCreated}
           onClose={() => { /* modal is mandatory in this state */ }}
         />

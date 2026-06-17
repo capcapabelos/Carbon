@@ -15,6 +15,10 @@
 
 .barFlush { border-bottom: none; }
 
+/* The shared perfilado hairline — `--ws-text-tertiary` at ~60% opacity — for
+   apps that want the outlined separator over the soft default. */
+.barStrong { border-bottom-color: color-mix(in srgb, var(--ws-text-tertiary) 60%, transparent); }
+
 /* Multi-row: bar grows to its content; the icon block spans the full height. */
 .barMultiRow { height: auto; align-items: stretch; padding: 0; }
 .barMultiRow .left { gap: 0; }

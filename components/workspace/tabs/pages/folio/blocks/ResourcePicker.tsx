@@ -60,11 +60,11 @@ const RP_ICONS: Record<string, { bp: string; color: string }> = {
   project: { bp: 'projects', color: '#E8A838' },
   folder: { bp: 'folder-open', color: '#E8A838' },
   dataset: { bp: 'th', color: '#2D8659' },
-  page: { bp: 'document', color: '#FBBF24' },
+  page: { bp: 'page-layout', color: '#2d72d2' },
   graph: { bp: 'layout', color: '#CF3F38' },
   object_type: { bp: 'cube', color: '#E07B39' },
   notebook: { bp: 'manual', color: '#845EF7' },
-  dashboard: { bp: 'page-layout', color: '#2d72d2' },
+  dashboard: { bp: 'timeline-area-chart', color: '#7c3aed' },
   workflow: { bp: 'flow-branch', color: '#F59E0B' },
 };
 

@@ -122,6 +122,11 @@ export default function JupyterTab({ deepState }: JupyterTabProps) {
   /** One-shot: File ▸ New notebook returns to the home grid and asks it
    *  to pop the create dialog on arrival. Cleared once the home consumes it. */
   const [homeCreateIntent, setHomeCreateIntent] = useState(false);
+  /** +New deepState seed — destination project/folder the create dialog
+   *  should pre-populate. null = no seed (manual / File ▸ New). */
+  const [createSeed, setCreateSeed] = useState<
+    { projectId: string; folderId: string | null; folderName: string | null } | null
+  >(null);
   /** File ▸ Rename — inline edit of the open notebook's name in the breadcrumb. */
   const [renaming, setRenaming] = useState(false);
   /** File ▸ Move — relocate the open notebook in Project & Files. */
@@ -158,6 +163,32 @@ export default function JupyterTab({ deepState }: JupyterTabProps) {
   // user clicks the rail's Jupyter icon while still on the same
   // deep-linked notebook.
   const consumedDeepNotebookId = useRef<string | null>(null);
+
+  // ── +New auto-create: pop the create dialog seeded at the destination ──
+  // The uniform `create` deepState contract emitted by ProjectDetailView's
+  // +New action. A one-shot ref keeps it from re-popping on re-render,
+  // back-forward, or restore. Independent of the notebookId deep-link above.
+  const consumedDeepCreate = useRef(false);
+  useEffect(() => {
+    const ds = deepState as {
+      create?: string;
+      locationProjectId?: string;
+      locationFolderId?: string | null;
+      locationFolderName?: string | null;
+    } | undefined;
+    if (ds?.create !== 'notebook') return;
+    if (consumedDeepCreate.current) return;
+    if (typeof ds.locationProjectId !== 'string') return;
+    consumedDeepCreate.current = true;
+    setCreateSeed({
+      projectId: ds.locationProjectId,
+      folderId: typeof ds.locationFolderId === 'string' ? ds.locationFolderId : null,
+      folderName: typeof ds.locationFolderName === 'string' ? ds.locationFolderName : null,
+    });
+    setSelected(null);
+    setHomeCreateIntent(true);
+  }, [deepState]);
+
   useEffect(() => {
     const ds = deepState as { notebookId?: string; defaultTabPath?: string | null } | undefined;
     const targetId = typeof ds?.notebookId === 'string' ? ds.notebookId : null;
@@ -401,7 +432,9 @@ export default function JupyterTab({ deepState }: JupyterTabProps) {
         userId={user.id}
         onOpen={handleOpen}
         autoCreate={homeCreateIntent}
+        initialLocation={createSeed ?? undefined}
         onAutoCreateConsumed={() => setHomeCreateIntent(false)}
+        onCreateDialogClosed={() => setCreateSeed(null)}
       />
     </Shell>
   );

@@ -14,14 +14,13 @@
   padding: 6px;
   background: var(--ws-bg-elevated);
   border: 1px solid var(--ws-border-light);
-  border-radius: 12px;
-  box-shadow: 0 6px 24px var(--ws-shadow-heavy),
-              0 1px 2px var(--ws-shadow);
+  border-radius: 4px;
+  box-shadow: 0 2px 10px var(--ws-shadow-heavy);
   font-family: 'IBM Plex Sans', system-ui, sans-serif;
   z-index: 12;
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
-  transition: background 0.2s, border-color 0.2s, box-shadow 0.2s;
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 /* ─── Generic icon button ──────────────────────────────────────── */
@@ -34,7 +33,7 @@
   justify-content: center;
   border: none;
   background: transparent;
-  border-radius: 8px;
+  border-radius: 3px;
   color: var(--ws-text-secondary);
   cursor: pointer;
   outline: none;
@@ -52,7 +51,7 @@
 }
 
 .btn:focus-visible {
-  outline: 2px solid #4999f7;
+  outline: 2px solid #2d72d2;
   outline-offset: 1px;
 }
 
@@ -63,12 +62,12 @@
 
 /* ─── Active (e.g. selection present) ──────────────────────────── */
 .btnActive {
-  color: #4999f7 !important;
-  background: rgba(73, 153, 247, 0.12);
+  color: #2d72d2 !important;
+  background: rgba(45, 114, 210, 0.12);
 }
 
 .btnActive:hover:not(:disabled) {
-  background: rgba(73, 153, 247, 0.18);
+  background: rgba(45, 114, 210, 0.18);
 }
 
 /* ─── Destructive variant (delete) ─────────────────────────────── */

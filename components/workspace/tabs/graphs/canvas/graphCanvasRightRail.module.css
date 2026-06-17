@@ -18,16 +18,15 @@
   padding: 6px;
   background: var(--ws-bg-elevated);
   border: 1px solid var(--ws-border-light);
-  border-radius: 12px;
-  box-shadow: 0 6px 24px var(--ws-shadow-heavy),
-              0 1px 2px var(--ws-shadow);
+  border-radius: 4px;
+  box-shadow: 0 2px 10px var(--ws-shadow-heavy);
   z-index: 25;
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   /* Match the GraphSidebar slide easing/duration so the rail glides
      in lockstep with the drawer rather than racing it. */
   transition: right 0.32s cubic-bezier(0.22, 0.61, 0.36, 1),
-              background 0.2s, color 0.2s, border-color 0.2s;
+              background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 /* Drawer-open states. The configuration and data-source drawers share
@@ -54,7 +53,7 @@
   justify-content: center;
   border: none;
   background: transparent;
-  border-radius: 8px;
+  border-radius: 3px;
   color: var(--ws-text-secondary);
   cursor: pointer;
   outline: none;
@@ -72,7 +71,7 @@
 }
 
 .btn:focus-visible {
-  outline: 2px solid #4999f7;
+  outline: 2px solid #2d72d2;
   outline-offset: 1px;
 }
 
@@ -83,13 +82,13 @@
 
 /* Active = the panel this button opens is currently visible. */
 .btnActive {
-  background: rgba(73, 153, 247, 0.12);
-  color: #4999f7;
+  background: rgba(45, 114, 210, 0.12);
+  color: #2d72d2;
 }
 
 .btnActive:hover {
-  background: rgba(73, 153, 247, 0.18);
-  color: #4999f7;
+  background: rgba(45, 114, 210, 0.18);
+  color: #2d72d2;
 }
 
 /* Optional logo override (used by the data-source button to morph

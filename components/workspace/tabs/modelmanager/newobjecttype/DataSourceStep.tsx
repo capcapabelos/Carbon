@@ -54,7 +54,7 @@ export default function DataSourceStep({ value, onChange, showTip, onDismissTip,
         <div className={styles.dsSelectedCard}>
           <div className={styles.dsSelectedIcon}>
             {value.sourceService === 'dataset' && renderDatasetIcon(18)}
-            {value.sourceService === 'page' && <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#7c3aed" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /></svg>}
+            {value.sourceService === 'page' && <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#2d72d2" strokeWidth="1.5"><rect x="3.5" y="2.5" width="11" height="13" rx="1.5" /><path d="M3.5 7h11" /><path d="M8 7v8.5" /></svg>}
             {value.sourceService === 'file' && <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><path d="M11 2H5a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 005 16h8a1.5 1.5 0 001.5-1.5V5.5L11 2z" /><path d="M11 2v4h3.5" /></svg>}
           </div>
           <div className={styles.dsSelectedInfo}>

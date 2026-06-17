@@ -52,8 +52,10 @@ import { splitArtifact, type SplitPairRow } from './artifacts/split';
 import { buildArtifactCopyPayload } from '@/lib/pipelines/copyPayload';
 import { type ClipboardImport, DATASET_RID_RE } from '@/lib/pipelines/parseClipboardImport';
 import { resolveReadMode, propagateReadModes, type ReadMode } from '@/lib/pipelines/readMode';
+import { resolveCheckpointStrategy, type CheckpointStrategy } from '@/lib/pipelines/checkpointStrategy';
 import { diffSpecToEvents, emitPipelineEvents, type AuditSpecSnapshot } from '@/lib/pipelines/auditEvents';
 import ReadModeExampleModal from './ReadModeExampleModal';
+import CheckpointStrategyModal from './CheckpointStrategyModal';
 import type { JoinSpec } from '@/lib/pipelines/joinSpec';
 import { useArtifactSync } from './artifacts/useArtifactSync';
 import { findSourceNode } from './artifacts/findSourceNode';
@@ -80,7 +82,15 @@ import {
   PipelineActionsContext,
   HoverIslandContext,
   ReadModeContext,
+  CheckpointContext,
+  CheckpointStrategyContext,
 } from './pipelineActionsContext';
+import PipelineMediaSetNode, { type PipelineMediaSetNodeData, type UnstructuredColumn } from './PipelineMediaSetNode';
+import BottomPanelUnstructuredDatasetView from './BottomPanelUnstructuredDatasetView';
+import ManualTableEditor, { type ManualTableResult } from './ManualTableEditor';
+import BottomPanelMediaSetView from './BottomPanelMediaSetView';
+import { setMediaSetPreview } from './mediaSetPreviewStore';
+import { MEDIA_SET_SCHEMA } from '@/lib/pipelines/mediaSetSchema';
 import type {
   PipelineActions,
   SourceConnectionPayload,
@@ -104,8 +114,10 @@ import PipelineArtifactMenu, { type ArtifactKind } from './PipelineArtifactMenu'
 import { downloadDatasetCsv } from './downloadDatasetCsv';
 import RenameModal from './RenameModal';
 import AddDataModal, { type SelectedDataset } from './AddDataModal';
+import { isIntermediateMetadata } from '@/lib/datasets/intermediate';
 import AddDataToNodeModal from './AddDataToNodeModal';
 import SourceDataModal from './SourceDataModal';
+import UploadFilesModal from '../projects/UploadFilesModal';
 import type { IntegrationDefinition } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import styles from './pipelineCanvas.module.css';
 // Search-match paint lives on ArtifactCard (header/border), so the trigger
@@ -117,6 +129,8 @@ import MoveArtifactModal from '@/components/workspace/shared/MoveArtifactModal';
 import ShareResourceModal from '@/components/workspace/shared/ShareResourceModal';
 import FavoriteStar from '@/components/workspace/shared/FavoriteStar';
 import PipelineLegend, { type ColorGroup } from './PipelineLegend';
+import PipelineColorsMenu from './PipelineColorsMenu';
+import PipelineCollapsedGroupNode, { EXPAND_GROUP_EVENT, COLLAPSE_GROUP_EVENT } from './PipelineCollapsedGroupNode';
 import ConfirmDialog from '@/components/workspace/shared/ConfirmDialog';
 import { checkArtifactNameAvailable } from '@/lib/projects/nameAvailability';
 import { copyArtifactFullPath } from '@/lib/projects/artifactPath';
@@ -133,6 +147,12 @@ import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
 interface Props {
   pipeline: PipelineRow;
   onBack: () => void;
+  /** Data Connection "Subir datos estáticos" hand-off: when true, the canvas
+   *  pops the Upload-files modal once on top of its (empty) first paint. */
+  autoOpenUpload?: boolean;
+  /** Data Connection "Generar datos de prueba" hand-off: when true, the canvas
+   *  pops the Enter-data-manually editor once on top of its first paint. */
+  autoOpenManualTable?: boolean;
   /** File ▸ New pipeline — routes to the dedicated CreatePipelineView. */
   onNew?: () => void;
   /** File ▸ Rename — persist the new name + sync the parent list. Throws on failure. */
@@ -144,6 +164,17 @@ interface Props {
   /** Artifact menu ▸ Open — switches to the Datasets app with this dataset
    *  pre-selected. Threaded from the tab (same decoupling as onOpenInFiles). */
   onOpenDataset?: (datasetId: string) => void;
+  /** Artifact menu ▸ Open for a media set / unstructured upload node — opens
+   *  the dedicated DataAssetView gallery for the backing artifact,
+   *  kind-discriminated (mirrors openProjectFile's media_set / unstructured
+   *  cases). The canvas resolves the file id from the backing dataset. */
+  onOpenMediaSet?: (opts: {
+    kind: 'media_set' | 'unstructured_dataset';
+    fileId: string | null;
+    name: string;
+    datasetId: string;
+    projectId: string | null;
+  }) => void;
   /** Artifact menu ▸ Actions ▸ Analyze in Jupyter — creates/reuses a notebook
    *  seeded with the dataset and opens the Jupyter app on it. */
   onAnalyzeInJupyter?: (datasetId: string, datasetName: string) => void;
@@ -189,11 +220,28 @@ interface PipelineSpec {
    *  here so the Legend survives reload, mirroring how the graph editor
    *  stores them in graph_data.colorGroups. */
   colorGroups?: ColorGroup[];
+  /** Node ids hidden via the artifact menu's "Hide nodes" (hides a
+   *  node's downstream). Persisted so the hidden set + the "Show N
+   *  hidden nodes" affordance survive reload, including for artifact-
+   *  table nodes that re-hydrate without their `hidden` flag. */
+  hiddenNodeIds?: string[];
+  /** Node ids marked as checkpoints (transform / split / join / model).
+   *  Persisted so the checkpoint flag badge survives reload, including
+   *  for artifact-table nodes that re-hydrate without node-level state. */
+  checkpointNodeIds?: string[];
+  /** Per-checkpoint storage strategy (the tier). Sparse — keyed by node
+   *  id, only for nodes the user explicitly configured. Persisted in
+   *  spec (no migration — schemaless JSONB), consumed by the deploy
+   *  worker from P2 onward. */
+  checkpointStrategies?: Record<string, CheckpointStrategy>;
 }
 
 const NODE_TYPES: NodeTypes = {
   dataset:        PipelineDatasetNode,
   source:         PipelineSourceNode,
+  // Uploaded media set (Data Connection "Subir datos estáticos"). A leaf
+  // input like a dataset — lives purely in spec.nodes, emits a right handle.
+  media_set:      PipelineMediaSetNode,
   // ML model artifact — bootstrapped into the canvas by the MLClassic
   // "Create a pipeline" CTA. Has both target (left) and source (right)
   // handles since a model sits mid-DAG: takes an input dataset, emits
@@ -223,6 +271,10 @@ const NODE_TYPES: NodeTypes = {
   // persisted as part of `spec.nodes` so the canvas restores them
   // on reload.
   pipeline_output: PipelineOutputNode,
+  // Collapsed color group — the single card standing in for a whole
+  // group's artifacts while collapsed. Both handles (mid-DAG): external
+  // edges crossing the group boundary reroute through it.
+  collapsed_group: PipelineCollapsedGroupNode,
 };
 
 // Pipeline Joins MVP — single custom edge for the whole canvas. Bezier
@@ -276,6 +328,10 @@ function deserializeSpec(spec: Record<string, unknown> | null | undefined): Pipe
   if (Array.isArray((spec as PipelineSpec).edges)) out.edges = (spec as PipelineSpec).edges;
   if (Array.isArray((spec as PipelineSpec).importedModels)) out.importedModels = (spec as PipelineSpec).importedModels;
   if (Array.isArray((spec as PipelineSpec).colorGroups)) out.colorGroups = (spec as PipelineSpec).colorGroups;
+  if (Array.isArray((spec as PipelineSpec).hiddenNodeIds)) out.hiddenNodeIds = (spec as PipelineSpec).hiddenNodeIds;
+  if (Array.isArray((spec as PipelineSpec).checkpointNodeIds)) out.checkpointNodeIds = (spec as PipelineSpec).checkpointNodeIds;
+  const cps = (spec as PipelineSpec).checkpointStrategies;
+  if (cps && typeof cps === 'object' && !Array.isArray(cps)) out.checkpointStrategies = cps;
   const ft = (spec as PipelineSpec).fileTree;
   if (ft && typeof ft === 'object' && Array.isArray(ft.folders) && ft.assignments && typeof ft.assignments === 'object') {
     out.fileTree = { folders: ft.folders, assignments: ft.assignments };
@@ -299,6 +355,9 @@ function serializeNodesForSave(nodes: FlowNode[]): FlowNode[] {
     if (n.extent) out.extent = n.extent;
     if (n.width != null) out.width = n.width;
     if (n.height != null) out.height = n.height;
+    // Collapsed color groups hide their members via ReactFlow's `hidden`
+    // flag — persist it so the collapsed state survives a reload.
+    if (n.hidden) out.hidden = true;
     return out as FlowNode;
   });
 }
@@ -314,6 +373,25 @@ function parseDatasetName(name: string): { schema?: string; table: string } {
   const m = name.match(/^"?([^".]+)"?\."?([^"]+)"?$/);
   if (m) return { schema: m[1], table: m[2] };
   return { table: name };
+}
+
+/** Structural source dataset id a checkpoint's 'output' strategy spawns its
+ *  deliberate pipeline_output from. transform/join expose `outputDatasetId`,
+ *  model exposes `producedDatasetId`. Returns null when not yet applied (no
+ *  id) or for splits (two branch datasets — output-as-checkpoint for splits
+ *  is a follow-up). */
+function checkpointSourceDatasetId(node: Node | undefined): string | null {
+  if (!node) return null;
+  const d = (node.data ?? {}) as { outputDatasetId?: string | null; producedDatasetId?: string | null };
+  switch (node.type) {
+    case 'transform_path':
+    case 'pipeline_join':
+      return d.outputDatasetId ?? null;
+    case 'model':
+      return d.producedDatasetId ?? null;
+    default:
+      return null;
+  }
 }
 
 type SaveState = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
@@ -343,12 +421,84 @@ function resolveModelUpstreamDatasetId(
       return inEdge.sourceHandle === 'unmatched'
         ? (sd.unmatchedOutputDatasetId as string | undefined) ?? null
         : (sd.matchedOutputDatasetId as string | undefined) ?? null;
+    case 'media_set':
+      return (sd.producedDatasetId as string | undefined) ?? null;
     default:
       return null;
   }
 }
 
-function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles, onOpenDataset, onAnalyzeInJupyter, onCreatePipelineWithDataset, onCreateObjectType, onExploreInCanvas, onTrainInStudio }: Props) {
+/** Parse a structured upload's columns for the "unstructured dataset" flow.
+ *  CSV/TSV → header columns (all string). A photo / binary / anything else →
+ *  null, which the node renders as "No schema". Reads only the first 64 KB. */
+async function detectUnstructuredSchema(file: File | undefined): Promise<UnstructuredColumn[] | null> {
+  if (!file) return null;
+  const dot = file.name.lastIndexOf('.');
+  const ext = dot >= 0 ? file.name.slice(dot + 1).toLowerCase() : '';
+  if (ext !== 'csv' && ext !== 'tsv') return null;
+  try {
+    const head = await file.slice(0, 65536).text();
+    const line = head.split(/\r?\n/)[0] ?? '';
+    const delim = ext === 'tsv' ? '\t' : ',';
+    const cols = line.split(delim).map((c) => c.trim().replace(/^"|"$/g, '')).filter(Boolean);
+    if (cols.length) return cols.map((name) => ({ name, type: 'string', nullable: true }));
+  } catch { /* unreadable → no schema */ }
+  return null;
+}
+
+// Resolve a canvas node to a join-input entry — used SYMMETRICALLY for the Left
+// (handleOpenJoin) and Right (joinRight) slots, so every artifact kind joins
+// identically on either side. Returns null when the node has no resolved output
+// dataset yet (an unapplied transform/split/join). A split resolves to the given
+// branch; the prompt lets the user flip it on the Right.
+function resolveJoinEntry(
+  n: { type?: string; data?: unknown },
+  splitBranch: 'matched' | 'unmatched',
+): JoinDatasetEntry | null {
+  switch (n.type) {
+    case 'dataset': {
+      const d = n.data as PipelineDatasetNodeData | undefined;
+      if (!d?.datasetId) return null;
+      return { id: d.datasetId, display: d.schema ? `"${d.schema}"."${d.table}"` : d.table, kind: 'dataset' };
+    }
+    case 'media_set': {
+      const d = n.data as PipelineMediaSetNodeData | undefined;
+      if (!d?.producedDatasetId) return null;
+      return { id: d.producedDatasetId, display: d.name || 'Media set', kind: 'dataset' };
+    }
+    case 'transform_path': {
+      const d = n.data as PipelineTransformPathNodeData | undefined;
+      if (!d?.outputDatasetId) return null;
+      return { id: d.outputDatasetId, display: d.name ?? 'Transform path', kind: 'transform_path' };
+    }
+    case 'pipeline_join': {
+      const d = n.data as PipelineJoinNodeData | undefined;
+      if (!d?.outputDatasetId) return null;
+      return { id: d.outputDatasetId, display: d.name ?? 'Join', kind: 'pipeline_join' };
+    }
+    case 'pipeline_split': {
+      const d = n.data as PipelineSplitNodeData | undefined;
+      if (!d) return null;
+      const dsId = splitBranch === 'matched' ? d.matchedOutputDatasetId : d.unmatchedOutputDatasetId;
+      if (!dsId) return null;
+      return {
+        id: dsId,
+        display: `${d.name} · ${splitBranch === 'matched' ? 'True' : 'False'}`,
+        kind: 'pipeline_split',
+        sourceHandle: splitBranch,
+      };
+    }
+    case 'model': {
+      const d = n.data as PipelineModelNodeData | undefined;
+      if (!d?.producedDatasetId) return null;
+      return { id: d.producedDatasetId, display: d.modelName ?? 'Model', kind: 'model' };
+    }
+    default:
+      return null;
+  }
+}
+
+function PipelineCanvasInner({ pipeline, autoOpenUpload, autoOpenManualTable, onBack, onNew, onRename, onOpenInFiles, onOpenDataset, onOpenMediaSet, onAnalyzeInJupyter, onCreatePipelineWithDataset, onCreateObjectType, onExploreInCanvas, onTrainInStudio }: Props) {
   const initialSpec = useMemo(() => deserializeSpec(pipeline.spec), [pipeline.spec]);
   const { user } = useUser();
   const userId = user?.id ?? '';
@@ -603,8 +753,52 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
   const [zoom, setZoom] = useState(1);
   const [showAddData, setShowAddData] = useState(false);
   const [showAddDataToNode, setShowAddDataToNode] = useState(false);
+  // Upload-files modal popped on top of the empty canvas for the Data
+  // Connection "Subir datos estáticos" entry path.
+  const [showUploadStatic, setShowUploadStatic] = useState(false);
+  // "Enter data manually" full-screen table editor.
+  const [showManualTable, setShowManualTable] = useState(false);
+  // Non-null when the manual-table editor is open in EDIT mode (re-opened via
+  // the artifact's Edit pill) — Apply then updates that node in place.
+  const [editingManualNodeId, setEditingManualNodeId] = useState<string | null>(null);
+  // One-shot: open it once when the canvas was reached via that hand-off. A
+  // ref guard means later prop churn or a dismiss won't re-pop it.
+  const autoUploadConsumedRef = useRef(false);
+  useEffect(() => {
+    if (autoOpenUpload && !autoUploadConsumedRef.current) {
+      autoUploadConsumedRef.current = true;
+      setShowUploadStatic(true);
+    }
+  }, [autoOpenUpload]);
+  // Same one-shot hand-off for "Generar datos de prueba" — open the manual
+  // table editor once on the freshly-created pipeline's first paint.
+  const autoManualConsumedRef = useRef(false);
+  useEffect(() => {
+    if (autoOpenManualTable && !autoManualConsumedRef.current) {
+      autoManualConsumedRef.current = true;
+      setShowManualTable(true);
+    }
+  }, [autoOpenManualTable]);
   const [colorGroups, setColorGroups] = useState<ColorGroup[]>(initialSpec.colorGroups ?? []);
   const [activeColorGroupId, setActiveColorGroupId] = useState<string | null>(null);
+  // Ids hidden via "Hide nodes" (a node's downstream). Source of truth
+  // for the hidden set + the "Show N hidden nodes" pill; node.hidden is
+  // the matching ReactFlow render flag, re-applied from this on mount.
+  const [hiddenNodeIds, setHiddenNodeIds] = useState<string[]>(initialSpec.hiddenNodeIds ?? []);
+  // Checkpointed node ids (transform/split/join/model). Drives the flag
+  // badge via CheckpointContext; toggled from the artifact menu.
+  const [checkpointNodeIds, setCheckpointNodeIds] = useState<string[]>(initialSpec.checkpointNodeIds ?? []);
+  const checkpointSet = useMemo(() => new Set(checkpointNodeIds), [checkpointNodeIds]);
+  // Per-node checkpoint strategy (the storage tier). Sparse map persisted
+  // in spec; drives the flag badge tooltip + the modal's pre-selection.
+  const [checkpointStrategies, setCheckpointStrategies] = useState<Record<string, CheckpointStrategy>>(initialSpec.checkpointStrategies ?? {});
+  const checkpointStrategyMap = useMemo(
+    () => new Map(Object.entries(checkpointStrategies)) as Map<string, CheckpointStrategy>,
+    [checkpointStrategies],
+  );
+  const setCheckpointStrategy = useCallback((nodeId: string, strategy: CheckpointStrategy) => {
+    setCheckpointStrategies((prev) => ({ ...prev, [nodeId]: strategy }));
+  }, []);
 
   // nodeId → group color, derived from the legend groups' nodeIds. Drives
   // both the per-node paint (below) and the "Color nodes" menu's check.
@@ -711,6 +905,8 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
   const [renameTarget, setRenameTarget] = useState<{ nodeId: string; name: string } | null>(null);
   // Dataset ▸ Read mode ▸ Example help modal.
   const [readModeExampleOpen, setReadModeExampleOpen] = useState(false);
+  // Node whose Checkpoint ▸ Configure strategy modal is open (UI-only).
+  const [checkpointStrategyNodeId, setCheckpointStrategyNodeId] = useState<string | null>(null);
   const [bottomExpanded, setBottomExpanded] = useState(true);
   const [bottomTab, setBottomTab] = useState<ActiveBottomTab>({ kind: 'selection' });
 
@@ -1047,6 +1243,17 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
     return buildOperatorData(sel[0]);
   }, [nodes]);
 
+  // Selected media_set artifact → the bottom panel renders its Selection
+  // preview (tabular ↔ media switcher). Same single-selection gate as the
+  // others so the surfaces never fight.
+  const selectedMediaSetData = useMemo<{ id: string; data: PipelineMediaSetNodeData } | null>(() => {
+    const sel = nodes.filter((n) => n.selected);
+    if (sel.length !== 1) return null;
+    const node = sel[0];
+    if (node.type !== 'media_set') return null;
+    return { id: node.id, data: node.data as PipelineMediaSetNodeData };
+  }, [nodes]);
+
   // Nodes whose preview is UNAVAILABLE (Foundry parity): a trained model
   // and everything DOWNSTREAM of it. Once data flows through a model its
   // values exist only after a deploy-time inference run, so the canvas
@@ -1103,10 +1310,14 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
     // is design-time-computable) — never fetched, since no datasets row
     // exists for it until deploy. Skip those ids so a downstream output
     // sourcing a model doesn't 404 the schema endpoint.
-    const modelProducedIds = new Set(
+    // Ids whose schema is seeded LOCALLY (no datasets row until deploy):
+    // a model's predictions output and a media set's produced output. Skip
+    // them from the server fetch so a downstream artifact sourcing one
+    // doesn't 404 the schema endpoint.
+    const localSeededIds = new Set(
       nodes
-        .filter((n) => n.type === 'model')
-        .map((n) => (n.data as PipelineModelNodeData | undefined)?.producedDatasetId)
+        .filter((n) => n.type === 'model' || n.type === 'media_set')
+        .map((n) => (n.data as { producedDatasetId?: string } | undefined)?.producedDatasetId)
         .filter((id): id is string => !!id),
     );
     const need: string[] = [];
@@ -1122,7 +1333,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
         // like every other artifact, not a bespoke fetch.
         sid = resolveModelUpstreamDatasetId(n.id, nodes, edges);
       }
-      if (!sid || seen.has(sid) || modelProducedIds.has(sid)) continue;
+      if (!sid || seen.has(sid) || localSeededIds.has(sid)) continue;
       seen.add(sid);
       if (!upstreamSchemasRef.current.has(sid)) need.push(sid);
     }
@@ -1277,6 +1488,34 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
       return next ?? prev;
     });
   }, [nodes, modelOutputCols]);
+
+  // ── Seed each media set's fixed OUTPUT schema into the upstream cache ──
+  // A media set produces a fixed 4-column dataset (media_reference /
+  // media_item_rid / timestamp / path). Seed it under producedDatasetId — the
+  // id downstream artifacts wire to — so a transform/split/join chained off a
+  // media set reads its columns at design-time, exactly like the model seed
+  // above. The same SSOT (MEDIA_SET_SCHEMA) feeds the media-set-output row.
+  useEffect(() => {
+    setUpstreamSchemas((prev) => {
+      let next: Map<string, SchemaColumn[]> | null = null;
+      for (const n of nodes) {
+        if (n.type !== 'media_set') continue;
+        const d = n.data as PipelineMediaSetNodeData | undefined;
+        const producedId = d?.producedDatasetId;
+        if (!producedId) continue;
+        // Media set → fixed 4-col schema; unstructured → the file's parsed
+        // columns (or empty = "No schema").
+        const schema = (d?.kind === 'unstructured' || d?.kind === 'manual'
+          ? (d.schema ?? [])
+          : MEDIA_SET_SCHEMA) as SchemaColumn[];
+        const existing = prev.get(producedId);
+        if (existing && JSON.stringify(existing) === JSON.stringify(schema)) continue;
+        if (!next) next = new Map(prev);
+        next.set(producedId, schema);
+      }
+      return next ?? prev;
+    });
+  }, [nodes]);
 
   // ── Live model-input validation → node.data.inputIssues ───────────
   // Compute each connected model node's issues from its signature +
@@ -1563,6 +1802,13 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
       if (!d) return null;
       return { nodeId: node.id, label: d.name || 'Output', variant: 'output' };
     }
+    if (node.type === 'media_set') {
+      const d = node.data as PipelineMediaSetNodeData | undefined;
+      if (!d) return null;
+      const label = d.name || (d.kind === 'manual' ? 'Manually entered table' : d.kind === 'unstructured' ? 'Unstructured dataset' : 'Media set');
+      const variant = d.kind === 'manual' ? 'manual' as const : d.kind === 'unstructured' ? 'unstructured' as const : 'media_set' as const;
+      return { nodeId: node.id, label, variant };
+    }
     return null;
   }, [nodes]);
 
@@ -1588,6 +1834,13 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
           // Source — render the integration's brand logo (PipelineSourceNode
           // uses next/image); `icon`/`color` are the fallback if logo is absent.
           out.push({ id: node.id, label: d.connectorName || d.integrationName || 'Source', variant: 'source', icon: 'data-connection', color: '#0EA5E9', logo: d.logo || undefined });
+          break;
+        }
+        case 'media_set': {
+          const d = node.data as PipelineMediaSetNodeData | undefined;
+          if (!d) break;
+          const datasetLike = d.kind === 'unstructured' || d.kind === 'manual';
+          out.push({ id: node.id, label: d.name || (d.kind === 'manual' ? 'Manually entered table' : d.kind === 'unstructured' ? 'Unstructured dataset' : 'Media set'), variant: 'media_set', icon: datasetLike ? 'th' : 'media', color: d.kind === 'manual' ? '#2D8659' : d.kind === 'unstructured' ? '#5c7080' : '#2d72d2' });
           break;
         }
         case 'pipeline_split': {
@@ -1644,14 +1897,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
   // preview reflects the latest artifact state, not a snapshot frozen
   // at pin time. Returns null if the pin's target no longer exists —
   // the stale-cleanup effect below uses this to auto-close.
-  const activePinnedResolution = useMemo<
-    | { kind: 'dataset'; datasetId: string; displayName?: string; hideAbout?: boolean }
-    | { kind: 'split'; data: PipelineSplitNodeData }
-    | { kind: 'operator'; data: OperatorPreviewData }
-    | { kind: 'unavailable' }
-    | { kind: 'missing' }
-    | null
-  >(() => {
+  const activePinnedResolution = useMemo<PinnedResolution>(() => {
     if (bottomTab.kind !== 'pinned') return null;
     const pin = pinnedTabs.find((p) => p.pinId === bottomTab.pinId);
     if (!pin) return { kind: 'missing' };
@@ -1662,6 +1908,10 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
     if (node.type === 'pipeline_split') {
       const d = node.data as PipelineSplitNodeData | undefined;
       return d ? { kind: 'split', data: d } : { kind: 'missing' };
+    }
+    if (node.type === 'media_set') {
+      const d = node.data as PipelineMediaSetNodeData | undefined;
+      return d ? { kind: 'media_set', nodeId: node.id, data: d } : { kind: 'missing' };
     }
     // dataset + output preview as a full-width dataset (the content, no deploy).
     const datasetPreview = previewDatasetForNode(node);
@@ -1769,6 +2019,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
       n.selected && (
         n.type === 'dataset'
         || (n.type === 'model' && !!(n.data as PipelineModelNodeData | undefined)?.producedDatasetId)
+        || (n.type === 'media_set' && !!(n.data as PipelineMediaSetNodeData | undefined)?.producedDatasetId)
       )),
     [nodes],
   );
@@ -1787,54 +2038,27 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
     if (!joinMode) return null;
     for (const n of nodes) {
       if (!n.selected) continue;
-
-      if (n.type === 'dataset') {
-        const data = n.data as PipelineDatasetNodeData | undefined;
-        if (!data?.datasetId) continue;
-        if (data.datasetId === joinMode.left.id) continue;
-        const display = data.schema ? `"${data.schema}"."${data.table}"` : data.table;
-        return { id: data.datasetId, display, kind: 'dataset' };
-      }
-
-      if (n.type === 'transform_path') {
-        const data = n.data as PipelineTransformPathNodeData | undefined;
-        const dsId = data?.outputDatasetId;
-        if (!dsId || dsId === joinMode.left.id) continue;
-        return { id: dsId, display: data?.name ?? 'Transform path', kind: 'transform_path' };
-      }
-
-      if (n.type === 'pipeline_join') {
-        const data = n.data as PipelineJoinNodeData | undefined;
-        const dsId = data?.outputDatasetId;
-        if (!dsId || dsId === joinMode.left.id) continue;
-        return { id: dsId, display: data?.name ?? 'Join', kind: 'pipeline_join' };
-      }
-
-      if (n.type === 'pipeline_split') {
-        const data = n.data as PipelineSplitNodeData | undefined;
-        if (!data) continue;
-        const dsId = joinSplitBranch === 'matched'
-          ? data.matchedOutputDatasetId
-          : data.unmatchedOutputDatasetId;
-        if (!dsId || dsId === joinMode.left.id) continue;
-        const branchLabel = joinSplitBranch === 'matched' ? 'True' : 'False';
-        return {
-          id: dsId,
-          display: `${data.name} · ${branchLabel}`,
-          kind: 'pipeline_split',
-          sourceHandle: joinSplitBranch,
-        };
-      }
-
-      if (n.type === 'model') {
-        const data = n.data as PipelineModelNodeData | undefined;
-        const dsId = data?.producedDatasetId;
-        if (!dsId || dsId === joinMode.left.id) continue;
-        return { id: dsId, display: data?.modelName ?? 'Model', kind: 'model' };
-      }
+      const entry = resolveJoinEntry(n, joinSplitBranch);
+      if (!entry || entry.id === joinMode.left.id) continue;
+      return entry;
     }
     return null;
   }, [joinMode, nodes, joinSplitBranch]);
+
+  // A selected operator (transform / split / join) that resolves to nothing is
+  // "not applied yet" — it has no output schema or data to join against. Surface
+  // the reason in the Right slot instead of a silent no-op when the user clicks it.
+  const joinRightBlocked = useMemo<string | null>(() => {
+    if (!joinMode || joinRight) return null;
+    for (const n of nodes) {
+      if (!n.selected) continue;
+      if (n.type !== 'transform_path' && n.type !== 'pipeline_join' && n.type !== 'pipeline_split') continue;
+      if (resolveJoinEntry(n, joinSplitBranch)) continue;
+      const d = n.data as { name?: string } | undefined;
+      return d?.name ?? 'this artifact';
+    }
+    return null;
+  }, [joinMode, joinRight, nodes, joinSplitBranch]);
   const [sourceDataModal, setSourceDataModal] = useState<{
     nodeId: string;
     credentialId: string | null;
@@ -2092,35 +2316,69 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
   // datasets row is only minted on first downstream use (here) — then
   // reused + filled on deploy. No-op for a non-model source. Idempotent:
   // both this ref and the endpoint dedupe, so repeated opens cost nothing.
-  const ensuredModelRowsRef = useRef<Set<string>>(new Set());
-  const ensureModelRowIfNeeded = useCallback(async (datasetId: string): Promise<void> => {
+  const ensuredUpstreamRowsRef = useRef<Set<string>>(new Set());
+  // Materialise the schema-only datasets row a DB-backed downstream artifact
+  // (transform/split/join) needs to point its source_dataset_id at. Two leaf
+  // sources have no datasets row until deploy — a model's predictions and a
+  // media set's output — so both lazily ensure one here, idempotently, before
+  // a downstream view fetches the source schema server-side.
+  const ensureUpstreamRowIfNeeded = useCallback(async (datasetId: string): Promise<void> => {
     if (!datasetId) return;
     const match = findSourceNode(nodesRef.current, datasetId);
-    if (!match || match.node.type !== 'model') return;
-    const md = match.node.data as PipelineModelNodeData | undefined;
-    if (!md?.producedDatasetId) return;
+    if (!match) return;
+    const node = match.node;
+    if (node.type !== 'model' && node.type !== 'media_set') return;
+    // An IMPORTED media set / unstructured dataset already has a fully-
+    // materialised, first-class backing dataset at producedDatasetId. Never
+    // ensure (nor, on delete, clean up) a schema-only row over it: that would
+    // clobber its schema and drop the original Project & Files artifact.
+    if (node.type === 'media_set' && (node.data as PipelineMediaSetNodeData | undefined)?.imported) return;
     const schema = upstreamSchemasRef.current.get(datasetId) ?? [];
-    // Dedup by id + schema shape (not id alone) so a re-ensure fires when
-    // the model's upstream/signature changed — the endpoint refreshes the
-    // row's schema, keeping the design-time row in step with the contract.
+    // Dedup by id + schema shape (not id alone) so a re-ensure fires when the
+    // source's schema changed — the endpoint refreshes the row's schema,
+    // keeping the design-time row in step.
     const key = `${datasetId}:${schema.map((c) => `${c.name}:${c.type}`).join(',')}`;
-    if (ensuredModelRowsRef.current.has(key)) return;
-    ensuredModelRowsRef.current.add(key);
+    if (ensuredUpstreamRowsRef.current.has(key)) return;
+    ensuredUpstreamRowsRef.current.add(key);
+    const fail = () => ensuredUpstreamRowsRef.current.delete(key);
     try {
-      const r = await fetch(`/api/pipelines/${pipeline.id}/model-output`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          producedDatasetId: md.producedDatasetId,
-          modelNodeId: match.node.id,
-          modelId: md.modelId,
-          name: `${md.modelName || 'Model'} predictions`,
-          schema,
-        }),
-      });
-      if (!r.ok) ensuredModelRowsRef.current.delete(key);
+      let r: Response;
+      if (node.type === 'model') {
+        const md = node.data as PipelineModelNodeData | undefined;
+        if (!md?.producedDatasetId) { fail(); return; }
+        r = await fetch(`/api/pipelines/${pipeline.id}/model-output`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            producedDatasetId: md.producedDatasetId,
+            modelNodeId: node.id,
+            modelId: md.modelId,
+            name: `${md.modelName || 'Model'} predictions`,
+            schema,
+          }),
+        });
+      } else {
+        const d = node.data as PipelineMediaSetNodeData | undefined;
+        if (!d?.producedDatasetId) { fail(); return; }
+        // Manual tables are fully materialised (schema + rows) at Apply by the
+        // manual-table endpoint — nothing to ensure here.
+        if (d.kind === 'manual') return;
+        const unstructured = d.kind === 'unstructured';
+        r = await fetch(`/api/pipelines/${pipeline.id}/media-set-output`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            producedDatasetId: d.producedDatasetId,
+            mediaSetNodeId: node.id,
+            name: d.name,
+            service: unstructured ? 'unstructured_dataset' : 'media_set',
+            schema: unstructured ? (d.schema ?? []) : MEDIA_SET_SCHEMA,
+          }),
+        });
+      }
+      if (!r.ok) fail();
     } catch {
-      ensuredModelRowsRef.current.delete(key);
+      fail();
     }
   }, [pipeline.id]);
 
@@ -2138,6 +2396,9 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
       } else if (n.type === 'model') {
         const d = n.data as PipelineModelNodeData | undefined;
         if (d?.producedDatasetId) return d.producedDatasetId;
+      } else if (n.type === 'media_set') {
+        const d = n.data as PipelineMediaSetNodeData | undefined;
+        if (d?.producedDatasetId) return d.producedDatasetId;
       }
     }
     return null;
@@ -2146,21 +2407,24 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
   const handleOpenTransform = useCallback(() => {
     const datasetId = selectedSourceDataset();
     if (!datasetId) return;
+    // Ensure the schema-only row exists for leaf sources (model / media set)
+    // so the transform Apply has a real source_dataset_id to compile against.
+    void ensureUpstreamRowIfNeeded(datasetId);
     lastSavedSnapshotRef.current = '[]';
     dirtyRef.current = false;
     setEditingTransformPathId(null);
     setEditingWidgets([]);
     setTransformDatasetId(datasetId);
-  }, [selectedSourceDataset]);
+  }, [selectedSourceDataset, ensureUpstreamRowIfNeeded]);
 
   const handleOpenSplit = useCallback(async () => {
     const datasetId = selectedSourceDataset();
     if (!datasetId) return;
     // Await so the model's predictions row exists before the split view
     // mounts and fetches its source schema (avoids a 404/empty editor).
-    await ensureModelRowIfNeeded(datasetId);
+    await ensureUpstreamRowIfNeeded(datasetId);
     setSplitDatasetId(datasetId);
-  }, [selectedSourceDataset, ensureModelRowIfNeeded]);
+  }, [selectedSourceDataset, ensureUpstreamRowIfNeeded]);
 
   // Top-toolbar "Model" — mirrors Transform/Split/Join: open the model
   // select prompt anchored on the selected source (dataset or another
@@ -2170,9 +2434,10 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
   const handleOpenModel = useCallback(() => {
     const datasetId = selectedSourceDataset();
     if (!datasetId) return;
+    void ensureUpstreamRowIfNeeded(datasetId);
     setHoverIslandOpenId(null);
     setModelSelect({ anchorDatasetId: datasetId });
-  }, [selectedSourceDataset]);
+  }, [selectedSourceDataset, ensureUpstreamRowIfNeeded]);
 
   // Phase H.3 — ask Claude Haiku to fill in the params for a widget
   // given a free-text user prompt + the input dataset's schema.
@@ -2255,7 +2520,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
     }
     // If the source is a model's predictions output, materialise its
     // schema-only row first so the create + /apply below resolve it.
-    await ensureModelRowIfNeeded(inputDatasetId);
+    await ensureUpstreamRowIfNeeded(inputDatasetId);
 
     // @contract: C8 — pre-emptive guard against the auto-save racing
     // this commit. /apply persists widget_snapshot itself, so any
@@ -2382,6 +2647,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
           ? (d.unmatchedOutputDatasetId as string | undefined) ?? null
           : (d.matchedOutputDatasetId as string | undefined) ?? null;
         case 'model':          return (d.producedDatasetId as string | undefined) ?? null;
+        case 'media_set':      return (d.producedDatasetId as string | undefined) ?? null;
         default:               return null;
       }
     },
@@ -2410,12 +2676,13 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
       bTargetHandle: (edge.targetHandle as string | null | undefined) ?? null,
     });
     // Open a fresh transform editor on A's output (mirror openTransformForDataset).
+    void ensureUpstreamRowIfNeeded(aDatasetId);
     lastSavedSnapshotRef.current = '[]';
     dirtyRef.current = false;
     setEditingTransformPathId(null);
     setEditingWidgets([]);
     setTransformDatasetId(aDatasetId);
-  }, [nodeOutputDatasetId]);
+  }, [nodeOutputDatasetId, ensureUpstreamRowIfNeeded]);
   useEffect(() => { edgeInsertRef.current = handleEdgeInsert; }, [handleEdgeInsert]);
 
   const repointDownstream = useCallback(async (
@@ -2576,23 +2843,15 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
   const handleOpenJoin = useCallback(() => {
     for (const n of nodesRef.current) {
       if (!n.selected) continue;
-      if (n.type === 'dataset') {
-        const data = n.data as PipelineDatasetNodeData | undefined;
-        if (data?.datasetId) {
-          const display = data.schema ? `"${data.schema}"."${data.table}"` : data.table;
-          setJoinMode({ left: { id: data.datasetId, display, kind: 'dataset' } });
-          return;
-        }
-      } else if (n.type === 'model') {
-        const data = n.data as PipelineModelNodeData | undefined;
-        if (data?.producedDatasetId) {
-          void ensureModelRowIfNeeded(data.producedDatasetId);
-          setJoinMode({ left: { id: data.producedDatasetId, display: data.modelName || 'Model', kind: 'model' } });
-          return;
-        }
-      }
+      // Left defaults a split to its True (matched) branch; the prompt lets the
+      // user flip it on the Right. Every other kind resolves to its one output.
+      const entry = resolveJoinEntry(n, 'matched');
+      if (!entry) continue;
+      void ensureUpstreamRowIfNeeded(entry.id);
+      setJoinMode({ left: entry });
+      return;
     }
-  }, [ensureModelRowIfNeeded]);
+  }, [ensureUpstreamRowIfNeeded]);
 
   const findSourceNodeData = useCallback((sourceNodeId: string): PipelineSourceNodeData | null => {
     const n = nodesRef.current.find((node) => node.id === sourceNodeId);
@@ -2613,7 +2872,8 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
     kind: PipelineOutputKind,
     sourceNodeId: string,
     datasetId: string,
-  ) => {
+    name?: string,
+  ): string => {
     const sourceNode = nodesRef.current.find((n) => n.id === sourceNodeId);
     const anchor = sourceNode
       ? { x: sourceNode.position.x + 320, y: sourceNode.position.y }
@@ -2628,6 +2888,9 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
     // nodes don't need a sourceHandle. Resolve via the shared lookup
     // so the wiring stays consistent with the artifact descriptors.
     const sourceMatch = findSourceNode(nodesRef.current, datasetId);
+    // Leaf sources (model / media set) only have a schema-only row once
+    // ensured — do it so the output's preview + deploy resolve the source.
+    void ensureUpstreamRowIfNeeded(datasetId);
     const node: Node = {
       id: outputId,
       type: 'pipeline_output',
@@ -2635,7 +2898,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
       data: {
         outputId,
         kind,
-        name: makeDefaultOutputName(kind),
+        name: name ?? makeDefaultOutputName(kind),
         sourceDatasetId: datasetId,
         status: 'pending',
       } satisfies PipelineOutputNodeData,
@@ -2655,7 +2918,8 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
     // subsequent double-click of the canvas node, matching how
     // transform / split / join editors are reached.
     setHoverIslandOpenId(null);
-  }, [setNodes, setEdges]);
+    return outputId;
+  }, [setNodes, setEdges, ensureUpstreamRowIfNeeded]);
 
   // Drop the chosen model as a node wired to the launching artifact.
   // The model node lives purely in spec.nodes (no DB row) — the 400ms
@@ -2764,14 +3028,15 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
       // reads `transform_paths.widget_snapshot` directly from BD.
       // Pre-marking the empty draft as "saved" prevents the auto-saver
       // from echoing it back on mount.
+      void ensureUpstreamRowIfNeeded(datasetId);
       lastSavedSnapshotRef.current = '[]';
       dirtyRef.current = false;
       setEditingTransformPathId(null);
       setEditingWidgets([]);
       setTransformDatasetId(datasetId);
     },
-    openSplitForDataset:     async (datasetId) => { await ensureModelRowIfNeeded(datasetId); setSplitDatasetId(datasetId); },
-    openJoinForDataset:      (entry) => { void ensureModelRowIfNeeded(entry.id); setJoinMode({ left: entry }); },
+    openSplitForDataset:     async (datasetId) => { await ensureUpstreamRowIfNeeded(datasetId); setSplitDatasetId(datasetId); },
+    openJoinForDataset:      (entry) => { void ensureUpstreamRowIfNeeded(entry.id); setJoinMode({ left: entry }); },
     openOutputForDataset:    (_datasetId) => { /* TODO: open output builder */ },
     // Output-type creators — spawn a `pipeline_output` node + the
     // edge connecting it to the upstream dataset. The output node
@@ -2780,8 +3045,9 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
     // refreshes restore the artefact.
     createDatasetOutput:    (sourceNodeId, datasetId) => spawnOutputNode('dataset', sourceNodeId, datasetId),
     createObjectTypeOutput: (sourceNodeId, datasetId) => spawnOutputNode('object_type', sourceNodeId, datasetId),
-    createModelForDataset:  (datasetId) => { setHoverIslandOpenId(null); setModelSelect({ anchorDatasetId: datasetId }); },
+    createModelForDataset:  (datasetId) => { void ensureUpstreamRowIfNeeded(datasetId); setHoverIslandOpenId(null); setModelSelect({ anchorDatasetId: datasetId }); },
     explainForDataset:      () => { setHoverIslandOpenId(null); setExplainOpen(true); },
+    editManualTable:        (manualNodeId) => { setHoverIslandOpenId(null); setEditingManualNodeId(manualNodeId); setShowManualTable(true); },
     openObjectTypeBuilder: (outputNodeId) => {
       const n = nodesRef.current.find((node) => node.id === outputNodeId);
       if (!n || n.type !== 'pipeline_output') return;
@@ -2889,7 +3155,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
         initialMappings: md.inputMappings ?? {},
       });
     },
-  }), [findSourceNodeData, setNodes, spawnOutputNode, ensureModelRowIfNeeded]);
+  }), [findSourceNodeData, setNodes, spawnOutputNode, ensureUpstreamRowIfNeeded]);
 
   const initialSpecRef = useRef(initialSpec);
   const skipFirstSaveRef = useRef(true);
@@ -2927,9 +3193,28 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
   const latestColorGroupsRef = useRef(colorGroups);
   useEffect(() => { latestColorGroupsRef.current = colorGroups; }, [colorGroups]);
   const lastSavedColorGroupsRef = useRef<string>(JSON.stringify(initialSpec.colorGroups ?? []));
+  const latestHiddenNodeIdsRef = useRef(hiddenNodeIds);
+  useEffect(() => { latestHiddenNodeIdsRef.current = hiddenNodeIds; }, [hiddenNodeIds]);
+  const lastSavedHiddenNodeIdsRef = useRef<string>(JSON.stringify(initialSpec.hiddenNodeIds ?? []));
+  const latestCheckpointNodeIdsRef = useRef(checkpointNodeIds);
+  useEffect(() => { latestCheckpointNodeIdsRef.current = checkpointNodeIds; }, [checkpointNodeIds]);
+  const lastSavedCheckpointNodeIdsRef = useRef<string>(JSON.stringify(initialSpec.checkpointNodeIds ?? []));
+  const latestCheckpointStrategiesRef = useRef(checkpointStrategies);
+  useEffect(() => { latestCheckpointStrategiesRef.current = checkpointStrategies; }, [checkpointStrategies]);
+  const lastSavedCheckpointStrategiesRef = useRef<string>(JSON.stringify(initialSpec.checkpointStrategies ?? {}));
 
   const existingDatasetIds = useMemo(
-    () => nodes.filter((n) => n.type === 'dataset').map((n) => n.id),
+    () => nodes.flatMap((n) => {
+      if (n.type === 'dataset') return [n.id];
+      // An imported media set / unstructured node already on the canvas excludes
+      // its backing dataset (= producedDatasetId, matched against a candidate's
+      // sourceId in the picker) so it can't be added twice.
+      if (n.type === 'media_set') {
+        const pid = (n.data as PipelineMediaSetNodeData | undefined)?.producedDatasetId;
+        return pid ? [pid] : [];
+      }
+      return [];
+    }),
     [nodes],
   );
 
@@ -2957,32 +3242,112 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
     });
   }, [setNodes]);
 
-  const handleAddDatasets = useCallback((datasets: SelectedDataset[]) => {
-    if (datasets.length === 0) { setShowAddData(false); return; }
-    setNodes((prev) => {
-      const baseX = 120;
-      const baseY = 120;
-      const stride = 110;
-      const startIndex = prev.length;
-      const additions: Node[] = datasets.map((d, i) => {
-        const { schema, table } = parseDatasetName(d.name);
-        return {
-          id: d.id,
-          type: 'dataset',
-          position: { x: baseX, y: baseY + (startIndex + i) * stride },
-          data: {
-            schema,
-            table,
-            columnCount: d.columnCount,
-            datasetId: d.datasetId,
-            sourceId: d.sourceId,
-          },
-        };
+  // Build a canvas node for an IMPORTED media set / unstructured dataset — the
+  // SAME first-class artifact kind the upload-from-computer flow spawns
+  // (type:'media_set', discriminated by data.kind), but reading its EXISTING
+  // backing dataset. Fetches the manifest so the node carries real items + image
+  // thumbnails, and points producedDatasetId at the real dataset (marked
+  // `imported` so the canvas never re-materialises or cleans it up).
+  const buildImportedFileBackedNode = useCallback(async (
+    d: SelectedDataset,
+  ): Promise<{ node: Node; preview: Array<{ name: string; size: number; type: string; url?: string }> | null } | null> => {
+    const datasetId = d.datasetId;
+    if (!datasetId) return null;
+    let record: any = null;
+    let rows: Array<{ data: any }> = [];
+    try {
+      const r = await fetch(`/api/datasets?datasetId=${encodeURIComponent(datasetId)}&rows=true&pageSize=500`);
+      if (r.ok) { const j = await r.json(); record = j.dataset ?? null; rows = Array.isArray(j.rows) ? j.rows : []; }
+    } catch { /* best-effort: the node still spawns from metadata */ }
+
+    const items: Array<{ name: string; size: number; type: string }> = [];
+    const preview: Array<{ name: string; size: number; type: string; url?: string }> = [];
+    for (const row of rows) {
+      const rd = row?.data ?? {};
+      const path = typeof rd.path === 'string' ? rd.path : '';
+      if (!path) continue; // skip non-file rows (e.g. schema-applied data rows)
+      let bytes = 0;
+      let mime = 'application/octet-stream';
+      try {
+        const ref = typeof rd.media_reference === 'string' ? JSON.parse(rd.media_reference) : rd.media_reference;
+        bytes = Number(ref?.bytes) || 0;
+        mime = ref?.mimeType || mime;
+      } catch { /* defaults */ }
+      items.push({ name: path, size: bytes, type: mime });
+      preview.push({
+        name: path, size: bytes, type: mime,
+        url: mime.startsWith('image/') && rd.media_item_rid
+          ? `/api/projects/media-set/item?datasetId=${encodeURIComponent(datasetId)}&rid=${encodeURIComponent(String(rd.media_item_rid))}`
+          : undefined,
       });
+    }
+
+    const createdAt = (record?.created_at as string | undefined) || new Date().toISOString();
+    const schemaApplied = record?.content_type === 'table';
+    const nodeData: PipelineMediaSetNodeData = d.type === 'media_set'
+      ? {
+          name: d.name, kind: 'media_set', imported: true,
+          schemaLabel: d.metadata?.schema_label as string | undefined,
+          multimodal: !!d.metadata?.multimodal,
+          items, createdAt, producedDatasetId: datasetId,
+        }
+      : {
+          name: d.name, kind: 'unstructured', imported: true,
+          schema: schemaApplied && Array.isArray(record?.schema)
+            ? record.schema.map((c: any) => ({ name: c.name, type: c.type, nullable: c.nullable ?? true }))
+            : undefined,
+          items, createdAt, producedDatasetId: datasetId,
+        };
+    return {
+      node: { id: `media_set-${crypto.randomUUID()}`, type: 'media_set', position: { x: 0, y: 0 }, data: nodeData } as Node,
+      preview: preview.length ? preview : null,
+    };
+  }, []);
+
+  const handleAddDatasets = useCallback(async (datasets: SelectedDataset[]) => {
+    if (datasets.length === 0) { setShowAddData(false); return; }
+    setShowAddData(false);
+    const baseX = 120;
+    const baseY = 120;
+    const stride = 110;
+
+    // media set / unstructured dataset adopt their OWN artifact kind (a media_set
+    // node) reading their existing backing dataset; everything else is a plain
+    // dataset source node.
+    const built = await Promise.all(datasets.map(async (d) => {
+      if (d.type === 'media_set' || d.type === 'unstructured_dataset') {
+        return await buildImportedFileBackedNode(d);
+      }
+      const { schema, table } = parseDatasetName(d.name);
+      const node: Node = {
+        id: d.id,
+        type: 'dataset',
+        position: { x: 0, y: 0 },
+        data: {
+          schema,
+          table,
+          columnCount: d.columnCount,
+          datasetId: d.datasetId,
+          sourceId: d.sourceId,
+          ...(isIntermediateMetadata(d.metadata) ? { intermediate: true } : {}),
+        },
+      };
+      return { node, preview: null as Array<{ name: string; size: number; type: string; url?: string }> | null };
+    }));
+
+    const valid = built.filter(Boolean) as Array<{ node: Node; preview: Array<{ name: string; size: number; type: string; url?: string }> | null }>;
+    if (valid.length === 0) return;
+    setNodes((prev) => {
+      const startIndex = prev.length;
+      const additions = valid.map((b, i) => ({
+        ...b.node,
+        position: { x: baseX, y: baseY + (startIndex + i) * stride },
+      }));
       return [...prev, ...additions];
     });
-    setShowAddData(false);
-  }, [setNodes]);
+    // Seed session thumbnails for imported media sets, now that the nodes exist.
+    for (const b of valid) { if (b.preview) setMediaSetPreview(b.node.id, b.preview); }
+  }, [setNodes, buildImportedFileBackedNode]);
 
   // Rebuild a transform_path / join artifact server-side and place it on
   // the canvas: POST create → PATCH the widget snapshot → re-fetch the
@@ -3241,13 +3606,156 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
   // render/build time — see lib/pipelines/readMode.ts.
   const setNodeReadMode = useCallback((nodeId: string, mode: ReadMode) => {
     setNodes((prev) => prev.map((n) => {
-      if (n.id !== nodeId || n.type !== 'dataset') return n;
+      if (n.id !== nodeId || (n.type !== 'dataset' && n.type !== 'media_set')) return n;
       const data = { ...(n.data as PipelineDatasetNodeData) };
       if (mode === 'snapshot') delete (data as { defaultReadMode?: ReadMode }).defaultReadMode;
       else data.defaultReadMode = mode;
       return { ...n, data };
     }));
   }, [setNodes]);
+
+  // Spawn the media-set artifact for the Data Connection "Subir datos
+  // estáticos" upload. UI only — the node carries the chosen schema summary;
+  // materialising the actual files into the artifact is a follow-up.
+  const spawnMediaSetNode = useCallback((payload: { files: File[]; schemaLabel: string; multimodal: boolean }) => {
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const name = `Media set - ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+    const position = findFreePosition({ x: 280, y: 160 }, nodesRef.current);
+    const nodeId = `media_set-${crypto.randomUUID()}`;
+    const items = payload.files.map((f) => ({ name: f.name, size: f.size, type: f.type }));
+    // Session-scoped thumbnails for the "Display media" view (real images
+    // until reload; the bytes don't ride the spec).
+    setMediaSetPreview(nodeId, payload.files.map((f) => ({
+      name: f.name, size: f.size, type: f.type,
+      url: f.type.startsWith('image/') ? URL.createObjectURL(f) : undefined,
+    })));
+    const node = {
+      id: nodeId,
+      type: 'media_set',
+      position,
+      data: {
+        name,
+        kind: 'media_set',
+        schemaLabel: payload.schemaLabel,
+        multimodal: payload.multimodal,
+        items,
+        createdAt: d.toISOString(),
+        producedDatasetId: crypto.randomUUID(),
+      },
+    };
+    setNodes((prev) => [...prev, node]);
+  }, [setNodes]);
+
+  // "Upload to a new unstructured dataset" — spawns the SAME upload node type
+  // but rendered as a (grey, not-first-class) dataset artifact. Its schema is
+  // whatever the file carries (CSV/TSV header) or "No schema" for a photo /
+  // binary. Async: we parse the header before placing the node.
+  const spawnUnstructuredDatasetNode = useCallback(async (payload: { files: File[] }) => {
+    const schema = await detectUnstructuredSchema(payload.files[0]);
+    const now = new Date();
+    const name = `dataset-${now.toISOString()}`;
+    const position = findFreePosition({ x: 280, y: 160 }, nodesRef.current);
+    const nodeId = `media_set-${crypto.randomUUID()}`;
+    const items = payload.files.map((f) => ({ name: f.name, size: f.size, type: f.type }));
+    setMediaSetPreview(nodeId, payload.files.map((f) => ({
+      name: f.name, size: f.size, type: f.type,
+      url: f.type.startsWith('image/') ? URL.createObjectURL(f) : undefined,
+    })));
+    const node = {
+      id: nodeId,
+      type: 'media_set',
+      position,
+      data: {
+        name,
+        kind: 'unstructured',
+        schema: schema ?? undefined,
+        items,
+        createdAt: now.toISOString(),
+        producedDatasetId: crypto.randomUUID(),
+      },
+    };
+    setNodes((prev) => [...prev, node]);
+  }, [setNodes]);
+
+  // "Enter data manually" — Apply spawns a DELIBERATE, first-class dataset
+  // artifact (kind='manual') carrying the user-defined schema + typed rows,
+  // and persists it (schema + rows) via the manual-table endpoint so it's a
+  // real dataset read downstream by the standard source CTE. Rows also ride in
+  // data.manualRows for the instant bottom-panel preview.
+  const spawnManualTableNode = useCallback((table: ManualTableResult) => {
+    // Base types kept verbatim ('String'/'Integer'/…) so downstream SQL_CAST resolves.
+    const schema = table.columns.map((c) => ({ name: c.name, type: c.type, nullable: true }));
+    const manualRows = table.rows.map((r) => {
+      const o: Record<string, string> = {};
+      table.columns.forEach((c) => { o[c.name] = r[c.id] ?? ''; });
+      return o;
+    });
+    const producedDatasetId = crypto.randomUUID();
+    const nodeId = `media_set-${crypto.randomUUID()}`;
+    const position = findFreePosition({ x: 280, y: 160 }, nodesRef.current);
+    const node = {
+      id: nodeId,
+      type: 'media_set',
+      position,
+      data: {
+        name: table.name,
+        kind: 'manual',
+        schema,
+        manualRows,
+        createdAt: new Date().toISOString(),
+        producedDatasetId,
+      },
+    };
+    setNodes((prev) => [...prev, node]);
+    // Persist the artifact (schema + the authored rows) — fire-and-forget; the
+    // node stands on the canvas regardless and re-Apply (Edit) re-writes it.
+    void fetch(`/api/pipelines/${pipeline.id}/manual-table`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ producedDatasetId, manualNodeId: nodeId, name: table.name, schema, rows: manualRows }),
+    }).catch(() => { /* persistence retried on next Apply */ });
+  }, [setNodes, pipeline.id]);
+
+  // Edit flow — re-hydrate the editor from an existing manual node's data
+  // (schema → columns with session-local ids, manualRows → id-keyed rows).
+  const manualInitialFor = useCallback((nodeId: string): ManualTableResult | undefined => {
+    const node = nodesRef.current.find((n) => n.id === nodeId);
+    const d = node?.data as PipelineMediaSetNodeData | undefined;
+    if (!d) return undefined;
+    const schema = d.schema ?? [];
+    const columns = schema.map((c, i) => ({ id: `seed-${i}`, name: c.name, type: c.type }));
+    const rows = (d.manualRows ?? []).map((r) => {
+      const o: Record<string, string> = {};
+      schema.forEach((c, i) => { o[`seed-${i}`] = r[c.name] ?? ''; });
+      return o;
+    });
+    return { name: d.name, description: '', columns, rows };
+  }, []);
+
+  // Apply from the EDIT flow — update the node's schema/rows in place (keeping
+  // its producedDatasetId) and re-persist (the endpoint is idempotent under it).
+  const updateManualTableNode = useCallback((nodeId: string, table: ManualTableResult) => {
+    const node = nodesRef.current.find((n) => n.id === nodeId);
+    const producedDatasetId = (node?.data as PipelineMediaSetNodeData | undefined)?.producedDatasetId;
+    const schema = table.columns.map((c) => ({ name: c.name, type: c.type, nullable: true }));
+    const manualRows = table.rows.map((r) => {
+      const o: Record<string, string> = {};
+      table.columns.forEach((c) => { o[c.name] = r[c.id] ?? ''; });
+      return o;
+    });
+    setNodes((prev) => prev.map((n) => (
+      n.id === nodeId
+        ? { ...n, data: { ...(n.data as object), name: table.name, schema, manualRows } }
+        : n
+    )));
+    if (!producedDatasetId) return;
+    void fetch(`/api/pipelines/${pipeline.id}/manual-table`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ producedDatasetId, manualNodeId: nodeId, name: table.name, schema, rows: manualRows }),
+    }).catch(() => { /* persistence retried on next Apply */ });
+  }, [setNodes, pipeline.id]);
 
   const onConnect = useCallback(
     (params: Connection) => {
@@ -3334,7 +3842,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
       const producedId = md?.producedDatasetId;
       const materialised = !!producedId && (
         !!md.deployedAt
-        || [...ensuredModelRowsRef.current].some((k) => k.startsWith(`${producedId}:`))
+        || [...ensuredUpstreamRowsRef.current].some((k) => k.startsWith(`${producedId}:`))
       );
       if (producedId && materialised) {
         producedArtifact = { kind: 'dataset', id: producedId };
@@ -3343,6 +3851,17 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
         );
         if (!confirmed) return;
       }
+    } else if (node.type === 'media_set') {
+      // The media set's schema-only row (producedDatasetId) becomes a real
+      // datasets row once ensured this session for a DB-backed downstream.
+      // It's internal, browse-hidden scaffolding (INTERMEDIATE_SERVICES) with
+      // no user-visible rows — clean it up silently so it doesn't orphan in
+      // Files, no confirm needed.
+      const d = node.data as PipelineMediaSetNodeData;
+      const producedId = d?.producedDatasetId;
+      const materialised = !!producedId
+        && [...ensuredUpstreamRowsRef.current].some((k) => k.startsWith(`${producedId}:`));
+      if (producedId && materialised) producedArtifact = { kind: 'dataset', id: producedId };
     }
 
     // Resolve which transform_paths rows back this node. Single-row
@@ -3424,6 +3943,48 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
     const { nodeId } = contextMenu;
     setContextMenu(null);
     if (itemId === 'remove') { handleRemoveNode(nodeId); return; }
+    // Hide every artifact downstream of this node. `hideDownstream` is
+    // defined below; referenced here (not in this callback's deps) so it
+    // resolves at click time, avoiding a TDZ on the forward const.
+    if (itemId === 'hide-nodes') { hideDownstream(nodeId); return; }
+    // Checkpoint — toggle the node's flag badge. (The retention /
+    // materialisation strategy behind "Configure strategy" is forthcoming.)
+    if (itemId === 'mark-checkpoint') {
+      const wasCheckpoint = latestCheckpointNodeIdsRef.current.includes(nodeId);
+      setCheckpointNodeIds((prev) => wasCheckpoint
+        ? prev.filter((id) => id !== nodeId)
+        : [...prev, nodeId]);
+      // Unmarking drops the node's configured strategy so a re-mark
+      // starts at the default rather than resurrecting a stale tier.
+      if (wasCheckpoint) {
+        setCheckpointStrategies((prev) => {
+          if (!(nodeId in prev)) return prev;
+          const next = { ...prev };
+          delete next[nodeId];
+          return next;
+        });
+      }
+      return;
+    }
+    // Configure strategy → open the (UI-only) checkpoint strategy modal
+    // for this artifact.
+    if (itemId === 'configure-strategy') { setCheckpointStrategyNodeId(nodeId); return; }
+    // Collapse / expand the node's OWN color group — one toggling entry,
+    // same effect as the colors menu's per-color toggle. Routed through
+    // window events so this handler stays decoupled from the collapse
+    // handlers defined below.
+    if (itemId === 'collapse-colors') {
+      const group = nodeId.startsWith('cg-node-')
+        ? latestColorGroupsRef.current.find((g) => g.id === nodeId.slice('cg-node-'.length))
+        : latestColorGroupsRef.current.find((g) => g.nodeIds.includes(nodeId));
+      if (group && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(
+          group.collapsed ? EXPAND_GROUP_EVENT : COLLAPSE_GROUP_EVENT,
+          { detail: { groupId: group.id } },
+        ));
+      }
+      return;
+    }
     // Rename → pop the shared modal, pre-filled with the artifact's name.
     if (itemId === 'rename') {
       const node = nodesRef.current.find((n) => n.id === nodeId);
@@ -3436,9 +3997,33 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
       }
       return;
     }
-    // Open → jump to the Datasets app with this dataset selected.
+    // Open → for a first-class dataset, jump to the Datasets app. For a media
+    // set / unstructured upload node, open the dedicated DataAssetView gallery
+    // (kind-discriminated) for its backing artifact instead — same view
+    // Project & Files opens. A manual table is a first-class dataset, so it
+    // takes the Datasets-app path like any other dataset.
     if (itemId === 'open') {
       const node = nodesRef.current.find((n) => n.id === nodeId);
+      if (node?.type === 'media_set') {
+        const d = node.data as PipelineMediaSetNodeData;
+        const datasetId = d.producedDatasetId;
+        if (!datasetId) { toast.error('This artifact has no backing dataset yet — deploy the pipeline first.'); return; }
+        if (d.kind === 'manual') { onOpenDataset?.(datasetId); return; }
+        const viewKind = d.kind === 'unstructured' ? 'unstructured_dataset' : 'media_set';
+        // The node carries the dataset id but not its file_id (the gallery's
+        // breadcrumb / favorite / description key off the file). Resolve it
+        // from the backing dataset; the view still loads by datasetId if the
+        // lookup misses.
+        void (async () => {
+          let fileId: string | null = null;
+          try {
+            const res = await fetch(`/api/datasets?datasetId=${encodeURIComponent(datasetId)}`, { cache: 'no-store' });
+            if (res.ok) { const j = await res.json(); fileId = j?.dataset?.file_id ?? null; }
+          } catch { /* fall back to datasetId-only open */ }
+          onOpenMediaSet?.({ kind: viewKind, fileId, name: d.name, datasetId, projectId: pipeline.project_id });
+        })();
+        return;
+      }
       const datasetId = (node?.data as { datasetId?: string } | undefined)?.datasetId;
       if (datasetId) onOpenDataset?.(datasetId);
       return;
@@ -3488,10 +4073,14 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
       return;
     }
     // Actions ▸ Analyze in Jupyter → create/reuse a seeded notebook + open it.
+    // A dataset node carries `datasetId`; a media_set/unstructured node carries
+    // the backing id as `producedDatasetId` — fall back so the action works on
+    // both (the unstructured Actions list keeps Analyze in Jupyter).
     if (itemId === 'analyze-jupyter') {
       const node = nodesRef.current.find((n) => n.id === nodeId);
-      const d = node?.data as { datasetId?: string; table?: string } | undefined;
-      if (d?.datasetId) onAnalyzeInJupyter?.(d.datasetId, d.table ?? 'Untitled notebook');
+      const d = node?.data as { datasetId?: string; table?: string; producedDatasetId?: string; name?: string } | undefined;
+      const datasetId = d?.datasetId ?? d?.producedDatasetId;
+      if (datasetId) onAnalyzeInJupyter?.(datasetId, d?.table ?? d?.name ?? 'Untitled notebook');
       return;
     }
     // Actions ▸ Create new pipeline → seed this dataset as the new pipeline's
@@ -3504,6 +4093,16 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
           type: 'dataset',
           position: { x: 120, y: 120 },
           data: node.data as Record<string, unknown>,
+        });
+      } else if (node?.type === 'media_set' && (node.data as PipelineMediaSetNodeData | undefined)?.producedDatasetId) {
+        // Seed the media set / unstructured upload as the new pipeline's first
+        // node. Mark it imported so the new canvas treats producedDatasetId as
+        // the real backing artifact (never re-spawns a schema-only row over it).
+        onCreatePipelineWithDataset?.({
+          id: node.id,
+          type: 'media_set',
+          position: { x: 120, y: 120 },
+          data: { ...(node.data as Record<string, unknown>), imported: true },
         });
       }
       return;
@@ -3529,14 +4128,22 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
     // (self-contained browser action, no shell navigation).
     if (itemId === 'download-csv') {
       const node = nodesRef.current.find((n) => n.id === nodeId);
-      const d = node?.data as { datasetId?: string; table?: string } | undefined;
-      if (d?.datasetId) void downloadDatasetCsv(d.datasetId, d.table ?? 'dataset');
+      const d = node?.data as { datasetId?: string; table?: string; producedDatasetId?: string; name?: string } | undefined;
+      const datasetId = d?.datasetId ?? d?.producedDatasetId;
+      if (datasetId) void downloadDatasetCsv(datasetId, d?.table ?? d?.name ?? 'dataset');
       return;
     }
     // Actions ▸ Explore in canvas → open the data-lineage canvas as an unsaved
     // sheet with this dataset placed as a node.
     if (itemId === 'explore-canvas') {
       const node = nodesRef.current.find((n) => n.id === nodeId);
+      if (node?.type === 'media_set') {
+        const d = node.data as PipelineMediaSetNodeData;
+        if (d.producedDatasetId) {
+          onExploreInCanvas?.({ datasetId: d.producedDatasetId, table: d.name || 'dataset', columnCount: d.schema?.length });
+        }
+        return;
+      }
       const d = node?.data as { datasetId?: string; table?: string; schema?: string; columnCount?: number } | undefined;
       if (d?.datasetId) {
         onExploreInCanvas?.({ datasetId: d.datasetId, table: d.table ?? 'dataset', schema: d.schema, columnCount: d.columnCount });
@@ -3565,7 +4172,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
       }
       return;
     }
-  }, [contextMenu, handleRemoveNode, handleDuplicateNode, onOpenDataset, onAnalyzeInJupyter, onCreatePipelineWithDataset, onCreateObjectType, onExploreInCanvas, onTrainInStudio, pipeline.project_id, colorGroups]);
+  }, [contextMenu, handleRemoveNode, handleDuplicateNode, onOpenDataset, onOpenMediaSet, onAnalyzeInJupyter, onCreatePipelineWithDataset, onCreateObjectType, onExploreInCanvas, onTrainInStudio, pipeline.project_id, colorGroups]);
 
   // Pressing Delete/Backspace removes any selected nodes — keyboard parity
   // with the right-click action. Routes through the same artifact-aware
@@ -3616,11 +4223,17 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
     const importedModelsJson = JSON.stringify(importableModels);
     const fileTreeJson = JSON.stringify(fileTree);
     const colorGroupsJson = JSON.stringify(colorGroups);
+    const hiddenNodeIdsJson = JSON.stringify(hiddenNodeIds);
+    const checkpointNodeIdsJson = JSON.stringify(checkpointNodeIds);
+    const checkpointStrategiesJson = JSON.stringify(checkpointStrategies);
     if (
       nodesEqualForSave(lastSavedNodesRef.current, nextSerialized) &&
       importedModelsJson === lastSavedImportedModelsRef.current &&
       fileTreeJson === lastSavedFileTreeRef.current &&
-      colorGroupsJson === lastSavedColorGroupsRef.current
+      colorGroupsJson === lastSavedColorGroupsRef.current &&
+      hiddenNodeIdsJson === lastSavedHiddenNodeIdsRef.current &&
+      checkpointNodeIdsJson === lastSavedCheckpointNodeIdsRef.current &&
+      checkpointStrategiesJson === lastSavedCheckpointStrategiesRef.current
     ) {
       return;
     }
@@ -3636,7 +4249,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            spec: { nodes: nextSerialized, edges, importedModels: importableModels, fileTree, colorGroups },
+            spec: { nodes: nextSerialized, edges, importedModels: importableModels, fileTree, colorGroups, hiddenNodeIds, checkpointNodeIds, checkpointStrategies },
           }),
           signal: controller.signal,
         });
@@ -3648,6 +4261,9 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
         lastSavedImportedModelsRef.current = importedModelsJson;
         lastSavedFileTreeRef.current = fileTreeJson;
         lastSavedColorGroupsRef.current = colorGroupsJson;
+        lastSavedHiddenNodeIdsRef.current = hiddenNodeIdsJson;
+        lastSavedCheckpointNodeIdsRef.current = checkpointNodeIdsJson;
+        lastSavedCheckpointStrategiesRef.current = checkpointStrategiesJson;
         pendingSaveRef.current = false;
         setSaveState('saved');
       } catch (e: any) {
@@ -3665,7 +4281,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
       }
       controller.abort();
     };
-  }, [nodes, edges, importableModels, fileTree, colorGroups, pipeline.id]);
+  }, [nodes, edges, importableModels, fileTree, colorGroups, hiddenNodeIds, checkpointNodeIds, checkpointStrategies, pipeline.id]);
 
   // Imperative flush — used by surfaces that need the persisted
   // spec to match canvas state RIGHT NOW (e.g. the deploy panel
@@ -3688,11 +4304,17 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
     const importedModelsJson = JSON.stringify(latestImportedModelsRef.current);
     const fileTreeJson = JSON.stringify(latestFileTreeRef.current);
     const colorGroupsJson = JSON.stringify(latestColorGroupsRef.current);
+    const hiddenNodeIdsJson = JSON.stringify(latestHiddenNodeIdsRef.current);
+    const checkpointNodeIdsJson = JSON.stringify(latestCheckpointNodeIdsRef.current);
+    const checkpointStrategiesJson = JSON.stringify(latestCheckpointStrategiesRef.current);
     if (
       nodesEqualForSave(lastSavedNodesRef.current, nextSerialized) &&
       importedModelsJson === lastSavedImportedModelsRef.current &&
       fileTreeJson === lastSavedFileTreeRef.current &&
-      colorGroupsJson === lastSavedColorGroupsRef.current
+      colorGroupsJson === lastSavedColorGroupsRef.current &&
+      hiddenNodeIdsJson === lastSavedHiddenNodeIdsRef.current &&
+      checkpointNodeIdsJson === lastSavedCheckpointNodeIdsRef.current &&
+      checkpointStrategiesJson === lastSavedCheckpointStrategiesRef.current
     ) {
       pendingSaveRef.current = false;
       setSaveState('saved');
@@ -3704,7 +4326,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          spec: { nodes: nextSerialized, edges: latestEdgesRef.current, importedModels: latestImportedModelsRef.current, fileTree: latestFileTreeRef.current, colorGroups: latestColorGroupsRef.current },
+          spec: { nodes: nextSerialized, edges: latestEdgesRef.current, importedModels: latestImportedModelsRef.current, fileTree: latestFileTreeRef.current, colorGroups: latestColorGroupsRef.current, hiddenNodeIds: latestHiddenNodeIdsRef.current, checkpointNodeIds: latestCheckpointNodeIdsRef.current, checkpointStrategies: latestCheckpointStrategiesRef.current },
         }),
       });
       if (!r.ok) {
@@ -3715,6 +4337,9 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
       lastSavedImportedModelsRef.current = importedModelsJson;
       lastSavedFileTreeRef.current = fileTreeJson;
       lastSavedColorGroupsRef.current = colorGroupsJson;
+      lastSavedHiddenNodeIdsRef.current = hiddenNodeIdsJson;
+      lastSavedCheckpointNodeIdsRef.current = checkpointNodeIdsJson;
+      lastSavedCheckpointStrategiesRef.current = checkpointStrategiesJson;
       pendingSaveRef.current = false;
       setSaveState('saved');
     } catch (e: any) {
@@ -3729,16 +4354,21 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
   // One funnel captures node create/remove/rename/reconfigure + link
   // connect/disconnect, stamped with the actor + a server timestamp.
   // See lib/pipelines/auditEvents + the View changes rail panel.
+  // Collapse/expand is a VIEW operation, not a pipeline edit — strip its
+  // artifacts (the collapsed card + the synthetic boundary edges) from
+  // both snapshots so collapsing a group doesn't spam the audit feed.
+  const stripCollapseNodes = (ns: AuditSpecSnapshot['nodes']) => ns.filter((n) => n.type !== 'collapsed_group');
+  const stripCollapseEdges = (es: Array<{ id?: string }>) => es.filter((e) => !(typeof e.id === 'string' && e.id.startsWith('cg-edge-')));
   const auditPrevRef = useRef<AuditSpecSnapshot>({
-    nodes: serializeNodesForSave(initialSpec.nodes ?? []) as unknown as AuditSpecSnapshot['nodes'],
-    edges: (initialSpec.edges ?? []) as unknown as AuditSpecSnapshot['edges'],
+    nodes: stripCollapseNodes(serializeNodesForSave(initialSpec.nodes ?? []) as unknown as AuditSpecSnapshot['nodes']),
+    edges: stripCollapseEdges((initialSpec.edges ?? []) as Array<{ id?: string }>) as unknown as AuditSpecSnapshot['edges'],
   });
   const auditActorName = user?.fullName || user?.firstName || user?.username || 'You';
   useEffect(() => {
     const t = setTimeout(() => {
       const next: AuditSpecSnapshot = {
-        nodes: serializeNodesForSave(latestNodesRef.current) as unknown as AuditSpecSnapshot['nodes'],
-        edges: latestEdgesRef.current as unknown as AuditSpecSnapshot['edges'],
+        nodes: stripCollapseNodes(serializeNodesForSave(latestNodesRef.current) as unknown as AuditSpecSnapshot['nodes']),
+        edges: stripCollapseEdges(latestEdgesRef.current as Array<{ id?: string }>) as unknown as AuditSpecSnapshot['edges'],
       };
       const evs = diffSpecToEvents(auditPrevRef.current, next);
       auditPrevRef.current = next;
@@ -3746,6 +4376,250 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
     }, 600);
     return () => clearTimeout(t);
   }, [nodes, edges, pipeline.id, auditActorName]);
+
+  // ── Collapse / expand color groups ──────────────────────────────
+  // Collapsing hides a group's member nodes behind a single card at the
+  // group's top-left corner, reroutes boundary-crossing edges through
+  // it, and records each member's offset from that anchor. Expanding
+  // restores the block at the card's CURRENT position (it's draggable),
+  // so the block's relative layout — inter-node distances, edge bends —
+  // survives even if it no longer lands on its original shell coords.
+  const collapseColorGroup = useCallback((groupId: string) => {
+    const group = latestColorGroupsRef.current.find((g) => g.id === groupId);
+    if (!group || group.collapsed) return;
+    const memberIds = new Set(group.nodeIds);
+    const members = latestNodesRef.current.filter((n) => memberIds.has(n.id) && !n.hidden);
+    if (members.length === 0) return;
+
+    const anchor = {
+      x: Math.min(...members.map((n) => n.position.x)),
+      y: Math.min(...members.map((n) => n.position.y)),
+    };
+    const offsets: Record<string, { x: number; y: number }> = {};
+    for (const m of members) offsets[m.id] = { x: m.position.x - anchor.x, y: m.position.y - anchor.y };
+
+    const collapsedNodeId = `cg-node-${groupId}`;
+    setNodes((prev) => {
+      const hidden = prev.map((n) => (memberIds.has(n.id) ? { ...n, hidden: true, selected: false } : n));
+      if (hidden.some((n) => n.id === collapsedNodeId)) return hidden;
+      return [
+        ...hidden,
+        {
+          id: collapsedNodeId,
+          type: 'collapsed_group',
+          position: anchor,
+          data: { groupId, name: group.name, color: group.color, count: members.length },
+        } as FlowNode,
+      ];
+    });
+    setEdges((prev) => {
+      const present = new Set(prev.map((e) => e.id));
+      const synthetic: Edge[] = [];
+      const next = prev.map((e) => {
+        const sIn = memberIds.has(e.source);
+        const tIn = memberIds.has(e.target);
+        if (!sIn && !tIn) return e;
+        if (!(sIn && tIn)) {
+          // Boundary-crossing edge — add a synthetic stand-in through the card.
+          const synthId = `cg-edge-${groupId}-${e.id}`;
+          if (!present.has(synthId)) {
+            synthetic.push({
+              id: synthId,
+              source: sIn ? collapsedNodeId : e.source,
+              target: sIn ? e.target : collapsedNodeId,
+              type: 'pipelineEdge',
+              data: { synthetic: true, groupId },
+            } as Edge);
+          }
+        }
+        return { ...e, hidden: true, data: { ...(e.data || {}), collapsedBy: groupId } };
+      });
+      return [...next, ...synthetic];
+    });
+    setColorGroups((prev) =>
+      prev.map((g) => (g.id === groupId ? { ...g, collapsed: true, collapsedLayout: { offsets } } : g)),
+    );
+  }, [setNodes, setEdges]);
+
+  const expandColorGroup = useCallback((groupId: string) => {
+    const group = latestColorGroupsRef.current.find((g) => g.id === groupId);
+    if (!group || !group.collapsed) return;
+    const offsets = group.collapsedLayout?.offsets ?? {};
+    const collapsedNodeId = `cg-node-${groupId}`;
+    const card = latestNodesRef.current.find((n) => n.id === collapsedNodeId);
+    const anchor = card?.position ?? { x: 0, y: 0 };
+
+    setNodes((prev) =>
+      prev
+        .filter((n) => n.id !== collapsedNodeId)
+        .map((n) => {
+          const off = offsets[n.id];
+          if (!off) return n;
+          return { ...n, hidden: false, position: { x: anchor.x + off.x, y: anchor.y + off.y } };
+        }),
+    );
+    setEdges((prev) =>
+      prev
+        .filter((e) => !(typeof e.id === 'string' && e.id.startsWith(`cg-edge-${groupId}-`)))
+        .map((e) => {
+          const d = e.data as { collapsedBy?: string } | undefined;
+          if (d && d.collapsedBy === groupId) {
+            const { collapsedBy: _drop, ...rest } = d;
+            return { ...e, hidden: false, data: rest };
+          }
+          return e;
+        }),
+    );
+    setColorGroups((prev) =>
+      prev.map((g) => (g.id === groupId ? { ...g, collapsed: false, collapsedLayout: undefined } : g)),
+    );
+  }, [setNodes, setEdges]);
+
+  const toggleColorGroupCollapse = useCallback((groupId: string) => {
+    const group = latestColorGroupsRef.current.find((g) => g.id === groupId);
+    if (!group) return;
+    if (group.collapsed) expandColorGroup(groupId);
+    else collapseColorGroup(groupId);
+  }, [collapseColorGroup, expandColorGroup]);
+
+  const collapseAllColors = useCallback(() => {
+    const groups = latestColorGroupsRef.current;
+    const anyExpanded = groups.some((g) => !g.collapsed && g.nodeIds.length > 0);
+    if (anyExpanded) {
+      for (const g of groups) if (!g.collapsed && g.nodeIds.length > 0) collapseColorGroup(g.id);
+    } else {
+      for (const g of groups) if (g.collapsed) expandColorGroup(g.id);
+    }
+  }, [collapseColorGroup, expandColorGroup]);
+
+  // The collapsed card dispatches EXPAND_GROUP_EVENT on double-click / its
+  // expand button — listen here so the node component stays free of canvas
+  // wiring (and the action survives a reload, unlike a function in data).
+  useEffect(() => {
+    const onExpand = (e: Event) => {
+      const id = (e as CustomEvent).detail?.groupId;
+      if (typeof id === 'string') expandColorGroup(id);
+    };
+    const onCollapse = (e: Event) => {
+      const id = (e as CustomEvent).detail?.groupId;
+      if (typeof id === 'string') collapseColorGroup(id);
+    };
+    window.addEventListener(EXPAND_GROUP_EVENT, onExpand);
+    window.addEventListener(COLLAPSE_GROUP_EVENT, onCollapse);
+    return () => {
+      window.removeEventListener(EXPAND_GROUP_EVENT, onExpand);
+      window.removeEventListener(COLLAPSE_GROUP_EVENT, onCollapse);
+    };
+  }, [expandColorGroup, collapseColorGroup]);
+
+  // Reload reconciliation. Spec-backed members (dataset/source/model/
+  // output) persist their `hidden` flag, but artifact-table members
+  // (transform/join/split) are re-hydrated fresh + visible. Re-apply the
+  // hidden state once on mount for any group persisted as collapsed so
+  // the collapsed view survives a reload regardless of a member's source.
+  // The collapsed card itself is a spec node, so it's already present.
+  const collapseReconciledRef = useRef(false);
+  useEffect(() => {
+    if (collapseReconciledRef.current) return;
+    const collapsed = colorGroups.filter((g) => g.collapsed && g.nodeIds.length > 0);
+    const userHidden = new Set(hiddenNodeIds);
+    collapseReconciledRef.current = true;
+    if (collapsed.length === 0 && userHidden.size === 0) return;
+
+    // Re-hide user-hidden nodes (and their edges) — same reload gap as
+    // collapse: artifact-table nodes come back visible.
+    if (userHidden.size > 0) {
+      setNodes((prev) => prev.map((n) => (userHidden.has(n.id) && !n.hidden ? { ...n, hidden: true } : n)));
+      setEdges((prev) => prev.map((e) =>
+        ((userHidden.has(e.source) || userHidden.has(e.target)) && !e.hidden)
+          ? { ...e, hidden: true, data: { ...(e.data || {}), hiddenByUser: true } }
+          : e,
+      ));
+    }
+    if (collapsed.length === 0) return;
+
+    const memberIds = new Set<string>();
+    for (const g of collapsed) for (const id of g.nodeIds) memberIds.add(id);
+    setNodes((prev) => prev.map((n) => (memberIds.has(n.id) && !n.hidden ? { ...n, hidden: true } : n)));
+    setEdges((prev) => {
+      const present = new Set(prev.map((e) => e.id));
+      const synthetic: Edge[] = [];
+      const next = prev.map((e) => {
+        const owner = collapsed.find((g) => g.nodeIds.includes(e.source) || g.nodeIds.includes(e.target));
+        if (!owner) return e;
+        const sIn = owner.nodeIds.includes(e.source);
+        const tIn = owner.nodeIds.includes(e.target);
+        if (!(sIn && tIn)) {
+          const synthId = `cg-edge-${owner.id}-${e.id}`;
+          if (!present.has(synthId)) {
+            synthetic.push({
+              id: synthId,
+              source: sIn ? `cg-node-${owner.id}` : e.source,
+              target: sIn ? e.target : `cg-node-${owner.id}`,
+              type: 'pipelineEdge',
+              data: { synthetic: true, groupId: owner.id },
+            } as Edge);
+          }
+        }
+        return e.hidden ? e : { ...e, hidden: true, data: { ...(e.data || {}), collapsedBy: owner.id } };
+      });
+      return [...next, ...synthetic];
+    });
+  }, [colorGroups, hiddenNodeIds, setNodes, setEdges]);
+
+  // ── Hide / show downstream nodes ─────────────────────────────────
+  // "Hide nodes" hides everything DOWNSTREAM of the clicked node (BFS
+  // over edges, source → target). The hidden set persists in
+  // hiddenNodeIds; the "Show N hidden nodes" pill below the legend
+  // reveals them again. Collapsed-group cards are never swept.
+  const hideDownstream = useCallback((nodeId: string) => {
+    const edgesNow = latestEdgesRef.current;
+    const adj = new Map<string, string[]>();
+    for (const e of edgesNow) {
+      const list = adj.get(e.source);
+      if (list) list.push(e.target);
+      else adj.set(e.source, [e.target]);
+    }
+    // Hide the clicked node itself + everything downstream of it.
+    const downstream = new Set<string>([nodeId]);
+    const queue = [nodeId];
+    while (queue.length) {
+      const cur = queue.shift() as string;
+      for (const nxt of adj.get(cur) ?? []) {
+        if (!downstream.has(nxt)) { downstream.add(nxt); queue.push(nxt); }
+      }
+    }
+    // Never hide a collapsed-group card — it's managed by collapse.
+    for (const id of Array.from(downstream)) if (id.startsWith('cg-node-')) downstream.delete(id);
+    if (downstream.size === 0) return;
+
+    setNodes((prev) => prev.map((n) => (downstream.has(n.id) ? { ...n, hidden: true, selected: false } : n)));
+    setEdges((prev) => prev.map((e) =>
+      (downstream.has(e.source) || downstream.has(e.target))
+        ? { ...e, hidden: true, data: { ...(e.data || {}), hiddenByUser: true } }
+        : e,
+    ));
+    setHiddenNodeIds((prev) => Array.from(new Set([...prev, ...downstream])));
+  }, [setNodes, setEdges]);
+
+  const showHiddenNodes = useCallback(() => {
+    const hidden = new Set(latestHiddenNodeIdsRef.current);
+    if (hidden.size === 0) return;
+    // Collapse-hidden members must STAY hidden — only reveal what THIS
+    // feature hid.
+    const collapsedMembers = new Set(
+      latestColorGroupsRef.current.filter((g) => g.collapsed).flatMap((g) => g.nodeIds),
+    );
+    setNodes((prev) => prev.map((n) => (hidden.has(n.id) && !collapsedMembers.has(n.id) ? { ...n, hidden: false } : n)));
+    setEdges((prev) => prev.map((e) => {
+      const d = e.data as { hiddenByUser?: boolean; collapsedBy?: string } | undefined;
+      if (!d?.hiddenByUser) return e;
+      const { hiddenByUser: _drop, ...rest } = d;
+      // Keep hidden if still collapse-hidden; otherwise reveal.
+      return { ...e, hidden: !!rest.collapsedBy, data: rest };
+    }));
+    setHiddenNodeIds([]);
+  }, [setNodes, setEdges]);
 
   // ── Flush pending save on tab close / refresh / back-navigation ──
   // The auto-save above debounces by 400ms; without this effect a fast
@@ -3773,6 +4647,9 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
               importedModels: latestImportedModelsRef.current,
               fileTree: latestFileTreeRef.current,
               colorGroups: latestColorGroupsRef.current,
+              hiddenNodeIds: latestHiddenNodeIdsRef.current,
+              checkpointNodeIds: latestCheckpointNodeIdsRef.current,
+              checkpointStrategies: latestCheckpointStrategiesRef.current,
             },
           }),
           keepalive: true,
@@ -3822,6 +4699,8 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
             <ActionBar
               onAddNodeData={() => setShowAddData(true)}
               onAddDataToNode={() => setShowAddDataToNode(true)}
+              onUploadFromComputer={() => setShowUploadStatic(true)}
+              onEnterDataManually={() => setShowManualTable(true)}
               datasetOpsEnabled={hasDatasetSelected}
               onSearch={() => toggleRailPanel('search')}
               onTransform={handleOpenTransform}
@@ -3830,29 +4709,41 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
               onModel={handleOpenModel}
             />
           )}
-          <div className={styles.legendBar}>
-            <button type="button" className={styles.legendBarBtn} aria-label="Group objects" title="Group objects">
-              {renderIconByName('group-objects', 15, 'currentColor')}
-            </button>
-            <PipelineLegend
-              groups={colorGroups}
-              onChange={setColorGroups}
-              activeGroupId={activeColorGroupId}
-              onActivatePaint={setActiveColorGroupId}
-            />
+          <div className={styles.legendCluster}>
+            <div className={styles.legendBar}>
+              <PipelineColorsMenu
+                groups={colorGroups}
+                onToggleCollapse={toggleColorGroupCollapse}
+                onCollapseAll={collapseAllColors}
+                allCollapsed={colorGroups.length > 0 && colorGroups.every((g) => g.collapsed || g.nodeIds.length === 0)}
+              />
+              <PipelineLegend
+                groups={colorGroups}
+                onChange={setColorGroups}
+                activeGroupId={activeColorGroupId}
+                onActivatePaint={setActiveColorGroupId}
+              />
+            </div>
+            {hiddenNodeIds.length > 0 && (
+              <button type="button" className={styles.showHiddenBtn} onClick={showHiddenNodes}>
+                {renderIconByName('eye-open', 13, 'currentColor')}
+                <span>Show {hiddenNodeIds.length} hidden node{hiddenNodeIds.length === 1 ? '' : 's'}</span>
+              </button>
+            )}
           </div>
           {joinMode && (
             <PipelineJoinPrompt
               left={joinMode.left}
               right={joinRight}
+              rightBlockedName={joinRightBlocked}
               onStart={async () => {
                 if (!joinRight) return;
                 // Either side may be a model output — await materialising its
                 // schema-only row before the join view mounts (it fetches both
                 // sides' schemas and applies against them).
                 await Promise.all([
-                  ensureModelRowIfNeeded(joinMode.left.id),
-                  ensureModelRowIfNeeded(joinRight.id),
+                  ensureUpstreamRowIfNeeded(joinMode.left.id),
+                  ensureUpstreamRowIfNeeded(joinRight.id),
                 ]);
                 setJoinView({ left: joinMode.left, right: joinRight });
                 setJoinMode(null);
@@ -3894,6 +4785,8 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
           <PipelineActionsContext.Provider value={pipelineActions}>
            <HoverIslandContext.Provider value={hoverIslandValue}>
             <ReadModeContext.Provider value={propagatedReadModes}>
+            <CheckpointContext.Provider value={checkpointSet}>
+            <CheckpointStrategyContext.Provider value={checkpointStrategyMap}>
             <ReactFlow
               nodes={nodesDecorated}
               edges={edgesWithFocus}
@@ -3931,6 +4824,8 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
                 color={darkMode ? 'rgba(255,255,255,0.08)' : '#d1d5db'}
               />
             </ReactFlow>
+            </CheckpointStrategyContext.Provider>
+            </CheckpointContext.Provider>
             </ReadModeContext.Provider>
            </HoverIslandContext.Provider>
           </PipelineActionsContext.Provider>
@@ -3945,7 +4840,20 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
             visible={isEmpty}
             onAddNodeData={() => setShowAddData(true)}
             onAddDataToNode={() => setShowAddDataToNode(true)}
+            onUploadFromComputer={() => setShowUploadStatic(true)}
+            onEnterDataManually={() => setShowManualTable(true)}
           />
+          {showManualTable && (
+            <ManualTableEditor
+              initial={editingManualNodeId ? manualInitialFor(editingManualNodeId) : undefined}
+              onClose={() => { setShowManualTable(false); setEditingManualNodeId(null); }}
+              onApply={(table) => {
+                setShowManualTable(false);
+                if (editingManualNodeId) { updateManualTableNode(editingManualNodeId, table); setEditingManualNodeId(null); }
+                else spawnManualTableNode(table);
+              }}
+            />
+          )}
         </div>
 
         <RailPanelHost
@@ -4091,6 +4999,7 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
         selectionPreviewUnavailable={selectionPreviewUnavailable}
         selectedSplitData={selectedSplitData}
         selectedOperatorData={selectedOperatorData}
+        selectedMediaSetData={selectedMediaSetData}
         activePinnedResolution={activePinnedResolution}
         panelHeight={bottomPanelHeight}
         onResize={setBottomPanelHeight}
@@ -4104,6 +5013,26 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
           excludeDatasetIds={existingDatasetIds}
           onConfirm={handleAddDatasets}
           onClose={() => setShowAddData(false)}
+        />
+      )}
+
+      {showUploadStatic && (
+        <UploadFilesModal
+          staged
+          onCancel={() => setShowUploadStatic(false)}
+          onFiles={() => setShowUploadStatic(false)}
+          onStagedUpload={(payload) => {
+            setShowUploadStatic(false);
+            if (payload.kind === 'unstructured') {
+              void spawnUnstructuredDatasetNode({ files: payload.files });
+            } else {
+              spawnMediaSetNode({
+                files: payload.files,
+                schemaLabel: payload.schemaLabel ?? '',
+                multimodal: payload.multimodal ?? false,
+              });
+            }
+          }}
         />
       )}
 
@@ -4151,10 +5080,29 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
 
       <PipelineArtifactMenu
         kind={(contextMenu?.kind ?? 'dataset') as ArtifactKind}
+        datasetVariant={(() => {
+          // media_set nodes carry three sub-kinds; narrow the Actions flyout
+          // to what each can do. A manual table is a first-class dataset, so
+          // it (and every real dataset node) keeps the full action list.
+          if (!contextMenu) return 'dataset';
+          const node = nodesRef.current.find((n) => n.id === contextMenu.nodeId);
+          if (node?.type !== 'media_set') return 'dataset';
+          const dk = (node.data as PipelineMediaSetNodeData | undefined)?.kind;
+          return dk === 'unstructured' ? 'unstructured' : dk === 'manual' ? 'dataset' : 'media_set';
+        })()}
         open={!!contextMenu}
         position={contextMenu?.position ?? { x: 0, y: 0 }}
         colorGroups={colorGroups}
-        currentColorGroupId={contextMenu ? colorGroups.find((g) => g.nodeIds.includes(contextMenu.nodeId))?.id ?? null : null}
+        isCheckpoint={contextMenu ? checkpointNodeIds.includes(contextMenu.nodeId) : false}
+        checkpointStrategy={resolveCheckpointStrategy(contextMenu ? checkpointStrategies[contextMenu.nodeId] : undefined)}
+        currentColorGroupId={contextMenu ? (
+          // The collapsed card itself isn't a group member — its id is
+          // `cg-node-<groupId>`, so resolve straight to that group (it's
+          // collapsed, so the entry reads "Expand colors").
+          contextMenu.nodeId.startsWith('cg-node-')
+            ? (colorGroups.find((g) => g.id === contextMenu.nodeId.slice('cg-node-'.length))?.id ?? null)
+            : (colorGroups.find((g) => g.nodeIds.includes(contextMenu.nodeId))?.id ?? null)
+        ) : null}
         onPaint={(groupId) => {
           if (contextMenu) paintNodeColor(contextMenu.nodeId, groupId);
           setContextMenu(null);
@@ -4176,6 +5124,52 @@ function PipelineCanvasInner({ pipeline, onBack, onNew, onRename, onOpenInFiles,
       />
 
       <ReadModeExampleModal open={readModeExampleOpen} onClose={() => setReadModeExampleOpen(false)} />
+
+      {(() => {
+        const cp = checkpointStrategyNodeId ? searchNodes.find((n) => n.id === checkpointStrategyNodeId) : null;
+        const liveNode = checkpointStrategyNodeId
+          ? nodesRef.current.find((n) => n.id === checkpointStrategyNodeId)
+          : undefined;
+        const cpDatasetId = checkpointSourceDatasetId(liveNode);
+        // The deliberate output node already spawned for this checkpoint, if
+        // any. One scan does double duty: double-spawn guard + Edit routing.
+        const existingOutput = cpDatasetId
+          ? nodesRef.current.find(
+              (n) => n.type === 'pipeline_output'
+                && (n.data as PipelineOutputNodeData).sourceDatasetId === cpDatasetId,
+            )
+          : undefined;
+        return (
+          <CheckpointStrategyModal
+            open={!!cp}
+            artifactName={cp?.label ?? ''}
+            artifactIcon={cp ? renderIconByName(cp.icon, 16, cp.color) : null}
+            initialStrategy={resolveCheckpointStrategy(checkpointStrategyNodeId ? checkpointStrategies[checkpointStrategyNodeId] : undefined)}
+            outputAvailable={!!cpDatasetId}
+            onEditOutput={existingOutput ? () => {
+              setActiveRailPanel('outputs');
+              setSelectedOutputId((existingOutput.data as PipelineOutputNodeData).outputId);
+              setCheckpointStrategyNodeId(null);
+            } : undefined}
+            onSave={(strategy) => {
+              if (!checkpointStrategyNodeId) return;
+              setCheckpointStrategy(checkpointStrategyNodeId, strategy);
+              // 'output' = spawn (or reuse) a deliberate pipeline_output node
+              // off the checkpoint's structural dataset, then open the panel
+              // on it. The structural dataset stays the hidden intermediate;
+              // the spawned node is the visible, browsable output.
+              if (strategy === 'output' && cpDatasetId) {
+                const outId = existingOutput
+                  ? (existingOutput.data as PipelineOutputNodeData).outputId
+                  : spawnOutputNode('dataset', checkpointStrategyNodeId, cpDatasetId, `Checkpoint for ${cp?.label ?? 'artifact'}`);
+                setActiveRailPanel('outputs');
+                setSelectedOutputId(outId);
+              }
+            }}
+            onClose={() => setCheckpointStrategyNodeId(null)}
+          />
+        );
+      })()}
 
       <RenameModal
         open={!!renameTarget}
@@ -4424,10 +5418,12 @@ function TopBar({ pipeline, onBack, onNew, onRename, onOpenInFiles, userId, onOp
 // ───────────────────────────────────────────────────────── ACTION BAR
 
 function ActionBar({
-  onAddNodeData, onAddDataToNode, datasetOpsEnabled, onSearch, onTransform, onSplit, onJoin, onModel,
+  onAddNodeData, onAddDataToNode, onUploadFromComputer, onEnterDataManually, datasetOpsEnabled, onSearch, onTransform, onSplit, onJoin, onModel,
 }: {
   onAddNodeData: () => void;
   onAddDataToNode: () => void;
+  onUploadFromComputer: () => void;
+  onEnterDataManually: () => void;
   datasetOpsEnabled: boolean;
   onSearch: () => void;
   onTransform: () => void;
@@ -4457,6 +5453,8 @@ function ActionBar({
 
   const handleAddNodeData = () => { setAddDataOpen(false); onAddNodeData(); };
   const handleAddDataToNode = () => { setAddDataOpen(false); onAddDataToNode(); };
+  const handleUploadFromComputer = () => { setAddDataOpen(false); onUploadFromComputer(); };
+  const handleEnterDataManually = () => { setAddDataOpen(false); onEnterDataManually(); };
 
   return (
     <div className={styles.actionBar}>
@@ -4490,7 +5488,11 @@ function ActionBar({
               <span className={styles.addDataMenuIcon}>{renderIconByName('database', 16, 'currentColor')}</span>
               <span className={styles.addDataMenuTitle}>Import data to Node</span>
             </button>
-            <button type="button" className={styles.addDataMenuItem} role="menuitem">
+            <button type="button" className={styles.addDataMenuItem} role="menuitem" onClick={handleUploadFromComputer}>
+              <span className={styles.addDataMenuIcon}>{renderIconByName('upload', 16, 'currentColor')}</span>
+              <span className={styles.addDataMenuTitle}>Upload from your computer</span>
+            </button>
+            <button type="button" className={styles.addDataMenuItem} role="menuitem" onClick={handleEnterDataManually}>
               <span className={styles.addDataMenuIcon}>{renderIconByName('manually-entered-data', 16, 'currentColor')}</span>
               <span className={styles.addDataMenuTitle}>Enter data manually</span>
             </button>
@@ -4648,34 +5650,46 @@ interface WelcomeOption {
 }
 
 function WelcomeCard({
-  visible, onAddNodeData, onAddDataToNode,
+  visible, onAddNodeData, onAddDataToNode, onUploadFromComputer, onEnterDataManually,
 }: {
   visible: boolean;
   onAddNodeData: () => void;
   onAddDataToNode: () => void;
+  onUploadFromComputer: () => void;
+  onEnterDataManually: () => void;
 }) {
   if (!visible) return null;
 
+  // The four ways to introduce data — same icons + order as the toolbar's
+  // "Add data" dropdown so the two surfaces read as one vocabulary.
   const options: WelcomeOption[] = [
     {
       id: 'node',
-      icon: <Download size={16} />,
+      icon: renderIconByName('import', 17, 'currentColor'),
       title: 'Add Node data',
       desc: 'Recommended if you have already ingested data into Node.',
       onClick: onAddNodeData,
     },
     {
       id: 'add-node',
-      icon: <Database size={16} />,
+      icon: renderIconByName('database', 17, 'currentColor'),
       title: 'Add data to Node',
       desc: 'Import data from outside Node and start using it now.',
       onClick: onAddDataToNode,
     },
     {
       id: 'upload',
-      icon: <Upload size={16} />,
+      icon: renderIconByName('upload', 17, 'currentColor'),
       title: 'Upload from your computer',
       desc: 'Recommended if you have sample data available locally.',
+      onClick: onUploadFromComputer,
+    },
+    {
+      id: 'manual',
+      icon: renderIconByName('manually-entered-data', 17, 'currentColor'),
+      title: 'Enter data manually',
+      desc: 'Type or paste a small amount of data to get started.',
+      onClick: onEnterDataManually,
     },
   ];
 
@@ -4707,6 +5721,7 @@ function WelcomeCard({
                   <span className={styles.welcomeOptionTitle}>{opt.title}</span>
                   <span className={styles.welcomeOptionDesc}>{opt.desc}</span>
                 </span>
+                <span className={styles.welcomeOptionArrow}>{renderIconByName('chevron-right', 15, 'currentColor')}</span>
               </button>
             </li>
           ))}
@@ -4739,7 +5754,7 @@ interface PinnedTab {
   label: string;
   /** Discriminates which preview surface to render and which chip
    *  icon to show in the tab strip. */
-  variant: 'dataset' | 'split' | 'transform' | 'join' | 'model' | 'output';
+  variant: 'dataset' | 'split' | 'transform' | 'join' | 'model' | 'output' | 'media_set' | 'unstructured' | 'manual';
 }
 
 /** Compact descriptor of the current canvas selection used by both
@@ -4748,7 +5763,7 @@ interface PinnedTab {
 interface TransientDescriptor {
   nodeId: string;
   label: string;
-  variant: 'dataset' | 'split' | 'transform' | 'join' | 'model' | 'output';
+  variant: 'dataset' | 'split' | 'transform' | 'join' | 'model' | 'output' | 'media_set' | 'unstructured' | 'manual';
 }
 
 const BOTTOM_PANEL_MIN = 140;
@@ -4762,6 +5777,9 @@ function tabIconForVariant(variant: PinnedTab['variant']): React.ReactNode {
     case 'join':      return renderIconByName('join-table', 14, '#166534');
     case 'model':     return renderIconByName('learning', 14, '#8B5CF6');
     case 'output':    return renderIconByName('add', 14, '#D97706');
+    case 'media_set': return renderIconByName('media', 14, '#2d72d2');
+    case 'unstructured': return renderIconByName('th', 14, '#5c7080');
+    case 'manual':    return renderIconByName('th', 14, '#2D8659');
   }
 }
 
@@ -4809,6 +5827,7 @@ type PinnedResolution =
   | { kind: 'dataset'; datasetId: string; displayName?: string; hideAbout?: boolean }
   | { kind: 'split'; data: PipelineSplitNodeData }
   | { kind: 'operator'; data: OperatorPreviewData }
+  | { kind: 'media_set'; nodeId: string; data: PipelineMediaSetNodeData }
   | { kind: 'unavailable' }
   | { kind: 'missing' }
   | null;
@@ -4819,6 +5838,7 @@ function BottomBar({
   pinnedTabs, onClosePinned,
   pipelineErrors, onGoToNode,
   selectedDatasetPreview, selectionPreviewUnavailable, selectedSplitData, selectedOperatorData,
+  selectedMediaSetData,
   activePinnedResolution,
   panelHeight, onResize, resizing, onResizingChange,
 }: {
@@ -4837,6 +5857,7 @@ function BottomBar({
   selectionPreviewUnavailable: boolean;
   selectedSplitData: PipelineSplitNodeData | null;
   selectedOperatorData: OperatorPreviewData | null;
+  selectedMediaSetData: { id: string; data: PipelineMediaSetNodeData } | null;
   activePinnedResolution: PinnedResolution;
   panelHeight: number;
   onResize: (h: number) => void;
@@ -5013,6 +6034,7 @@ function BottomBar({
           selectionPreviewUnavailable={selectionPreviewUnavailable}
           selectedSplitData={selectedSplitData}
           selectedOperatorData={selectedOperatorData}
+          selectedMediaSetData={selectedMediaSetData}
           activePinnedResolution={activePinnedResolution}
           pipelineErrors={pipelineErrors}
           onGoToNode={onGoToNode}
@@ -5040,7 +6062,7 @@ function BottomPanelUnavailableView() {
 }
 
 function BottomPanelContent({
-  activeTab, selectedDatasetPreview, selectionPreviewUnavailable, selectedSplitData, selectedOperatorData, activePinnedResolution,
+  activeTab, selectedDatasetPreview, selectionPreviewUnavailable, selectedSplitData, selectedOperatorData, selectedMediaSetData, activePinnedResolution,
   pipelineErrors, onGoToNode,
 }: {
   activeTab: ActiveBottomTab;
@@ -5048,6 +6070,7 @@ function BottomPanelContent({
   selectionPreviewUnavailable: boolean;
   selectedSplitData: PipelineSplitNodeData | null;
   selectedOperatorData: OperatorPreviewData | null;
+  selectedMediaSetData: { id: string; data: PipelineMediaSetNodeData } | null;
   activePinnedResolution: PinnedResolution;
   pipelineErrors: PipelineErrorEntry[];
   onGoToNode: (nodeId: string) => void;
@@ -5085,6 +6108,11 @@ function BottomPanelContent({
     if (activePinnedResolution.kind === 'operator') {
       return <BottomPanelOperatorView data={activePinnedResolution.data} />;
     }
+    if (activePinnedResolution.kind === 'media_set') {
+      return activePinnedResolution.data.kind === 'unstructured' || activePinnedResolution.data.kind === 'manual'
+        ? <BottomPanelUnstructuredDatasetView nodeId={activePinnedResolution.nodeId} data={activePinnedResolution.data} />
+        : <BottomPanelMediaSetView nodeId={activePinnedResolution.nodeId} data={activePinnedResolution.data} />;
+    }
     if (activePinnedResolution.kind === 'dataset') {
       return (
         <BottomPanelDatasetView
@@ -5110,6 +6138,11 @@ function BottomPanelContent({
   }
   if (activeTab.kind === 'selection' && selectedOperatorData) {
     return <BottomPanelOperatorView data={selectedOperatorData} />;
+  }
+  if (activeTab.kind === 'selection' && selectedMediaSetData) {
+    return selectedMediaSetData.data.kind === 'unstructured' || selectedMediaSetData.data.kind === 'manual'
+      ? <BottomPanelUnstructuredDatasetView nodeId={selectedMediaSetData.id} data={selectedMediaSetData.data} />
+      : <BottomPanelMediaSetView nodeId={selectedMediaSetData.id} data={selectedMediaSetData.data} />;
   }
   if (activeTab.kind === 'selection' && selectedDatasetPreview) {
     return (

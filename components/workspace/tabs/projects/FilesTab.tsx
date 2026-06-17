@@ -19,28 +19,55 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
-import { useUser } from '@clerk/nextjs';
+import { useUser, useOrganization } from '@clerk/nextjs';
 import { useWorkspace } from '../../WorkspaceShell';
 import styles from './projects.module.css';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import ProjectDetailView from './ProjectDetailView';
 import type { Project, ProjectFile } from './ProjectDetailView';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import { FileTypeIcon } from './FileTypeIcon';
 import FileContextMenu from './FileContextMenu';
 import type { ContextAction, ContextMenuFile } from './FileContextMenu';
+import { openProjectFile } from './openProjectFile';
 
 // ============================================================================
 // TYPES
 // ============================================================================
 
-type TopTab = 'catalog' | 'projects' | 'your-files' | 'shared';
-type FilterTab = 'recents' | 'favorites' | 'all';
+type TopTab = 'projects' | 'your-files' | 'shared';
 
 interface GlobalSearchResult {
   id: string; name: string; type: string; projectId?: string;
   parentId?: string | null; sourceId?: string | null;
   metadata?: Record<string, any> | null;
   path: string; updatedAt: string;
+}
+
+// Row from /api/projects/shared-with-me (Share ▸ Access grants).
+interface SharedItem {
+  fileId: string;
+  name: string;
+  type: string;
+  updatedAt: string;
+  projectName: string | null;
+  space: string | null;
+  role: string;
+  via: { kind: 'direct' } | { kind: 'org' } | { kind: 'group'; name: string };
+  grantedBy: string | null;
+  sharedAt: string;
+  // Carried so the row can deep-link into the owning app (openProjectFile).
+  projectId: string | null;
+  sourceId: string | null;
+  url: string | null;
+  metadata: Record<string, any> | null;
+}
+
+interface SharedActivityEvent {
+  id: string;
+  actor_id: string | null;
+  action: string;
+  created_at: string;
 }
 
 // ============================================================================
@@ -92,14 +119,15 @@ export default function FilesTab() {
   const savedNav = useRef(restoreFilesTabNav());
   const hasDeepState = !!(currentView as any)?.deepState;
 
-  const [topTab, setTopTab] = useState<TopTab>(
-    hasDeepState ? 'projects' : (savedNav.current?.topTab || 'projects')
-  );
+  const [topTab, setTopTab] = useState<TopTab>(() => {
+    const saved = hasDeepState ? null : savedNav.current?.topTab;
+    // Coerce stale/removed values (e.g. an old 'catalog') to Projects.
+    return (saved === 'projects' || saved === 'your-files' || saved === 'shared') ? saved : 'projects';
+  });
   const [projects, setProjects] = useState<Project[]>([]);
   const [myFiles, setMyFiles] = useState<(ProjectFile & { user_projects?: { name: string; space: string } })[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterTab, setFilterTab] = useState<FilterTab>('recents');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [initialFolderId, setInitialFolderId] = useState<string | null>(
@@ -121,6 +149,82 @@ export default function FilesTab() {
 
   // Right-click menu on a project row (Open / Rename / Copy link / Copy RID / Trash).
   const [projectMenu, setProjectMenu] = useState<{ x: number; y: number; project: Project } | null>(null);
+
+  // ── Shared with you (file_access_grants → /api/projects/shared-with-me) ──
+  const { organization } = useOrganization();
+  const [sharedItems, setSharedItems] = useState<SharedItem[]>([]);
+  const [sharedLoading, setSharedLoading] = useState(false);
+  const [sharedLoaded, setSharedLoaded] = useState(false);
+  const [memberNames, setMemberNames] = useState<Record<string, string>>({});
+  const [selectedShare, setSelectedShare] = useState<SharedItem | null>(null);
+  const [shareSideTab, setShareSideTab] = useState<'overview' | 'access' | 'activity'>('overview');
+  const [shareEvents, setShareEvents] = useState<SharedActivityEvent[]>([]);
+
+  const loadShared = useCallback(() => {
+    setSharedLoading(true);
+    fetch('/api/projects/shared-with-me', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setSharedItems(Array.isArray(d?.shared) ? d.shared : []))
+      .catch(() => { /* list stays empty */ })
+      .finally(() => setSharedLoading(false));
+  }, []);
+
+  useEffect(() => {
+    if (topTab !== 'shared' || sharedLoaded) return;
+    setSharedLoaded(true);
+    loadShared();
+  }, [topTab, sharedLoaded, loadShared]);
+
+  // Open a shared artifact in its owning app (same deep-link dispatch the
+  // project browser uses). Selection (the sidebar) stays a separate, lighter
+  // interaction — single-click inspects, this opens.
+  const openShared = useCallback((s: SharedItem) => {
+    // Folders are valid shared rows but aren't openable from this surface
+    // (they navigate inside their project, which we don't host here).
+    if (s.type === 'folder') {
+      toast.error('Folders open from their project, not here.');
+      return;
+    }
+    // `errored` guards against a double toast: the dispatcher already
+    // surfaces a reason via onError for missing-ref cases, so the generic
+    // fallback below only fires for the silent 'unsupported' paths
+    // (orphaned sync, an unknown/sub-artifact type).
+    let errored = false;
+    const result = openProjectFile(
+      { id: s.fileId, type: s.type, name: s.name, source_id: s.sourceId, url: s.url, project_id: s.projectId, metadata: s.metadata },
+      { navigateTo: (v) => navigateTo(v as any), trackRecent, projectName: s.projectName, onError: (m) => { errored = true; toast.error(m); } },
+    );
+    if (result === 'needs-parse') toast.error('Open this file from its project to preview it.');
+    else if (result === 'unsupported' && !errored) toast.error("This item can't be opened from here.");
+  }, [navigateTo, trackRecent]);
+
+  // Sharer ids → display names, via the Clerk membership list.
+  useEffect(() => {
+    if (topTab !== 'shared' || !organization || Object.keys(memberNames).length > 0) return;
+    organization.getMemberships({ pageSize: 100 } as any)
+      .then((res: any) => {
+        const map: Record<string, string> = {};
+        for (const m of res?.data ?? []) {
+          const pud = m.publicUserData ?? {};
+          if (pud.userId) {
+            map[pud.userId] = [pud.firstName, pud.lastName].filter(Boolean).join(' ').trim() || pud.identifier || 'Member';
+          }
+        }
+        setMemberNames(map);
+      })
+      .catch(() => { /* names fall back to "Someone" */ });
+  }, [topTab, organization, memberNames]);
+
+  // Activity feed for the selected shared file (sidebar ▸ Activity).
+  useEffect(() => {
+    if (!selectedShare || shareSideTab !== 'activity') return;
+    let cancelled = false;
+    fetch(`/api/projects/activity?fileId=${encodeURIComponent(selectedShare.fileId)}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (!cancelled) setShareEvents(Array.isArray(d?.events) ? d.events : []); })
+      .catch(() => { /* feed stays empty */ });
+    return () => { cancelled = true; };
+  }, [selectedShare, shareSideTab]);
 
   // ── Persist nav state ──
   useEffect(() => {
@@ -346,10 +450,7 @@ export default function FilesTab() {
     }
   }, [projectMenu, selectProject, fetchProjects]);
 
-  const filtered = projects.filter(p => {
-    if (filterTab === 'favorites') return p.starred;
-    return true;
-  });
+  const filtered = projects;
 
   if (!isLoaded) {
     return (
@@ -378,45 +479,26 @@ export default function FilesTab() {
 
   return (
     <div className={styles.container}>
-      {/* ── Top nav tabs ── */}
-      <div className={styles.topNav}>
-        <svg className={styles.topNavLogo} viewBox="0 0 24 24" fill="currentColor">
-          <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" />
-        </svg>
-        {([
-          { id: 'catalog' as TopTab, label: 'Data Catalog', icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="8" r="6" /><path d="M6 8l1.5 1.5L10 7" /></svg> },
-          { id: 'projects' as TopTab, label: 'Projects', icon: renderIconByName('projects', 14, 'currentColor') },
-          { id: 'your-files' as TopTab, label: 'Your files', icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="5" r="3" /><path d="M3 14c0-2.8 2.2-5 5-5s5 2.2 5 5" /></svg> },
-          { id: 'shared' as TopTab, label: 'Shared with you', icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="5" cy="5" r="2.5" /><circle cx="11" cy="5" r="2.5" /><path d="M1 14c0-2.2 1.8-4 4-4s4 1.8 4 4M7 14c0-2.2 1.8-4 4-4s4 1.8 4 4" /></svg> },
-        ]).map(tab => (
-          <span key={tab.id} className={`${styles.topNavLink} ${topTab === tab.id ? styles.topNavLinkActive : ''}`} onClick={() => setTopTab(tab.id)}>
-            {tab.icon}{tab.label}
-          </span>
-        ))}
-        <span className={styles.topNavSpacer} />
-        <div className={styles.topNavSpaceSelector}>
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" opacity="0.6"><circle cx="8" cy="8" r="6" /></svg>
-          All spaces
-          <svg width="10" height="6" viewBox="0 0 10 6" fill="currentColor" opacity="0.4"><path d="M0 0l5 6 5-6z" /></svg>
-        </div>
-      </div>
-
-      {topTab === 'catalog' && (
-        <>
-          <div className={styles.heroSection}>
-            <h1 className={styles.heroTitle}>Data Catalog</h1>
-            <div className={styles.heroSearch}>
-              <svg className={styles.heroSearchIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3" /></svg>
-              <input className={styles.heroSearchInput} placeholder="Search datasets, sources, pipelines…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
-            </div>
+      {/* ── Normalized app top bar — title + sub-nav tabs (home only) ── */}
+      <AppTopBar
+        icon="folder-open"
+        iconColor="#E8A838"
+        content={
+          <div className={styles.fhTabs}>
+            <span className={styles.fhTitle}>Project & Files</span>
+            <span className={styles.fhDivider} />
+            {([
+              { id: 'projects' as TopTab, label: 'Projects', icon: renderIconByName('projects', 14, 'currentColor') },
+              { id: 'your-files' as TopTab, label: 'Your files', icon: renderIconByName('person', 14, 'currentColor') },
+              { id: 'shared' as TopTab, label: 'Shared with you', icon: renderIconByName('people', 14, 'currentColor') },
+            ]).map(tab => (
+              <span key={tab.id} className={`${styles.fhTab} ${topTab === tab.id ? styles.fhTabActive : ''}`} onClick={() => setTopTab(tab.id)}>
+                {tab.icon}{tab.label}
+              </span>
+            ))}
           </div>
-          <div style={{ padding: 40, textAlign: 'center' }}>
-            <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="var(--ws-text-quaternary)" strokeWidth="1.5" style={{ marginBottom: 12 }}><circle cx="24" cy="24" r="20" /><path d="M18 24l4 4 8-8" /></svg>
-            <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--ws-text)' }}>Curated content</div>
-            <div style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', maxWidth: 360, margin: '8px auto' }}>An interactive view of curated datasets, sources, and pipelines available to you across the platform.</div>
-          </div>
-        </>
-      )}
+        }
+      />
 
       {topTab === 'projects' && (
         <>
@@ -438,8 +520,21 @@ export default function FilesTab() {
                           setShowSearchDropdown(false); setSearchQuery('');
                           const meta = item.metadata;
 
+                          // The three file-set artifacts open in their integral
+                          // DataAssetView (the 'media-set' route), kind-discriminated
+                          // — same target as openProjectFile, not the Datasets-tab
+                          // browser. A dataset's source_id is its credential id, so
+                          // its backing dataset rides in metadata.dataset_id.
                           if (item.type === 'dataset') {
-                            navigateTo({ type: 'datasets', label: item.name, deepState: { fileId: item.id, projectId: item.projectId } });
+                            navigateTo({ type: 'media-set', label: item.name, deepState: { kind: 'dataset', mediaSetFileId: item.id, mediaSetName: item.name, datasetId: meta?.dataset_id, projectId: item.projectId } });
+                            return;
+                          }
+                          if (item.type === 'media_set') {
+                            navigateTo({ type: 'media-set', label: item.name, deepState: { kind: 'media_set', mediaSetFileId: item.id, mediaSetName: item.name, datasetId: item.sourceId || meta?.dataset_id, projectId: item.projectId } });
+                            return;
+                          }
+                          if (item.type === 'unstructured_dataset') {
+                            navigateTo({ type: 'media-set', label: item.name, deepState: { kind: 'unstructured_dataset', mediaSetFileId: item.id, mediaSetName: item.name, datasetId: item.sourceId || meta?.dataset_id, projectId: item.projectId } });
                             return;
                           }
                           if (item.type === 'object_type') {
@@ -540,16 +635,7 @@ export default function FilesTab() {
           </div>
 
           <div className={styles.projectsToolbar}>
-            <span className={styles.projectsFilterLabel}>Your projects</span>
-            <div className={styles.projectsFilterGroup}>
-              {([
-                { id: 'recents' as FilterTab, label: 'Recents' },
-                { id: 'favorites' as FilterTab, label: 'Favorites' },
-                { id: 'all' as FilterTab, label: 'All' },
-              ]).map(tab => (
-                <button key={tab.id} className={`${styles.projectsFilterBtn} ${filterTab === tab.id ? styles.projectsFilterBtnActive : ''}`} onClick={() => setFilterTab(tab.id)}>{tab.label}</button>
-              ))}
-            </div>
+            <h2 className={styles.projectsFilterLabel}>Your projects</h2>
             <span className={styles.projectsSpacer} />
             <button className={styles.newProjectBtn} onClick={() => setShowCreateModal(true)}>+ New project</button>
           </div>
@@ -566,22 +652,14 @@ export default function FilesTab() {
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 48, gap: 10, color: 'var(--ws-text-secondary)' }}><div className={styles.spinner} /> Loading…</div>
               ) : filtered.length === 0 ? (
                 <div className={styles.ptEmpty}>
-                  {filterTab === 'favorites' ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-                      <svg width="40" height="40" viewBox="0 0 16 16" fill="none" stroke="var(--ws-text-quaternary)" strokeWidth="1"><path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" /></svg>
-                      <span>No favorited projects yet</span>
-                      <span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>Star a project to add it here</span>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, padding: '20px 0' }}>
+                    <div className={styles.ptEmptyIconOutlined}>
+                      {renderIconByName('projects', 72, 'var(--ws-text-quaternary)')}
                     </div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, padding: '20px 0' }}>
-                      <div className={styles.ptEmptyIconOutlined}>
-                        {renderIconByName('projects', 72, 'var(--ws-text-quaternary)')}
-                      </div>
-                      <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--ws-text)' }}>No projects yet</span>
-                      <span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', maxWidth: 320, textAlign: 'center', lineHeight: 1.5 }}>Projects group related files under one set of permissions, so your team works with them as a single unit.</span>
-                      <button className={styles.newProjectBtn} style={{ marginTop: 4 }} onClick={() => setShowCreateModal(true)}>+ New project</button>
-                    </div>
-                  )}
+                    <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--ws-text)' }}>No projects yet</span>
+                    <span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', maxWidth: 320, textAlign: 'center', lineHeight: 1.5 }}>Projects group related files under one set of permissions, so your team works with them as a single unit.</span>
+                    <button className={styles.newProjectBtn} style={{ marginTop: 4 }} onClick={() => setShowCreateModal(true)}>+ New project</button>
+                  </div>
                 </div>
               ) : (
                 filtered.map(project => (
@@ -615,11 +693,14 @@ export default function FilesTab() {
       {topTab === 'your-files' && (
         <>
           <div className={styles.heroSection}>
-            <h1 className={styles.heroTitle}>Your files</h1>
+            <h1 className={styles.heroTitle}>Explore your files</h1>
             <div className={styles.heroSearch}>
               <svg className={styles.heroSearchIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3" /></svg>
               <input className={styles.heroSearchInput} placeholder="Search your files…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
             </div>
+          </div>
+          <div className={styles.projectsToolbar}>
+            <h2 className={styles.projectsFilterLabel}>Your files</h2>
           </div>
           <div className={styles.projectsTable}>
             <div className={styles.projectsTableInner}>
@@ -657,22 +738,162 @@ export default function FilesTab() {
         </>
       )}
 
-      {topTab === 'shared' && (
-        <>
-          <div className={styles.heroSection}>
-            <h1 className={styles.heroTitle}>Shared with you</h1>
-            <div className={styles.heroSearch}>
-              <svg className={styles.heroSearchIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3" /></svg>
-              <input className={styles.heroSearchInput} placeholder="Search shared resources…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
+      {topTab === 'shared' && (() => {
+        const sharerName = (id: string | null) => (id ? (memberNames[id] ?? 'Someone') : 'Someone');
+        const viaLabel = (item: SharedItem) =>
+          item.via.kind === 'direct' ? 'Directly with you'
+            : item.via.kind === 'org' ? `With ${organization?.name ?? 'the organization'}`
+            : `With group ${item.via.name}`;
+        const roleCap = (r: string) => r.charAt(0).toUpperCase() + r.slice(1);
+        const sharedFiltered = sharedItems.filter((s) => !searchQuery || s.name.toLowerCase().includes(searchQuery.toLowerCase()));
+        const SIDE_TABS = [
+          { id: 'overview' as const, label: 'Overview', icon: 'info-sign' },
+          { id: 'access' as const, label: 'Access', icon: 'lock' },
+          { id: 'activity' as const, label: 'Activity', icon: 'feed' },
+        ];
+        return (
+          <>
+            <div className={styles.heroSection}>
+              <h1 className={styles.heroTitle}>Shared with you</h1>
+              <div className={styles.heroSearch}>
+                <svg className={styles.heroSearchIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="M11 11l3 3" /></svg>
+                <input className={styles.heroSearchInput} placeholder="Search shared resources…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
+              </div>
             </div>
-          </div>
-          <div style={{ padding: 40, textAlign: 'center' }}>
-            <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="var(--ws-text-quaternary)" strokeWidth="1.5" style={{ marginBottom: 12 }}><circle cx="16" cy="18" r="7" /><circle cx="32" cy="18" r="7" /><path d="M4 40c0-6.6 5.4-12 12-12s12 5.4 12 12M20 40c0-6.6 5.4-12 12-12s12 5.4 12 12" /></svg>
-            <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--ws-text)' }}>No shared resources</div>
-            <div style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', maxWidth: 360, margin: '8px auto' }}>When other users share projects, datasets, or files with you, they&apos;ll appear here.</div>
-          </div>
-        </>
-      )}
+
+            <div className={styles.swLayout}>
+              {/* ── Shared files list ── */}
+              <div className={styles.swMain}>
+                {sharedLoading ? (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 48, gap: 10, color: 'var(--ws-text-secondary)' }}><div className={styles.spinner} /> Loading…</div>
+                ) : sharedFiltered.length === 0 ? (
+                  <div className={styles.swEmptyCenter}>
+                    {renderIconByName('social-media', 48, 'var(--ws-text-quaternary)')}
+                    <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--ws-text)' }}>No shared files</div>
+                    <div style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>
+                      {searchQuery ? `No shared files match “${searchQuery}”.` : 'Nothing has been shared with you.'}
+                    </div>
+                  </div>
+                ) : (
+                  <div className={styles.projectsTable} style={{ padding: 0 }}>
+                    <div className={styles.projectsTableInner}>
+                      <div className={styles.ptHead}>
+                        <span className={styles.ptHeadCell}>Name</span>
+                        <span className={styles.ptHeadCell}>Shared by</span>
+                        <span className={styles.ptHeadCell}>Role</span>
+                        <span className={styles.ptHeadCell}>Shared</span>
+                      </div>
+                      {sharedFiltered.map((s) => (
+                        <div
+                          key={s.fileId}
+                          className={`${styles.ptRow} ${selectedShare?.fileId === s.fileId ? styles.swRowSelected : ''}`}
+                          onClick={() => { setSelectedShare(s); setShareSideTab('overview'); setShareEvents([]); }}
+                          onDoubleClick={() => openShared(s)}
+                          title="Double-click to open"
+                        >
+                          <div className={styles.ptProjectName}>
+                            <span className={styles.ptProjectIcon}><FileTypeIcon type={s.type} /></span>
+                            <div className={styles.ptProjectInfo}>
+                              <span className={styles.ptProjectTitle}>{s.name}</span>
+                              {s.projectName && <span className={styles.ptProjectDesc}>{s.projectName}</span>}
+                            </div>
+                            <button
+                              className={styles.swRowOpen}
+                              title="Open"
+                              aria-label={`Open ${s.name}`}
+                              onClick={(e) => { e.stopPropagation(); openShared(s); }}
+                            >
+                              {renderIconByName('share', 13, 'currentColor')}
+                            </button>
+                          </div>
+                          <span className={styles.ptCell}>{sharerName(s.grantedBy)}</span>
+                          <span className={styles.ptCell}>{roleCap(s.role)}</span>
+                          <span className={styles.ptCell}>{new Date(s.sharedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* ── Details sidebar (rail + panel) ── */}
+              <div className={styles.swSidebar}>
+                <div className={styles.swRail}>
+                  {SIDE_TABS.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      title={t.label}
+                      className={`${styles.swRailBtn} ${shareSideTab === t.id ? styles.swRailBtnActive : ''}`}
+                      onClick={() => setShareSideTab(t.id)}
+                    >
+                      {renderIconByName(t.icon, 15, 'currentColor')}
+                    </button>
+                  ))}
+                </div>
+                <div className={styles.swPanel}>
+                  <div className={styles.swPanelHead}>
+                    <div>
+                      <div className={styles.swPanelEyebrow}>{SIDE_TABS.find((t) => t.id === shareSideTab)?.label}</div>
+                      <div className={styles.swPanelTitle}>{selectedShare ? selectedShare.name : 'None selected'}</div>
+                    </div>
+                    <button className={styles.swClose} onClick={() => setSelectedShare(null)} aria-label="Clear selection">
+                      {renderIconByName('cross', 15, 'currentColor')}
+                    </button>
+                  </div>
+
+                  {!selectedShare ? (
+                    <div className={styles.swEmptyBody}>
+                      <span className={styles.swEmptyIcon}>{renderIconByName('info-sign', 28, 'var(--ws-text-quaternary)')}</span>
+                      <span>Select a file to inspect it, or double-click to open</span>
+                    </div>
+                  ) : shareSideTab === 'overview' ? (
+                    <div className={styles.swPanelBody}>
+                      <div className={styles.swFileHead}>
+                        <FileTypeIcon type={selectedShare.type} />
+                        <span className={styles.swFileName}>{selectedShare.name}</span>
+                      </div>
+                      <button className={styles.swOpenBtn} onClick={() => openShared(selectedShare)}>
+                        {renderIconByName('share', 14, 'currentColor')}
+                        Open
+                      </button>
+                      <div className={styles.swMetaRow}><span className={styles.swMetaLabel}>Type</span><span>{selectedShare.type}</span></div>
+                      <div className={styles.swMetaRow}><span className={styles.swMetaLabel}>Project</span><span>{selectedShare.projectName ?? '—'}</span></div>
+                      <div className={styles.swMetaRow}><span className={styles.swMetaLabel}>Space</span><span>{selectedShare.space ?? '—'}</span></div>
+                      <div className={styles.swMetaRow}><span className={styles.swMetaLabel}>Shared by</span><span>{sharerName(selectedShare.grantedBy)}</span></div>
+                      <div className={styles.swMetaRow}><span className={styles.swMetaLabel}>Shared</span><span>{new Date(selectedShare.sharedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span></div>
+                      <div className={styles.swMetaRow}><span className={styles.swMetaLabel}>Last modified</span><span>{new Date(selectedShare.updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span></div>
+                    </div>
+                  ) : shareSideTab === 'access' ? (
+                    <div className={styles.swPanelBody}>
+                      <div className={styles.swMetaRow}><span className={styles.swMetaLabel}>Your role</span><span className={styles.swRoleBadge}>{roleCap(selectedShare.role)}</span></div>
+                      <div className={styles.swMetaRow}><span className={styles.swMetaLabel}>Shared</span><span>{viaLabel(selectedShare)}</span></div>
+                      <div className={styles.swMetaRow}><span className={styles.swMetaLabel}>Granted by</span><span>{sharerName(selectedShare.grantedBy)}</span></div>
+                    </div>
+                  ) : (
+                    <div className={styles.swPanelBody}>
+                      {shareEvents.length === 0 ? (
+                        <div className={styles.swEmptyBody} style={{ padding: '32px 12px' }}>
+                          <span>No activity recorded yet.</span>
+                        </div>
+                      ) : (
+                        shareEvents.map((e) => (
+                          <div key={e.id} className={styles.swFeedItem}>
+                            <span className={styles.swFeedText}>
+                              <strong>{sharerName(e.actor_id)}</strong> {e.action.replace(/_/g, ' ')}
+                            </span>
+                            <span className={styles.swFeedTime}>{new Date(e.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </>
+        );
+      })()}
 
       {showCreateModal && (
         <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setShowCreateModal(false); }}>

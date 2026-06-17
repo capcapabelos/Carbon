@@ -26,7 +26,7 @@ import styles from './pipelineCanvas.module.css';
 // Per-app icons + colours pulled from `WorkspaceShell.tsx` so the
 // menu reads as "this routes to that app" with the same glyph the
 // user sees in the workspace shell:
-//   Dashboards      → BP `page-layout` (C.dashboards = #2d72d2)
+//   Dashboards      → BP `timeline-area-chart` (C.dashboards = #7c3aed)
 //   Jupyter         → /logos/jupyter.svg
 //   Training Studio → BP `layers` (C.studio = #8B5CF6)
 //   Model Manager   → BP `cube` (C.model = #E07B39)
@@ -77,7 +77,7 @@ function itemsForKind(kind: PipelineOutputKind, actions: MenuActions): MenuItem[
         label: 'Open in Ontology Manager',
         onClick: actions.onOpenInModelManager,
       },
-      { id: 'analyze-dashboards', icon: renderIconByName('page-layout', 14, NEUTRAL_SLATE),  label: 'Analyze in Dashboards' },
+      { id: 'analyze-dashboards', icon: renderIconByName('timeline-area-chart', 14, NEUTRAL_SLATE),  label: 'Analyze in Dashboards' },
       { id: 'new-link-type',      icon: renderIconByName('link',        14, LINK_TYPE_GOLD), label: 'New link type', color: LINK_TYPE_GOLD },
     ];
   }

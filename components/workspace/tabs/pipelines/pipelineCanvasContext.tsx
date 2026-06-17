@@ -26,6 +26,7 @@ export type { AddedColumn };
 export type PipelineSearchVariant =
   | 'dataset'
   | 'source'
+  | 'media_set'
   | 'split'
   | 'transform'
   | 'join'

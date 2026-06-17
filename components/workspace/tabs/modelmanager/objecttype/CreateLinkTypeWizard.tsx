@@ -11,6 +11,7 @@ import { PkBadge, RoleTooltip, formatTypeLabel } from './PropertyRoleBadges';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
+import { useCreateAutosave } from '@/lib/projects/useCreateAutosave';
 import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import FileBrowserModal, { type BrowsedItem } from '../FileBrowserModal';
 
@@ -40,6 +41,9 @@ interface Props {
   userId: string;
   onClose: () => void;
   onCreated: () => void;
+  /** Pre-populated save location (the +New deep-create seed). When present it
+   *  wins over the workspace favorite-location default; absence = favorite. */
+  initialLocation?: { projectId: string; projectName: string; folderId: string | null; folderPath: string } | null;
 }
 
 type RelType = 'fk' | 'join_table' | 'backing_object';
@@ -326,7 +330,7 @@ function SearchableSelect<T>({
 // MAIN WIZARD
 // ═══════════════════════════════════════════════════════════
 
-export default function CreateLinkTypeWizard({ sourceObjectType: sourceProp, userId, onClose, onCreated }: Props) {
+export default function CreateLinkTypeWizard({ sourceObjectType: sourceProp, userId, onClose, onCreated, initialLocation = null }: Props) {
   // Source is fixed when a caller passes a known parent OT; user-selectable when invoked from the main entry (empty prop).
   const sourceFixed = !!sourceProp.id;
   const [pickedSourceId, setPickedSourceId] = useState('');
@@ -372,22 +376,33 @@ export default function CreateLinkTypeWizard({ sourceObjectType: sourceProp, use
   // FK analysis
   const [fkAnalysis, setFkAnalysis] = useState<{ totalRows: number; distinctValues: number; isUnique: boolean | null; suggested: string } | null>(null);
 
-  // Step 4 — save location
-  const [saveProjectId, setSaveProjectId] = useState('');
-  const [saveProjectName, setSaveProjectName] = useState('');
-  const [saveFolderId, setSaveFolderId] = useState<string | null>(null);
-  const [saveFolderPath, setSaveFolderPath] = useState('');
+  // Step 4 — save location (seeded from the +New deep-create destination when
+  // present; otherwise the workspace favorite-location default below).
+  const [saveProjectId, setSaveProjectId] = useState(initialLocation?.projectId ?? '');
+  const [saveProjectName, setSaveProjectName] = useState(initialLocation?.projectName ?? '');
+  const [saveFolderId, setSaveFolderId] = useState<string | null>(initialLocation?.folderId ?? null);
+  const [saveFolderPath, setSaveFolderPath] = useState(initialLocation?.folderPath ?? '');
   const [showLocationPicker, setShowLocationPicker] = useState(false);
 
   const { favorite } = useFavoriteLocation(userId);
   useEffect(() => {
-    if (favorite && !saveProjectId) {
+    // Seeded +New flow already set the location; don't override with the
+    // favorite default. Manual Browse still overrides either source.
+    if (favorite && !saveProjectId && !initialLocation) {
       setSaveProjectId(favorite.projectId);
       setSaveProjectName(favorite.projectName);
       setSaveFolderId(favorite.folderId);
       setSaveFolderPath(favorite.folderPath);
     }
-  }, [favorite, saveProjectId]);
+  }, [favorite, saveProjectId, initialLocation]);
+
+  const { markDone } = useCreateAutosave({
+    enabled: fwdName.trim().length > 0 && !!saveProjectId,
+    type: 'link_type',
+    name: fwdName,
+    projectId: saveProjectId || null,
+    folderId: saveFolderId ?? null,
+  });
 
   // Data
   const [allTypes, setAllTypes] = useState<ObjectTypeOption[]>([]);
@@ -821,6 +836,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType: sourceProp, use
       const resData = await res.json().catch(() => null);
       console.log('[CreateLinkType] Response:', res.status, JSON.stringify(resData, null, 2));
       if (res.ok) {
+        markDone();
         onCreated();
         onClose();
       }
@@ -836,6 +852,11 @@ export default function CreateLinkTypeWizard({ sourceObjectType: sourceProp, use
       setStep(steps[idx].id);
     }
   };
+
+  const handleClose = useCallback(() => {
+    markDone();
+    onClose();
+  }, [markDone, onClose]);
 
   const srcColor = sourceObjectType.color || '#2d72d2';
   const tgtColor = selectedTarget?.color || '#57606a';
@@ -987,7 +1008,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType: sourceProp, use
 
   return (<>
     {createPortal(
-    <div className={wiz.wizOverlay} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className={wiz.wizOverlay} onClick={e => { if (e.target === e.currentTarget) handleClose(); }}>
       <div className={wiz.wizModal} style={{ width: 820, height: 600 }}>
         {/* Header */}
         <div className={wiz.wizHeader}>
@@ -995,7 +1016,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType: sourceProp, use
             {renderIconByName('link', 16, '#2d72d2')}
             Create a new link type
           </span>
-          <button className={wiz.wizHeaderClose} onClick={onClose}>
+          <button className={wiz.wizHeaderClose} onClick={handleClose}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
             </svg>

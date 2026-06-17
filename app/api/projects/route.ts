@@ -37,6 +37,7 @@ import {
   syncDashboardSchemaDependencies,
   dropDashboardSchemaDependencies,
 } from '@/lib/datasets/dashboardDependencies';
+import { KEEP_NON_INTERMEDIATE_FILES_OR } from '@/lib/datasets/intermediate';
 
 // ── Enrich object_type / object files with icon & color from object_types ──
 async function enrichObjectFiles(files: any[]) {
@@ -102,6 +103,11 @@ async function handleGET(request: NextRequest) {
   const parentId = sp.get('parentId');
   const filter = sp.get('filter'); // trashed | pinned | autosaved | file_ref | ext_ref
   const scope = sp.get('scope');   // my_files | shared | training_runs
+  // Browse surfaces hide intermediate (utilitarian pipeline-operation)
+  // datasets; canvas source-reuse pickers pass ?includeIntermediates=true
+  // to see them. By-id / breadcrumb (?allFiles=true) resolution is never
+  // filtered — a hidden row must still resolve when opened directly.
+  const includeIntermediates = sp.get('includeIntermediates') === 'true';
 
   // ── Scope: file_path — build the breadcrumb /space/project/folder/.../file.name ──
   // Walks project_files.parent_id from a fileId up to the root, then prepends
@@ -267,12 +273,16 @@ async function handleGET(request: NextRequest) {
   if (scope === 'files_by_type') {
     const type = sp.get('type');
     if (!type) return NextResponse.json({ error: 'type required' }, { status: 400 });
-    const { data, error } = await supabaseRLS
+    let q = supabaseRLS
       .from('project_files')
       .select('id, name, type, metadata, project_id, parent_id, created_at')
       .eq('type', type)
       .eq('trash_status', 'active')
       .order('created_at', { ascending: false });
+    if (type === 'dataset' && !includeIntermediates) {
+      q = q.or(KEEP_NON_INTERMEDIATE_FILES_OR);
+    }
+    const { data, error } = await q;
     if (error) {
       console.error('[Projects API] files_by_type error:', error);
       return NextResponse.json({ files: [] });
@@ -393,7 +403,7 @@ async function handleGET(request: NextRequest) {
     const safeIds = ids.slice(0, 500);
     const { data, error } = await supabaseRLS
       .from('project_files')
-      .select('id, name, type, project_id, parent_id, source_id, metadata, pinned, created_at, updated_at')
+      .select('id, name, type, project_id, parent_id, source_id, url, metadata, pinned, created_at, updated_at')
       .in('id', safeIds)
       .eq('trash_status', 'active');
 
@@ -497,12 +507,14 @@ async function handleGET(request: NextRequest) {
 
   // ── Scope: "Your files" — all files in the workspace across projects ──
   if (scope === 'my_files') {
-    const { data, error } = await supabaseRLS
+    let q = supabaseRLS
       .from('project_files')
       .select('*, user_projects!inner(name, space)')
       .eq('trash_status', 'active')
       .order('updated_at', { ascending: false })
       .limit(100);
+    if (!includeIntermediates) q = q.or(KEEP_NON_INTERMEDIATE_FILES_OR);
+    const { data, error } = await q;
 
     if (error) {
       console.error('[Projects API] my_files error:', error);
@@ -526,12 +538,14 @@ async function handleGET(request: NextRequest) {
         .order('updated_at', { ascending: false })
         .limit(5);
 
-      const { data: recentFiles } = await supabaseRLS
+      let recentFilesQuery = supabaseRLS
         .from('project_files')
         .select('id, name, type, parent_id, project_id, source_id, metadata, updated_at, user_projects!inner(name, space)')
         .eq('trash_status', 'active')
         .order('updated_at', { ascending: false })
         .limit(15);
+      if (!includeIntermediates) recentFilesQuery = recentFilesQuery.or(KEEP_NON_INTERMEDIATE_FILES_OR);
+      const { data: recentFiles } = await recentFilesQuery;
 
       if (recentFiles && recentFiles.length > 0) {
         await enrichObjectFiles(recentFiles);
@@ -565,6 +579,17 @@ async function handleGET(request: NextRequest) {
     // Query provided → search by name
     const searchTerm = `%${q.trim()}%`;
 
+    // Hide intermediate datasets from name search too (built ahead of the
+    // Promise.all so the optional .or() can branch on the opt-out).
+    let matchedFilesQuery = supabaseRLS
+      .from('project_files')
+      .select('id, name, type, parent_id, project_id, source_id, metadata, updated_at, user_projects!inner(name, space)')
+      .eq('trash_status', 'active')
+      .ilike('name', searchTerm)
+      .order('updated_at', { ascending: false })
+      .limit(20);
+    if (!includeIntermediates) matchedFilesQuery = matchedFilesQuery.or(KEEP_NON_INTERMEDIATE_FILES_OR);
+
     // Run all queries in parallel
     const [
       { data: matchedProjects },
@@ -579,13 +604,7 @@ async function handleGET(request: NextRequest) {
         .ilike('name', searchTerm)
         .order('updated_at', { ascending: false })
         .limit(10),
-      supabaseRLS
-        .from('project_files')
-        .select('id, name, type, parent_id, project_id, source_id, metadata, updated_at, user_projects!inner(name, space)')
-        .eq('trash_status', 'active')
-        .ilike('name', searchTerm)
-        .order('updated_at', { ascending: false })
-        .limit(20),
+      matchedFilesQuery,
       supabaseRLS
         .from('object_types')
         .select('id, name, color, icon, status, updated_at')
@@ -739,6 +758,12 @@ async function handleGET(request: NextRequest) {
         } else {
           filesQuery = filesQuery.is('parent_id', null);
         }
+        // Hide intermediate datasets from the normal folder browse. NOT
+        // applied in ?allFiles=true mode — deep-link breadcrumb resolution
+        // walks the full parent chain and must still see every row.
+        if (!includeIntermediates) {
+          filesQuery = filesQuery.or(KEEP_NON_INTERMEDIATE_FILES_OR);
+        }
       }
       filesQuery = filesQuery
         .order('type', { ascending: true })  // folders first
@@ -755,12 +780,15 @@ async function handleGET(request: NextRequest) {
   // Enrich object_type / object files with icon & color from object_types
   if (files && files.length > 0) await enrichObjectFiles(files); await enrichLinkTypeFiles(files);
 
-  // Count total active files in project
-  const { count } = await supabaseRLS
+  // Count total active files in project (excluding intermediates so the
+  // badge matches the hidden-from-browse rule).
+  let countQuery = supabaseRLS
     .from('project_files')
     .select('id', { count: 'exact', head: true })
     .eq('project_id', projectId)
     .eq('trash_status', 'active');
+  if (!includeIntermediates) countQuery = countQuery.or(KEEP_NON_INTERMEDIATE_FILES_OR);
+  const { count } = await countQuery;
 
   // Count pinned separately for the badge
   const { count: pinnedCount } = await supabaseRLS
@@ -858,7 +886,7 @@ async function handlePOST(request: NextRequest) {
     return NextResponse.json({ error: 'projectId, name, fileType required' }, { status: 400 });
   }
 
-const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'object_type', 'object', 'graph', 'lineage', 'training_run', 'trained_model', 'workflow', 'dashboard', 'link_type', 'action_type', 'shared_property', 'knowledge', 'source', 'sync', 'pipeline', 'transform_path', 'map'];
+const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'object_type', 'object', 'graph', 'lineage', 'training_run', 'trained_model', 'workflow', 'dashboard', 'link_type', 'action_type', 'shared_property', 'knowledge', 'source', 'sync', 'pipeline', 'transform_path', 'map', 'media_set', 'unstructured_dataset'];
   if (!validTypes.includes(fileType)) {
     return NextResponse.json({ error: `Invalid fileType. Must be: ${validTypes.join(', ')}` }, { status: 400 });
   }
@@ -962,6 +990,22 @@ async function handlePUT(request: NextRequest) {
 
   if (Object.keys(safeFields).length === 0) {
     return NextResponse.json({ error: 'No valid fields to update' }, { status: 400 });
+  }
+
+  // metadata is a jsonb blob shared by several surfaces (Project & Files
+  // Overview + the Share modal). The column is replaced wholesale on write, so
+  // a partial patch from any caller would nuke sibling keys. Merge server-side
+  // against the live row so writing one key (e.g. description) preserves the
+  // others (documentation, point_of_contact, …) regardless of caller discipline
+  // or a stale client snapshot.
+  if (safeFields.metadata && typeof safeFields.metadata === 'object' && !Array.isArray(safeFields.metadata)) {
+    const { data: existingRow } = await supabaseRLS
+      .from(table)
+      .select('metadata')
+      .eq('id', id)
+      .single();
+    const currentMeta = (existingRow?.metadata as Record<string, any> | null) || {};
+    safeFields.metadata = { ...currentMeta, ...safeFields.metadata };
   }
 
   // ── Camino Z: when a `sync` file is moved (parent_id change), propagate

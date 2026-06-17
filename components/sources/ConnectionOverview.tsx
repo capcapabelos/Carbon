@@ -40,6 +40,13 @@ interface ConnectionOverviewProps {
   onNewSource: () => void;
   onSelectSource: (source: ConnectedSource) => void;
   onToggleFavorite?: (sourceId: string) => void;
+  /** Upload-static card → opens Pipeline Builder on its create flow. Only
+   *  wired when rendered inside the workspace shell (the standalone route has
+   *  no Pipelines tab to navigate to), so the card stays locked without it. */
+  onUploadStatic?: () => void;
+  /** Generate-test-data card → opens Pipeline Builder's create flow then the
+   *  Enter-data-manually editor. Shell-only, like onUploadStatic. */
+  onGenerateTestData?: () => void;
 }
 
 // ============================================================================
@@ -82,6 +89,8 @@ export default function ConnectionOverview({
   onNewSource,
   onSelectSource,
   onToggleFavorite,
+  onUploadStatic,
+  onGenerateTestData,
 }: ConnectionOverviewProps) {
   return (
     <div className={styles.overviewContainer}>
@@ -99,12 +108,17 @@ export default function ConnectionOverview({
         <div className={styles.setupCards}>
           {SETUP_CARDS.map(card => {
             const Icon = card.icon;
+            const handler =
+              card.action === 'new-source' ? onNewSource
+              : card.action === 'upload' ? onUploadStatic
+              : card.action === 'generate' ? onGenerateTestData
+              : undefined;
             return (
               <button
                 key={card.id}
                 className={styles.setupCard}
-                onClick={card.action === 'new-source' ? onNewSource : undefined}
-                disabled={card.action !== 'new-source'}
+                onClick={handler}
+                disabled={!handler}
               >
                 <div className={styles.setupCardIconArea}>
                   <Icon size={22} />

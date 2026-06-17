@@ -27,7 +27,7 @@
 
 import React, { memo, useState } from 'react';
 import { Handle, Position, type NodeProps, type Node as FlowNode } from 'reactflow';
-import { usePipelineActions, useHoverIsland, useNodeReadMode } from './pipelineActionsContext';
+import { usePipelineActions, useHoverIsland, useNodeReadMode, useNodeIsCheckpoint, useNodeCheckpointStrategy } from './pipelineActionsContext';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import HoverActionIsland from './HoverActionIsland';
 import ArtifactEditPill from './ArtifactEditPill';
@@ -78,6 +78,8 @@ function PipelineJoinNodeImpl({
   const actions = usePipelineActions();
   const { openId, setOpenId } = useHoverIsland();
   const readMode = useNodeReadMode(id);
+  const isCheckpoint = useNodeIsCheckpoint(id);
+  const checkpointStrategy = useNodeCheckpointStrategy(id);
   const islandOpen = openId === id;
 
   const outputDatasetId = data.outputDatasetId;
@@ -118,6 +120,8 @@ function PipelineJoinNodeImpl({
         state={data.status}
         selected={selected}
         readMode={readMode}
+        checkpoint={isCheckpoint}
+        checkpointStrategy={checkpointStrategy}
         icon={renderIconByName('join-table', 18, JOIN_COLOR)}
         iconTint={JOIN_TINT}
         iconColor={JOIN_COLOR}

@@ -903,6 +903,21 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
 
   useEffect(() => { fetchDatasets(); }, [fetchDatasets]);
 
+  // ── +New auto-create (deepState contract) ──
+  // When the user clicked +New → "Dataset" in Project & Files, ProjectDetailView
+  // navigates here with deepState.create === 'dataset' plus the destination
+  // (locationProjectId/locationFolderId). Auto-open CreateDatasetModal once,
+  // seeded with that destination. The one-shot ref keeps it from re-popping on
+  // re-render / back-forward / restore.
+  const autoCreateDone = useRef(false);
+  useEffect(() => {
+    if (autoCreateDone.current) return;
+    if (deepState?.create === 'dataset') {
+      autoCreateDone.current = true;
+      setShowCreateModal(true);
+    }
+  }, [deepState?.create]);
+
   // ── Cross-tab refetch on dataset rebirth ──
   // SourceDetailView dispatches `node:dataset-rebirth` after a successful
   // sync run that refreshed an orphaned dataset. We refresh the sidebar
@@ -1068,6 +1083,9 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
         <CreateDatasetModal
           userId={userId}
           initialName={cloneSource ? `${cloneSource.display_name || cloneSource.name} (1)` : undefined}
+          initialProjectId={!cloneSource && deepState?.create === 'dataset' ? deepState?.locationProjectId : undefined}
+          initialFolderId={!cloneSource && deepState?.create === 'dataset' ? (deepState?.locationFolderId ?? null) : undefined}
+          initialFolderName={!cloneSource && deepState?.create === 'dataset' ? (deepState?.locationFolderName ?? null) : undefined}
           onClose={() => { setShowCreateModal(false); setCloneSource(null); }}
           onCreated={async ({ id }) => {
             // If cloning, copy rows from source to new dataset

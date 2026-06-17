@@ -30,6 +30,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { enrichDatasetsWithOrphanFlag } from '@/lib/datasets/orphan-rebirth';
+import { KEEP_NON_INTERMEDIATE_DATASETS_OR } from '@/lib/datasets/intermediate';
 
 // ============================================================================
 // GET
@@ -54,17 +55,19 @@ export async function GET(request: NextRequest) {
       // ──────────────────────────────────────────────────────────────────
       case 'dataset': {
         const limit = parseInt(searchParams.get('limit') || '200', 10);
-        // Mirror /api/datasets exactly — same SELECT, same client, no extra
-        // filters. The Datasets tab is the proven-working source of truth
-        // for "what datasets does this user/workspace see"; this endpoint
-        // must agree with it pixel-for-pixel or the picker desyncs from
-        // what the user can see in the Datasets tab. We surface every
-        // status (including 'archived' / 'orphaned') because hiding rows
-        // here was the historical cause of empty pickers; the panel
-        // already renders the OrphanIndicator badge for non-active rows.
+        // Mirror /api/datasets exactly. The Datasets tab is the proven
+        // source of truth for "what datasets does this user/workspace see";
+        // this endpoint must agree with it or the picker desyncs. That now
+        // INCLUDES hiding intermediates (P-c): a dashboard is a downstream
+        // consumer, and intermediates are utility-only (see
+        // lib/datasets/intermediate.ts — the utility-only invariant). We
+        // still surface every STATUS ('archived' / 'orphaned') — hiding
+        // rows by status was the historical cause of empty pickers, and the
+        // panel renders the OrphanIndicator for non-active rows.
         const { data, error } = await supabaseRLS
           .from('datasets')
           .select('*')
+          .or(KEEP_NON_INTERMEDIATE_DATASETS_OR)
           .order('updated_at', { ascending: false })
           .limit(limit);
 

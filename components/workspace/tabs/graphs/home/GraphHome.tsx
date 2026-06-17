@@ -4,9 +4,10 @@
 // ═══════════════════════════════════════════════════════════════════
 //
 // Top-level grid of every graph the user owns (project_files rows of
-// type='graph'). Each card is a macOS-window-style preview that opens
-// the graph editor on click. The "New graph" button pops the
-// CreateGraphModal which persists the row before opening it.
+// type='graph'). Each card is a flat preview card (Data Connection
+// visual paradigm) that opens the graph editor on click. The "New
+// graph" button pops the CreateGraphModal which persists the row
+// before opening it.
 //
 // Structure:
 //   ┌ Top nav (Graphs)
@@ -277,12 +278,19 @@ interface GraphHomeProps {
   /** Fires when the user clicks "Explore the graph". */
   onOpenExplorer?: () => void;
   /** When true on mount, pop CreateGraphModal immediately (File ▸ New
-   *  graph arriving from a canvas / the explorer). */
+   *  graph arriving from a canvas / the explorer, or +New from Project &
+   *  Files). */
   autoCreate?: boolean;
   onAutoCreateConsumed?: () => void;
+  /** +New deep-nav seed: the project/folder the user clicked +New in.
+   *  Forwarded to CreateGraphModal so the new graph lands at that
+   *  destination instead of the workspace favorite default. */
+  createSeedProjectId?: string | null;
+  createSeedFolderId?: string | null;
+  createSeedFolderName?: string | null;
 }
 
-// Exit animation duration — must match the .windowRemoving CSS
+// Exit animation duration — must match the .cardRemoving CSS
 // transition. Anything > the perceived motion looks sluggish, anything
 // < clips the fade. 320 ms hits the sweet spot for the cubic-bezier
 // curve below.
@@ -323,7 +331,7 @@ const VALIDATION_TOAST_STYLE: React.CSSProperties = {
   letterSpacing: '0.01em',
 };
 
-export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer, autoCreate, onAutoCreateConsumed }: GraphHomeProps = {}) {
+export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer, autoCreate, onAutoCreateConsumed, createSeedProjectId, createSeedFolderId, createSeedFolderName }: GraphHomeProps = {}) {
   const { userId } = useAuth();
   // trackRecent is sourced directly from the workspace ctx so opening
   // a graph card from the home grid pins it under the new `'graph'`
@@ -344,14 +352,22 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer, aut
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  // True only while the modal was opened by a +New deep-nav (autoCreate).
+  // Gates whether the destination seed is fed to CreateGraphModal — a
+  // manual "New graph instance" click clears it so the modal falls back
+  // to the workspace favorite default.
+  const [seedActive, setSeedActive] = useState(false);
 
   // File ▸ New graph hand-off: open CreateGraphModal once, then clear the
-  // parent's intent so re-entering the home doesn't re-pop it.
+  // parent's intent so re-entering the home doesn't re-pop it. When the
+  // hand-off carries a +New destination seed, flag it so the modal below
+  // pre-populates its location with that seed.
   useEffect(() => {
     if (!autoCreate) return;
+    if (createSeedProjectId) setSeedActive(true);
     setShowCreateModal(true);
     onAutoCreateConsumed?.();
-  }, [autoCreate, onAutoCreateConsumed]);
+  }, [autoCreate, onAutoCreateConsumed, createSeedProjectId]);
   // Graph currently targeted by the Run Import modal (null = closed).
   const [importTarget, setImportTarget] = useState<{ id: string; name: string; catalogId: string } | null>(null);
   // ID of the graph currently being validated before an import. While
@@ -359,7 +375,7 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer, aut
   // the system is working.
   const [validatingId, setValidatingId] = useState<string | null>(null);
   // Cards currently playing the exit animation. Membership flips on
-  // `.windowRemoving`, then the row is spliced out of `graphs` once
+  // `.cardRemoving`, then the row is spliced out of `graphs` once
   // the transition wraps so the grid reflow happens *after* the fade.
   const [removingIds, setRemovingIds] = useState<Set<string>>(() => new Set());
   // Import jobs state
@@ -711,7 +727,7 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer, aut
                   />
                 </div>
                 <div className={styles.actionsDivider} />
-                <button className={styles.btnPrimary} type="button" onClick={() => setShowCreateModal(true)}>
+                <button className={styles.btnPrimary} type="button" onClick={() => { setSeedActive(false); setShowCreateModal(true); }}>
                   New graph instance
                 </button>
               </div>
@@ -735,7 +751,9 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer, aut
                 </div>
               ) : filtered.length === 0 ? (
                 <div className={styles.empty}>
-                  {renderIconByName('graph', 46, GRAPH_ICON_COLOR)}
+                  <span className={styles.emptyIcon}>
+                    {renderIconByName('graph', 26, 'currentColor')}
+                  </span>
                   <span className={styles.emptyText}>
                     {search.trim() ? 'No graphs match your search' : 'No graphs yet'}
                   </span>
@@ -767,7 +785,9 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer, aut
               <h2 className={styles.exploreTitle}>Graph Explorer</h2>
               {explorerCount === 0 ? (
                 <div className={styles.empty}>
-                  {renderIconByName('graph', 46, GRAPH_ICON_COLOR)}
+                  <span className={styles.emptyIcon}>
+                    {renderIconByName('graph', 26, 'currentColor')}
+                  </span>
                   <span className={styles.emptyText}>No graph data yet</span>
                   <span className={styles.emptyHint}>
                     Import at least one graph instance to unlock the explorer.
@@ -782,7 +802,9 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer, aut
                 </div>
               ) : (
                 <div className={styles.exploreReady}>
-                  {renderIconByName('graph', 56, GRAPH_ICON_COLOR)}
+                  <span className={styles.emptyIcon}>
+                    {renderIconByName('graph', 26, GRAPH_ICON_COLOR)}
+                  </span>
                   <span className={styles.exploreReadyText}>
                     Your unified graph is ready
                   </span>
@@ -821,11 +843,13 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer, aut
                 </div>
               ) : importRuns.length === 0 ? (
                 <div className={styles.empty}>
-                  <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke={GRAPH_ICON_COLOR} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M12 3v12" />
-                    <path d="M8 11l4 4 4-4" />
-                    <path d="M4 17v2a1 1 0 001 1h14a1 1 0 001-1v-2" />
-                  </svg>
+                  <span className={styles.emptyIcon}>
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 3v12" />
+                      <path d="M8 11l4 4 4-4" />
+                      <path d="M4 17v2a1 1 0 001 1h14a1 1 0 001-1v-2" />
+                    </svg>
+                  </span>
                   <span className={styles.emptyText}>No import jobs yet</span>
                   <span className={styles.emptyHint}>
                     When you run an import from a graph instance, it will appear
@@ -877,7 +901,10 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer, aut
       {showCreateModal && userId && (
         <CreateGraphModal
           userId={userId}
-          onClose={() => setShowCreateModal(false)}
+          initialProjectId={seedActive ? createSeedProjectId ?? undefined : undefined}
+          initialFolderId={seedActive ? createSeedFolderId ?? undefined : undefined}
+          initialFolderName={seedActive ? createSeedFolderName ?? undefined : undefined}
+          onClose={() => { setShowCreateModal(false); setSeedActive(false); }}
           onCreated={(g) => {
             // Optimistically prepend the new graph to the list so the
             // user sees it immediately, then close the modal and open
@@ -894,6 +921,7 @@ export default function GraphHome({ onOpenGraph, initialTab, onOpenExplorer, aut
               ...prev,
             ]);
             setShowCreateModal(false);
+            setSeedActive(false);
             handleOpenGraph(g.id, g.name);
           }}
         />
@@ -947,84 +975,13 @@ function GraphCard({
 
   return (
     <div
-      className={`${styles.window} ${isRemoving ? styles.windowRemoving : ''}`}
+      className={`${styles.card} ${isRemoving ? styles.cardRemoving : ''}`}
       onClick={isRemoving ? undefined : onOpen}
       aria-hidden={isRemoving || undefined}
     >
-      {/* ── Title bar (macOS dots) ── */}
-      <div className={styles.windowBar}>
-        <div className={styles.windowDots}>
-          <span className={styles.dotRed} />
-          <span className={styles.dotYellow} />
-          <span className={styles.dotGreen} />
-        </div>
-        <span className={styles.windowBarTitle}>{graph.name}</span>
-        <div
-          ref={menuWrapRef}
-          className={styles.windowMenuWrap}
-          onClick={e => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            className={`${styles.windowMenuBtn} ${menuOpen ? styles.windowMenuBtnActive : ''}`}
-            title="Options"
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen(o => !o)}
-          >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-              <circle cx="4" cy="8" r="1.2" />
-              <circle cx="8" cy="8" r="1.2" />
-              <circle cx="12" cy="8" r="1.2" />
-            </svg>
-          </button>
-          {menuOpen && (
-            <div className={styles.windowMenu} role="menu">
-              <button
-                type="button"
-                role="menuitem"
-                className={styles.windowMenuItem}
-                disabled={isValidating}
-                onClick={() => {
-                  setMenuOpen(false);
-                  onImport?.();
-                }}
-              >
-                {isValidating ? (
-                  <span className={styles.spinner} />
-                ) : (
-                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M8 2v8" />
-                    <path d="M5 7l3 3 3-3" />
-                    <path d="M2 12v1.5a1 1 0 001 1h10a1 1 0 001-1V12" />
-                  </svg>
-                )}
-                {isValidating ? 'Validating…' : 'Import'}
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className={styles.windowMenuDanger}
-                onClick={() => {
-                  setMenuOpen(false);
-                  onRemove?.();
-                }}
-              >
-                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M3 4h10" />
-                  <path d="M5 4V2.5A1 1 0 016 1.5h4a1 1 0 011 1V4" />
-                  <path d="M4 4l.7 9a1 1 0 001 .9h4.6a1 1 0 001-.9L12 4" />
-                </svg>
-                Remove
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* ── Preview body — live SVG miniature when nodes exist,
+      {/* ── Preview — live SVG miniature when nodes exist,
             otherwise the brand graph icon as the empty state. ── */}
-      <div className={styles.windowBody}>
+      <div className={styles.cardPreview}>
         {graph.previewNodes && graph.previewNodes.length > 0 ? (
           <div className={styles.thumbPreviewWrap}>
             <GraphPreview
@@ -1035,15 +992,78 @@ function GraphCard({
           </div>
         ) : (
           <div className={styles.thumbIconWrap}>
-            {renderIconByName('graph', 56, GRAPH_ICON_COLOR)}
+            {renderIconByName('graph', 48, GRAPH_ICON_COLOR)}
           </div>
         )}
       </div>
 
-      {/* ── Footer ── */}
-      <div className={styles.windowFooter}>
-        <div className={styles.windowName}>{graph.name}</div>
-        <div className={styles.windowMeta}>
+      {/* ── Body: name + menu + meta ── */}
+      <div className={styles.cardBody}>
+        <div className={styles.cardTitleRow}>
+          <span className={styles.cardName}>{graph.name}</span>
+          <div
+            ref={menuWrapRef}
+            className={styles.cardMenuWrap}
+            onClick={e => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className={`${styles.cardMenuBtn} ${menuOpen ? styles.cardMenuBtnActive : ''}`}
+              title="Options"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen(o => !o)}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+                <circle cx="4" cy="8" r="1.2" />
+                <circle cx="8" cy="8" r="1.2" />
+                <circle cx="12" cy="8" r="1.2" />
+              </svg>
+            </button>
+            {menuOpen && (
+              <div className={styles.cardMenu} role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.cardMenuItem}
+                  disabled={isValidating}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onImport?.();
+                  }}
+                >
+                  {isValidating ? (
+                    <span className={styles.spinner} />
+                  ) : (
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M8 2v8" />
+                      <path d="M5 7l3 3 3-3" />
+                      <path d="M2 12v1.5a1 1 0 001 1h10a1 1 0 001-1V12" />
+                    </svg>
+                  )}
+                  {isValidating ? 'Validating…' : 'Import'}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.cardMenuDanger}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onRemove?.();
+                  }}
+                >
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 4h10" />
+                    <path d="M5 4V2.5A1 1 0 016 1.5h4a1 1 0 011 1V4" />
+                    <path d="M4 4l.7 9a1 1 0 001 .9h4.6a1 1 0 001-.9L12 4" />
+                  </svg>
+                  Remove
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+        <div className={styles.cardMeta}>
           <span>{graph.nodeCount} nodes</span>
           <span className={styles.metaDot}>•</span>
           <span>{graph.edgeCount} edges</span>

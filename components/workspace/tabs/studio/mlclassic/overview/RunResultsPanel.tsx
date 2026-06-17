@@ -652,12 +652,16 @@ function DatasetLink({ dataset }: { dataset: { datasetId: string; datasetName: s
 
   const open = (ev: React.MouseEvent) => {
     ev.preventDefault();
+    // Open the dataset in its integral DataAssetView (kind 'dataset'), the same
+    // detail view it opens to everywhere else — not the Datasets-tab browser.
     navigateTo({
-      type: 'datasets',
-      label: 'Dataset',
+      type: 'media-set',
+      label: dataset.datasetName ?? 'Dataset',
       deepState: {
-        selectedDatasetId: dataset.datasetId,
-        fileId: dataset.datasetFileId ?? undefined,
+        kind: 'dataset',
+        mediaSetFileId: dataset.datasetFileId ?? null,
+        mediaSetName: dataset.datasetName ?? 'Dataset',
+        datasetId: dataset.datasetId,
       },
     });
   };

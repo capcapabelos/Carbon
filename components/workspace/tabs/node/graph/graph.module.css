@@ -459,7 +459,7 @@
   align-items: center;
   justify-content: flex-start;
   gap: 4px;
-  width: 46px;
+  width: 52px;
   padding: 0;
   border-radius: 0;
   border: none;
@@ -492,11 +492,14 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 30px;
-  border-radius: 7px;
-  border: 1px solid var(--ws-border, #d4dbe5);
-  background: var(--ws-bg-subtle, #e6ebf2);
+  width: 40px;
+  height: 34px;
+  /* Profiled exactly like the Pipeline canvas chips (.actionBtnChip): an
+   * elevated solid fill + tertiary-tone border so the chip reads as a raised
+   * card, not a flat/transparent button. */
+  border-radius: 3px;
+  border: 1px solid var(--ws-text-tertiary, rgba(15, 23, 42, 0.4));
+  background: var(--ws-bg-elevated);
   box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.6);
   transition: background 0.12s, transform 0.08s, box-shadow 0.12s, border-color 0.12s;
 }
@@ -534,7 +537,7 @@
   align-items: center;
   justify-content: flex-start;
   gap: 4px;
-  width: 46px;
+  width: 52px;
   padding: 0;
   border-radius: 0;
   border: none;
@@ -630,15 +633,30 @@
   z-index: 15;
 }
 
+/* Legend (PipelineLegend pill/panel) — top-right, pinned immediately to the
+ * LEFT of the 40px-wide zoom/view controls column (right:14 + 40 + 8px gap). */
+.legendCluster {
+  position: absolute;
+  top: 14px;
+  right: 62px;
+  z-index: 16;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
 .zoomBtn {
-  width: 36px;
-  height: 30px;
+  width: 40px;
+  height: 34px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 7px;
-  border: 1px solid var(--ws-border, #d4dbe5);
-  background: var(--ws-bg-subtle, #e6ebf2);
+  /* Profiled like the Pipeline canvas chips (.actionBtnChip / .legendBarBtn):
+   * 40×34, square-ish 3px corners, elevated solid fill + tertiary border. */
+  border-radius: 3px;
+  border: 1px solid var(--ws-text-tertiary, rgba(15, 23, 42, 0.4));
+  background: var(--ws-bg-elevated);
   box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.6);
   cursor: pointer;
   color: var(--ws-text-secondary, #6b7280);

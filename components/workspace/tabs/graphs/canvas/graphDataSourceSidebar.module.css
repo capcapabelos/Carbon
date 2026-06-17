@@ -7,7 +7,7 @@
    ═══════════════════════════════════════════════════════════════════ */
 
 .root {
-  --gds-accent: #4999f7;
+  --gds-accent: #2d72d2;
 
   position: absolute;
   top: 0;
@@ -114,7 +114,7 @@
   padding: 10px 12px;
   background: var(--ws-bg);
   border: 1px solid var(--ws-border);
-  border-radius: 8px;
+  border-radius: 3px;
   color: var(--ws-text);
   font-family: inherit;
   font-size: 13px;
@@ -130,7 +130,7 @@
 .pickerTrigger:focus-visible {
   outline: none;
   border-color: var(--gds-accent);
-  box-shadow: 0 0 0 3px rgba(73, 153, 247, 0.18);
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.15);
 }
 
 .pickerTrigger:disabled {
@@ -205,7 +205,7 @@
   list-style: none;
   background: var(--ws-bg-elevated);
   border: 1px solid var(--ws-border);
-  border-radius: 8px;
+  border-radius: 4px;
   box-shadow: 0 12px 32px var(--ws-shadow-heavy);
   /* Each option renders at ~50px (logo 22px, two text lines, padding
      8+8). Capping the menu around 4 fully-visible options + a small
@@ -226,7 +226,7 @@
   padding: 8px 10px;
   background: transparent;
   border: none;
-  border-radius: 6px;
+  border-radius: 3px;
   color: var(--ws-text);
   font-family: inherit;
   font-size: 13px;
@@ -240,11 +240,11 @@
 }
 
 .pickerOptionActive {
-  background: rgba(73, 153, 247, 0.12);
+  background: rgba(45, 114, 210, 0.12);
 }
 
 .pickerOptionActive:hover {
-  background: rgba(73, 153, 247, 0.18);
+  background: rgba(45, 114, 210, 0.18);
 }
 
 .pickerHint {

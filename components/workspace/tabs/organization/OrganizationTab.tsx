@@ -6,6 +6,7 @@
  *   - Members       — current workspace members, role edit, remove
  *   - Invitations   — pending invites, revoke, resend
  *   - Roles         — read-only explanation of the permission matrix
+ *   - Groups        — member groups for bulk access/role grants (UI only)
  *
  * Backed by Clerk Organizations (useOrganization). The active Clerk org IS
  * the workspace — workspace_members rows are synced by the Clerk webhook
@@ -19,21 +20,24 @@ import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react'
 import { useOrganization, useOrganizationList, useUser } from '@clerk/nextjs';
 import { Pencil, Check, X, Loader2 } from 'lucide-react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import styles from './organization.module.css';
 import MembersSection from './MembersSection';
 import InvitationsSection from './InvitationsSection';
 import RolesSection from './RolesSection';
+import GroupsSection from './GroupsSection';
 
 export interface OrganizationDeepState {
   section?: Section;
 }
 
-type Section = 'members' | 'invitations' | 'roles';
+type Section = 'members' | 'invitations' | 'roles' | 'groups';
 
 const SECTION_LABELS: Record<Section, string> = {
   members: 'Members',
   invitations: 'Invitations',
   roles: 'Roles & Permissions',
+  groups: 'Groups',
 };
 
 function Ico({ name, size = 16, color }: { name: string; size?: number; color?: string }) {
@@ -59,6 +63,7 @@ export default function OrganizationTab({ deepState }: { deepState?: Organizatio
   if (!orgLoaded || !listLoaded) {
     return (
       <div className={styles.container}>
+        <AppTopBar icon="people" iconColor="#8B5CF6" title="Organization" />
         <div className={styles.loader}>
           <div className={styles.spinner} />
           <span>Loading organization…</span>
@@ -70,6 +75,7 @@ export default function OrganizationTab({ deepState }: { deepState?: Organizatio
   if (!organization) {
     return (
       <div className={styles.container}>
+        <AppTopBar icon="people" iconColor="#8B5CF6" title="Organization" />
         <NoOrgHero
           hasOtherOrgs={(userMemberships?.data?.length ?? 0) > 0}
           onSelect={async (orgId) => {
@@ -83,22 +89,26 @@ export default function OrganizationTab({ deepState }: { deepState?: Organizatio
 
   return (
     <div className={styles.container}>
-      {/* ── Top nav ── */}
-      <div className={styles.topNav}>
-        <Ico name="people" size={20} color="#8B5CF6" />
-        <span className={styles.topNavTitle}>Organization</span>
-        <div className={styles.topNavDivider} />
-        {(['members', 'invitations', 'roles'] as Section[]).map((s) => (
-          <button
-            key={s}
-            className={`${styles.topNavLink} ${section === s ? styles.topNavLinkActive : ''}`}
-            onClick={() => setSection(s)}
-          >
-            {SECTION_LABELS[s]}
-          </button>
-        ))}
-        <div className={styles.topNavSpacer} />
-      </div>
+      {/* ── Top nav (normalized AppTopBar; section links ride in `content`) ── */}
+      <AppTopBar
+        icon="people"
+        iconColor="#8B5CF6"
+        content={
+          <>
+            <span className={styles.topNavTitle}>Organization</span>
+            <div className={styles.topNavDivider} />
+            {(['members', 'invitations', 'roles', 'groups'] as Section[]).map((s) => (
+              <button
+                key={s}
+                className={`${styles.topNavLink} ${section === s ? styles.topNavLinkActive : ''}`}
+                onClick={() => setSection(s)}
+              >
+                {SECTION_LABELS[s]}
+              </button>
+            ))}
+          </>
+        }
+      />
 
       {/* ── Hero ── */}
       <OrgHero
@@ -112,6 +122,18 @@ export default function OrganizationTab({ deepState }: { deepState?: Organizatio
         {section === 'members' && <MembersSection organization={organization} isAdmin={isAdmin} currentUserId={user?.id ?? null} />}
         {section === 'invitations' && <InvitationsSection organization={organization} isAdmin={isAdmin} />}
         {section === 'roles' && <RolesSection />}
+        {section === 'groups' && (
+          <GroupsSection
+            organization={organization}
+            isAdmin={isAdmin}
+            currentUser={user ? {
+              userId: user.id,
+              name: user.fullName || user.primaryEmailAddress?.emailAddress || 'You',
+              email: user.primaryEmailAddress?.emailAddress ?? '',
+              imageUrl: user.imageUrl,
+            } : null}
+          />
+        )}
       </div>
     </div>
   );

@@ -24,7 +24,7 @@
 .dialog {
   width: 540px;
   max-width: calc(100vw - 32px);
-  border-radius: 12px;
+  border-radius: 6px;
   background: var(--ws-bg-elevated);
   border: 1px solid var(--ws-border-light);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.06);
@@ -82,7 +82,7 @@
   gap: 12px;
   margin: 20px 28px;
   padding: 14px 18px;
-  border-radius: 8px;
+  border-radius: 4px;
   background: var(--ws-bg-subtle);
   border: 1px solid var(--ws-border);
 }
@@ -126,7 +126,7 @@
 
 .cancelBtn {
   padding: 8px 20px;
-  border-radius: 6px;
+  border-radius: 3px;
   border: 1px solid var(--ws-border-light);
   background: var(--ws-bg-elevated);
   color: var(--ws-text);
@@ -144,7 +144,7 @@
 
 .dropBtn {
   padding: 8px 22px;
-  border-radius: 6px;
+  border-radius: 3px;
   border: none;
   background: #e5484d;
   color: #fff;

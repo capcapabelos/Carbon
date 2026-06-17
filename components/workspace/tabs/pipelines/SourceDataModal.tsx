@@ -8,6 +8,7 @@ import { renderDatasetIcon } from '@/lib/icons/dataset';
 import TypeBadge from '@/components/workspace/shared/TypeBadge';
 import type { SelectedDataset } from './AddDataModal';
 import styles from './sourceDataModal.module.css';
+import { renderPreviewCell } from './previewCell';
 
 interface SchemaColumn { name: string; type: string; nullable: boolean }
 
@@ -87,11 +88,6 @@ function fmtDate(iso: string | null | undefined): string {
   } catch { return '—'; }
 }
 
-function renderCell(v: unknown): string {
-  if (v === null || v === undefined) return '';
-  if (typeof v === 'object') return JSON.stringify(v);
-  return String(v);
-}
 
 // ─────────────────────────────────────────────────────────────────────
 
@@ -644,7 +640,7 @@ function PreviewPanel({
                     <td className={styles.previewTdNum}>{(row.row_index ?? idx) + 1}</td>
                     {columns.map((col) => (
                       <td key={col.name} className={styles.previewTd}>
-                        {renderCell(row.data[col.name])}
+                        {renderPreviewCell(row.data[col.name])}
                       </td>
                     ))}
                   </tr>

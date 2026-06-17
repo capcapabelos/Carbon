@@ -12,6 +12,7 @@ import type { PipelineSearchNode, PipelineSearchVariant } from '../pipelineCanva
 export const VARIANT_LABEL: Record<PipelineSearchVariant, string> = {
   dataset:   'Dataset',
   source:    'Source',
+  media_set: 'Media set',
   split:     'Split',
   transform: 'Transform',
   join:      'Join',

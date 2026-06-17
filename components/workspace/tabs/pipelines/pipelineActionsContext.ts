@@ -21,6 +21,7 @@
 import { createContext, useContext } from 'react';
 import type { JoinDatasetEntry } from './PipelineJoinPrompt';
 import type { ReadMode } from '@/lib/pipelines/readMode';
+import type { CheckpointStrategy } from '@/lib/pipelines/checkpointStrategy';
 
 // ── Bridge from custom nodes back to the canvas-level modal state ──
 // Custom node types are instantiated by ReactFlow with only the `data`
@@ -108,6 +109,10 @@ export interface PipelineActions {
   /** Hover-island "Explain" affordance — open an AI explanation of the
    *  dataset / artifact behind this island. Optional; no-ops unwired. */
   explainForDataset?:      (datasetId: string) => void;
+  /** Edit pill on a manual-table node — re-open the full-screen table editor
+   *  seeded with the node's schema + rows. Apply updates the node in place and
+   *  re-persists under the same producedDatasetId. */
+  editManualTable?:        (manualNodeId: string) => void;
 }
 
 export const PipelineActionsContext = createContext<PipelineActions | null>(null);
@@ -148,4 +153,24 @@ export const ReadModeContext = createContext<Map<string, ReadMode>>(new Map());
 
 export function useNodeReadMode(nodeId: string): ReadMode {
   return useContext(ReadModeContext).get(nodeId) ?? 'snapshot';
+}
+
+// ── Checkpoint set ────────────────────────────────────────────────────
+// Node ids marked as checkpoints via the artifact menu. Provided by the
+// canvas (derived from the persisted `checkpointNodeIds`); transform /
+// split / join / model nodes read their own flag by id to render the
+// checkpoint badge on their card.
+export const CheckpointContext = createContext<Set<string>>(new Set());
+
+export function useNodeIsCheckpoint(nodeId: string): boolean {
+  return useContext(CheckpointContext).has(nodeId);
+}
+
+// Per-node checkpoint STRATEGY (the storage tier). Sparse — only nodes
+// the user explicitly configured have an entry; missing = the default
+// tier (resolveCheckpointStrategy). Drives the flag badge's tooltip.
+export const CheckpointStrategyContext = createContext<Map<string, CheckpointStrategy>>(new Map());
+
+export function useNodeCheckpointStrategy(nodeId: string): CheckpointStrategy | undefined {
+  return useContext(CheckpointStrategyContext).get(nodeId);
 }

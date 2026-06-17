@@ -129,6 +129,21 @@ function ensureLimit(sql: string, limit: number): string {
 }
 
 /**
+ * Wrap a name as a Postgres quoted identifier, doubling any embedded double
+ * quotes. Without this, a column/table name that itself contains `"` (e.g. a
+ * malformed-CSV header like `… "Mi Tienda" …`) closes the identifier early and
+ * yields `syntax error at or near "…"`.
+ */
+function qIdent(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`;
+}
+
+/** Escape a value for use inside a single-quoted SQL string literal. */
+function sLit(name: string): string {
+  return name.replace(/'/g, "''");
+}
+
+/**
  * Get the JSONB cast for a column type.
  */
 function jsonbCast(colType: string): string {
@@ -232,18 +247,20 @@ function buildSingleTableQuery(
   // For jsonb types use -> (returns jsonb directly) instead of ->> (returns text)
   // NULLIF guards against empty strings that fail numeric/date casts
   const colExtracts = (dataset.schema || []).map(col => {
+    const key = sLit(col.name);
+    const alias = qIdent(col.name);
     const cast = jsonbCast(col.type);
     if (cast === '::jsonb') {
-      return `data->'${col.name}' AS "${col.name}"`;
+      return `data->'${key}' AS ${alias}`;
     }
     if (cast) {
-      return `NULLIF(data->>'${col.name}', '')${cast} AS "${col.name}"`;
+      return `NULLIF(data->>'${key}', '')${cast} AS ${alias}`;
     }
-    return `data->>'${col.name}' AS "${col.name}"`;
+    return `data->>'${key}' AS ${alias}`;
   });
 
   // CTE: create a virtual table with all columns extracted
-  const cte = `WITH "${userTable}" AS (
+  const cte = `WITH ${qIdent(userTable)} AS (
   SELECT row_index, ${colExtracts.join(', ')}
   FROM dataset_rows
   WHERE dataset_id = $1
@@ -272,17 +289,19 @@ function buildMultiTableQuery(
 
   for (const { userTable, dataset } of resolved) {
     const colExtracts = (dataset.schema || []).map(col => {
+      const key = sLit(col.name);
+      const alias = qIdent(col.name);
       const cast = jsonbCast(col.type);
       if (cast === '::jsonb') {
-        return `data->'${col.name}' AS "${col.name}"`;
+        return `data->'${key}' AS ${alias}`;
       }
       if (cast) {
-        return `NULLIF(data->>'${col.name}', '')${cast} AS "${col.name}"`;
+        return `NULLIF(data->>'${key}', '')${cast} AS ${alias}`;
       }
-      return `data->>'${col.name}' AS "${col.name}"`;
+      return `data->>'${key}' AS ${alias}`;
     });
 
-    ctes.push(`"${userTable}" AS (
+    ctes.push(`${qIdent(userTable)} AS (
   SELECT row_index, ${colExtracts.join(', ')}
   FROM dataset_rows
   WHERE dataset_id = $${paramIdx}

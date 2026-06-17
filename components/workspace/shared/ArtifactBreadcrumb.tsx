@@ -53,6 +53,23 @@ export default function ArtifactBreadcrumb({
   const projectId = location.projectId;
   const canNav = !!onOpenInFiles && !!projectId;
 
+  // Live rename propagation: when this artifact is renamed elsewhere (e.g. the
+  // Project & Files context menu), reflect the new leaf name immediately even
+  // if the host hasn't refreshed its own `name` prop. Reset whenever the
+  // artifact or the prop name changes so a fresh prop always wins.
+  const [renameOverride, setRenameOverride] = React.useState<string | null>(null);
+  React.useEffect(() => { setRenameOverride(null); }, [fileId, name]);
+  React.useEffect(() => {
+    if (!fileId) return;
+    const onRenamed = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      if (d?.fileId === fileId && typeof d.name === 'string') setRenameOverride(d.name);
+    };
+    window.addEventListener('node:artifact-renamed', onRenamed);
+    return () => window.removeEventListener('node:artifact-renamed', onRenamed);
+  }, [fileId]);
+  const leafName = renameOverride ?? name;
+
   return (
     <div className={styles.trail}>
       <span className={styles.rootIcon} aria-hidden>
@@ -83,7 +100,7 @@ export default function ArtifactBreadcrumb({
       ))}
       <span className={styles.sep}><ChevronRight size={12} /></span>
       {renameNode ?? (
-        <span className={styles.active} onDoubleClick={onLeafDoubleClick}>{name}</span>
+        <span className={styles.active} onDoubleClick={onLeafDoubleClick}>{leafName}</span>
       )}
       {trailing}
     </div>

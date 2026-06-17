@@ -303,6 +303,7 @@ async function ensureProducedDataset(args: EnsureArgs): Promise<string> {
     name: modelNode.name,
     service: 'model_predictions',
     metadata: {
+      intermediate: true,
       service: 'model_predictions',
       model_node_id: modelNode.nodeId,
       model_id: modelNode.modelId,

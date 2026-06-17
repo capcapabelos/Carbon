@@ -24,7 +24,7 @@
   height: 44px;
   padding: 0 14px;
   background: var(--ws-bg-elevated);
-  border-bottom: 1px solid var(--ws-border-strong);
+  border-bottom: 1px solid var(--ws-text-tertiary);
   flex-shrink: 0;
 }
 
@@ -37,7 +37,7 @@
   align-items: center;
   gap: 7px;
   padding: 5px 10px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   color: var(--ws-text);
@@ -125,7 +125,7 @@
   gap: 5px;
   padding: 5px 10px;
   border-radius: 4px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   background: var(--ws-bg-elevated);
   color: var(--ws-text);
   font-size: 12px;
@@ -152,7 +152,7 @@
   align-items: center;
   gap: 14px;
   padding: 12px 22px;
-  border-bottom: 1px solid var(--ws-border-subtle);
+  border-bottom: 1px solid var(--ws-text-tertiary);
   flex-wrap: wrap;
 }
 
@@ -179,7 +179,7 @@
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   font-size: 12px;
@@ -201,7 +201,7 @@
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   color: var(--ws-text);
@@ -215,7 +215,7 @@
 
 .matchSection {
   padding: 14px 22px;
-  border-bottom: 1px solid var(--ws-border-subtle);
+  border-bottom: 1px solid var(--ws-text-tertiary);
 }
 
 .matchHeader {
@@ -227,7 +227,7 @@
 
 .modeToggle {
   display: inline-flex;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   overflow: hidden;
 }
@@ -276,7 +276,7 @@
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   color: var(--ws-text);
@@ -340,7 +340,7 @@
   max-height: 280px;
   overflow-y: auto;
   background: var(--ws-bg-elevated);
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   box-shadow:
     0 8px 24px -4px rgba(0, 0, 0, 0.18),
@@ -439,7 +439,7 @@
   align-items: center;
   gap: 6px;
   padding: 5px 10px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   color: var(--ws-text);
@@ -466,7 +466,7 @@
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 999px;
   background: var(--ws-bg-elevated);
   color: var(--ws-text);
@@ -529,7 +529,7 @@
 .prefixInput {
   width: 100%;
   padding: 6px 10px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   font-size: 12.5px;
@@ -571,7 +571,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   padding: 0 10px;
   background: var(--ws-bg-elevated);
@@ -600,7 +600,7 @@
   align-items: center;
   gap: 6px;
   padding: 0 10px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   color: var(--ws-text);
@@ -637,7 +637,7 @@
   align-items: center;
   gap: 4px;
   padding: 3px 8px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   background: var(--ws-bg-elevated);
   border-radius: 3px;
   font-size: 11px;
@@ -654,7 +654,7 @@
 }
 
 .colList {
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   overflow: hidden;
   background: var(--ws-bg-elevated);
@@ -666,7 +666,7 @@
   display: flex;
   align-items: center;
   padding: 6px 12px;
-  border-bottom: 1px solid var(--ws-border-subtle);
+  border-bottom: 1px solid var(--ws-text-tertiary);
   cursor: pointer;
   font-size: 12.5px;
   color: var(--ws-text);
@@ -711,7 +711,7 @@
   padding: 0 22px;
   height: 32px;
   background: var(--ws-bg-elevated);
-  border-top: 1px solid var(--ws-border-strong);
+  border-top: 1px solid var(--ws-text-tertiary);
   flex-shrink: 0;
 }
 
@@ -773,7 +773,7 @@
   height: 240px;
   overflow-y: auto;
   background: var(--ws-bg);
-  border-top: 1px solid var(--ws-border-subtle);
+  border-top: 1px solid var(--ws-text-tertiary);
   flex-shrink: 0;
 }
 
@@ -807,7 +807,7 @@
 .retryBtn {
   margin-top: 6px;
   padding: 4px 12px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   color: var(--ws-text);
@@ -830,7 +830,7 @@
   align-items: flex-start;
   gap: 12px;
   padding: 10px 16px;
-  border-bottom: 1px solid var(--ws-border-subtle);
+  border-bottom: 1px solid var(--ws-text-tertiary);
 }
 .problemRow:last-child { border-bottom: none; }
 
@@ -878,7 +878,7 @@
   background: var(--ws-bg-elevated);
   padding: 1px 6px;
   border-radius: 3px;
-  border: 1px solid var(--ws-border-subtle);
+  border: 1px solid var(--ws-text-tertiary);
 }
 
 .problemDimension {
@@ -905,7 +905,7 @@
   line-height: 1.4;
   margin-top: 2px;
   padding-left: 8px;
-  border-left: 2px solid var(--ws-border-strong);
+  border-left: 2px solid var(--ws-text-tertiary);
 }
 
 /* ─────────────────────────────────────────── LOADING / ERROR */

@@ -1128,7 +1128,7 @@ function ManualIcon() {
 }
 
 function SourceIcon() {
-  return <>{renderIconByName('data-cloud', 42, '#2d72d2')}</>;
+  return <>{renderIconByName('data-cloud', 42, 'var(--ws-text-tertiary, #8b949e)')}</>;
 }
 
 function SchemaIcon() {

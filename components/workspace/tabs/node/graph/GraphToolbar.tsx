@@ -31,8 +31,6 @@ interface Props {
   annotateActive?: boolean;
   onFlow?: () => void;
   flowActive?: boolean;
-  onColor?: () => void;
-  colorActive?: boolean;
   /** Sidebar collapsed state — controls toggle icon direction */
   sidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
@@ -46,7 +44,7 @@ const LAYOUTS: { id: LayoutType; label: string; shortcut: string; icon: string }
   { id: 'horizontal',         label: 'Horizontal',         shortcut: 'H', icon: 'flow-linear' },
 ];
 
-export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, hasSelection, selectedCount = 0, onLayout, shifted, onAnnotate, annotateActive, onFlow, flowActive, onColor, colorActive, sidebarCollapsed, onToggleSidebar }: Props) {
+export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, hasSelection, selectedCount = 0, onLayout, shifted, onAnnotate, annotateActive, onFlow, flowActive, sidebarCollapsed, onToggleSidebar }: Props) {
   const [showLayoutMenu, setShowLayoutMenu] = useState(false);
   const layoutRef = useRef<HTMLDivElement>(null);
   const layoutEnabled = selectedCount >= LAYOUT_MIN_SELECTION;
@@ -221,13 +219,6 @@ export default function GraphToolbar({ onAddObjects, onUndo, onRedo, onRemove, h
           {renderIconByName('flows', 17, flowActive ? '#2d72d2' : 'currentColor')}
         </span>
         <span className={styles.toolbarBtnLabel}>Flows</span>
-      </button>
-
-      <button className={`${styles.toolbarBtn} ${colorActive ? styles.toolbarBtnActive : ''}`} title="Color" onClick={onColor}>
-        <span className={styles.toolbarBtnChip}>
-          {renderIconByName('tint', 17, colorActive ? '#2d72d2' : 'currentColor')}
-        </span>
-        <span className={styles.toolbarBtnLabel}>Color</span>
       </button>
     </div>
   </>);

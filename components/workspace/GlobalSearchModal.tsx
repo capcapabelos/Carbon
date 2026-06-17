@@ -32,6 +32,53 @@ interface SearchResult {
 }
 
 // ═══════════════════════════════════════════════════════════════════
+// FILE → APP NAVIGATION — mirrors the per-type dispatch in FilesTab's
+// search dropdown so clicking a result opens the artifact in its OWN app
+// (a pipeline → Pipelines, a graph → Graph Designer, …) instead of just
+// landing in the file browser. Returns null when the satellite id needed
+// to open the artifact is missing.
+// ═══════════════════════════════════════════════════════════════════
+
+function fileNav(f: {
+  id: string; name: string; type: string; projectId?: string; parentId?: string | null;
+  sourceId?: string | null; metadata?: Record<string, any> | null;
+}): { type: TabType; deepState?: Record<string, any> } | null {
+  const meta = f.metadata || {};
+  switch (f.type) {
+    // The three file-set artifacts open in their integral DataAssetView
+    // (the 'media-set' route), kind-discriminated — same target as
+    // openProjectFile, NOT the Datasets-tab browser. A dataset's source_id is
+    // its credential id, so its backing dataset rides in metadata.dataset_id.
+    case 'dataset':       return { type: 'media-set',  deepState: { kind: 'dataset',              mediaSetFileId: f.id, mediaSetName: f.name, datasetId: meta.dataset_id, projectId: f.projectId } };
+    case 'media_set':     return { type: 'media-set',  deepState: { kind: 'media_set',            mediaSetFileId: f.id, mediaSetName: f.name, datasetId: f.sourceId || meta.dataset_id, projectId: f.projectId } };
+    case 'unstructured_dataset': return { type: 'media-set', deepState: { kind: 'unstructured_dataset', mediaSetFileId: f.id, mediaSetName: f.name, datasetId: f.sourceId || meta.dataset_id, projectId: f.projectId } };
+    case 'training_run':
+    case 'trained_model': return { type: 'studio',     deepState: { mlModelFileId: f.id, mlModelName: f.name, mlModelProjectId: f.projectId, mlModelMetadata: f.metadata } };
+    case 'object_type': {
+      const ot = f.sourceId || meta.objectTypeId || meta.object_type_id;
+      return ot ? { type: 'model', deepState: { objectTypeId: ot } } : null;
+    }
+    case 'page':          return { type: 'pages',      deepState: { fileId: f.id, projectId: f.projectId } };
+    case 'graph':         return { type: 'twin',       deepState: { graphId: f.id, graphName: f.name } };
+    case 'lineage': {
+      const g = f.sourceId || meta.node_graph_id;
+      return g ? { type: 'graph', deepState: { graphId: g, graphName: f.name } } : null;
+    }
+    case 'workflow':      return { type: 'workflows',  deepState: { fileId: f.id, projectId: f.projectId } };
+    case 'dashboard':     return { type: 'dashboards', deepState: { fileId: f.id, projectId: f.projectId } };
+    case 'notebook':      return { type: 'jupyter',    deepState: { notebookId: f.id, notebookName: f.name, projectId: f.projectId } };
+    case 'pipeline': {
+      const p = f.sourceId || meta.pipeline_id;
+      return p ? { type: 'pipelines', deepState: { view: 'editor', pipelineId: p } } : null;
+    }
+    case 'map':           return { type: 'map',        deepState: { mapFileId: f.id, projectId: f.projectId } };
+    // Everything else (folder / link / source / sync / shared_property / …)
+    // opens at its location in Project & Files.
+    default:              return { type: 'files',      deepState: { projectId: f.projectId, fileId: f.id, fileName: f.name, parentId: f.parentId } };
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════
 // WORKSPACE APPS (static)
 // ═══════════════════════════════════════════════════════════════════
 
@@ -41,10 +88,10 @@ const APPS: Array<{ id: string; name: string; desc: string; color: string; bpIco
   { id: 'nerve-center', name: 'Graphs',    desc: 'Visualize and create relationships between objects and explore your data lineage.',        color: '#CF3F38', bpIcon: 'layout',        navType: 'graph' },
   { id: 'twin',         name: 'Graph Designer',    desc: 'Build navigable graphs over your data — explore, model and investigate connections.', color: '#2d72d2', bpIcon: 'graph',         navType: 'twin' },
   { id: 'canvas',       name: 'Workflow Builder',          desc: 'Design and orchestrate automated workflows with a visual editor.',               color: '#F59E0B', bpIcon: 'flow-branch',   navType: 'workflows' },
-  { id: 'dashboards',   name: 'Dashboard',      desc: 'Visualize, analyze, and build interactive dashboards from object and time series data.', color: '#2d72d2', bpIcon: 'page-layout', navType: 'dashboards' },
+  { id: 'dashboards',   name: 'Dashboard',      desc: 'Visualize, analyze, and build interactive dashboards from object and time series data.', color: '#7c3aed', bpIcon: 'timeline-area-chart', navType: 'dashboards' },
   { id: 'integrations', name: 'Data Connection', desc: 'Connect to external data sources and configure live sync integrations.',          color: '#2D8659', bpIcon: 'database',      navType: 'integrations' },
   { id: 'studio',       name: 'Training Studio', desc: 'Train, fine-tune, and evaluate machine learning models.',                        color: '#8B5CF6', bpIcon: 'layers',        navType: 'studio' },
-  { id: 'pages',        name: 'Notepad',        desc: 'Create rich-text documents, embed charts and data widgets, and generate reports.', color: '#FBBF24', bpIcon: 'document',     navType: 'pages' },
+  { id: 'pages',        name: 'Notepad',        desc: 'Create rich-text documents, embed charts and data widgets, and generate reports.', color: '#2d72d2', bpIcon: 'page-layout',     navType: 'pages' },
   { id: 'datasets',     name: 'Dataset',        desc: 'Browse, inspect, filter, and iterate on all your datasets.',                     color: '#2D8659', bpIcon: 'th',            navType: 'datasets' },
 ];
 
@@ -143,13 +190,11 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
         if (res.ok) {
           const data = await res.json();
           for (const f of (data.files || [])) {
-            if (f.type === 'training_run') {
-              items.push({ id: `file-${f.id}`, category: 'file', name: f.name, path: f.type, badge: 'ML Models', icon: 'learning', color: '#8B5CF6', metadata: f.metadata, nav: { type: 'studio', deepState: { mlModelFileId: f.id, mlModelName: f.name, mlModelProjectId: f.projectId, mlModelMetadata: f.metadata } } });
-            } else if (f.type === 'dataset') {
-              items.push({ id: `file-${f.id}`, category: 'file', name: f.name, path: f.type, badge: 'Datasets', metadata: f.metadata, nav: { type: 'datasets', deepState: { fileId: f.id, projectId: f.projectId } } });
-            } else {
-              items.push({ id: `file-${f.id}`, category: 'file', name: f.name, path: f.type, badge: 'Files', metadata: f.metadata, nav: { type: 'files', deepState: { projectId: f.projectId, fileId: f.id, fileName: f.name, parentId: f.parentId } } });
-            }
+            const nav = fileNav(f);
+            if (!nav) continue; // satellite id missing — skip rather than mis-open
+            const badge = (f.type === 'training_run' || f.type === 'trained_model') ? 'ML Models'
+              : f.type === 'dataset' ? 'Datasets' : 'Files';
+            items.push({ id: `file-${f.id}`, category: 'file', name: f.name, path: f.type, badge, metadata: f.metadata, nav });
           }
           for (const o of (data.objects || [])) {
             items.push({ id: `obj-${o.id}`, category: 'object', name: o.name, subtitle: o.objectTypeName, color: o.objectTypeColor, icon: o.objectTypeIcon || o.icon || 'cube', badge: 'Objects', nav: { type: 'model', deepState: { objectTypeId: o.objectTypeId, objectId: o.id, objectName: o.name } } });
@@ -167,8 +212,8 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
               subtitle: pg.snippet || undefined,
               path: 'page',
               badge: 'Pages',
-              icon: 'document',
-              color: '#FBBF24',
+              icon: 'page-layout',
+              color: '#2d72d2',
               metadata: pg.metadata,
               nav: { type: 'pages', deepState: { fileId: pg.id, projectId: pg.projectId } },
             });

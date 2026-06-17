@@ -167,7 +167,7 @@ export default function ObjectTypeDatasources({ objectType, properties, userId, 
         ) : datasets.length === 0 ? (
           <div className={styles.sectionEmpty} style={{ minHeight: 320, gap: 14 }}>
             <div className={styles.sectionEmptyIconOutlined}>
-              {renderIconByName('data-cloud', 84, '#8b8b96')}
+              {renderIconByName('data-cloud', 84, 'var(--ws-text-tertiary, #8b949e)')}
             </div>
             <div style={{ whiteSpace: 'nowrap' }}>
               No datasources linked yet.

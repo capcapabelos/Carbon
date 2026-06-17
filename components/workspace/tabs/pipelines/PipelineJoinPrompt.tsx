@@ -63,10 +63,14 @@ interface Props {
    *  recomputes with the matching output id. Optional — the dropdown
    *  only renders when this is provided AND the right is a split. */
   onSelectRightBranch?: (branch: 'matched' | 'unmatched') => void;
+  /** Name of a clicked operator (transform/split/join) that can't be a join
+   *  input yet because it isn't applied — surfaced as an "Apply first" hint in
+   *  the Right slot so the click isn't a silent no-op. */
+  rightBlockedName?: string | null;
 }
 
 export default function PipelineJoinPrompt({
-  left, right, onStart, onClose, onSelectRightBranch,
+  left, right, onStart, onClose, onSelectRightBranch, rightBlockedName,
 }: Props) {
   const enabled = !!right;
   const rightIsSplit = right?.kind === 'pipeline_split';
@@ -168,6 +172,14 @@ export default function PipelineJoinPrompt({
                     )}
                   </span>
                 )}
+              </span>
+            ) : rightBlockedName ? (
+              <span
+                className={styles.placeholder}
+                style={{ color: '#b45309' }}
+                title={`"${rightBlockedName}" has no output yet — apply it first to join against it.`}
+              >
+                Apply “{rightBlockedName}” first
               </span>
             ) : (
               <span className={styles.placeholder}>Select on graph</span>

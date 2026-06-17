@@ -41,6 +41,16 @@ import { WriteModeConfigError } from './dataset-write-strategies/errors';
 import { assertWorkspaceMatch } from './workspace-guards';
 import { runModelPrePass, type PrePassSpec } from './model-prepass';
 import { runModelDownstreamReapply } from './model-downstream-reapply';
+import { runCheckpointPrePass } from './checkpoint-prepass';
+import {
+  materialiseEphemeralCheckpoints,
+  redirectedSource,
+  reapDeployCheckpoints,
+  type EphemeralCheckpoint,
+  type CheckpointRedirect,
+} from './checkpoint-ephemeral';
+import { planBuild, type PlanNode, type PlanEdge } from '@/lib/pipelines/buildPlan';
+import { isTransientStrategy, type CheckpointStrategy } from '@/lib/pipelines/checkpointStrategy';
 import { supabaseAdmin } from '@/lib/db/client';
 import { runWithPatchRetry } from './spec-patch';
 import { errorContext } from './error-context';
@@ -645,6 +655,13 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
 
   // Dedicated publisher for this job.
   let pub: Redis | null = null;
+
+  // Transient checkpoint scratch written this deploy (P4b). Declared out
+  // here so the reap runs on BOTH the success and the failure path.
+  let createdEphemerals: EphemeralCheckpoint[] = [];
+  // structuralDatasetId → frozen ephemeral snapshot id, consulted by the
+  // output loop to redirect snapshot-mode reads.
+  let checkpointRedirect: CheckpointRedirect = new Map();
   try {
     const redisUrl = process.env.REDIS_URL;
     if (redisUrl) {
@@ -773,14 +790,88 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
       //     output they last produced at design-time (when the model's
       //     predictions didn't exist yet) and the downstream output
       //     materialises empty. No-op when no model was materialised.
+      let reappliedNodeIds: string[] = [];
       if (prePass.producedDatasetIds.length > 0) {
-        await runModelDownstreamReapply({
+        const reapply = await runModelDownstreamReapply({
           pipelineId,
           workspaceId,
           appliedBy: deployedBy,
           modelOutputIds: prePass.producedDatasetIds,
           isCancelled: () => checkCancelled(deploymentId),
         });
+        reappliedNodeIds = reapply.reappliedNodeIds;
+      }
+
+      // 2e. Checkpoint pre-pass (P2) — materialise each `output`-strategy
+      //     checkpoint ONCE, in topological order, BEFORE the output loop,
+      //     so every output sharing it reads the freshly-materialised
+      //     output_dataset_id (the "materialise once, read many" win).
+      //     Models are excluded — the model pre-pass (2c) already produced
+      //     their predictions datasets. Dedups against the 2d re-apply.
+      const buildPlan = planBuild({
+        nodes: (pipelineRow.spec?.nodes ?? []) as PlanNode[],
+        edges: (pipelineRow.spec?.edges ?? []) as PlanEdge[],
+        selectedOutputIds,
+        checkpointNodeIds: Array.isArray(pipelineRow.spec?.checkpointNodeIds)
+          ? (pipelineRow.spec!.checkpointNodeIds as string[])
+          : [],
+        strategies: (pipelineRow.spec?.checkpointStrategies as Record<string, CheckpointStrategy> | undefined) ?? {},
+      });
+      // P4a: every checkpoint strategy re-applies its structural
+      // output_dataset_id (the materialise-once + resume win). The
+      // transient `disk`/`memory` tier — a SEPARATE, reaped dataset — is
+      // P4b; until it ships, disk/memory behave like `output` (durable),
+      // so the modal's DEFAULT (disk) is functional rather than a no-op.
+      // Models are excluded — the model pre-pass (2c) already produced them.
+      const checkpointsToMaterialise = buildPlan.checkpointJobs.filter(
+        (j) => j.kind !== 'model',
+      );
+      if (checkpointsToMaterialise.length > 0) {
+        // Seed checkpoint task rows (after `logic`, before the outputs) so
+        // the deploy panel streams the shared-cut progress as it runs.
+        const cpTasks: DeployTask[] = checkpointsToMaterialise.map((j) => ({
+          id: `checkpoint:${j.nodeId}`,
+          label: `Checkpoint: ${j.label}`,
+          state: 'pending',
+        }));
+        tasks = [tasks[0], ...cpTasks, ...tasks.slice(1)];
+        row = await writeTasks(deploymentId, tasks);
+        await publishSnapshot(pub, deploymentId, row);
+
+        await runCheckpointPrePass({
+          pipelineId,
+          workspaceId,
+          appliedBy: deployedBy,
+          orderedNodeIds: checkpointsToMaterialise.map((j) => j.nodeId),
+          alreadyReapplied: new Set(reappliedNodeIds),
+          isCancelled: () => checkCancelled(deploymentId),
+          onTask: async (nodeId, state) => {
+            tasks = tasks.map((t) => (t.id === `checkpoint:${nodeId}` ? { ...t, state } : t));
+            row = await writeTasks(deploymentId, tasks);
+            await publishSnapshot(pub, deploymentId, row);
+          },
+        });
+
+        // 2e.b — P4b transient tier. For disk/memory checkpoints, clone the
+        // freshly re-applied structural rows into a frozen `kind='checkpoint'`
+        // snapshot and redirect the build's snapshot-mode reads to it (build
+        // isolation). `output` checkpoints stay durable (no snapshot, no
+        // reap). Best-effort: a clone failure falls back to the structural
+        // read. The reap runs post-build (see reapDeployCheckpoints).
+        const transientCheckpoints = checkpointsToMaterialise
+          .filter((j) => isTransientStrategy(j.strategy))
+          .map((j) => ({ nodeId: j.nodeId, strategy: j.strategy }));
+        if (transientCheckpoints.length > 0) {
+          const eph = await materialiseEphemeralCheckpoints({
+            pipelineId,
+            workspaceId,
+            deploymentId,
+            appliedBy: deployedBy,
+            transient: transientCheckpoints,
+          });
+          checkpointRedirect = eph.redirect;
+          createdEphemerals = eph.created;
+        }
       }
     }
 
@@ -831,11 +922,23 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
       row = await writeTasks(deploymentId, tasks);
       await publishSnapshot(pub, deploymentId, row);
 
+      const outputReadMode = readModeByOutputId.get(output.outputId) ?? 'snapshot';
+      // P4b: when this output reads directly from a transient checkpoint,
+      // route the (snapshot-mode) read to the frozen ephemeral snapshot so
+      // the build is isolated from concurrent design-time Applies. A no-op
+      // when there's no redirect for this source / the output is incremental.
+      const effectiveSource = redirectedSource(
+        output.sourceDatasetId, checkpointRedirect, outputReadMode,
+      );
+      const outputForBuild = effectiveSource === output.sourceDatasetId
+        ? output
+        : { ...output, sourceDatasetId: effectiveSource };
+
       let mResult: MaterialiseResult;
       try {
         mResult = await materialiseOneOutput(
-          workspaceId, pipelineProjectId, deployedBy, output, job.data.outputFolderId,
-          readModeByOutputId.get(output.outputId) ?? 'snapshot',
+          workspaceId, pipelineProjectId, deployedBy, outputForBuild, job.data.outputFolderId,
+          outputReadMode,
         );
       } catch (err) {
         // Surface `WriteModeConfigError` (and any future config-tier
@@ -921,6 +1024,9 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
     // 5. Finalise — tasks are already at their per-output `done` state.
     row = await finalise(deploymentId, 'success', tasks, null);
     await publishSnapshot(pub, deploymentId, row);
+    // P4b: keep this deploy's `disk` snapshot for resume, prune superseded
+    // deploys', discard `memory`. Never throws (cron is the net).
+    await reapDeployCheckpoints({ pipelineId, deploymentId, created: createdEphemerals, status: 'success' });
     workerLogger.info(
       { deploymentId, outputs: deployedPatches.length },
       '[PipelineDeploy] ✅ Success',
@@ -931,6 +1037,9 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
       { deploymentId, ...errorContext(err) },
       '[PipelineDeploy] Failed',
     );
+    // P4b: a failed build's transient scratch is worthless — discard all of
+    // it (disk + memory). Never throws.
+    await reapDeployCheckpoints({ pipelineId, deploymentId, created: createdEphemerals, status: 'failed' });
     try {
       const current = await fetchRow(deploymentId);
       if (current && current.status !== 'cancelled' && current.status !== 'success' && current.status !== 'failed') {

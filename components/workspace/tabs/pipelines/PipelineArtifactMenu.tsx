@@ -11,6 +11,7 @@ import ColorEditorPanel from '@/components/workspace/tabs/node/graph/ColorEditor
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { parseClipboardImport, type ClipboardImport } from '@/lib/pipelines/parseClipboardImport';
 import type { ReadMode } from '@/lib/pipelines/readMode';
+import { CHECKPOINT_STRATEGY_LABEL, type CheckpointStrategy } from '@/lib/pipelines/checkpointStrategy';
 import type { ColorGroup } from './PipelineLegend';
 import menuStyles from './pipelineNodeContextMenu.module.css';
 
@@ -43,10 +44,11 @@ const clipboard = (canDuplicate: boolean): PipelineContextMenuItem[] => [
 const READ_MODE: PipelineContextMenuItem = { id: 'read-mode', label: 'Read mode', iconName: 'th', submenu: true };
 const COLOR: PipelineContextMenuItem[] = [
   { id: 'color-nodes', label: 'Color nodes', iconName: 'tint', submenu: true },
+  // Single toggling entry — label/icon/action flip to Expand when the
+  // node's color group is already collapsed (resolved at render below).
   { id: 'collapse-colors', label: 'Collapse colors', iconName: 'collapse-all' },
-  { id: 'expand-colors', label: 'Expand colors', iconName: 'expand-all', disabled: true },
 ];
-const HIDE: PipelineContextMenuItem = { id: 'hide-nodes', label: 'Hide nodes', iconName: 'eye-open', submenu: true };
+const HIDE: PipelineContextMenuItem = { id: 'hide-nodes', label: 'Hide nodes', iconName: 'eye-off' };
 const REMOVE: PipelineContextMenuItem = { id: 'remove', label: 'Remove node', iconName: 'remove' };
 
 const DATASET_MENU: PipelineContextMenuItem[] = [
@@ -72,8 +74,7 @@ const SOURCE_MENU: PipelineContextMenuItem[] = [
   ...clipboard(false),
   divider('s2'),
   { id: 'color-nodes', label: 'Color nodes', iconName: 'tint', submenu: true },
-  { id: 'collapse-colors', label: 'Collapse colors', iconName: 'collapse-all', disabled: true },
-  { id: 'expand-colors', label: 'Expand colors', iconName: 'expand-all', disabled: true },
+  { id: 'collapse-colors', label: 'Collapse colors', iconName: 'collapse-all' },
   divider('s3'),
   HIDE,
   divider('s4'),
@@ -99,7 +100,7 @@ function operatorMenu(special: PipelineContextMenuItem): PipelineContextMenuItem
   ];
 }
 
-const OPERATOR_MENU = operatorMenu({ id: 'checkpoint', label: 'Checkpoint', iconName: 'map-marker', submenu: true });
+const OPERATOR_MENU = operatorMenu({ id: 'checkpoint', label: 'Checkpoint', iconName: 'flag', submenu: true });
 const OUTPUT_MENU = operatorMenu({ id: 'assign-job-group', label: 'Assign job group', iconName: 'wrench', submenu: true });
 
 export function artifactMenuItems(kind: ArtifactKind): PipelineContextMenuItem[] {
@@ -132,6 +133,30 @@ const DATASET_ACTIONS: { id: string; label: string; iconName: string }[] = [
   { id: 'explore-canvas',    label: 'Explore in canvas',       iconName: 'data-lineage' },
   { id: 'train-studio',      label: 'Train in Training Studio', iconName: 'predictive-analysis' },
 ];
+
+// A dataset-shaped artifact can be a first-class dataset OR one of two
+// "not-yet-first-class" uploads; the Actions list narrows accordingly:
+//   · 'dataset'       — full set (a real dataset / a manual table).
+//   · 'unstructured'  — a raw upload with a schema: can be analysed /
+//                       piped / explored, but NOT promoted to an object
+//                       type nor trained on until it's a real dataset.
+//   · 'media_set'     — binary blobs, no tabular schema: only open / pipe
+//                       / explore make sense.
+export type DatasetActionVariant = 'dataset' | 'unstructured' | 'media_set';
+
+const UNSTRUCTURED_ACTIONS = DATASET_ACTIONS.filter(
+  (a) => a.id !== 'create-object-type' && a.id !== 'train-studio',
+);
+
+const MEDIA_SET_ACTIONS = DATASET_ACTIONS.filter(
+  (a) => a.id === 'open' || a.id === 'create-pipeline' || a.id === 'explore-canvas',
+);
+
+function datasetActionsFor(variant: DatasetActionVariant) {
+  if (variant === 'media_set') return MEDIA_SET_ACTIONS;
+  if (variant === 'unstructured') return UNSTRUCTURED_ACTIONS;
+  return DATASET_ACTIONS;
+}
 
 // Paste ▸ flyout — a paste field that accepts a `builder-copy-v2`
 // envelope (from Copy) OR dataset RIDs, validates the input, and on
@@ -190,10 +215,10 @@ function PastePanel({ onImport, onClose }: { onImport: (value: ClipboardImport) 
   );
 }
 
-function ActionsSubmenu({ onAction }: { onAction: (id: string) => void }) {
+function ActionsSubmenu({ items, onAction }: { items: { id: string; label: string; iconName: string }[]; onAction: (id: string) => void }) {
   return (
     <>
-      {DATASET_ACTIONS.map((a) => (
+      {items.map((a) => (
         <button key={a.id} type="button" className={menuStyles.colorRow} onClick={() => onAction(a.id)}>
           <span className={menuStyles.icon}>{renderIconByName(a.iconName, 16, 'currentColor')}</span>
           <span className={menuStyles.colorName}>{a.label}</span>
@@ -226,6 +251,37 @@ function ReadModeSubmenu({ current, onSelect, onShowExample }: {
       <button type="button" className={menuStyles.colorRow} onClick={onShowExample}>
         <span className={menuStyles.icon}>{renderIconByName('help', 16, 'currentColor')}</span>
         <span className={menuStyles.colorName}>Example</span>
+      </button>
+    </>
+  );
+}
+
+// Flyout content for "Checkpoint" (transform / split / join / model). A
+// checkpoint persists the artifact's output so downstream builds can
+// resume from it. "Mark as checkpoint" toggles that; "Configure
+// strategy" (the retention / refresh policy) is disabled until the
+// checkpoint backend lands.
+function CheckpointSubmenu({ isCheckpoint, checkpointStrategy, onAction }: {
+  isCheckpoint: boolean;
+  checkpointStrategy: CheckpointStrategy;
+  onAction: (id: string) => void;
+}) {
+  return (
+    <>
+      <button type="button" className={menuStyles.colorRow} onClick={() => onAction('mark-checkpoint')}>
+        <span className={menuStyles.icon}>{renderIconByName('flag', 16, 'currentColor')}</span>
+        <span className={menuStyles.colorName}>{isCheckpoint ? 'Unmark checkpoint' : 'Mark as checkpoint'}</span>
+      </button>
+      <button
+        type="button"
+        className={menuStyles.colorRow}
+        disabled={!isCheckpoint}
+        style={!isCheckpoint ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
+        onClick={isCheckpoint ? () => onAction('configure-strategy') : undefined}
+      >
+        <span className={menuStyles.icon}>{renderIconByName('cog', 16, 'currentColor')}</span>
+        <span className={menuStyles.colorName}>Configure strategy</span>
+        {isCheckpoint && <span className={menuStyles.shortcut}>{CHECKPOINT_STRATEGY_LABEL[checkpointStrategy]}</span>}
       </button>
     </>
   );
@@ -285,12 +341,23 @@ function ColorNodesSubmenu({ groups, currentGroupId, onPick, onCreate }: {
 
 interface Props {
   kind: ArtifactKind;
+  /** Narrows the Actions flyout for dataset-shaped artifacts. The canvas
+   *  resolves it from the right-clicked node's data.kind ('dataset' for a
+   *  real dataset / manual table; 'unstructured' / 'media_set' for the two
+   *  upload kinds). Defaults to 'dataset'. */
+  datasetVariant?: DatasetActionVariant;
   open: boolean;
   position: { x: number; y: number };
   /** Legend color groups exposed by the "Color nodes" flyout. */
   colorGroups: ColorGroup[];
   /** Group currently painted on the right-clicked node (drives the check). */
   currentColorGroupId: string | null;
+  /** Whether the right-clicked node is marked as a checkpoint (flips the
+   *  Checkpoint flyout's Mark/Unmark label). */
+  isCheckpoint: boolean;
+  /** The node's resolved checkpoint storage strategy — shown as a chip on
+   *  the Configure strategy row. */
+  checkpointStrategy: CheckpointStrategy;
   /** Paint the right-clicked node with a group (or null to clear). */
   onPaint: (groupId: string | null) => void;
   /** Create a new legend color and paint the right-clicked node with it. */
@@ -307,7 +374,15 @@ interface Props {
   onClose: () => void;
 }
 
-export default function PipelineArtifactMenu({ kind, open, position, colorGroups, currentColorGroupId, onPaint, onCreate, onPaste, currentReadMode, onSelectReadMode, onShowReadModeExample, onAction, onClose }: Props) {
+export default function PipelineArtifactMenu({ kind, datasetVariant = 'dataset', open, position, colorGroups, currentColorGroupId, isCheckpoint, checkpointStrategy, onPaint, onCreate, onPaste, currentReadMode, onSelectReadMode, onShowReadModeExample, onAction, onClose }: Props) {
+  // Collapse/expand entries act on the right-clicked node's OWN color
+  // group: disabled when the node carries no colour, and otherwise gated
+  // by whether that group is already collapsed (you can only collapse an
+  // expanded group, only expand a collapsed one).
+  const ownGroup = currentColorGroupId ? colorGroups.find((g) => g.id === currentColorGroupId) ?? null : null;
+  const hasColor = !!ownGroup;
+  const isCollapsed = !!ownGroup?.collapsed;
+
   const items = React.useMemo(
     () => artifactMenuItems(kind).map((it) => {
       if (it.id === 'color-nodes') {
@@ -315,8 +390,19 @@ export default function PipelineArtifactMenu({ kind, open, position, colorGroups
           <ColorNodesSubmenu groups={colorGroups} currentGroupId={currentColorGroupId} onPick={onPaint} onCreate={onCreate} />
         ) };
       }
+      if (it.id === 'collapse-colors') {
+        return {
+          ...it,
+          label: isCollapsed ? 'Expand colors' : 'Collapse colors',
+          iconName: isCollapsed ? 'expand-all' : 'collapse-all',
+          disabled: !hasColor,
+        };
+      }
       if (it.id === 'actions') {
-        return { ...it, renderSubmenu: () => <ActionsSubmenu onAction={onAction} /> };
+        return { ...it, renderSubmenu: () => <ActionsSubmenu items={datasetActionsFor(datasetVariant)} onAction={onAction} /> };
+      }
+      if (it.id === 'checkpoint') {
+        return { ...it, renderSubmenu: () => <CheckpointSubmenu isCheckpoint={isCheckpoint} checkpointStrategy={checkpointStrategy} onAction={onAction} /> };
       }
       if (it.id === 'paste') {
         return { ...it, renderSubmenu: () => <PastePanel onImport={onPaste} onClose={onClose} /> };
@@ -332,7 +418,7 @@ export default function PipelineArtifactMenu({ kind, open, position, colorGroups
       }
       return it;
     }),
-    [kind, colorGroups, currentColorGroupId, onPaint, onCreate, onPaste, currentReadMode, onSelectReadMode, onShowReadModeExample, onAction, onClose],
+    [kind, datasetVariant, colorGroups, currentColorGroupId, hasColor, isCollapsed, isCheckpoint, checkpointStrategy, onPaint, onCreate, onPaste, currentReadMode, onSelectReadMode, onShowReadModeExample, onAction, onClose],
   );
   return (
     <PipelineNodeContextMenu

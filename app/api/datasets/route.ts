@@ -36,6 +36,10 @@ import {
   deleteDatasetCascade,
   DatasetNotFoundError,
 } from '@/lib/datasets/delete-dataset';
+import {
+  isIntermediateService,
+  KEEP_NON_INTERMEDIATE_DATASETS_OR,
+} from '@/lib/datasets/intermediate';
 
 // ============================================================================
 // CONFIG
@@ -74,6 +78,9 @@ async function handleGET(request: NextRequest) {
   const service = sp.get('service');
   const fileId = sp.get('fileId');
   const scope = sp.get('scope');
+  // Canvas source-reuse pickers pass ?includeIntermediates=true to see the
+  // utilitarian pipeline-operation outputs the Datasets-tab browse hides.
+  const includeIntermediates = sp.get('includeIntermediates') === 'true';
 
   // ── Scope: orphan_match ──
   // Given a service + a list of table names, returns the orphaned datasets
@@ -310,6 +317,14 @@ async function handleGET(request: NextRequest) {
   if (projectId) query = query.eq('project_id', projectId);
   if (credentialId) query = query.eq('credential_id', credentialId);
   if (service) query = query.eq('service', service);
+
+  // Hide intermediate (utilitarian pipeline-operation) datasets from the
+  // browse — unless explicitly opted in, or the caller asked for an
+  // intermediate `service` by name (an explicit, deliberate request).
+  // The by-id / by-file_id lookups above are never filtered.
+  if (!includeIntermediates && !(service && isIntermediateService(service))) {
+    query = query.or(KEEP_NON_INTERMEDIATE_DATASETS_OR);
+  }
 
   const { data, error, count } = await query.range(listOffset, listOffset + listLimit - 1);
 

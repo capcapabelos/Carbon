@@ -8,6 +8,7 @@ import ProjectLocationPicker, {
   type LocationSelection,
 } from '../projects/ProjectLocationPicker';
 import { useFavoriteLocation } from '../projects/useFavoriteLocation';
+import { useCreateAutosave } from '@/lib/projects/useCreateAutosave';
 import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import styles from './pipelines.module.css';
 import AppTopBar from '@/components/workspace/shared/AppTopBar';
@@ -20,6 +21,10 @@ interface Props {
   onBack: () => void;
   onCreate: (input: CreatePipelineInput) => Promise<boolean>;
   creating: boolean;
+  /** Pre-seeded destination from a +New deep-link (Project & Files). When
+   *  present it pre-populates the location INSTEAD OF the useFavoriteLocation
+   *  default; the picker stays available as a manual override. */
+  createLocation?: { projectId: string; folderId: string | null; folderName: string | null } | null;
 }
 
 function PlayIcon({ size = 18, color = '#9ca3af' }: { size?: number; color?: string }) {
@@ -39,30 +44,58 @@ function defaultName(): string {
   return `New pipeline (${fmt})`;
 }
 
-export default function CreatePipelineView({ onBack, onCreate, creating }: Props) {
+export default function CreatePipelineView({ onBack, onCreate, creating, createLocation }: Props) {
   const { user } = useUser();
   const userId = user?.id ?? '';
+
+  // Seed the location from a +New deep-link when present. The POST only reads
+  // projectId/folderId, so a best-effort folderPath label is enough; the
+  // picker overwrites all four fields if the user re-selects.
+  const seededLocation: LocationSelection | null = createLocation
+    ? {
+        projectId: createLocation.projectId,
+        projectName: '',
+        folderId: createLocation.folderId,
+        folderPath: createLocation.folderName ?? '/',
+      }
+    : null;
 
   const [name, setName] = useState<string>(defaultName());
   const [kind, setKind] = useState<Kind>('batch');
   const [compute, setCompute] = useState<Compute>('standard');
-  const [location, setLocation] = useState<LocationSelection | null>(null);
+  const [location, setLocation] = useState<LocationSelection | null>(seededLocation);
   const [showPicker, setShowPicker] = useState(false);
 
   const { favorite } = useFavoriteLocation(userId);
-  useEffect(() => { if (favorite && !location) setLocation(favorite); }, [favorite, location]);
+  // The favorite is only a fallback default — never override a deep-link seed
+  // (createLocation) nor a manual pick already in `location`.
+  useEffect(() => { if (favorite && !location && !createLocation) setLocation(favorite); }, [favorite, location, createLocation]);
+
+  const { markDone } = useCreateAutosave({
+    enabled: name.trim().length > 0 && !!location?.projectId,
+    type: 'pipeline',
+    name,
+    projectId: location?.projectId ?? null,
+    folderId: location?.folderId ?? null,
+  });
 
   const canCreate = !creating && name.trim().length > 0 && location !== null;
 
+  const handleBack = () => {
+    markDone();
+    onBack();
+  };
+
   const handleSubmit = async () => {
     if (!canCreate || !location) return;
-    await onCreate({
+    const ok = await onCreate({
       projectId: location.projectId,
       parentId: location.folderId,
       name: name.trim(),
       kind,
       compute,
     });
+    if (ok) markDone();
   };
 
   return (
@@ -201,7 +234,7 @@ export default function CreatePipelineView({ onBack, onCreate, creating }: Props
         </section>
 
         <footer className={styles.formFooter}>
-          <button type="button" className={styles.outlineBtn} onClick={onBack} disabled={creating}>
+          <button type="button" className={styles.outlineBtn} onClick={handleBack} disabled={creating}>
             <span className={styles.btnIcon}>{renderIconByName('chevron-left', 14, '#374151')}</span>
             Back
           </button>

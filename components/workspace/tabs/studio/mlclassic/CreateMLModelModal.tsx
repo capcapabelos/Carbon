@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
+import { useCreateAutosave } from '@/lib/projects/useCreateAutosave';
 import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import { PURPOSES, type MLPurpose } from './mlPurposes';
@@ -34,18 +35,39 @@ interface Props {
   userId: string;
   initialName?: string;
   initialDesc?: string;
+  /** Pre-populated destination — seeded from a +New deep-link
+   *  (locationProjectId/locationFolderId). When provided, the modal
+   *  lands on this location INSTEAD OF waiting for the useFavoriteLocation
+   *  default. The manual picker stays available as an override. */
+  initialLocation?: LocationSelection | null;
+  /** When set, the purpose selector is pinned to this value and the
+   *  left-column choices become read-only. Used by the +New deep-link
+   *  so the discriminator kind drives the purpose instead of the modal
+   *  silently defaulting to 'forecast'. */
+  lockedPurpose?: MLPurpose;
   onCreated: (model: CreatedMLModel) => void;
   onClose: () => void;
 }
 
-export default function CreateMLModelModal({ userId, initialName, initialDesc, onCreated, onClose }: Props) {
-  const [purpose, setPurpose] = useState<MLPurpose>('forecast');
+export default function CreateMLModelModal({ userId, initialName, initialDesc, initialLocation, lockedPurpose, onCreated, onClose }: Props) {
+  const [purpose, setPurpose] = useState<MLPurpose>(lockedPurpose ?? 'forecast');
   const [name, setName] = useState(initialName || '');
   const [desc, setDesc] = useState(initialDesc || '');
-  const [location, setLocation] = useState<LocationSelection | null>(null);
+  const [location, setLocation] = useState<LocationSelection | null>(initialLocation ?? null);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  const { markDone } = useCreateAutosave({
+    enabled: name.trim().length > 0 && !!location?.projectId,
+    type: 'training_run',
+    name,
+    projectId: location?.projectId ?? null,
+    folderId: location?.folderId ?? null,
+  });
+
+  // Seed the destination from the +New deep-link before falling back to the
+  // workspace favorite. The favorite effect below is intentionally guarded by
+  // `!location`, so a seeded location is never overwritten by the favorite.
   const { favorite } = useFavoriteLocation(userId);
   useEffect(() => { if (favorite && !location) setLocation(favorite); }, [favorite, location]);
 
@@ -152,6 +174,7 @@ export default function CreateMLModelModal({ userId, initialName, initialDesc, o
       const file = data.file;
       if (!file?.id) throw new Error('Missing file id in response');
 
+      markDone();
       toast.success(`Model "${trimmedName}" saved`);
       onCreated({
         id: file.id,
@@ -168,7 +191,7 @@ export default function CreateMLModelModal({ userId, initialName, initialDesc, o
       savingRef.current = false;
       setSaving(false);
     }
-  }, [trimmedName, nameCollides, desc, location, purpose, userId, onCreated]);
+  }, [trimmedName, nameCollides, desc, location, purpose, userId, onCreated, markDone]);
 
   return (
     <>
@@ -183,13 +206,19 @@ export default function CreateMLModelModal({ userId, initialName, initialDesc, o
             <div className={m.purposeList}>
               {PURPOSES.map(p => {
                 const active = purpose === p.id;
+                const locked = lockedPurpose != null;
                 return (
                   <button
                     key={p.id}
                     type="button"
                     className={`${m.purposeItem} ${active ? m.purposeItemActive : ''}`}
-                    style={active ? { borderLeftColor: p.color, background: `${p.color}0D` } : undefined}
-                    onClick={() => setPurpose(p.id)}
+                    style={{
+                      ...(active ? { borderLeftColor: p.color, background: `${p.color}0D` } : {}),
+                      ...(locked && !active ? { opacity: 0.4, cursor: 'default' } : {}),
+                      ...(locked ? { cursor: active ? 'default' : 'default' } : {}),
+                    }}
+                    aria-disabled={locked && !active ? true : undefined}
+                    onClick={() => { if (!locked) setPurpose(p.id); }}
                   >
                     <div className={m.purposeIcon} style={{ background: p.bgColor, color: p.color }}>
                       {p.icon}

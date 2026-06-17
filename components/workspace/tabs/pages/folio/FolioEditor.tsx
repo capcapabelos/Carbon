@@ -23,7 +23,6 @@ import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import styles from './folio.module.css';
 import { BlockPicker, BlockHandle, ResourcePicker, OntologyPicker, type ResourceItem, type OntologySelection } from './blocks';
-import { ShareModal } from './sidebar/ShareModal';
 import { SlashMenu } from './components/SlashMenu';
 import { FolioHeader } from './components/FolioHeader';
 import { FolioErrorBoundary } from './components/FolioErrorBoundary';
@@ -166,7 +165,6 @@ export function FolioEditorInner({ doc, userId, readOnly, onBack, onNew, onRenam
   const [showOntologyPicker, setShowOntologyPicker] = useState(false);
 
   // ── Share State ──
-  const [showShareModal, setShowShareModal] = useState(false);
 
   // ── Backlinks State ──
   const canvasAreaRef = useRef<HTMLDivElement>(null);
@@ -573,7 +571,6 @@ export function FolioEditorInner({ doc, userId, readOnly, onBack, onNew, onRenam
         readOnly={readOnly}
         saveStatus={saveStatus}
         editMode={editMode}
-        setShowShareModal={setShowShareModal}
         onExport={(f) => setExportFormat(f)}
       />
 
@@ -897,15 +894,6 @@ export function FolioEditorInner({ doc, userId, readOnly, onBack, onNew, onRenam
           userId={userId}
           onSelect={handleOntologySelect}
           onClose={() => setShowOntologyPicker(false)}
-        />
-      )}
-
-      {/* Share Modal */}
-      {showShareModal && (
-        <ShareModal
-          pageId={doc.id}
-          canManage={!readOnly}
-          onClose={() => setShowShareModal(false)}
         />
       )}
 

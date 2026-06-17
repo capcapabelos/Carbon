@@ -15,7 +15,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import React from 'react';
-import { Edit3 } from 'lucide-react';
+import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import styles from './pipelineCanvas.module.css';
 
 interface Props {
@@ -49,7 +49,7 @@ export default function ArtifactEditPill({ onClick, label = 'Edit', disabled }: 
       disabled={disabled}
       title={disabled ? 'Editor not available yet' : `${label} this artifact`}
     >
-      <Edit3 size={12} />
+      {renderIconByName('edit', 12, 'currentColor')}
       <span>{label}</span>
     </button>
   );

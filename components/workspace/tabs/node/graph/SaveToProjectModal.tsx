@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import ProjectLocationPicker, { type LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
+import { useCreateAutosave } from '@/lib/projects/useCreateAutosave';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
 import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
@@ -37,25 +38,58 @@ interface Props {
   graphData: { nodes: any[]; edges: any[]; viewport?: any };
   onSaved: (result: SaveResult) => void;
   onClose: () => void;
+  // When present (e.g. opened from a +New action in Project & Files), the
+  // destination is pre-seeded from these instead of the useFavoriteLocation
+  // default. The manual picker stays available as an override.
+  initialProjectId?: string | null;
+  initialFolderId?: string | null;
+  initialFolderName?: string | null;
 }
 
 // ─────────────────────────────────────────────────────────────────
 // COMPONENT
 // ─────────────────────────────────────────────────────────────────
 
-export default function SaveToProjectModal({ userId, defaultName, graphId, graphData, onSaved, onClose }: Props) {
+export default function SaveToProjectModal({ userId, defaultName, graphId, graphData, onSaved, onClose, initialProjectId, initialFolderId, initialFolderName }: Props) {
   const [fileName, setFileName] = useState(defaultName || '');
   const [isSaving, setIsSaving] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
-  const [location, setLocation] = useState<{ projectId: string; projectName: string; folderId: string | null; folderPath: string } | null>(null);
+  // Seed the destination from the +New action when provided so the modal
+  // POSTs to the exact project/folder the user clicked from. folderPath is a
+  // best-effort label (leaf folder name, or the project root) — the POST keys
+  // off projectId/folderId, not the label.
+  const seededLocation = initialProjectId
+    ? {
+        projectId: initialProjectId,
+        projectName: '',
+        folderId: initialFolderId ?? null,
+        folderPath: initialFolderName ? `/${initialFolderName}` : '/',
+      }
+    : null;
+  const [location, setLocation] = useState<{ projectId: string; projectName: string; folderId: string | null; folderPath: string } | null>(seededLocation);
   const nameRef = useRef<HTMLInputElement>(null);
 
+  const { markDone } = useCreateAutosave({
+    enabled: fileName.trim().length > 0 && !!location?.projectId,
+    type: 'lineage',
+    name: fileName,
+    projectId: location?.projectId ?? null,
+    folderId: location?.folderId ?? null,
+  });
+
+  // Only fall back to the favorite location when nothing was seeded — the
+  // seed takes precedence over useFavoriteLocation.
   const { favorite } = useFavoriteLocation(userId);
-  useEffect(() => { if (favorite && !location) setLocation(favorite); }, [favorite, location]);
+  useEffect(() => { if (!seededLocation && favorite && !location) setLocation(favorite); }, [seededLocation, favorite, location]);
 
   const handleLocationSelect = (loc: LocationSelection) => {
     setLocation(loc);
     setShowPicker(false);
+  };
+
+  const handleClose = () => {
+    markDone();
+    onClose();
   };
 
   const handleSave = async () => {
@@ -93,6 +127,7 @@ export default function SaveToProjectModal({ userId, defaultName, graphId, graph
       if (!pfRes.ok) throw new Error('Failed to save to project');
       const pfData = await pfRes.json();
 
+      markDone();
       onSaved({
         graphId: finalGraphId,
         fileId: pfData.file?.id || '',
@@ -111,12 +146,12 @@ export default function SaveToProjectModal({ userId, defaultName, graphId, graph
 
   return createPortal(
     <>
-      <div className={m.overlay} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className={m.overlay} onClick={e => { if (e.target === e.currentTarget) handleClose(); }}>
         <div className={m.modal}>
           {/* Header */}
           <div className={m.header}>
             <h3 className={m.title}>New Exploration</h3>
-            <button className={m.closeBtn} onClick={onClose}>✕</button>
+            <button className={m.closeBtn} onClick={handleClose}>✕</button>
           </div>
 
           {/* Body */}
@@ -171,7 +206,7 @@ export default function SaveToProjectModal({ userId, defaultName, graphId, graph
 
           {/* Footer */}
           <div className={m.footer}>
-            <button className={m.cancelBtn} onClick={onClose}>Cancel</button>
+            <button className={m.cancelBtn} onClick={handleClose}>Cancel</button>
             <button className={m.saveBtn} onClick={handleSave} disabled={!canSave}>
               {isSaving ? <ButtonSpinner /> : 'Save'}
             </button>

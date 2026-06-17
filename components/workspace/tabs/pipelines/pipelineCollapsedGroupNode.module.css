@@ -1,0 +1,24 @@
+/* Collapsed color-group card — a standard ArtifactCard with one card
+   stacked subtly behind it (offset bottom-right) to signal that the
+   single card stands in for a group of nodes. Matches the ArtifactCard
+   geometry (--ac-radius: 3px) so the backing reads as the same chrome. */
+
+.stack {
+  position: relative;
+  display: inline-block;
+}
+
+.stack::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translate(4px, 4px);
+  /* Same perimeter as any ArtifactCard — identical grey tone + width
+     (--ac-border / --ac-border-width) so the backing reads as the same
+     chrome, just tucked behind. */
+  border: 1px solid var(--ws-text-tertiary, rgba(15, 23, 42, 0.4));
+  border-radius: 3px;
+  background: var(--ws-bg-elevated);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.10), 0 1px 0 rgba(15, 23, 42, 0.05);
+  z-index: -1;
+}

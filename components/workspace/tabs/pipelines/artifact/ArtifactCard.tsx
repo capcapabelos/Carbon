@@ -36,6 +36,7 @@ import React from 'react';
 import { Loader2 } from 'lucide-react';
 import { renderIconByName } from '../../modelmanager/objecttype/IconColorPicker';
 import type { ReadMode } from '@/lib/pipelines/readMode';
+import { CHECKPOINT_STRATEGY_LABEL, type CheckpointStrategy } from '@/lib/pipelines/checkpointStrategy';
 import styles from './artifactCard.module.css';
 
 export type ArtifactCardState =
@@ -60,6 +61,15 @@ export interface ArtifactCardProps {
   /** Per-kind tint for the icon compartment. Falls back to neutral
    *  slate when omitted. */
   iconTint?: string;
+  /** Optional fill for the whole header band (behind the title too,
+   *  not just the icon box). Used by the collapsed color-group card so
+   *  the artifact carries its group colour across the top. Omit for the
+   *  default white header. */
+  headerTint?: string;
+  /** Title (and any header glyph) colour when the header is filled with
+   *  a solid `headerTint` — pass e.g. '#fff' so the label stays legible
+   *  on the colour. Omit to keep the default dark title. */
+  headerTextColor?: string;
   /** Foreground colour for the icon glyph. */
   iconColor?: string;
   /** Primary label. Single line, ellipsis on overflow. */
@@ -101,6 +111,19 @@ export interface ArtifactCardProps {
    *  renders a small footer pill so the whole DAG reads consistently;
    *  `snapshot` (the default) renders nothing to avoid clutter. */
   readMode?: ReadMode;
+
+  /** Marked as a checkpoint — renders a flag badge in the top-right
+   *  corner. When a status badge (error/warning/running) is also shown,
+   *  the flag sits to its left so both stay visible. */
+  checkpoint?: boolean;
+  /** The checkpoint's storage strategy — surfaced in the flag badge's
+   *  tooltip ("Checkpoint · Short-term disk"). Omit → bare "Checkpoint". */
+  checkpointStrategy?: CheckpointStrategy;
+
+  /** Marks the artifact as an INTERMEDIATE (utilitarian pipeline-operation)
+   *  output — renders a muted grey "Intermediate" chip in the footer so it
+   *  reads as scaffolding, not a deliberate dataset. */
+  intermediate?: boolean;
 }
 
 function footerClassForState(state: ArtifactCardState): string {
@@ -156,6 +179,8 @@ export function ArtifactCard({
   selected = false,
   icon,
   iconTint,
+  headerTint,
+  headerTextColor,
   iconColor,
   title,
   subtitle,
@@ -170,11 +195,17 @@ export function ArtifactCard({
   compact,
   handles,
   readMode,
+  checkpoint,
+  checkpointStrategy,
+  intermediate,
 }: ArtifactCardProps) {
   const isInteractive = interactive ?? (!!onClick || !!onDoubleClick);
   const hasIcon = icon !== null && icon !== undefined;
   const incremental = readMode === 'incremental';
-  const hasMeta = (meta !== null && meta !== undefined) || incremental;
+  // Footer pills (Intermediate / Incremental) force the footer row even
+  // when there's no meta text, and switch it to the inline pill layout.
+  const hasPills = incremental || !!intermediate;
+  const hasMeta = (meta !== null && meta !== undefined) || hasPills;
   const hasHandleRows = !!handleRows;
   const headerOnly = !hasMeta && !hasHandleRows;
 
@@ -213,7 +244,22 @@ export function ArtifactCard({
         </span>
       )}
 
-      <div className={styles.header}>
+      {checkpoint && (
+        <span
+          className={`${styles.checkpointBadge} ${badge !== null ? styles.checkpointBadgeShifted : ''}`}
+          title={checkpointStrategy ? `Checkpoint · ${CHECKPOINT_STRATEGY_LABEL[checkpointStrategy]}` : 'Checkpoint'}
+        >
+          {renderIconByName('flag', 11, '#fff')}
+        </span>
+      )}
+
+      <div
+        className={styles.header}
+        style={(headerTint || headerTextColor) ? ({
+          ...(headerTint ? { '--ac-header-tint': headerTint } : {}),
+          ...(headerTextColor ? { '--ac-header-text': headerTextColor } : {}),
+        } as React.CSSProperties) : undefined}
+      >
         {hasIcon && (
           <div className={styles.iconBox} style={iconStyle as React.CSSProperties}>
             {icon}
@@ -230,13 +276,20 @@ export function ArtifactCard({
       </div>
 
       {hasMeta && (
-        <div className={`${styles.footer} ${footerClassForState(state)}${incremental ? ` ${styles.footerRow}` : ''}`}>
-          {incremental ? (
+        <div className={`${styles.footer} ${footerClassForState(state)}${hasPills ? ` ${styles.footerRow}` : ''}`}>
+          {hasPills ? (
             <>
               {(meta !== null && meta !== undefined) && <span className={styles.footerText}>{meta}</span>}
-              <span className={styles.readModePill} title="Incremental computation — propagated from this artifact's inputs">
-                Incremental
-              </span>
+              {intermediate && (
+                <span className={styles.intermediatePill} title="Intermediate — a utilitarian pipeline-operation output, not a deliberate dataset">
+                  Intermediate
+                </span>
+              )}
+              {incremental && (
+                <span className={styles.readModePill} title="Incremental computation — propagated from this artifact's inputs">
+                  Incremental
+                </span>
+              )}
             </>
           ) : meta}
         </div>

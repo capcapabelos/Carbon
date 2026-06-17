@@ -158,6 +158,12 @@ export default function ModelTab() {
   const [showActionTypeWizard, setShowActionTypeWizard] = useState(false);
   const [showSharedPropWizard, setShowSharedPropWizard] = useState(false);
   const [actionTypeBumpKey, setActionTypeBumpKey] = useState(0);
+  // Destination seed for the +New auto-create flow (deepState.create). When
+  // present it pre-populates the matched wizard's save-location, winning over
+  // the workspace favorite-location default. null = manual flow (favorite).
+  const [createDestLocation, setCreateDestLocation] = useState<{
+    projectId: string; projectName: string; folderId: string | null; folderPath: string;
+  } | null>(null);
   const newMenuRef = React.useRef<HTMLDivElement>(null);
 
   const [objectTypes, setObjectTypes] = useState<ObjectTypeRecord[]>([]);
@@ -171,6 +177,7 @@ export default function ModelTab() {
   const [sharedPropBumpKey, setSharedPropBumpKey] = useState(0);
   const [selectedLinkType, setSelectedLinkType] = useState<LinkTypeRecord | null>(null);
   const [initialLinkTypeId, setInitialLinkTypeId] = useState<string | null>(null);
+  const [initialSharedPropertyId, setInitialSharedPropertyId] = useState<string | null>(null);
   const [selectedActionType, setSelectedActionType] = useState<ActionTypeRecord | null>(null);
   const [initialActionTypeId, setInitialActionTypeId] = useState<string | null>(null);
   const [pendingEdits, setPendingEdits] = useState(0);
@@ -238,6 +245,46 @@ export default function ModelTab() {
     }
   }, [currentView]);
 
+  // ── +New auto-create (uniform deepState.create contract from
+  // ProjectDetailView.handleNewAction). On mount, if deepState.create matches
+  // one of this app's four ontology kinds, auto-open the matching create
+  // wizard and seed its save-location from the project/folder where +New was
+  // clicked. One-shot ref so it doesn't re-pop on re-render / restore. Must
+  // fire even with zero object types (the very first artifact a workspace
+  // creates), so it is kept out of the navigation effect below. ──
+  const consumedNewCreateViewId = useRef<string | null>(null);
+  useEffect(() => {
+    const viewId = currentView?.id || null;
+    if (!viewId || consumedNewCreateViewId.current === viewId) return;
+    const ds = (currentView as any).deepState as Record<string, any> | undefined;
+    const kind = ds?.create as string | undefined;
+    if (!kind || !ds?.locationProjectId) return;
+    if (kind !== 'object_type' && kind !== 'link_type' && kind !== 'action_type' && kind !== 'shared_property') return;
+
+    const folderName = (ds.locationFolderName as string | null | undefined) ?? null;
+    setCreateDestLocation({
+      projectId: ds.locationProjectId as string,
+      projectName: '',
+      folderId: (ds.locationFolderId as string | null) ?? null,
+      folderPath: folderName ? `/${folderName}` : '/',
+    });
+
+    if (kind === 'object_type') {
+      setActiveSection('object_types');
+      setShowWizard(true);
+    } else if (kind === 'link_type') {
+      setActiveSection('link_types');
+      setShowLinkTypeWizard(true);
+    } else if (kind === 'action_type') {
+      setActiveSection('action_types');
+      setShowActionTypeWizard(true);
+    } else if (kind === 'shared_property') {
+      setActiveSection('shared_properties');
+      setShowSharedPropWizard(true);
+    }
+    consumedNewCreateViewId.current = viewId;
+  }, [currentView]);
+
   // ── Deep navigation from WorkspaceShell (OmniSearch / Recents / GraphEditor / intra-tab links) ──
   useEffect(() => {
     if (isLoading || objectTypes.length === 0) return;
@@ -253,9 +300,12 @@ export default function ModelTab() {
     }
 
     if (ds.sharedPropertyId) {
-      // Shared-property artifact opened from Files — no per-property detail
-      // view yet, so just land on the Shared properties section.
+      // Shared-property artifact opened from Files — land on the Shared
+      // properties section and select that row (opens its sidebar). The bump
+      // key remounts the section so it consumes the new target.
       setActiveSection('shared_properties');
+      setInitialSharedPropertyId(ds.sharedPropertyId);
+      setSharedPropBumpKey(k => k + 1);
       setSelectedObjectTypeId(null);
       setSelectedObjectNav(null);
       setSelectedActionType(null);
@@ -524,26 +574,30 @@ export default function ModelTab() {
     <>
       {showWizard && (
         <CreateObjectWizard
-          onClose={() => { setShowWizard(false); setWizardInitialSource(null); }}
-          onComplete={(cfg) => { setWizardInitialSource(null); handleCreateComplete(cfg); }}
+          onClose={() => { setShowWizard(false); setWizardInitialSource(null); setCreateDestLocation(null); }}
+          onComplete={(cfg) => { setWizardInitialSource(null); setCreateDestLocation(null); handleCreateComplete(cfg); }}
           isFirstTime={objectTypes.length === 0}
           userId={userId}
           initialSource={wizardInitialSource}
+          initialLocation={createDestLocation}
         />
       )}
       {showLinkTypeWizard && (
         <CreateLinkTypeWizard
           sourceObjectType={{ id: '', name: '', color: '#2d72d2', icon: 'cube' }}
           userId={userId}
-          onClose={() => setShowLinkTypeWizard(false)}
-          onCreated={() => { setShowLinkTypeWizard(false); }}
+          onClose={() => { setShowLinkTypeWizard(false); setCreateDestLocation(null); }}
+          onCreated={() => { setShowLinkTypeWizard(false); setCreateDestLocation(null); }}
+          initialLocation={createDestLocation}
         />
       )}
       {showSharedPropWizard && (
         <CreateSharedPropertyWizard
           userId={userId}
-          onClose={() => setShowSharedPropWizard(false)}
+          initialLocation={createDestLocation}
+          onClose={() => { setShowSharedPropWizard(false); setCreateDestLocation(null); }}
           onComplete={async (config) => {
+            setCreateDestLocation(null);
             // Persist the shared property as a first-class project_files
             // artifact in the chosen location. Its config lives in metadata
             // until a dedicated shared_properties satellite table exists.
@@ -583,8 +637,10 @@ export default function ModelTab() {
       {showActionTypeWizard && (
         <CreateActionTypeWizard
           userId={userId}
-          onClose={() => setShowActionTypeWizard(false)}
+          initialLocation={createDestLocation}
+          onClose={() => { setShowActionTypeWizard(false); setCreateDestLocation(null); }}
           onComplete={async (config: ActionTypeConfig) => {
+            setCreateDestLocation(null);
             const body = actionTypeConfigToBody(config);
             if ('error' in body) {
               console.error('[ModelTab] Invalid action type config:', body.error);
@@ -695,7 +751,7 @@ export default function ModelTab() {
         ) : activeSection === 'link_types' ? (
           <LinkTypesManager userId={userId} onCountChange={setLinkTypeCount} onSelectLinkType={handleSelectLinkType} initialLinkTypeId={initialLinkTypeId} />
         ) : activeSection === 'shared_properties' ? (
-          <SharedPropertiesSection key={sharedPropBumpKey} userId={userId} onCountChange={setSharedPropertyCount} onNew={() => setShowSharedPropWizard(true)} />
+          <SharedPropertiesSection key={sharedPropBumpKey} userId={userId} initialSelectedId={initialSharedPropertyId} onCountChange={setSharedPropertyCount} onNew={() => setShowSharedPropWizard(true)} />
         ) : activeSection === 'properties' ? (
           <PropertiesSection userId={userId} onCountChange={setPropertyCount} onOpenProperty={handleOpenProperty} />
         ) : activeSection === 'functions' ? (

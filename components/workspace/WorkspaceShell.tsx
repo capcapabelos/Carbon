@@ -103,11 +103,13 @@ const DatasetTab        = dynamic(() => import('./tabs/datasets/DatasetTab'),   
 const PipelinesTab      = dynamic(() => import('./tabs/pipelines/PipelinesTab'),      { loading: () => <ViewLoader />, ssr: false });
 const MapTab            = dynamic(() => import('./tabs/map/MapTab'),                   { loading: () => <ViewLoader />, ssr: false });
 const ObjectExplorerTab = dynamic(() => import('./tabs/objectexplorer/ObjectExplorerTab'), { loading: () => <ViewLoader />, ssr: false });
+const DataAssetView     = dynamic(() => import('./tabs/mediaset/DataAssetView'),       { loading: () => <ViewLoader />, ssr: false });
 const OrganizationTab   = dynamic(() => import('./tabs/organization/OrganizationTab'), { loading: () => <ViewLoader />, ssr: false });
 const CiroPanel         = dynamic(() => import('./tabs/ciro/CiroPanel'),              { ssr: false });
 
 import GlobalSearchModal from './GlobalSearchModal';
 import ApplicationsModal, { type AppDefinition } from './tabs/applications/ApplicationsTab';
+import { openProjectFile } from './tabs/projects/openProjectFile';
 export type { AppDefinition };
 
 // ============================================================================
@@ -195,7 +197,7 @@ export type TabType =
   | 'analysis' | 'workflows' | 'integrations' | 'ai-studio'
   | 'settings' | 'files' | 'model' | 'twin' | 'studio' | 'dashboards'
   | 'sql-editor' | 'pages' | 'datasets' | 'organization' | 'jupyter'
-  | 'pipelines' | 'map' | 'object-explorer';
+  | 'pipelines' | 'map' | 'object-explorer' | 'media-set';
 
 export interface WorkspaceTab {
   id: string;
@@ -345,8 +347,8 @@ const C: Record<string, string> = {
   recents: '#78909C', ciro: '#10B981',
   twin: '#2d72d2',
   studio: '#8B5CF6',
-  dashboards: '#2d72d2',
-  pages: '#FBBF24',
+  dashboards: '#7c3aed',
+  pages: '#2d72d2',
   datasets: '#2D8659',
   organization: '#8B5CF6',
   jupyter: '#F37726',
@@ -369,6 +371,7 @@ const VIEW_ICONS: Record<TabType, any> = {
   pipelines: Network,
   map: Network,
   'object-explorer': Search,
+  'media-set': Layers,
 };
 
 const VIEW_LABELS: Record<TabType, string> = {
@@ -387,6 +390,7 @@ const VIEW_LABELS: Record<TabType, string> = {
   pipelines: 'Pipeline Builder',
   map: 'Map',
   'object-explorer': 'Object Explorer',
+  'media-set': 'Media set',
 };
 
 // ============================================================================
@@ -411,8 +415,8 @@ const RECENT_ICON_MAP: Record<string, string> = {
   // `lineage` = the Canvas / lineage editor (red bp data-lineage icon).
   graph: 'graph', lineage: 'data-lineage',
   search: 'search', model: 'cube', settings: 'cog',
-  studio: 'layers', dashboard: 'page-layout',
-  page: 'document', dataset_tab: 'th', pipeline: 'flow-branch',
+  studio: 'layers', dashboard: 'timeline-area-chart',
+  page: 'page-layout', dataset_tab: 'th', pipeline: 'flow-branch',
 };
 
 export function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconType: RecentIconType; iconName?: string; color: string; size?: number }) {
@@ -420,6 +424,10 @@ export function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconT
   // the single source of truth shown wherever the canvas icon appears, so it
   // wins over any stored iconName/color.
   if (iconType === 'lineage') return <CanvasIcon size={size} />;
+  // Canonical identity for sources + notebooks — always the data-cloud gray /
+  // console orange glyph regardless of any stored colour, matching FileTypeIcon.
+  if (iconType === 'source') return <BpIcon name="data-cloud" size={size} color="var(--ws-text-tertiary, #8b949e)" />;
+  if (iconType === 'notebook') return <BpIcon name="console" size={size} color="#F37726" />;
   // If a custom iconName is provided (e.g. object with its type icon), use it
   if (iconName) return <BpIcon name={iconName} size={size} color={color} />;
   const bpName = RECENT_ICON_MAP[iconType] || 'document';
@@ -427,16 +435,16 @@ export function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconT
 }
 
 export const RECENT_COLORS: Partial<Record<RecentIconType, string>> = {
-  folder: '#E8A838', project: '#E8A838', dataset: DATASET_COLOR, notebook: '#845EF7',
-  source: '#2D8659', object: '#06B6D4', link: '#6366f1', app: '#26A69A',
+  folder: '#E8A838', project: '#E8A838', dataset: DATASET_COLOR, notebook: '#F37726',
+  source: '#8b949e', object: '#06B6D4', link: '#6366f1', app: '#26A69A',
   file: '#78909C', workflow: '#F59E0B',
   // graph = new Graphs feature (blue); lineage = Canvas (silver+gold CanvasIcon,
   // gold accent for the tinted backdrop — no longer the legacy red).
   graph: '#2d72d2', lineage: '#C9A227',
   search: '#6366f1', model: '#E07B39', settings: '#8E8E93',
   studio: '#8B5CF6', object_type: '#2d72d2', action_type: '#E07B39',
-  dashboard: '#2d72d2',
-  page: '#FBBF24',
+  dashboard: '#7c3aed',
+  page: '#2d72d2',
   pipeline: '#3b82f6',
 };
 
@@ -482,8 +490,8 @@ function migrateRecents(items: any[]): RecentItem[] {
   return out;
 }
 
-function RecentsFlyout({ recents, darkMode, railW, onNavigate, onClose }: {
-  recents: RecentItem[]; darkMode: boolean; railW: number;
+function RecentsFlyout({ recents, darkMode, railW, anchorY, onNavigate, onClose }: {
+  recents: RecentItem[]; darkMode: boolean; railW: number; anchorY?: number | null;
   onNavigate: (item: RecentItem) => void; onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -497,18 +505,49 @@ function RecentsFlyout({ recents, darkMode, railW, onNavigate, onClose }: {
   const textSecondary = darkMode ? 'rgba(255,255,255,0.4)' : 'rgba(0,0,0,0.45)';
   const textTertiary = darkMode ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.25)';
   const hoverBg = darkMode ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.03)';
+  // Outer perimeter only — the same fine, elegant grey hairline the pipeline
+  // canvas draws around its artifacts. The interior recents stay container-less
+  // and packed tight; only the menu itself is outlined.
+  const outlineC = darkMode ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.4)';
+
+  // Anchor the flyout to the Recents rail icon: a caret points back at the
+  // icon's vertical centre and the card grows out of it (rather than floating
+  // at a detached fixed offset). `anchorY` is the icon's viewport-space centre,
+  // measured when the rail button is clicked; we fall back to a sane top if it
+  // was opened without a measurement (e.g. programmatically).
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const anchor = anchorY ?? 96;
+  const CARET_INSET = 20;
+  const top = Math.max(12, Math.min(anchor - CARET_INSET, vh - 240));
+  const maxH = Math.max(200, Math.min(vh - top - 16, 420));
+  const caretTop = Math.max(CARET_INSET, Math.min(anchor - top, maxH - CARET_INSET));
 
   return (
     <div ref={ref} style={{
-      position: 'fixed', left: railW + 6, top: 80, width: RECENTS_W, maxHeight: 'calc(100vh - 120px)',
-      borderRadius: 14, background: bg, border: `1px solid ${borderC}`,
-      boxShadow: darkMode
-        ? '0 16px 48px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.06)'
-        : '0 16px 48px rgba(0,0,0,0.1), 0 0 0 1px rgba(0,0,0,0.03)',
-      zIndex: 300, display: 'flex', flexDirection: 'column', overflow: 'hidden',
-      animation: `wsSlideIn 0.15s ${EASE}`,
+      position: 'fixed', left: railW + 10, top, width: RECENTS_W,
+      zIndex: 300,
+      transformOrigin: `0px ${caretTop}px`,
+      animation: `wsRecentsIn 0.16s ${EASE}`,
       fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
     }}>
+      {/* Caret — a solid pointer that sits ABOVE the card (zIndex 3) so its fill
+          masks the card's left border at the junction and reads as one seamless
+          tab pointing back at the Recents icon */}
+      <div style={{
+        position: 'absolute', left: -7, top: caretTop - 9, width: 18, height: 18,
+        background: bg, borderLeft: `1px solid ${outlineC}`, borderBottom: `1px solid ${outlineC}`,
+        borderBottomLeftRadius: 1, transform: 'rotate(45deg)', zIndex: 3,
+      }} />
+
+      {/* Card — owns the height cap + scroll; clips its own rounded corners */}
+      <div style={{
+        position: 'relative', zIndex: 2, maxHeight: maxH,
+        display: 'flex', flexDirection: 'column', overflow: 'hidden',
+        borderRadius: 6, background: bg, border: `1px solid ${outlineC}`,
+        boxShadow: darkMode
+          ? '0 16px 48px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.06)'
+          : '0 16px 48px rgba(0,0,0,0.1), 0 0 0 1px rgba(0,0,0,0.03)',
+      }}>
       {/* Header */}
       <div style={{ padding: '14px 16px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: `1px solid ${borderC}` }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -523,7 +562,7 @@ function RecentsFlyout({ recents, darkMode, railW, onNavigate, onClose }: {
       </div>
 
       {/* List */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: '6px 8px' }}>
+      <div style={{ flex: 1, overflowY: 'auto', padding: '4px' }}>
         {(() => {
           const navRecents = recents.filter(r => r.iconType !== 'search');
           if (navRecents.length === 0) return (
@@ -538,25 +577,25 @@ function RecentsFlyout({ recents, darkMode, railW, onNavigate, onClose }: {
             return (
               <button key={item.key} onClick={() => { onNavigate(item); onClose(); }}
                 style={{
-                  display: 'flex', alignItems: 'center', gap: 11, width: '100%', padding: '9px 10px',
-                  borderRadius: 9, border: 'none', cursor: 'pointer', background: 'transparent',
+                  display: 'flex', alignItems: 'center', gap: 9, width: '100%', padding: '5px 8px',
+                  borderRadius: 6, border: 'none', cursor: 'pointer', background: 'transparent',
                   textAlign: 'left', fontFamily: 'inherit', transition: `background 0.1s ${EASE}`,
                 }}
                 onMouseEnter={e => e.currentTarget.style.background = hoverBg}
                 onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
                 <div style={{
-                  width: 32, height: 32, borderRadius: 8, background: `${color}14`,
+                  width: 26, height: 26, borderRadius: 7, background: `${color}14`,
                   display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
                 }}>
-                  <RecentItemIcon iconType={item.iconType} iconName={item.iconName} color={color} size={16} />
+                  <RecentItemIcon iconType={item.iconType} iconName={item.iconName} color={color} size={14} />
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{
-                    fontSize: 13.5, fontWeight: 500, color: textPrimary, letterSpacing: '-0.01em',
+                    fontSize: 13, fontWeight: 500, color: textPrimary, letterSpacing: '-0.01em',
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                   }}>{item.label}</div>
                   <div style={{
-                    fontSize: 11.5, color: textSecondary, marginTop: 2, letterSpacing: '0.01em',
+                    fontSize: 11, color: textSecondary, marginTop: 1, letterSpacing: '0.01em',
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                   }}>{item.path}</div>
                 </div>
@@ -565,6 +604,7 @@ function RecentsFlyout({ recents, darkMode, railW, onNavigate, onClose }: {
             );
           });
         })()}
+      </div>
       </div>
     </div>
   );
@@ -751,10 +791,10 @@ function ToolRail({
     'node-graph': <CanvasIcon size={18} />,
     'twin': <BpIcon name="graph" size={18} color="#2d72d2" />,
     'canvas': <BpIcon name="flow-branch" size={18} color={C.workflows} />,
-    'dashboards': <BpIcon name="page-layout" size={18} color={C.dashboards} />,
+    'dashboards': <BpIcon name="timeline-area-chart" size={18} color={C.dashboards} />,
     'data-connection': <BpIcon name="database" size={18} color={C.integrations} />,
     'training-studio': <BpIcon name="predictive-analysis" size={18} color={C.studio} />,
-    'pages': <BpIcon name="document" size={18} color={C.pages} />,
+    'pages': <BpIcon name="page-layout" size={18} color={C.pages} />,
     'datasets-studio': <BpIcon name="th" size={18} color={C.datasets} />,
     'jupyter': <img src="/logos/jupyter.svg" alt="" width={22} height={22} style={{ display: 'block' }} />,
     'pipelines': <BpIcon name="flow-branch" size={18} color={C.pipelines} />,
@@ -784,7 +824,7 @@ function ToolRail({
   const Label = ({ text }: { text: string }) => { if (!expanded) return null; return <div style={{ fontSize: 9.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'rgba(255,255,255,0.2)', padding: '8px 18px 4px', userSelect: 'none' }}>{text}</div>; };
 
   return (
-    <aside style={{ width: railW, height: '100vh', position: 'fixed', top: 0, left: 0, display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', justifyContent: 'space-between', padding: '10px 0 12px', zIndex: 200, background: 'linear-gradient(180deg, #2d2d2f 0%, #28282a 100%)', borderRight: '1px solid rgba(255,255,255,0.07)', boxShadow: '2px 0 20px rgba(0,0,0,0.3), inset -1px 0 0 rgba(255,255,255,0.04)', transition: `width 0.25s ${EASE}`, overflow: 'hidden' }}>
+    <aside style={{ width: railW, height: '100vh', position: 'fixed', top: 0, left: 0, display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', justifyContent: 'space-between', padding: '10px 0 12px', zIndex: 200, background: 'linear-gradient(180deg, #2d2d2f 0%, #28282a 100%)', borderRight: '1px solid rgba(255,255,255,0.07)', boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.04)', transition: `width 0.25s ${EASE}`, overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: expanded ? 'center' : 'center', flexDirection: expanded ? 'row' : 'column', gap: expanded ? 10 : 0, padding: expanded ? '4px 16px 0' : '4px 0 0', marginBottom: 4 }}>
         <div style={{ width: 32, height: 32, flexShrink: 0 }}><img src="/icons/node.png" alt="Node" style={{ width: '100%', height: '100%', objectFit: 'contain' }} /></div>
       </div>
@@ -798,7 +838,7 @@ function ToolRail({
         {/* ── Fixed: Files (always visible, like Palantir's "Files") ── */}
         <Label text="Files" />
         <Btn label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} noActiveBg customIcon={<BpIcon name="folder-open" size={18} color={currentView.type === 'files' ? C.files : undefined} />} />
-        <Btn label="Organization" active={currentView.type === 'organization'} color={C.organization} onClick={onOpenOrganization} customIcon={<BpIcon name="people" size={18} color={currentView.type === 'organization' ? C.organization : undefined} />} />
+        <Btn label="Recents" active={showRecents} color={C.recents} onClick={onToggleRecents} customIcon={<BpIcon name="history" size={18} />} />
         {/* ── Applications button (3×3 grid icon) ── */}
         <Btn label="Applications" active={false} color="#8E8E93" onClick={onOpenAppsModal} customIcon={<BpIcon name="layout-grid" size={18} />} />
         <Div />
@@ -833,7 +873,7 @@ function ToolRail({
         )}
         {/* ── Tools ── */}
         <Label text="Tools" />
-        <Btn label="Recents" active={showRecents} color={C.recents} onClick={onToggleRecents} customIcon={<BpIcon name="history" size={18} />} />
+        <Btn label="Organization" active={currentView.type === 'organization'} color={C.organization} onClick={onOpenOrganization} customIcon={<BpIcon name="people" size={18} color={currentView.type === 'organization' ? C.organization : undefined} />} />
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', gap: 2 }}>
         <Div />
@@ -892,6 +932,9 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
   const [recents, setRecents] = useState<RecentItem[]>([]);
   const [showRecents, setShowRecents] = useState(false);
+  // Viewport-space vertical centre of the Recents rail icon, captured on click so
+  // the flyout's caret can point straight back at it.
+  const [recentsAnchorY, setRecentsAnchorY] = useState<number | null>(null);
   const [activePanel, setActivePanel] = useState<PanelType>(null);
   const [railExpanded, setRailExpanded] = useState(false);
   const [showGlobalSearch, setShowGlobalSearch] = useState(false);
@@ -944,6 +987,34 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   useEffect(() => {
     try { localStorage.setItem(recentsStorageKey, JSON.stringify(recents)); } catch {}
   }, [recents, recentsStorageKey]);
+
+  // Live rename propagation: when an artifact/folder is renamed anywhere
+  // (node:artifact-renamed), update its label in Recents and in the currently
+  // open view so the new name shows across the app without a refresh. Matching
+  // is by the file_id carried in the recent's key (`<type>:<fileId>`) or any
+  // deepState value, which covers context-menu/row opens.
+  useEffect(() => {
+    const onRenamed = (e: Event) => {
+      const d = (e as CustomEvent).detail as { fileId?: string; name?: string } | undefined;
+      const fid = d?.fileId;
+      const nm = d?.name;
+      if (!fid || typeof nm !== 'string') return;
+      const refsFile = (deep?: Record<string, any>, key?: string) =>
+        (!!key && key.endsWith(`:${fid}`)) ||
+        (!!deep && Object.values(deep).some((v) => v === fid));
+      setRecents((prev) => prev.map((r) =>
+        refsFile(r.nav?.deepState, r.key)
+          ? { ...r, label: nm, nav: { ...r.nav, viewLabel: nm } }
+          : r,
+      ));
+      setCurrentView((prev) =>
+        refsFile(prev.deepState) ? { ...prev, label: nm } : prev,
+      );
+    };
+    window.addEventListener('node:artifact-renamed', onRenamed);
+    return () => window.removeEventListener('node:artifact-renamed', onRenamed);
+  }, []);
+
   // Load favorites from localStorage
   useEffect(() => { setFavorites(loadFavorites()); }, []);
 
@@ -962,10 +1033,10 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     { id: 'node-graph', name: 'Canvas', description: 'Visualize and create relationships between objects and explore your data lineage.', category: 'Analytics & Operations', icon: <CanvasIcon size={18} />, color: C.graph, viewType: 'graph' },
     { id: 'twin', name: 'Graph Designer', description: 'Build navigable graphs over your data — explore, model and investigate connections.', category: 'Analytics & Operations', icon: <BpIcon name="graph" size={18} color="#2d72d2" />, color: '#2d72d2', viewType: 'twin' },
     { id: 'canvas', name: 'Workflow Builder', description: 'Design and orchestrate automated workflows with a visual editor.', category: 'Application Development', icon: <BpIcon name="flow-branch" size={18} color={C.workflows} />, color: C.workflows, viewType: 'workflows' },
-    { id: 'dashboards', name: 'Dashboard', description: 'Visualize, analyze, and build interactive dashboards from object and time series data.', category: 'Analytics & Operations', icon: <BpIcon name="page-layout" size={18} color={C.dashboards} />, color: C.dashboards, viewType: 'dashboards' },
+    { id: 'dashboards', name: 'Dashboard', description: 'Visualize, analyze, and build interactive dashboards from object and time series data.', category: 'Analytics & Operations', icon: <BpIcon name="timeline-area-chart" size={18} color={C.dashboards} />, color: C.dashboards, viewType: 'dashboards' },
     { id: 'data-connection', name: 'Data Connection', description: 'Connect to external data sources and configure live sync integrations.', category: 'Data Integration', icon: <BpIcon name="database" size={18} color={C.integrations} />, color: C.integrations, viewType: 'integrations' },
     { id: 'training-studio', name: 'Training Studio', description: 'Train, fine-tune, and evaluate machine learning models.', category: 'Models', icon: <BpIcon name="predictive-analysis" size={18} color={C.studio} />, color: C.studio, viewType: 'studio' },
-    { id: 'pages', name: 'Notepad', description: 'Create rich-text documents, embed charts and data widgets, and generate templated reports.', category: 'Analytics & Operations', icon: <BpIcon name="document" size={18} color={C.pages} />, color: C.pages, viewType: 'pages' },
+    { id: 'pages', name: 'Notepad', description: 'Create rich-text documents, embed charts and data widgets, and generate templated reports.', category: 'Analytics & Operations', icon: <BpIcon name="page-layout" size={18} color={C.pages} />, color: C.pages, viewType: 'pages' },
     { id: 'datasets-studio', name: 'Dataset', description: 'Browse, inspect, filter, and iterate on all your datasets from a unified data studio.', category: 'Data Integration', icon: <BpIcon name="th" size={18} color={C.datasets} />, color: C.datasets, viewType: 'datasets' },
     { id: 'jupyter', name: 'Jupyter', description: 'Notebooks, code and data work — analytics, ML, ETL and reports under one governed roof.', category: 'Analytics & Operations', icon: <img src="/logos/jupyter.svg" alt="" width={22} height={22} style={{ display: 'block' }} />, color: C.jupyter, viewType: 'jupyter' },
     { id: 'pipelines', name: 'Pipeline Builder', description: 'Build batch and streaming data pipelines on Spark, DataFusion or external compute.', category: 'Data Integration', icon: <BpIcon name="flow-branch" size={18} color={C.pipelines} />, color: C.pipelines, viewType: 'pipelines' },
@@ -978,14 +1049,18 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   useEffect(() => {
     // If returning from OAuth callback, force navigate to integrations
     let restored: WorkspaceTab | null = null;
+    let hasOpenLink = false;
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get('oauth_callback')) {
         restored = { id: 'integrations', type: 'integrations', label: 'Data Connection', closeable: true };
       }
+      hasOpenLink = !!params.get('open');
     } catch {}
 
-    if (!restored) {
+    // A ?open=<fileId> deep-link (Copy link) drives navigation in a dedicated
+    // effect below — skip the session restore so it doesn't flash the last view.
+    if (!restored && !hasOpenLink) {
       restored = restoreViewFromSession();
     }
 
@@ -1079,6 +1154,41 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     }
   }, [clerkUserId, activeOrgId]);
 
+  // ── Deep-link: ?open=<fileId> (Copy link) → resolve the file and open it ──
+  // Powers shareable browser links to any item. We resolve the project_files
+  // row by id, then either open the artifact in its app (openProjectFile) or,
+  // for a folder / non-openable type, land in Project & Files at its location.
+  useEffect(() => {
+    let fileId: string | null = null;
+    try { fileId = new URLSearchParams(window.location.search).get('open'); } catch {}
+    if (!fileId) return;
+    // Strip the param so a refresh / back doesn't re-trigger the navigation.
+    try {
+      const u = new URL(window.location.href);
+      u.searchParams.delete('open');
+      window.history.replaceState({}, '', u.toString());
+    } catch {}
+    (async () => {
+      try {
+        const res = await fetch(`/api/projects?scope=files_by_ids&ids=${encodeURIComponent(fileId!)}`);
+        if (!res.ok) return;
+        const { files } = await res.json();
+        const f = Array.isArray(files) ? files[0] : null;
+        if (!f) return;
+        if (f.type === 'folder') {
+          navigateTo({ type: 'files', label: 'Files', deepState: { projectId: f.project_id, folderId: f.id } });
+          return;
+        }
+        const result = openProjectFile(f, { navigateTo: (v) => navigateTo(v as any), trackRecent });
+        if (result !== 'opened') {
+          // No standalone opener (raw file, transform_path, …) — land in Project
+          // & Files at the item's parent folder so the link still goes somewhere.
+          navigateTo({ type: 'files', label: 'Files', deepState: { projectId: f.project_id, folderId: f.parent_id ?? null } });
+        }
+      } catch { /* link target unavailable — stay on home */ }
+    })();
+  }, [navigateTo, trackRecent]);
+
   const openObject = useCallback((oid: string, name: string, tn?: string, tc?: string) => {
     navigateTo({ type: 'object', label: name, objectId: oid, objectName: name, typeName: tn, typeColor: tc || '#06B6D4', color: tc || '#06B6D4' });
     trackRecent({ key: `object:${oid}`, iconType: 'object', label: name, path: `Explorer > ${tn || 'Object'} > ${name}`, color: tc || '#06B6D4', nav: { viewType: 'object', viewLabel: name, objectId: oid, objectName: name, typeName: tn, typeColor: tc } });
@@ -1138,7 +1248,11 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openAskCiro = useCallback(() => { setActivePanel(prev => prev === 'ciro' ? null : 'ciro'); setShowRecents(false); }, []);
 
   const togglePanel = useCallback((p: NonNullable<PanelType>) => { setActivePanel(prev => prev === p ? null : p); setShowRecents(false); }, []);
-  const toggleRecents = useCallback(() => { setShowRecents(prev => !prev); setActivePanel(null); }, []);
+  const toggleRecents = useCallback((e?: React.MouseEvent) => {
+    const el = e?.currentTarget as HTMLElement | undefined;
+    if (el?.getBoundingClientRect) { const r = el.getBoundingClientRect(); setRecentsAnchorY(r.top + r.height / 2); }
+    setShowRecents(prev => !prev); setActivePanel(null);
+  }, []);
 
   const handleRecentNav = useCallback((item: RecentItem) => {
     navigateTo({ type: item.nav.viewType, label: item.nav.viewLabel, objectId: item.nav.objectId, objectName: item.nav.objectName, typeName: item.nav.typeName, typeColor: item.nav.typeColor, query: item.nav.query, deepState: item.nav.deepState });
@@ -1171,11 +1285,11 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
   return (
     <WorkspaceContext.Provider value={value}>
-      <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}`}</style>
+      <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}@keyframes wsRecentsIn{from{opacity:0;transform:translateX(-6px) scale(0.97)}to{opacity:1;transform:translateX(0) scale(1)}}`}</style>
       <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
         <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onOpenJupyter={openJupyter} onOpenPipelines={openPipelines} onOpenMap={openMap} onOpenObjectExplorer={openObjectExplorer} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
         <div style={{ marginLeft: railW, flex: 1, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? PANEL_W : 0 }}>
-          <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets' || currentView.type === 'map' || currentView.type === 'object-explorer') ? 'hidden' : 'auto', position: 'relative' }}>
+          <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets' || currentView.type === 'map' || currentView.type === 'object-explorer' || currentView.type === 'media-set') ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
             {currentView.type === 'object'       && <ObjectTab tab={currentView} />}
             {currentView.type === 'explorer'     && <ExplorerTab tab={currentView} />}
@@ -1196,6 +1310,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'pipelines'    && <PipelinesTab deepState={currentView.deepState} />}
             {currentView.type === 'map'          && <MapTab deepState={currentView.deepState} />}
             {currentView.type === 'object-explorer' && <ObjectExplorerTab deepState={currentView.deepState} />}
+            {currentView.type === 'media-set'    && <DataAssetView deepState={currentView.deepState} />}
             {currentView.type === 'ai-studio' && (
               <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, opacity: 0.45 }}>
                 <div style={{ width: 56, height: 56, borderRadius: 18, background: `${C['ai-studio']}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Brain size={28} style={{ color: C['ai-studio'] }} /></div>
@@ -1215,7 +1330,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
         )}
         <GlobalSearchModal open={showGlobalSearch} onClose={() => setShowGlobalSearch(false)} />
         <ApplicationsModal open={showAppsModal} onClose={() => setShowAppsModal(false)} apps={appDefinitions} favorites={favorites} onToggleFavorite={toggleFavorite} onOpenApp={handleOpenApp} darkMode={darkMode} />
-        {showRecents && <RecentsFlyout recents={recents} darkMode={darkMode} railW={railW} onNavigate={handleRecentNav} onClose={() => setShowRecents(false)} />}
+        {showRecents && <RecentsFlyout recents={recents} darkMode={darkMode} railW={railW} anchorY={recentsAnchorY} onNavigate={handleRecentNav} onClose={() => setShowRecents(false)} />}
       </div>
     </WorkspaceContext.Provider>
   );

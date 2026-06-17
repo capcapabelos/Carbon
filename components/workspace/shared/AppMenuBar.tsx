@@ -62,17 +62,22 @@ interface Props {
   /** Render a thin divider before the File button — used when the menu sits
    *  inline right after the breadcrumb path (mirrors the saved-Map top bar). */
   leadingDivider?: boolean;
+  /** Hide the leading "New …" / "Open …" items — for viewer artifacts with no
+   *  create/open-picker flow of their own (the File menu then starts at Rename). */
+  hideNewOpen?: boolean;
 }
 
-export default function AppMenuBar({ resourceNoun, pathLabel, fileId, onNew, onOpen, onRename, onMove, onShare, favorite, onToggleFavorite, trashed, onTrash, onRestore, extraFileItems, onAction, leadingDivider }: Props) {
+export default function AppMenuBar({ resourceNoun, pathLabel, fileId, onNew, onOpen, onRename, onMove, onShare, favorite, onToggleFavorite, trashed, onTrash, onRestore, extraFileItems, onAction, leadingDivider, hideNewOpen }: Props) {
   const fileBtnRef = useRef<HTMLButtonElement>(null);
   const helpBtnRef = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<{ kind: 'file' | 'help'; x: number; y: number } | null>(null);
 
   const fileItems: PipelineContextMenuItem[] = [
-    { id: 'new', label: `New ${resourceNoun}` },
-    { id: 'open', label: `Open ${resourceNoun}…` },
-    { id: 'div-1', label: '', divider: true },
+    ...(hideNewOpen ? [] : [
+      { id: 'new', label: `New ${resourceNoun}` },
+      { id: 'open', label: `Open ${resourceNoun}…` },
+      { id: 'div-1', label: '', divider: true },
+    ]),
     ...(onRename ? [{ id: 'rename', label: 'Rename', iconName: 'text-highlight' as const }] : []),
     ...(onMove ? [{ id: 'move', label: 'Move…', iconName: 'circle-arrow-right' as const }] : []),
     { id: 'copy-path', label: 'Copy full path', iconName: 'duplicate' },

@@ -14,7 +14,7 @@
 
 'use client';
 
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useUser } from '@clerk/nextjs';
 import { toast } from 'sonner';
@@ -51,6 +51,32 @@ export default function MapTab({ deepState }: MapTabProps) {
     setSavedMap({ fileId: id, name: deepState?.mapName || 'Map', projectId: deepState?.projectId || '', parentId: null });
   }, [deepState?.mapFileId, deepState?.mapName, deepState?.projectId]);
 
+  // +New deep-nav seed: when ProjectDetailView fires deepState.create==='map'
+  // it carries the project/folder the user clicked +New in. That seed must win
+  // over the workspace favorite-location default inside SaveMapModal.
+  const deepCreateSeed = useMemo(() => {
+    if (deepState?.create !== 'map' || !deepState?.locationProjectId) return null;
+    const folderName = deepState.locationFolderName as string | null | undefined;
+    return {
+      projectId: deepState.locationProjectId as string,
+      projectName: '',
+      folderId: (deepState.locationFolderId as string | null) ?? null,
+      folderPath: folderName ? `/${folderName}` : '/',
+    };
+  }, [deepState]);
+
+  // Deep navigation: auto-open the Create (Save new) modal from +New. Guarded
+  // by the seed content (not a set-once boolean) so it doesn't re-pop on
+  // re-render / restore / back-fwd, but DOES re-open for a fresh +New to a
+  // different folder. Location is pre-seeded, bypassing the favorite default.
+  const lastCreateKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    const key = deepCreateSeed ? `${deepCreateSeed.projectId}:${deepCreateSeed.folderId ?? ''}` : null;
+    if (!key || lastCreateKeyRef.current === key) return;
+    lastCreateKeyRef.current = key;
+    setSaveOpen(true);
+  }, [deepCreateSeed]);
+
   // Breadcrumb deep-link → open Project & Files at the map's project (root) or
   // a specific ancestor folder. FilesTab consumes this deepState.
   const openInFiles = useCallback((projectId: string, folderId?: string | null) => {
@@ -85,6 +111,7 @@ export default function MapTab({ deepState }: MapTabProps) {
       {saveOpen && (
         <SaveMapModal
           userId={user?.id || ''}
+          seedLocation={deepCreateSeed}
           onClose={() => setSaveOpen(false)}
           onSaved={(result) => { setSavedMap(result); setSaveOpen(false); }}
         />

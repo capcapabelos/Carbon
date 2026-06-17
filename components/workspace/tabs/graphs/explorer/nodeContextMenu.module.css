@@ -6,8 +6,8 @@
   min-width: 200px; padding: 4px;
   background: var(--ws-bg-elevated, #1a1d23);
   border: 1px solid var(--ws-border-subtle, #2a2d35);
-  border-radius: 6px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32), 0 1px 3px rgba(0, 0, 0, 0.18);
+  border-radius: 4px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   display: flex; flex-direction: column;
 }
 
@@ -22,7 +22,7 @@
 .item {
   display: flex; align-items: center; gap: 8px;
   padding: 7px 10px; border: none; background: none;
-  border-radius: 4px; font-size: 12.5px; font-weight: 500;
+  border-radius: 3px; font-size: 12.5px; font-weight: 500;
   color: var(--ws-text, #e0e0e0);
   cursor: pointer; font-family: inherit; text-align: left;
   transition: background 0.1s;
@@ -55,8 +55,8 @@
   left: 100%; top: -4px; min-width: 170px; padding: 4px;
   background: var(--ws-bg-elevated, #1a1d23);
   border: 1px solid var(--ws-border-subtle, #2a2d35);
-  border-radius: 6px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32), 0 1px 3px rgba(0, 0, 0, 0.18);
+  border-radius: 4px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   flex-direction: column;
 }
 .submenuWrap:hover > .submenu { display: flex; }

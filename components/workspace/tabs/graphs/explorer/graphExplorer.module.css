@@ -41,7 +41,7 @@
   background: none;
   color: var(--ws-text-tertiary, #8a8a92);
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: 3px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -102,7 +102,7 @@
   left: 50%;
   transform: translateX(-50%);
   padding: 6px 16px;
-  border-radius: 8px;
+  border-radius: 4px;
   background: var(--ws-bg-elevated, #1a1a1f);
   border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
   color: var(--ws-text-secondary, #c8c8cd);
@@ -223,7 +223,7 @@
   align-items: center;
   gap: 10px;
   padding: 5px 4px;
-  border-radius: 6px;
+  border-radius: 3px;
   transition: background 0.1s;
 }
 
@@ -296,7 +296,7 @@
   padding: 6px;
   margin-top: 4px;
   border: none;
-  border-radius: 6px;
+  border-radius: 3px;
   background: rgba(255, 255, 255, 0.04);
   color: var(--ws-text-tertiary, #8a8a92);
   font-size: 11px;
@@ -331,7 +331,7 @@
 .configToggle {
   width: 32px;
   height: 32px;
-  border-radius: 6px;
+  border-radius: 3px;
   border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
   background: var(--ws-bg-elevated, #1a1a1f);
   color: var(--ws-text-tertiary, #8a8a92);
@@ -373,7 +373,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.1s ease;
+  transition: all 0.15s ease;
 }
 
 .colorActionBtn:hover {
@@ -393,8 +393,8 @@
   width: 280px;
   background: var(--ws-bg-elevated, #1a1a1f);
   border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
-  border-radius: 8px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+  border-radius: 4px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   z-index: 20;
   display: flex;
   flex-direction: column;
@@ -443,7 +443,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: 3px;
   transition: background 0.1s;
 }
 
@@ -511,7 +511,7 @@
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.1s ease;
+  transition: all 0.15s ease;
 }
 
 .actionBtn:hover {

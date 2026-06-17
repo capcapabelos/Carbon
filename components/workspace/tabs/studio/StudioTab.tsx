@@ -10,13 +10,14 @@
 
 'use client';
 
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useUser } from '@clerk/nextjs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useWorkspace } from '../../WorkspaceShell';
 import TrainingWizard from './outputfolder/TrainingWizard';
 import type { ModelType } from './outputfolder/TrainingWizard';
+import type { LocationSelection } from '../projects/ProjectLocationPicker';
 import TrainingDataTab from './data/TrainingDataTab';
 import TrainingPanel from './training/TrainingPanel';
 import { PlaygroundTab } from './playground';
@@ -185,7 +186,7 @@ export default function StudioTab({ deepState }: { deepState?: Record<string, an
   const [runs, setRuns] = useState<TrainingRun[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Auto-switch to ml-classic when deep-linking to an ML model from search/recents.
+  // Auto-switch to ml-classic when deep-linking to an existing ML model.
   useEffect(() => {
     if (deepState?.mlModelFileId) setTopTab('ml-classic');
   }, [deepState?.mlModelFileId]);
@@ -193,6 +194,35 @@ export default function StudioTab({ deepState }: { deepState?: Record<string, an
   const [selectedRun, setSelectedRun] = useState<TrainingRun | null>(null);
   const [detailTab, setDetailTab] = useState<DetailTab>('overview');
   const [showWizard, setShowWizard] = useState(false);
+  // Destination seeded by a +New › Fine-tuned model deep-link (pre-fills the
+  // TrainingWizard output folder, winning over the favorite default).
+  const [wizardSeed, setWizardSeed] = useState<LocationSelection | null>(null);
+
+  // +New create consumer. trained_model → classic "New model" flow (handled by
+  // MLClassicTab). fine_tuned_model → Fine tuning tab + the "New training"
+  // wizard, seeded with the folder where +New was clicked. Keyed on the seed
+  // content so a fresh +New to a different folder re-opens.
+  const createConsumedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!deepState) return;
+    const create = deepState.create;
+    if (create !== 'trained_model' && create !== 'fine_tuned_model') return;
+    const key = `${create}:${deepState.locationProjectId}:${deepState.locationFolderId ?? ''}`;
+    if (createConsumedRef.current === key) return;
+    createConsumedRef.current = key;
+    if (create === 'fine_tuned_model') {
+      setTopTab('models');
+      setWizardSeed({
+        projectId: deepState.locationProjectId,
+        projectName: '',
+        folderId: deepState.locationFolderId ?? null,
+        folderPath: deepState.locationFolderName ? `/${deepState.locationFolderName}` : '/',
+      });
+      setShowWizard(true);
+    } else {
+      setTopTab('ml-classic');
+    }
+  }, [deepState?.create, deepState?.locationProjectId, deepState?.locationFolderId, deepState?.locationFolderName]);
 
   const [editingPurposeId, setEditingPurposeId] = useState<string | null>(null);
   const [editPurposeData, setEditPurposeData] = useState<Partial<PurposeMetadata>>({});
@@ -222,6 +252,7 @@ export default function StudioTab({ deepState }: { deepState?: Record<string, an
 
   const handleWizardCreated = useCallback((run: any) => {
     setShowWizard(false);
+    setWizardSeed(null);
     fetchRuns();
     if (run?.id) {
       const enrichedRun = runs.find(r => r.id === run.id);
@@ -1049,8 +1080,9 @@ export default function StudioTab({ deepState }: { deepState?: Record<string, an
       {showWizard && (
         <TrainingWizard
           userId={userId}
+          initialLocation={wizardSeed}
           onCreated={handleWizardCreated}
-          onClose={() => setShowWizard(false)}
+          onClose={() => { setShowWizard(false); setWizardSeed(null); }}
         />
       )}
     </div>

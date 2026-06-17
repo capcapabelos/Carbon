@@ -110,6 +110,7 @@ import {
 import { validateChain, type ProblemReport } from '@/lib/pipelines/sqlCompiler';
 import TransformPickerBody from './TransformPickerBody';
 import EditableArtifactTitle from './EditableArtifactTitle';
+import { renderPreviewCell } from './previewCell';
 import { UpstreamChip, type UpstreamArtifactKind } from './UpstreamChip';
 import styles from './pipelineTransformWidget.module.css';
 
@@ -1123,12 +1124,6 @@ function PreviewTable({ result }: { result: PreviewResult }) {
       </div>
     </div>
   );
-}
-
-function renderPreviewCell(v: unknown): string {
-  if (v === null || v === undefined) return '';
-  if (typeof v === 'object') return JSON.stringify(v);
-  return String(v);
 }
 
 // ───────────────────────────────────────────────────── FIELD RENDERER

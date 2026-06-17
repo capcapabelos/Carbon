@@ -9,12 +9,13 @@
 'use client';
 
 import React, { useCallback, useRef, useState, useEffect } from 'react';
-import Image from 'next/image';
 import { createPortal } from 'react-dom';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
 import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
+import { useCreateAutosave } from '@/lib/projects/useCreateAutosave';
 import type { Notebook } from '@/lib/notebooks/types';
 import m from './newNotebookDialog.module.css';
 
@@ -29,21 +30,50 @@ interface Props {
   userId: string;
   onCreated: (notebook: Notebook) => void;
   onClose: () => void;
+  /** +New deepState seed — when present, pre-populate the destination from
+   *  the project/folder where +New was clicked INSTEAD OF the favorite
+   *  location. The manual picker stays available as an override. */
+  initialLocation?: { projectId: string; folderId: string | null; folderName: string | null };
 }
 
-export default function NewNotebookDialog({ userId, onCreated, onClose }: Props) {
+export default function NewNotebookDialog({ userId, onCreated, onClose, initialLocation }: Props) {
   const [name, setName] = useState('');
   const [desc, setDesc] = useState('');
-  const [location, setLocation] = useState<LocationSelection | null>(null);
+  const [location, setLocation] = useState<LocationSelection | null>(() =>
+    initialLocation
+      ? {
+          projectId: initialLocation.projectId,
+          // projectName is unknown from the +New seed; the label below shows the
+          // leaf folder name, so a placeholder here is never surfaced.
+          projectName: '',
+          folderId: initialLocation.folderId,
+          folderPath: initialLocation.folderName ?? 'Project root',
+        }
+      : null,
+  );
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const { favorite } = useFavoriteLocation(userId);
-  useEffect(() => { if (favorite && !location) setLocation(favorite); }, [favorite, location]);
+  // Only fall back to the workspace favorite when +New did NOT seed a location.
+  const { favorite } = useFavoriteLocation(initialLocation ? null : userId);
+  useEffect(() => {
+    if (initialLocation) return;
+    if (favorite && !location) setLocation(favorite);
+  }, [favorite, location, initialLocation]);
+
+  const { markDone } = useCreateAutosave({
+    enabled: name.trim().length > 0 && !!location?.projectId,
+    type: 'notebook',
+    name,
+    projectId: location?.projectId ?? null,
+    folderId: location?.folderId ?? null,
+  });
 
   const canSave = name.trim().length > 0 && location !== null && !saving;
   const savingRef = useRef(false);
+
+  const handleClose = useCallback(() => { markDone(); onClose(); }, [markDone, onClose]);
 
   const handleSave = useCallback(async () => {
     if (savingRef.current || !location || !name.trim()) return;
@@ -66,22 +96,23 @@ export default function NewNotebookDialog({ userId, onCreated, onClose }: Props)
         throw new Error(body?.message || body?.error || `HTTP ${resp.status}`);
       }
       if (!body?.notebook) throw new Error('Malformed response');
+      markDone();
       onCreated(body.notebook as Notebook);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Create failed');
       savingRef.current = false;
       setSaving(false);
     }
-  }, [name, desc, location, onCreated]);
+  }, [name, desc, location, onCreated, markDone]);
 
   return (
     <>
-      <div className={m.overlay} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className={m.overlay} onClick={(e) => { if (e.target === e.currentTarget) handleClose(); }}>
         <div className={m.modal}>
           {/* Header */}
           <div className={m.header}>
             <h3 className={m.title}>New Notebook</h3>
-            <button className={m.closeBtn} onClick={onClose} aria-label="Close">✕</button>
+            <button className={m.closeBtn} onClick={handleClose} aria-label="Close">✕</button>
           </div>
 
           {/* Body */}
@@ -90,14 +121,9 @@ export default function NewNotebookDialog({ userId, onCreated, onClose }: Props)
             <div className={m.field}>
               <label className={m.label}>File name</label>
               <div className={m.nameRow}>
-                <Image
-                  src="/logos/notebook1.png"
-                  alt=""
-                  width={20}
-                  height={20}
-                  quality={100}
-                  style={{ flexShrink: 0, objectFit: 'contain' }}
-                />
+                <span style={{ flexShrink: 0, display: 'inline-flex' }}>
+                  {renderIconByName('console', 20, '#F37726')}
+                </span>
                 <input
                   className={m.nameInput}
                   placeholder="My Notebook"
@@ -156,7 +182,7 @@ export default function NewNotebookDialog({ userId, onCreated, onClose }: Props)
 
           {/* Footer */}
           <div className={m.footer}>
-            <button className={m.cancelBtn} onClick={onClose}>Cancel</button>
+            <button className={m.cancelBtn} onClick={handleClose}>Cancel</button>
             <button className={m.saveBtn} onClick={handleSave} disabled={!canSave}>
               {saving ? <ButtonSpinner /> : 'Save'}
             </button>

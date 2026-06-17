@@ -3,7 +3,7 @@
   flex-direction: column;
   gap: 0;
   border: 1px solid var(--ws-border, rgba(255, 255, 255, 0.08));
-  border-radius: 10px;
+  border-radius: 4px;
   background: var(--ws-bg-elevated, #1a1a1f);
   overflow: hidden;
 }

@@ -18,6 +18,7 @@ import { createPortal } from 'react-dom';
 import ProjectLocationPicker from '../../projects/ProjectLocationPicker';
 import type { LocationSelection } from '../../projects/ProjectLocationPicker';
 import { useFavoriteLocation } from '../../projects/useFavoriteLocation';
+import { useCreateAutosave } from '@/lib/projects/useCreateAutosave';
 import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import DataSourceSelector from './DataSourceSelector';
@@ -68,6 +69,9 @@ interface TrainingWizardProps {
   userId: string;
   onCreated: (run: any) => void;
   onClose: () => void;
+  /** Pre-seeded output folder (from a +New › Fine-tuned model deep-link). When
+   *  set it wins over the workspace favorite default; the picker still overrides. */
+  initialLocation?: LocationSelection | null;
 }
 
 // ============================================================================
@@ -107,18 +111,28 @@ function typeLabel(t: ModelType) {
 // COMPONENT
 // ============================================================================
 
-export default function TrainingWizard({ userId, onCreated, onClose }: TrainingWizardProps) {
+export default function TrainingWizard({ userId, onCreated, onClose, initialLocation }: TrainingWizardProps) {
   const { darkMode } = useDarkMode();
   const [step, setStep] = useState<WizardStep>('name');
 
   const [name, setName] = useState('');
   const [desc, setDesc] = useState('');
   const [modelType, setModelType] = useState<ModelType>('llm-finetune');
-  const [outputFolder, setOutputFolder] = useState<LocationSelection | null>(null);
+  const [outputFolder, setOutputFolder] = useState<LocationSelection | null>(initialLocation ?? null);
   const [showPicker, setShowPicker] = useState(false);
 
+  // The +New seed wins over the favorite default; the favorite only fills an
+  // empty slot when there's no seed.
   const { favorite } = useFavoriteLocation(userId);
-  useEffect(() => { if (favorite && !outputFolder) setOutputFolder(favorite); }, [favorite, outputFolder]);
+  useEffect(() => { if (favorite && !outputFolder && !initialLocation) setOutputFolder(favorite); }, [favorite, outputFolder, initialLocation]);
+
+  const { markDone } = useCreateAutosave({
+    enabled: name.trim().length > 0 && !!outputFolder?.projectId,
+    type: 'training_run',
+    name,
+    projectId: outputFolder?.projectId ?? null,
+    folderId: outputFolder?.folderId ?? null,
+  });
 
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
 
@@ -232,6 +246,8 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
       const runData = await rResp.json();
       const runId = runData.file?.id;
 
+      markDone();
+
       toast.success(`Training "${trimmedName}" created`);
 
       if (runId && selectedPurposes.length > 0) {
@@ -281,7 +297,9 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
       onCreated(runData.file);
     } catch (err: any) { toast.error(err.message || 'Failed'); }
     finally { setIsCreating(false); }
-  }, [userId, name, desc, modelType, selectedModel, hasModel, modelDisplayName, modelProviderDisplay, outputFolder, selectedData, selectedPurposes, onCreated]);
+  }, [userId, name, desc, modelType, selectedModel, hasModel, modelDisplayName, modelProviderDisplay, outputFolder, selectedData, selectedPurposes, onCreated, markDone]);
+
+  const handleDismiss = useCallback(() => { markDone(); onClose(); }, [markDone, onClose]);
 
   const titleMeta = STEP_TITLES[step];
 
@@ -291,7 +309,7 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
 
   return (
     <>
-      <div className={wizStyles.wizOverlay} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className={wizStyles.wizOverlay} onClick={e => { if (e.target === e.currentTarget) handleDismiss(); }}>
         <div className={wizStyles.wizModal} style={{ width: 1020, height: 720 }}>
 
           {/* Header */}
@@ -302,7 +320,7 @@ export default function TrainingWizard({ userId, onCreated, onClose }: TrainingW
               </svg>
               New training run
             </div>
-            <button className={wizStyles.wizHeaderClose} onClick={onClose}>
+            <button className={wizStyles.wizHeaderClose} onClick={handleDismiss}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
             </button>
           </div>

@@ -30,16 +30,19 @@ interface AppTopBarProps {
   onIconClick?: () => void;
   /** Drop the bottom border — for when a sub-row sits directly below in the same chrome. */
   flush?: boolean;
+  /** Use the crisp `--ws-text-tertiary` hairline (the Pipeline Builder look)
+   *  instead of the soft default bottom border. */
+  strongBorder?: boolean;
   /** Stack `content` as rows; the icon block spans the full (multi-row) height. */
   multiRow?: boolean;
   /** Right-aligned actions (buttons, badges, etc.). */
   right?: React.ReactNode;
 }
 
-export default function AppTopBar({ icon, iconNode, iconColor, iconBg, title, content, shadedIcon = false, onIconClick, flush = false, multiRow = false, right }: AppTopBarProps) {
+export default function AppTopBar({ icon, iconNode, iconColor, iconBg, title, content, shadedIcon = false, onIconClick, flush = false, strongBorder = false, multiRow = false, right }: AppTopBarProps) {
   const iconInner = iconNode ?? (icon ? renderIconByName(icon, 24, iconColor, shadedIcon) : null);
   const bg = iconBg ?? `${iconColor}24`;
-  const barClass = `${styles.bar}${flush ? ` ${styles.barFlush}` : ''}${multiRow ? ` ${styles.barMultiRow}` : ''}`;
+  const barClass = `${styles.bar}${flush ? ` ${styles.barFlush}` : ''}${strongBorder ? ` ${styles.barStrong}` : ''}${multiRow ? ` ${styles.barMultiRow}` : ''}`;
   return (
     <div className={barClass}>
       <div className={styles.left}>

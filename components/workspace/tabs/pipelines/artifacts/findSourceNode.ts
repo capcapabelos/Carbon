@@ -27,6 +27,7 @@ import type { PipelineTransformPathNodeData } from '../PipelineTransformPathNode
 import type { PipelineJoinNodeData } from '../PipelineJoinNode';
 import type { PipelineSplitNodeData } from '../PipelineSplitNode';
 import type { PipelineModelNodeData } from '../PipelineModelNode';
+import type { PipelineMediaSetNodeData } from '../PipelineMediaSetNode';
 
 export interface SourceMatch {
   node: FlowNode;
@@ -62,6 +63,11 @@ export function findSourceNode(nodes: FlowNode[], datasetId: string): SourceMatc
       // A model artifact "produces" its predictions dataset once deployed;
       // downstream ops chained off the model's island wire back to it.
       const d = n.data as PipelineModelNodeData | undefined;
+      if (d?.producedDatasetId === datasetId) return { node: n };
+    } else if (n.type === 'media_set') {
+      // A media set is a leaf upstream source like a dataset — its output is
+      // the uploaded media set under producedDatasetId (a fixed 4-col schema).
+      const d = n.data as PipelineMediaSetNodeData | undefined;
       if (d?.producedDatasetId === datasetId) return { node: n };
     }
   }

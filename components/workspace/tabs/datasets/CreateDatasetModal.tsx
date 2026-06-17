@@ -14,6 +14,7 @@ import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFav
 import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import { useCreateAutosave } from '@/lib/projects/useCreateAutosave';
 import m from './createDatasetModal.module.css';
 
 interface LocationSelection {
@@ -27,22 +28,52 @@ interface Props {
   userId: string;
   initialName?: string;
   initialDesc?: string;
+  /** Seed destination from the +New deepState contract. When provided, the
+   *  location state is pre-populated INSTEAD OF the useFavoriteLocation
+   *  default. The manual picker stays available as an override. */
+  initialProjectId?: string;
+  initialFolderId?: string | null;
+  initialFolderName?: string | null;
   onCreated: (dataset: { id: string; name: string; fileId: string }) => void;
   onClose: () => void;
 }
 
-export default function CreateDatasetModal({ userId, initialName, initialDesc, onCreated, onClose }: Props) {
+export default function CreateDatasetModal({ userId, initialName, initialDesc, initialProjectId, initialFolderId, initialFolderName, onCreated, onClose }: Props) {
   const [name, setName] = useState(initialName || '');
   const [desc, setDesc] = useState(initialDesc || '');
-  const [location, setLocation] = useState<LocationSelection | null>(null);
+  const [location, setLocation] = useState<LocationSelection | null>(() =>
+    initialProjectId
+      ? {
+          projectId: initialProjectId,
+          projectName: '',
+          folderId: initialFolderId ?? null,
+          folderPath: initialFolderName || 'Project root',
+        }
+      : null,
+  );
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const { favorite } = useFavoriteLocation(userId);
+  // Favorite only fills the slot when nothing was seeded from +New and the
+  // user hasn't picked a location yet.
   useEffect(() => { if (favorite && !location) setLocation(favorite); }, [favorite, location]);
+
+  const { markDone } = useCreateAutosave({
+    enabled: name.trim().length > 0 && !!location?.projectId,
+    type: 'dataset',
+    name,
+    projectId: location?.projectId ?? null,
+    folderId: location?.folderId ?? null,
+  });
 
   const canSave = name.trim().length > 0 && location !== null && !saving;
   const savingRef = useRef(false);
+
+  const handleClose = useCallback(() => {
+    markDone();
+    onClose();
+  }, [markDone, onClose]);
 
   const handleSave = useCallback(async () => {
     if (savingRef.current || !location || !name.trim()) return;
@@ -66,6 +97,7 @@ export default function CreateDatasetModal({ userId, initialName, initialDesc, o
         const data = await resp.json();
         const ds = data.dataset;
         if (ds) {
+          markDone();
           onCreated({ id: ds.id, name: ds.name, fileId: ds.file_id });
         }
       }
@@ -78,12 +110,12 @@ export default function CreateDatasetModal({ userId, initialName, initialDesc, o
 
   return (
     <>
-      <div className={m.overlay} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className={m.overlay} onClick={e => { if (e.target === e.currentTarget) handleClose(); }}>
         <div className={m.modal}>
           {/* Header */}
           <div className={m.header}>
             <h3 className={m.title}>New Dataset</h3>
-            <button className={m.closeBtn} onClick={onClose}>✕</button>
+            <button className={m.closeBtn} onClick={handleClose}>✕</button>
           </div>
 
           {/* Body */}
@@ -148,7 +180,7 @@ export default function CreateDatasetModal({ userId, initialName, initialDesc, o
 
           {/* Footer */}
           <div className={m.footer}>
-            <button className={m.cancelBtn} onClick={onClose}>Cancel</button>
+            <button className={m.cancelBtn} onClick={handleClose}>Cancel</button>
             <button className={m.saveBtn} onClick={handleSave} disabled={!canSave}>
               {saving ? <ButtonSpinner /> : 'Save'}
             </button>

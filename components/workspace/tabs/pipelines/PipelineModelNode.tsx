@@ -43,7 +43,7 @@
 
 import React, { memo, useState } from 'react';
 import { Handle, Position, useStore, type NodeProps } from 'reactflow';
-import { useHoverIsland, usePipelineActions, useNodeReadMode } from './pipelineActionsContext';
+import { useHoverIsland, usePipelineActions, useNodeReadMode, useNodeIsCheckpoint, useNodeCheckpointStrategy } from './pipelineActionsContext';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import type { ConditionValue } from './PipelineConditionInput';
 import ArtifactEditPill from './ArtifactEditPill';
@@ -112,6 +112,8 @@ function PipelineModelNodeImpl({ id, data, selected }: NodeProps<PipelineModelNo
   const { openId, setOpenId } = useHoverIsland();
   const actions = usePipelineActions();
   const readMode = useNodeReadMode(id);
+  const isCheckpoint = useNodeIsCheckpoint(id);
+  const checkpointStrategy = useNodeCheckpointStrategy(id);
   const islandOpen = openId === id;
   const [menuExpanded, setMenuExpanded] = useState(false);
 
@@ -157,6 +159,8 @@ function PipelineModelNodeImpl({ id, data, selected }: NodeProps<PipelineModelNo
         state={state}
         selected={selected}
         readMode={readMode}
+        checkpoint={isCheckpoint}
+        checkpointStrategy={checkpointStrategy}
         icon={renderIconByName('learning', 18, MODEL_COLOR)}
         iconTint={MODEL_TINT}
         iconColor={MODEL_COLOR}

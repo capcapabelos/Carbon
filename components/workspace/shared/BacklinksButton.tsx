@@ -72,7 +72,7 @@ export function BacklinksButton({ resourceId, resourceType, className, style }: 
         }}
         title="Referenced in Notepads"
       >
-        <span style={{ display: 'flex', alignItems: 'center' }}>{renderIconByName('document', 14, '#FBBF24')}</span>
+        <span style={{ display: 'flex', alignItems: 'center' }}>{renderIconByName('page-layout', 14, '#2d72d2')}</span>
         <span>{isLoading ? '...' : backlinks.length}</span>
       </button>
 

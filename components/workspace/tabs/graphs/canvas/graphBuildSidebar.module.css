@@ -8,7 +8,7 @@
    ═══════════════════════════════════════════════════════════════════ */
 
 .root {
-  --gb-accent: #4999f7;
+  --gb-accent: #2d72d2;
 
   position: absolute;
   top: 0;
@@ -99,7 +99,7 @@
   margin-top: 24px;
   padding: 18px;
   border: 1px dashed var(--ws-border);
-  border-radius: 6px;
+  border-radius: 4px;
   font-size: 12px;
   line-height: 1.55;
   color: var(--ws-text-secondary);
@@ -140,7 +140,7 @@
   padding: 8px 10px;
   background: var(--ws-input-bg);
   border: 1px solid var(--ws-border);
-  border-radius: 4px;
+  border-radius: 3px;
   color: var(--ws-text);
   font-family: inherit;
   font-size: 13px;
@@ -152,7 +152,7 @@
 .input:focus,
 .select:focus {
   border-color: var(--gb-accent);
-  box-shadow: 0 0 0 2px rgba(73, 153, 247, 0.18);
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.15);
 }
 
 .select:disabled {
@@ -222,7 +222,7 @@
   margin-top: 10px;
   background: rgba(229, 57, 53, 0.08);
   border: 1px solid rgba(229, 57, 53, 0.25);
-  border-radius: 6px;
+  border-radius: 4px;
   font-size: 12px;
   line-height: 1.45;
   color: #f87171;
@@ -267,7 +267,7 @@
   padding: 8px 12px;
   background: var(--ws-bg-subtle);
   border: 1px solid var(--ws-border);
-  border-radius: 4px;
+  border-radius: 3px;
   color: var(--ws-text);
   font-family: inherit;
   font-size: 12px;
@@ -301,7 +301,7 @@
   right: 0;
   z-index: 30;
   border: 1px solid var(--ws-border);
-  border-radius: 6px;
+  border-radius: 4px;
   background: var(--ws-bg-elevated);
   box-shadow: 0 12px 32px var(--ws-shadow-heavy),
               0 2px 6px var(--ws-shadow);
@@ -407,7 +407,7 @@
 .btnGhost,
 .btnPrimary {
   padding: 6px 14px;
-  border-radius: 4px;
+  border-radius: 3px;
   font-family: inherit;
   font-size: 12px;
   font-weight: 500;
@@ -430,10 +430,12 @@
   background: var(--gb-accent);
   border: 1px solid var(--gb-accent);
   color: #ffffff;
+  font-weight: 600;
 }
 
 .btnPrimary:hover {
-  filter: brightness(1.08);
+  background: #215db0;
+  border-color: #215db0;
 }
 
 /* ─── Section header (title + inline icon button) ─────────────── */
@@ -457,7 +459,7 @@
   justify-content: center;
   background: var(--ws-bg-subtle);
   border: 1px solid var(--ws-border);
-  border-radius: 4px;
+  border-radius: 3px;
   color: var(--ws-text);
   font-size: 16px;
   font-weight: 500;
@@ -544,7 +546,7 @@
   padding: 5px 9px;
   background: var(--ws-bg-subtle);
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: 3px;
   color: var(--ws-text);
   font-family: inherit;
   font-size: 12px;
@@ -569,7 +571,7 @@
   padding: 5px 8px;
   background: var(--ws-input-bg);
   border: 1px solid var(--ws-border);
-  border-radius: 4px;
+  border-radius: 3px;
   color: var(--ws-text);
   font-family: inherit;
   font-size: 12px;
@@ -585,7 +587,7 @@
 
 .propSelect:focus {
   border-color: var(--gb-accent);
-  box-shadow: 0 0 0 2px rgba(73, 153, 247, 0.18);
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.15);
 }
 
 .propRemoveBtn {
@@ -596,7 +598,7 @@
   justify-content: center;
   background: transparent;
   border: none;
-  border-radius: 4px;
+  border-radius: 3px;
   color: var(--ws-text-tertiary);
   font-size: 16px;
   line-height: 1;
@@ -659,7 +661,7 @@
   flex-direction: column;
   gap: 0;
   border: 1px solid var(--ws-border-subtle);
-  border-radius: 6px;
+  border-radius: 4px;
   overflow: hidden;
 }
 
@@ -717,7 +719,7 @@
   font-weight: 500;
   padding: 1px 6px;
   border-radius: 3px;
-  background: var(--gb-accent, #4999f7);
+  background: var(--gb-accent, #2d72d2);
   color: #fff;
   white-space: nowrap;
 }
@@ -744,9 +746,9 @@
   gap: 0;
   background: var(--ws-input-bg);
   border: 1px solid var(--gb-accent);
-  border-radius: 4px;
+  border-radius: 3px;
   transition: border-color 0.15s, box-shadow 0.15s;
-  box-shadow: 0 0 0 2px rgba(73, 153, 247, 0.18);
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.15);
 }
 
 .idMultiselectBox {
@@ -867,7 +869,7 @@
   overflow-y: auto;
   background: var(--ws-bg-elevated);
   border: 1px solid var(--ws-border);
-  border-radius: 6px;
+  border-radius: 4px;
   box-shadow: 0 12px 32px var(--ws-shadow-heavy),
               0 2px 6px var(--ws-shadow);
   padding: 4px 0;
@@ -969,7 +971,7 @@
   margin-top: 8px;
   background: var(--ws-bg-subtle);
   border: 1px solid var(--ws-border);
-  border-radius: 6px;
+  border-radius: 4px;
   transition: border-color 0.15s, background 0.15s;
 }
 
@@ -994,7 +996,7 @@
   display: inline-flex;
   align-items: center;
   padding: 3px 8px;
-  background: rgba(73, 153, 247, 0.12);
+  background: rgba(45, 114, 210, 0.12);
   color: var(--gb-accent);
   border-radius: 3px;
   font-size: 10px;
@@ -1027,7 +1029,7 @@
   padding: 12px;
   background: var(--ws-bg-subtle);
   border: 1px solid var(--ws-border);
-  border-radius: 6px;
+  border-radius: 4px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1087,7 +1089,7 @@
   padding: 9px 12px;
   background: transparent;
   border: 1px dashed var(--ws-border);
-  border-radius: 4px;
+  border-radius: 3px;
   color: var(--ws-text-secondary);
   font-family: inherit;
   font-size: 12px;

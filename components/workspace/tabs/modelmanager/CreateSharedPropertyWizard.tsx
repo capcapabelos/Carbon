@@ -18,6 +18,7 @@ import ProjectLocationPicker, { type LocationSelection } from '@/components/work
 import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
 import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
+import { useCreateAutosave } from '@/lib/projects/useCreateAutosave';
 
 // ── Types ──
 export interface SharedPropertyConfig {
@@ -38,6 +39,9 @@ interface Props {
   /** Prefill the wizard (e.g. when converting an existing property). */
   initialName?: string;
   initialBaseType?: string;
+  /** Pre-populated save location (the +New deep-create seed). When present it
+   *  wins over the workspace favorite-location default; absence = favorite. */
+  initialLocation?: SharedPropertyConfig['saveLocation'];
 }
 
 const STEPS = [
@@ -71,7 +75,7 @@ function Help({ text }: { text: string }) {
   );
 }
 
-export default function CreateSharedPropertyWizard({ userId, onClose, onComplete, initialName, initialBaseType }: Props) {
+export default function CreateSharedPropertyWizard({ userId, onClose, onComplete, initialName, initialBaseType, initialLocation = null }: Props) {
   const [currentStep, setCurrentStep] = useState<StepId>('metadata');
 
   // Metadata
@@ -88,11 +92,21 @@ export default function CreateSharedPropertyWizard({ userId, onClose, onComplete
   const [requireValues, setRequireValues] = useState(false);
 
   // Save location
-  const [saveLocation, setSaveLocation] = useState<SharedPropertyConfig['saveLocation']>(null);
+  const [saveLocation, setSaveLocation] = useState<SharedPropertyConfig['saveLocation']>(initialLocation);
   const [showPicker, setShowPicker] = useState(false);
 
   const { favorite } = useFavoriteLocation(userId);
-  useEffect(() => { if (favorite && !saveLocation) setSaveLocation(favorite); }, [favorite, saveLocation]);
+  // Seeded +New flow pre-populates the location itself; don't override with
+  // the favorite default. Manual Browse still overrides either source.
+  useEffect(() => { if (favorite && !saveLocation && !initialLocation) setSaveLocation(favorite); }, [favorite, saveLocation, initialLocation]);
+
+  const { markDone } = useCreateAutosave({
+    enabled: name.trim().length > 0 && !!saveLocation?.projectId,
+    type: 'shared_property',
+    name,
+    projectId: saveLocation?.projectId ?? null,
+    folderId: saveLocation?.folderId ?? null,
+  });
 
   // Dropdowns
   const [baseOpen, setBaseOpen] = useState(false);
@@ -121,6 +135,7 @@ export default function CreateSharedPropertyWizard({ userId, onClose, onComplete
     }
     if (!canCreate || submitting) return;
     setSubmitting(true);
+    markDone();
     onComplete?.({
       metadata: {
         name: name.trim(),
@@ -131,7 +146,7 @@ export default function CreateSharedPropertyWizard({ userId, onClose, onComplete
       configuration: { baseType, allowMultiple, visibility, requireValues },
       saveLocation,
     });
-  }, [isLast, currentIdx, canCreate, submitting, name, description, aliases, apiName, baseType, allowMultiple, visibility, requireValues, saveLocation, onComplete]);
+  }, [isLast, currentIdx, canCreate, submitting, name, description, aliases, apiName, baseType, allowMultiple, visibility, requireValues, saveLocation, onComplete, markDone]);
 
   const handleBack = useCallback(() => {
     if (currentIdx > 0) setCurrentStep(STEPS[currentIdx - 1].id);
@@ -154,15 +169,20 @@ export default function CreateSharedPropertyWizard({ userId, onClose, onComplete
     setShowPicker(false);
   }, []);
 
+  const handleClose = useCallback(() => {
+    markDone();
+    onClose();
+  }, [markDone, onClose]);
+
   const visMeta = useMemo(() => VISIBILITY.find(v => v.id === visibility)!, [visibility]);
 
   return (
-    <div className={styles.wizOverlay} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className={styles.wizOverlay} onClick={e => { if (e.target === e.currentTarget) handleClose(); }}>
       <div className={styles.wizModal}>
         {/* Header */}
         <div className={styles.wizHeader}>
           <span className={styles.wizHeaderTitle}>Create shared property</span>
-          <button className={styles.wizHeaderClose} onClick={onClose}>
+          <button className={styles.wizHeaderClose} onClick={handleClose}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
             </svg>

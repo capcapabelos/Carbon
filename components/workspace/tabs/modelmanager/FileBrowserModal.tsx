@@ -112,8 +112,8 @@ interface SearchResult {
 //
 // Row icons are resolved by the shared <FileTypeIcon> imported above —
 // the same component the Files table in ProjectDetailView uses. This means
-// object_type rows show their real icon, sources show the integration logo,
-// training_runs show the model brand SVG, etc., with zero per-call-site
+// object_type rows show their real icon, training_runs show the model brand
+// SVG, sources/notebooks their canonical glyphs, etc., with zero per-call-site
 // branching. The static fallback map (FILE_TYPE_ICONS) is exported from the
 // shared module if any future caller needs raw access for non-icon UI.
 

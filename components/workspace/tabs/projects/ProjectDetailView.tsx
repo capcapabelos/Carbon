@@ -20,21 +20,33 @@
 
 'use client';
 
-import React, { useState, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { toast } from 'sonner';
+import { useOrganization } from '@clerk/nextjs';
 import { useWorkspace } from '../../WorkspaceShell';
 import { prepareIntegrationsDeepLink } from '@/components/workspace/tabs/IntegrationsTab';
 import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import { FileTypeIcon } from './FileTypeIcon';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import styles from './projects.module.css';
 import NewDropdown from './NewDropdown';
-import FileContextMenu from './FileContextMenu';
+import FileContextMenu, { fileMenuItems } from './FileContextMenu';
 import type { ContextAction, ContextMenuFile } from './FileContextMenu';
 import type { NewItemAction } from './NewDropdown';
 import RemoveSourceConfirmModal from '@/components/sources/RemoveSourceConfirmModal';
 import ConfirmDialog from '@/components/workspace/shared/ConfirmDialog';
 import SharedOrphanIndicator from '@/components/sources/OrphanIndicator';
-import { PIPELINE_COLOR } from '@/lib/icons/pipeline';
+import MoveArtifactModal from '@/components/workspace/shared/MoveArtifactModal';
+import ShareResourceModal from '@/components/workspace/shared/ShareResourceModal';
+import ArtifactAccessPanel from '@/components/workspace/shared/ArtifactAccessPanel';
+import ArtifactActivityPanel from '@/components/workspace/shared/ArtifactActivityPanel';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
+import NewWebLinkModal from './NewWebLinkModal';
+import UploadFilesModal from './UploadFilesModal';
+import { openProjectFile } from './openProjectFile';
+import { useWorkspaceSlugOptional } from '@/lib/workspace/useWorkspaceSlug';
+import { buildWorkspacePath } from '@/lib/workspace/url';
+import { buildArtifactRid } from '@/lib/projects/artifactRid';
 
 // ============================================================================
 // TYPES
@@ -77,7 +89,7 @@ export interface ProjectFile {
   updated_at: string;
 }
 
-type SidebarSection = 'cover' | 'files' | 'autosaved' | 'references' | 'file-refs' | 'ext-refs' | 'trash';
+type SidebarSection = 'cover' | 'files' | 'favorites' | 'autosaved' | 'trash';
 
 interface ProjectDetailViewProps {
   project: Project;
@@ -124,29 +136,230 @@ function OrphanIndicator({ file }: { file: { type: string; metadata?: Record<str
   );
 }
 
+// Sidebar section icons — pure IconColorPicker (Blueprint) glyphs.
+const SIDEBAR_BP: Record<string, string> = {
+  cover: 'book',
+  files: 'folder-close',
+  favorites: 'star',
+  auto: 'history',
+  trash: 'trash',
+};
 function SidebarIcon({ type }: { type: string }) {
-  const cls = styles.pdSidebarIcon;
-  switch (type) {
-    case 'cover': return <svg className={cls} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><rect x="2" y="2" width="12" height="12" rx="2" /><path d="M5 5h6M5 8h4" /></svg>;
-    case 'files': return <svg className={cls} viewBox="0 0 16 16" fill="currentColor"><path d="M2 3.5A1.5 1.5 0 013.5 2H6l1.5 1.5H12.5A1.5 1.5 0 0114 5v7.5A1.5 1.5 0 0112.5 14h-9A1.5 1.5 0 012 12.5V3.5z" /></svg>;
-    case 'auto': return <svg className={cls} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><circle cx="8" cy="8" r="6" /><path d="M8 5v3l2 1.5" /></svg>;
-    case 'refs': return <svg className={cls} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><circle cx="6" cy="6" r="3" /><circle cx="10" cy="10" r="3" /><circle cx="11" cy="5" r="2" /></svg>;
-    case 'trash': return <svg className={cls} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><path d="M3 4h10M5 4V3a1 1 0 011-1h4a1 1 0 011 1v1M6 7v4M8 7v4M10 7v4" /><path d="M4 4l.8 9a1 1 0 001 .9h4.4a1 1 0 001-.9L12 4" /></svg>;
-    case 'usage': return <svg className={cls} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><circle cx="8" cy="8" r="6" /><path d="M8 4v4h3" /></svg>;
-    case 'graph': return <svg className={cls} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3"><circle cx="4" cy="8" r="2" /><circle cx="12" cy="4" r="2" /><circle cx="12" cy="12" r="2" /><path d="M6 8l4-3M6 8l4 3" /></svg>;
-    default: return null;
-  }
+  const bp = SIDEBAR_BP[type];
+  if (!bp) return null;
+  return <span className={styles.pdSidebarIcon}>{renderIconByName(bp, 16, 'currentColor')}</span>;
 }
 
 /** Determine if a file type is clickable (navigable) */
-function isClickableType(type: string): boolean {
-  return ['folder', 'graph', 'lineage', 'object_type', 'object', 'workflow', 'dashboard', 'dataset', 'file', 'page', 'link_type', 'action_type', 'shared_property', 'training_run', 'trained_model', 'source', 'sync', 'map'].includes(type);
-}
-
 /** Check if a file extension is a parseable data file */
 function isDataFile(name: string): boolean {
   const ext = (name || '').split('.').pop()?.toLowerCase() || '';
   return ['csv', 'tsv', 'xlsx', 'xls', 'xlsm', 'txt'].includes(ext);
+}
+
+// ============================================================================
+// FILE OVERVIEW PANE — the selected item's Overview, distributed like the
+// Share modal: header · Description · Documentation · point of contact ·
+// Metadata. Description + Documentation persist inline to project_files.metadata;
+// point-of-contact editing reuses the Share modal's picker (onOpenShare).
+// ============================================================================
+
+const pdEditGhost: React.CSSProperties = { padding: '4px 12px', borderRadius: 3, border: '1px solid var(--ws-border)', background: 'var(--ws-bg-elevated)', color: 'var(--ws-text-secondary)', fontSize: 12, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' };
+const pdEditPrimary: React.CSSProperties = { padding: '4px 12px', borderRadius: 3, border: 'none', background: '#2d72d2', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' };
+const pdPocChip: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 9px', borderRadius: 12, background: 'rgba(45,114,210,.1)', color: '#2d72d2', fontSize: 12, fontWeight: 500 };
+const pdMuted: React.CSSProperties = { color: 'var(--ws-text-quaternary)', fontStyle: 'italic' };
+
+function FileOverviewPane({
+  file, project, folderPath, userId, onMetaSaved,
+}: {
+  file: ProjectFile;
+  project: Project;
+  folderPath: string;
+  userId: string;
+  onMetaSaved: (fileId: string, patch: Record<string, any>) => void;
+}) {
+  const { organization } = useOrganization();
+  const meta = file.metadata ?? {};
+  const description: string = typeof meta.description === 'string' ? meta.description : '';
+  const documentation: string = typeof meta.documentation === 'string' ? meta.documentation : '';
+  const contacts: Array<{ type: string; id: string; name: string }> = Array.isArray(meta.point_of_contact) ? meta.point_of_contact : [];
+  const rid = buildArtifactRid(file.type, file.id);
+  const location = `${folderPath}/${file.name}`;
+
+  const [descEditing, setDescEditing] = useState(false);
+  const [descDraft, setDescDraft] = useState('');
+  const [docEditing, setDocEditing] = useState(false);
+  const [docDraft, setDocDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  // Point-of-contact inline picker — a "Select a user or group…" dropdown
+  // (NOT the Share modal). Members + workspace groups load lazily on open.
+  const [pocPicking, setPocPicking] = useState(false);
+  const [pocValue, setPocValue] = useState('');
+  const [principals, setPrincipals] = useState<{ users: Array<{ id: string; name: string }>; groups: Array<{ id: string; name: string }> }>({ users: [], groups: [] });
+  const [principalsLoaded, setPrincipalsLoaded] = useState(false);
+  useEffect(() => {
+    if (!pocPicking || principalsLoaded) return;
+    setPrincipalsLoaded(true);
+    if (organization) {
+      organization.getMemberships({ pageSize: 100 } as any)
+        .then((res: any) => {
+          const users = (res?.data ?? []).map((m: any) => {
+            const pud = m.publicUserData ?? {};
+            const name = [pud.firstName, pud.lastName].filter(Boolean).join(' ').trim() || pud.identifier || 'Member';
+            return { id: pud.userId ?? m.id, name };
+          }).sort((a: any, b: any) => a.name.localeCompare(b.name));
+          setPrincipals((p) => ({ ...p, users }));
+        })
+        .catch(() => { /* dropdown stays empty; non-fatal */ });
+    }
+    fetch('/api/organization/groups', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d) setPrincipals((p) => ({ ...p, groups: (d.groups ?? []).map((g: any) => ({ id: g.id, name: g.name })) })); })
+      .catch(() => { /* groups stay empty; non-fatal */ });
+  }, [pocPicking, principalsLoaded, organization]);
+
+  const saveMeta = async (patch: Record<string, any>): Promise<boolean> => {
+    setSaving(true);
+    try {
+      const res = await fetch('/api/projects', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, id: file.id, type: 'file', updates: { metadata: { ...meta, ...patch } } }),
+      });
+      if (!res.ok) throw new Error();
+      onMetaSaved(file.id, patch);
+      return true;
+    } catch { toast.error('Failed to save'); return false; }
+    finally { setSaving(false); }
+  };
+  const copy = (text: string, label: string) => { navigator.clipboard?.writeText(text); toast.success(`${label} copied`); };
+  const editorTextarea: React.CSSProperties = { width: '100%', height: 'auto', margin: 0, minHeight: 64, padding: '6px 8px', resize: 'vertical' };
+
+  const savePoc = async () => {
+    if (!pocValue) return;
+    const sep = pocValue.indexOf(':');
+    const kind = pocValue.slice(0, sep) as 'user' | 'group';
+    const id = pocValue.slice(sep + 1);
+    const name = kind === 'user'
+      ? (principals.users.find((u) => u.id === id)?.name ?? 'User')
+      : (principals.groups.find((g) => g.id === id)?.name ?? 'Group');
+    if (contacts.some((c) => c.type === kind && c.id === id)) { setPocPicking(false); return; }
+    if (await saveMeta({ point_of_contact: [...contacts, { type: kind, id, name }] })) { setPocPicking(false); setPocValue(''); }
+  };
+  const removeContact = async (c: { type: string; id: string }) => {
+    await saveMeta({ point_of_contact: contacts.filter((x) => !(x.type === c.type && x.id === c.id)) });
+  };
+  const pocSelect: React.CSSProperties = { width: '100%', height: 30, padding: '0 8px', borderRadius: 3, border: '1px solid var(--ws-border)', background: 'var(--ws-bg-elevated)', color: 'var(--ws-text)', fontSize: 13, fontFamily: 'inherit', cursor: 'pointer' };
+  const pocChipX: React.CSSProperties = { marginLeft: 2, border: 'none', background: 'transparent', color: '#2d72d2', cursor: 'pointer', fontSize: 13, lineHeight: 1, padding: 0 };
+
+  return (
+    <>
+      {/* Item header */}
+      <div className={styles.pdOverviewName}>
+        <span style={{ display: 'inline-flex', flexShrink: 0 }}><FileTypeIcon type={file.type} metadata={file.metadata} size={18} /></span>
+        <span className={styles.pdOverviewNameText} title={file.name}>{file.name}</span>
+      </div>
+
+      {/* Description */}
+      <div className={styles.pdOverviewSection}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span className={styles.pdOverviewSectionTitle}>Description</span>
+          {!descEditing && (
+            <span className={styles.pdOverviewSectionAction} onClick={() => { setDescDraft(description); setDescEditing(true); }}>{description ? 'Edit' : 'Add ›'}</span>
+          )}
+        </div>
+        {descEditing ? (
+          <div style={{ marginTop: 6 }}>
+            <textarea autoFocus className={styles.pdInlineInput} style={editorTextarea} value={descDraft} onChange={(e) => setDescDraft(e.target.value)} placeholder="Enter description…" />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 6 }}>
+              <button style={pdEditGhost} onClick={() => setDescEditing(false)} disabled={saving}>Cancel</button>
+              <button style={pdEditPrimary} onClick={async () => { if (await saveMeta({ description: descDraft.trim() })) setDescEditing(false); }} disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+            </div>
+          </div>
+        ) : (
+          <div className={styles.pdOverviewSectionValue} style={description ? undefined : pdMuted}>{description || 'Enter description…'}</div>
+        )}
+      </div>
+
+      {/* Documentation */}
+      <div className={styles.pdOverviewSection}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span className={styles.pdOverviewSectionTitle}>Documentation</span>
+          {!docEditing && (
+            <span className={styles.pdOverviewSectionAction} onClick={() => { setDocDraft(documentation); setDocEditing(true); }}>{documentation ? 'Edit ›' : 'Add ›'}</span>
+          )}
+        </div>
+        {docEditing ? (
+          <div style={{ marginTop: 6 }}>
+            <textarea autoFocus className={styles.pdInlineInput} style={{ ...editorTextarea, minHeight: 84 }} value={docDraft} onChange={(e) => setDocDraft(e.target.value)} placeholder="Add documentation…" />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 6 }}>
+              <button style={pdEditGhost} onClick={() => setDocEditing(false)} disabled={saving}>Cancel</button>
+              <button style={pdEditPrimary} onClick={async () => { if (await saveMeta({ documentation: docDraft })) setDocEditing(false); }} disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+            </div>
+          </div>
+        ) : (
+          <div className={styles.pdOverviewSectionValue} style={documentation ? undefined : { color: 'var(--ws-text-quaternary)' }}>{documentation ? (documentation.length > 120 ? documentation.slice(0, 120) + '…' : documentation) : 'No documentation'}</div>
+        )}
+      </div>
+
+      {/* Project point of contact */}
+      <div className={styles.pdOverviewSection}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+          <span className={styles.pdOverviewSectionTitle}>Project point of contact</span>
+          {!pocPicking && (
+            <span className={styles.pdOverviewSectionAction} style={{ flexShrink: 0 }} onClick={() => { setPocValue(''); setPocPicking(true); }}>+ Add</span>
+          )}
+        </div>
+        {contacts.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+            {contacts.map((c) => (
+              <span key={`${c.type}-${c.id}`} style={pdPocChip}>
+                {c.name}
+                <button style={pocChipX} title="Remove" onClick={() => removeContact(c)} disabled={saving}>×</button>
+              </span>
+            ))}
+          </div>
+        )}
+        {pocPicking ? (
+          <div style={{ marginTop: 8 }}>
+            <select autoFocus value={pocValue} onChange={(e) => setPocValue(e.target.value)} style={pocSelect}>
+              <option value="">Select a user or group…</option>
+              {principals.users.length > 0 && (
+                <optgroup label="Users">
+                  {principals.users.map((u) => <option key={`u-${u.id}`} value={`user:${u.id}`}>{u.name}</option>)}
+                </optgroup>
+              )}
+              {principals.groups.length > 0 && (
+                <optgroup label="Groups">
+                  {principals.groups.map((g) => <option key={`g-${g.id}`} value={`group:${g.id}`}>{g.name}</option>)}
+                </optgroup>
+              )}
+            </select>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 8 }}>
+              <button style={pdEditGhost} onClick={() => { setPocPicking(false); setPocValue(''); }} disabled={saving}>Cancel</button>
+              <button style={pdEditPrimary} onClick={savePoc} disabled={saving || !pocValue}>{saving ? 'Saving…' : 'Save'}</button>
+            </div>
+          </div>
+        ) : contacts.length === 0 ? (
+          <div className={styles.pdOverviewSectionValue} style={{ color: 'var(--ws-text-tertiary)' }}>
+            Add a user or group to act as the point of contact for issues or questions regarding this file.
+          </div>
+        ) : null}
+      </div>
+
+      {/* Metadata — only intrinsic, global properties of the artifact. Foundry
+          panel decorations (tags / portfolio / status / collections / views)
+          are deliberately excluded. */}
+      <div className={styles.pdOverviewMeta}>
+        <div className={styles.pdOverviewMetaTitle}>Metadata</div>
+        <div className={styles.pdOverviewMetaRow}><span className={styles.pdOverviewMetaLabel}>RID</span><span className={styles.pdOverviewMetaValue}>{rid}<button className={styles.pdOverviewMetaCopy} onClick={() => copy(rid, 'RID')}>Copy</button></span></div>
+        <div className={styles.pdOverviewMetaRow}><span className={styles.pdOverviewMetaLabel}>Location</span><span className={styles.pdOverviewMetaValue}>{location}<button className={styles.pdOverviewMetaCopy} onClick={() => copy(location, 'Location')}>Copy</button></span></div>
+        <div className={styles.pdOverviewMetaRow}><span className={styles.pdOverviewMetaLabel}>Space</span><span className={styles.pdOverviewMetaValue} style={{ fontFamily: 'inherit' }}>{project.space || 'Default'}</span></div>
+        <div className={styles.pdOverviewMetaRow}><span className={styles.pdOverviewMetaLabel}>Created</span><span className={styles.pdOverviewMetaValue} style={{ fontFamily: 'inherit' }}>{formatDate(file.created_at)}</span></div>
+        <div className={styles.pdOverviewMetaRow}><span className={styles.pdOverviewMetaLabel}>Last modified</span><span className={styles.pdOverviewMetaValue} style={{ fontFamily: 'inherit' }}>{formatDate(file.updated_at)}</span></div>
+      </div>
+    </>
+  );
 }
 
 // ============================================================================
@@ -158,6 +371,7 @@ export default function ProjectDetailView({
 }: ProjectDetailViewProps) {
   const ws = useWorkspace();
   const { trackRecent } = ws;
+  const slug = useWorkspaceSlugOptional();
   const [sidebarSection, setSidebarSection] = useState<SidebarSection>('files');
   const [files, setFiles] = useState<ProjectFile[]>([]);
   const [pinnedFiles, setPinnedFiles] = useState<ProjectFile[]>([]);
@@ -181,9 +395,20 @@ export default function ProjectDetailView({
   const [sectionFiles, setSectionFiles] = useState<ProjectFile[]>([]);
   const [sectionLoading, setSectionLoading] = useState(false);
 
-  // Cover page edit state
-  const [editingDoc, setEditingDoc] = useState(false);
-  const [docText, setDocText] = useState(project.documentation || '');
+  // Cover page (free-text doc stored in project_cover_pages, 1:1 with the project).
+  const { organization } = useOrganization();
+  const orgName = organization?.name || 'your organization';
+  const [coverContent, setCoverContent] = useState<string>('');
+  const [coverUpdatedAt, setCoverUpdatedAt] = useState<string | null>(null);
+  const [coverLoaded, setCoverLoaded] = useState(false);
+  const [coverEditing, setCoverEditing] = useState(false);
+  const [coverDraft, setCoverDraft] = useState('');
+  const [coverSaving, setCoverSaving] = useState(false);
+
+  // "New web link" modal (replaces the old browser prompt flow).
+  const [webLinkOpen, setWebLinkOpen] = useState(false);
+  // "Upload files" modal (drag-and-drop zone) — replaces the bare file picker.
+  const [uploadOpen, setUploadOpen] = useState(false);
 
   // Inline creation state (replaces browser prompt)
   const [inlineCreate, setInlineCreate] = useState<{ type: string } | null>(null);
@@ -194,6 +419,19 @@ export default function ProjectDetailView({
 
   // Context menu state
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; file: ContextMenuFile } | null>(null);
+  // Targets for the Move / Share modals opened from the context menu.
+  const [moveTarget, setMoveTarget] = useState<ContextMenuFile | null>(null);
+  const [shareTarget, setShareTarget] = useState<ContextMenuFile | null>(null);
+  // When the Share modal is opened from the Overview ▸ Access "Manage ›" link,
+  // jump straight to its Access tab. Bumping the refresh key on close re-reads
+  // the per-artifact grants + activity feed in the Overview Access/Activity panes.
+  const [shareInitialTab, setShareInitialTab] = useState<'overview' | 'access' | undefined>(undefined);
+  const [detailRefreshKey, setDetailRefreshKey] = useState(0);
+  // Row selection — the name is the open affordance; clicking the rest of the
+  // row just selects it (blue highlight).
+  const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
+  // Overview sidebar nav rail — which pane is showing (Foundry-style).
+  const [detailTab, setDetailTab] = useState<'overview' | 'access' | 'activity'>('overview');
 
   // Destructive source delete (from trash → "Delete" on a source file).
   // When set, RemoveSourceConfirmModal opens with type-to-confirm gating.
@@ -214,6 +452,31 @@ export default function ProjectDetailView({
   const renameInputRef = useRef<HTMLInputElement>(null);
 
   const currentParentId = folderStack.length > 0 ? folderStack[folderStack.length - 1].id : null;
+  // Drop the row selection when navigating into / out of a folder — the
+  // selected file no longer belongs to the visible list.
+  useEffect(() => { setSelectedFileId(null); }, [currentParentId]);
+
+  // Click-outside → deselect. A click that doesn't land on a file row, the
+  // selection action bar, the Overview pane, or an open modal clears the
+  // blue selection.
+  useEffect(() => {
+    if (!selectedFileId) return;
+    const handler = (e: MouseEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.closest('[data-keep-selection]') || t.closest('[role="dialog"]'))) return;
+      setSelectedFileId(null);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [selectedFileId]);
+
+  // The selected item (drives the Overview sidebar's item pane) + the folder
+  // path that prefixes its Location field.
+  const selectedFile = useMemo(
+    () => (selectedFileId ? files.find((f) => f.id === selectedFileId) ?? null : null),
+    [files, selectedFileId],
+  );
+  const folderPath = `/${[project.space || 'Default', project.name, ...folderStack.map((f) => f.name)].join('/')}`;
   // Ref mirror of the stack so deferred callbacks (trackRecent) read the latest
   // value without nesting a setState inside a setFolderStack updater — that
   // updater runs in React's render phase, so a setState there warns
@@ -346,29 +609,61 @@ export default function ProjectDetailView({
     switch (sidebarSection) {
       case 'trash': fetchSection('trashed'); break;
       case 'autosaved': fetchSection('autosaved'); break;
-      case 'file-refs': fetchSection('file_ref'); break;
-      case 'ext-refs': fetchSection('ext_ref'); break;
-      case 'references': fetchSection('file_ref'); break;
+      case 'favorites': fetchPinned(); break;
     }
-  }, [sidebarSection, fetchSection]);
+  }, [sidebarSection, fetchSection, fetchPinned]);
 
   // ── Create file/folder — triggers inline row ──
   const handleNewAction = useCallback(async (action: NewItemAction) => {
-    if (action.type === 'upload') { fileInputRef.current?.click(); return; }
+    if (action.type === 'upload') { setShowNewDropdown(false); setUploadOpen(true); return; }
+
+    // Data source isn't folder-scoped (a connection doesn't live in a project
+    // folder) — open the Data Connection app straight on its new-source selector.
+    if (action.type === 'source') {
+      setShowNewDropdown(false);
+      prepareIntegrationsDeepLink({ activeView: 'new-source' });
+      ws.navigateTo({ type: 'integrations', label: 'Data Connection' } as any);
+      return;
+    }
+
+    // App-level artifacts aren't bare project_files rows — creating one opens
+    // that application and auto-pops its create modal, seeded with the project
+    // + folder where +New was clicked (uniform `create` deepState contract).
+    const APP_CREATE: Record<string, { type: string; label: string; create: string }> = {
+      notebook:         { type: 'jupyter',    label: 'Jupyter',          create: 'notebook' },
+      page:             { type: 'pages',      label: 'Notepad',          create: 'page' },
+      dataset:          { type: 'datasets',   label: 'Dataset',          create: 'dataset' },
+      pipeline:         { type: 'pipelines',  label: 'Pipeline Builder', create: 'pipeline' },
+      lineage:          { type: 'graph',      label: 'Canvas',           create: 'lineage' },
+      graph:            { type: 'twin',       label: 'Graph Designer',   create: 'graph' },
+      map:              { type: 'map',        label: 'Map',              create: 'map' },
+      dashboard:        { type: 'dashboards', label: 'Dashboard',        create: 'dashboard' },
+      object_type:      { type: 'model',      label: 'Ontology Manager', create: 'object_type' },
+      link_type:        { type: 'model',      label: 'Ontology Manager', create: 'link_type' },
+      action_type:      { type: 'model',      label: 'Ontology Manager', create: 'action_type' },
+      shared_property:  { type: 'model',      label: 'Ontology Manager', create: 'shared_property' },
+      trained_model:    { type: 'studio',     label: 'Training Studio',  create: 'trained_model' },
+      fine_tuned_model: { type: 'studio',     label: 'Training Studio',  create: 'fine_tuned_model' },
+    };
+    const nav = APP_CREATE[action.type];
+    if (nav) {
+      setShowNewDropdown(false);
+      ws.navigateTo({
+        type: nav.type,
+        label: nav.label,
+        deepState: {
+          create: nav.create,
+          locationProjectId: project.id,
+          locationFolderId: currentParentId,
+          locationFolderName: folderStack.length ? folderStack[folderStack.length - 1].name : null,
+        },
+      } as any);
+      return;
+    }
 
     if (action.type === 'link') {
-      const name = prompt('Link name:') || '';
-      if (!name) return;
-      const url = prompt('URL:') || '';
-      if (!url) return;
-      try {
-        await fetch('/api/projects', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, projectId: project.id, parentId: currentParentId, name: name.trim(), fileType: 'link', url }),
-        });
-        toast.success('Link created');
-        fetchFiles(currentParentId);
-      } catch { toast.error('Failed to create link'); }
+      setShowNewDropdown(false);
+      setWebLinkOpen(true);
       return;
     }
 
@@ -377,6 +672,19 @@ export default function ProjectDetailView({
     setInlineError('');
     setShowNewDropdown(false);
     setTimeout(() => inlineInputRef.current?.focus(), 50);
+  }, [userId, project.id, currentParentId, fetchFiles, ws, folderStack]);
+
+  // ── Create a web link (from the New web link modal) ──
+  const handleCreateWebLink = useCallback(async (name: string, url: string) => {
+    try {
+      await fetch('/api/projects', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, projectId: project.id, parentId: currentParentId, name, fileType: 'link', url }),
+      });
+      toast.success('Link created');
+      setWebLinkOpen(false);
+      fetchFiles(currentParentId);
+    } catch { toast.error('Failed to create link'); }
   }, [userId, project.id, currentParentId, fetchFiles]);
 
   // ── Confirm inline creation ──
@@ -436,6 +744,9 @@ export default function ProjectDetailView({
   const handleContextMenu = useCallback((e: React.MouseEvent, file: ProjectFile) => {
     e.preventDefault();
     e.stopPropagation();
+    // Right-clicking also selects the row (blue highlight), like a left click
+    // outside the name.
+    setSelectedFileId(file.id);
     setContextMenu({
       x: e.clientX,
       y: e.clientY,
@@ -446,22 +757,38 @@ export default function ProjectDetailView({
   // ── Rename confirm ──
   const handleRenameConfirm = useCallback(async () => {
     if (!renamingFileId || !renameValue.trim()) return;
+    const id = renamingFileId;
+    const next = renameValue.trim();
 
-    const duplicate = files.some(f => f.id !== renamingFileId && f.name.toLowerCase() === renameValue.trim().toLowerCase());
+    // Unchanged name → just close. No request, no toast.
+    const cur = files.find(f => f.id === id);
+    if (cur && next === cur.name) {
+      setRenamingFileId(null);
+      setRenameValue('');
+      return;
+    }
+
+    const duplicate = files.some(f => f.id !== id && f.name.toLowerCase() === next.toLowerCase());
     if (duplicate) {
-      toast.error(`"${renameValue.trim()}" already exists`);
+      toast.error(`"${next}" already exists`);
       return;
     }
 
     try {
       await fetch('/api/projects', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, id: renamingFileId, type: 'file', updates: { name: renameValue.trim() } }),
+        body: JSON.stringify({ userId, id, type: 'file', updates: { name: next } }),
       });
       setRenamingFileId(null);
       setRenameValue('');
+      // Optimistic: reflect the new name in the local table without a flash.
+      setFiles(prev => prev.map(f => (f.id === id ? { ...f, name: next } : f)));
       fetchFiles(currentParentId);
-      toast.success('Renamed');
+      // Propagate the rename across the app — breadcrumbs, recents and the
+      // open artifact's top bar listen for this and update immediately.
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('node:artifact-renamed', { detail: { fileId: id, name: next } }));
+      }
     } catch { toast.error('Failed to rename'); }
   }, [renamingFileId, renameValue, files, userId, fetchFiles, currentParentId]);
 
@@ -503,261 +830,18 @@ export default function ProjectDetailView({
   }, [project.name, folderStack]);
 
   // ── Navigation: open non-folder file types ──
+  // The per-type deep-link dispatch lives in the shared openProjectFile
+  // module (reused by "Shared with you"). Only the raw-CSV `file` case is
+  // browser-specific (it must parse into a dataset first), so it stays here.
   const handleOpenFile = useCallback(async (file: ProjectFile) => {
-    // Helper: track this file as recent
-    const track = (iconType: string, navType: string, deepState?: Record<string, any>, iconName?: string, color?: string) => {
-      trackRecent({
-        key: `${file.type}:${file.id}`,
-        iconType: iconType as any,
-        iconName,
-        label: file.name,
-        path: filePath(file.name),
-        color,
-        nav: { viewType: navType as any, viewLabel: file.name, deepState },
-      });
-    };
-
-    // ── Source → IntegrationsTab with deep restore ──
-    // The source file represents a credential. Clicking it opens the
-    // workspace's Data Connection tab already deep-linked into that
-    // credential's detail view. We use the SAME elegant pattern as the
-    // graph editor's GraphSidebar (`prepareIntegrationsDeepLink` +
-    // workspace `navigateTo`) — single source of truth for "how do I
-    // jump into a source from anywhere in the workspace".
-    if (file.type === 'source') {
-      const credentialId = file.source_id || file.metadata?.credentialId;
-      const service = file.metadata?.service;
-      if (!credentialId || !service) {
-        toast.error('Source incompleto', {
-          description: 'Falta credentialId o service en el metadata del file.',
-        });
-        return;
-      }
-      prepareIntegrationsDeepLink({
-        activeView: 'source-detail',
-        integrationId: String(service),
-        credentialId: String(credentialId),
-      });
-      ws.navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Connection' });
-      track('source', 'integrations');
-      return;
-    }
-
-    // ── Sync → IntegrationsTab opening the parent source's detail view ──
-    // Same pattern as `source` above. The sync detail (per-sync inspector)
-    // is reached by the user clicking through from the source detail view
-    // once they're there. When SourceDetailView learns to auto-focus a
-    // specific sync via syncFileId, we'll wire that here too.
-    if (file.type === 'sync') {
-      // Orphaned syncs are read-only artifacts: the parent source/credential
-      // was deleted via /api/integrations/[service]/disconnect, which preserves
-      // the project_files row on purpose (orphanSourceArtifacts) and stamps
-      // metadata.orphaned = true. Without this guard the click would still
-      // navigate to a SourceDetailView that reconstructs a "ghost" source
-      // from the static IntegrationDefinition registry + residual metadata,
-      // even though the credential no longer exists. The OrphanIndicator
-      // tooltip already tells the user "This item is read-only" — this just
-      // makes the row actually behave that way.
-      if (file.metadata?.orphaned) return;
-      const credentialId = file.metadata?.credentialId || file.source_id;
-      const service = file.metadata?.service;
-      if (!credentialId || !service) {
-        toast.error('Sync incompleto', {
-          description: 'Falta credentialId o service en el metadata del file.',
-        });
-        return;
-      }
-      prepareIntegrationsDeepLink({
-        activeView: 'source-detail',
-        integrationId: String(service),
-        credentialId: String(credentialId),
-      });
-      ws.navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Connection' });
-      track('sync', 'integrations');
-      return;
-    }
-
-    // ── Graph → Graphs section (mounted under the legacy 'twin' route key) ──
-    // The 'graph' file type now belongs to the new Graphs paradigm. Internally
-    // the route key is still 'twin' so existing favourites/localStorage keep
-    // matching; only the user-visible label and the mounted component changed.
-    if (file.type === 'graph') {
-      const ds = { graphId: file.id, graphName: file.name };
-      ws.navigateTo({ type: 'twin', label: file.name, deepState: ds });
-      track('graph', 'graphs', ds);
-      return;
-    }
-
-    // ── Lineage → Node Graph Editor (red "Graphs" app, viewType 'graph') ──
-    if (file.type === 'lineage') {
-      const nodeGraphId = file.source_id || file.metadata?.node_graph_id;
-      if (!nodeGraphId) {
-        toast.error('Lineage reference not found — missing node_graph_id');
-        return;
-      }
-      const ds = { graphId: nodeGraphId, graphName: file.name };
-      ws.navigateTo({ type: 'graph', label: file.name, deepState: ds });
-      track('lineage', 'graphs', ds);
-      return;
-    }
-
-    // ── Object type → Model Manager (ObjectTypeView) ──
-    if (file.type === 'object_type') {
-      const objectTypeId = file.source_id || file.metadata?.object_type_id || file.metadata?.objectTypeId;
-      if (!objectTypeId) {
-        toast.error('Object type reference not found — no source_id or metadata');
-        return;
-      }
-      const ds = { objectTypeId };
-      ws.navigateTo({ type: 'model', label: 'Model', deepState: ds });
-      track('object_type', 'model', ds, file.metadata?.icon, file.metadata?.color);
-      return;
-    }
-
-    // ── Object → Model Manager (ObjectTypeView → specific object) ──
-    if (file.type === 'object') {
-      const objectTypeId = file.metadata?.object_type_id || file.metadata?.objectTypeId;
-      const objectId = file.source_id || file.metadata?.object_id || file.metadata?.objectId;
-      if (!objectTypeId || !objectId) {
-        if (objectId && !objectTypeId) {
-          toast.error('Missing object type reference — cannot determine which type this object belongs to');
-          return;
-        }
-        toast.error('Object reference not found — no source_id or metadata');
-        return;
-      }
-      const ds = { objectTypeId, objectId, objectName: file.name };
-      ws.navigateTo({ type: 'model', label: 'Model', deepState: ds });
-      track('object', 'model', ds, file.metadata?.icon, file.metadata?.color);
-      return;
-    }
-
-    // ── Link type → Model Manager (relationships view) ──
-    if (file.type === 'link_type') {
-      const linkTypeId = file.source_id || file.metadata?.link_type_id;
-      if (!linkTypeId) {
-        toast.error('Link type reference not found — no source_id or metadata');
-        return;
-      }
-      const ds = { linkTypeId };
-      ws.navigateTo({ type: 'model', label: 'Model', deepState: ds });
-      track('link_type', 'model', ds, 'link', '#2d72d2');
-      return;
-    }
-
-    // ── Action type → Model Manager (ActionTypeDetailView) ──
-    if (file.type === 'action_type') {
-      const actionTypeId = file.source_id || file.metadata?.action_type_id;
-      if (!actionTypeId) {
-        toast.error('Action type reference not found — no source_id or metadata');
-        return;
-      }
-      const ds = { actionTypeId };
-      ws.navigateTo({ type: 'model', label: 'Model', deepState: ds });
-      track('action_type', 'model', ds, 'take-action', '#5c7080');
-      return;
-    }
-
-    // ── Shared property → Model Manager (Shared properties section) ──
-    if (file.type === 'shared_property') {
-      // No per-property detail view yet — land on the Shared properties
-      // section. Carry an id (real source_id when present, else the file id)
-      // so a future detail view can select the row.
-      const ds = { sharedPropertyId: file.source_id || file.metadata?.shared_property_id || file.id };
-      ws.navigateTo({ type: 'model', label: 'Model', deepState: ds });
-      track('shared_property', 'model', ds, 'globe-network', '#9179f2');
-      return;
-    }
-
-    // ── Link → open URL in new tab ──
-    if (file.type === 'link' && file.url) {
-      track('link', 'files');
-      window.open(file.url, '_blank', 'noopener');
-      return;
-    }
-
-    // ── Workflow → Canvas tab with deep navigation ──
-    if (file.type === 'workflow') {
-      const workflowId = file.source_id;
-      if (!workflowId) {
-        toast.error('Workflow reference not found — no source_id');
-        return;
-      }
-      const ds = { workflowId, workflowName: file.name };
-      ws.navigateTo({ type: 'workflows', label: 'Workflow Builder', deepState: ds });
-      track('workflow', 'workflows', ds);
-      return;
-    }
-
-    // ── Dashboard → Dashboards tab with deep navigation ──
-    if (file.type === 'dashboard') {
-      const ds = { dashboardFileId: file.id, dashboardName: file.name, projectId: file.project_id };
-      ws.navigateTo({ type: 'dashboards', label: 'Dashboard', deepState: ds });
-      track('dashboard', 'dashboards', ds);
-      return;
-    }
-
-    // ── Map → Map app, opening this saved map artifact ──
-    if (file.type === 'map') {
-      const ds = { mapFileId: file.id, mapName: file.name, projectId: file.project_id };
-      ws.navigateTo({ type: 'map', label: file.name, deepState: ds });
-      track('map', 'map', ds, 'path-search', '#15803d');
-      return;
-    }
-
-    // ── Page → Notepads app (Folio editor) ──
-    if (file.type === 'page') {
-      const ds = { pageFileId: file.id, pageName: file.name, projectId: file.project_id, projectName: project.name };
-      ws.navigateTo({ type: 'pages', label: 'Notepad', deepState: ds });
-      track('page', 'pages', ds);
-      return;
-    }
-
-    // ── Notebook → Jupyter app, expanded notebook view ──
-    if (file.type === 'notebook') {
-      const ds = { notebookId: file.id, notebookName: file.name, projectId: file.project_id };
-      ws.navigateTo({ type: 'jupyter', label: file.name, deepState: ds });
-      track('notebook', 'jupyter', ds, undefined, '#F37726');
-      return;
-    }
-
-    // ── Pipeline → Pipelines app, editor view ──
-    // The file row's source_id points at pipelines.id (set at create time);
-    // metadata.pipeline_id is the legacy fallback. PipelinesTab consumes
-    // { view:'editor', pipelineId } to mount straight on the canvas.
-    if (file.type === 'pipeline') {
-      const pipelineId = file.source_id || file.metadata?.pipeline_id;
-      if (!pipelineId) {
-        toast.error('Pipeline reference not found — no source_id');
-        return;
-      }
-      const ds = { view: 'editor', pipelineId };
-      ws.navigateTo({ type: 'pipelines', label: file.name, deepState: ds });
-      track('pipeline', 'pipelines', ds, 'flow-branch', PIPELINE_COLOR);
-      return;
-    }
-
-    // ── Training run / trained model → open Studio (ML Classic) with this model ──
-    if (file.type === 'training_run' || file.type === 'trained_model') {
-      const ds = {
-        mlModelFileId: file.id,
-        mlModelName: file.name,
-        mlModelProjectId: file.project_id,
-        mlModelMetadata: file.metadata,
-      };
-      ws.navigateTo({ type: 'studio', label: file.name, deepState: ds });
-      track('studio', 'studio', ds, 'learning', '#8B5CF6');
-      return;
-    }
-
-    // ── Dataset → open Datasets tab with this dataset selected ──
-    if (file.type === 'dataset') {
-      const datasetId = file.source_id || file.metadata?.dataset_id;
-      const ds = { selectedDatasetId: datasetId, fileId: file.id, projectId: project.id };
-      ws.navigateTo({ type: 'datasets', label: 'Dataset', deepState: ds });
-      track('dataset', 'datasets', ds);
-      return;
-    }
+    const result = openProjectFile(file, {
+      navigateTo: (v) => ws.navigateTo(v as any),
+      trackRecent,
+      pathLabel: filePath,
+      projectName: project.name,
+      onError: (m) => toast.error(m),
+    });
+    if (result !== 'needs-parse') return;
 
     // ── File (CSV/Excel) → parse first, then preview ──
     if (file.type === 'file' && isDataFile(file.name)) {
@@ -778,15 +862,23 @@ export default function ProjectDetailView({
           return;
         }
         await fetchFiles(currentParentId);
-        const ds = { fileId: file.id, projectId: project.id };
-        ws.navigateTo({ type: 'datasets', label: 'Dataset', deepState: ds });
-        track('dataset', 'datasets', ds);
+        // Land on the integral DataAssetView (kind 'dataset', resolved by
+        // file_id) — the same destination an existing dataset opens to, so a
+        // freshly-parsed CSV and a clicked dataset share one detail view.
+        const ds = { kind: 'dataset', mediaSetFileId: file.id, mediaSetName: file.name, projectId: project.id };
+        ws.navigateTo({ type: 'media-set', label: file.name, deepState: ds });
+        trackRecent({
+          key: `${file.type}:${file.id}`,
+          iconType: 'dataset',
+          label: file.name,
+          path: filePath(file.name),
+          nav: { viewType: 'media-set', viewLabel: file.name, deepState: ds },
+        });
       } catch (err) {
         toast.error('Failed to parse file');
       } finally {
         setParsingFileId(null);
       }
-      return;
     }
   }, [ws, userId, fetchFiles, currentParentId, trackRecent, filePath, project.id, project.name]);
 
@@ -845,12 +937,31 @@ export default function ProjectDetailView({
         setTimeout(() => renameInputRef.current?.select(), 50);
         break;
       case 'copyRID':
-        navigator.clipboard?.writeText(file.id);
+        navigator.clipboard?.writeText(buildArtifactRid(file.type, file.id));
         toast.success('RID copied');
         break;
-      case 'copyLink':
-        navigator.clipboard?.writeText(`${window.location.origin}/project/${project.id}/file/${file.id}`);
+      case 'copyLink': {
+        // A shareable browser link that deep-links straight to this item: the
+        // workspace shell reads ?open=<fileId> on load and opens it.
+        const path = slug
+          ? `${buildWorkspacePath(slug, '/dashboard')}?open=${encodeURIComponent(file.id)}`
+          : `/dashboard?open=${encodeURIComponent(file.id)}`;
+        navigator.clipboard?.writeText(`${window.location.origin}${path}`);
         toast.success('Link copied');
+        break;
+      }
+      case 'move':
+        setMoveTarget(file);
+        break;
+      case 'share':
+        setShareTarget(file);
+        break;
+      case 'editRequirements':
+        // Pop the right Overview rail straight on Access ▸ Requirements for
+        // this item (the Access pane defaults to the Requirements sub-tab).
+        setSelectedFileId(file.id);
+        setShowOverview(true);
+        setDetailTab('access');
         break;
       case 'pin':
         handleTogglePin(file.id, false);
@@ -862,7 +973,7 @@ export default function ProjectDetailView({
         setTrashConfirm({ id: file.id, name: file.name, type: file.type });
         break;
     }
-  }, [files, handleOpenFolder, handleOpenFile, project.id, handleTogglePin, handleDeleteFile]);
+  }, [files, handleOpenFolder, handleOpenFile, project.id, handleTogglePin, handleDeleteFile, slug]);
 
   // ── Restore from trash ──
   const handleRestore = useCallback(async (fileId: string) => {
@@ -903,18 +1014,36 @@ export default function ProjectDetailView({
     } catch { toast.error('Failed'); }
   }, [userId, fetchSection]);
 
-  // ── Save documentation ──
-  const handleSaveDoc = useCallback(async () => {
+  // ── Cover page (project_cover_pages) — load + edit + save ──
+  useEffect(() => {
+    if (sidebarSection !== 'cover' || coverLoaded) return;
+    setCoverLoaded(true);
+    (async () => {
+      try {
+        const r = await fetch(`/api/projects/cover?projectId=${encodeURIComponent(project.id)}`, { cache: 'no-store' });
+        if (r.ok) { const d = await r.json(); setCoverContent(d.content || ''); setCoverUpdatedAt(d.updatedAt || null); }
+      } catch { /* non-fatal */ }
+    })();
+  }, [sidebarSection, coverLoaded, project.id]);
+
+  const startEditCover = useCallback(() => { setCoverDraft(coverContent); setCoverEditing(true); }, [coverContent]);
+  const cancelCover = useCallback(() => { setCoverEditing(false); setCoverDraft(''); }, []);
+  const saveCover = useCallback(async () => {
+    setCoverSaving(true);
     try {
-      await fetch('/api/projects', {
+      const r = await fetch('/api/projects/cover', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, id: project.id, type: 'project', updates: { documentation: docText } }),
+        body: JSON.stringify({ projectId: project.id, content: coverDraft }),
       });
-      onRefresh();
-      setEditingDoc(false);
-      toast.success('Documentation saved');
-    } catch { toast.error('Failed to save'); }
-  }, [userId, project.id, docText, onRefresh]);
+      if (!r.ok) throw new Error();
+      const d = await r.json();
+      setCoverContent(coverDraft);
+      setCoverUpdatedAt(d.updatedAt || new Date().toISOString());
+      setCoverEditing(false);
+      toast.success('Cover page saved');
+    } catch { toast.error('Failed to save cover page'); }
+    finally { setCoverSaving(false); }
+  }, [project.id, coverDraft]);
 
   // ── Sort ──
   // Favourites (pinned) rise to the top of their kind: pinned folders →
@@ -960,6 +1089,59 @@ export default function ProjectDetailView({
     fetchFiles(currentParentId);
   }, [userId, project.id, currentParentId, fetchFiles]);
 
+  // ── Media set upload (deliberate, browse-visible artifact) ──
+  // The staged "Upload to a new media set" path: all picked files go up as a
+  // single media set (one multipart request) → project_files type='media_set'
+  // + a backing dataset + a manifest row per file. See /api/projects/media-set.
+  const createMediaSet = useCallback(async (payload: { files: File[]; schemaLabel?: string; multimodal?: boolean }) => {
+    const { files, schemaLabel, multimodal } = payload;
+    if (!files.length) return;
+    setUploadProgress({ current: 0, total: files.length });
+    try {
+      const fd = new FormData();
+      fd.append('projectId', project.id);
+      if (currentParentId) fd.append('parentId', currentParentId);
+      if (schemaLabel) fd.append('schemaLabel', schemaLabel);
+      fd.append('multimodal', String(!!multimodal));
+      files.forEach((f) => fd.append('file', f));
+      const resp = await fetch('/api/projects/media-set', { method: 'POST', body: fd });
+      if (!resp.ok) throw new Error('Media set upload failed');
+      setUploadProgress({ current: files.length, total: files.length });
+      toast.success(`Media set created · ${files.length} item${files.length > 1 ? 's' : ''}`);
+      fetchFiles(currentParentId);
+    } catch {
+      toast.error('Error creating media set');
+    } finally {
+      setUploadProgress(null);
+    }
+  }, [project.id, currentParentId, fetchFiles]);
+
+  // ── Unstructured dataset upload (deliberate, browse-visible artifact) ──
+  // The staged "Upload to a new unstructured dataset" path: all picked files go
+  // up as a single dataset of arbitrary files → project_files type=
+  // 'unstructured_dataset' + a backing dataset + a manifest row per file. See
+  // /api/projects/unstructured-dataset (shares the media-set create flow).
+  const createUnstructuredDataset = useCallback(async (payload: { files: File[] }) => {
+    const { files } = payload;
+    if (!files.length) return;
+    setUploadProgress({ current: 0, total: files.length });
+    try {
+      const fd = new FormData();
+      fd.append('projectId', project.id);
+      if (currentParentId) fd.append('parentId', currentParentId);
+      files.forEach((f) => fd.append('file', f));
+      const resp = await fetch('/api/projects/unstructured-dataset', { method: 'POST', body: fd });
+      if (!resp.ok) throw new Error('Unstructured dataset upload failed');
+      setUploadProgress({ current: files.length, total: files.length });
+      toast.success(`Unstructured dataset created · ${files.length} file${files.length > 1 ? 's' : ''}`);
+      fetchFiles(currentParentId);
+    } catch {
+      toast.error('Error creating unstructured dataset');
+    } finally {
+      setUploadProgress(null);
+    }
+  }, [project.id, currentParentId, fetchFiles]);
+
   const handleFileInputChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) uploadFiles(e.target.files);
     e.target.value = '';
@@ -978,74 +1160,61 @@ export default function ProjectDetailView({
 
   return (
     <div className={styles.pdContainer}>
-      {/* ── Breadcrumb ── */}
-      <div className={styles.pdBreadcrumb}>
-        <svg className={styles.pdBreadcrumbIcon} viewBox="0 0 18 18" fill="currentColor" onClick={onBack}>
-          <path d="M3 7.5L9 2l6 5.5V16a1 1 0 01-1 1H4a1 1 0 01-1-1V7.5z" />
-        </svg>
-        <span className={styles.pdBreadcrumbSep}>›</span>
-        <span className={styles.pdBreadcrumbLink} onClick={onBack}>{project.space || 'Default'}</span>
-        <span className={styles.pdBreadcrumbSep}>›</span>
-
-        {folderStack.length === 0 ? (
-          <span className={styles.pdBreadcrumbCurrent}>
-            {project.name}
-            {project.starred ? (
-              <svg className={styles.pdBreadcrumbStar} viewBox="0 0 16 16" fill="currentColor" onClick={handleToggleStar}>
-                <path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" />
-              </svg>
+      {/* ── App top bar (normalized) — icon block goes Home; breadcrumb in content ── */}
+      <AppTopBar
+        icon="folder-open"
+        iconColor="#E8A838"
+        onIconClick={onBack}
+        strongBorder
+        content={
+          <div className={styles.pdBreadcrumbRow}>
+            <span className={styles.pdBreadcrumbLink} onClick={onBack}>{project.space || 'Default'}</span>
+            <span className={styles.pdBreadcrumbSep}>›</span>
+            {folderStack.length === 0 ? (
+              <span className={styles.pdBreadcrumbCurrent}>
+                {project.name}
+                {project.starred ? (
+                  <svg className={styles.pdBreadcrumbStar} viewBox="0 0 16 16" fill="currentColor" onClick={handleToggleStar}>
+                    <path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" />
+                  </svg>
+                ) : (
+                  <svg className={styles.pdBreadcrumbStarEmpty} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" onClick={handleToggleStar}>
+                    <path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" />
+                  </svg>
+                )}
+              </span>
             ) : (
-              <svg className={styles.pdBreadcrumbStarEmpty} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" onClick={handleToggleStar}>
-                <path d="M8 1l2.35 4.76 5.25.77-3.8 3.7.9 5.24L8 13.27l-4.7 2.47.9-5.24-3.8-3.7 5.25-.77z" />
-              </svg>
+              <>
+                <span className={styles.pdBreadcrumbLink} onClick={() => handleBreadcrumbClick(-1)}>{project.name}</span>
+                {folderStack.map((f, i) => (
+                  <React.Fragment key={`${f.id}-${i}`}>
+                    <span className={styles.pdBreadcrumbSep}>›</span>
+                    {i === folderStack.length - 1
+                      ? <span className={styles.pdBreadcrumbCurrent}>{f.name}</span>
+                      : <span className={styles.pdBreadcrumbLink} onClick={() => handleBreadcrumbClick(i)}>{f.name}</span>
+                    }
+                  </React.Fragment>
+                ))}
+              </>
             )}
-          </span>
-        ) : (
-          <>
-            <span className={styles.pdBreadcrumbLink} onClick={() => handleBreadcrumbClick(-1)}>{project.name}</span>
-            {folderStack.map((f, i) => (
-              <React.Fragment key={`${f.id}-${i}`}>
-                <span className={styles.pdBreadcrumbSep}>›</span>
-                {i === folderStack.length - 1
-                  ? <span className={styles.pdBreadcrumbCurrent}>{f.name}</span>
-                  : <span className={styles.pdBreadcrumbLink} onClick={() => handleBreadcrumbClick(i)}>{f.name}</span>
-                }
-              </React.Fragment>
-            ))}
-          </>
-        )}
-      </div>
-
-      {project.description && <div className={styles.pdSubtitle}>{project.description}</div>}
+          </div>
+        }
+      />
 
       {/* ── Body ── */}
       <div className={styles.pdBody}>
         {/* ── Left sidebar ── */}
         <nav className={styles.pdSidebar}>
-          <div style={{ padding: '4px 12px 6px', fontSize: 11, fontWeight: 700, color: 'var(--ws-text-tertiary)', letterSpacing: '.4px', textTransform: 'uppercase' }}>Preview</div>
+          <div className={styles.pdSidebarHeader}>Preview</div>
           <SidebarBtn id="cover" icon="cover" label="Cover page" current={sidebarSection} onClick={setSidebarSection} badge="1" />
 
-          <div style={{ padding: '10px 12px 6px', fontSize: 11, fontWeight: 700, color: 'var(--ws-text-tertiary)', letterSpacing: '.4px', textTransform: 'uppercase' }}>Project</div>
+          <div className={styles.pdSidebarHeader}>Project</div>
           <SidebarBtn id="files" icon="files" label="Files" current={sidebarSection} onClick={setSidebarSection} badge={String(totalFiles)} />
+          <SidebarBtn id="favorites" icon="favorites" label="Favorites" current={sidebarSection} onClick={setSidebarSection} badge={pinnedCount > 0 ? String(pinnedCount) : undefined} />
           <SidebarBtn id="autosaved" icon="auto" label="Autosaved" current={sidebarSection} onClick={setSidebarSection} />
 
           <div className={styles.pdSidebarDivider} />
-          <SidebarBtn id="references" icon="refs" label="References" current={sidebarSection} onClick={setSidebarSection} info />
-          <button className={`${styles.pdSidebarItem} ${styles.pdSidebarSubItem} ${sidebarSection === 'file-refs' ? styles.pdSidebarItemActive : ''}`} onClick={() => setSidebarSection('file-refs')}>File references</button>
-          <button className={`${styles.pdSidebarItem} ${styles.pdSidebarSubItem} ${sidebarSection === 'ext-refs' ? styles.pdSidebarItemActive : ''}`} onClick={() => setSidebarSection('ext-refs')}>External references</button>
-
-          <div className={styles.pdSidebarDivider} />
           <SidebarBtn id="trash" icon="trash" label="Trash" current={sidebarSection} onClick={setSidebarSection} badge={trashedCount > 0 ? String(trashedCount) : undefined} />
-
-          <div className={styles.pdSidebarDivider} />
-          <button className={styles.pdSidebarItem}>
-            <SidebarIcon type="usage" /> Project usage
-            <svg className={styles.pdSidebarExtIcon} viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M1 9L9 1M9 1H3M9 1v6" /></svg>
-          </button>
-          <button className={styles.pdSidebarItem}>
-            <SidebarIcon type="graph" /> Access graph
-            <svg className={styles.pdSidebarExtIcon} viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M1 9L9 1M9 1H3M9 1v6" /></svg>
-          </button>
         </nav>
 
         {/* ── Main content ── */}
@@ -1073,47 +1242,51 @@ export default function ProjectDetailView({
 
           {/* ══ SECTION: COVER PAGE ══ */}
           {sidebarSection === 'cover' && (
-            <>
-              <div className={styles.pdMainToolbar}>
-                <h2 className={styles.pdMainTitle}>Cover page</h2>
-              </div>
-              <div className={styles.pdFilesScroll} style={{ padding: 24 }}>
-                <div style={{ maxWidth: 680 }}>
-                  <h3 style={{ fontSize: 18, fontWeight: 600, color: 'var(--ws-text)', margin: '0 0 8px' }}>{project.name}</h3>
-                  <p style={{ fontSize: 14, color: 'var(--ws-text-secondary)', marginBottom: 20 }}>{project.description || 'No description provided.'}</p>
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                    <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)' }}>Documentation</span>
-                    {!editingDoc && (
-                      <button className={styles.pdActionsBtn} onClick={() => { setDocText(project.documentation || ''); setEditingDoc(true); }}>Edit</button>
-                    )}
+            <div className={styles.pdCover}>
+              <div className={styles.pdCoverHead}>
+                <div className={styles.pdCoverHeadTop}>
+                  <div className={styles.pdCoverTitleRow}>
+                    <span className={styles.pdCoverBook}>{renderIconByName('book', 20, '#2d72d2')}</span>
+                    <span className={styles.pdCoverVDiv} />
+                    <span className={styles.pdCoverName}>{project.name}</span>
                   </div>
-                  {editingDoc ? (
-                    <div>
-                      <textarea
-                        value={docText} onChange={e => setDocText(e.target.value)}
-                        style={{ width: '100%', minHeight: 200, padding: 12, border: '1px solid var(--ws-border)', borderRadius: 4, fontSize: 14, fontFamily: 'inherit', background: 'var(--ws-input-bg)', color: 'var(--ws-text)', resize: 'vertical' }}
-                        placeholder="Write documentation for this project…"
-                      />
-                      <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-                        <button className={styles.modalCreateBtn} onClick={handleSaveDoc}>Save</button>
-                        <button className={styles.modalCancelBtn} onClick={() => setEditingDoc(false)}>Cancel</button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div style={{ padding: 16, background: 'var(--ws-bg-subtle)', borderRadius: 4, fontSize: 14, color: 'var(--ws-text-secondary)', whiteSpace: 'pre-wrap', minHeight: 80, lineHeight: 1.6 }}>
-                      {project.documentation || 'No documentation yet. Click Edit to add documentation.'}
+                  {coverEditing && (
+                    <div className={styles.pdCoverActions}>
+                      <button className={styles.pdCoverCancel} onClick={cancelCover} disabled={coverSaving}>Cancel</button>
+                      <button className={styles.pdCoverSave} onClick={saveCover} disabled={coverSaving}>
+                        {renderIconByName('tick', 13, '#fff')} {coverSaving ? 'Saving…' : 'Save'}
+                      </button>
                     </div>
                   )}
-
-                  <div style={{ marginTop: 28, display: 'flex', gap: 24 }}>
-                    <div><span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ws-text-secondary)' }}>Files</span><br /><span style={{ fontSize: 20, fontWeight: 600, color: 'var(--ws-text)' }}>{totalFiles}</span></div>
-                    <div><span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ws-text-secondary)' }}>Pinned</span><br /><span style={{ fontSize: 20, fontWeight: 600, color: 'var(--ws-text)' }}>{pinnedCount}</span></div>
-                    <div><span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ws-text-secondary)' }}>Created</span><br /><span style={{ fontSize: 14, color: 'var(--ws-text)' }}>{formatDateShort(project.created_at)}</span></div>
-                  </div>
+                </div>
+                <div className={styles.pdCoverSub}>
+                  Last updated on {formatDate(coverUpdatedAt || project.updated_at)} · Visible to everyone from{' '}
+                  <span className={styles.pdCoverOrg}>{renderIconByName('office', 13, 'currentColor')}<strong>{orgName}</strong></span>.
                 </div>
               </div>
-            </>
+
+              <div className={styles.pdCoverBody}>
+                {coverEditing ? (
+                  <textarea
+                    className={styles.pdCoverEditor}
+                    value={coverDraft}
+                    onChange={(e) => setCoverDraft(e.target.value)}
+                    placeholder="Write something about this project…"
+                    autoFocus
+                  />
+                ) : coverContent ? (
+                  <div className={styles.pdCoverContent} onClick={startEditCover} title="Click to edit">{coverContent}</div>
+                ) : (
+                  <div className={styles.pdCoverEmpty}>
+                    <span className={styles.pdCoverEmptyIcon}>{renderIconByName('book', 44, 'var(--ws-text-quaternary)')}</span>
+                    <div className={styles.pdCoverEmptyText}>Write something about this project.</div>
+                    <button className={styles.pdCoverCta} onClick={startEditCover}>
+                      {renderIconByName('plus', 14, '#fff')} Add cover page
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
           )}
 
           {/* ══ SECTION: FILES (with pinned banner) ══ */}
@@ -1121,11 +1294,6 @@ export default function ProjectDetailView({
             <>
               <div className={styles.pdMainToolbar}>
                 <h2 className={styles.pdMainTitle}>Files</h2>
-                <button className={styles.pdActionsBtn} onClick={() => fileInputRef.current?.click()}>
-                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M8 12V4m0 0L5 7m3-3l3 3" /><path d="M2 11v2a1 1 0 001 1h10a1 1 0 001-1v-2" /></svg>
-                  Upload
-                </button>
-                <button className={styles.pdActionsBtn}>Actions <svg width="10" height="6" viewBox="0 0 10 6" fill="currentColor"><path d="M0 0l5 6 5-6z" /></svg></button>
                 <div style={{ position: 'relative' }}>
                   <button className={styles.pdNewBtn} onClick={() => setShowNewDropdown(!showNewDropdown)}>+ New <span className={styles.pdNewBtnCaret} /></button>
                   {showNewDropdown && <NewDropdown onAction={handleNewAction} onClose={() => setShowNewDropdown(false)} />}
@@ -1141,16 +1309,47 @@ export default function ProjectDetailView({
                     <div>This {currentParentId ? 'folder' : 'project'} is empty</div>
                     <div style={{ fontSize: 13, marginTop: 4 }}>
                       Click <strong>+ New</strong> to add resources, or{' '}
-                      <span style={{ color: '#2d72d2', cursor: 'pointer', fontWeight: 500 }} onClick={() => fileInputRef.current?.click()}>upload files</span>.
+                      <span style={{ color: '#2d72d2', cursor: 'pointer', fontWeight: 500 }} onClick={() => setUploadOpen(true)}>upload files</span>.
                     </div>
                   </div>
                 ) : (
                   <table className={styles.pdFilesTable}>
                     <thead><tr>
-                      <th onClick={() => handleSort('name')}>Name {sortCol === 'name' && <span className={styles.pdSortArrow}>{sortAsc ? '▲' : '▼'}</span>}</th>
-                      <th onClick={() => handleSort('updated_at')}>Last updated {sortCol === 'updated_at' && <span className={styles.pdSortArrow}>{sortAsc ? '▲' : '▼'}</span>}</th>
-                      <th>Tags</th>
-                      <th style={{ width: 40 }}></th>
+                      {selectedFile ? (
+                        <th colSpan={4} className={styles.pdSelectionBar} data-keep-selection>
+                          <div className={styles.pdSelectionInner}>
+                            <span className={styles.pdSelectionName} title={selectedFile.name}>{selectedFile.name}</span>
+                            <div className={styles.pdSelectionActions}>
+                              {fileMenuItems({ id: selectedFile.id, name: selectedFile.name, type: selectedFile.type, pinned: selectedFile.pinned }).map((it) =>
+                                it.divider ? (
+                                  <span key={it.id} className={styles.pdSelectionSep} />
+                                ) : (
+                                  <button
+                                    key={it.id}
+                                    type="button"
+                                    title={it.label}
+                                    aria-label={it.label}
+                                    className={`${styles.pdSelectionBtn} ${it.danger ? styles.pdSelectionBtnDanger : ''}`}
+                                    onClick={() => {
+                                      if (it.id === 'changeStatus') { toast('Coming soon', { description: 'Changing status will be available soon.' }); return; }
+                                      handleContextAction(it.id as ContextAction, { id: selectedFile.id, name: selectedFile.name, type: selectedFile.type, pinned: selectedFile.pinned });
+                                    }}
+                                  >
+                                    {renderIconByName(it.iconName ?? 'circle', 15, 'currentColor')}
+                                  </button>
+                                ),
+                              )}
+                            </div>
+                          </div>
+                        </th>
+                      ) : (
+                        <>
+                          <th onClick={() => handleSort('name')}>Name {sortCol === 'name' && <span className={styles.pdSortArrow}>{sortAsc ? '▲' : '▼'}</span>}</th>
+                          <th onClick={() => handleSort('updated_at')}>Last updated {sortCol === 'updated_at' && <span className={styles.pdSortArrow}>{sortAsc ? '▲' : '▼'}</span>}</th>
+                          <th>Tags</th>
+                          <th style={{ width: 40 }}></th>
+                        </>
+                      )}
                     </tr></thead>
                     <tbody>
                       {/* ── Inline creation row ── */}
@@ -1197,16 +1396,20 @@ export default function ProjectDetailView({
                       {sortedFiles.map(file => (
                         <tr
                           key={file.id}
-                          className={styles.pdFileRow}
+                          data-keep-selection
+                          className={`${styles.pdFileRow}${selectedFileId === file.id ? ` ${styles.pdFileRowSelected}` : ''}`}
                           onClick={() => {
                             if (renamingFileId) return;
-                            if (parsingFileId === file.id) return;
+                            setSelectedFileId(file.id);
+                          }}
+                          onDoubleClick={() => {
+                            if (renamingFileId || parsingFileId === file.id) return;
                             if (file.type === 'folder') handleOpenFolder(file);
                             else handleOpenFile(file);
                           }}
                           onContextMenu={(e) => handleContextMenu(e, file)}
                           style={{
-                            cursor: parsingFileId === file.id ? 'wait' : isClickableType(file.type) ? 'pointer' : undefined,
+                            cursor: parsingFileId === file.id ? 'wait' : undefined,
                             opacity: parsingFileId === file.id ? 0.6 : undefined,
                           }}
                         >
@@ -1231,8 +1434,24 @@ export default function ProjectDetailView({
                                 />
                               ) : (
                                 <>
-                                  {file.name}
+                                  <button
+                                    type="button"
+                                    className={styles.pdFileNameLink}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (parsingFileId === file.id) return;
+                                      if (file.type === 'folder') handleOpenFolder(file);
+                                      else handleOpenFile(file);
+                                    }}
+                                  >
+                                    {file.name}
+                                  </button>
                                   {parsingFileId === file.id && <span style={{ marginLeft: 8, fontSize: 11, color: '#2d72d2', fontWeight: 500 }}>Parsing…</span>}
+                                  {file.pinned && (
+                                    <span className={styles.pdRowPin} title="Pinned to project">
+                                      {renderIconByName('pin', 13, '#2d72d2')}
+                                    </span>
+                                  )}
                                   <button
                                     title={file.pinned ? 'Unfavorite' : 'Favorite'}
                                     className={`${styles.pdRowStar}${file.pinned ? ` ${styles.pdRowStarActive}` : ''}`}
@@ -1262,6 +1481,44 @@ export default function ProjectDetailView({
             </>
           )}
 
+          {/* ══ SECTION: FAVORITES ══ */}
+          {sidebarSection === 'favorites' && (
+            <>
+              <div className={styles.pdMainToolbar}><h2 className={styles.pdMainTitle}>Favorites</h2></div>
+              <div className={styles.pdFilesScroll}>
+                {pinnedFiles.length === 0 ? (
+                  <div className={styles.pdFilesEmpty}>
+                    <SidebarIcon type="favorites" />
+                    <div style={{ marginTop: 8 }}>No favorites yet</div>
+                    <div style={{ fontSize: 13, marginTop: 4, color: 'var(--ws-text-tertiary)' }}>Star a folder or item to add it here.</div>
+                  </div>
+                ) : (
+                  <table className={styles.pdFilesTable}>
+                    <thead><tr><th>Name</th><th>Last updated</th><th>Type</th></tr></thead>
+                    <tbody>
+                      {pinnedFiles.map(f => {
+                        const open = () => { if (f.type === 'folder') { setSidebarSection('files'); handleOpenFolder(f); } else handleOpenFile(f); };
+                        return (
+                          <tr key={f.id} className={styles.pdFileRow} onDoubleClick={open}>
+                            <td>
+                              <div className={styles.pdFileName}>
+                                <FileTypeIcon type={f.type} metadata={f.metadata} />
+                                <OrphanIndicator file={f} />
+                                <button type="button" className={styles.pdFileNameLink} onClick={open}>{f.name}</button>
+                              </div>
+                            </td>
+                            <td>{formatDate(f.updated_at)}</td>
+                            <td>{f.type}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </>
+          )}
+
           {/* ══ SECTION: AUTOSAVED ══ */}
           {sidebarSection === 'autosaved' && (
             <>
@@ -1281,82 +1538,6 @@ export default function ProjectDetailView({
                     <tbody>
                       {sectionFiles.map(f => (
                         <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} /><OrphanIndicator file={f} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td>{f.type}</td></tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            </>
-          )}
-
-          {/* ══ SECTION: REFERENCES (overview) ══ */}
-          {sidebarSection === 'references' && (
-            <>
-              <div className={styles.pdMainToolbar}><h2 className={styles.pdMainTitle}>References</h2></div>
-              <div className={styles.pdFilesScroll} style={{ padding: 24 }}>
-                <p style={{ fontSize: 14, color: 'var(--ws-text-secondary)', marginBottom: 20 }}>
-                  References are files that flow into this project from other sources. They help track data lineage and dependencies.
-                </p>
-                <div style={{ display: 'flex', gap: 16 }}>
-                  <div onClick={() => setSidebarSection('file-refs')} style={{ flex: 1, padding: 20, background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border)', borderRadius: 6, cursor: 'pointer' }}>
-                    <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)', marginBottom: 4 }}>File references</div>
-                    <div style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>Files that flow into this project</div>
-                  </div>
-                  <div onClick={() => setSidebarSection('ext-refs')} style={{ flex: 1, padding: 20, background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border)', borderRadius: 6, cursor: 'pointer' }}>
-                    <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)', marginBottom: 4 }}>External references</div>
-                    <div style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>External URLs and resources</div>
-                  </div>
-                </div>
-              </div>
-            </>
-          )}
-
-          {/* ══ SECTION: FILE REFS ══ */}
-          {sidebarSection === 'file-refs' && (
-            <>
-              <div className={styles.pdMainToolbar}><h2 className={styles.pdMainTitle}>File references</h2></div>
-              <div className={styles.pdFilesScroll}>
-                {sectionLoading ? (
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 60, gap: 10, color: 'var(--ws-text-secondary)' }}><div className={styles.spinner} /> Loading…</div>
-                ) : sectionFiles.length === 0 ? (
-                  <div className={styles.pdFilesEmpty}>
-                    <SidebarIcon type="refs" />
-                    <div style={{ marginTop: 8 }}>No file references</div>
-                    <div style={{ fontSize: 13, marginTop: 4, color: 'var(--ws-text-tertiary)' }}>Files that flow into this project from other locations will appear here.</div>
-                  </div>
-                ) : (
-                  <table className={styles.pdFilesTable}>
-                    <thead><tr><th>Name</th><th>Last updated</th><th>Source</th></tr></thead>
-                    <tbody>
-                      {sectionFiles.map(f => (
-                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} /><OrphanIndicator file={f} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td style={{ color: 'var(--ws-text-tertiary)' }}>{f.source_id || '—'}</td></tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            </>
-          )}
-
-          {/* ══ SECTION: EXTERNAL REFS ══ */}
-          {sidebarSection === 'ext-refs' && (
-            <>
-              <div className={styles.pdMainToolbar}><h2 className={styles.pdMainTitle}>External references</h2></div>
-              <div className={styles.pdFilesScroll}>
-                {sectionLoading ? (
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 60, gap: 10, color: 'var(--ws-text-secondary)' }}><div className={styles.spinner} /> Loading…</div>
-                ) : sectionFiles.length === 0 ? (
-                  <div className={styles.pdFilesEmpty}>
-                    <SidebarIcon type="refs" />
-                    <div style={{ marginTop: 8 }}>No external references</div>
-                    <div style={{ fontSize: 13, marginTop: 4, color: 'var(--ws-text-tertiary)' }}>External links and resources added to this project will appear here.</div>
-                  </div>
-                ) : (
-                  <table className={styles.pdFilesTable}>
-                    <thead><tr><th>Name</th><th>URL</th><th>Added</th></tr></thead>
-                    <tbody>
-                      {sectionFiles.map(f => (
-                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type="link" />{f.name}</div></td><td><a href={f.url} target="_blank" rel="noreferrer" style={{ color: '#2d72d2' }}>{f.url || '—'}</a></td><td>{formatDateShort(f.created_at)}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -1403,18 +1584,72 @@ export default function ProjectDetailView({
           )}
         </div>
 
-        {/* ── Overview sidebar (right) ── */}
+        {/* ── Overview sidebar (right) — nav rail + content pane ── */}
         {showOverview && (
-          <aside className={styles.pdOverview}>
+          <aside className={styles.pdOverview} data-keep-selection>
+            {/* Navigation sub-rail: Overview · Access · Activity */}
+            <nav className={styles.swRail}>
+              {([
+                { id: 'overview', icon: 'info-sign', label: 'Overview' },
+                { id: 'access', icon: 'lock', label: 'Access' },
+                { id: 'activity', icon: 'feed', label: 'Activity' },
+              ] as const).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  title={t.label}
+                  aria-label={t.label}
+                  className={`${styles.swRailBtn} ${detailTab === t.id ? styles.swRailBtnActive : ''}`}
+                  onClick={() => setDetailTab(t.id)}
+                >
+                  {renderIconByName(t.icon, 15, 'currentColor')}
+                </button>
+              ))}
+            </nav>
+
+            <div className={styles.pdOverviewContent}>
             <div className={styles.pdOverviewHeader}>
               <span className={styles.pdOverviewTitle}>
-                <svg className={styles.pdOverviewTitleIcon} viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M8 5v1M8 8v3" strokeWidth="1.5" stroke="currentColor" /></svg>
-                Overview
+                {renderIconByName(detailTab === 'overview' ? 'info-sign' : detailTab === 'access' ? 'lock' : 'feed', 15, '#2d72d2')}
+                {detailTab === 'overview' ? 'Overview' : detailTab === 'access' ? 'Access' : 'Activity'}
               </span>
               <button className={styles.pdOverviewClose} onClick={() => setShowOverview(false)}>✕</button>
             </div>
+            {detailTab === 'access' ? (
+              selectedFile ? (
+                <ArtifactAccessPanel
+                  key={`${selectedFile.id}:${detailRefreshKey}`}
+                  fileId={selectedFile.id}
+                  fileType={selectedFile.type}
+                  onManageRoles={() => { setShareInitialTab('access'); setShareTarget({ id: selectedFile.id, name: selectedFile.name, type: selectedFile.type }); }}
+                />
+              ) : (
+                <div className={styles.pdOverviewEmpty}>Select an item to view its access.</div>
+              )
+            ) : detailTab === 'activity' ? (
+              selectedFile ? (
+                <ArtifactActivityPanel
+                  key={`${selectedFile.id}:${detailRefreshKey}`}
+                  fileId={selectedFile.id}
+                  fileType={selectedFile.type}
+                  name={selectedFile.name}
+                />
+              ) : (
+                <div className={styles.pdOverviewEmpty}>Select an item to view its activity.</div>
+              )
+            ) : selectedFile ? (
+              <FileOverviewPane
+                key={selectedFile.id}
+                file={selectedFile}
+                project={project}
+                folderPath={folderPath}
+                userId={userId}
+                onMetaSaved={(id, patch) => setFiles((prev) => prev.map((x) => (x.id === id ? { ...x, metadata: { ...(x.metadata ?? {}), ...patch } } : x)))}
+              />
+            ) : (
+            <>
             <div className={styles.pdOverviewName}>
-              <svg className={styles.pdOverviewNameIcon} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="3" width="12" height="12" rx="2" /><path d="M3 7h12" /></svg>
+              <span style={{ display: 'inline-flex', flexShrink: 0 }}>{renderIconByName('projects', 18, '#E8A838')}</span>
               <span className={styles.pdOverviewNameText}>{project.name}</span>
             </div>
             <div className={styles.pdOverviewSection}>
@@ -1443,6 +1678,9 @@ export default function ProjectDetailView({
               <div className={styles.pdOverviewMetaRow}><span className={styles.pdOverviewMetaLabel}>Created</span><span className={styles.pdOverviewMetaValue} style={{ fontFamily: 'inherit' }}>{formatDateShort(project.created_at)}</span></div>
               <div className={styles.pdOverviewMetaRow}><span className={styles.pdOverviewMetaLabel}>Files</span><span className={styles.pdOverviewMetaValue} style={{ fontFamily: 'inherit' }}>{totalFiles}</span></div>
             </div>
+            </>
+            )}
+            </div>
           </aside>
         )}
       </div>
@@ -1455,6 +1693,47 @@ export default function ProjectDetailView({
           file={contextMenu.file}
           onAction={handleContextAction}
           onClose={() => setContextMenu(null)}
+        />
+      )}
+
+      {/* ── Move / Share modals (from the context menu) ── */}
+      {moveTarget && (
+        <MoveArtifactModal
+          userId={userId}
+          fileId={moveTarget.id}
+          name={moveTarget.name}
+          fileType={moveTarget.type}
+          onMoved={() => fetchFiles(currentParentId)}
+          onClose={() => setMoveTarget(null)}
+        />
+      )}
+      {shareTarget && (
+        <ShareResourceModal
+          fileId={shareTarget.id}
+          name={shareTarget.name}
+          fileType={shareTarget.type}
+          initialTab={shareInitialTab}
+          onClose={() => { setShareTarget(null); setShareInitialTab(undefined); setDetailRefreshKey((k) => k + 1); }}
+        />
+      )}
+
+      {webLinkOpen && (
+        <NewWebLinkModal
+          onCancel={() => setWebLinkOpen(false)}
+          onCreate={handleCreateWebLink}
+        />
+      )}
+
+      {uploadOpen && (
+        <UploadFilesModal
+          staged
+          onCancel={() => setUploadOpen(false)}
+          onFiles={(files) => { setUploadOpen(false); uploadFiles(files); }}
+          onStagedUpload={(p) => {
+            setUploadOpen(false);
+            if (p.kind === 'media-set') createMediaSet({ files: p.files, schemaLabel: p.schemaLabel, multimodal: p.multimodal });
+            else createUnstructuredDataset({ files: p.files });
+          }}
         />
       )}
 

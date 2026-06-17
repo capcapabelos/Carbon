@@ -15,7 +15,7 @@
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   color: #3b82f6;
@@ -40,8 +40,8 @@
   width: 1180px;
   max-width: calc(100vw - 32px);
   background: var(--ws-bg-elevated);
-  border: 1px solid var(--ws-border-strong);
-  border-radius: 6px;
+  border: 1px solid var(--ws-text-tertiary);
+  border-radius: 4px;
   box-shadow:
     0 12px 32px -8px rgba(0, 0, 0, 0.18),
     0 4px 12px -4px rgba(0, 0, 0, 0.12);
@@ -57,7 +57,7 @@
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--ws-border-subtle);
+  border-bottom: 1px solid var(--ws-text-tertiary);
   background: var(--ws-bg-elevated);
 }
 
@@ -106,7 +106,7 @@
   padding: 4px 0;
   flex: 0 0 280px;
   overflow-y: auto;
-  border-right: 1px solid var(--ws-border-subtle);
+  border-right: 1px solid var(--ws-text-tertiary);
   min-height: 0;
 }
 
@@ -242,7 +242,7 @@
 .miniTableWrap {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--ws-border-subtle);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   overflow: hidden;
@@ -253,7 +253,7 @@
   align-items: center;
   gap: 6px;
   padding: 5px 10px;
-  border-bottom: 1px solid var(--ws-border-subtle);
+  border-bottom: 1px solid var(--ws-text-tertiary);
   background: var(--ws-bg);
   font-size: 11px;
   font-weight: 500;
@@ -284,7 +284,7 @@
 .miniTable thead th {
   text-align: left;
   padding: 6px 10px;
-  border-bottom: 1px solid var(--ws-border-subtle);
+  border-bottom: 1px solid var(--ws-text-tertiary);
   background: var(--ws-bg-subtle);
   font-weight: 500;
   white-space: nowrap;
@@ -306,7 +306,7 @@
 
 .miniTable tbody td {
   padding: 5px 10px;
-  border-bottom: 1px solid var(--ws-border-subtle);
+  border-bottom: 1px solid var(--ws-text-tertiary);
   white-space: nowrap;
 }
 .miniTable tbody tr:last-child td { border-bottom: none; }

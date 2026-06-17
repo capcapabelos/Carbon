@@ -7,6 +7,7 @@ import { FileTypeIcon } from '../projects/FileTypeIcon';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import TypeBadge from '@/components/workspace/shared/TypeBadge';
 import styles from './addDataModal.module.css';
+import { renderPreviewCell } from './previewCell';
 
 interface SchemaColumn { name: string; type: string; nullable: boolean }
 
@@ -34,8 +35,18 @@ interface DatasetRowItem {
   data: Record<string, any>;
 }
 
-const SELECTABLE_TYPES = new Set(['dataset']);
+// A media set / unstructured dataset is imported "as a dataset" — it has its
+// own first-class, vetted kind and a backing dataset (project_files.source_id =
+// datasets.id), so the canvas treats it like any data source.
+const FILE_BACKED_TYPES = new Set(['media_set', 'unstructured_dataset']);
+const SELECTABLE_TYPES = new Set(['dataset', ...FILE_BACKED_TYPES]);
 const NAVIGABLE_TYPES = new Set(['folder', 'project']);
+
+const TYPE_LABEL: Record<string, string> = {
+  dataset: 'Dataset',
+  media_set: 'Media set',
+  unstructured_dataset: 'Raw dataset',
+};
 
 function fmtNum(n: number | null | undefined): string {
   if (n == null) return '—';
@@ -60,11 +71,6 @@ function fmtDate(iso: string | null | undefined): string {
   } catch { return '—'; }
 }
 
-function renderCell(v: unknown): string {
-  if (v === null || v === undefined) return '';
-  if (typeof v === 'object') return JSON.stringify(v);
-  return String(v);
-}
 
 export interface SelectedDataset {
   /** project_files.id — the satellite key. Used as the canvas node id and
@@ -267,11 +273,18 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
 
   const enrichWithDataset = useCallback((base: SelectedDataset): SelectedDataset => {
     const ds = datasetByFileId.get(base.id);
-    if (!ds) return base;
+    // File-backed artifacts are intermediate-serviced, so they're absent from
+    // the (intermediate-filtered) dataset cache — fall back to the backing
+    // datasets.id, which the create flow stamped on BOTH project_files.source_id
+    // and metadata.dataset_id (so browse and search both resolve).
+    const datasetId = ds?.id ?? (FILE_BACKED_TYPES.has(base.type)
+      ? (base.sourceId || (base.metadata?.dataset_id as string | undefined) || undefined)
+      : undefined);
+    if (!ds && !datasetId) return base;
     return {
       ...base,
-      datasetId: ds.id,
-      columnCount: typeof ds.column_count === 'number' ? ds.column_count : undefined,
+      datasetId,
+      columnCount: typeof ds?.column_count === 'number' ? ds.column_count : undefined,
     };
   }, [datasetByFileId]);
 
@@ -299,7 +312,7 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
   const addAllVisible = useCallback(() => {
     if (isInSearch) {
       for (const r of searchResults) {
-        if (r.type === 'dataset' && !isExcluded({ id: r.id, sourceId: r.sourceId }) && !cart.has(r.id)) {
+        if (SELECTABLE_TYPES.has(r.type) && !isExcluded({ id: r.id, sourceId: r.sourceId }) && !cart.has(r.id)) {
           addToCart(searchResultToSelected(r));
         }
       }
@@ -307,7 +320,7 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
     }
     if (!navProjectId) return;
     for (const f of files) {
-      if (f.type === 'dataset' && !isExcluded({ id: f.id, sourceId: f.source_id }) && !cart.has(f.id)) {
+      if (SELECTABLE_TYPES.has(f.type) && !isExcluded({ id: f.id, sourceId: f.source_id }) && !cart.has(f.id)) {
         addToCart(fileToSelected(f));
       }
     }
@@ -338,7 +351,7 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
   // FK, so we look up that direction. (Sending project_files.id as
   // datasetId yields 404 — datasetId expects datasets.id.)
   const highlightedFileId = useMemo<string | null>(() => {
-    if (!highlightedItem || highlightedItem.type !== 'dataset') return null;
+    if (!highlightedItem || !SELECTABLE_TYPES.has(highlightedItem.type)) return null;
     return highlightedItem.id;
   }, [highlightedItem]);
 
@@ -346,6 +359,31 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
     if (!highlightedFileId) return null;
     return datasetByFileId.get(highlightedFileId) ?? null;
   }, [highlightedFileId, datasetByFileId]);
+
+  // File-backed artifacts (media set / unstructured dataset) are absent from the
+  // intermediate-filtered dataset cache — resolve them on demand by file_id (an
+  // unfiltered lookup) so the About / Preview panels light up.
+  useEffect(() => {
+    if (!highlightedItem || !FILE_BACKED_TYPES.has(highlightedItem.type)) return;
+    if (datasetByFileId.has(highlightedItem.id)) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await fetch(`/api/datasets?fileId=${encodeURIComponent(highlightedItem.id)}`, { cache: 'no-store' });
+        if (!r.ok) return;
+        const d = await r.json();
+        const ds: DatasetRecord | undefined = d?.dataset;
+        if (cancelled || !ds?.file_id) return;
+        setDatasetByFileId((prev) => {
+          if (prev.has(ds.file_id)) return prev;
+          const next = new Map(prev);
+          next.set(ds.file_id, ds);
+          return next;
+        });
+      } catch { /* About falls back to file metadata */ }
+    })();
+    return () => { cancelled = true; };
+  }, [highlightedItem, datasetByFileId]);
 
   // ── Reset to About when highlight changes ──
   useEffect(() => {
@@ -474,12 +512,12 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
     item: { id: string; name: string; type: string; metadata?: any; sourceId?: string | null },
     onActivate: () => void,
   ) => {
-    const isDataset = item.type === 'dataset';
+    const isSelectableType = SELECTABLE_TYPES.has(item.type);
     const navigable = NAVIGABLE_TYPES.has(item.type);
-    const supportedType = isDataset || navigable;
-    const excluded = isDataset && isExcluded({ id: item.id, sourceId: item.sourceId });
+    const supportedType = isSelectableType || navigable;
+    const excluded = isSelectableType && isExcluded({ id: item.id, sourceId: item.sourceId });
     const inCart = isInCart(item.id);
-    const selectable = isDataset && !excluded;
+    const selectable = isSelectableType && !excluded;
     const isHighlight = highlightId === item.id;
     const isOpaque = !supportedType || excluded;
 
@@ -500,7 +538,7 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
         onClick={() => {
           if (!supportedType || excluded) return;
           if (navigable) onActivate();
-          else if (isDataset) setHighlightId(item.id);
+          else if (isSelectableType) setHighlightId(item.id);
         }}
         role={supportedType && !excluded ? 'button' : undefined}
         aria-disabled={isOpaque || undefined}
@@ -630,11 +668,11 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
 
           {/* CENTER — detail */}
           <section className={styles.center}>
-            {highlightedItem && highlightedItem.type === 'dataset' ? (
+            {highlightedItem && SELECTABLE_TYPES.has(highlightedItem.type) ? (
               <div className={styles.centerInner}>
                 <header className={styles.centerHeader}>
                   <span className={styles.centerHeaderIcon}>
-                    <FileTypeIcon type="dataset" metadata={highlightedItem.metadata} size={16} />
+                    <FileTypeIcon type={highlightedItem.type} metadata={highlightedItem.metadata} size={16} />
                   </span>
                   <span className={styles.centerHeaderTitle} title={highlightedItem.name}>
                     {highlightedItem.name}
@@ -683,7 +721,7 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
                 <div className={styles.detailEmptyIcon}>
                   {renderIconByName('th', 28, '#9ca3af')}
                 </div>
-                <div className={styles.detailEmptyText}>Select a dataset to view details</div>
+                <div className={styles.detailEmptyText}>Select an item to view details</div>
               </div>
             )}
           </section>
@@ -698,7 +736,7 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
                 {cartArray.map((d) => (
                   <div key={d.id} className={styles.cartItem}>
                     <span className={styles.cartIcon}>
-                      <FileTypeIcon type="dataset" metadata={d.metadata} size={14} />
+                      <FileTypeIcon type={d.type} metadata={d.metadata} size={14} />
                     </span>
                     <span className={styles.cartName} title={d.name}>{d.name}</span>
                     <button
@@ -753,7 +791,7 @@ function AboutPanel({
   const display = dataset?.display_name || dataset?.name || file.name;
   const rows: Array<{ label: string; value: React.ReactNode }> = [
     { label: 'Name', value: display },
-    { label: 'Type', value: 'Dataset' },
+    { label: 'Type', value: TYPE_LABEL[file.type] || 'Dataset' },
     { label: 'Project', value: file.projectName || '—' },
   ];
 
@@ -901,7 +939,7 @@ function PreviewPanel({
                     <td className={styles.previewTdNum}>{(row.row_index ?? idx) + 1}</td>
                     {columns.map((col) => (
                       <td key={col.name} className={styles.previewTd}>
-                        {renderCell(row.data[col.name])}
+                        {renderPreviewCell(row.data[col.name])}
                       </td>
                     ))}
                   </tr>

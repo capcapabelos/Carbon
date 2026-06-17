@@ -22,7 +22,7 @@
   height: 48px;
   padding: 0 14px;
   background: var(--ws-bg-elevated);
-  border-bottom: 1px solid var(--ws-border-strong);
+  border-bottom: 1px solid var(--ws-text-tertiary);
   flex-shrink: 0;
 }
 
@@ -33,7 +33,7 @@
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   font-size: 12.5px;
   font-weight: 500;
@@ -75,7 +75,7 @@
   align-items: center;
   gap: 6px;
   padding: 3px 8px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   height: 28px;
@@ -114,7 +114,7 @@
   gap: 5px;
   padding: 5px 10px;
   border-radius: 4px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   background: var(--ws-bg-elevated);
   color: var(--ws-text);
   font-size: 12px;
@@ -173,7 +173,7 @@
   gap: 5px;
   padding: 5px 10px;
   border-radius: 4px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   background: var(--ws-bg-elevated);
   color: var(--ws-text);
   font-size: 12px;
@@ -209,7 +209,7 @@
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   font-size: 12px;
@@ -233,7 +233,7 @@
 .widget {
   background: var(--ws-bg-elevated);
   border: 1px solid #93c5fd;
-  border-radius: 6px;
+  border-radius: 4px;
   box-shadow: 0 1px 3px var(--ws-shadow);
 }
 
@@ -243,7 +243,7 @@
   gap: 8px;
   padding: 8px 12px 8px 14px;
   background: var(--ws-bg-subtle);
-  border-bottom: 1px solid var(--ws-border-strong);
+  border-bottom: 1px solid var(--ws-text-tertiary);
 }
 
 .widgetTitle {
@@ -303,7 +303,7 @@
   justify-content: flex-end;
   gap: 8px;
   padding: 10px 14px;
-  border-top: 1px solid var(--ws-border-subtle);
+  border-top: 1px solid var(--ws-text-tertiary);
   background: var(--ws-bg-subtle);
 }
 
@@ -324,7 +324,7 @@
   padding: 5px 14px;
   background: var(--ws-bg-elevated);
   color: var(--ws-text);
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   font-size: 12px;
   cursor: pointer;
@@ -426,7 +426,7 @@
 .input {
   width: 100%;
   padding: 6px 10px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   font-size: 12.5px;
@@ -451,7 +451,7 @@
   width: 100%;
   min-height: 56px;
   padding: 8px 10px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
@@ -480,7 +480,7 @@
   min-width: 180px;
   max-width: 240px;
   padding: 6px 8px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   font-size: 12px;
@@ -521,7 +521,7 @@
 .colLitToggle {
   display: inline-flex;
   flex: 0 0 auto;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   overflow: hidden;
   background: var(--ws-bg-elevated);
@@ -582,7 +582,7 @@
   gap: 6px;
   padding: 4px 6px;
   min-height: 32px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   align-items: center;
@@ -620,7 +620,7 @@
   align-items: center;
   gap: 4px;
   padding: 3px 8px;
-  border: 1px dashed var(--ws-border-strong);
+  border: 1px dashed var(--ws-text-tertiary);
   border-radius: 3px;
   background: transparent;
   color: var(--ws-text-secondary);
@@ -644,7 +644,7 @@
   max-height: 220px;
   overflow-y: auto;
   background: var(--ws-bg-elevated);
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   box-shadow: 0 8px 22px var(--ws-shadow-heavy);
   padding: 4px;
@@ -701,7 +701,7 @@
 .btnWidgetApply:disabled {
   background: var(--ws-bg-subtle);
   color: var(--ws-text-quaternary);
-  border-color: var(--ws-border-strong);
+  border-color: var(--ws-text-tertiary);
   cursor: not-allowed;
 }
 
@@ -712,7 +712,7 @@
   padding: 10px 12px;
   border: 1px solid rgba(139, 92, 246, 0.35);
   background: rgba(139, 92, 246, 0.06);
-  border-radius: 6px;
+  border-radius: 4px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -771,7 +771,7 @@
 .btnGenerateGo:disabled {
   background: var(--ws-bg-subtle);
   color: var(--ws-text-quaternary);
-  border-color: var(--ws-border-strong);
+  border-color: var(--ws-text-tertiary);
   cursor: not-allowed;
 }
 
@@ -781,7 +781,7 @@
   justify-content: center;
   width: 30px;
   height: 30px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   background: var(--ws-bg-elevated);
   color: var(--ws-text-secondary);
   border-radius: 4px;
@@ -836,7 +836,7 @@
 
 .preview {
   margin-top: 14px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   overflow: hidden;
   background: var(--ws-bg-elevated);
@@ -847,7 +847,7 @@
   font-size: 11px;
   color: var(--ws-text-secondary);
   background: var(--ws-bg-subtle);
-  border-bottom: 1px solid var(--ws-border-strong);
+  border-bottom: 1px solid var(--ws-text-tertiary);
 }
 
 .previewTableWrap {
@@ -869,8 +869,8 @@
   top: 0;
   z-index: 1;
   background: var(--ws-bg);
-  border-bottom: 1px solid var(--ws-border-strong);
-  border-right: 1px solid var(--ws-border-subtle);
+  border-bottom: 1px solid var(--ws-text-tertiary);
+  border-right: 1px solid var(--ws-text-tertiary);
   text-align: left;
   padding: 6px 10px;
   font-weight: 500;
@@ -896,8 +896,8 @@
 
 .previewTd {
   padding: 5px 10px;
-  border-bottom: 1px solid var(--ws-border-subtle);
-  border-right: 1px solid var(--ws-border-subtle);
+  border-bottom: 1px solid var(--ws-text-tertiary);
+  border-right: 1px solid var(--ws-text-tertiary);
   color: var(--ws-text);
   white-space: nowrap;
   max-width: 280px;
@@ -929,7 +929,7 @@
   align-items: center;
   gap: 8px;
   padding: 26px 16px;
-  border: 1px dashed var(--ws-border-strong);
+  border: 1px dashed var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-subtle);
   color: var(--ws-text-tertiary);
@@ -957,7 +957,7 @@
   align-items: center;
   gap: 6px;
   padding: 6px 14px;
-  border: 1px dashed var(--ws-border-strong);
+  border: 1px dashed var(--ws-text-tertiary);
   border-radius: 999px;
   background: transparent;
   color: var(--ws-text-secondary);
@@ -1006,7 +1006,7 @@
   border: 1px solid #fecaca;
   background: #fef2f2;
   color: #b91c1c;
-  border-radius: 6px;
+  border-radius: 4px;
   font-size: 12.5px;
   line-height: 1.5;
 }
@@ -1051,7 +1051,7 @@
 
 .aggListEmpty {
   padding: 10px 12px;
-  border: 1px dashed var(--ws-border);
+  border: 1px dashed var(--ws-text-tertiary);
   border-radius: 4px;
   font-size: 12px;
   color: var(--ws-text-tertiary);
@@ -1063,7 +1063,7 @@
   flex-direction: column;
   gap: 6px;
   padding: 8px 10px;
-  border: 1px solid var(--ws-border);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
 }
@@ -1132,7 +1132,7 @@
   align-items: center;
   gap: 4px;
   padding: 5px 10px;
-  border: 1px dashed var(--ws-border-strong);
+  border: 1px dashed var(--ws-text-tertiary);
   border-radius: 4px;
   background: transparent;
   color: var(--ws-text-secondary);
@@ -1163,7 +1163,7 @@
 
 .aggPercentileChip {
   padding: 3px 8px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 3px;
   background: var(--ws-bg-elevated);
   color: var(--ws-text-secondary);
@@ -1189,7 +1189,7 @@
 .aggPercentileCustom {
   width: 80px;
   padding: 4px 8px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 3px;
   background: var(--ws-bg-elevated);
   font-size: 11.5px;
@@ -1231,7 +1231,7 @@
  * search bar above. */
 .insertionSearchBody {
   padding: 12px 14px 8px 14px;
-  border-top: 1px solid var(--ws-border);
+  border-top: 1px solid var(--ws-text-tertiary);
   max-height: 60vh;
   overflow-y: auto;
 }
@@ -1290,7 +1290,7 @@
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 3px;
   background: var(--ws-bg-elevated);
   font-family: 'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace;
@@ -1321,7 +1321,7 @@
   width: 30px;
   height: 17px;
   border-radius: 9px;
-  background: var(--ws-border-strong);
+  background: var(--ws-text-tertiary);
   transition: background 0.14s;
   flex: none;
 }
@@ -1378,7 +1378,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   padding: 6px;
   background: var(--ws-bg-elevated);
@@ -1420,7 +1420,7 @@
   gap: 6px;
   padding: 4px 6px;
   min-height: 32px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   background: var(--ws-bg-elevated);
   align-items: center;

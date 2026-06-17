@@ -45,25 +45,55 @@ import type { WidgetState } from '@/lib/pipelines/transformSpecs';
 import type { JoinSpec } from '@/lib/pipelines/joinSpec';
 import type { SplitSpec } from '@/lib/pipelines/splitSpec';
 
-interface TpRow {
+export interface TpRow {
   id: string;
   source_dataset_id: string | null;
   source_dataset_right: string | null;
   output_dataset_id: string | null;
   output_branch: string | null;
   widget_snapshot: unknown;
+  status: string | null;
 }
 
 type ReapplyStatus = 'success' | 'error' | 'skipped';
 
-interface Artifact {
+/** Minimal context the re-apply closures need — shared by the model-
+ *  downstream pass and the checkpoint pre-pass. */
+export interface ReapplyCtx {
+  pipelineId: string;
+  workspaceId: string;
+  appliedBy: string;
+}
+
+export interface ReapplyArtifact {
   key: string;
+  /** Canvas node id(s) this artifact maps to (`transform_path_<id>` /
+   *  `pipeline_join_<id>` / `pipeline_split_<pipelineId>_<sourceId>`) — lets
+   *  the checkpoint pre-pass select artifacts to re-materialise by node id. */
+  nodeIds: string[];
   sources: string[];
   outputs: string[];
+  /** Last-applied status of the producing transform_paths row — the
+   *  checkpoint resume gate only reuses rows from a clean ('success') apply. */
+  status: string | null;
   /** 'success' materialised; 'error' = authoring failure (compile/schema
    *  drift) persisted on the row, deploy continues; 'skipped' = nothing to
    *  re-run. Infra failures throw and propagate (fail the deploy). */
   reapply: () => Promise<ReapplyStatus>;
+}
+
+/** Load every transform_paths row for a pipeline. Shared so the model-
+ *  downstream pass and the checkpoint pre-pass read the same source. */
+export async function loadTransformPathRows(pipelineId: string): Promise<TpRow[]> {
+  return workerDb.withClient(async (client) => {
+    const r = await client.query<TpRow>(
+      `SELECT id, source_dataset_id, source_dataset_right,
+              output_dataset_id, output_branch, widget_snapshot, status
+         FROM transform_paths WHERE pipeline_id = $1`,
+      [pipelineId],
+    );
+    return r.rows;
+  });
 }
 
 export interface ReapplyArgs {
@@ -76,25 +106,21 @@ export interface ReapplyArgs {
   isCancelled: () => Promise<boolean>;
 }
 
-export async function runModelDownstreamReapply(args: ReapplyArgs): Promise<{ reapplied: number }> {
-  if (args.modelOutputIds.length === 0) return { reapplied: 0 };
+export async function runModelDownstreamReapply(args: ReapplyArgs): Promise<{ reapplied: number; reappliedNodeIds: string[] }> {
+  if (args.modelOutputIds.length === 0) return { reapplied: 0, reappliedNodeIds: [] };
 
-  const rows = await workerDb.withClient(async (client) => {
-    const r = await client.query<TpRow>(
-      `SELECT id, source_dataset_id, source_dataset_right,
-              output_dataset_id, output_branch, widget_snapshot
-         FROM transform_paths WHERE pipeline_id = $1`,
-      [args.pipelineId],
-    );
-    return r.rows;
-  });
-  if (rows.length === 0) return { reapplied: 0 };
+  const rows = await loadTransformPathRows(args.pipelineId);
+  if (rows.length === 0) return { reapplied: 0, reappliedNodeIds: [] };
 
-  const artifacts = buildArtifacts(rows, args);
+  const artifacts = buildReapplyArtifacts(rows, args);
   const scoped = scopeDownstreamOfModels(artifacts, args.modelOutputIds);
-  if (scoped.length === 0) return { reapplied: 0 };
+  if (scoped.length === 0) return { reapplied: 0, reappliedNodeIds: [] };
 
   const order = topoOrder(scoped);
+  // Node ids the pass touched — the checkpoint pre-pass dedups against
+  // these so a checkpoint already refreshed downstream of a model isn't
+  // re-materialised a second time.
+  const reappliedNodeIds = order.flatMap((a) => a.nodeIds);
 
   let reapplied = 0;
   let authoringErrors = 0;
@@ -119,14 +145,17 @@ export async function runModelDownstreamReapply(args: ReapplyArgs): Promise<{ re
     { pipelineId: args.pipelineId, reapplied, authoringErrors, candidates: scoped.length },
     '[PipelineDeploy] model-downstream re-apply complete',
   );
-  return { reapplied };
+  return { reapplied, reappliedNodeIds };
 }
 
 /** Build the artifact graph from transform_paths rows. Split pairs
  *  (two rows sharing source_dataset_id, output_branch set) collapse to
- *  one artifact — applySplitPath re-materialises both branches. */
-function buildArtifacts(rows: TpRow[], args: ReapplyArgs): Artifact[] {
-  const artifacts: Artifact[] = [];
+ *  one artifact — applySplitPath re-materialises both branches. Each
+ *  artifact carries its canvas node id(s) so a caller can select by node.
+ *  Exported + ctx-only (no model specifics) so the checkpoint pre-pass
+ *  reuses the EXACT same row→apply mapping. */
+export function buildReapplyArtifacts(rows: TpRow[], ctx: ReapplyCtx): ReapplyArtifact[] {
+  const artifacts: ReapplyArtifact[] = [];
   const splitGroups = new Map<string, TpRow[]>();
 
   for (const row of rows) {
@@ -140,12 +169,14 @@ function buildArtifacts(rows: TpRow[], args: ReapplyArgs): Artifact[] {
     if (row.source_dataset_right) {
       artifacts.push({
         key: `tp:${row.id}`,
+        nodeIds: [`pipeline_join_${row.id}`],
         sources: [row.source_dataset_id, row.source_dataset_right].filter((s): s is string => !!s),
         outputs: row.output_dataset_id ? [row.output_dataset_id] : [],
+        status: row.status,
         reapply: async () => {
           const r = await applyJoinPath({
-            workspaceId: args.workspaceId,
-            appliedBy: args.appliedBy,
+            workspaceId: ctx.workspaceId,
+            appliedBy: ctx.appliedBy,
             transformPathId: row.id,
             spec: row.widget_snapshot as JoinSpec,
           });
@@ -156,14 +187,16 @@ function buildArtifacts(rows: TpRow[], args: ReapplyArgs): Artifact[] {
     }
     artifacts.push({
       key: `tp:${row.id}`,
+      nodeIds: [`transform_path_${row.id}`],
       sources: row.source_dataset_id ? [row.source_dataset_id] : [],
       outputs: row.output_dataset_id ? [row.output_dataset_id] : [],
+      status: row.status,
       reapply: async () => {
         const widgets = Array.isArray(row.widget_snapshot) ? (row.widget_snapshot as WidgetState[]) : [];
         if (widgets.length === 0) return 'skipped'; // no compiled stack → nothing to refresh
         const r = await applyTransformPath({
-          workspaceId: args.workspaceId,
-          appliedBy: args.appliedBy,
+          workspaceId: ctx.workspaceId,
+          appliedBy: ctx.appliedBy,
           transformPathId: row.id,
           widgets,
         });
@@ -177,13 +210,15 @@ function buildArtifacts(rows: TpRow[], args: ReapplyArgs): Artifact[] {
     const spec = pair[0]?.widget_snapshot as SplitSpec;
     artifacts.push({
       key: `split:${sourceId}`,
+      nodeIds: [`pipeline_split_${ctx.pipelineId}_${sourceId}`],
       sources: sourceId ? [sourceId] : [],
       outputs,
+      status: pair[0]?.status ?? null,
       reapply: async () => {
         const r = await applySplitPath({
-          workspaceId: args.workspaceId,
-          appliedBy: args.appliedBy,
-          pipelineId: args.pipelineId,
+          workspaceId: ctx.workspaceId,
+          appliedBy: ctx.appliedBy,
+          pipelineId: ctx.pipelineId,
           sourceDatasetId: sourceId,
           spec,
         });

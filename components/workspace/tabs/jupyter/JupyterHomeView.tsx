@@ -16,6 +16,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import type { Notebook } from '@/lib/notebooks/types';
 import NewNotebookDialog from './NewNotebookDialog';
 import styles from './jupyter.module.css';
@@ -27,12 +28,21 @@ interface JupyterHomeViewProps {
   userId: string;
   onOpen: (notebook: Notebook) => void;
   /** When true on mount, pop the New-notebook dialog immediately
-   *  (File ▸ New notebook arriving from an open notebook). */
+   *  (File ▸ New notebook arriving from an open notebook, OR the
+   *  +New auto-create deep-link). */
   autoCreate?: boolean;
   onAutoCreateConsumed?: () => void;
+  /** +New deepState seed — pre-populates the create dialog's destination
+   *  from the project/folder where +New was clicked. Forwarded to
+   *  NewNotebookDialog so it skips the favorite-location default. */
+  initialLocation?: { projectId: string; folderId: string | null; folderName: string | null };
+  /** Fired when the create dialog closes (created or cancelled) so the
+   *  parent can drop the +New seed — a later manual create then defaults
+   *  back to the favorite location. */
+  onCreateDialogClosed?: () => void;
 }
 
-export default function JupyterHomeView({ userId, onOpen, autoCreate, onAutoCreateConsumed }: JupyterHomeViewProps) {
+export default function JupyterHomeView({ userId, onOpen, autoCreate, onAutoCreateConsumed, initialLocation, onCreateDialogClosed }: JupyterHomeViewProps) {
   const [tab, setTab] = useState<HomeTab>('recents');
   const [notebooks, setNotebooks] = useState<Notebook[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -100,6 +110,7 @@ export default function JupyterHomeView({ userId, onOpen, autoCreate, onAutoCrea
 
   function handleCreated(nb: Notebook) {
     setDialogOpen(false);
+    onCreateDialogClosed?.();
     onOpen(nb);
   }
 
@@ -242,7 +253,8 @@ export default function JupyterHomeView({ userId, onOpen, autoCreate, onAutoCrea
       {dialogOpen && (
         <NewNotebookDialog
           userId={userId}
-          onClose={() => setDialogOpen(false)}
+          initialLocation={initialLocation}
+          onClose={() => { setDialogOpen(false); onCreateDialogClosed?.(); }}
           onCreated={handleCreated}
         />
       )}
@@ -298,7 +310,7 @@ function NotebookRow({
     >
       <div className={styles.notebookCell}>
         <span className={styles.notebookIcon}>
-          <img src="/logos/jupyter.svg" alt="" width={18} height={18} />
+          {renderIconByName('console', 18, '#F37726')}
         </span>
         <div className={styles.notebookInfo}>
           {renaming ? (

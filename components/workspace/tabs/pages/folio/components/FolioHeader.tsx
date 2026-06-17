@@ -50,7 +50,6 @@ export interface FolioHeaderProps {
   readOnly?: boolean;
   saveStatus: 'saved' | 'saving' | 'unsaved';
   editMode: 'editing' | 'viewing';
-  setShowShareModal: (v: boolean) => void;
   /** File ▸ Export as PDF / DOCX — opens the Notepad Export dialog. */
   onExport?: (format: 'pdf' | 'docx') => void;
 }
@@ -72,7 +71,6 @@ export const FolioHeader: React.FC<FolioHeaderProps> = ({
   readOnly,
   saveStatus,
   editMode,
-  setShowShareModal,
   onExport,
 }) => {
   const [renaming, setRenaming] = useState(false);
@@ -84,8 +82,8 @@ export const FolioHeader: React.FC<FolioHeaderProps> = ({
   return (
     <>
     <AppTopBar
-      icon="document"
-      iconColor="#FBBF24"
+      icon="page-layout"
+      iconColor="#2d72d2"
       onIconClick={onBack}
       content={
         <>
@@ -124,8 +122,7 @@ export const FolioHeader: React.FC<FolioHeaderProps> = ({
               onRestore={onRestore}
               extraFileItems={NOTEPAD_EXPORT_ITEMS}
               onAction={(id) => {
-                if (id === 'share') setShowShareModal(true);
-                else if (id === 'export-pdf') onExport?.('pdf');
+                if (id === 'export-pdf') onExport?.('pdf');
                 else if (id === 'export-docx') onExport?.('docx');
               }}
               leadingDivider
@@ -150,7 +147,7 @@ export const FolioHeader: React.FC<FolioHeaderProps> = ({
                   <button className={styles.statusBtn}>Actions <svg width={12} height={12} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M4 6l4 4 4-4" /></svg></button>
                 </>
               )}
-              <button className={styles.statusBtn} onClick={() => setShowShareModal(true)}>Share</button>
+              <button className={styles.statusBtn} onClick={() => doc.id && setSharing(true)}>Share</button>
             </div>
         </>
       }

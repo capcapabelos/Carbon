@@ -42,7 +42,18 @@ interface IntegracionesClientProps {
   initialView?: string;
   initialIntegrationId?: string | null;
   initialCredentialId?: string | null;
+  /** Deep-link: land SourceDetailView on this tab (e.g. 'edit-syncs'). */
+  initialDetailTab?: string | null;
+  /** Deep-link: auto-focus this sync (its project_files id) inside Edit syncs. */
+  initialFocusSyncId?: string | null;
   onViewChange?: (view: string, integrationId?: string | null, credentialId?: string | null) => void;
+  /** "Subir datos estáticos" overview card → open Pipeline Builder's create
+   *  flow. Provided by IntegrationsTab (inside the workspace shell); omitted on
+   *  the standalone route, where the card stays locked. */
+  onUploadStatic?: () => void;
+  /** "Generar datos de prueba" overview card → same create hand-off, opening
+   *  the Enter-data-manually editor. Same shell-only availability. */
+  onGenerateTestData?: () => void;
 }
 
 const MAIN_TABS: { id: ActiveView; label: string }[] = [
@@ -58,7 +69,11 @@ export default function IntegracionesClient({
   initialView,
   initialIntegrationId,
   initialCredentialId,
+  initialDetailTab,
+  initialFocusSyncId,
   onViewChange,
+  onUploadStatic,
+  onGenerateTestData,
 }: IntegracionesClientProps) {
   const { darkMode } = useDarkMode();
   const { isLoaded, user } = useUser();
@@ -69,7 +84,7 @@ export default function IntegracionesClient({
 
   // ── Navigation ──
   const canRestoreDeep = initialView === 'source-detail' && initialIntegrationId && initialCredentialId;
-  const safeInitialView = (initialView === 'overview' || initialView === 'sources') ? initialView as ActiveView
+  const safeInitialView = (initialView === 'overview' || initialView === 'sources' || initialView === 'new-source') ? initialView as ActiveView
     : canRestoreDeep ? 'source-detail' as ActiveView : 'overview';
 
   const [activeView, setActiveView] = useState<ActiveView>(safeInitialView);
@@ -98,8 +113,15 @@ export default function IntegracionesClient({
   );
 
   // Initial tab for SourceDetailView. `null` means "let it pick its default".
-  // Set by handleEditSource to deep-link straight to Connection settings.
-  const [detailInitialTab, setDetailInitialTab] = useState<'overview' | 'connection' | 'edit-syncs' | 'explore' | 'builds' | null>(null);
+  // Set by handleEditSource (→ Connection settings) or seeded from a deep-link
+  // (e.g. opening a sync file lands on 'edit-syncs').
+  const DETAIL_TABS = ['overview', 'connection', 'edit-syncs', 'explore', 'builds'] as const;
+  type DetailTabValue = typeof DETAIL_TABS[number];
+  const [detailInitialTab, setDetailInitialTab] = useState<DetailTabValue | null>(
+    canRestoreDeep && initialDetailTab && (DETAIL_TABS as readonly string[]).includes(initialDetailTab)
+      ? initialDetailTab as DetailTabValue
+      : null,
+  );
 
   // ── Report view changes upstream ──
   useEffect(() => {
@@ -528,14 +550,14 @@ export default function IntegracionesClient({
 
       {/* ── CONTENT ── */}
       <div className={styles.contentArea}>
-        {activeView === 'overview' && <ConnectionOverview recentSources={connectedSources} onNewSource={handleNewSource} onSelectSource={handleSelectExistingSource} />}
+        {activeView === 'overview' && <ConnectionOverview recentSources={connectedSources} onNewSource={handleNewSource} onSelectSource={handleSelectExistingSource} onUploadStatic={onUploadStatic} onGenerateTestData={onGenerateTestData} />}
         {activeView === 'sources' && <SourcesList sources={connectedSources} onNewSource={handleNewSource} onSelectSource={handleSelectExistingSource} onEditSource={handleEditSource} onMoveToTrash={handleMoveSourceToTrash} onDisconnect={handleDisconnect} />}
         {activeView === 'new-source' && <NewSourceSelector onBack={handleBackFromSelector} onSelectSource={handleSelectSourceType} hideHeader />}
         {activeView === 'setup-source' && selectedIntegration && (
           <SourceSetupWizard integration={selectedIntegration} onBack={handleBackFromSetup} onComplete={handleSetupComplete} userId={userId} oauthConnected={oauthConnected} resumeStep={resumeWizardStep} hideHeader />
         )}
         {activeView === 'source-detail' && selectedIntegration && sourceConfig && userId && (
-          <SourceDetailView integration={selectedIntegration} sourceConfig={sourceConfig} userId={userId} existingCredentialId={existingCredentialId} initialTab={detailInitialTab ?? undefined} onBack={handleBackFromDetail} onSyncComplete={() => statusData.refetch()} hideHeader onSubViewChange={setSubView} subView={subView} onCredentialIdChange={(cid) => setExistingCredentialId(cid)} />
+          <SourceDetailView integration={selectedIntegration} sourceConfig={sourceConfig} userId={userId} existingCredentialId={existingCredentialId} initialTab={detailInitialTab ?? undefined} initialFocusSyncId={canRestoreDeep ? initialFocusSyncId ?? null : null} onBack={handleBackFromDetail} onSyncComplete={() => statusData.refetch()} hideHeader onSubViewChange={setSubView} subView={subView} onCredentialIdChange={(cid) => setExistingCredentialId(cid)} />
         )}
       </div>
     </div>

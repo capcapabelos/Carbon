@@ -6,7 +6,7 @@
    ═══════════════════════════════════════════════════════════════════ */
 
 .root {
-  --gs-accent: #4999f7;
+  --gs-accent: #2d72d2;
   --gs-accent-contrast: #ffffff;
 
   position: absolute;
@@ -245,10 +245,12 @@
   background: var(--gs-accent);
   color: var(--gs-accent-contrast);
   border-color: var(--gs-accent);
+  font-weight: 600;
 }
 
 .actionBtnPrimary:hover {
-  filter: brightness(1.1);
+  background: #215db0;
+  border-color: #215db0;
 }
 
 .buttonRow {
@@ -291,7 +293,7 @@
   padding: 0 12px;
   border: 1px solid var(--ws-border-light);
   background: var(--ws-bg-elevated);
-  border-radius: 14px;
+  border-radius: 3px;
   font-family: inherit;
   font-size: 11px;
   font-weight: 500;
@@ -318,9 +320,9 @@
 }
 
 .layoutPillActive:hover:not(:disabled) {
-  background: var(--gs-accent);
+  background: #215db0;
   color: var(--gs-accent-contrast);
-  filter: brightness(1.1);
+  border-color: #215db0;
 }
 
 /* ─── Switch (Ogma-style) ──────────────────────────────────────── */

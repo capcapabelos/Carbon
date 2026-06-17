@@ -28,6 +28,7 @@ import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import MoveArtifactModal from '@/components/workspace/shared/MoveArtifactModal';
 import ConfirmDialog from '@/components/workspace/shared/ConfirmDialog';
 import { checkArtifactNameAvailable } from '@/lib/projects/nameAvailability';
+import { useCreateAutosave } from '@/lib/projects/useCreateAutosave';
 import { useArtifactTrash } from '@/lib/projects/useArtifactTrash';
 import { useWorkspaceRole } from '@/lib/hooks/useWorkspaceRole';
 
@@ -70,8 +71,8 @@ function restorePageNav(): FilterTab { try { const r = sessionStorage.getItem(PG
 // ============================================================================
 
 function PageDocIcon({ size = 18, style }: { size?: number; style?: React.CSSProperties }) {
-  const color = style?.color as string || '#FBBF24';
-  return <span style={style}>{renderIconByName('document', size, color)}</span>;
+  const color = style?.color as string || '#2d72d2';
+  return <span style={style}>{renderIconByName('page-layout', size, color)}</span>;
 }
 
 function FolderIcon16() {
@@ -143,6 +144,18 @@ export default function PageTab() {
   const [isCreating, setIsCreating] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<{ id: string; content: string } | null>(null);
 
+  // Autosave-on-hard-out: if the Save modal unmounts WITHOUT an explicit
+  // dismiss/save (tab close, navigating to another app), persist the draft to
+  // the chosen folder flagged is_autosaved. Gated on showSaveModal so it only
+  // captures a real in-flight Save draft.
+  const { markDone } = useCreateAutosave({
+    enabled: showSaveModal && newDocName.trim().length > 0 && !!selectedLocation?.projectId,
+    type: 'page',
+    name: newDocName,
+    projectId: selectedLocation?.projectId ?? null,
+    folderId: selectedLocation?.folderId ?? null,
+  });
+
   // Open doc / context menu
   const [openDoc, setOpenDoc] = useState<PageDocument | null>(null);
   // File ▸ Move — relocate the open notepad in Project & Files.
@@ -154,6 +167,10 @@ export default function PageTab() {
 
   // ── Handle deepState: open doc directly from ProjectDetailView ──
   const deepStateConsumed = useRef(false);
+  // ── Handle uniform `create` deepState: auto-pop the Save modal seeded with
+  //    the +New origin location (project + folder). One-shot so it doesn't
+  //    re-pop on re-render / restore / back-forward.
+  const createConsumed = useRef(false);
   useEffect(() => {
     const ds = (currentView as any)?.deepState;
     if (ds?.pageFileId && !deepStateConsumed.current && userId) {
@@ -234,12 +251,17 @@ export default function PageTab() {
   useEffect(() => { if (isLoaded && userId) fetchDocuments(); }, [isLoaded, userId, fetchDocuments]);
 
   // ── Open Save modal — default to the workspace favorite folder ──
-  const openSaveModal = useCallback((template?: { id: string; content: string }) => {
+  //    `seedLocation` overrides the favorite default (used by the +New
+  //    create-consumer so the doc lands where +New was clicked).
+  const openSaveModal = useCallback((
+    template?: { id: string; content: string },
+    seedLocation?: LocationSelection,
+  ) => {
     const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
     setNewDocName(`New Document - ${ts}`);
     setIsCreating(false);
     setSelectedTemplate(template || null);
-    setSelectedLocation(favorite ?? null);
+    setSelectedLocation(seedLocation ?? favorite ?? null);
     setShowSaveModal(true);
   }, [favorite]);
 
@@ -248,6 +270,44 @@ export default function PageTab() {
   useEffect(() => {
     if (showSaveModal && favorite && !selectedLocation) setSelectedLocation(favorite);
   }, [showSaveModal, favorite, selectedLocation]);
+
+  // ── +New create-consumer: auto-pop the Save modal seeded with the origin
+  //    location. Skips the favorite default; manual picker remains an override.
+  //    Resolves the project name so the destination label reads like the
+  //    manual picker's path ("/Project/folder").
+  useEffect(() => {
+    const ds = (currentView as any)?.deepState;
+    if (ds?.create === 'page' && !createConsumed.current && userId) {
+      createConsumed.current = true;
+      const folderName: string | null = ds.locationFolderName ?? null;
+      const seed: LocationSelection = {
+        projectId: ds.locationProjectId,
+        projectName: '',
+        folderId: ds.locationFolderId ?? null,
+        folderPath: folderName ? `/${folderName}` : '/',
+      };
+      // Open immediately with what we know; backfill the project name.
+      openSaveModal(undefined, seed);
+      (async () => {
+        try {
+          const res = await fetch(`/api/projects?userId=${userId}`);
+          if (!res.ok) return;
+          const data = await res.json();
+          const proj = (data.projects || []).find((p: any) => p.id === seed.projectId);
+          if (!proj) return;
+          setSelectedLocation((curr) => {
+            // Only enrich the auto-seed; never clobber a manual override.
+            if (!curr || curr.projectId !== seed.projectId || curr.folderId !== seed.folderId) return curr;
+            return {
+              ...curr,
+              projectName: proj.name,
+              folderPath: folderName ? `/${proj.name}/${folderName}` : `/${proj.name}`,
+            };
+          });
+        } catch {}
+      })();
+    }
+  }, [currentView, userId, openSaveModal]);
 
   // ── Create page ──
   const handleCreate = useCallback(async () => {
@@ -268,6 +328,7 @@ export default function PageTab() {
       });
       if (res.ok) {
         const data = await res.json();
+        markDone();
         toast.success('Document created');
         setShowSaveModal(false);
         trackRecent({
@@ -304,7 +365,7 @@ export default function PageTab() {
       }
     } catch { toast.error('Failed to create document'); }
     finally { setIsCreating(false); }
-  }, [newDocName, selectedLocation, userId, isCreating, fetchDocuments, trackRecent, selectedTemplate]);
+  }, [newDocName, selectedLocation, userId, isCreating, fetchDocuments, trackRecent, selectedTemplate, markDone]);
 
   // ── Delete / Duplicate / Open ──
   const handleDelete = useCallback(async (doc: PageDocument) => {
@@ -607,8 +668,8 @@ export default function PageTab() {
     <div className={styles.container}>
       {/* ── Top bar ── */}
       <AppTopBar
-        icon="document"
-        iconColor="#FBBF24"
+        icon="page-layout"
+        iconColor="#2d72d2"
         shadedIcon
         title="Notepad"
         right={
@@ -635,7 +696,7 @@ export default function PageTab() {
       <div className={styles.heroSection}>
         <div className={styles.heroCards}>
           <div className={styles.heroCard} onClick={() => openSaveModal()}>
-            <div className={styles.heroCardIcon} style={{ background: 'rgba(251,191,36,0.1)' }}><PageDocIcon size={18} style={{ color: '#FBBF24' }} /></div>
+            <div className={styles.heroCardIcon} style={{ background: 'rgba(45,114,210,0.1)' }}><PageDocIcon size={18} style={{ color: '#2d72d2' }} /></div>
             <span className={styles.heroCardTitle}>Document</span>
             <span className={styles.heroCardDesc}>Create a rich-text document that integrates and embeds content from other applications.</span>
           </div>
@@ -677,14 +738,14 @@ export default function PageTab() {
           ) : filtered.length === 0 ? (
             <div className={styles.docsEmpty}>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, padding: '20px 0' }}>
-                <div style={{ width: 56, height: 56, borderRadius: 14, background: 'rgba(251,191,36,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><PageDocIcon size={28} style={{ color: 'var(--ws-text-quaternary)' }} /></div>
+                <div style={{ width: 56, height: 56, borderRadius: 14, background: 'rgba(45,114,210,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><PageDocIcon size={28} style={{ color: 'var(--ws-text-quaternary)' }} /></div>
                 {filterTab === 'favorites' ? (<><span style={{ fontSize: 15, fontWeight: 600 }}>No favorited documents</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>Star a document to add it to your favorites.</span></>) : searchQuery ? (<><span style={{ fontSize: 15, fontWeight: 600 }}>No results found</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)' }}>Try a different search term.</span></>) : (<><span style={{ fontSize: 15, fontWeight: 600 }}>No documents yet</span><span style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', maxWidth: 360, textAlign: 'center', lineHeight: 1.5 }}>Create your first document to start writing reports and collaborating.</span>{canWrite && <button className={styles.newDocBtn} style={{ marginTop: 4 }} onClick={() => openSaveModal()}>+ New document</button>}</>)}
               </div>
             </div>
           ) : filtered.map(doc => (
             <div key={doc.id} className={styles.docsRow} onClick={() => handleOpenDoc(doc)} onContextMenu={e => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, doc }); }}>
               <div className={styles.docsName}>
-                <PageDocIcon size={18} style={{ color: '#FBBF24' }} />
+                <PageDocIcon size={18} style={{ color: '#2d72d2' }} />
                 <div className={styles.docsNameInfo}>
                   <span className={styles.docsNameTitle}>{doc.name}</span>
                   {doc.folder_path && <span className={styles.docsNamePath}>{doc.folder_path}</span>}
@@ -732,18 +793,18 @@ export default function PageTab() {
           SAVE MODAL
          ══════════════════════════════════════════════════════════════ */}
       {showSaveModal && (
-        <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) setShowSaveModal(false); }}>
+        <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget) { markDone(); setShowSaveModal(false); } }}>
           <div className={styles.modal}>
             <div className={styles.modalHeader}>
               <h3 className={styles.modalTitle}>Save</h3>
-              <button className={styles.modalCloseBtn} onClick={() => setShowSaveModal(false)}>✕</button>
+              <button className={styles.modalCloseBtn} onClick={() => { markDone(); setShowSaveModal(false); }}>✕</button>
             </div>
             <div className={styles.modalBody}>
               {/* File name */}
               <div className={styles.modalField}>
                 <label className={styles.modalLabel}>File name</label>
                 <div className={styles.saveNameRow}>
-                  <PageDocIcon size={16} style={{ color: '#FBBF24', flexShrink: 0 }} />
+                  <PageDocIcon size={16} style={{ color: '#2d72d2', flexShrink: 0 }} />
                   <input className={styles.saveNameInput} value={newDocName} onChange={e => setNewDocName(e.target.value)} autoFocus onKeyDown={e => { if (e.key === 'Enter' && newDocName.trim() && selectedLocation && !isCreating) handleCreate(); }} />
                   {newDocName.trim() && <svg width={18} height={18} viewBox="0 0 18 18" fill="none" style={{ flexShrink: 0 }}><circle cx="9" cy="9" r="8" fill="#238551" /><path d="M5.5 9.5l2 2 5-5" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>}
                 </div>
@@ -767,11 +828,18 @@ export default function PageTab() {
                     Browse <svg width={10} height={10} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M3 4.5l3 3 3-3" /></svg>
                   </button>
                 </div>
+                {selectedLocation && (
+                  <span style={{ marginTop: 4, fontSize: 11, color: 'var(--ws-text-tertiary)' }}>
+                    Will be created in {selectedLocation.folderId
+                      ? (selectedLocation.folderPath.split('/').filter(Boolean).pop() || 'folder')
+                      : (selectedLocation.projectName || 'project root')}
+                  </span>
+                )}
               </div>
             </div>
 
             <div className={styles.modalFooter}>
-              <button className={styles.modalCancelBtn} onClick={() => setShowSaveModal(false)}>Cancel</button>
+              <button className={styles.modalCancelBtn} onClick={() => { markDone(); setShowSaveModal(false); }}>Cancel</button>
               <button className={styles.modalCreateBtn} onClick={handleCreate} disabled={!newDocName.trim() || !selectedLocation || isCreating}>{isCreating ? <ButtonSpinner /> : 'Save'}</button>
             </div>
           </div>

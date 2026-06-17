@@ -124,6 +124,15 @@ export default function NodeTab() {
   const [showNewGraphModal, setShowNewGraphModal] = useState(false);
   const [deepLinkBuilder, setDeepLinkBuilder] = useState<{ mode: boolean; sourceNode: any } | null>(null);
 
+  // Destination seed from a +New action in Project & Files (uniform `create`
+  // deepState contract). When set, the SaveToProjectModal pre-populates its
+  // location from here instead of the favorite-location default.
+  const [createSeed, setCreateSeed] = useState<{ projectId: string; folderId: string | null; folderName: string | null } | null>(null);
+  // Per-destination guard (last consumed seed key) so the create modal doesn't
+  // re-pop on re-render / back-forward / session restore, but DOES re-open for
+  // a fresh +New to a different folder.
+  const createDeepNavConsumed = useRef<string | null>(null);
+
   const pendingGraphId = useRef<string | null>(
     hasDeepState ? null : (savedNav.current?.activeGraphId || null)
   );
@@ -250,6 +259,28 @@ export default function NodeTab() {
     }
   }, [currentView, userId]);
 
+  // ── +New auto-create consumer (uniform `create` deepState contract) ──
+  // When Project & Files dispatches a +New for a lineage/Canvas artifact, it
+  // navigates here with deepState.create === 'lineage' plus the destination
+  // location. Auto-open the same modal the user opens manually, seeded with
+  // the clicked project/folder. One-shot so it doesn't re-pop.
+  useEffect(() => {
+    const ds = (currentView as any)?.deepState as Record<string, any> | undefined;
+    if (!ds || ds.create !== 'lineage') return;
+    // Keyed on the seed content so a fresh +New to a different folder re-opens
+    // (a set-once boolean would block the second navigation).
+    const key = `${ds.locationProjectId}:${ds.locationFolderId ?? ''}`;
+    if (createDeepNavConsumed.current === key) return;
+    createDeepNavConsumed.current = key;
+    setCreateSeed({
+      projectId: ds.locationProjectId,
+      folderId: ds.locationFolderId ?? null,
+      folderName: ds.locationFolderName ?? null,
+    });
+    setView('home');
+    setShowNewGraphModal(true);
+  }, [currentView]);
+
   // Resolve the graph's project_files mirror row (type 'lineage', whose
   // source_id == node_graphs.id) so the top-bar breadcrumb can render the real
   // Project & Files path. Opened/deep-linked graphs only carry the node_graphs
@@ -271,11 +302,14 @@ export default function NodeTab() {
 
   // ── Handlers ──
   const handleNewExploration = useCallback(() => {
+    // Manual open → no seed, falls back to favorite-location default.
+    setCreateSeed(null);
     setShowNewGraphModal(true);
   }, []);
 
   const handleNewGraphSaved = useCallback((result: SaveResult) => {
     setShowNewGraphModal(false);
+    setCreateSeed(null);
     const newGraph: NodeGraph = { id: result.graphId, user_id: userId || '', name: result.name, description: '', graph_data: { nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, is_template: false, is_favorite: false, is_promoted: false, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
     setActiveGraph(newGraph);
     setTempGraph(null);
@@ -459,8 +493,11 @@ export default function NodeTab() {
           userId={userId}
           defaultName={`Node graph - ${new Date().toISOString().replace('T', ' ').substring(0, 19)}`}
           graphData={{ nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }}
+          initialProjectId={createSeed?.projectId ?? null}
+          initialFolderId={createSeed?.folderId ?? null}
+          initialFolderName={createSeed?.folderName ?? null}
           onSaved={handleNewGraphSaved}
-          onClose={() => setShowNewGraphModal(false)}
+          onClose={() => { setShowNewGraphModal(false); setCreateSeed(null); }}
         />
       )}
     </div>

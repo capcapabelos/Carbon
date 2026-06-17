@@ -223,7 +223,7 @@ function restoreDashNav(): DashNavState | null {
 // ============================================================================
 
 function DashboardIcon({ size = 20 }: { size?: number }) {
-  return renderIconByName('page-layout', size, '#2d72d2') ?? <span />;
+  return renderIconByName('timeline-area-chart', size, '#7c3aed') ?? <span />;
 }
 
 function WidgetIcon({ type, size = 18, color }: { type: string; size?: number; color?: string }) {
@@ -330,10 +330,28 @@ export default function DashboardTab() {
   // backend that honours Idempotency-Key can dedupe partial failures.
   const createIdempotencyKeyRef = useRef<string | null>(null);
 
+  // +New deep-nav seed: when ProjectDetailView fires deepState.create==='dashboard'
+  // it carries the project/folder the user clicked +New in. That seed must win
+  // over the workspace favorite-location default. Resolved once at mount below.
+  const deepCreateSeed = useMemo(() => {
+    if (deepState?.create !== 'dashboard' || !deepState?.locationProjectId) return null;
+    const folderName = deepState.locationFolderName as string | null | undefined;
+    return {
+      projectId: deepState.locationProjectId as string,
+      projectName: '',
+      folderId: (deepState.locationFolderId as string | null) ?? null,
+      folderPath: folderName ? `/${folderName}` : '/',
+    };
+  }, [deepState]);
+
   const { favorite: favoriteLocation } = useFavoriteLocation(userId);
   useEffect(() => {
-    if (showCreateModal && favoriteLocation && !newLocation) setNewLocation(favoriteLocation);
-  }, [showCreateModal, favoriteLocation, newLocation]);
+    if (!showCreateModal || newLocation) return;
+    // Seeded +New flow pre-populates location itself; don't override with the
+    // favorite default. Manual Browse still overrides either source.
+    if (deepCreateSeed) return;
+    if (favoriteLocation) setNewLocation(favoriteLocation);
+  }, [showCreateModal, favoriteLocation, newLocation, deepCreateSeed]);
 
   const [dashboardsLoading, setDashboardsLoading] = useState(true);
 
@@ -398,7 +416,7 @@ export default function DashboardTab() {
     setSelectedDashboard(dash);
     trackRecent({
       key: `dashboard:${dash.id}`, iconType: 'dashboard', label: dash.name,
-      path: `Dashboard > ${dash.name}`, color: '#2d72d2',
+      path: `Dashboard > ${dash.name}`, color: '#7c3aed',
       nav: { viewType: 'dashboards' as any, viewLabel: 'Dashboard', deepState: { dashboardId: dash.id } },
     });
   }, [trackRecent]);
@@ -414,6 +432,22 @@ export default function DashboardTab() {
       deepHandled.current = true;
     }
   }, [deepState, dashboards, selectDashboard]);
+
+  // ── Deep navigation: auto-open Create modal from +New (ProjectDetailView) ──
+  // One-shot, guarded so it doesn't re-pop on re-render / restore / back-fwd.
+  // Location is pre-seeded via deepCreateSeed (above), bypassing the favorite.
+  // Keyed on the seed content (not a set-once boolean) so a fresh +New to a
+  // different folder re-opens; and we clear any open/restored dashboard so the
+  // home view — where the create modal is mounted — actually renders.
+  const lastCreateKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    const key = deepCreateSeed ? `${deepCreateSeed.projectId}:${deepCreateSeed.folderId}` : null;
+    if (!key || lastCreateKeyRef.current === key) return;
+    lastCreateKeyRef.current = key;
+    setSelectedDashboard(null);
+    setNewLocation(deepCreateSeed);
+    setShowCreateModal(true);
+  }, [deepCreateSeed]);
 
   const resetCreateModal = useCallback(() => {
     setShowCreateModal(false);
@@ -545,8 +579,8 @@ export default function DashboardTab() {
     <div className={styles.container}>
       {/* ── Top nav tabs ── */}
       <AppTopBar
-        icon="page-layout"
-        iconColor="#2d72d2"
+        icon="timeline-area-chart"
+        iconColor="#7c3aed"
         shadedIcon
         content={([
           { id: 'all' as TopTab, label: 'All Dashboards', icon: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="5" height="4" rx="1" /><rect x="9" y="2" width="5" height="6" rx="1" /><rect x="2" y="8" width="5" height="6" rx="1" /><rect x="9" y="10" width="5" height="4" rx="1" /></svg> },

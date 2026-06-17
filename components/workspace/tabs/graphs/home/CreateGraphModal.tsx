@@ -21,6 +21,7 @@ import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFav
 import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { useCreateAutosave } from '@/lib/projects/useCreateAutosave';
 import m from './createGraphModal.module.css';
 
 // Brand colour for every graph icon — also written into the saved
@@ -46,6 +47,14 @@ interface Props {
   userId: string;
   initialName?: string;
   initialDesc?: string;
+  /** +New deep-nav seed: the project the user clicked +New in. When set the
+   *  modal pre-populates its location with this destination INSTEAD OF the
+   *  workspace favorite default. The manual Browse picker still overrides it. */
+  initialProjectId?: string | null;
+  /** +New deep-nav seed: the folder (null = project root) to POST as parentId. */
+  initialFolderId?: string | null;
+  /** +New deep-nav seed: leaf folder display name, shown as the location label. */
+  initialFolderName?: string | null;
   onCreated: (graph: CreatedGraph) => void;
   onClose: () => void;
 }
@@ -54,18 +63,45 @@ export default function CreateGraphModal({
   userId,
   initialName,
   initialDesc,
+  initialProjectId,
+  initialFolderId,
+  initialFolderName,
   onCreated,
   onClose,
 }: Props) {
+  // Resolve the +New seed once — when present it wins over the favorite
+  // default below so the new graph lands where the user clicked +New.
+  const seededLocation: LocationSelection | null = initialProjectId
+    ? {
+      projectId: initialProjectId,
+      projectName: '',
+      folderId: initialFolderId ?? null,
+      folderPath: initialFolderName ? `/${initialFolderName}` : '/',
+    }
+    : null;
+
   const [name, setName] = useState(initialName || '');
   const [desc, setDesc] = useState(initialDesc || '');
-  const [location, setLocation] = useState<LocationSelection | null>(null);
+  const [location, setLocation] = useState<LocationSelection | null>(seededLocation);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const { favorite } = useFavoriteLocation(userId);
-  useEffect(() => { if (favorite && !location) setLocation(favorite); }, [favorite, location]);
+  useEffect(() => {
+    // A seeded +New flow already pre-populated location; never override it
+    // with the favorite. Manual Browse still overrides either source.
+    if (seededLocation) return;
+    if (favorite && !location) setLocation(favorite);
+  }, [favorite, location, seededLocation]);
+
+  const { markDone } = useCreateAutosave({
+    enabled: name.trim().length > 0 && !!location?.projectId,
+    type: 'graph',
+    name,
+    projectId: location?.projectId ?? null,
+    folderId: location?.folderId ?? null,
+  });
 
   const canSave = name.trim().length > 0 && location !== null && !saving;
   const savingRef = useRef(false);
@@ -105,6 +141,7 @@ export default function CreateGraphModal({
       }
       const file = data.file;
       if (!file?.id) throw new Error('Server did not return the new graph');
+      markDone();
       onCreated({
         id: file.id,
         name: file.name,
@@ -117,16 +154,21 @@ export default function CreateGraphModal({
       savingRef.current = false;
       setSaving(false);
     }
-  }, [name, desc, location, userId, onCreated]);
+  }, [name, desc, location, userId, onCreated, markDone]);
+
+  const handleClose = useCallback(() => {
+    markDone();
+    onClose();
+  }, [markDone, onClose]);
 
   return (
     <>
-      <div className={m.overlay} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className={m.overlay} onClick={e => { if (e.target === e.currentTarget) handleClose(); }}>
         <div className={m.modal}>
           {/* Header */}
           <div className={m.header}>
             <h3 className={m.title}>New Graph</h3>
-            <button className={m.closeBtn} onClick={onClose}>✕</button>
+            <button className={m.closeBtn} onClick={handleClose}>✕</button>
           </div>
 
           {/* Body */}
@@ -192,7 +234,7 @@ export default function CreateGraphModal({
 
           {/* Footer */}
           <div className={m.footer}>
-            <button className={m.cancelBtn} onClick={onClose}>Cancel</button>
+            <button className={m.cancelBtn} onClick={handleClose}>Cancel</button>
             <button className={m.saveBtn} onClick={handleSave} disabled={!canSave}>
               {saving ? <ButtonSpinner /> : 'Save'}
             </button>

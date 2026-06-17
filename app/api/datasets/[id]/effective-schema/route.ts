@@ -32,12 +32,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
+import { isIntermediateService } from '@/lib/datasets/intermediate';
 import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
 
 interface DatasetRow {
   id: string;
   workspace_id: string;
   schema: SchemaColumn[] | null;
+  service: string | null;
 }
 
 interface TransformPathOwnerRow {
@@ -82,7 +84,7 @@ export async function GET(
     //    the fallback schema in one round-trip.
     const { data: dataset, error: dsErr } = await supabaseRLS
       .from('datasets')
-      .select('id, workspace_id, schema')
+      .select('id, workspace_id, schema, service')
       .eq('id', datasetId)
       .maybeSingle<DatasetRow>();
 
@@ -96,6 +98,9 @@ export async function GET(
     if (dataset.workspace_id !== ctx.workspaceId) return NextResponse.json({ error: 'not_in_workspace' }, { status: 403 });
 
     const fallbackSchema = dataset.schema ?? [];
+    // Surfaced (never filtered here — this route always resolves by id) so
+    // consumers can render the intermediate treatment without a second call.
+    const isIntermediate = isIntermediateService(dataset.service);
 
     // 2. See if any transform_paths row produces THIS dataset as its
     //    output. A dataset is an artifact output IFF a row has
@@ -114,6 +119,7 @@ export async function GET(
       return NextResponse.json({
         schema: fallbackSchema,
         source: 'dataset' as const,
+        is_intermediate: isIntermediate,
       });
     }
 
@@ -123,6 +129,7 @@ export async function GET(
       return NextResponse.json({
         schema: fallbackSchema,
         source: 'dataset' as const,
+        is_intermediate: isIntermediate,
       });
     }
 
@@ -134,6 +141,7 @@ export async function GET(
     return NextResponse.json({
       schema,
       source: 'artifact' as const,
+      is_intermediate: isIntermediate,
       upstreamArtifactId: owner.id,
       upstreamArtifactKind: kind,
       upstreamArtifactName: cleanArtifactName(owner, kind),

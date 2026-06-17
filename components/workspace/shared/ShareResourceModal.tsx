@@ -63,6 +63,10 @@ interface Props {
   name: string;
   /** project_files type — drives the title icon + the RID prefix. */
   fileType: string;
+  /** Which tab to open on. Defaults to 'overview'. */
+  initialTab?: Tab;
+  /** Which Access sub-tab to open on. Defaults to 'requirements'. */
+  initialAccessSubTab?: AccessSubTab;
   onClose: () => void;
 }
 
@@ -92,8 +96,8 @@ function truncate(s: string, n = 100): string {
   return s.length > n ? `${s.slice(0, n).trimEnd()}…` : s;
 }
 
-export default function ShareResourceModal({ fileId, name, fileType, onClose }: Props) {
-  const [tab, setTab] = useState<Tab>('overview');
+export default function ShareResourceModal({ fileId, name, fileType, initialTab, initialAccessSubTab, onClose }: Props) {
+  const [tab, setTab] = useState<Tab>(initialTab ?? 'overview');
   const [location, setLocation] = useState<string | null>(null);
   const [space, setSpace] = useState<string | null>(null);
   const [row, setRow] = useState<FileRow | null>(null);
@@ -103,14 +107,22 @@ export default function ShareResourceModal({ fileId, name, fileType, onClose }: 
   const orgName = organization?.name ?? 'Workspace';
   const myRole = roleLabel(membership?.role);
   const canWrite = ['Owner', 'Admin', 'Editor'].includes(myRole);
-  const [accessSubTab, setAccessSubTab] = useState<AccessSubTab>('requirements');
+  const [accessSubTab, setAccessSubTab] = useState<AccessSubTab>(initialAccessSubTab ?? 'requirements');
   const [members, setMembers] = useState<Member[]>([]);
   const [membersLoaded, setMembersLoaded] = useState(false);
+  // Check-access principal — prefixed 'user:<userId>' | 'group:<groupId>'.
   const [selectedMemberId, setSelectedMemberId] = useState('');
+  // Workspace groups (/api/organization/groups) for the check-access
+  // select and the Groups side of the point-of-contact picker.
+  const [wsGroups, setWsGroups] = useState<Array<{ id: string; name: string; memberIds: string[] }>>([]);
+  const [groupsLoaded, setGroupsLoaded] = useState(false);
   // Manage roles (per-file grants → /api/projects/access)
   const [manageRoles, setManageRoles] = useState(false);
   const [grants, setGrants] = useState<Array<{ id: string; principal_type: string; principal_id: string; principal_name: string | null; role: string }>>([]);
   const [grantsLoaded, setGrantsLoaded] = useState(false);
+  // Grant-to-principal picker inside Manage roles
+  const [grantKind, setGrantKind] = useState<'users' | 'groups'>('users');
+  const [grantSearch, setGrantSearch] = useState('');
 
   // ── Activity (real audit log: /api/projects/activity) ──
   const [activitySubTab, setActivitySubTab] = useState<'feed' | 'contributors'>('feed');
@@ -180,6 +192,23 @@ export default function ShareResourceModal({ fileId, name, fileType, onClose }: 
       .catch(() => { /* dropdown stays empty; non-fatal */ });
   }, [tab, membersLoaded, organization, pocPicking]);
 
+  // Lazy-load workspace groups alongside the member list (same triggers).
+  useEffect(() => {
+    if ((tab !== 'access' && !pocPicking) || groupsLoaded) return;
+    setGroupsLoaded(true);
+    fetch('/api/organization/groups', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d) return;
+        setWsGroups((d.groups ?? []).map((g: any) => ({
+          id: g.id,
+          name: g.name,
+          memberIds: (g.members ?? []).map((m: any) => m.userId),
+        })));
+      })
+      .catch(() => { /* groups stay empty; non-fatal */ });
+  }, [tab, pocPicking, groupsLoaded]);
+
   // Lazy-load the audit trail when Activity opens. Re-fetches whenever
   // `activityLoaded` is reset (after a description/documentation save).
   useEffect(() => {
@@ -238,6 +267,36 @@ export default function ShareResourceModal({ fileId, name, fileType, onClose }: 
     } catch { toast.error('Could not remove role'); }
   };
 
+  // Grant a role to a SPECIFIC user or group (principal-scoped; the API
+  // upserts by principal, so this also serves role changes on a grant).
+  const grantPrincipal = async (type: 'user' | 'group', id: string, name: string, role: string) => {
+    try {
+      const r = await fetch('/api/projects/access', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileId, principalType: type, principalId: id, principalName: name, role }),
+      });
+      if (!r.ok) { toast.error('Could not grant access'); return; }
+      await loadGrants();
+      setActivityLoaded(false);
+    } catch { toast.error('Could not grant access'); }
+  };
+
+  const revokePrincipal = async (type: string, id: string) => {
+    try {
+      const r = await fetch('/api/projects/access', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileId, principalType: type, principalId: id }),
+      });
+      if (!r.ok) { toast.error('Could not revoke access'); return; }
+      await loadGrants();
+      setActivityLoaded(false);
+    } catch { toast.error('Could not revoke access'); }
+  };
+
+  const principalGrants = grants.filter((g) => g.principal_type === 'user' || g.principal_type === 'group');
+
   const copy = (text: string, label: string) => {
     navigator.clipboard?.writeText(text).then(
       () => toast.success(`${label} copied to clipboard`),
@@ -249,6 +308,13 @@ export default function ShareResourceModal({ fileId, name, fileType, onClose }: 
   const views = typeof row?.metadata?.views === 'number' ? row.metadata.views : 0;
   const description = typeof row?.metadata?.description === 'string' ? row.metadata.description.trim() : '';
   const documentation = typeof row?.metadata?.documentation === 'string' ? row.metadata.documentation : '';
+  const statusVal = typeof row?.metadata?.status === 'string' ? row.metadata.status : '';
+  const portfolio = typeof row?.metadata?.portfolio === 'string' ? row.metadata.portfolio.trim() : '';
+  const collections: string[] = Array.isArray(row?.metadata?.collections)
+    ? row.metadata.collections.filter((x: unknown): x is string => typeof x === 'string')
+    : [];
+
+  const STATUS_OPTS = ['Experimental', 'Beta', 'Active', 'Deprecated'];
 
   // Merge one or more metadata fields and persist (PUT replaces metadata,
   // so we spread the current object). The trigger audits the change →
@@ -304,12 +370,18 @@ export default function ShareResourceModal({ fileId, name, fileType, onClose }: 
   };
 
   // Principal options shared by the point-of-contact + manage-roles pickers:
-  // real Clerk members (users) or the workspace org (the only "group" that
-  // exists today — finer groups need a backend).
+  // real Clerk members (users), or the workspace org + its groups.
   const principalOptions = (kind: 'users' | 'groups'): Array<Contact & { email?: string }> =>
     kind === 'users'
       ? members.map((m) => ({ type: 'user' as const, id: m.userId, name: m.name, email: m.email }))
-      : (organization ? [{ type: 'group' as const, id: organization.id, name: orgName }] : []);
+      : [
+          ...(organization ? [{ type: 'group' as const, id: organization.id, name: orgName }] : []),
+          ...wsGroups.map((g) => ({ type: 'group' as const, id: g.id, name: g.name })),
+        ];
+
+  // The org renders as an office; workspace groups as people.
+  const groupIcon = (id: string, size: number) =>
+    renderIconByName(id === organization?.id ? 'office' : 'people', size, '#2d72d2');
 
   const matchesQuery = (o: { name: string; email?: string }, q: string) =>
     !q || o.name.toLowerCase().includes(q) || (o.email ?? '').toLowerCase().includes(q);
@@ -435,7 +507,8 @@ export default function ShareResourceModal({ fileId, name, fileType, onClose }: 
 
   // ── Manage roles sub-view (roles-only: the roles granted on this file) ──
   const ROLE_OPTS: Array<[string, string]> = [['owner', 'Owner'], ['editor', 'Editor'], ['viewer', 'Viewer']];
-  const grantedRoleValues = new Set(grants.map((g) => g.role));
+  const roleOnlyGrants = grants.filter((g) => g.principal_type === 'role');
+  const grantedRoleValues = new Set(roleOnlyGrants.map((g) => g.role));
   const availableRoles = ROLE_OPTS.filter(([v]) => !grantedRoleValues.has(v));
   const renderManageRoles = () => (
     <div className={styles.docView}>
@@ -446,11 +519,11 @@ export default function ShareResourceModal({ fileId, name, fileType, onClose }: 
       <div className={styles.docHeading}>Manage roles</div>
       <div className={styles.manageBody}>
         <div className={styles.grantAddLabel}>Roles granted on this file</div>
-        {grants.length === 0 ? (
+        {roleOnlyGrants.length === 0 ? (
           <p className={`${styles.body} ${styles.muted}`}>No roles granted yet.</p>
         ) : (
           <div className={styles.grantList}>
-            {grants.map((g) => (
+            {roleOnlyGrants.map((g) => (
               <div key={g.id} className={styles.grantRow}>
                 <span className={styles.grantIcon}>{renderIconByName('key', 15, '#2d72d2')}</span>
                 <span className={styles.grantName}>{ROLE_OPTS.find(([v]) => v === g.role)?.[1] ?? roleLabel(g.role)}</span>
@@ -474,6 +547,88 @@ export default function ShareResourceModal({ fileId, name, fileType, onClose }: 
                   {l}
                 </button>
               ))}
+            </div>
+          </>
+        )}
+
+        <div className={styles.grantAddLabel} style={{ marginTop: 22 }}>Users and groups</div>
+        {principalGrants.length === 0 ? (
+          <p className={`${styles.body} ${styles.muted}`}>No users or groups granted yet.</p>
+        ) : (
+          <div className={styles.grantList}>
+            {principalGrants.map((g) => (
+              <div key={g.id} className={styles.grantRow}>
+                <span className={styles.grantIcon}>
+                  {g.principal_type === 'group'
+                    ? groupIcon(g.principal_id, 15)
+                    : <span className={styles.pocInitial}>{(g.principal_name ?? '?').charAt(0).toUpperCase()}</span>}
+                </span>
+                <span className={styles.grantName} style={{ flex: 1, minWidth: 0 }}>{g.principal_name || g.principal_id}</span>
+                {canWrite ? (
+                  <select
+                    className={styles.checkSelect}
+                    style={{ width: 110, padding: '3px 22px 3px 8px', fontSize: 12 }}
+                    value={g.role}
+                    onChange={(e) => grantPrincipal(g.principal_type as 'user' | 'group', g.principal_id, g.principal_name ?? '', e.target.value)}
+                  >
+                    {ROLE_OPTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  </select>
+                ) : (
+                  <span className={styles.roleStrong}>{roleLabel(g.role)}</span>
+                )}
+                {canWrite && (
+                  <button className={styles.pocChipX} onClick={() => revokePrincipal(g.principal_type, g.principal_id)} aria-label="Revoke access">
+                    {renderIconByName('cross', 12, 'currentColor')}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {canWrite && (
+          <>
+            <div className={styles.grantAddLabel} style={{ marginTop: 18 }}>Grant access to a user or group</div>
+            <div className={styles.pocPicker}>
+              <div className={styles.pocSegmented}>
+                {([['users', 'Users'], ['groups', 'Groups']] as const).map(([k, label]) => (
+                  <button key={k} type="button" className={`${styles.pocSeg} ${grantKind === k ? styles.pocSegActive : ''}`} onClick={() => setGrantKind(k)}>{label}</button>
+                ))}
+              </div>
+              <input
+                className={styles.pocSearchInput}
+                placeholder={grantKind === 'users' ? 'Search users…' : 'Search groups…'}
+                value={grantSearch}
+                onChange={(e) => setGrantSearch(e.target.value)}
+              />
+              <div className={styles.pocList}>
+                {(() => {
+                  const grantedKeys = new Set(principalGrants.map((g) => `${g.principal_type}:${g.principal_id}`));
+                  const opts = principalOptions(grantKind)
+                    .filter((o) => !grantedKeys.has(`${o.type}:${o.id}`))
+                    .filter((o) => matchesQuery(o, grantSearch.trim().toLowerCase()));
+                  if (opts.length === 0) return <div className={styles.pocEmpty}>No {grantKind} found</div>;
+                  return opts.map((o) => (
+                    <button
+                      key={`${o.type}-${o.id}`}
+                      type="button"
+                      className={styles.pocItem}
+                      onClick={() => grantPrincipal(o.type, o.id, o.name, 'viewer')}
+                    >
+                      <span className={styles.pocItemIcon}>
+                        {o.type === 'group'
+                          ? groupIcon(o.id, 14)
+                          : <span className={styles.pocInitial}>{o.name.charAt(0).toUpperCase()}</span>}
+                      </span>
+                      <span className={styles.pocItemBody}>
+                        <span className={styles.pocItemName}>{o.name}</span>
+                        {o.email && <span className={styles.pocItemEmail}>{o.email}</span>}
+                      </span>
+                      <span className={styles.checkHint}>Grant Viewer ›</span>
+                    </button>
+                  ));
+                })()}
+              </div>
             </div>
           </>
         )}
@@ -568,7 +723,7 @@ export default function ShareResourceModal({ fileId, name, fileType, onClose }: 
                           <span key={`${c.type}-${c.id}`} className={styles.pocChip}>
                             <span className={styles.pocChipIcon}>
                               {c.type === 'group'
-                                ? renderIconByName('office', 13, '#2d72d2')
+                                ? groupIcon(c.id, 13)
                                 : <span className={styles.pocInitial}>{c.name.charAt(0).toUpperCase()}</span>}
                             </span>
                             {c.name}
@@ -609,7 +764,7 @@ export default function ShareResourceModal({ fileId, name, fileType, onClose }: 
                               >
                                 <span className={styles.pocItemIcon}>
                                   {o.type === 'group'
-                                    ? renderIconByName('office', 14, '#2d72d2')
+                                    ? groupIcon(o.id, 14)
                                     : <span className={styles.pocInitial}>{o.name.charAt(0).toUpperCase()}</span>}
                                 </span>
                                 <span className={styles.pocItemBody}>
@@ -653,9 +808,52 @@ export default function ShareResourceModal({ fileId, name, fileType, onClose }: 
                         ? <span className={styles.tags}>{tags.map((t) => <span key={t} className={styles.tag}>{t}</span>)}</span>
                         : <span className={styles.muted}>No tags</span>
                     } />
-                    <Row label="Portfolio" value={<span className={styles.muted}>No portfolio</span>} />
-                    <Row label="Status" value={<span className={styles.muted}>No status</span>} />
-                    <Row label="Collections" value={<span className={styles.muted}>No collections</span>} />
+                    <Row label="Portfolio" value={
+                      <InlineMetaText
+                        value={portfolio}
+                        placeholder="No portfolio"
+                        canWrite={canWrite}
+                        onSave={(v) => saveMetaField({ portfolio: v })}
+                      />
+                    } />
+                    <Row label="Status" value={
+                      canWrite ? (
+                        <select
+                          className={styles.checkSelect}
+                          style={{ width: 'auto', minWidth: 140, padding: '3px 24px 3px 8px', fontSize: 12 }}
+                          value={statusVal}
+                          onChange={(e) => saveMetaField({ status: e.target.value })}
+                        >
+                          <option value="">No status</option>
+                          {STATUS_OPTS.map((s) => <option key={s} value={s}>{s}</option>)}
+                        </select>
+                      ) : (statusVal || <span className={styles.muted}>No status</span>)
+                    } />
+                    <Row label="Collections" value={
+                      <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                        {collections.map((c) => (
+                          <span key={c} className={styles.tag}>
+                            {c}
+                            {canWrite && (
+                              <button
+                                className={styles.pocChipX}
+                                onClick={() => saveMetaField({ collections: collections.filter((x) => x !== c) })}
+                                aria-label={`Remove ${c}`}
+                              >
+                                {renderIconByName('cross', 10, 'currentColor')}
+                              </button>
+                            )}
+                          </span>
+                        ))}
+                        {collections.length === 0 && !canWrite && <span className={styles.muted}>No collections</span>}
+                        {canWrite && (
+                          <CollectionAdder
+                            existing={collections}
+                            onAdd={(name) => saveMetaField({ collections: [...collections, name] })}
+                          />
+                        )}
+                      </span>
+                    } />
                     <Row label="Created" value={formatStamp(row?.created_at)} />
                     <Row label="Last modified" value={formatStamp(row?.updated_at)} />
                     <Row label="Views" value={String(views)} />
@@ -686,8 +884,16 @@ export default function ShareResourceModal({ fileId, name, fileType, onClose }: 
 
                       <ReqCard title="Roles" info action={<button className={styles.linkAction} onClick={() => setManageRoles(true)}>Manage ›</button>}>
                         <div className={styles.reqRow}>Your role: <span className={styles.roleStrong}>{myRole}</span></div>
-                        {grants.length > 0 && (
-                          <div className={styles.reqRow}>Granted: <span className={styles.roleStrong}>{grants.map((g) => roleLabel(g.role)).join(', ')}</span></div>
+                        {grants.some((g) => g.principal_type === 'role') && (
+                          <div className={styles.reqRow}>Granted: <span className={styles.roleStrong}>{grants.filter((g) => g.principal_type === 'role').map((g) => roleLabel(g.role)).join(', ')}</span></div>
+                        )}
+                        {principalGrants.length > 0 && (
+                          <div className={styles.reqRow}>
+                            Users &amp; groups:{' '}
+                            <span className={styles.roleStrong}>
+                              {principalGrants.map((g) => `${g.principal_name || g.principal_id} (${roleLabel(g.role)})`).join(', ')}
+                            </span>
+                          </div>
                         )}
                         <div className={styles.reqRowMuted}><InfoDot /> Showing roles granted directly on this file.</div>
                       </ReqCard>
@@ -709,32 +915,102 @@ export default function ShareResourceModal({ fileId, name, fileType, onClose }: 
                         onChange={(e) => setSelectedMemberId(e.target.value)}
                       >
                         <option value="">Select a user or group…</option>
-                        {members.map((m) => (
-                          <option key={m.id} value={m.userId}>{m.name}</option>
-                        ))}
+                        {wsGroups.length > 0 && (
+                          <optgroup label="Groups">
+                            {wsGroups.map((g) => (
+                              <option key={g.id} value={`group:${g.id}`}>{g.name}</option>
+                            ))}
+                          </optgroup>
+                        )}
+                        <optgroup label="Users">
+                          {members.map((m) => (
+                            <option key={m.id} value={`user:${m.userId}`}>{m.name}</option>
+                          ))}
+                        </optgroup>
                       </select>
 
                       {(() => {
-                        const sel = members.find((m) => m.userId === selectedMemberId);
-                        if (!sel) {
+                        const sep = selectedMemberId.indexOf(':');
+                        const selKind = sep > 0 ? selectedMemberId.slice(0, sep) : 'user';
+                        const selId = sep > 0 ? selectedMemberId.slice(sep + 1) : selectedMemberId;
+                        const emptyHint = (
+                          <div className={styles.checkEmpty}>
+                            Select a user or group to check if they meet access requirements for this file.
+                          </div>
+                        );
+
+                        // Roles requirement: owner/admin always pass; otherwise the
+                        // user's workspace role must clear the lowest granted role.
+                        // Only role-type grants set the generic bar — principal
+                        // grants are direct access, evaluated separately below.
+                        const roleGrants = grants.filter((g) => g.principal_type === 'role');
+                        const grantedLevels = roleGrants.map((g) => roleLevel(g.role));
+                        const bar = grantedLevels.length ? Math.min(...grantedLevels) : 0;
+                        const userMeetsRoles = (raw: string) => {
+                          const lvl = roleLevel(raw);
+                          return lvl >= ROLE_LEVEL.admin || grantedLevels.length === 0 || lvl >= bar;
+                        };
+                        const lowestGranted = roleGrants.length
+                          ? roleGrants.reduce((lo, g) => (roleLevel(g.role) < roleLevel(lo.role) ? g : lo)).role
+                          : null;
+
+                        if (selKind === 'group') {
+                          const g = wsGroups.find((x) => x.id === selId);
+                          if (!g) return emptyHint;
+                          // A group passes when every member individually clears the
+                          // roles requirement, or when the group holds a direct grant.
+                          const resolved = g.memberIds
+                            .map((id) => members.find((m) => m.userId === id))
+                            .filter((m): m is Member => !!m);
+                          const passing = resolved.filter((m) => userMeetsRoles(m.role));
+                          const total = g.memberIds.length;
+                          const meetsRoles = total > 0 && passing.length === total;
+                          const directGrant = grants.find((gr) => gr.principal_type === 'group' && gr.principal_id === selId);
+                          const hasAccess = meetsRoles || !!directGrant;
                           return (
-                            <div className={styles.checkEmpty}>
-                              Select a user or group to check if they meet access requirements for this file.
+                            <div className={styles.checkResult}>
+                              <div className={styles.checkResultHead}>
+                                <span className={styles.avatar}>{renderIconByName('people', 14, 'currentColor')}</span>
+                                <div className={styles.checkResultWho}>
+                                  <span className={styles.checkResultName}>{g.name}</span>
+                                  <span className={hasAccess ? styles.checkBadgeOk : styles.checkBadgeNo}>
+                                    {hasAccess ? 'Has access' : 'No access'}
+                                  </span>
+                                </div>
+                              </div>
+                              <ul className={styles.checkList}>
+                                <li className={styles.checkItem}>
+                                  <CheckDot ok={meetsRoles} bad={!meetsRoles && !directGrant} /> Roles ·{' '}
+                                  <span className={styles.roleStrong}>
+                                    {total === 0
+                                      ? 'No members in this group'
+                                      : `${passing.length} of ${total} member${total === 1 ? '' : 's'} meet the requirement`}
+                                  </span>
+                                  {!hasAccess && total > 0 && lowestGranted && (
+                                    <span className={styles.checkHint}>— requires {roleLabel(lowestGranted)} or higher</span>
+                                  )}
+                                </li>
+                                {directGrant && (
+                                  <li className={styles.checkItem}>
+                                    <CheckDot ok /> Granted · <span className={styles.roleStrong}>{roleLabel(directGrant.role)}</span> on this file
+                                  </li>
+                                )}
+                                <li className={styles.checkItem}><CheckDot ok /> Organization · {orgName}</li>
+                              </ul>
                             </div>
                           );
                         }
-                        // Roles requirement: owner/admin always pass; otherwise the
-                        // user's workspace role must clear the lowest granted role.
-                        // No roles granted on the file → the org requirement alone.
-                        const userLevel = roleLevel(sel.role);
-                        const grantedLevels = grants.map((g) => roleLevel(g.role));
-                        const isManager = userLevel >= ROLE_LEVEL.admin;
-                        const bar = grantedLevels.length ? Math.min(...grantedLevels) : 0;
-                        const meetsRoles = isManager || grantedLevels.length === 0 || userLevel >= bar;
-                        const lowestGranted = grants.length
-                          ? grants.reduce((lo, g) => (roleLevel(g.role) < roleLevel(lo.role) ? g : lo)).role
-                          : null;
-                        const hasAccess = meetsRoles; // org membership already satisfied
+
+                        const sel = members.find((m) => m.userId === selId);
+                        if (!sel) return emptyHint;
+                        const meetsRoles = userMeetsRoles(sel.role);
+                        // Direct user grant, or a grant held by a group they belong to.
+                        const directGrant = grants.find((g) => g.principal_type === 'user' && g.principal_id === selId);
+                        const groupGrant = grants.find((g) =>
+                          g.principal_type === 'group' &&
+                          (g.principal_id === organization?.id ||
+                            (wsGroups.find((w) => w.id === g.principal_id)?.memberIds.includes(selId) ?? false)));
+                        const hasAccess = meetsRoles || !!directGrant || !!groupGrant;
                         return (
                           <div className={styles.checkResult}>
                             <div className={styles.checkResultHead}>
@@ -748,11 +1024,21 @@ export default function ShareResourceModal({ fileId, name, fileType, onClose }: 
                             </div>
                             <ul className={styles.checkList}>
                               <li className={styles.checkItem}>
-                                <CheckDot ok={meetsRoles} bad={!meetsRoles} /> Role · <span className={styles.roleStrong}>{roleLabel(sel.role)}</span>
-                                {!meetsRoles && lowestGranted && (
+                                <CheckDot ok={meetsRoles} bad={!hasAccess} /> Role · <span className={styles.roleStrong}>{roleLabel(sel.role)}</span>
+                                {!hasAccess && lowestGranted && (
                                   <span className={styles.checkHint}>— requires {roleLabel(lowestGranted)} or higher</span>
                                 )}
                               </li>
+                              {directGrant && (
+                                <li className={styles.checkItem}>
+                                  <CheckDot ok /> Granted · <span className={styles.roleStrong}>{roleLabel(directGrant.role)}</span> on this file
+                                </li>
+                              )}
+                              {!directGrant && groupGrant && (
+                                <li className={styles.checkItem}>
+                                  <CheckDot ok /> Granted · <span className={styles.roleStrong}>{roleLabel(groupGrant.role)}</span> via {groupGrant.principal_name || 'a group'}
+                                </li>
+                              )}
                               <li className={styles.checkItem}><CheckDot ok /> Organization · {orgName}</li>
                             </ul>
                           </div>
@@ -872,4 +1158,73 @@ function CheckDot({ ok, bad }: { ok?: boolean; bad?: boolean }) {
   return ok
     ? <>{renderIconByName('tick-circle', 15, '#238551')}</>
     : <>{renderIconByName('circle', 14, '#a0a0a8')}</>;
+}
+
+// Single-value metadata field: text + Edit link → input; Enter/blur saves.
+function InlineMetaText({
+  value, placeholder, canWrite, onSave,
+}: {
+  value: string;
+  placeholder: string;
+  canWrite: boolean;
+  onSave: (v: string) => Promise<boolean>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+
+  if (!canWrite) return value ? <>{value}</> : <span className={styles.muted}>{placeholder}</span>;
+
+  if (!editing) {
+    return (
+      <span className={styles.locRow}>
+        <span className={value ? '' : styles.muted}>{value || placeholder}</span>
+        <button className={styles.linkAction} onClick={() => { setDraft(value); setEditing(true); }}>
+          {value ? 'Edit' : 'Add ›'}
+        </button>
+      </span>
+    );
+  }
+
+  const commit = async () => {
+    await onSave(draft.trim());
+    setEditing(false);
+  };
+  return (
+    <input
+      className={styles.pocSearchInput}
+      style={{ maxWidth: 220 }}
+      value={draft}
+      autoFocus
+      maxLength={120}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') commit();
+        else if (e.key === 'Escape') { setDraft(value); setEditing(false); }
+      }}
+    />
+  );
+}
+
+// Adds a collection chip on Enter; dedupes case-insensitively.
+function CollectionAdder({ existing, onAdd }: { existing: string[]; onAdd: (name: string) => void }) {
+  const [draft, setDraft] = useState('');
+  const commit = () => {
+    const name = draft.trim();
+    if (!name) return;
+    if (existing.some((c) => c.toLowerCase() === name.toLowerCase())) { setDraft(''); return; }
+    onAdd(name);
+    setDraft('');
+  };
+  return (
+    <input
+      className={styles.pocSearchInput}
+      style={{ maxWidth: 160 }}
+      placeholder="Add collection…"
+      value={draft}
+      maxLength={60}
+      onChange={(e) => setDraft(e.target.value)}
+      onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
+    />
+  );
 }

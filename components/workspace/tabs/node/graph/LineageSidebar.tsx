@@ -110,7 +110,7 @@ const PUSHABLE_FILE_TYPES = new Set([
   // become first-class sync artifacts that sit between credential and dataset.
   'source', 'sync',
 ]);
-const SRC_COLOR = '#2d72d2';
+const SRC_COLOR = '#8b949e';
 
 const SOURCE_LABELS: Record<string, string> = {
   postgres: 'PostgreSQL', mysql: 'MySQL', oracle: 'Oracle DB',
@@ -128,20 +128,20 @@ function getSourceLabel(serviceType: string): string {
 const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
   folder: { bp: 'folder-open', color: '#E8A838' },
   dataset: { bp: 'th', color: '#2D8659' },
-  page: { bp: 'document', color: '#FBBF24' },
+  page: { bp: 'page-layout', color: '#2d72d2' },
   file: { bp: 'document', color: '#78909C' },
   link: { bp: 'link', color: '#6366f1' },
   object_type: { bp: 'cube', color: '#E07B39' },
   object: { bp: 'symbol-circle', color: '#06B6D4' },
   graph: { bp: 'data-lineage', color: '#CF3F38' },
   workflow: { bp: 'flow-branch', color: '#F59E0B' },
-  dashboard: { bp: 'page-layout', color: '#2d72d2' },
+  dashboard: { bp: 'timeline-area-chart', color: '#7c3aed' },
   notebook: { bp: 'manual', color: '#845EF7' },
   link_type: { bp: 'link', color: '#2d72d2' },
   training_run: { bp: 'learning', color: '#8B5CF6' },
   trained_model: { bp: 'model', color: '#8B5CF6' },
   // Camino Z: source/sync paleta — synced with components/workspace/tabs/projects
-  source: { bp: 'database', color: '#2d72d2' },
+  source: { bp: 'database', color: '#8b949e' },
   sync: { bp: 'data-sync', color: '#E07B39' },
 };
 
@@ -212,11 +212,13 @@ function recentToLineage(r: RecentItem): LineageItemSelection | null {
     }
     case 'dataset': {
       const id = ds.selectedDatasetId || ds.datasetId;
-      return id ? { type: 'dataset', id, name, icon: 'th', color: r.color || '#2D8659', meta: { file_id: ds.fileId, project_id: ds.projectId } } : null;
+      // Datasets now deep-link via the DataAssetView ('media-set') shape, so
+      // the file id rides in mediaSetFileId; keep the legacy `fileId` fallback.
+      return id ? { type: 'dataset', id, name, icon: 'th', color: r.color || '#2D8659', meta: { file_id: ds.mediaSetFileId || ds.fileId, project_id: ds.projectId } } : null;
     }
     case 'source': {
       const id = ds.sourceId || ds.credentialId || ds.id;
-      return id ? { type: 'data_source', id, name, icon: 'data-cloud', color: r.color || '#2d72d2', meta: { service_type: ds.serviceType || ds.service } } : null;
+      return id ? { type: 'data_source', id, name, icon: 'data-cloud', color: r.color || '#8b949e', meta: { service_type: ds.serviceType || ds.service } } : null;
     }
     case 'action_type': {
       const id = ds.actionTypeId;

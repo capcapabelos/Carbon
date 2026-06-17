@@ -487,6 +487,7 @@ async function createTransformOutputDataset(
       sourceParent,
       outputName,
       JSON.stringify({
+        intermediate: true,
         service: 'transform_path',
         transform_path_id: tp.id,
         source_dataset_id: tp.source_dataset_id,
@@ -878,6 +879,7 @@ async function createJoinOutputDataset(
       sourceParent,
       outputName,
       JSON.stringify({
+        intermediate: true,
         service: 'transform_path',
         transform_path_id: tp.id,
         source_dataset_id: tp.source_dataset_id,
@@ -1115,6 +1117,7 @@ export async function applySplitPath(
               pipelineFileId,
               branchName,
               JSON.stringify({
+                intermediate: true,
                 service: 'transform_path',
                 pipeline_id: pipelineId,
                 source_dataset_id: sourceDatasetId,
@@ -1492,6 +1495,7 @@ async function resolveSplitOutputDataset(
       sourceParent,
       datasetName,
       JSON.stringify({
+        intermediate: true,
         service: 'transform_path',
         transform_path_id: branchRow.id,
         source_dataset_id: sourceDataset.id,

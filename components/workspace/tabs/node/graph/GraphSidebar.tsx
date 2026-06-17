@@ -90,7 +90,7 @@ const HIDDEN_KEYS = new Set([
 type ArtifactGroup = { type: LineageNode['type']; label: string; icon: string; color: string; hidden?: boolean };
 const ARTIFACT_TYPE_GROUPS: ArtifactGroup[] = [
   // Camino Z paleta — credential/sync match Project & Files
-  { type: 'credential',    label: 'Sources',        icon: 'data-cloud',   color: '#2d72d2' }, // blue
+  { type: 'credential',    label: 'Sources',        icon: 'data-cloud',   color: '#8b949e' }, // profiling gray (data source identity)
   { type: 'sync',          label: 'Syncs',          icon: 'data-sync',    color: '#E07B39' }, // amber
   { type: 'dataset',       label: 'Datasets',       icon: 'th',           color: '#2D8659' }, // green
   { type: 'mapping',       label: 'Mappings',       icon: 'property',     color: '#c2410c', hidden: true }, // orange

@@ -25,8 +25,9 @@ import CreateLinkModal from './links/CreateLinkModal';
 import type { LinkSourceNode, CreateLinkResult } from './links/CreateLinkModal';
 import { BP, renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
-import AppTopBar from '@/components/workspace/shared/AppTopBar';
+import AppTopBar, { TopBarButton } from '@/components/workspace/shared/AppTopBar';
 import ArtifactBreadcrumb from '@/components/workspace/shared/ArtifactBreadcrumb';
+import ShareResourceModal from '@/components/workspace/shared/ShareResourceModal';
 import { ORPHAN_ORANGE } from '@/components/sources/OrphanIndicator';
 import { resolveColor, isCamoColor, getCamoRectSvg } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
@@ -69,8 +70,8 @@ function CamoPatternDefs() {
 }
 import CreateLinkTypeWizard from '@/components/workspace/tabs/modelmanager/objecttype/CreateLinkTypeWizard';
 import NodeContextMenu, { ArtifactContextMenu } from './NodeContextMenu';
-import ColorGroupEditor from './ColorGroupEditor';
 import type { ColorGroup } from './ColorGroupEditor';
+import PipelineLegend from '@/components/workspace/tabs/pipelines/PipelineLegend';
 import LineageSidebar from './LineageSidebar';
 import type { LineageItemSelection } from './LineageSidebar';
 import GraphSidebar from './GraphSidebar';
@@ -505,8 +506,8 @@ function NodeElement({ node, isSelected, onSelect, onContextMenu, onDragStart, o
 export const LINEAGE_TYPE_ACCENT: Record<string, string> = {
   credential: '#2d72d2', sync: '#E07B39', dataset: '#2D8659',
   mapping: '#c2410c', link_type: '#64748b', object_type: '#2d72d2',
-  file: '#78909C', graph: '#2d72d2', page: '#FBBF24', workflow: '#F59E0B',
-  dashboard: '#2d72d2', notebook: '#845EF7', training_run: '#8B5CF6', trained_model: '#8B5CF6',
+  file: '#78909C', graph: '#2d72d2', page: '#2d72d2', workflow: '#F59E0B',
+  dashboard: '#7c3aed', notebook: '#845EF7', training_run: '#8B5CF6', trained_model: '#8B5CF6',
   action_type: '#5c7080',
 };
 
@@ -521,9 +522,9 @@ export const LINEAGE_COLORS: Record<string, { bg: string; border: string; text: 
   object_type:{ bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#2d72d2', icon: 'cube' },
   file:       { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#78909C', icon: 'document' },
   graph:      { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#2d72d2', icon: 'graph' },
-  page:       { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#FBBF24', icon: 'document' },
+  page:       { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#2d72d2', icon: 'page-layout' },
   workflow:   { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#F59E0B', icon: 'flow-branch' },
-  dashboard:  { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#2d72d2', icon: 'page-layout' },
+  dashboard:  { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#7c3aed', icon: 'timeline-area-chart' },
   notebook:   { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#845EF7', icon: 'manual' },
   training_run:  { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#8B5CF6', icon: 'learning' },
   trained_model: { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#8B5CF6', icon: 'model' },
@@ -892,6 +893,7 @@ function LineageEdgeElement({ edge, sourceNode, targetNode, isGraphNode, dimmed,
 export default function GraphEditor({ graph, userId, onBack, onSave, onMaterialize, linkBuilderMode, linkBuilderSourceNode, fileId, onOpenInFiles }: Props) {
   const [graphName, setGraphName] = useState(graph.name);
   const [isEditingName, setIsEditingName] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('overview');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [lineageSidebarOpen, setLineageSidebarOpen] = useState(false);
@@ -946,7 +948,6 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   const [colorGroups, setColorGroups] = useState<ColorGroup[]>(graph.graph_data?.colorGroups || []);
   const [activeColorGroupId, setActiveColorGroupId] = useState<string | null>(null);
   const [highlightedGroupId, setHighlightedGroupId] = useState<string | null>(null);
-  const [colorPanelOpen, setColorPanelOpen] = useState(false);
 
   // Placement mode: user clicks canvas to drop pending items
   const [pendingPlacement, setPendingPlacement] = useState<GraphNode[] | null>(null);
@@ -2495,6 +2496,11 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
             {autoSaveStatus === 'saving' && (<span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)', fontWeight: 500 }}><div className={styles.spinner} style={{ width: 12, height: 12, borderWidth: 1.5 }} />Saving…</span>)}
             {autoSaveStatus === 'saved' && (<span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#34d399', fontWeight: 500 }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 8l3.5 3.5L13 5" /></svg>Saved</span>)}
             {autoSaveStatus === 'error' && (<span style={{ fontSize: 11, color: '#ef4444', fontWeight: 500 }}>Save failed</span>)}
+            {fileId && (
+              <TopBarButton onClick={() => setSharing(true)} ariaLabel="Share">
+                {renderIconByName('people', 14, 'currentColor')} Share
+              </TopBarButton>
+            )}
           </>
         }
       />
@@ -2525,7 +2531,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
 
         <div ref={canvasRef} className={styles.canvas} onContextMenu={ann.canvasHandlers.onContextMenu || (e => { if (!(e.target as HTMLElement).closest('g')) { e.preventDefault(); setContextMenu(null); setArtifactContextMenu(null); } })} onMouseMove={pendingPlacement ? handlePlacementMouseMove : ann.canvasHandlers.onMouseMove} onMouseDown={ann.canvasHandlers.onMouseDown} onClick={pendingPlacement ? handlePlacementClick : ann.canvasHandlers.onClick} style={(pendingPlacement || ann.active) ? { cursor: ann.canvasHandlers.cursor || 'crosshair' } : undefined}>
           {/* Selection bridge: prefer the auto-selection set from artifact expansion (multi); fall back to single-select. */}
-          <GraphToolbar onAddObjects={() => setShowAddModal(true)} onRemove={() => selectedNodeId && removeNode(selectedNodeId)} hasSelection={!!selectedNodeId} selectedCount={expandSelectionIds?.size ?? (selectedNodeId ? 1 : 0)} onLayout={handleLayout} shifted={isAnyLineageActive} onAnnotate={ann.toggle} annotateActive={ann.pickerOpen || ann.active} onFlow={toggleFlow} flowActive={flowActive} onColor={() => setColorPanelOpen(p => !p)} colorActive={colorPanelOpen} sidebarCollapsed={sidebarCollapsed} onToggleSidebar={() => setSidebarCollapsed(p => !p)} />
+          <GraphToolbar onAddObjects={() => setShowAddModal(true)} onRemove={() => selectedNodeId && removeNode(selectedNodeId)} hasSelection={!!selectedNodeId} selectedCount={expandSelectionIds?.size ?? (selectedNodeId ? 1 : 0)} onLayout={handleLayout} shifted={isAnyLineageActive} onAnnotate={ann.toggle} annotateActive={ann.pickerOpen || ann.active} onFlow={toggleFlow} flowActive={flowActive} sidebarCollapsed={sidebarCollapsed} onToggleSidebar={() => setSidebarCollapsed(p => !p)} />
           {isLoadingLinks && (<div style={{ position: 'absolute', top: 56, left: '50%', transform: 'translateX(-50%)', zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 16px', borderRadius: 8, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', boxShadow: '0 2px 8px var(--ws-shadow, rgba(0,0,0,0.06))', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}><div className={styles.spinner} /> Discovering links…</div>)}
           {loadingLineage && (<div style={{ position: 'absolute', top: 56, left: '50%', transform: 'translateX(-50%)', zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 16px', borderRadius: 8, background: 'var(--ws-bg-elevated, #fff)', border: '1px solid var(--ws-border, #e5e7eb)', boxShadow: '0 2px 8px var(--ws-shadow, rgba(0,0,0,0.06))', fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' }}><div className={styles.spinner} /> Loading data lineage…</div>)}
           {isEmpty && !pendingPlacement && !ann.active ? (<div className={styles.canvasEmpty}><div className={styles.canvasEmptyIcon}>{renderIconByName('data-lineage', 64, '#8b8b96')}</div><p className={styles.canvasEmptyPhrase}><button className={styles.canvasEmptyLink} onClick={() => setShowAddModal(true)}>Add objects</button> or <button className={styles.canvasEmptyLink} onClick={() => setLineageSidebarOpen(true)}>add artifacts</button> to get started.</p></div>) : (
@@ -2689,17 +2695,16 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
               <span style={{ color: 'var(--ws-text-tertiary, #8b949e)' }}>to cancel</span>
             </div>
           )}
-          {/* Color Group Editor — visible via toolbar toggle or legacy lineage mode */}
-          {(colorPanelOpen || isAnyLineageActive) && (
-            <ColorGroupEditor
+          {/* Legend — calqued from the Pipeline canvas: always-visible top-right
+              pill/panel (PipelineLegend) sharing the same ColorGroup model. */}
+          <div className={styles.legendCluster}>
+            <PipelineLegend
               groups={colorGroups}
               onChange={setColorGroups}
               activeGroupId={activeColorGroupId}
               onActivatePaint={setActiveColorGroupId}
-              highlightedGroupId={highlightedGroupId}
-              onHighlightGroup={setHighlightedGroupId}
             />
-          )}
+          </div>
           {/* Paint mode indicator */}
           {activeColorGroupId && (() => {
             const activeGroup = colorGroups.find(g => g.id === activeColorGroupId);
@@ -2730,6 +2735,10 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
       </div>
 
       {showAddModal && <AddObjectsModal userId={userId} onClose={() => setShowAddModal(false)} onAdd={handleAddObjects} />}
+
+      {sharing && fileId && (
+        <ShareResourceModal fileId={fileId} name={graphName} fileType="lineage" onClose={() => setSharing(false)} />
+      )}
 
       {showCreateLink && createLinkSourceNode && (
         <CreateLinkModal userId={userId} sourceNode={createLinkSourceNode} onClose={() => { setShowCreateLink(false); setCreateLinkSourceNode(null); }} onLinkCreated={handleLinkCreated} />

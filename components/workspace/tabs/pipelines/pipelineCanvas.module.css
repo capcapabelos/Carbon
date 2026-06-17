@@ -28,7 +28,7 @@
   display: flex;
   flex-direction: column;
   background: var(--ws-bg-elevated);
-  border-bottom: 1px solid var(--ws-border-strong);
+  border-bottom: 1px solid var(--ws-text-tertiary);
   flex-shrink: 0;
   z-index: 10;
 }
@@ -190,14 +190,44 @@
   z-index: 10;
 }
 
-.legendBar {
+.legendCluster {
   position: absolute;
   top: 16px;
   right: 16px;
   z-index: 16;
   display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.legendBar {
+  display: flex;
   align-items: flex-start;
   gap: 8px;
+}
+
+/* "Show N hidden nodes" pill — sits below the legend, reveals every
+   node hidden via the artifact menu's "Hide nodes". */
+.showHiddenBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-text-tertiary, rgba(15, 23, 42, 0.4));
+  border-radius: 3px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.10), 0 1px 0 rgba(15, 23, 42, 0.05);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ws-text-secondary);
+}
+.showHiddenBtn:hover {
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.7);
 }
 .legendBarBtn {
   display: inline-flex;
@@ -276,11 +306,11 @@
   letter-spacing: 0.1px;
 }
 
-.actionBtnActive { color: #3b82f6; }
+.actionBtnActive { color: var(--ws-text); }
 .actionBtnActive .actionBtnChip {
-  background: rgba(59, 130, 246, 0.1);
-  border-color: rgba(59, 130, 246, 0.35);
-  color: #3b82f6;
+  background: var(--ws-bg-hover);
+  border-color: var(--ws-border-strong);
+  color: var(--ws-text);
 }
 
 /* Disabled state — used by the dataset-scoped operation chips when no
@@ -369,13 +399,13 @@
   width: 20px;
   height: 20px;
   flex-shrink: 0;
-  color: var(--ws-text);
+  color: var(--ws-text-secondary);
 }
 
 .addDataMenuTitle {
   font-size: 13px;
   font-weight: 500;
-  color: var(--ws-text);
+  color: var(--ws-text-secondary);
   letter-spacing: -0.005em;
 }
 
@@ -459,7 +489,7 @@
   padding: 12px 9px;
   flex-shrink: 0;
   background: var(--ws-bg-elevated);
-  border-left: 1px solid var(--ws-border-strong);
+  border-left: 1px solid var(--ws-text-tertiary);
 }
 
 .railSpacer { height: 4px; }
@@ -483,7 +513,7 @@
 .railBtnActive:hover {
   background: var(--ws-bg-hover);
   color: var(--ws-text);
-  box-shadow: inset 0 0 0 1px var(--ws-border-strong);
+  box-shadow: inset 0 0 0 1px var(--ws-text-tertiary);
 }
 
 /* ───────────────────────────────────────────────────────── ZOOM */
@@ -532,12 +562,12 @@
 
 .welcomeCard {
   pointer-events: auto;
-  width: 480px;
+  width: 500px;
   max-width: calc(100% - 48px);
   background: var(--ws-bg-elevated);
   border: 1px solid var(--ws-border-strong);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px var(--ws-shadow-heavy);
+  border-radius: 4px;
+  box-shadow: 0 10px 28px var(--ws-shadow-heavy);
   overflow: hidden;
 }
 
@@ -610,9 +640,9 @@
 .welcomeOption {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 13px;
   width: 100%;
-  padding: 14px 22px;
+  padding: 13px 20px;
   background: transparent;
   border: none;
   cursor: pointer;
@@ -625,13 +655,25 @@
   background: var(--ws-bg-subtle);
 }
 
+/* Squared, bordered icon compartment — gives each row a defined, robust
+ * affordance instead of a bare glyph. Border stays visible on hover so the
+ * box reads as a solid element on both states. */
 .welcomeOptionIcon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 34px;
+  height: 34px;
   flex-shrink: 0;
+  color: var(--ws-text-secondary);
+  background: var(--ws-bg-subtle);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 4px;
+  transition: border-color 0.12s, color 0.12s;
+}
+
+.welcomeOption:hover .welcomeOptionIcon {
+  border-color: var(--ws-text-tertiary);
   color: var(--ws-text);
 }
 
@@ -640,6 +682,7 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  flex: 1;
 }
 
 .welcomeOptionTitle {
@@ -655,6 +698,20 @@
   line-height: 1.45;
 }
 
+/* Trailing chevron — affordance that the row is actionable. Recedes by
+ * default, sharpens on hover. */
+.welcomeOptionArrow {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--ws-text-quaternary);
+  transition: color 0.12s, transform 0.12s;
+}
+
+.welcomeOption:hover .welcomeOptionArrow {
+  color: var(--ws-text-secondary);
+  transform: translateX(2px);
+}
+
 /* ───────────────────────────────────────────────────────── BOTTOM BAR */
 
 /* Root wraps the always-visible tab strip + the collapsible panel below.
@@ -663,7 +720,8 @@
   display: flex;
   flex-direction: column;
   background: var(--ws-bg-elevated);
-  border-top: 1px solid var(--ws-border-strong);
+  /* No border-top here: the resizer's ::before draws the single 1px divider
+   * (same hairline as the sidebar). Two stacked borders read as a thick line. */
   flex-shrink: 0;
   z-index: 6;
 }
@@ -677,7 +735,7 @@
   flex-shrink: 0;
   font-size: 13px;
   color: var(--ws-text-secondary);
-  border-bottom: 1.5px solid var(--ws-border-subtle);
+  border-bottom: 1px solid var(--ws-text-tertiary);
 }
 
 /* Drag handle at the very top of the bottom bar — lets the user resize
@@ -694,7 +752,7 @@
   content: '';
   position: absolute;
   inset: 0;
-  border-top: 1px solid var(--ws-border-strong);
+  border-top: 1px solid var(--ws-text-tertiary);
   transition: border-color 0.12s, background 0.12s;
 }
 
@@ -1367,10 +1425,10 @@
   gap: 6px;
   padding: 5px 12px;
   background: var(--ws-bg-elevated);
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--ws-text-tertiary);
   border-radius: 4px;
   box-shadow: 0 2px 6px var(--ws-shadow), 0 0 0 1px var(--ws-shadow);
-  color: var(--ws-text);
+  color: var(--ws-text-secondary);
   font-family: inherit;
   font-size: 12px;
   font-weight: 500;

@@ -1,0 +1,481 @@
+// lib/projects/fileBackedDatasetUpload.ts
+//
+// Shared creator for the two DELIBERATE, browse-visible "upload files"
+// artifacts of Project & Files — `media_set` and `unstructured_dataset`. They
+// are structurally identical (the inverse of the pipeline's intermediate/
+// hidden/bytes-deferred upload node): bytes in Storage, a backing dataset, one
+// manifest row per file. They differ only by kind (type + service + the icon/
+// label the frontend paints) — so a single helper owns the whole create +
+// rollback flow and each route is a one-liner.
+//
+// The shape (per artifact):
+//   · ONE project_files row, type=<kind>, VISIBLE. We deliberately do NOT stamp
+//     metadata.service (the browse filter KEEP_NON_INTERMEDIATE_FILES_OR keys
+//     on metadata->>service) so the row stays in the Files tree. The artifact's
+//     identity comes from type=<kind>.
+//   · ONE backing datasets row, service=<kind> (already in INTERMEDIATE_SERVICES
+//     → hidden from the tabular Datasets tab, which is what we want: neither a
+//     media set nor an unstructured dataset is a table). content_type='file',
+//     the fixed 4-column MEDIA_SET_SCHEMA. Resolvable by id/file_id (the gallery
+//     opens it that way; by-id lookups are unfiltered).
+//   · ONE dataset_rows manifest row per file (media_reference / media_item_rid
+//     / timestamp / path), with the storage url + mime + bytes tucked into the
+//     media_reference JSON so the gallery can render thumbnails + sizes.
+//   · Bytes in Supabase Storage (project-files bucket).
+
+import { NextRequest, NextResponse } from 'next/server';
+import { randomUUID } from 'node:crypto';
+import supabaseAdmin from '@/lib/db/client';
+import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
+import { requirePermission } from '@/lib/graphs/auth';
+import { MEDIA_SET_SCHEMA } from '@/lib/pipelines/mediaSetSchema';
+import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
+
+export type FileBackedKind = 'media_set' | 'unstructured_dataset';
+
+const BUCKET = 'project-files';
+const MAX_FILE_BYTES = 100 * 1024 * 1024; // 100 MB per item — mirrors the notebook upload cap.
+
+const KIND_CFG: Record<FileBackedKind, { label: string; storagePrefix: string; autoName: boolean }> = {
+  // A media set takes the file's name (single) or "Media set (N items)".
+  media_set: { label: 'Media set', storagePrefix: 'media-sets', autoName: false },
+  // An unstructured dataset is a dataset to all effects — auto-named
+  // `dataset-<ISO>` regardless of which / how many files it holds (the files
+  // keep their own names as items inside).
+  unstructured_dataset: { label: 'Unstructured dataset', storagePrefix: 'unstructured-datasets', autoName: true },
+};
+
+function safeFilename(raw: string): string {
+  const base = raw.split(/[\\/]/).pop() ?? raw;
+  return base.replace(/[\x00-\x1f<>:"|?*]/g, '_').slice(0, 240);
+}
+
+// Best-effort cleanup: a Postgrest builder is a thenable, not a Promise, so
+// wrap it before swallowing failures (a cleanup error must not mask the
+// original one that triggered the rollback path).
+function swallow(p: PromiseLike<unknown>): Promise<void> {
+  return Promise.resolve(p).then(() => {}, () => {});
+}
+
+/** POST handler shared by /api/projects/media-set and /api/projects/unstructured-dataset.
+ *  Fields (multipart/form-data): projectId, parentId?, name?, schemaLabel?,
+ *  multimodal?, file (repeated). → 201 { file: <project_files row>, datasetId }. */
+export async function handleFileBackedDatasetUpload(
+  request: NextRequest,
+  kind: FileBackedKind,
+): Promise<NextResponse> {
+  const cfg = KIND_CFG[kind];
+  return withRLSContext(async () => {
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
+
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch {
+      return NextResponse.json({ error: 'invalid_multipart' }, { status: 400 });
+    }
+
+    const projectId = (formData.get('projectId') as string) || '';
+    const parentId = (formData.get('parentId') as string) || null;
+    const schemaLabel = (formData.get('schemaLabel') as string) || 'Multimodal';
+    const multimodal = formData.get('multimodal') === 'true';
+    const files = formData.getAll('file').filter((f): f is File => f instanceof File);
+
+    if (!projectId) {
+      return NextResponse.json({ error: 'projectId_required' }, { status: 400 });
+    }
+    if (files.length === 0) {
+      return NextResponse.json({ error: 'no_files', message: 'At least one file is required.' }, { status: 400 });
+    }
+    for (const f of files) {
+      if (f.size > MAX_FILE_BYTES) {
+        return NextResponse.json(
+          { error: 'file_too_large', message: `"${f.name}" exceeds the 100 MB per-item cap.` },
+          { status: 413 },
+        );
+      }
+    }
+
+    const name =
+      ((formData.get('name') as string) || '').trim() ||
+      (cfg.autoName
+        ? `dataset-${new Date().toISOString()}`
+        : (files.length === 1 ? safeFilename(files[0].name) : `${cfg.label} (${files.length} items)`));
+
+    // ── Ensure the storage bucket exists (mirrors /api/projects/upload). ──
+    const { data: buckets } = await supabaseAdmin.storage.listBuckets();
+    if (!buckets?.some((b) => b.name === BUCKET)) {
+      await supabaseAdmin.storage.createBucket(BUCKET, { public: false });
+    }
+
+    // Mint the backing dataset id up front so the project_files metadata can
+    // reference it and the storage paths can be namespaced under it.
+    const datasetId = randomUUID();
+    const uploadedAt = new Date().toISOString();
+
+    // ── 1. project_files row (type=<kind>, VISIBLE) ──
+    const { data: fileRecord, error: fileErr } = await supabaseRLS
+      .from('project_files')
+      .insert({
+        project_id: projectId,
+        workspace_id: workspaceId,
+        created_by: userId,
+        parent_id: parentId,
+        name,
+        type: kind,
+        source_id: datasetId,
+        metadata: {
+          // No `service` key here on purpose — keeps the row out of the
+          // intermediate browse filter so the artifact is visible in Files.
+          [kind]: true,
+          schema_label: schemaLabel,
+          multimodal,
+          item_count: files.length,
+          dataset_id: datasetId,
+        },
+      })
+      .select()
+      .single();
+
+    if (fileErr || !fileRecord) {
+      return NextResponse.json(
+        { error: 'file_insert_failed', message: fileErr?.message },
+        { status: 500 },
+      );
+    }
+
+    // ── 2. Backing datasets row (service=<kind>, file-backed) ──
+    const { error: dsErr } = await supabaseAdmin
+      .from('datasets')
+      .insert({
+        id: datasetId,
+        workspace_id: workspaceId,
+        created_by: userId,
+        project_id: projectId,
+        file_id: fileRecord.id,
+        credential_id: null,
+        service: kind,
+        name,
+        display_name: name,
+        schema: MEDIA_SET_SCHEMA,
+        row_count: files.length,
+        column_count: MEDIA_SET_SCHEMA.length,
+        size_bytes: files.reduce((sum, f) => sum + (f.size || 0), 0),
+        status: 'active',
+        content_type: 'file',
+        storage_backend: 'supabase_storage',
+        last_sync_at: uploadedAt,
+      });
+
+    if (dsErr) {
+      await swallow(supabaseRLS.from('project_files').delete().eq('id', fileRecord.id));
+      return NextResponse.json(
+        { error: 'dataset_insert_failed', message: dsErr.message },
+        { status: 500 },
+      );
+    }
+
+    // ── 3. Upload bytes + build manifest rows ──
+    const uploadedPaths: string[] = [];
+    const manifestRows: Array<{ row_index: number; data: Record<string, any> }> = [];
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        const filename = safeFilename(f.name);
+        const storagePath = `${cfg.storagePrefix}/${workspaceId}/${datasetId}/${Date.now()}-${i}-${filename}`;
+        const buffer = Buffer.from(await f.arrayBuffer());
+        const { error: upErr } = await supabaseAdmin.storage
+          .from(BUCKET)
+          .upload(storagePath, buffer, {
+            contentType: f.type || 'application/octet-stream',
+            upsert: false,
+          });
+        if (upErr) throw new Error(`Storage upload failed for "${filename}": ${upErr.message}`);
+        uploadedPaths.push(storagePath);
+
+        const { data: urlData } = supabaseAdmin.storage.from(BUCKET).getPublicUrl(storagePath);
+        const url = urlData?.publicUrl || '';
+        const mediaItemRid = `ri.mio.main.media-item.${randomUUID()}`;
+
+        manifestRows.push({
+          row_index: i,
+          data: {
+            // media_reference mirrors the pipeline convention, with the storage
+            // url + mime + bytes tucked in so the gallery can render thumbnails.
+            media_reference: JSON.stringify({
+              mimeType: f.type || 'application/octet-stream',
+              url,
+              storagePath,
+              bytes: f.size,
+              reference: { type: 'mediaSetViewItem', mediaItemRid },
+            }),
+            media_item_rid: mediaItemRid,
+            timestamp: uploadedAt,
+            path: filename,
+          },
+        });
+      }
+    } catch (err: any) {
+      // Clean up partial state — uploaded bytes + the dataset + the file row.
+      if (uploadedPaths.length) await supabaseAdmin.storage.from(BUCKET).remove(uploadedPaths).catch(() => {});
+      await swallow(supabaseAdmin.from('datasets').delete().eq('id', datasetId));
+      await swallow(supabaseRLS.from('project_files').delete().eq('id', fileRecord.id));
+      return NextResponse.json(
+        { error: 'upload_failed', message: err?.message ?? 'Upload failed' },
+        { status: 500 },
+      );
+    }
+
+    // ── 4. One committed SNAPSHOT transaction carrying the manifest rows ──
+    const { data: txn, error: txnErr } = await supabaseAdmin
+      .from('dataset_transactions')
+      .insert({
+        dataset_id: datasetId,
+        type: 'SNAPSHOT',
+        status: 'open',
+        row_count: manifestRows.length,
+        metadata: { source: `project_${kind}_upload`, item_count: files.length },
+      })
+      .select('id')
+      .single<{ id: string }>();
+
+    if (txnErr || !txn) {
+      await supabaseAdmin.storage.from(BUCKET).remove(uploadedPaths).catch(() => {});
+      await swallow(supabaseAdmin.from('datasets').delete().eq('id', datasetId));
+      await swallow(supabaseRLS.from('project_files').delete().eq('id', fileRecord.id));
+      return NextResponse.json(
+        { error: 'transaction_open_failed', message: txnErr?.message },
+        { status: 500 },
+      );
+    }
+
+    const { error: rowsErr } = await supabaseAdmin
+      .from('dataset_rows')
+      .insert(manifestRows.map((r) => ({
+        dataset_id: datasetId,
+        transaction_id: txn.id,
+        row_index: r.row_index,
+        data: r.data,
+      })));
+
+    if (rowsErr) {
+      await swallow(supabaseAdmin.from('dataset_transactions').delete().eq('id', txn.id));
+      await supabaseAdmin.storage.from(BUCKET).remove(uploadedPaths).catch(() => {});
+      await swallow(supabaseAdmin.from('datasets').delete().eq('id', datasetId));
+      await swallow(supabaseRLS.from('project_files').delete().eq('id', fileRecord.id));
+      return NextResponse.json(
+        { error: 'manifest_rows_failed', message: rowsErr.message },
+        { status: 500 },
+      );
+    }
+
+    await supabaseAdmin
+      .from('dataset_transactions')
+      .update({ status: 'committed', committed_at: new Date().toISOString() })
+      .eq('id', txn.id);
+
+    // ── 5. Schema version v1 (best-effort) ──
+    try {
+      await recordSchemaVersion({
+        datasetId,
+        workspaceId,
+        columns: MEDIA_SET_SCHEMA as unknown as Array<Record<string, unknown>>,
+        origin: 'parse',
+        createdBy: userId ?? null,
+      });
+    } catch (err) {
+      console.warn(`[${kind}] recordSchemaVersion failed:`, err);
+    }
+
+    return NextResponse.json({ file: fileRecord, datasetId }, { status: 201 });
+  });
+}
+
+/** POST handler for /api/projects/media-set/append — imports files INTO an
+ *  EXISTING file-backed dataset (media set OR unstructured dataset; the manifest
+ *  shape is shared). Fields (multipart/form-data): datasetId, importType
+ *  ('update' | 'snapshot'), file (repeated).
+ *    · update   → same-name files overridden, new names added (UPDATE txn)
+ *    · snapshot → dataset content entirely replaced (SNAPSHOT txn)
+ *  Stale storage blobs are removed and row_count / size_bytes recomputed from
+ *  the final manifest. → 200 { datasetId, added, importType }. */
+export async function handleFileBackedDatasetAppend(request: NextRequest): Promise<NextResponse> {
+  return withRLSContext(async () => {
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { workspaceId } = ctx;
+
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch {
+      return NextResponse.json({ error: 'invalid_multipart' }, { status: 400 });
+    }
+
+    const datasetId = (formData.get('datasetId') as string) || '';
+    const importType: 'update' | 'snapshot' =
+      (formData.get('importType') as string) === 'snapshot' ? 'snapshot' : 'update';
+    const files = formData.getAll('file').filter((f): f is File => f instanceof File);
+    if (!datasetId) return NextResponse.json({ error: 'datasetId_required' }, { status: 400 });
+    if (files.length === 0) {
+      return NextResponse.json({ error: 'no_files', message: 'At least one file is required.' }, { status: 400 });
+    }
+    for (const f of files) {
+      if (f.size > MAX_FILE_BYTES) {
+        return NextResponse.json(
+          { error: 'file_too_large', message: `"${f.name}" exceeds the 100 MB per-item cap.` },
+          { status: 413 },
+        );
+      }
+    }
+
+    // RLS-scoped read verifies the dataset is in the caller's workspace before
+    // we touch it with the service-role client.
+    const { data: ds, error: dsErr } = await supabaseRLS
+      .from('datasets')
+      .select('id, service')
+      .eq('id', datasetId)
+      .single();
+    if (dsErr || !ds) return NextResponse.json({ error: 'dataset_not_found' }, { status: 404 });
+
+    const prefix = ds.service === 'unstructured_dataset'
+      ? KIND_CFG.unstructured_dataset.storagePrefix
+      : KIND_CFG.media_set.storagePrefix;
+    const uploadedAt = new Date().toISOString();
+
+    const parseRef = (data: any): { storagePath: string | null; bytes: number } => {
+      try {
+        const ref = typeof data?.media_reference === 'string' ? JSON.parse(data.media_reference) : data?.media_reference;
+        return { storagePath: ref?.storagePath ?? null, bytes: Number(ref?.bytes) || 0 };
+      } catch { return { storagePath: null, bytes: 0 }; }
+    };
+
+    // Existing manifest — drives which rows/blobs the import supersedes and the
+    // row_index the new rows continue from.
+    const { data: existing } = await supabaseAdmin
+      .from('dataset_rows')
+      .select('row_index, data')
+      .eq('dataset_id', datasetId)
+      .order('row_index', { ascending: true });
+    const existingRows = (existing || []) as Array<{ row_index: number; data: any }>;
+
+    const incomingNames = new Set(files.map((f) => safeFilename(f.name)));
+    // snapshot supersedes everything; update supersedes only same-name rows.
+    const supersededRows = importType === 'snapshot'
+      ? existingRows
+      : existingRows.filter((r) => incomingNames.has(String(r.data?.path ?? '')));
+    const pathsToRemove = supersededRows
+      .map((r) => parseRef(r.data).storagePath)
+      .filter((p): p is string => !!p);
+
+    const maxIndex = existingRows.length ? existingRows[existingRows.length - 1].row_index : -1;
+    const startIndex = importType === 'snapshot' ? 0 : maxIndex + 1;
+
+    const { data: buckets } = await supabaseAdmin.storage.listBuckets();
+    if (!buckets?.some((b) => b.name === BUCKET)) {
+      await supabaseAdmin.storage.createBucket(BUCKET, { public: false });
+    }
+
+    // Upload bytes + build the new manifest rows.
+    const uploadedPaths: string[] = [];
+    const manifestRows: Array<{ row_index: number; data: Record<string, any> }> = [];
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        const filename = safeFilename(f.name);
+        const storagePath = `${prefix}/${workspaceId}/${datasetId}/${Date.now()}-${i}-${filename}`;
+        const buffer = Buffer.from(await f.arrayBuffer());
+        const { error: upErr } = await supabaseAdmin.storage
+          .from(BUCKET)
+          .upload(storagePath, buffer, { contentType: f.type || 'application/octet-stream', upsert: false });
+        if (upErr) throw new Error(`Storage upload failed for "${filename}": ${upErr.message}`);
+        uploadedPaths.push(storagePath);
+
+        const { data: urlData } = supabaseAdmin.storage.from(BUCKET).getPublicUrl(storagePath);
+        const url = urlData?.publicUrl || '';
+        const mediaItemRid = `ri.mio.main.media-item.${randomUUID()}`;
+        manifestRows.push({
+          row_index: startIndex + i,
+          data: {
+            media_reference: JSON.stringify({
+              mimeType: f.type || 'application/octet-stream',
+              url,
+              storagePath,
+              bytes: f.size,
+              reference: { type: 'mediaSetViewItem', mediaItemRid },
+            }),
+            media_item_rid: mediaItemRid,
+            timestamp: uploadedAt,
+            path: filename,
+          },
+        });
+      }
+    } catch (err: any) {
+      if (uploadedPaths.length) await supabaseAdmin.storage.from(BUCKET).remove(uploadedPaths).catch(() => {});
+      return NextResponse.json({ error: 'upload_failed', message: err?.message ?? 'Upload failed' }, { status: 500 });
+    }
+
+    const { data: txn, error: txnErr } = await supabaseAdmin
+      .from('dataset_transactions')
+      .insert({
+        dataset_id: datasetId,
+        type: importType === 'snapshot' ? 'SNAPSHOT' : 'UPDATE',
+        status: 'open',
+        row_count: manifestRows.length,
+        metadata: { source: 'file_set_import', importType, item_count: files.length },
+      })
+      .select('id')
+      .single<{ id: string }>();
+    if (txnErr || !txn) {
+      await supabaseAdmin.storage.from(BUCKET).remove(uploadedPaths).catch(() => {});
+      return NextResponse.json({ error: 'transaction_open_failed', message: txnErr?.message }, { status: 500 });
+    }
+
+    // A full replace clears the old rows first (the new ones start at index 0).
+    if (importType === 'snapshot' && supersededRows.length) {
+      await swallow(supabaseAdmin.from('dataset_rows').delete().eq('dataset_id', datasetId));
+    }
+
+    const { error: rowsErr } = await supabaseAdmin
+      .from('dataset_rows')
+      .insert(manifestRows.map((r) => ({ dataset_id: datasetId, transaction_id: txn.id, row_index: r.row_index, data: r.data })));
+    if (rowsErr) {
+      await swallow(supabaseAdmin.from('dataset_transactions').delete().eq('id', txn.id));
+      await supabaseAdmin.storage.from(BUCKET).remove(uploadedPaths).catch(() => {});
+      return NextResponse.json({ error: 'manifest_rows_failed', message: rowsErr.message }, { status: 500 });
+    }
+
+    // An update drops the overridden rows now that their replacements are in
+    // (the new rows sit past the old max index, so there is no collision).
+    if (importType === 'update' && supersededRows.length) {
+      await swallow(
+        supabaseAdmin.from('dataset_rows').delete().eq('dataset_id', datasetId)
+          .in('row_index', supersededRows.map((r) => r.row_index)),
+      );
+    }
+
+    // Drop the storage blobs the import superseded.
+    if (pathsToRemove.length) await supabaseAdmin.storage.from(BUCKET).remove(pathsToRemove).catch(() => {});
+
+    await supabaseAdmin
+      .from('dataset_transactions')
+      .update({ status: 'committed', committed_at: new Date().toISOString() })
+      .eq('id', txn.id);
+
+    // Recompute row_count + size_bytes from the final manifest (robust to both
+    // additions and removals).
+    const { data: finalRows } = await supabaseAdmin
+      .from('dataset_rows')
+      .select('data')
+      .eq('dataset_id', datasetId);
+    const total = (finalRows || []).reduce((s, r) => s + parseRef(r.data).bytes, 0);
+    await supabaseAdmin
+      .from('datasets')
+      .update({ row_count: (finalRows || []).length, size_bytes: total, last_sync_at: uploadedAt })
+      .eq('id', datasetId);
+
+    return NextResponse.json({ datasetId, added: files.length, importType }, { status: 200 });
+  });
+}

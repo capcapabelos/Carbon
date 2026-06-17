@@ -68,6 +68,9 @@ interface SourceDetailViewProps {
   subView?: { label: string; logo?: string } | null;
   /** Notify parent when credentialId is resolved (for session persistence) */
   onCredentialIdChange?: (credentialId: string) => void;
+  /** Deep-link: auto-focus this sync (its project_files id) in Edit syncs on
+   *  mount — used when a sync artifact is opened from Project & Files. */
+  initialFocusSyncId?: string | null;
 }
 
 type DetailTab = 'overview' | 'connection' | 'edit-syncs' | 'explore' | 'builds';
@@ -106,6 +109,7 @@ export default function SourceDetailView({
   onSubViewChange,
   subView,
   onCredentialIdChange,
+  initialFocusSyncId,
 }: SourceDetailViewProps) {
   const isExisting = !!existingCredentialId;
   const router = useRouter();
@@ -124,7 +128,9 @@ export default function SourceDetailView({
   // jump to Edit syncs and ask EditSyncsTab to auto-focus that specific sync.
   // The state is one-shot — EditSyncsTab clears it via onFocusConsumed once
   // the focus is applied so a later tab navigation doesn't re-trigger it.
-  const [pendingFocusSyncId, setPendingFocusSyncId] = useState<string | null>(null);
+  // Seeded from a deep-link (sync opened from Files) so Edit syncs auto-focuses
+  // it on mount; EditSyncsTab clears it via onFocusConsumed afterwards.
+  const [pendingFocusSyncId, setPendingFocusSyncId] = useState<string | null>(initialFocusSyncId ?? null);
 
   const handleFocusSyncFromOverview = useCallback((syncId: string) => {
     setPendingFocusSyncId(syncId);

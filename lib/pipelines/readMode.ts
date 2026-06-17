@@ -245,7 +245,9 @@ export function propagateReadModes(
     let mode: ReadMode;
     if (!node || node.type === 'source') {
       mode = 'snapshot';
-    } else if (node.type === 'dataset') {
+    } else if (node.type === 'dataset' || node.type === 'media_set') {
+      // Leaf inputs — their own requested mode IS the mode (a media set, like
+      // a dataset, has no upstream to inherit from).
       mode = resolveReadMode(node.data?.defaultReadMode);
     } else {
       // Operator: incremental only when EVERY input is incremental…

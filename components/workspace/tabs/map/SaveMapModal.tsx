@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import ProjectLocationPicker, { type LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
+import { useCreateAutosave } from '@/lib/projects/useCreateAutosave';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
@@ -32,23 +33,42 @@ export interface SaveMapResult {
 
 interface Props {
   userId: string;
+  /** +New deep-nav seed: pre-populates the destination location (project/folder
+   *  the user clicked +New in), winning over the favorite-location default.
+   *  Absent → falls back to useFavoriteLocation (manual behavior preserved). */
+  seedLocation?: LocationSelection | null;
   onClose: () => void;
   onSaved?: (result: SaveMapResult) => void;
 }
 
-export default function SaveMapModal({ userId, onClose, onSaved }: Props) {
+export default function SaveMapModal({ userId, seedLocation, onClose, onSaved }: Props) {
   const [fileName, setFileName] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
-  const [location, setLocation] = useState<{ projectId: string; projectName: string; folderId: string | null; folderPath: string } | null>(null);
+  const [location, setLocation] = useState<LocationSelection | null>(seedLocation ?? null);
   const nameRef = useRef<HTMLInputElement>(null);
 
+  const { markDone } = useCreateAutosave({
+    enabled: fileName.trim().length > 0 && !!location?.projectId,
+    type: 'map',
+    name: fileName,
+    projectId: location?.projectId ?? null,
+    folderId: location?.folderId ?? null,
+  });
+
   const { favorite } = useFavoriteLocation(userId);
-  useEffect(() => { if (favorite && !location) setLocation(favorite); }, [favorite, location]);
+  // Seeded +New flow pre-populates location itself; don't override with the
+  // favorite default. Manual Browse still overrides either source.
+  useEffect(() => { if (favorite && !location && !seedLocation) setLocation(favorite); }, [favorite, location, seedLocation]);
 
   const handleLocationSelect = (loc: LocationSelection) => {
     setLocation(loc);
     setShowPicker(false);
+  };
+
+  const handleClose = () => {
+    markDone();
+    onClose();
   };
 
   const handleSave = async () => {
@@ -73,6 +93,7 @@ export default function SaveMapModal({ userId, onClose, onSaved }: Props) {
       }
       if (!res.ok) throw new Error('Failed to create map');
       const data = await res.json();
+      markDone();
       toast.success('Map created');
       onSaved?.({
         fileId: data.file?.id || '',
@@ -92,12 +113,12 @@ export default function SaveMapModal({ userId, onClose, onSaved }: Props) {
 
   return createPortal(
     <>
-      <div className={m.overlay} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className={m.overlay} onClick={e => { if (e.target === e.currentTarget) handleClose(); }}>
         <div className={m.modal}>
           {/* Header */}
           <div className={m.header}>
             <h3 className={m.title}>New map</h3>
-            <button className={m.closeBtn} onClick={onClose}>✕</button>
+            <button className={m.closeBtn} onClick={handleClose}>✕</button>
           </div>
 
           {/* Body */}
@@ -152,7 +173,7 @@ export default function SaveMapModal({ userId, onClose, onSaved }: Props) {
 
           {/* Footer */}
           <div className={m.footer}>
-            <button className={m.cancelBtn} onClick={onClose}>Cancel</button>
+            <button className={m.cancelBtn} onClick={handleClose}>Cancel</button>
             <button className={m.saveBtn} onClick={handleSave} disabled={!canSave}>
               {isSaving ? <ButtonSpinner /> : 'Create'}
             </button>

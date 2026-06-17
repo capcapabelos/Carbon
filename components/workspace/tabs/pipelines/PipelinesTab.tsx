@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import PipelinesHome from './PipelinesHome';
 import CreatePipelineView from './CreatePipelineView';
@@ -78,6 +78,16 @@ export default function PipelinesTab({ deepState }: Props) {
   // Dataset seeded into the next created pipeline (canvas "Create new
   // pipeline" action). Cleared once created or on a fresh File ▸ New.
   const [seedNode, setSeedNode] = useState<PipelineSeedNode | null>(null);
+  // Destination pre-seeded by a +New deep-link from Project & Files. Threaded
+  // into CreatePipelineView so its location picks up the project/folder where
+  // +New was clicked instead of the favorite default.
+  const [createLocation, setCreateLocation] = useState<
+    { projectId: string; folderId: string | null; folderName: string | null } | null
+  >(null);
+  // Set by the Data Connection "Subir datos estáticos" hand-off: once the new
+  // pipeline opens its empty canvas, pop the Upload-files modal on top of it.
+  const [uploadAfterCreate, setUploadAfterCreate] = useState(false);
+  const [manualAfterCreate, setManualAfterCreate] = useState(false);
   const { trackRecent, navigateTo } = useWorkspace();
 
   // Breadcrumb deep-link → open Project & Files at the pipeline's project
@@ -91,14 +101,52 @@ export default function PipelinesTab({ deepState }: Props) {
     });
   }, [navigateTo]);
 
-  // Artifact menu ▸ Open → switch to the Datasets app with this dataset
-  // selected. DatasetTab consumes deepState.selectedDatasetId.
-  const openDataset = useCallback((datasetId: string) => {
+  // Artifact menu ▸ Open → the integral DataAssetView (kind 'dataset'), the
+  // same detail view a dataset opens to from Project & Files / search — NOT
+  // the Datasets-tab browser. We resolve the backing file (for breadcrumb /
+  // favorites / description) from the dataset id; DataAssetView still loads by
+  // datasetId if the lookup misses.
+  const openDataset = useCallback(async (datasetId: string) => {
+    let fileId: string | null = null;
+    let name = 'Dataset';
+    let projectId: string | null = null;
+    try {
+      const res = await fetch(`/api/datasets?datasetId=${encodeURIComponent(datasetId)}`, { cache: 'no-store' });
+      if (res.ok) {
+        const j = await res.json();
+        fileId = j?.dataset?.file_id ?? null;
+        name = j?.dataset?.display_name || j?.dataset?.name || name;
+        projectId = j?.dataset?.project_id ?? null;
+      }
+    } catch { /* fall back to datasetId-only resolution */ }
     navigateTo({
-      id: 'datasets',
-      type: 'datasets',
-      label: 'Dataset',
-      deepState: { selectedDatasetId: datasetId },
+      type: 'media-set',
+      label: name,
+      deepState: { kind: 'dataset', mediaSetFileId: fileId, mediaSetName: name, datasetId, projectId },
+    });
+  }, [navigateTo]);
+
+  // Artifact menu ▸ Open (media set / unstructured dataset node) → the
+  // dedicated DataAssetView gallery, kind-discriminated. Mirrors
+  // openProjectFile's media_set / unstructured_dataset cases so the canvas
+  // opens the very same view Project & Files does.
+  const openMediaSet = useCallback((opts: {
+    kind: 'media_set' | 'unstructured_dataset';
+    fileId: string | null;
+    name: string;
+    datasetId: string;
+    projectId: string | null;
+  }) => {
+    navigateTo({
+      type: 'media-set',
+      label: opts.name,
+      deepState: {
+        kind: opts.kind,
+        mediaSetFileId: opts.fileId,
+        mediaSetName: opts.name,
+        datasetId: opts.datasetId,
+        projectId: opts.projectId,
+      },
     });
   }, [navigateTo]);
 
@@ -120,6 +168,7 @@ export default function PipelinesTab({ deepState }: Props) {
   // pipeline's first node.
   const createPipelineWithDataset = useCallback((datasetNode: PipelineSeedNode) => {
     setSeedNode(datasetNode);
+    setCreateLocation(null);
     setActivePipelineId(null);
     setView('create');
   }, []);
@@ -208,12 +257,57 @@ export default function PipelinesTab({ deepState }: Props) {
     }
   }, []);
 
+  // Per-destination guard (last consumed seed key) so the +New auto-create
+  // pops once per re-render/back-forward/restore, but DOES re-open for a fresh
+  // +New to a different folder.
+  const createConsumedRef = useRef<string | null>(null);
+
   useEffect(() => {
-    const n = restoreNav();
-    if (n?.view) setView(n.view);
-    if (n?.pipelineId) setActivePipelineId(n.pipelineId);
+    // A +New deep-link (deepState.create === 'pipeline') must WIN over the
+    // sessionStorage restore: skip restoring the prior view so the create
+    // effect below lands us on the create screen.
+    if (deepState?.create !== 'pipeline') {
+      const n = restoreNav();
+      if (n?.view) setView(n.view);
+      if (n?.pipelineId) setActivePipelineId(n.pipelineId);
+    }
     fetchRows();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchRows]);
+
+  // +New auto-create consumer. When Project & Files deep-links here with
+  // create:'pipeline', open the create view once and seed its destination
+  // from locationProjectId/locationFolderId.
+  useEffect(() => {
+    if (deepState?.create !== 'pipeline') return;
+    // A seeded-dataset hand-off (DataAssetView "Create new pipeline") must
+    // re-fire per dataset even within the same destination folder, so the
+    // dataset id is part of the dedup key.
+    const seed = (deepState.seedDatasetNode as PipelineSeedNode | undefined) ?? null;
+    const seedId = (seed?.data as { datasetId?: string } | undefined)?.datasetId ?? '';
+    const key = `${deepState.locationProjectId ?? ''}:${deepState.locationFolderId ?? ''}:${seedId}`;
+    if (createConsumedRef.current === key) return;
+    createConsumedRef.current = key;
+    // When an origin project is supplied (Project & Files +New) seed the
+    // destination; without one (e.g. Data Connection's upload-static card)
+    // leave it null so CreatePipelineView falls back to the favorite location.
+    setCreateLocation(
+      deepState.locationProjectId
+        ? {
+            projectId: deepState.locationProjectId,
+            folderId: deepState.locationFolderId ?? null,
+            folderName: deepState.locationFolderName ?? null,
+          }
+        : null,
+    );
+    // Plant the originating dataset as the new pipeline's first node when one
+    // was handed off; handleCreate writes it into the spec on POST.
+    setSeedNode(seed);
+    setActivePipelineId(null);
+    setUploadAfterCreate(deepState.uploadStatic === true);
+    setManualAfterCreate(deepState.enterDataManually === true);
+    setView('create');
+  }, [deepState?.create, deepState?.locationProjectId, deepState?.locationFolderId, deepState?.locationFolderName, deepState?.uploadStatic, deepState?.enterDataManually, deepState?.seedDatasetNode]);
 
   // Cross-tab deep-link. Cases where this fires:
   //   · MLClassic's "Create a pipeline" CTA navigates here with
@@ -282,6 +376,7 @@ export default function PipelinesTab({ deepState }: Props) {
       setRows((prev) => [created, ...prev]);
       setActivePipelineId(created.id);
       setSeedNode(null);
+      setCreateLocation(null);
       setView('editor');
       toast.success(`Created pipeline “${created.name}”.`);
       return true;
@@ -315,9 +410,10 @@ export default function PipelinesTab({ deepState }: Props) {
   if (view === 'create') {
     return (
       <CreatePipelineView
-        onBack={() => { setSeedNode(null); setView('home'); }}
+        onBack={() => { setSeedNode(null); setCreateLocation(null); setView('home'); }}
         onCreate={handleCreate}
         creating={creating}
+        createLocation={createLocation}
       />
     );
   }
@@ -328,11 +424,14 @@ export default function PipelinesTab({ deepState }: Props) {
     return (
       <PipelineCanvas
         pipeline={activeRow}
-        onBack={() => { setView('home'); setActivePipelineId(null); }}
-        onNew={() => { setActivePipelineId(null); setSeedNode(null); setView('create'); }}
+        autoOpenUpload={uploadAfterCreate}
+        autoOpenManualTable={manualAfterCreate}
+        onBack={() => { setUploadAfterCreate(false); setManualAfterCreate(false); setView('home'); setActivePipelineId(null); }}
+        onNew={() => { setUploadAfterCreate(false); setManualAfterCreate(false); setActivePipelineId(null); setSeedNode(null); setCreateLocation(null); setView('create'); }}
         onRename={handleRename}
         onOpenInFiles={openInFiles}
         onOpenDataset={openDataset}
+        onOpenMediaSet={openMediaSet}
         onAnalyzeInJupyter={analyzeInJupyter}
         onCreatePipelineWithDataset={createPipelineWithDataset}
         onCreateObjectType={createObjectType}
@@ -389,7 +488,7 @@ export default function PipelinesTab({ deepState }: Props) {
       rows={rows}
       loading={loading}
       error={error}
-      onNew={() => { setSeedNode(null); setView('create'); }}
+      onNew={() => { setSeedNode(null); setCreateLocation(null); setView('create'); }}
       onRetry={fetchRows}
       onOpen={(row) => { setActivePipelineId(row.id); setView('editor'); }}
     />

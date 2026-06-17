@@ -123,6 +123,7 @@ export async function POST(
           name,
           service: 'model_predictions',
           metadata: {
+            intermediate: true,
             service: 'model_predictions',
             model_node_id: modelNodeId,
             model_id: modelId,

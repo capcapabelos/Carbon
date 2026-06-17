@@ -12,6 +12,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import styles from '../modelmanager.module.css';
 import { useFavoriteLocation } from '../../projects/useFavoriteLocation';
+import { useCreateAutosave } from '@/lib/projects/useCreateAutosave';
 import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import DataSourceStep from './DataSourceStep';
 import MetadataStep from './MetadataStep';
@@ -71,6 +72,9 @@ interface CreateObjectWizardProps {
   /** Pre-selected backing source — opens the wizard with the dataset
    *  already chosen (e.g. the Pipelines "Create new object type" action). */
   initialSource?: SourceSelection | null;
+  /** Pre-populated save location (the +New deep-create seed). When present it
+   *  wins over the workspace favorite-location default; absence = favorite. */
+  initialLocation?: SaveLocation | null;
 }
 
 // ============================================================================
@@ -91,7 +95,7 @@ type StepId = typeof STEPS[number]['id'];
 // ============================================================================
 
 export default function CreateObjectWizard({
-  onClose, onComplete, isFirstTime = true, userId, initialSource = null,
+  onClose, onComplete, isFirstTime = true, userId, initialSource = null, initialLocation = null,
 }: CreateObjectWizardProps) {
   const [currentStep, setCurrentStep] = useState<StepId>('datasource');
   const [showTips, setShowTips] = useState(isFirstTime);
@@ -102,10 +106,20 @@ export default function CreateObjectWizard({
     name: '', pluralName: '', description: '', icon: 'cube', iconColor: '#E07B39',
   });
   const [properties, setProperties] = useState<PropertyDef[]>([]);
-  const [saveLocation, setSaveLocation] = useState<SaveLocation | null>(null);
+  const [saveLocation, setSaveLocation] = useState<SaveLocation | null>(initialLocation);
 
   const { favorite } = useFavoriteLocation(userId);
-  useEffect(() => { if (favorite && !saveLocation) setSaveLocation(favorite); }, [favorite, saveLocation]);
+  // Seeded +New flow pre-populates the location itself; don't override with
+  // the favorite default. Manual Browse still overrides either source.
+  useEffect(() => { if (favorite && !saveLocation && !initialLocation) setSaveLocation(favorite); }, [favorite, saveLocation, initialLocation]);
+
+  const { markDone } = useCreateAutosave({
+    enabled: metadata.name.trim().length > 0 && !!saveLocation?.projectId,
+    type: 'object_type',
+    name: metadata.name,
+    projectId: saveLocation?.projectId ?? null,
+    folderId: saveLocation?.folderId ?? null,
+  });
 
   const currentIdx = STEPS.findIndex(s => s.id === currentStep);
 
@@ -127,6 +141,7 @@ export default function CreateObjectWizard({
       setCurrentStep(stepOrder[idx + 1]);
     } else if (source && saveLocation && !submitting) {
       setSubmitting(true);
+      markDone();
       onComplete({
         source,
         metadata,
@@ -134,7 +149,7 @@ export default function CreateObjectWizard({
         saveLocation,
       });
     }
-  }, [currentStep, source, metadata, properties, saveLocation, onComplete, submitting]);
+  }, [currentStep, source, metadata, properties, saveLocation, onComplete, submitting, markDone]);
 
   const handleBack = useCallback(() => {
     const idx = stepOrder.indexOf(currentStep);
@@ -146,9 +161,14 @@ export default function CreateObjectWizard({
     if (targetIdx < currentIdx) setCurrentStep(stepId);
   }, [currentIdx]);
 
+  const handleClose = useCallback(() => {
+    markDone();
+    onClose();
+  }, [markDone, onClose]);
+
   const handleOverlayClick = useCallback((e: React.MouseEvent) => {
-    if (e.target === e.currentTarget) onClose();
-  }, [onClose]);
+    if (e.target === e.currentTarget) handleClose();
+  }, [handleClose]);
 
   return (
     <div className={styles.wizOverlay} onClick={handleOverlayClick}>
@@ -158,7 +178,7 @@ export default function CreateObjectWizard({
             {renderIconByName('cube', 18, '#E07B39')}
             Create a new object type
           </span>
-          <button className={styles.wizHeaderClose} onClick={onClose}>
+          <button className={styles.wizHeaderClose} onClick={handleClose}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
             </svg>
