@@ -1,0 +1,20 @@
+{
+    "experimentalServices": {
+        "jupyterhub": {
+            "root": "services/jupyterhub",
+            "routePrefix": "/_/jupyterhub"
+        },
+        "env-builder": {
+            "root": "services/jupyterhub/env-builder",
+            "routePrefix": "/_/env-builder"
+        },
+        "kuzu-service": {
+            "root": "services/kuzu-service",
+            "routePrefix": "/_/kuzu-service"
+        },
+        "ml-runner": {
+            "root": "services/ml-runner",
+            "routePrefix": "/_/ml-runner"
+        }
+    }
+}
