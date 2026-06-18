@@ -11,7 +11,7 @@ import { createPortal } from 'react-dom';
 import { Search, Info } from 'lucide-react';
 import { renderIconByName } from '../../modelmanager/objecttype/IconColorPicker';
 import Tooltip from '@/components/ui/Tooltip';
-import { BASE_TYPES, getBaseType, getTypeMeta } from '@/lib/types/base-types';
+import { BASE_TYPES, getBaseType, getTypeMeta, getTypeLabel } from '@/lib/types/base-types';
 import styles from './baseTypePicker.module.css';
 
 interface Props {
@@ -54,6 +54,7 @@ export function BaseTypePicker({ currentType, onChange }: Props) {
     return BASE_TYPES.filter(
       (t) =>
         t.value.toLowerCase().includes(q) ||
+        (t.label?.toLowerCase().includes(q) ?? false) ||
         t.group.toLowerCase().includes(q) ||
         t.description.toLowerCase().includes(q),
     );
@@ -158,7 +159,7 @@ export function BaseTypePicker({ currentType, onChange }: Props) {
                     <span className={styles.popupItemIcon}>
                       {renderIconByName(t.icon, 13, t.color)}
                     </span>
-                    <span className={styles.popupItemLabel}>{t.value}</span>
+                    <span className={styles.popupItemLabel}>{t.label ?? t.value}</span>
                     <Info size={11} className={styles.popupItemInfo} aria-hidden />
                   </button>
                 );
@@ -173,7 +174,7 @@ export function BaseTypePicker({ currentType, onChange }: Props) {
   return (
     <>
       <Tooltip
-        content={`Type: ${activeValue ?? currentType}`}
+        content={`Type: ${activeValue ? getTypeLabel(activeValue) : currentType}`}
         placement="top"
         enabled={!open}
       >

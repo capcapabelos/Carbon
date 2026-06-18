@@ -82,7 +82,7 @@ import {
   X,
 } from 'lucide-react';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
-import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
+import { renderIconByName, getTypeLabel } from '../modelmanager/objecttype/IconColorPicker';
 import Tooltip from '@/components/ui/Tooltip';
 import {
   AGGREGATION_FUNCTIONS,
@@ -1097,7 +1097,7 @@ function PreviewTable({ result }: { result: PreviewResult }) {
               {schema.map((col) => (
                 <th key={col.name} className={styles.previewTh}>
                   <span className={styles.previewThName}>{col.name}</span>
-                  <span className={styles.previewThType}>{col.type}</span>
+                  <span className={styles.previewThType}>{getTypeLabel(col.type)}</span>
                 </th>
               ))}
             </tr>
@@ -1301,7 +1301,7 @@ function ColumnsPicker({
                 >
                   <input type="checkbox" checked={selected} readOnly />
                   <span className={styles.colsDropdownName}>{c.name}</span>
-                  <span className={styles.colsDropdownType}>{c.type}</span>
+                  <span className={styles.colsDropdownType}>{getTypeLabel(c.type)}</span>
                 </button>
               );
             })
@@ -1669,7 +1669,7 @@ function OrderedColumnsInput({
                 >
                   <input type="checkbox" checked={selected} readOnly />
                   <span className={styles.colsDropdownName}>{c.name}</span>
-                  <span className={styles.colsDropdownType}>{c.type}</span>
+                  <span className={styles.colsDropdownType}>{getTypeLabel(c.type)}</span>
                 </button>
               );
             })

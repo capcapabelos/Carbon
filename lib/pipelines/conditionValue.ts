@@ -26,6 +26,7 @@ export type ExpressionArg =
   | ConditionValue       // 'value' single param
   | ConditionValue[]     // 'value' variadic param
   | string               // 'enum' param (chosen option value)
+  | boolean              // 'boolean' param (toggle, e.g. "Ignore case")
   | CaseBranch[];        // 'branches' param (case only)
 
 export interface CaseBranch {

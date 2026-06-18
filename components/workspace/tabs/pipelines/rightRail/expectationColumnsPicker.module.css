@@ -1,0 +1,196 @@
+/* expectationColumnsPicker.module.css
+ * Multi-column picker for the Primary key expectation: chips + search
+ * dropdown + drag-to-reorder list. */
+
+.root { display: flex; flex-direction: column; gap: 7px; }
+
+.label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+.required { color: #c0392b; margin-left: 1px; }
+
+/* ── Selected chips ──────────────────────────────────────── */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 4px 0 8px;
+  background: var(--ws-bg);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 12px;
+  font-size: 11.5px;
+  color: var(--ws-text);
+  max-width: 100%;
+}
+.chipIcon { display: inline-flex; color: var(--ws-text-tertiary); flex-shrink: 0; }
+.chipName { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chipRemove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.chipRemove:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+/* ── Search input ────────────────────────────────────────── */
+.searchRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 9px;
+  background: var(--ws-bg);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 5px;
+}
+.searchRow:focus-within {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
+}
+.searchIcon { color: var(--ws-text-tertiary); flex-shrink: 0; }
+.searchInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ws-text);
+}
+
+/* ── Reorder list ────────────────────────────────────────── */
+.reorder {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 2px;
+}
+.reorderHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 2px 4px;
+  font-size: 10.5px;
+  color: var(--ws-text-tertiary);
+}
+.sortBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 10.5px;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+}
+.sortBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+.reorderList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.reorderRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 6px 0 4px;
+  background: var(--ws-bg);
+  border: 1px solid var(--ws-border-subtle);
+  border-radius: 5px;
+}
+.reorderRowDragging { opacity: 0.5; }
+.grip { color: var(--ws-text-quaternary, #b8c0c8); cursor: grab; flex-shrink: 0; }
+.reorderName {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.reorderType {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ws-text-tertiary);
+  background: var(--ws-bg-subtle);
+  border-radius: 4px;
+  padding: 1px 6px;
+  flex-shrink: 0;
+}
+.reorderRemove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.reorderRemove:hover { background: var(--ws-bg-hover); color: #c0392b; }
+
+/* ── Portalled add-dropdown ──────────────────────────────── */
+.dropdown {
+  position: fixed;
+  z-index: 10001;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 6px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 8px;
+  box-shadow:
+    0 24px 56px rgba(15, 23, 42, 0.24),
+    0 4px 12px rgba(15, 23, 42, 0.10);
+  animation: ecpIn 0.16s cubic-bezier(0.32, 0.72, 0, 1);
+}
+@keyframes ecpIn {
+  from { opacity: 0; transform: translateY(-6px) scale(0.985); }
+  to   { opacity: 1; transform: translateY(0)     scale(1);     }
+}
+.option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+  text-align: left;
+}
+.option:hover { background: var(--ws-bg-hover); }
+.optionIcon { display: inline-flex; color: var(--ws-text-tertiary); flex-shrink: 0; }
+.optionName {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ws-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.optionType { font-size: 10.5px; color: var(--ws-text-tertiary); flex-shrink: 0; }
+.empty { padding: 12px; text-align: center; font-size: 11.5px; color: var(--ws-text-tertiary); }

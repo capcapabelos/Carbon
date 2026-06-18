@@ -164,7 +164,10 @@
   font-weight: 500;
   line-height: 1.5;
   pointer-events: none;
-  z-index: 10001;
+  /* Above every portalled layer (popover 10000, add/eb menus 10001,
+   * portalled tri-menu 10050) so the disabled-tab tooltip is never
+   * hidden behind the menu it describes. */
+  z-index: 10060;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
   white-space: normal;
 }
@@ -515,6 +518,29 @@
   min-width: 0;
 }
 
+/* Locked complex type (Array / Object): static type header + editor. */
+.lockedComplexWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.lockedTypeHeader {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ws-text);
+  background: var(--ws-bg);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 5px;
+}
+.lockedTypeHeader > :first-child { color: var(--ws-text-tertiary); display: inline-flex; }
+
 /* ── ValueCell — atomic TypeSelector + ValueEditor pair ─────────── */
 /* Inline row (type picker on the left, editor on the right). Reused
  * recursively as each Key/Value slot inside the structured editors,
@@ -718,7 +744,9 @@
   left: 0;
   z-index: 50;
   width: 280px;
-  max-height: 320px;
+  /* Compact: shorter list so it's less likely to reach the screen edge
+   * (pairs with the flip-up `.typePopoverUp` variant below). */
+  max-height: 248px;
   overflow-y: auto;
   background: var(--ws-bg-elevated);
   border: 1px solid var(--ws-border-strong);
@@ -726,17 +754,22 @@
   box-shadow:
     0 10px 24px -6px rgba(0, 0, 0, 0.20),
     0 3px 8px -2px rgba(0, 0, 0, 0.10);
-  padding: 4px 0;
+  padding: 3px 0;
+}
+/* Flip-up: open above the trigger when there isn't room below. */
+.typePopoverUp {
+  top: auto;
+  bottom: calc(100% + 4px);
 }
 
 .typeGroup + .typeGroup {
   border-top: 1px solid var(--ws-border-subtle);
-  margin-top: 4px;
-  padding-top: 4px;
+  margin-top: 3px;
+  padding-top: 3px;
 }
 
 .typeGroupHeader {
-  padding: 5px 12px 3px;
+  padding: 3px 12px 2px;
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -749,7 +782,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 5px 12px;
+  padding: 4px 12px;
   border: none;
   background: transparent;
   text-align: left;
@@ -985,6 +1018,14 @@
   font-size: 11px;
 }
 
+.expressionsDetailParamDesc {
+  display: block;
+  color: var(--ws-text-secondary);
+  font-size: 11px;
+  line-height: 1.35;
+  margin-top: 1px;
+}
+
 .expressionsDetailExample {
   display: block;
   padding: 6px 8px;
@@ -1145,6 +1186,39 @@
 }
 .enumSelect:hover { border-color: var(--ws-text-quaternary); }
 
+/* ── Boolean toggle param (e.g. "Ignore case") ──────────────────── */
+.boolParamRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.boolToggle {
+  position: relative;
+  flex-shrink: 0;
+  width: 32px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--ws-border-strong);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.boolToggleOn { background: #2563eb; }
+.boolToggleKnob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.15s ease;
+}
+.boolToggleOn .boolToggleKnob { transform: translateX(14px); }
+.boolParamLabel { font-size: 11px; font-weight: 600; color: var(--ws-text); }
+
 /* ── Variadic slot list ─────────────────────────────────────────── */
 
 .variadicList {
@@ -1165,9 +1239,24 @@
 
 .variadicRow {
   display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.variadicRowHead {
+  display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+.variadicRowHead > :first-child { flex: 1 1 auto; min-width: 0; }
+
+/* Recursive inline expansion — a nested expression's param form,
+ * indented under its slot with a guide rail so the tree reads clearly. */
+.inlineNested {
+  margin: 2px 0 2px 10px;
+  padding-left: 12px;
+  border-left: 2px solid var(--ws-border-subtle);
 }
 
 .variadicRemove {

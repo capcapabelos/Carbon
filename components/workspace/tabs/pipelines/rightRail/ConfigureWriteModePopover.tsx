@@ -92,6 +92,21 @@ export function ConfigureWriteModePopover({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef    = useRef<HTMLDivElement>(null);
 
+  // The dataset's own PK (the canonical `isPrimaryKey` marker on the
+  // upstream schema) → the default merge key. Seeding the picker from
+  // it means the column the platform already knows is the PK shows up
+  // pre-selected, instead of an empty picker the user has to re-fill.
+  // `slice(0, 1)` honours the object_type single-PK cap.
+  const seedPksFromSchema = useCallback((): string[] => {
+    const pk = columns.filter((c) => c.isPrimaryKey).map((c) => c.name);
+    return pkMax === 1 ? pk.slice(0, 1) : pk;
+  }, [columns, pkMax]);
+  // Guards the seed to "once per open": it must NOT re-seed after the
+  // user deliberately clears the picker, and it must survive the
+  // canvas autosave re-renders (which churn `columns`/`initialPrimaryKeys`
+  // references). Reset on each closed→open transition below.
+  const seededRef = useRef(false);
+
   // Snap the draft to the parent's persisted values ONLY on the
   // closed→open transition. Naïvely depending on `initialMode` /
   // `initialPrimaryKeys` causes the canvas's autosave-driven
@@ -106,9 +121,29 @@ export function ConfigureWriteModePopover({
     if (open && !wasOpenRef.current) {
       setDraftMode(initialMode);
       setDraftPKs(initialPrimaryKeys);
+      seededRef.current = false; // fresh open → allow one seed
     }
     wasOpenRef.current = open;
   }, [open, initialMode, initialPrimaryKeys]);
+
+  // Seed the PK picker from the dataset's canonical PK exactly once per
+  // open: only when the output has no persisted pick, the mode needs a
+  // PK, and the picker is empty. Gated by `seededRef` so a deliberate
+  // "Deselect all" is never undone, and so autosave re-renders don't
+  // re-seed. Also fires when the user switches INTO a PK-requiring mode
+  // (draftMode dep) and when the upstream columns resolve late (columns
+  // dep) — covering the popover opening before the schema cache lands.
+  useEffect(() => {
+    if (!open || seededRef.current) return;
+    if (initialPrimaryKeys.length > 0) { seededRef.current = true; return; }
+    if (!writeModeRequiresPrimaryKeys(draftMode)) return;
+    if (draftPKs.length > 0) { seededRef.current = true; return; }
+    const seeded = seedPksFromSchema();
+    if (seeded.length > 0) {
+      setDraftPKs(seeded);
+      seededRef.current = true;
+    }
+  }, [open, draftMode, draftPKs, columns, initialPrimaryKeys, seedPksFromSchema]);
 
   const updatePos = useCallback(() => {
     if (!anchorEl) return;

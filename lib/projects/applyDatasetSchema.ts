@@ -15,6 +15,7 @@ import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
 import { detectSchema, parseBlobToRows, TABULARIZABLE_EXTENSIONS } from '@/lib/datasets/fileParse';
+import { ensurePrimaryKey } from '@/lib/schema/detectPrimaryKey';
 
 const BUCKET = 'project-files';
 const INSERT_BATCH_SIZE = 500;
@@ -107,7 +108,10 @@ export async function handleApplyDatasetSchema(request: NextRequest): Promise<Ne
       );
     }
 
-    const schema = detectSchema(dataRows);
+    // Turning an unstructured file into a table — stamp the heuristic PK
+    // (flat files have no introspectable key) so the resulting dataset
+    // lands with a primary key, consistent with every other source.
+    const schema = ensurePrimaryKey(detectSchema(dataRows));
     const sizeBytes = JSON.stringify(dataRows).length;
     const now = new Date().toISOString();
 

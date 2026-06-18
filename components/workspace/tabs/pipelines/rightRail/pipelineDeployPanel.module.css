@@ -828,6 +828,48 @@
   box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.30);
 }
 
+/* Expectation FAILED — a 'fail'-behavior data expectation blocked the
+   build. Red (vs the amber config-error) to read as a data-quality
+   failure, but still actionable (CTA → Configure expectations). Full
+   standalone rule so it doesn't inherit the amber hover. */
+.taskChipExpectFail {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #b91c1c;
+  background: rgba(220, 38, 38, 0.12);
+  border: 1px solid rgba(220, 38, 38, 0.40);
+  border-radius: 4px;
+  cursor: pointer;
+  flex-shrink: 0;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease,
+    box-shadow 0.14s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.taskChipExpectFail:hover {
+  background: rgba(220, 38, 38, 0.20);
+  border-color: rgba(220, 38, 38, 0.65);
+}
+.taskChipExpectFail:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.30);
+}
+
+/* Expectation WARNING — a 'warn'-behavior expectation tripped but the
+   build succeeded. Same amber actionable affordance as the config-error
+   chip. */
+.taskChipWarning {
+  composes: taskChipConfigError;
+}
+
 .deployingActions {
   display: flex;
   flex-direction: column;

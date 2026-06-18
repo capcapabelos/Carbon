@@ -35,6 +35,9 @@ import type { WriteResult } from './dataset-write-strategies/types';
 import { validatePkColumns } from './dataset-write-strategies/pk-validation';
 import { assertWorkspaceMatch } from './workspace-guards';
 import { reconcileDatasetSchema } from './schema-reconcile';
+import { runExpectations } from './expectations';
+import type { ExpectationWarning } from './expectations';
+import type { DataExpectation } from '@/lib/pipelines/dataExpectations';
 
 export interface DatasetOutputNodeSpec {
   outputId: string;
@@ -58,6 +61,11 @@ export interface DatasetOutputNodeSpec {
    *  Ignored by `default` / `append_always`. Order matters — the
    *  Phase B SQL uses it to emit deterministic ON CONFLICT clauses. */
   writeModePrimaryKeys?: string[];
+  /** Build-time data expectations on this output. Evaluated against
+   *  the produced rows after the write; a failed 'fail'-behavior
+   *  expectation throws (rolling the output back). Empty / missing →
+   *  no checks. See `lib/pipelines/dataExpectations.ts`. */
+  expectations?: DataExpectation[];
 }
 
 export interface MaterialiseDatasetOutputInput {
@@ -105,6 +113,10 @@ export interface MaterialiseDatasetOutputResult {
    *  `output.writeMode` if the spec carried a legacy / unknown value
    *  that `resolveWriteMode` collapsed to `'default'`. */
   effectiveWriteMode: WriteMode;
+  /** 'warn'-behavior data expectations that failed this build. The
+   *  build still succeeded (warn ≠ fail), but the deploy task surfaces
+   *  these as caution chips. Empty when all expectations held. */
+  expectationWarnings: ExpectationWarning[];
 }
 
 interface DatasetRow {
@@ -166,10 +178,39 @@ export async function materialiseDatasetOutput(
   }
 
   // 3. Apply the user's edits → produced output schema.
-  const outputSchema = applySchemaEdits(upstreamSchema, output);
-  if (outputSchema.length === 0) {
+  const projectedSchema = applySchemaEdits(upstreamSchema, output);
+  if (projectedSchema.length === 0) {
     throw new Error(`Output "${output.name}": all columns excluded — nothing to materialise`);
   }
+
+  // 3b. Resolve the write mode + the EFFECTIVE primary key up-front, and
+  //     unify the produced dataset's PK marker with it. This is the SSOT
+  //     reconciliation: the dataset's `isPrimaryKey` and the build's
+  //     merge key become one thing.
+  //       · The merge key is the user's pick (writeModePrimaryKeys) when
+  //         set, else falls back to the upstream-forwarded PK columns —
+  //         so the dataset's canonical PK IS the default merge key and
+  //         the user never has to re-pick what ingest already detected.
+  //       · For PK-requiring modes we validate the key exists in the
+  //         projection (fail-fast, pre-write) and stamp it onto the
+  //         produced schema, clearing any drifted upstream flag.
+  //       · Non-PK modes (default / append_always) keep the upstream-
+  //         forwarded flags — the marker still rides through, there's
+  //         just no merge key to reconcile against.
+  const effectiveWriteMode = resolveWriteMode(output.writeMode);
+  const requiresPrimaryKeys = writeModeRequiresPrimaryKeys(effectiveWriteMode);
+  const upstreamPrimaryKeys = projectedSchema.filter((c) => c.isPrimaryKey).map((c) => c.name);
+  const primaryKeys = resolveEffectivePrimaryKeys(
+    output.writeModePrimaryKeys ?? [],
+    upstreamPrimaryKeys,
+    requiresPrimaryKeys,
+  );
+  if (requiresPrimaryKeys) {
+    validatePkColumns(primaryKeys, projectedSchema, output.name);
+  }
+  const outputSchema = requiresPrimaryKeys && primaryKeys.length > 0
+    ? reconcileOutputPrimaryKey(projectedSchema, primaryKeys)
+    : projectedSchema;
 
   // 4. Resolve or create the output dataset. Re-deploys reuse the same
   //    id so downstream consumers (other pipelines, dashboards) keep
@@ -221,19 +262,6 @@ export async function materialiseDatasetOutput(
     `UPDATE datasets SET schema = $1::jsonb, column_count = $2 WHERE id = $3`,
     [JSON.stringify(outputSchema), outputSchema.length, producedDatasetId],
   );
-
-  // 6. Resolve write mode + validate PK selection. Modes that need
-  //    PKs (`snapshot_replace`, `append_new`) fail-fast here with a
-  //    user-actionable message if any picked column is missing from
-  //    the projection — better to crash the deploy task than to
-  //    issue malformed SQL or silently merge by an empty key. Modes
-  //    that don't need PKs (`default`, `append_always`) skip the
-  //    check entirely.
-  const effectiveWriteMode = resolveWriteMode(output.writeMode);
-  const primaryKeys = output.writeModePrimaryKeys ?? [];
-  if (writeModeRequiresPrimaryKeys(effectiveWriteMode)) {
-    validatePkColumns(primaryKeys, outputSchema, output.name);
-  }
 
   // 7. Dispatch the row-write to the resolved strategy. The strategy
   //    owns DELETE/INSERT/MERGE per its mode; the materialiser stays
@@ -360,12 +388,29 @@ export async function materialiseDatasetOutput(
     [rowCount, producedDatasetId],
   );
 
+  // 8. Enforce build-time data expectations against the fully-written,
+  //    reconciled rows. Expectations are pure validators — we hand them
+  //    a read-only `query` (never the write client) so a check can only
+  //    assert, never mutate the dataset or its PK metadata. A 'fail'-
+  //    behavior expectation that doesn't hold throws — the caller's
+  //    SAVEPOINT then rolls back every write above (rows, schema, build
+  //    transaction, watermark, status), so bad data never reaches
+  //    consumers. 'warn'-behavior failures return as warnings the deploy
+  //    task surfaces without failing the build.
+  const { warnings: expectationWarnings } = await runExpectations(output.expectations, {
+    query: (sql, params) => client.query(sql, params).then((r) => r.rows),
+    datasetId: producedDatasetId,
+    outputSchema,
+    outputName: output.name,
+  });
+
   return {
     producedDatasetId,
     outputSchema,
     rowCount,
     writeResult,
     effectiveWriteMode,
+    expectationWarnings,
   };
 }
 
@@ -446,6 +491,35 @@ export function applySchemaEdits(
     result.push({ name: add.name, type: add.type || 'String', nullable: true });
   }
   return result;
+}
+
+/** Resolve the EFFECTIVE merge key, unifying it with the dataset's PK:
+ *  the user's explicit pick wins; otherwise, for PK-requiring modes,
+ *  fall back to the upstream-forwarded PK columns (the dataset's
+ *  canonical key, detected at ingest) so the merge key defaults to the
+ *  dataset's PK and nothing has to be re-picked. Non-PK modes resolve to
+ *  an empty key (their strategies ignore it). */
+export function resolveEffectivePrimaryKeys(
+  picked: string[],
+  upstreamPkNames: string[],
+  requiresPrimaryKeys: boolean,
+): string[] {
+  if (picked.length > 0) return picked;
+  return requiresPrimaryKeys ? upstreamPkNames : [];
+}
+
+/** Unify the produced dataset's PK marker with the write-mode merge key:
+ *  stamp `isPrimaryKey: true` on exactly the merge-key columns and clear
+ *  it everywhere else, so `datasets.schema` always reflects the key the
+ *  build actually merges on — one canonical PK that can never drift from
+ *  the merge key. Caller invokes this only for PK-requiring modes with a
+ *  non-empty key; non-PK modes keep the upstream-forwarded flags. */
+export function reconcileOutputPrimaryKey(
+  schema: SchemaColumn[],
+  primaryKeys: string[],
+): SchemaColumn[] {
+  const pkSet = new Set(primaryKeys);
+  return schema.map((c) => ({ ...c, isPrimaryKey: pkSet.has(c.name) }));
 }
 
 // Projection SQL helpers (sourceProjection / buildOutputProjection /

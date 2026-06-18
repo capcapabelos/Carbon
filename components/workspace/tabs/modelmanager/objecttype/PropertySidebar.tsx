@@ -507,7 +507,7 @@ export default function PropertySidebar({
                   {renderDataTypeIcon(dataType, 14)}
                 </span>
               </RoleTooltip>
-              <span style={{ flex: 1, textAlign: 'left' }}>{dataType}</span>
+              <span style={{ flex: 1, textAlign: 'left' }}>{formatTypeLabel(dataType)}</span>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"
                 style={{ flexShrink: 0, transition: 'transform 0.15s', transform: typeDropdownOpen ? 'rotate(180deg)' : 'rotate(0deg)' }}>
                 <polyline points="6 9 12 15 18 9" />
@@ -537,7 +537,7 @@ export default function PropertySidebar({
                             <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
                               {renderDataTypeIcon(bt.value, 14)}
                             </span>
-                            <span>{bt.value}</span>
+                            <span>{bt.label ?? bt.value}</span>
                             {bt.value === dataType && (
                               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2d72d2" strokeWidth="2.5" strokeLinecap="round" style={{ marginLeft: 'auto' }}>
                                 <polyline points="20 6 9 17 4 12" />
@@ -598,7 +598,7 @@ export default function PropertySidebar({
             )}
             {!isPK && pkTypeBlocked && (
               <div className={styles.propSidebarToggleHint} style={{ color: '#cf222e' }}>
-                {property.data_type} cannot be used as primary key
+                {formatTypeLabel(property.data_type)} cannot be used as primary key
               </div>
             )}
           </div>
@@ -938,8 +938,8 @@ export default function PropertySidebar({
 
                       // Build tooltip reason
                       let disabledReason: string | null = null;
-                      if (typeIncompat) disabledReason = `Incompatible type: ${col.type} ≠ ${property.data_type}`;
-                      else if (complexBlocked) disabledReason = `${col.type} cannot be used as primary key`;
+                      if (typeIncompat) disabledReason = `Incompatible type: ${formatTypeLabel(col.type)} ≠ ${formatTypeLabel(property.data_type)}`;
+                      else if (complexBlocked) disabledReason = `${formatTypeLabel(col.type)} cannot be used as primary key`;
                       else if (alreadyBacking) disabledReason = 'Already backing a property';
 
                       return (

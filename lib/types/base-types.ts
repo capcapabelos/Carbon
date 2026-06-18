@@ -18,6 +18,11 @@
 
 export interface BaseTypeEntry {
   value: string;
+  /** User-facing display name. When set it overrides `value` in every
+   *  selector / badge while `value` stays the stable canonical storage
+   *  key (e.g. value 'Object' surfaces as 'Struct'). Resolve via
+   *  getTypeLabel — never read `value` for display. */
+  label?: string;
   group: string;
   compatGroup: string;
   icon: string;
@@ -36,18 +41,22 @@ export interface BaseTypeEntry {
 
 // ── Canonical base types ────────────────────────────────────────
 
-// `BASE_TYPES` is the Foundry-aligned active set — these are the only
-// types that should appear in any user-facing selector. Iterating
-// `BASE_TYPES` anywhere in the codebase automatically inherits the
-// Foundry-strict policy without per-component work.
+// `BASE_TYPES` is the active set — the only types that appear in any
+// user-facing selector. Iterating `BASE_TYPES` anywhere in the codebase
+// automatically inherits the catalog (icons, labels, suppressions)
+// without per-component work.
 //
-// Foundry's 15 primitives map to our 13 entries as follows:
-//   Byte           → collapsed into Short (we don't model 8-bit ints)
-//   Map + Struct   → collapsed into Object
-//   everything else → 1:1
-// Plus one Node-specific addition beyond Foundry's primitives: GeoPoint
-// (Geospatial, icon 'globe') — a first-class lat/lng type so synced geo
-// columns (postgres `point`, etc.) persist as ontology properties and map.
+// Notes on the catalog:
+//   - 'Object' surfaces under the label 'Struct' (structured data). The
+//     canonical value stays 'Object' because it is load-bearing across
+//     the SQL compiler, the expressions catalog, and persisted schemas;
+//     only the display name changed.
+//   - Array & Binary are demoted to LEGACY_BASE_TYPES: still recognised
+//     for legacy data and the compiler's internal tags, but no longer
+//     offered as standalone picks.
+//   - TimeSeries, Attachment, MediaReference are first-class file/series
+//     types. GeoPoint is the Node-specific lat/lng type so synced geo
+//     columns persist as ontology properties and map.
 
 // Every base type renders in one neutral gray — type icons are monochrome
 // platform-wide. Recolor all of them by changing this single value.
@@ -55,39 +64,44 @@ const BASE_TYPE_COLOR = '#5c7080';
 
 export const BASE_TYPES: BaseTypeEntry[] = [
   // ── String ──
-  { value: 'String',        group: 'String',       compatGroup: 'string',   icon: 'font',           color: BASE_TYPE_COLOR, description: 'Text value' },
+  { value: 'String',        group: 'String',       compatGroup: 'string',   icon: 'citation',          color: BASE_TYPE_COLOR, description: 'Text value' },
 
   // ── Numeric — integer ──
-  { value: 'Short',         group: 'Numeric',      compatGroup: 'numeric',  icon: 'numerical',      color: BASE_TYPE_COLOR, description: '16-bit signed integer' },
-  { value: 'Integer',       group: 'Numeric',      compatGroup: 'numeric',  icon: 'numerical',      color: BASE_TYPE_COLOR, description: '32-bit signed integer' },
-  { value: 'Long',          group: 'Numeric',      compatGroup: 'numeric',  icon: 'numerical',      color: BASE_TYPE_COLOR, description: '64-bit signed integer' },
+  { value: 'Short',         group: 'Numeric',      compatGroup: 'numeric',  icon: 'numerical',         color: BASE_TYPE_COLOR, description: '16-bit signed integer' },
+  { value: 'Integer',       group: 'Numeric',      compatGroup: 'numeric',  icon: 'numerical',         color: BASE_TYPE_COLOR, description: '32-bit signed integer' },
+  { value: 'Long',          group: 'Numeric',      compatGroup: 'numeric',  icon: 'numerical',         color: BASE_TYPE_COLOR, description: '64-bit signed integer' },
 
   // ── Numeric — floating point ──
-  { value: 'Float',         group: 'Numeric',      compatGroup: 'numeric',  icon: 'percentage',     color: BASE_TYPE_COLOR, description: '32-bit floating point' },
-  { value: 'Double',        group: 'Numeric',      compatGroup: 'numeric',  icon: 'percentage',     color: BASE_TYPE_COLOR, description: '64-bit floating point' },
-  { value: 'Decimal',       group: 'Numeric',      compatGroup: 'decimal',  icon: 'percentage',     color: BASE_TYPE_COLOR, description: 'Arbitrary-precision decimal' },
+  { value: 'Float',         group: 'Numeric',      compatGroup: 'numeric',  icon: 'floating-point',    color: BASE_TYPE_COLOR, description: '32-bit floating point' },
+  { value: 'Double',        group: 'Numeric',      compatGroup: 'numeric',  icon: 'floating-point',    color: BASE_TYPE_COLOR, description: '64-bit floating point' },
+  { value: 'Decimal',       group: 'Numeric',      compatGroup: 'decimal',  icon: 'floating-point',    color: BASE_TYPE_COLOR, description: 'Arbitrary-precision decimal' },
 
   // ── Boolean ──
-  { value: 'Boolean',       group: 'Boolean',      compatGroup: 'boolean',  icon: 'tick-circle',    color: BASE_TYPE_COLOR, description: 'True / False' },
+  { value: 'Boolean',       group: 'Boolean',      compatGroup: 'boolean',  icon: 'segmented-control', color: BASE_TYPE_COLOR, description: 'True / False' },
 
   // ── Date & Time ── (separate compatGroups: Date and Timestamp
   // are not freely interchangeable in SQL — comparing them needs an
   // explicit cast. Keeping them separate makes the type-aligned
   // target render a bare editor for each instead of a Date↔Timestamp
   // TypeSelector chip which Foundry doesn't surface) ───────────────
-  { value: 'Date',          group: 'Date & Time',  compatGroup: 'date',      icon: 'calendar',       color: BASE_TYPE_COLOR, description: 'Date without time' },
-  { value: 'Timestamp',     group: 'Date & Time',  compatGroup: 'timestamp', icon: 'stopwatch',      color: BASE_TYPE_COLOR, description: 'Date + time with timezone' },
+  { value: 'Date',          group: 'Date & Time',  compatGroup: 'date',      icon: 'calendar',         color: BASE_TYPE_COLOR, description: 'Date without time' },
+  { value: 'Timestamp',     group: 'Date & Time',  compatGroup: 'timestamp', icon: 'history',          color: BASE_TYPE_COLOR, description: 'Date + time with timezone' },
 
-  // ── Structured ──
-  { value: 'Object',        group: 'Structured',   compatGroup: 'json',     icon: 'code-block',     color: BASE_TYPE_COLOR, description: 'JSON object / map / struct', ontologyAllowed: false },
-  { value: 'Array',         group: 'Structured',   compatGroup: 'array',    icon: 'array',          color: BASE_TYPE_COLOR, description: 'Ordered list of values',       ontologyAllowed: false },
+  // ── Structured ── (canonical value stays 'Object' — load-bearing
+  // across the SQL compiler, expressions catalog, and persisted schemas
+  // — but surfaces under the user-facing label 'Struct')
+  { value: 'Object', label: 'Struct', group: 'Structured', compatGroup: 'json', icon: 'curly-braces', color: BASE_TYPE_COLOR, description: 'Structured data (object / map / struct)', ontologyAllowed: false },
 
-  // ── Binary ──
-  { value: 'Binary',        group: 'Binary',       compatGroup: 'binary',   icon: 'document-code',  color: BASE_TYPE_COLOR, description: 'Raw bytes / blob',             ontologyAllowed: false },
+  // ── Geospatial ── (Node-specific — a first-class lat/lng type so
+  // synced geo columns persist + map)
+  { value: 'GeoPoint',      group: 'Geospatial',   compatGroup: 'geo',      icon: 'globe',             color: BASE_TYPE_COLOR, description: 'Latitude / longitude pair' },
 
-  // ── Geospatial ── (Node-specific, beyond Foundry's primitives — a
-  // first-class lat/lng type so synced geo columns persist + map)
-  { value: 'GeoPoint',      group: 'Geospatial',   compatGroup: 'geo',      icon: 'globe',          color: BASE_TYPE_COLOR, description: 'Latitude / longitude pair' },
+  // ── Series ──
+  { value: 'TimeSeries', label: 'Time series', group: 'Series', compatGroup: 'series', icon: 'timeline-line-chart', color: BASE_TYPE_COLOR, description: 'Stored historic time values' },
+
+  // ── Files ──
+  { value: 'Attachment',     group: 'Files',       compatGroup: 'attachment', icon: 'document',        color: BASE_TYPE_COLOR, description: 'Uploaded file' },
+  { value: 'MediaReference', label: 'Media reference', group: 'Files', compatGroup: 'media', icon: 'media', color: BASE_TYPE_COLOR, description: 'File contained in a media set' },
 ];
 
 // Legacy / deprecated types — never surface in selectors. Kept here so
@@ -96,25 +110,27 @@ export const BASE_TYPES: BaseTypeEntry[] = [
 // schemas, etc.). New picks must come from `BASE_TYPES`.
 //
 // Migration intent: Email/URL/Phone/UUID/Text/Enum collapse to String;
-// Attachment/Media collapse to Binary; Vector collapses to Array;
-// Geohash/Geometry/TimeSeries/Time have no Foundry equivalent — store as
-// Object or String at the storage layer. (GeoPoint was promoted to the
-// active set as a first-class geospatial type.)
+// Vector collapses to Array; Geohash/Geometry/Time have no first-class
+// equivalent — store as Object or String at the storage layer. Array &
+// Binary live here (recognised, but no longer offered as picks). Media
+// is superseded by the active MediaReference type.
 
 export const LEGACY_BASE_TYPES: BaseTypeEntry[] = [
   { value: 'Text',          group: 'String',       compatGroup: 'string',   icon: 'document',       color: BASE_TYPE_COLOR, description: 'Long text / multi-line', deprecated: true },
   { value: 'Enum',          group: 'String',       compatGroup: 'string',   icon: 'properties',     color: BASE_TYPE_COLOR, description: 'Fixed set of values', deprecated: true },
   { value: 'Time',          group: 'Date & Time',  compatGroup: 'datetime', icon: 'time',           color: BASE_TYPE_COLOR, description: 'Time without date', deprecated: true },
+  // Array & Binary — recognised for legacy data + the SQL compiler's
+  // internal type tags, but no longer offered as standalone picks.
+  { value: 'Array',         group: 'Structured',   compatGroup: 'array',    icon: 'array',          color: BASE_TYPE_COLOR, description: 'Ordered list of values', deprecated: true, ontologyAllowed: false },
+  { value: 'Binary',        group: 'Binary',       compatGroup: 'binary',   icon: 'document-code',  color: BASE_TYPE_COLOR, description: 'Raw bytes / blob', deprecated: true, ontologyAllowed: false },
   { value: 'Geohash',       group: 'Geospatial',   compatGroup: 'geo',      icon: 'heatmap',        color: BASE_TYPE_COLOR, description: 'Geohash-encoded location', deprecated: true, ontologyAllowed: false },
   { value: 'Geometry',      group: 'Geospatial',   compatGroup: 'geo',      icon: 'path',           color: BASE_TYPE_COLOR, description: 'Polygon, line, or point', deprecated: true, ontologyAllowed: false },
   { value: 'Vector',        group: 'Structured',   compatGroup: 'array',    icon: 'scatter-plot',   color: BASE_TYPE_COLOR, description: 'Embedding / numeric array', deprecated: true, ontologyAllowed: false },
-  { value: 'Attachment',    group: 'Binary',       compatGroup: 'binary',   icon: 'paperclip',      color: BASE_TYPE_COLOR, description: 'File attachment', deprecated: true, ontologyAllowed: false },
-  { value: 'Media',         group: 'Binary',       compatGroup: 'binary',   icon: 'media',          color: BASE_TYPE_COLOR, description: 'Image, video, or audio', deprecated: true, ontologyAllowed: false },
+  { value: 'Media',         group: 'Files',        compatGroup: 'media',    icon: 'media',          color: BASE_TYPE_COLOR, description: 'Image, video, or audio (superseded by MediaReference)', deprecated: true, ontologyAllowed: false },
   { value: 'Email',         group: 'Identity',     compatGroup: 'string',   icon: 'envelope',       color: BASE_TYPE_COLOR, description: 'Email address', deprecated: true },
   { value: 'URL',           group: 'Identity',     compatGroup: 'string',   icon: 'link',           color: BASE_TYPE_COLOR, description: 'Web link', deprecated: true },
   { value: 'Phone',         group: 'Identity',     compatGroup: 'string',   icon: 'phone',          color: BASE_TYPE_COLOR, description: 'Phone number', deprecated: true },
   { value: 'UUID',          group: 'Identity',     compatGroup: 'string',   icon: 'key',            color: BASE_TYPE_COLOR, description: 'Universally unique identifier', deprecated: true },
-  { value: 'TimeSeries',    group: 'Series',       compatGroup: 'json',     icon: 'timeline-line-chart', color: BASE_TYPE_COLOR, description: 'Time-indexed sequence', deprecated: true, ontologyAllowed: false },
 ];
 
 // ── Lookup helpers ─────────────────────────────────────────────
@@ -190,6 +206,22 @@ export function getTypeMeta(type: string): { icon: string; color: string } {
   return FALLBACK_META;
 }
 
+/** User-facing display name for a type — the single source for what the
+ *  pickers and badges should render. Resolves canonical names + SQL
+ *  aliases, preferring the entry's `label` (e.g. 'Object' → 'Struct')
+ *  and falling back to the canonical value. Never display `value`
+ *  directly; route through this so label overrides propagate. */
+export function getTypeLabel(type: string): string {
+  const entry = _byValue.get(type);
+  if (entry) return entry.label ?? entry.value;
+  const canonical = ALIAS_TO_CANONICAL[type.toLowerCase()];
+  if (canonical) {
+    const e = _byValue.get(canonical);
+    if (e) return e.label ?? e.value;
+  }
+  return type;
+}
+
 /** Resolve a type string (canonical or SQL alias) to the canonical
  *  `value` from BASE_TYPES / LEGACY_BASE_TYPES. Returns the input
  *  verbatim when no match is found so the caller can surface it
@@ -251,7 +283,8 @@ export const ALIAS_TO_CANONICAL: Record<string, string> = {
   array: 'Array', vector: 'Vector',
   // Binary
   binary: 'Binary', bytea: 'Binary', blob: 'Binary', varbinary: 'Binary',
-  attachment: 'Attachment', media: 'Media', image: 'Media',
+  attachment: 'Attachment',
+  media: 'MediaReference', mediareference: 'MediaReference', image: 'MediaReference',
   // Identity
   email: 'Email', url: 'URL', uri: 'URL', phone: 'Phone',
   uuid: 'UUID', guid: 'UUID',

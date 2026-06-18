@@ -10,6 +10,7 @@ import React, { useState, useRef, useCallback } from 'react';
 import p from './sharedpropertypanel.module.css';
 import sp from './sharedproperty.module.css';
 import { renderIconByName, renderDataTypeIcon, BASE_TYPES } from './objecttype/IconColorPicker';
+import { getTypeLabel } from '@/lib/types/base-types';
 
 export interface SharedPropertyRow {
   id: string;
@@ -205,7 +206,7 @@ export default function SharedPropertyPanel({ property, userId, onClose, onSaved
                 {baseOpen && <div className={sp.backdrop} onClick={() => setBaseOpen(false)} />}
                 <button type="button" className={`${sp.select} ${baseOpen ? sp.selectOpen : ''}`} onClick={() => { setBaseOpen(v => !v); setValueOpen(false); }}>
                   <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>{renderDataTypeIcon(baseType, 15)}</span>
-                  <span className={sp.selectText}>{baseType}</span>
+                  <span className={sp.selectText}>{getTypeLabel(baseType)}</span>
                   <svg className={`${sp.chevron} ${baseOpen ? sp.chevronOpen : ''}`} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><polyline points="6 9 12 15 18 9" /></svg>
                 </button>
                 {baseOpen && (
@@ -217,7 +218,7 @@ export default function SharedPropertyPanel({ property, userId, onClose, onSaved
                           {show && <div className={sp.group}>{bt.group}</div>}
                           <button type="button" className={`${sp.option} ${bt.value === baseType ? sp.optionActive : ''}`} onClick={() => { setBaseType(bt.value); setBaseOpen(false); }}>
                             <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>{renderDataTypeIcon(bt.value, 14)}</span>
-                            <span className={sp.optionLabel}>{bt.value}</span>
+                            <span className={sp.optionLabel}>{bt.label ?? bt.value}</span>
                             {bt.value === baseType && <svg className={sp.optionCheck} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2d72d2" strokeWidth="2.5" strokeLinecap="round"><polyline points="20 6 9 17 4 12" /></svg>}
                           </button>
                         </React.Fragment>

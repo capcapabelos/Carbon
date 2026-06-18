@@ -1,13 +1,16 @@
 // lib/pipelines/expressions/catalog.ts
 // ═══════════════════════════════════════════════════════════════════
-// Expression catalog — 36 curated transforms covering ~80% of the
+// Expression catalog — 48 surfaced curated transforms (+ has_key kept
+// hidden, compiler-only) covering ~80% of the
 // real-world cases (Foundry-aligned, dbt-utils intersect, Snowflake
 // top functions). Declarative shape so the Expressions tab can render
 // per-expression forms generically, and the compiler can dispatch by
-// `id` at materialise.
+// `id` at materialise. Boolean-returning predicates (equals, and/or/
+// not, comparisons, is_in, starts/ends_with, is_null/is_not_null…)
+// double as row-level data-expectation conditions.
 // ═══════════════════════════════════════════════════════════════════
 
-export type ParamKind = 'value' | 'enum' | 'branches';
+export type ParamKind = 'value' | 'enum' | 'boolean' | 'branches';
 
 interface BaseParam {
   name: string;
@@ -28,6 +31,13 @@ export interface ValueParam extends BaseParam {
   // string, index, delimiter…) so the user doesn't have to click
   // through Columns first. Non-binding — the user can still switch.
   defaultTab?: 'value' | 'columns' | 'expressions';
+  // Per-param type restrictions — the slot's condition input honours
+  // these (mirror the PipelineConditionInput props of the same name).
+  // Used for expression "business logic": e.g. `and`/`or`/`not` lock
+  // their operands to boolean columns / values / expressions.
+  typeLocked?: boolean;
+  acceptableCompatGroups?: string[];
+  expressionReturnTypes?: string[];
 }
 
 export interface EnumParam extends BaseParam {
@@ -36,11 +46,17 @@ export interface EnumParam extends BaseParam {
   defaultValue?: string;
 }
 
+// A boolean toggle (rendered as a switch) — e.g. "Ignore case".
+export interface BooleanParam extends BaseParam {
+  kind: 'boolean';
+  defaultValue?: boolean;
+}
+
 export interface BranchesParam extends BaseParam {
   kind: 'branches';
 }
 
-export type ExpressionParam = ValueParam | EnumParam | BranchesParam;
+export type ExpressionParam = ValueParam | EnumParam | BooleanParam | BranchesParam;
 
 export type ExpressionCategory =
   | 'Conditional'
@@ -69,6 +85,10 @@ export interface ExpressionDef {
     | 'binary';
   version: 'v1' | 'v2';
   examples?: string[];
+  // Kept in the catalog (compiler + tests) but NOT offered in the
+  // Expressions picker. Used to retire an expression from the UI
+  // without removing its compile path.
+  hidden?: boolean;
 }
 
 // ── Shared enum option sets ────────────────────────────────────────
@@ -107,6 +127,15 @@ const CAST_TARGETS = [
   { value: 'Timestamp', label: 'Timestamp' },
 ];
 
+// Orderable types — operands of range / ordering comparisons (between,
+// and the natural fit for greater_than / less_than too). Numbers,
+// decimals, dates, timestamps, and strings (lexical order). Excludes
+// boolean / struct / array / binary / geo, which have no meaningful
+// "between" range. `COMPAT` filters the Columns tab; `RETURN` filters
+// the Expressions tab to expressions that produce an orderable value.
+const ORDERABLE_COMPAT_GROUPS = ['numeric', 'decimal', 'date', 'timestamp', 'string'];
+const ORDERABLE_RETURN_TYPES = ['numeric', 'date', 'timestamp', 'datetime', 'string'];
+
 // ── Catalog ────────────────────────────────────────────────────────
 
 export const EXPRESSIONS: ExpressionDef[] = [
@@ -141,10 +170,12 @@ export const EXPRESSIONS: ExpressionDef[] = [
   },
   {
     id: 'is_null', name: 'Is null', category: 'Conditional', version: 'v2',
-    description: 'Return true if the value is null.',
+    description: 'Returns true if the input is null, can optionally treat empty strings as null.',
     returnType: 'boolean',
     params: [
-      { name: 'value', label: 'Value', kind: 'value', required: true },
+      // Null-check is universal — accepts ANY base type (no restriction).
+      { name: 'value', label: 'Expression', kind: 'value', required: true, description: 'The expression to check for null values.' },
+      { name: 'treat_empty_as_null', label: 'Treat empty strings as null', kind: 'boolean', defaultValue: false, description: 'Whether to treat empty strings as null values.' },
     ],
   },
   {
@@ -154,6 +185,146 @@ export const EXPRESSIONS: ExpressionDef[] = [
     params: [
       { name: 'value',       label: 'Value',       kind: 'value', required: true },
       { name: 'target_type', label: 'Target type', kind: 'enum', options: CAST_TARGETS, defaultValue: 'String', required: true },
+    ],
+  },
+
+  // ── Boolean predicates ───────────────────────────────────────────
+  // returnType: 'boolean' so they surface wherever a boolean-returning
+  // expression is required (e.g. the row-level data expectation's
+  // condition slot, which filters Expressions to returnType boolean).
+  {
+    id: 'is_not_null', name: 'Is not null', category: 'Conditional', version: 'v2',
+    description: 'Returns true if the input is not null, can optionally treat empty strings as null.',
+    returnType: 'boolean',
+    params: [
+      // Null-check is universal — accepts ANY base type (no restriction).
+      { name: 'value', label: 'Expression', kind: 'value', required: true, description: 'Expression to check for null.' },
+      { name: 'treat_empty_as_null', label: 'Treat empty strings as null', kind: 'boolean', defaultValue: false, description: 'Whether to treat empty strings as null values.' },
+    ],
+  },
+  {
+    id: 'and', name: 'And', category: 'Conditional', version: 'v2',
+    description: 'Returns true if all of the specified conditions are true. Nulls are considered false.',
+    returnType: 'boolean',
+    params: [
+      { name: 'conditions', label: 'Conditions', kind: 'value', baseType: 'Boolean', typeLocked: true, acceptableCompatGroups: ['boolean'], expressionReturnTypes: ['boolean'], variadic: true, required: true, description: 'List of conditions from which the output is calculated.' },
+    ],
+  },
+  {
+    id: 'or', name: 'Or', category: 'Conditional', version: 'v2',
+    description: 'Returns true if any of the specified conditions are true. Nulls are considered false.',
+    returnType: 'boolean',
+    params: [
+      { name: 'conditions', label: 'Conditions', kind: 'value', baseType: 'Boolean', typeLocked: true, acceptableCompatGroups: ['boolean'], expressionReturnTypes: ['boolean'], variadic: true, required: true, description: 'List of conditions from which the output is calculated.' },
+    ],
+  },
+  {
+    id: 'not', name: 'Not', category: 'Conditional', version: 'v2',
+    description: 'Returns the negated boolean value of a boolean expression.',
+    returnType: 'boolean',
+    params: [
+      { name: 'condition', label: 'Expression', kind: 'value', baseType: 'Boolean', typeLocked: true, acceptableCompatGroups: ['boolean'], expressionReturnTypes: ['boolean'], required: true, description: 'The boolean value to negate.' },
+    ],
+  },
+  {
+    id: 'equals', name: 'Equals', category: 'Comparison', version: 'v2',
+    description: 'Returns true if left and right are equal.',
+    returnType: 'boolean',
+    params: [
+      // Equality is universal — both operands accept ANY base type (no
+      // restriction). `null_safe` treats NULL = NULL as true.
+      { name: 'a', label: 'Left',  kind: 'value', required: true, description: 'Left expression.' },
+      { name: 'b', label: 'Right', kind: 'value', required: true, description: 'Right expression.' },
+      { name: 'null_safe', label: 'Null safe', kind: 'boolean', defaultValue: true, description: 'Treats nulls as false.' },
+    ],
+  },
+  {
+    id: 'not_equals', name: 'Not equals', category: 'Comparison', version: 'v2',
+    description: 'Return true if the two values are different.',
+    returnType: 'boolean',
+    // Hidden from the picker — negated equality is expressible via
+    // Not(Equals(…)). Compile path retained.
+    hidden: true,
+    params: [
+      { name: 'a', label: 'Left',  kind: 'value', required: true },
+      { name: 'b', label: 'Right', kind: 'value', required: true },
+      { name: 'null_safe', label: 'Null safe', kind: 'boolean', defaultValue: true },
+    ],
+  },
+  // Ordering comparisons — both operands restricted to orderable types
+  // (numeric / decimal / date / timestamp / string); boolean / struct /
+  // array / binary / geo have no meaningful ordering, so they're out.
+  {
+    id: 'greater_than', name: 'Greater than', category: 'Comparison', version: 'v2',
+    description: 'Returns true if left is greater than right.',
+    returnType: 'boolean',
+    params: [
+      { name: 'a', label: 'Left',  kind: 'value', acceptableCompatGroups: ORDERABLE_COMPAT_GROUPS, expressionReturnTypes: ORDERABLE_RETURN_TYPES, required: true, description: 'Left expression.' },
+      { name: 'b', label: 'Right', kind: 'value', acceptableCompatGroups: ORDERABLE_COMPAT_GROUPS, expressionReturnTypes: ORDERABLE_RETURN_TYPES, required: true, description: 'Right expression.' },
+    ],
+  },
+  {
+    id: 'greater_than_or_equal', name: 'Greater than or equals', category: 'Comparison', version: 'v2',
+    description: 'Returns true if left is greater than or equal to right.',
+    returnType: 'boolean',
+    params: [
+      { name: 'a', label: 'Left',  kind: 'value', acceptableCompatGroups: ORDERABLE_COMPAT_GROUPS, expressionReturnTypes: ORDERABLE_RETURN_TYPES, required: true, description: 'Left expression.' },
+      { name: 'b', label: 'Right', kind: 'value', acceptableCompatGroups: ORDERABLE_COMPAT_GROUPS, expressionReturnTypes: ORDERABLE_RETURN_TYPES, required: true, description: 'Right expression.' },
+    ],
+  },
+  {
+    id: 'less_than', name: 'Less than', category: 'Comparison', version: 'v2',
+    description: 'Returns true if left is less than right.',
+    returnType: 'boolean',
+    params: [
+      { name: 'a', label: 'Left',  kind: 'value', acceptableCompatGroups: ORDERABLE_COMPAT_GROUPS, expressionReturnTypes: ORDERABLE_RETURN_TYPES, required: true, description: 'Left expression.' },
+      { name: 'b', label: 'Right', kind: 'value', acceptableCompatGroups: ORDERABLE_COMPAT_GROUPS, expressionReturnTypes: ORDERABLE_RETURN_TYPES, required: true, description: 'Right expression.' },
+    ],
+  },
+  {
+    id: 'less_than_or_equal', name: 'Less than or equals', category: 'Comparison', version: 'v2',
+    description: 'Returns true if left is less than or equal to right.',
+    returnType: 'boolean',
+    params: [
+      { name: 'a', label: 'Left',  kind: 'value', acceptableCompatGroups: ORDERABLE_COMPAT_GROUPS, expressionReturnTypes: ORDERABLE_RETURN_TYPES, required: true, description: 'Left expression.' },
+      { name: 'b', label: 'Right', kind: 'value', acceptableCompatGroups: ORDERABLE_COMPAT_GROUPS, expressionReturnTypes: ORDERABLE_RETURN_TYPES, required: true, description: 'Right expression.' },
+    ],
+  },
+  {
+    id: 'is_in', name: 'Is one of', category: 'Comparison', version: 'v2',
+    description: 'Return true if the value matches one of the provided values.',
+    returnType: 'boolean',
+    // Hidden from the picker — membership is covered by the dedicated
+    // `value_is_one_of` expectation type. Compile path retained.
+    hidden: true,
+    params: [
+      { name: 'value',   label: 'Value',  kind: 'value', required: true },
+      { name: 'options', label: 'One of', kind: 'value', variadic: true, required: true },
+    ],
+  },
+  {
+    id: 'starts_with', name: 'Starts with', category: 'String', version: 'v2',
+    description: 'Return true if the expression starts with the given value.',
+    returnType: 'boolean',
+    params: [
+      // Both operands accept any base type (coerced to string at
+      // evaluation) — no Columns/Value/Expressions restriction. Mirrors
+      // `ends_with`.
+      { name: 'string', label: 'Expression', kind: 'value', baseType: 'String', required: true, description: 'Expression to compare.' },
+      { name: 'prefix', label: 'Value', kind: 'value', baseType: 'String', defaultTab: 'value', required: true, description: 'Value to compare against.' },
+      { name: 'ignore_case', label: 'Ignore case', kind: 'boolean', defaultValue: false, description: 'Boolean to decide if comparison should be case-sensitive or not.' },
+    ],
+  },
+  {
+    id: 'ends_with', name: 'Ends with', category: 'String', version: 'v2',
+    description: 'Return true if the expression ends with the given value.',
+    returnType: 'boolean',
+    params: [
+      // Both operands accept any base type (coerced to string at
+      // evaluation) — no Columns/Value/Expressions restriction.
+      { name: 'string', label: 'Expression', kind: 'value', baseType: 'String', required: true, description: 'Expression to compare.' },
+      { name: 'suffix', label: 'Value', kind: 'value', baseType: 'String', defaultTab: 'value', required: true, description: 'Value to compare against.' },
+      { name: 'ignore_case', label: 'Ignore case', kind: 'boolean', defaultValue: false, description: 'Boolean to decide if comparison should be case-sensitive or not.' },
     ],
   },
 
@@ -207,9 +378,12 @@ export const EXPRESSIONS: ExpressionDef[] = [
     description: 'Return true if a value lies in the inclusive range [lower, upper].',
     returnType: 'boolean',
     params: [
-      { name: 'value', label: 'Value', kind: 'value', required: true },
-      { name: 'lower', label: 'Lower', kind: 'value', required: true },
-      { name: 'upper', label: 'Upper', kind: 'value', required: true },
+      // All three operands are orderable: Columns + Expressions limited
+      // to orderable types; the Value tab stays free to type a numeric /
+      // date / string literal.
+      { name: 'value', label: 'Value', kind: 'value', acceptableCompatGroups: ORDERABLE_COMPAT_GROUPS, expressionReturnTypes: ORDERABLE_RETURN_TYPES, required: true },
+      { name: 'lower', label: 'Lower', kind: 'value', acceptableCompatGroups: ORDERABLE_COMPAT_GROUPS, expressionReturnTypes: ORDERABLE_RETURN_TYPES, required: true },
+      { name: 'upper', label: 'Upper', kind: 'value', acceptableCompatGroups: ORDERABLE_COMPAT_GROUPS, expressionReturnTypes: ORDERABLE_RETURN_TYPES, required: true },
     ],
   },
   {
@@ -306,8 +480,11 @@ export const EXPRESSIONS: ExpressionDef[] = [
     description: 'Return true if the string contains the search substring.',
     returnType: 'boolean',
     params: [
-      { name: 'string', label: 'String', kind: 'value', baseType: 'String', required: true },
-      { name: 'search', label: 'Search', kind: 'value', baseType: 'String', required: true },
+      // Both operands are strings: Columns → string columns, Value →
+      // String editor (locked), Expressions → string-returning ones.
+      { name: 'string', label: 'String', kind: 'value', baseType: 'String', typeLocked: true, acceptableCompatGroups: ['string'], expressionReturnTypes: ['string'], required: true },
+      // Search substring — usually a typed literal, so open on Value.
+      { name: 'search', label: 'Search', kind: 'value', baseType: 'String', typeLocked: true, acceptableCompatGroups: ['string'], expressionReturnTypes: ['string'], defaultTab: 'value', required: true },
     ],
   },
   {
@@ -375,11 +552,17 @@ export const EXPRESSIONS: ExpressionDef[] = [
   // ── Array ────────────────────────────────────────────────────────
   {
     id: 'array_contains', name: 'Array contains', category: 'Array', version: 'v2',
-    description: 'Return true if the array contains the given element.',
+    description: 'Returns true if the array contains the value.',
     returnType: 'boolean',
     params: [
-      { name: 'array',   label: 'Array',   kind: 'value', baseType: 'Array', required: true },
-      { name: 'element', label: 'Element', kind: 'value', required: true },
+      // Array operand: array columns only, Value tab → Array literal
+      // editor (locked), Expressions → array-returning ones (split,
+      // array_distinct).
+      { name: 'array',   label: 'Array',   kind: 'value', baseType: 'Array', typeLocked: true, acceptableCompatGroups: ['array'], expressionReturnTypes: ['array'], required: true, description: 'The array to search within.' },
+      // Value operand — the value to search for within the array. No
+      // type restriction: any column (whatever its base type), value,
+      // or expression is accepted.
+      { name: 'element', label: 'Value', kind: 'value', required: true, description: 'The value to search for within the array.' },
     ],
   },
   {
@@ -419,7 +602,9 @@ export const EXPRESSIONS: ExpressionDef[] = [
     ],
   },
   {
-    id: 'has_key', name: 'Has key', category: 'Object', version: 'v2',
+    // Suppressed from the picker (`hidden`) but kept in the catalog so
+    // its compiler handler + existing tests keep working.
+    id: 'has_key', name: 'Has key', category: 'Object', version: 'v2', hidden: true,
     description: 'Return true if the object contains the given key.',
     returnType: 'boolean',
     params: [

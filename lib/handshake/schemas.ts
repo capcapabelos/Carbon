@@ -20,7 +20,8 @@ import type {
 } from './types';
 
 // ──────────────────────────────────────────────────────────────────
-// Canonical OT data types (los 27)
+// Canonical OT data types (los 28) — espejo de CanonicalDataType en
+// lib/handshake/types.ts y de BASE_TYPES+LEGACY en lib/types/base-types.ts
 // ──────────────────────────────────────────────────────────────────
 export const CanonicalDataTypeSchema = z.enum([
   'String', 'Text', 'Enum',
@@ -29,7 +30,7 @@ export const CanonicalDataTypeSchema = z.enum([
   'Date', 'Time', 'Timestamp',
   'GeoPoint', 'Geohash', 'Geometry',
   'Object', 'Array', 'Vector',
-  'Binary', 'Attachment', 'Media',
+  'Binary', 'Attachment', 'Media', 'MediaReference',
   'Email', 'URL', 'Phone', 'UUID',
   'TimeSeries',
 ]);

@@ -125,6 +125,10 @@ export interface PipelineOutputNodeData {
    *  Ignored by modes that don't need PKs — kept around so toggling
    *  the user's chosen mode doesn't lose their picks. */
   writeModePrimaryKeys?: string[];
+  /** Build-time data expectations on this output. A failed expectation
+   *  fails the dataset build. See `lib/pipelines/dataExpectations.ts`
+   *  for the catalog. Empty / missing → no checks. */
+  expectations?: import('@/lib/pipelines/dataExpectations').DataExpectation[];
 }
 
 export interface AddedColumn {

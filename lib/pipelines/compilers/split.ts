@@ -352,6 +352,12 @@ function argEnum(args: Record<string, ExpressionArg>, name: string): string {
   return a;
 }
 
+/** Read a boolean-kind arg (toggle). Absent / non-true → false, matching
+ *  the catalog's `defaultValue` convention for optional toggles. */
+function argBool(args: Record<string, ExpressionArg>, name: string): boolean {
+  return args[name] === true;
+}
+
 // Postgres EXTRACT field names per our enum values.
 const EXTRACT_FIELD: Record<string, string> = {
   year:       'year',
@@ -412,7 +418,72 @@ const EXPRESSION_COMPILERS: Record<string, ExpressionCompileFn> = {
     if (parts.length === 0) return 'NULL';
     return `COALESCE(${parts.join(', ')})`;
   },
-  is_null: (args, ctx) => `(${arg(args, 'value', ctx)}) IS NULL`,
+  is_null: (args, ctx) => {
+    const v = arg(args, 'value', ctx);
+    return argBool(args, 'treat_empty_as_null')
+      ? `((${v}) IS NULL OR (${v})::text = '')`
+      : `((${v}) IS NULL)`;
+  },
+
+  // ── Boolean predicates ─────────────────────────────────────────
+  // Catalog boolean-returning expressions. These double as row-level
+  // data-expectation conditions, so every boolean expression the
+  // PipelineConditionInput can author must have an emitter here.
+  is_not_null: (args, ctx) => {
+    const v = arg(args, 'value', ctx);
+    return argBool(args, 'treat_empty_as_null')
+      ? `((${v}) IS NOT NULL AND (${v})::text <> '')`
+      : `((${v}) IS NOT NULL)`;
+  },
+  and: (args, ctx) => {
+    const parts = argList(args, 'conditions', ctx);
+    return parts.length ? `(${parts.join(' AND ')})` : 'TRUE';
+  },
+  or: (args, ctx) => {
+    const parts = argList(args, 'conditions', ctx);
+    return parts.length ? `(${parts.join(' OR ')})` : 'FALSE';
+  },
+  not: (args, ctx) => `(NOT (${arg(args, 'condition', ctx)}))`,
+  equals: (args, ctx) => {
+    const a = arg(args, 'a', ctx);
+    const b = arg(args, 'b', ctx);
+    return argBool(args, 'null_safe')
+      ? `(${a} IS NOT DISTINCT FROM ${b})`
+      : `(${a} = ${b})`;
+  },
+  not_equals: (args, ctx) => {
+    const a = arg(args, 'a', ctx);
+    const b = arg(args, 'b', ctx);
+    return argBool(args, 'null_safe')
+      ? `(${a} IS DISTINCT FROM ${b})`
+      : `(${a} <> ${b})`;
+  },
+  greater_than:          (args, ctx) => `(${arg(args, 'a', ctx)} > ${arg(args, 'b', ctx)})`,
+  greater_than_or_equal: (args, ctx) => `(${arg(args, 'a', ctx)} >= ${arg(args, 'b', ctx)})`,
+  less_than:             (args, ctx) => `(${arg(args, 'a', ctx)} < ${arg(args, 'b', ctx)})`,
+  less_than_or_equal:    (args, ctx) => `(${arg(args, 'a', ctx)} <= ${arg(args, 'b', ctx)})`,
+  is_in: (args, ctx) => {
+    const value = arg(args, 'value', ctx);
+    const opts = argList(args, 'options', ctx);
+    return opts.length ? `(${value} IN (${opts.join(', ')}))` : 'FALSE';
+  },
+  starts_with: (args, ctx) => {
+    const s = `(${arg(args, 'string', ctx)})::text`;
+    const prefix = `(${arg(args, 'prefix', ctx)})::text`;
+    // Postgres native starts_with(text, text) → boolean (PG 11+);
+    // lower() both sides for case-insensitivity.
+    return argBool(args, 'ignore_case')
+      ? `starts_with(lower(${s}), lower(${prefix}))`
+      : `starts_with(${s}, ${prefix})`;
+  },
+  ends_with: (args, ctx) => {
+    const ic = argBool(args, 'ignore_case');
+    const s = ic ? `lower((${arg(args, 'string', ctx)})::text)` : `(${arg(args, 'string', ctx)})::text`;
+    const suf = ic ? `lower((${arg(args, 'suffix', ctx)})::text)` : `(${arg(args, 'suffix', ctx)})::text`;
+    // No native ends_with — compare the tail of the string to the suffix.
+    return `(RIGHT(${s}, LENGTH(${suf})) = ${suf})`;
+  },
+
   cast: (args, ctx) => {
     const value = arg(args, 'value', ctx);
     const target = argEnum(args, 'target_type');

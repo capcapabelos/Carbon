@@ -26,6 +26,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
+import { ensurePrimaryKey } from '@/lib/schema/detectPrimaryKey';
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
 
@@ -60,6 +61,9 @@ interface DetectedColumn {
   name: string;
   type: ColumnType;
   nullable: boolean;
+  // Stamped by `ensurePrimaryKey` after detection — flat files have no
+  // introspectable key, so the heuristic picks one (id / <x>_id / …).
+  isPrimaryKey?: boolean;
 }
 
 /**
@@ -314,7 +318,10 @@ export async function POST(request: NextRequest) {
     }
 
     // ── 5. Detect schema ──
-    const schema = detectSchema(rows);
+    // Flat files carry no introspectable key, so stamp the heuristic PK
+    // (id / <x>_id / synonyms) so an uploaded CSV/Excel dataset lands
+    // with a primary key marked, consistent with every connector source.
+    const schema = ensurePrimaryKey(detectSchema(rows));
     const sizeBytes = JSON.stringify(rows).length;
 
     // ── 6. Create dataset_transactions record ──

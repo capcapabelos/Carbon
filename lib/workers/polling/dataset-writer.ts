@@ -63,6 +63,7 @@ import {
   deleteShadowDuplicate,
 } from '@/lib/datasets/orphan-rebirth';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
+import { ensurePrimaryKey, carryOverPrimaryKey } from '@/lib/schema/detectPrimaryKey';
 
 // ============================================================================
 // TYPES
@@ -1005,11 +1006,27 @@ export class DatasetWriter {
      */
     foreignKeys?: DatasetForeignKey[],
   ): Promise<void> {
+    // PK invariant: datasets.schema must always carry the dataset's PK
+    // marker. The row-inference sync paths (initial_load schemaless
+    // branch, incremental_poll) build `columns` via inferType() with no
+    // isPrimaryKey, and this UPDATE rewrites schema wholesale — so
+    // without reconciliation they'd persist (or re-persist) a PK-less
+    // schema, wiping a key the dataset already established. Prefer the
+    // already-persisted PK (introspected at full discovery) over a fresh
+    // heuristic guess; fall back to the heuristic only when the dataset
+    // never had one. No-op for discovery-backed writes (columns already
+    // carry isPrimaryKey) — those skip the read entirely.
+    let schemaCols = columns;
+    if (!schemaCols.some((c) => c.isPrimaryKey === true)) {
+      const existing = await this.readPersistedSchema(datasetId);
+      schemaCols = ensurePrimaryKey(carryOverPrimaryKey(schemaCols, existing));
+    }
+
     const updatePayload: Record<string, any> = {
       row_count: rowCount,
       size_bytes: sizeBytes,
-      column_count: columns.length,
-      schema: columns,
+      column_count: schemaCols.length,
+      schema: schemaCols,
       last_sync_at: new Date().toISOString(),
       status: 'active',
       sync_error: null,
@@ -1028,11 +1045,26 @@ export class DatasetWriter {
       await recordSchemaVersion({
         datasetId,
         workspaceId: this.workspaceId,
-        columns: columns as unknown as Array<Record<string, unknown>>,
+        columns: schemaCols as unknown as Array<Record<string, unknown>>,
         origin: 'sync',
         createdBy: null,
       });
     }
+  }
+
+  /** Read a dataset's currently-persisted schema (for PK reconciliation
+   *  on the row-inference sync paths). Returns null on miss / error so
+   *  the caller cleanly falls back to the heuristic. Only hit when the
+   *  incoming columns lack a PK, so it's off the discovery-backed hot
+   *  path entirely. */
+  private async readPersistedSchema(datasetId: string): Promise<ColumnSchema[] | null> {
+    const { data, error } = await supabaseAdmin
+      .from('datasets')
+      .select('schema')
+      .eq('id', datasetId)
+      .maybeSingle();
+    if (error || !data?.schema || !Array.isArray(data.schema)) return null;
+    return data.schema as ColumnSchema[];
   }
 
   // ============================================================================
@@ -1284,6 +1316,11 @@ export class DatasetWriter {
     // because that's the "looked, found none" semantic — equivalent
     // to the default but conceptually distinct, and the writer treats
     // it that way to keep behaviour symmetric with updateDatasetStats.
+    // Stamp the PK at birth so a freshly-created dataset is never
+    // PK-less, even on the row-inference path (where `columns` arrived
+    // without isPrimaryKey). New row → nothing to carry over, so the
+    // heuristic is the only source; no-op when discovery already set a PK.
+    const seedCols = ensurePrimaryKey(columns);
     const insertPayload: Record<string, any> = {
       workspace_id: workspaceId,
       created_by: this.userId,
@@ -1294,8 +1331,8 @@ export class DatasetWriter {
       service: this.serviceType,
       name: datasetName,
       display_name: displayName || datasetName,
-      schema: columns,
-      column_count: columns.length,
+      schema: seedCols,
+      column_count: seedCols.length,
       content_type: contentType,
       storage_backend: 'postgres', // Default — future: auto-select
     };

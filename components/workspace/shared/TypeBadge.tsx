@@ -9,7 +9,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import React from 'react';
-import { getTypeMeta, normalizeDbType } from '@/lib/types/base-types';
+import { getTypeMeta, getTypeLabel, normalizeDbType } from '@/lib/types/base-types';
 import { renderDataTypeIcon } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 
 const ICON_SIZE_BY_NAME: Record<string, number> = {
@@ -39,8 +39,9 @@ export default function TypeBadge({
 }: TypeBadgeProps) {
   const canonical = normalizeDbType(type || '');
   const meta = getTypeMeta(canonical);
+  const display = getTypeLabel(canonical);
   const size = iconSize ?? ICON_SIZE_BY_NAME[meta.icon] ?? DEFAULT_ICON_SIZE;
-  const label = compact && canonical.length > 6 ? canonical.slice(0, 5) : canonical;
+  const label = compact && display.length > 6 ? display.slice(0, 5) : display;
   return (
     <span
       title={title ?? type}

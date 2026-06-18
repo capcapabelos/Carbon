@@ -1,0 +1,397 @@
+/* configureExpectationsPopover.module.css
+ * ──────────────────────────────────────────────────────────────────
+ * Floating "Data expectations" panel — sibling of the write-mode
+ * popover. Same shell (sits to the LEFT of the rail, Apply/Cancel
+ * footer) so the two config dialogs read as one family. Adds an
+ * "Add data expectation" split button + a portalled type menu and
+ * the per-expectation row list.
+ */
+
+.popover {
+  position: fixed;
+  z-index: 10000;
+  display: flex;
+  flex-direction: column;
+  max-height: 600px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 8px;
+  box-shadow:
+    0 20px 48px rgba(15, 23, 42, 0.22),
+    0 2px 8px rgba(15, 23, 42, 0.10);
+  overflow: hidden;
+  animation: exPopIn 0.18s cubic-bezier(0.32, 0.72, 0, 1);
+}
+@keyframes exPopIn {
+  from { opacity: 0; transform: translateY(-6px) scale(0.985); }
+  to   { opacity: 1; transform: translateY(0)     scale(1);     }
+}
+
+.body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 18px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ── Header ──────────────────────────────────────────────── */
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.1px;
+  color: var(--ws-text);
+}
+.docsBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  transition: background 0.10s ease, color 0.10s ease;
+}
+.docsBtn:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+
+.description {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ws-text-tertiary);
+}
+
+/* ── Expectation rows ────────────────────────────────────── */
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rowCard {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px 10px 11px;
+  background: var(--ws-bg-subtle);
+  border: 1px solid var(--ws-border-subtle);
+  border-radius: 7px;
+}
+.rowHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rowTitle {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.rowLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+.rowDesc {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--ws-text-tertiary);
+}
+
+/* ── Card header actions ─────────────────────────────────── */
+.rowTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.helpIcon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ws-text-tertiary);
+  cursor: help;
+}
+.rowActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.errIndicator { display: inline-flex; align-items: center; color: #c0392b; }
+
+/* ── Error behavior (Fail / Warn) ────────────────────────── */
+.ebRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ebLabel { font-size: 11px; font-weight: 600; color: var(--ws-text); }
+.ebTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ws-text);
+  background: var(--ws-bg);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 0.10s ease, border-color 0.12s ease, box-shadow 0.14s ease;
+}
+.ebTrigger:hover { background: var(--ws-bg-hover); }
+.ebTriggerOpen { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18); }
+.ebMenu {
+  position: fixed;
+  z-index: 10001;
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 8px;
+  box-shadow:
+    0 24px 56px rgba(15, 23, 42, 0.24),
+    0 4px 12px rgba(15, 23, 42, 0.10);
+  animation: exMenuIn 0.16s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.ebItem {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+  text-align: left;
+}
+.ebItem:hover { background: var(--ws-bg-hover); }
+.ebItemTop { display: flex; align-items: center; justify-content: space-between; }
+.ebItemLabel { font-size: 12px; font-weight: 600; color: var(--ws-text); }
+.ebItemDesc { font-size: 11px; line-height: 1.4; color: var(--ws-text-tertiary); }
+.ebCheck { color: #2563eb; }
+
+/* ── Row-level "Expectation condition" field ─────────────── */
+.condBlock { display: flex; flex-direction: column; gap: 6px; }
+.blockLabel { font-size: 11px; font-weight: 600; color: var(--ws-text); }
+.required { color: #c0392b; margin-left: 1px; }
+
+/* ── Per-type editors ────────────────────────────────────── */
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.fieldRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fieldLabel {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ws-text-tertiary);
+  flex-shrink: 0;
+}
+.colSelect {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ws-text);
+  background: var(--ws-bg);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 5px;
+  cursor: pointer;
+}
+.codeInput,
+.numInput {
+  height: 30px;
+  padding: 0 9px;
+  font-size: 12px;
+  color: var(--ws-text);
+  background: var(--ws-bg);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 5px;
+  box-sizing: border-box;
+}
+.codeInput {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+}
+.numInput { width: 84px; font-family: inherit; }
+.numInputWide {
+  composes: numInput;
+  width: 100%;
+}
+.colSelect:focus-visible,
+.codeInput:focus-visible,
+.numInput:focus-visible,
+.numInputWide:focus-visible {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
+}
+.removeBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  color: var(--ws-text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.10s ease, color 0.10s ease;
+}
+.removeBtn:hover { background: var(--ws-bg-hover); color: #c0392b; }
+
+/* ── Add split button ────────────────────────────────────── */
+.addRow {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 2px;
+}
+.addBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: #2563eb;
+  background: var(--ws-bg);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.10s ease, border-color 0.12s ease;
+}
+.addBtn:hover { background: var(--ws-bg-hover); border-color: #3b82f6; }
+.addBtnOpen { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18); }
+.addCaret {
+  color: var(--ws-text-tertiary);
+  transition: transform 0.18s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.addCaretFlipped { transform: rotate(180deg); }
+
+/* ── Portalled type menu ─────────────────────────────────── */
+.menu {
+  position: fixed;
+  z-index: 10001;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  background: var(--ws-bg-elevated);
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 8px;
+  box-shadow:
+    0 24px 56px rgba(15, 23, 42, 0.24),
+    0 4px 12px rgba(15, 23, 42, 0.10);
+  animation: exMenuIn 0.16s cubic-bezier(0.32, 0.72, 0, 1);
+}
+@keyframes exMenuIn {
+  from { opacity: 0; transform: translateY(-6px) scale(0.985); }
+  to   { opacity: 1; transform: translateY(0)     scale(1);     }
+}
+.menuItem {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.10s ease;
+}
+.menuItem:hover { background: var(--ws-bg-hover); }
+.menuItemLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+.menuItemDesc {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ws-text-tertiary);
+}
+
+/* ── Footer ──────────────────────────────────────────────── */
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 16px;
+  border-top: 1px solid var(--ws-border-subtle);
+  background: var(--ws-bg-subtle);
+}
+.applyBtn,
+.cancelBtn {
+  height: 30px;
+  padding: 0 16px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 5px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease,
+    border-color 0.12s ease,
+    box-shadow 0.14s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.applyBtn:focus-visible,
+.cancelBtn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
+}
+.applyBtn {
+  color: #fff;
+  background: #2563eb;
+  border-color: #2563eb;
+}
+.applyBtn:hover:not(:disabled) {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+.applyBtn:disabled {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(59, 130, 246, 0.20);
+  color: rgba(37, 99, 235, 0.55);
+  cursor: not-allowed;
+}
+.cancelBtn {
+  color: var(--ws-text);
+  background: var(--ws-bg);
+  border-color: var(--ws-border-strong);
+}
+.cancelBtn:hover { background: var(--ws-bg-hover); }

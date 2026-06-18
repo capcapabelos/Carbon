@@ -22,7 +22,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
-import { ensurePrimaryKey } from '@/lib/schema/detectPrimaryKey';
+import { ensurePrimaryKey, carryOverPrimaryKey } from '@/lib/schema/detectPrimaryKey';
 
 export async function POST(request: NextRequest) {
   try {
@@ -344,8 +344,23 @@ async function handleCommitTransaction(body: any): Promise<NextResponse> {
   };
 
   if (schema) {
-    updatePayload.schema = schema;
-    updatePayload.column_count = schema.length;
+    // Dataset already exists at commit time — reconcile the PK so a
+    // re-sent (possibly PK-less) schema doesn't wipe the marker the
+    // create step stamped: prefer the established PK, carry it over,
+    // then fall back to the heuristic. Mirrors the DatasetWriter chokepoint.
+    const { data: existingRow } = await supabaseAdmin
+      .from('datasets')
+      .select('schema')
+      .eq('id', datasetId)
+      .maybeSingle();
+    const existing = Array.isArray(existingRow?.schema)
+      ? (existingRow!.schema as Array<{ name: string; isPrimaryKey?: boolean }>)
+      : null;
+    const withPk = ensurePrimaryKey(
+      carryOverPrimaryKey(schema as Array<{ name: string; isPrimaryKey?: boolean }>, existing),
+    );
+    updatePayload.schema = withPk;
+    updatePayload.column_count = withPk.length;
   }
 
   await supabaseAdmin.from('datasets').update(updatePayload).eq('id', datasetId);

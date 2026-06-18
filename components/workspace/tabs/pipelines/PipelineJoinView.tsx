@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
-import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
+import { renderIconByName, getTypeLabel } from '../modelmanager/objecttype/IconColorPicker';
 import type { JoinDatasetEntry } from './PipelineJoinPrompt';
 import PipelineJoinTypeSelect, {
   type JoinType,
@@ -1202,7 +1202,7 @@ function ColumnPane({
             >
               <span className={styles.colName}>{c.name}</span>
               <span className={styles.colMeta}>
-                <span className={styles.colType}>{c.type}</span>
+                <span className={styles.colType}>{getTypeLabel(c.type)}</span>
                 {isSelected && <Check size={13} className={styles.colCheck} />}
               </span>
             </div>
@@ -1259,7 +1259,7 @@ function ConditionField({ value, open, onToggle, pickerRef, columns, onPick }: C
                   onClick={() => onPick(c.name)}
                 >
                   <span className={styles.colPopoverName}>{c.name}</span>
-                  <span className={styles.colPopoverType}>{c.type}</span>
+                  <span className={styles.colPopoverType}>{getTypeLabel(c.type)}</span>
                 </button>
               );
             })

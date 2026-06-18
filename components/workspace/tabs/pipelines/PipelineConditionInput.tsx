@@ -26,7 +26,7 @@
 // the compiler casts the text value at compile-time accordingly.
 // ═══════════════════════════════════════════════════════════════════
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Calendar as CalendarIcon, ChevronDown, ChevronLeft, ChevronRight, MinusCircle, Plus, Trash2 } from 'lucide-react';
 import {
@@ -34,6 +34,7 @@ import {
   getBaseType,
   getCompatGroup,
   getDefaultValueForBaseType,
+  getTypeLabel,
   normalizeDbType,
   type BaseTypeEntry,
 } from '@/lib/types/base-types';
@@ -100,6 +101,26 @@ interface Props {
   // so a caller can surface the cast affordance WITHOUT triggering the
   // value-tab auto-seed.
   targetBaseType?: string;
+  // Render the popover into a body portal with fixed positioning
+  // instead of inline `position: absolute`. Needed when this input is
+  // nested inside an `overflow`-clipped container (e.g. the data-
+  // expectations popover) where an absolute popover would be cropped.
+  // Default false → splits keep their inline behavior unchanged. The
+  // portalled popover carries `data-cond-tri` so the host popover's
+  // outside-click ladder can escape-hatch it.
+  portal?: boolean;
+  // Restrict the Expressions tab to expressions whose `returnType` is
+  // in this list. Used by the row-level expectation to surface only
+  // boolean-returning predicates (the condition must evaluate to a
+  // boolean). Omitted → full catalog (splits, filters, etc.).
+  expressionReturnTypes?: string[];
+  // When true, a committed expression's param form is NOT rendered
+  // inside the popover — the popover always shows the catalog (so the
+  // trigger re-opens to "change expression"), and the PARENT renders
+  // the param form itself (e.g. inline in the data-expectations card
+  // via the exported `ExpressionForm`). Default false → splits show
+  // the form in the popover as before.
+  externalExpressionForm?: boolean;
 }
 
 function initialTab(value: ConditionValue, fallback: Tab = 'value'): Tab {
@@ -148,10 +169,15 @@ function defaultArgs(def: ExpressionDef): Record<string, ExpressionArg> {
   for (const p of def.params) {
     switch (p.kind) {
       case 'value':
-        args[p.name] = p.variadic ? [] : null;
+        // Variadic params seed ONE empty slot (not zero) so the form
+        // shows a fillable row immediately instead of an empty state.
+        args[p.name] = p.variadic ? [null] : null;
         break;
       case 'enum':
         args[p.name] = p.defaultValue ?? p.options[0]?.value ?? '';
+        break;
+      case 'boolean':
+        args[p.name] = p.defaultValue ?? false;
         break;
       case 'branches':
         args[p.name] = [];
@@ -171,10 +197,15 @@ export default function PipelineConditionInput({
   typeLocked = false,
   acceptableCompatGroups,
   targetBaseType,
+  portal = false,
+  expressionReturnTypes,
+  externalExpressionForm = false,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>(() => initialTab(value, defaultTab ?? 'value'));
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [portalPos, setPortalPos] = useState<{ top: number; left: number } | null>(null);
 
   // Per-tab working state. Independent so the user can switch tabs
   // without losing what they were typing. The committed value (via
@@ -273,9 +304,13 @@ export default function PipelineConditionInput({
   useEffect(() => {
     if (!open) return;
     const onDocClick = (e: MouseEvent) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      const t = e.target as Node;
+      // When portalled the popover lives outside `wrapperRef`, so it
+      // needs its own containment check. Inline mode is unaffected
+      // (the popover is a descendant of the wrapper anyway).
+      if (wrapperRef.current?.contains(t)) return;
+      if (popoverRef.current?.contains(t)) return;
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
@@ -288,6 +323,54 @@ export default function PipelineConditionInput({
     };
   }, [open]);
 
+  // Portal positioning — fixed coords anchored to the trigger, kept in
+  // sync on scroll/resize. Only runs in portal mode. Measures the
+  // popover's REAL height (not a guess) so the flip-above decision is
+  // accurate — a stale guess detaches the menu from its field.
+  useLayoutEffect(() => {
+    if (!open || !portal) return;
+    const compute = () => {
+      const r = wrapperRef.current?.getBoundingClientRect();
+      if (!r) return;
+      const el = popoverRef.current;
+      const popH = el?.offsetHeight || 360;
+      const popW = el?.offsetWidth || 560;
+      let left = Math.min(r.left, window.innerWidth - popW - 12);
+      if (left < 12) left = 12;
+      let top = r.bottom + 4;
+      if (top + popH > window.innerHeight - 12) {
+        // Not enough room below: open above the field if it fits there,
+        // otherwise clamp to keep the popover on-screen.
+        const above = r.top - popH - 4;
+        top = above >= 12 ? above : Math.max(12, window.innerHeight - popH - 12);
+      }
+      if (top < 12) top = 12;
+      setPortalPos({ top, left });
+    };
+    compute();
+    // Re-measure after paint once the popover's real height is known.
+    const raf = requestAnimationFrame(compute);
+    // Reposition whenever the popover's OWN size changes — switching to
+    // a taller tab (e.g. Expressions) must re-trigger the flip-above so
+    // the menu never spills past the bottom of the screen.
+    const el = popoverRef.current;
+    const ro = typeof ResizeObserver !== 'undefined' && el
+      ? new ResizeObserver(() => compute())
+      : null;
+    if (ro && el) ro.observe(el);
+    window.addEventListener('scroll', compute, true);
+    window.addEventListener('resize', compute);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener('scroll', compute, true);
+      window.removeEventListener('resize', compute);
+      // Drop the stale position so the next open starts hidden until
+      // re-measured (no flash at the previous spot).
+      setPortalPos(null);
+    };
+  }, [open, portal]);
+
   useEffect(() => {
     if (open) {
       // Re-align the tab with whatever's committed when re-opening
@@ -297,6 +380,9 @@ export default function PipelineConditionInput({
   }, [open, value, defaultTab]);
 
   const triggerLabel = displayLabel(value);
+
+  const maybePortal = (node: React.ReactNode) =>
+    portal && typeof document !== 'undefined' ? createPortal(node, document.body) : node;
 
   return (
     <div className={styles.wrapper} ref={wrapperRef}>
@@ -315,8 +401,22 @@ export default function PipelineConditionInput({
         <ChevronDown size={12} className={styles.triggerCaret} />
       </button>
 
-      {open && (
-        <div className={styles.popover} role="dialog">
+      {open && maybePortal(
+        <div
+          ref={popoverRef}
+          className={styles.popover}
+          role="dialog"
+          data-cond-tri={portal ? '' : undefined}
+          style={portal ? {
+            position: 'fixed',
+            top: portalPos?.top ?? 0,
+            left: portalPos?.left ?? 0,
+            zIndex: 10050,
+            // Hidden until positioned — prevents a one-frame flash at the
+            // CSS-absolute fallback spot (top-left of the viewport).
+            visibility: portalPos ? 'visible' : 'hidden',
+          } : undefined}
+        >
           <div className={styles.tabBar} role="tablist">
             <TabBtn active={tab === 'value'} onClick={() => setTab('value')}>Value</TabBtn>
             <TabBtn
@@ -371,7 +471,7 @@ export default function PipelineConditionInput({
               />
             )}
             {tab === 'expressions' && (
-              value?.kind === 'expression' && getExpression(value.expressionId) ? (
+              value?.kind === 'expression' && !externalExpressionForm && getExpression(value.expressionId) ? (
                 <ExpressionForm
                   def={getExpression(value.expressionId)!}
                   args={value.args}
@@ -383,8 +483,13 @@ export default function PipelineConditionInput({
                 />
               ) : (
                 <ExpressionsCatalog
+                  allowedReturnTypes={expressionReturnTypes}
                   onPick={(expr) => {
                     onChange({ kind: 'expression', expressionId: expr.id, args: defaultArgs(expr) });
+                    // In external-form mode there's no in-popover form to
+                    // configure next — close so the user lands on the
+                    // param form rendered in the card.
+                    if (externalExpressionForm) setOpen(false);
                   }}
                 />
               )
@@ -476,7 +581,22 @@ function ValueTab({
     const compatGroup = getBaseType(baseType)?.compatGroup;
     const peers = BASE_TYPES.filter((bt) => bt.compatGroup === compatGroup);
     const isComplex = baseType === 'Array' || baseType === 'Object';
-    if (peers.length <= 1 && !isComplex) {
+    if (isComplex) {
+      // Locked complex type (Array / Object): the type is fixed, so the
+      // header is a STATIC label (icon + name) — NOT an interactive
+      // TypeSelector (which, for the now-legacy Array/Object, would be
+      // an empty no-op dropdown). The multi-row editor sits beneath it.
+      return (
+        <div className={styles.lockedComplexWrap}>
+          <div className={styles.lockedTypeHeader}>
+            {renderDataTypeIcon(baseType, 13)}
+            <span>{getTypeLabel(baseType)}</span>
+          </div>
+          <ValueEditor baseType={baseType} value={text} onChange={onTextChange} />
+        </div>
+      );
+    }
+    if (peers.length <= 1) {
       return (
         <div className={styles.lockedValueWrap}>
           <ValueEditor baseType={baseType} value={text} onChange={onTextChange} />
@@ -1500,7 +1620,9 @@ function TypeSelector({
   includeNullOption?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [dropUp, setDropUp] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -1518,6 +1640,18 @@ function TypeSelector({
       document.removeEventListener('mousedown', onDocClick);
       document.removeEventListener('keydown', onKey);
     };
+  }, [open]);
+
+  // Flip the dropdown above the trigger when there isn't enough room
+  // below — keeps it on-screen when the slot is low (e.g. deep in a
+  // recursive expression tree near the bottom of the viewport).
+  useLayoutEffect(() => {
+    if (!open) { setDropUp(false); return; }
+    const r = wrapperRef.current?.getBoundingClientRect();
+    if (!r) return;
+    const h = popRef.current?.offsetHeight || 248;
+    const below = window.innerHeight - r.bottom;
+    setDropUp(below < h + 12 && r.top > below);
   }, [open]);
 
   // Group BASE_TYPES preserving the catalog order. BASE_TYPES is the
@@ -1565,7 +1699,7 @@ function TypeSelector({
         <ChevronDown size={11} className={styles.typeCaret} />
       </button>
       {open && (
-        <div className={styles.typePopover} role="listbox">
+        <div ref={popRef} className={`${styles.typePopover} ${dropUp ? styles.typePopoverUp : ''}`} role="listbox">
           {includeNullOption && (
             <div className={styles.typeGroup}>
               <button
@@ -1602,7 +1736,7 @@ function TypeSelector({
                     <span className={styles.typeIcon}>
                       {renderDataTypeIcon(bt.value, 13)}
                     </span>
-                    <span className={styles.typeOptionName}>{bt.value}</span>
+                    <span className={styles.typeOptionName}>{bt.label ?? bt.value}</span>
                     <span className={styles.typeOptionDesc}>{bt.description}</span>
                   </button>
                 );
@@ -1695,7 +1829,7 @@ function ColumnsTab({
                       Cast
                     </span>
                   ) : (
-                    <span className={styles.columnType}>{c.type}</span>
+                    <span className={styles.columnType}>{getTypeLabel(c.type)}</span>
                   )}
                 </button>
               </li>
@@ -1720,14 +1854,20 @@ function ColumnsTab({
 
 function ExpressionsCatalog({
   onPick,
+  allowedReturnTypes,
 }: {
   onPick: (expr: ExpressionDef) => void;
+  allowedReturnTypes?: string[];
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
 
   const filtered = useMemo(() => {
-    const sorted = [...EXPRESSIONS].sort((a, b) => a.name.localeCompare(b.name));
+    const visible = EXPRESSIONS.filter((e) => !e.hidden);
+    const base = allowedReturnTypes && allowedReturnTypes.length
+      ? visible.filter((e) => allowedReturnTypes.includes(e.returnType))
+      : visible;
+    const sorted = [...base].sort((a, b) => a.name.localeCompare(b.name));
     const q = search.trim().toLowerCase();
     if (!q) return sorted;
     return sorted.filter(
@@ -1736,7 +1876,7 @@ function ExpressionsCatalog({
         e.id.toLowerCase().includes(q) ||
         e.description.toLowerCase().includes(q),
     );
-  }, [search]);
+  }, [search, allowedReturnTypes]);
 
   const selected = selectedId ? getExpression(selectedId) ?? null : null;
 
@@ -1811,8 +1951,14 @@ function ExpressionDetail({
                 {p.kind === 'enum' && (
                   <span className={styles.expressionsDetailParamType}> — enum</span>
                 )}
+                {p.kind === 'boolean' && (
+                  <span className={styles.expressionsDetailParamType}> — toggle</span>
+                )}
                 {p.kind === 'branches' && (
                   <span className={styles.expressionsDetailParamType}> — when/then pairs</span>
+                )}
+                {p.description && (
+                  <span className={styles.expressionsDetailParamDesc}>{p.description}</span>
                 )}
               </li>
             ))}
@@ -1839,18 +1985,57 @@ function ExpressionDetail({
 // flow up to the parent via the shared `updateArg(name, next)`
 // callback, which produces a fresh args record and commits it.
 
-function ExpressionForm({
-  def, args, columns, onChangeArgs, onSwap,
+export function ExpressionForm({
+  def, args, columns, onChangeArgs, onSwap, portal = false, hideHeader = false, inline = false,
 }: {
   def: ExpressionDef;
   args: Record<string, ExpressionArg>;
   columns: SchemaColumn[];
   onChangeArgs: (next: Record<string, ExpressionArg>) => void;
   onSwap: () => void;
+  // Portal the nested per-param condition popovers (needed when this
+  // form is rendered inside an `overflow`-clipped card).
+  portal?: boolean;
+  // Skip the "fx <name> · Change" header + description — used when the
+  // parent already surfaces the expression selector (the data-
+  // expectations card renders the picker above and the params below).
+  hideHeader?: boolean;
+  // Recursive inline mode: each param slot picks via the tri-menu
+  // (externalExpressionForm) and, when its value is itself an
+  // expression, expands that expression's param form inline below —
+  // so a nested And-in-And-in-… renders as a tree in the card.
+  inline?: boolean;
 }) {
   const updateArg = (name: string, next: ExpressionArg) => {
     onChangeArgs({ ...args, [name]: next });
   };
+
+  const params = def.params.length === 0
+    ? (hideHeader ? null : (
+        <div className={styles.expressionFormZeroArgs}>
+          This expression takes no parameters — nothing to configure.
+        </div>
+      ))
+    : (
+        <div className={styles.expressionFormParams}>
+          {def.params.map((p) => (
+            <ParamField
+              key={p.name}
+              param={p}
+              value={args[p.name]}
+              columns={columns}
+              portal={portal}
+              inline={inline}
+              onChange={(v) => updateArg(p.name, v)}
+            />
+          ))}
+        </div>
+      );
+
+  // Card mode (hideHeader): render just the param fields — the
+  // `expressionFormPane` wrapper carries popover-only sizing (fixed
+  // height + negative bleed margins) that would break the card.
+  if (hideHeader) return params;
 
   return (
     <div className={styles.expressionFormPane}>
@@ -1864,35 +2049,20 @@ function ExpressionForm({
         </button>
       </div>
       <p className={styles.expressionFormDesc}>{def.description}</p>
-
-      {def.params.length === 0 ? (
-        <div className={styles.expressionFormZeroArgs}>
-          This expression takes no parameters — nothing to configure.
-        </div>
-      ) : (
-        <div className={styles.expressionFormParams}>
-          {def.params.map((p) => (
-            <ParamField
-              key={p.name}
-              param={p}
-              value={args[p.name]}
-              columns={columns}
-              onChange={(v) => updateArg(p.name, v)}
-            />
-          ))}
-        </div>
-      )}
+      {params}
     </div>
   );
 }
 
 function ParamField({
-  param, value, columns, onChange,
+  param, value, columns, onChange, portal = false, inline = false,
 }: {
   param: ExpressionDef['params'][number];
   value: ExpressionArg | undefined;
   columns: SchemaColumn[];
   onChange: (next: ExpressionArg) => void;
+  portal?: boolean;
+  inline?: boolean;
 }) {
   if (param.kind === 'value') {
     if (param.variadic) {
@@ -1901,6 +2071,8 @@ function ParamField({
           param={param}
           value={(value as ConditionValue[] | undefined) ?? []}
           columns={columns}
+          portal={portal}
+          inline={inline}
           onChange={onChange}
         />
       );
@@ -1910,6 +2082,8 @@ function ParamField({
         param={param}
         value={(value as ConditionValue | undefined) ?? null}
         columns={columns}
+        portal={portal}
+        inline={inline}
         onChange={onChange}
       />
     );
@@ -1919,6 +2093,15 @@ function ParamField({
       <EnumParamField
         param={param}
         value={(value as string | undefined) ?? param.defaultValue ?? param.options[0]?.value ?? ''}
+        onChange={onChange}
+      />
+    );
+  }
+  if (param.kind === 'boolean') {
+    return (
+      <BooleanParamField
+        param={param}
+        value={(value as boolean | undefined) ?? param.defaultValue ?? false}
         onChange={onChange}
       />
     );
@@ -1942,13 +2125,45 @@ function ParamLabel({
   );
 }
 
+// Renders a committed expression's param form inline, indented under
+// its slot. Recurses: ExpressionForm(inline) → ParamField(inline) →
+// here again for any nested expression. Returns null for non-expression
+// values, so a slot only expands when it holds an expression.
+function NestedExpressionForm({
+  value, columns, onChange,
+}: {
+  value: ConditionValue;
+  columns: SchemaColumn[];
+  onChange: (next: ConditionValue) => void;
+}) {
+  if (value?.kind !== 'expression') return null;
+  const def = getExpression(value.expressionId);
+  if (!def) return null;
+  return (
+    <div className={styles.inlineNested}>
+      <ExpressionForm
+        def={def}
+        args={value.args}
+        columns={columns}
+        hideHeader
+        portal
+        inline
+        onChangeArgs={(args) => onChange({ kind: 'expression', expressionId: value.expressionId, args })}
+        onSwap={() => onChange(null)}
+      />
+    </div>
+  );
+}
+
 function SingleValueParam({
-  param, value, columns, onChange,
+  param, value, columns, onChange, portal = false, inline = false,
 }: {
   param: Extract<ExpressionDef['params'][number], { kind: 'value' }>;
   value: ConditionValue;
   columns: SchemaColumn[];
   onChange: (next: ConditionValue) => void;
+  portal?: boolean;
+  inline?: boolean;
 }) {
   return (
     <div className={styles.paramFieldRow}>
@@ -1957,20 +2172,29 @@ function SingleValueParam({
         value={value}
         onChange={onChange}
         columns={columns}
-        placeholder="Column or value"
+        placeholder="Column, expression, or value"
         defaultTab={param.defaultTab}
+        targetBaseType={param.baseType}
+        typeLocked={param.typeLocked}
+        acceptableCompatGroups={param.acceptableCompatGroups}
+        expressionReturnTypes={param.expressionReturnTypes}
+        portal={portal}
+        externalExpressionForm={inline}
       />
+      {inline && <NestedExpressionForm value={value} columns={columns} onChange={onChange} />}
     </div>
   );
 }
 
 function VariadicValueParam({
-  param, value, columns, onChange,
+  param, value, columns, onChange, portal = false, inline = false,
 }: {
   param: Extract<ExpressionDef['params'][number], { kind: 'value' }>;
   value: ConditionValue[];
   columns: SchemaColumn[];
   onChange: (next: ConditionValue[]) => void;
+  portal?: boolean;
+  inline?: boolean;
 }) {
   const addSlot = () => onChange([...value, null]);
   const removeSlot = (i: number) => onChange(value.filter((_, idx) => idx !== i));
@@ -1986,26 +2210,36 @@ function VariadicValueParam({
         )}
         {value.map((slot, i) => (
           <div key={i} className={styles.variadicRow}>
-            <PipelineConditionInput
-              value={slot}
-              onChange={(v) => updateSlot(i, v)}
-              columns={columns}
-              defaultTab={param.defaultTab}
-            />
-            <button
-              type="button"
-              className={styles.variadicRemove}
-              onClick={() => removeSlot(i)}
-              aria-label="Remove value"
-              title="Remove"
-            >
-              <Trash2 size={12} />
-            </button>
+            <div className={styles.variadicRowHead}>
+              <PipelineConditionInput
+                value={slot}
+                onChange={(v) => updateSlot(i, v)}
+                columns={columns}
+                placeholder="Column, expression, or value"
+                defaultTab={param.defaultTab}
+                targetBaseType={param.baseType}
+                typeLocked={param.typeLocked}
+                acceptableCompatGroups={param.acceptableCompatGroups}
+                expressionReturnTypes={param.expressionReturnTypes}
+                portal={portal}
+                externalExpressionForm={inline}
+              />
+              <button
+                type="button"
+                className={styles.variadicRemove}
+                onClick={() => removeSlot(i)}
+                aria-label="Remove value"
+                title="Remove"
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
+            {inline && <NestedExpressionForm value={slot} columns={columns} onChange={(v) => updateSlot(i, v)} />}
           </div>
         ))}
         <button type="button" className={styles.variadicAdd} onClick={addSlot}>
           <Plus size={12} />
-          <span>Add value</span>
+          <span>Add item</span>
         </button>
       </div>
     </div>
@@ -2031,6 +2265,30 @@ function EnumParamField({
           <option key={opt.value} value={opt.value}>{opt.label}</option>
         ))}
       </select>
+    </div>
+  );
+}
+
+// Boolean toggle param (e.g. "Ignore case") — a switch + inline label.
+function BooleanParamField({
+  param, value, onChange,
+}: {
+  param: Extract<ExpressionDef['params'][number], { kind: 'boolean' }>;
+  value: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <div className={styles.boolParamRow}>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={value}
+        className={`${styles.boolToggle} ${value ? styles.boolToggleOn : ''}`}
+        onClick={() => onChange(!value)}
+      >
+        <span className={styles.boolToggleKnob} />
+      </button>
+      <span className={styles.boolParamLabel}>{param.label}</span>
     </div>
   );
 }

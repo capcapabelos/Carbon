@@ -220,7 +220,7 @@ export default function ColumnEditPanel({
                         value={t.value}
                         disabled={!compatible}
                       >
-                        {t.value} — {t.description}
+                        {t.label ?? t.value} — {t.description}
                       </option>
                     );
                   })}

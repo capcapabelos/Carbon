@@ -17,6 +17,7 @@ import type {
 } from './PipelineOutputNode';
 import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
 import { resolveWriteMode, type WriteMode } from '@/lib/pipelines/writeMode';
+import type { DataExpectation } from '@/lib/pipelines/dataExpectations';
 import { validateColumn } from './rightRail/columnValidation';
 
 export type { AddedColumn };
@@ -146,6 +147,8 @@ export interface PipelineOutputSummary {
    *  that need one. Empty array when none chosen yet (or when the
    *  mode doesn't require PKs). */
   writeModePrimaryKeys: string[];
+  /** Build-time data expectations on this output (empty = no checks). */
+  expectations: DataExpectation[];
 }
 
 /** Fields a detail view may update on an output node. PK / kind /
@@ -173,6 +176,7 @@ export type OutputDataPatch = Partial<
     | 'buildState'
     | 'writeMode'
     | 'writeModePrimaryKeys'
+    | 'expectations'
   >
 >;
 
@@ -319,6 +323,7 @@ export function PipelineCanvasProvider({
         // into the popover's draft + the worker's strategy dispatch.
         writeMode: resolveWriteMode(d.writeMode, d.kind),
         writeModePrimaryKeys: d.writeModePrimaryKeys ?? [],
+        expectations: d.expectations ?? [],
       });
     }
     return out;

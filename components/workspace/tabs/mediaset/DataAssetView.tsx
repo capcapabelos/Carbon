@@ -14,7 +14,8 @@ import { createPortal } from 'react-dom';
 import { useUser } from '@clerk/nextjs';
 import { toast } from 'sonner';
 import { useDarkMode } from '@/context/DarkModeContext';
-import { renderIconByName, renderDataTypeIcon } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { renderIconByName, renderDataTypeIcon, getTypeLabel } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { PK_GOLD } from '@/components/workspace/tabs/modelmanager/objecttype/PropertyRoleBadges';
 import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import ArtifactBreadcrumb from '@/components/workspace/shared/ArtifactBreadcrumb';
 import AppMenuBar from '@/components/workspace/shared/AppMenuBar';
@@ -71,7 +72,7 @@ interface ManifestItem {
   bytes: number;
 }
 
-interface SchemaColumn { name: string; type: string; nullable?: boolean }
+interface SchemaColumn { name: string; type: string; nullable?: boolean; isPrimaryKey?: boolean }
 
 // Persisted tabular-grid view state for an unstructured dataset. Lives under
 // project_files.metadata.gridView; every column/cell button that mutates the
@@ -99,7 +100,7 @@ interface DatasetRecord {
 }
 
 const COLUMNS: { name: string; type: string }[] = [
-  { name: 'media_reference', type: 'Media reference' },
+  { name: 'media_reference', type: 'MediaReference' },
   { name: 'media_item_rid', type: 'string' },
   { name: 'timestamp', type: 'timestamp' },
   { name: 'path', type: 'string' },
@@ -779,6 +780,11 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
                       <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 4, paddingLeft: 18 }}>
                         <span style={{ display: 'inline-flex' }}>{renderDataTypeIcon(c.type, 12, 'var(--ws-text-tertiary)')}</span>
                         <span style={{ fontSize: 11.5, color: 'var(--ws-text-tertiary)' }}>{(c.type || 'string').toLowerCase()}</span>
+                        {c.isPrimaryKey && (
+                          <span title="Primary key" style={{ marginLeft: 'auto', display: 'inline-flex', flexShrink: 0 }}>
+                            {renderIconByName('key', 12, PK_GOLD)}
+                          </span>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -954,7 +960,7 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
                 <thead>
                   <tr>
                     <th style={thStyle}>#</th>
-                    {COLUMNS.map((c) => <th key={c.name} style={thStyle}>{c.name}<span style={{ marginLeft: 6, fontSize: 9.5, opacity: 0.6, fontFamily: 'monospace' }}>{c.type}</span></th>)}
+                    {COLUMNS.map((c) => <th key={c.name} style={thStyle}>{c.name}<span style={{ marginLeft: 6, fontSize: 9.5, opacity: 0.6, fontFamily: 'monospace', display: 'inline-flex', alignItems: 'center', gap: 3 }}>{renderDataTypeIcon(c.type, 11, 'currentColor')}{getTypeLabel(c.type)}</span></th>)}
                   </tr>
                 </thead>
                 <tbody>
@@ -1533,7 +1539,7 @@ function UnstructuredRightPane({ name, icon, iconColor, items, loading, error, d
                       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ws-text)', letterSpacing: '-0.01em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.name || 'column'}</div>
-                          <div style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', marginTop: 1 }}>{c.type}</div>
+                          <div style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', marginTop: 1, display: 'flex', alignItems: 'center', gap: 4 }}>{renderDataTypeIcon(c.type, 12, 'currentColor')}{getTypeLabel(c.type)}</div>
                         </div>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
                           {pinned && (

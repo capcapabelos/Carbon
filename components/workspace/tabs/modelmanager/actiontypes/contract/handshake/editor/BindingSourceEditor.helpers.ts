@@ -56,7 +56,7 @@ export const CANONICAL_LITERAL_TYPES: ReadonlyArray<CanonicalDataType> = [
   'Date', 'Time', 'Timestamp',
   'GeoPoint', 'Geohash', 'Geometry',
   'Object', 'Array', 'Vector',
-  'Binary', 'Attachment', 'Media',
+  'Binary', 'Attachment', 'Media', 'MediaReference',
   'Email', 'URL', 'Phone', 'UUID',
   'TimeSeries',
 ];
@@ -149,7 +149,7 @@ export function inputKindFor(literalType: CanonicalDataType): StaticInputKind {
       return 'datetime';
     case 'Object': case 'Array': case 'Vector':
     case 'Geometry': case 'TimeSeries':
-    case 'Binary':  case 'Attachment': case 'Media':
+    case 'Binary':  case 'Attachment': case 'Media': case 'MediaReference':
       return 'json';
     default: {
       const exhaustive: never = literalType;

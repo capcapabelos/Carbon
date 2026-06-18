@@ -1829,7 +1829,7 @@ function PropertyRow({
               <optgroup key={g.group} label={g.group}>
                 {g.types.map((t) => (
                   <option key={t.value} value={t.value}>
-                    {t.value}
+                    {t.label ?? t.value}
                   </option>
                 ))}
               </optgroup>

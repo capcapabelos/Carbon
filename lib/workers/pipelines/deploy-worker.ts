@@ -38,6 +38,8 @@ import {
 } from './object-type-output-materialiser';
 import { propagateReadModes, type ReadMode } from '@/lib/pipelines/readMode';
 import { WriteModeConfigError } from './dataset-write-strategies/errors';
+import { ExpectationCheckError, type ExpectationWarning } from './expectations';
+import type { DataExpectation } from '@/lib/pipelines/dataExpectations';
 import { assertWorkspaceMatch } from './workspace-guards';
 import { runModelPrePass, type PrePassSpec } from './model-prepass';
 import { runModelDownstreamReapply } from './model-downstream-reapply';
@@ -113,6 +115,21 @@ interface DeployTask {
    *  panel can highlight them in the popover when the user clicks the
    *  CTA, so the fix path is "click → see exactly what to repick". */
   errorColumns?: string[];
+  /** Set when this output failed a 'fail'-behavior data expectation.
+   *  Drives the panel's "expectation failed" chip + CTA back to the
+   *  Configure expectations popover. The build for this output rolled
+   *  back, so no rows were committed. */
+  expectationFailure?: {
+    expectationId: string;
+    type: string;
+    reason: string;
+    columns?: string[];
+  };
+  /** Set on `done` outputs that passed their 'fail' expectations but
+   *  tripped one or more 'warn'-behavior ones — the build succeeded,
+   *  yet the panel shows caution chips so the user knows the data
+   *  drifted from expectation. */
+  expectationWarnings?: ExpectationWarning[];
   /** Set when the worker materialised the artifact successfully but
    *  the post-deploy spec-patch step exhausted retries. The artifact
    *  exists (deploy succeeded) yet the canvas's `data.producedXId`
@@ -184,6 +201,10 @@ interface PipelineOutputNodeSpecData {
    *  modes that need one (`snapshot_replace`, `append_new`). Order
    *  matters — used in Phase B for deterministic ON CONFLICT clauses. */
   writeModePrimaryKeys?: string[];
+  /** Build-time data expectations on this output (dataset kind).
+   *  Threaded verbatim into the materialiser, which evaluates them
+   *  against the produced rows. See `lib/pipelines/dataExpectations.ts`. */
+  expectations?: DataExpectation[];
   status?: 'pending' | 'deployed';
   [k: string]: unknown;
 }
@@ -325,6 +346,7 @@ function toDatasetOutputSpec(node: PipelineSpecNode): DatasetOutputNodeSpec {
     // this extractor to the catalog.
     writeMode: d.writeMode as DatasetOutputNodeSpec['writeMode'],
     writeModePrimaryKeys: d.writeModePrimaryKeys,
+    expectations: d.expectations,
   };
 }
 
@@ -502,6 +524,38 @@ function extractConfigError(err: unknown):
   return null;
 }
 
+/** Extract the headline failure from a thrown `ExpectationCheckError`
+ *  so the deploy task can render an actionable "expectation failed"
+ *  chip. Duck-types `name` as a fallback (same cross-module-identity
+ *  rationale as `extractConfigError`). Returns `null` for any other
+ *  error → generic infrastructure-failure path. */
+function extractExpectationError(err: unknown):
+  | { expectationId: string; type: string; reason: string; columns?: string[] }
+  | null {
+  const fromFailures = (
+    failures: Array<{ id?: unknown; type?: unknown; reason?: unknown; columns?: unknown }> | undefined,
+  ) => {
+    const head = failures?.[0];
+    if (!head) return null;
+    return {
+      expectationId: typeof head.id === 'string' ? head.id : '',
+      type: typeof head.type === 'string' ? head.type : 'unknown',
+      reason: typeof head.reason === 'string' ? head.reason : 'An expectation was not met',
+      columns: Array.isArray(head.columns) ? (head.columns as string[]) : undefined,
+    };
+  };
+  if (err instanceof ExpectationCheckError) {
+    return fromFailures(err.failures);
+  }
+  if (
+    err && typeof err === 'object'
+    && (err as { name?: unknown }).name === 'ExpectationCheckError'
+  ) {
+    return fromFailures((err as { failures?: never[] }).failures);
+  }
+  return null;
+}
+
 interface MaterialiseResult {
   /** Set for `kind='dataset'` — the new/reused dataset row id. */
   producedDatasetId?: string;
@@ -520,6 +574,9 @@ interface MaterialiseResult {
    *  downgrade). String-typed at this boundary to keep the worker
    *  free of the catalog import. */
   writeMode: string;
+  /** 'warn'-behavior data expectations that failed (build still
+   *  succeeded). Empty for object_type outputs + clean dataset builds. */
+  expectationWarnings: ExpectationWarning[];
 }
 
 async function materialiseOneOutput(
@@ -584,6 +641,7 @@ async function materialiseOneOutput(
           producedDatasetId: result.producedDatasetId,
           writeResult: result.writeResult,
           writeMode: result.effectiveWriteMode,
+          expectationWarnings: result.expectationWarnings,
         };
       }
 
@@ -612,6 +670,8 @@ async function materialiseOneOutput(
         producedObjectTypeId: result.producedObjectTypeId,
         writeResult: result.writeResult,
         writeMode: result.effectiveWriteMode,
+        // Object-type outputs don't run dataset expectations yet.
+        expectationWarnings: [],
       };
     } catch (err) {
       await client.query('ROLLBACK').catch(() => { /* best-effort */ });
@@ -960,11 +1020,32 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
           );
           row = await writeTasks(deploymentId, tasks);
           await publishSnapshot(pub, deploymentId, row);
+        } else {
+          // A failed 'fail'-behavior data expectation. The output rolled
+          // back (no rows committed); stamp the structured failure so the
+          // panel renders the "expectation failed" CTA instead of a raw
+          // red string.
+          const exp = extractExpectationError(err);
+          if (exp) {
+            tasks = tasks.map((t) =>
+              t.id === taskId
+                ? {
+                    ...t,
+                    state: 'failed' as const,
+                    errorCode: 'expectation_failed',
+                    errorColumns: exp.columns ?? [],
+                    expectationFailure: exp,
+                  }
+                : t,
+            );
+            row = await writeTasks(deploymentId, tasks);
+            await publishSnapshot(pub, deploymentId, row);
+          }
         }
         throw err;
       }
 
-      const { producedDatasetId, producedObjectTypeId, writeResult, writeMode } = mResult;
+      const { producedDatasetId, producedObjectTypeId, writeResult, writeMode, expectationWarnings } = mResult;
       deployedPatches.push({
         outputId: output.outputId,
         producedDatasetId,
@@ -981,6 +1062,7 @@ async function processDeployJob(job: Job<PipelineDeployJobData>): Promise<void> 
               producedObjectTypeId,
               writeResult,
               writeMode,
+              ...(expectationWarnings.length > 0 ? { expectationWarnings } : {}),
             }
           : t,
       );

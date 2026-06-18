@@ -7,7 +7,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, Crosshair, MoreHorizontal, Search, ChevronRight,
-  Check, X, GripVertical, Plus, Trash2, AlertCircle, AlertTriangle, FileText,
+  Check, X, GripVertical, Plus, Trash2, AlertCircle, AlertTriangle, FileText, ShieldCheck,
 } from 'lucide-react';
 import { renderIconByName } from '../../modelmanager/objecttype/IconColorPicker';
 import { PK_GOLD, TITLE_BLUE } from '../../modelmanager/objecttype/PropertyRoleBadges';
@@ -28,23 +28,15 @@ import {
 } from './columnValidation';
 import { detectPrimaryKeyIndex } from '@/lib/schema/detectPrimaryKey';
 import { ConfigureWriteModePopover } from './ConfigureWriteModePopover';
+import { ConfigureExpectationsPopover } from './ConfigureExpectationsPopover';
 import { writeModeLabel } from '@/lib/pipelines/writeMode';
+import { summarizeExpectation } from '@/lib/pipelines/dataExpectations';
 import styles from './pipelineOutputDatasetDetail.module.css';
 
 interface Props {
   output: PipelineOutputSummary;
   onBack: () => void;
 }
-
-interface ConfigSection {
-  id: string;
-  label: string;
-  icon: React.ReactNode;
-}
-
-const SECTIONS: ConfigSection[] = [
-  { id: 'writeMode', label: 'Configure write mode', icon: <FileText size={13} /> },
-];
 
 export function PipelineOutputDatasetDetail({ output, onBack }: Props) {
   // Single source of truth — the canvas-wide upstream schema cache.
@@ -64,6 +56,8 @@ export function PipelineOutputDatasetDetail({ output, onBack }: Props) {
   // the popover can anchor against the actual row the user clicked.
   const [writeModeOpen, setWriteModeOpen] = useState(false);
   const writeModeBtnRef = useRef<HTMLButtonElement>(null);
+  const [expectationsOpen, setExpectationsOpen] = useState(false);
+  const expectationsBtnRef = useRef<HTMLButtonElement>(null);
 
   // Persistence — read overrides + exclusions straight from the
   // canvas node via context, write through the same channel. The
@@ -237,20 +231,13 @@ export function PipelineOutputDatasetDetail({ output, onBack }: Props) {
         </div>
 
         <div className={styles.sections}>
-          {SECTIONS.map((s) => {
-            if (s.id !== 'writeMode') return null;
-            // Once the user commits a non-default mode, the row stops
-            // saying "Configure write mode" and starts displaying the
-            // chosen mode itself ("Snapshot replace", "Append only
-            // new rows", …). The icon stays the same so the section
-            // is still recognisable, the label just shifts from
-            // action-oriented to state-oriented.
+          {/* Write mode — once the user commits a non-default mode, the
+              row label shifts from action-oriented ("Configure write
+              mode") to state-oriented (the chosen mode itself). */}
+          {(() => {
             const isConfigured = output.writeMode !== 'default';
-            const label = isConfigured
-              ? writeModeLabel(output.writeMode)
-              : 'Configure write mode';
             return (
-              <div key={s.id} className={styles.section}>
+              <div className={styles.section}>
                 <button
                   ref={writeModeBtnRef}
                   type="button"
@@ -259,17 +246,45 @@ export function PipelineOutputDatasetDetail({ output, onBack }: Props) {
                   aria-haspopup="dialog"
                   aria-expanded={writeModeOpen}
                 >
-                  <span className={styles.sectionIcon}>{s.icon}</span>
-                  <span
-                    className={`${styles.sectionLabel} ${isConfigured ? styles.sectionLabelConfigured : ''}`}
-                  >
+                  <span className={styles.sectionIcon}><FileText size={13} /></span>
+                  <span className={`${styles.sectionLabel} ${isConfigured ? styles.sectionLabelConfigured : ''}`}>
+                    {isConfigured ? writeModeLabel(output.writeMode) : 'Configure write mode'}
+                  </span>
+                  <ChevronRight size={13} />
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* Data expectations — same state→label shift: empty shows the
+              call to action, configured shows the count (or the single
+              expectation's summary). */}
+          {(() => {
+            const count = output.expectations.length;
+            const label = count === 0
+              ? 'Configure expectations'
+              : count === 1
+                ? summarizeExpectation(output.expectations[0])
+                : `${count} data expectations`;
+            return (
+              <div className={styles.section}>
+                <button
+                  ref={expectationsBtnRef}
+                  type="button"
+                  className={styles.sectionHeader}
+                  onClick={() => setExpectationsOpen((v) => !v)}
+                  aria-haspopup="dialog"
+                  aria-expanded={expectationsOpen}
+                >
+                  <span className={styles.sectionIcon}><ShieldCheck size={13} /></span>
+                  <span className={`${styles.sectionLabel} ${count > 0 ? styles.sectionLabelConfigured : ''}`}>
                     {label}
                   </span>
                   <ChevronRight size={13} />
                 </button>
               </div>
             );
-          })}
+          })()}
         </div>
 
         <ConfigureWriteModePopover
@@ -285,6 +300,16 @@ export function PipelineOutputDatasetDetail({ output, onBack }: Props) {
             writeModePrimaryKeys: next.writeModePrimaryKeys,
           })}
           onClose={() => setWriteModeOpen(false)}
+        />
+
+        <ConfigureExpectationsPopover
+          open={expectationsOpen}
+          anchorEl={expectationsBtnRef.current}
+          initialExpectations={output.expectations}
+          columns={columns}
+          columnsLoading={loading}
+          onApply={(next) => update({ expectations: next })}
+          onClose={() => setExpectationsOpen(false)}
         />
 
         <div className={styles.columnsToolbar}>

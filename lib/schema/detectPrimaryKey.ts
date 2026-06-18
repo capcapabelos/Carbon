@@ -73,6 +73,34 @@ export function detectPrimaryKeyIndex(columns: MinimalColumn[]): number {
   return -1;
 }
 
+/** Carry the persisted PK flag(s) from a dataset's CURRENT schema onto
+ *  a freshly-inferred schema that lost them. The row-inference sync
+ *  paths (initial_load schemaless branch, incremental_poll) build
+ *  columns via `inferType()` with no `isPrimaryKey`, and the writer
+ *  rewrites `datasets.schema` wholesale — so without this they'd wipe a
+ *  PK the dataset already established at full discovery. Matches by
+ *  column name and preserves COMPOSITE keys (copies every existing
+ *  PK-flagged column). No-op when the new columns already carry a PK
+ *  (introspected path) or the existing schema had none. Returns a
+ *  referentially-distinct array only when a flag was actually copied. */
+export function carryOverPrimaryKey<T extends MinimalColumn>(
+  columns: T[],
+  existing: MinimalColumn[] | null | undefined,
+): T[] {
+  if (columns.some((c) => c.isPrimaryKey === true)) return columns;
+  if (!existing || existing.length === 0) return columns;
+  const pkNames = new Set(
+    existing.filter((c) => c.isPrimaryKey === true).map((c) => c.name),
+  );
+  if (pkNames.size === 0) return columns;
+  let changed = false;
+  const next = columns.map((c) => {
+    if (pkNames.has(c.name)) { changed = true; return { ...c, isPrimaryKey: true }; }
+    return c;
+  });
+  return changed ? next : columns;
+}
+
 /** Convenience wrapper for the ingestion layer: takes a schema array,
  *  finds the PK (introspected OR heuristic), and returns a NEW array
  *  with that column's `isPrimaryKey: true` ensured. When the array

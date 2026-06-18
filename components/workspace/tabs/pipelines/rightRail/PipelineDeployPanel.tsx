@@ -10,7 +10,7 @@
 // the canvas exactly without a parallel fetch.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Loader2, Check, Wrench } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2, Check, Wrench, ShieldAlert, AlertTriangle } from 'lucide-react';
 import { renderIconByName } from '../../modelmanager/objecttype/IconColorPicker';
 import Tooltip from '@/components/ui/Tooltip';
 import {
@@ -68,6 +68,25 @@ interface DeployTask {
    *  popover so it can highlight them when the user clicks the
    *  CTA — "this is the column to re-pick". */
   errorColumns?: string[];
+  /** Set when a 'fail'-behavior data expectation didn't hold — the
+   *  build for this output rolled back (no rows committed). Drives the
+   *  actionable "Expectation failed" chip (CTA → the output's Configure
+   *  expectations). Paired with `errorCode === 'expectation_failed'`. */
+  expectationFailure?: {
+    expectationId: string;
+    type: string;
+    reason: string;
+    columns?: string[];
+  };
+  /** Set on `done` outputs that passed their 'fail' expectations but
+   *  tripped one or more 'warn'-behavior ones — the build succeeded,
+   *  surfaced as caution chips. */
+  expectationWarnings?: Array<{
+    id: string;
+    type: string;
+    reason: string;
+    columns?: string[];
+  }>;
   /** Set when materialise succeeded but the spec-patch step (RMW the
    *  pipeline's JSONB to stamp `producedXId` / `status='deployed'`
    *  fields) failed terminally. The artifact exists on the server,
@@ -959,7 +978,25 @@ function DeployingView({ state, nowTick, onCancel, onClose, onNavigateToOutput }
                 {t.state === 'done' && t.specPatchFailed && (
                   <SpecPatchFailedChip />
                 )}
-                {t.state === 'failed' && t.errorCode && (
+                {t.state === 'done' && t.expectationWarnings && t.expectationWarnings.length > 0 && (
+                  <ExpectationWarningChip
+                    warnings={t.expectationWarnings}
+                    onClick={() => {
+                      const outputId = extractOutputIdFromTaskId(t.id);
+                      if (outputId) onNavigateToOutput(outputId);
+                    }}
+                  />
+                )}
+                {t.state === 'failed' && t.errorCode === 'expectation_failed' && t.expectationFailure && (
+                  <ExpectationFailChip
+                    failure={t.expectationFailure}
+                    onClick={() => {
+                      const outputId = extractOutputIdFromTaskId(t.id);
+                      if (outputId) onNavigateToOutput(outputId);
+                    }}
+                  />
+                )}
+                {t.state === 'failed' && t.errorCode && t.errorCode !== 'expectation_failed' && (
                   <ConfigErrorChip
                     code={t.errorCode}
                     columns={t.errorColumns ?? []}
@@ -1096,6 +1133,75 @@ const CONFIG_ERROR_LABEL: Record<string, string> = {
   pk_column_not_in_projection:  'Primary key column missing',
   primary_key_column_changed:   'Primary key changed',
 };
+
+// ── Expectation chips (data-expectation enforcement results) ──────
+// `ExpectationFailChip` — a 'fail'-behavior expectation blocked the
+// build (the output rolled back, no rows committed). Red + actionable:
+// click jumps the rail to the output so the user can open Configure
+// expectations and adjust the check (or fix the upstream data).
+// `ExpectationWarningChip` — one or more 'warn'-behavior expectations
+// tripped but the build shipped; amber, click navigates to review.
+
+/** User-facing labels per expectation type — keys match
+ *  `ExpectationType` in `lib/pipelines/dataExpectations.ts`. */
+const EXPECTATION_LABEL: Record<string, string> = {
+  primary_key:                     'Primary key',
+  row_level:                       'Row-level',
+  row_count:                       'Row count',
+  value_is_not_null:               'Value is not null',
+  floats_and_doubles_are_not_nan:  'Floats and Doubles are not NaN',
+  value_is_one_of:                 'Value is one of',
+};
+
+function expectationTypeLabel(type: string): string {
+  return EXPECTATION_LABEL[type] ?? 'Expectation';
+}
+
+function ExpectationFailChip({
+  failure, onClick,
+}: { failure: NonNullable<DeployTask['expectationFailure']>; onClick: () => void }) {
+  const tooltip =
+    `${expectationTypeLabel(failure.type)} expectation failed — ${failure.reason} ` +
+    `Click to open the output's settings.`;
+  return (
+    <Tooltip content={tooltip} placement="top" maxWidth={340}>
+      <button
+        type="button"
+        className={styles.taskChipExpectFail}
+        onClick={onClick}
+        aria-label="Expectation failed"
+      >
+        <ShieldAlert size={11} />
+        <span>Expectation failed</span>
+      </button>
+    </Tooltip>
+  );
+}
+
+function ExpectationWarningChip({
+  warnings, onClick,
+}: { warnings: NonNullable<DeployTask['expectationWarnings']>; onClick: () => void }) {
+  const n = warnings.length;
+  const lines = warnings
+    .map((w) => `• ${expectationTypeLabel(w.type)}: ${w.reason}`)
+    .join('\n');
+  const tooltip =
+    `${n} expectation warning${n === 1 ? '' : 's'} — built anyway.\n${lines}\n` +
+    `Click to open the output's settings.`;
+  return (
+    <Tooltip content={tooltip} placement="top" maxWidth={340}>
+      <button
+        type="button"
+        className={styles.taskChipWarning}
+        onClick={onClick}
+        aria-label={`${n} expectation warning${n === 1 ? '' : 's'}`}
+      >
+        <AlertTriangle size={11} />
+        <span>{n} warning{n === 1 ? '' : 's'}</span>
+      </button>
+    </Tooltip>
+  );
+}
 
 // ── Spec-patch failed chip (done tasks where worker couldn't stamp
 //    the canvas spec post-deploy) ─────────────────────────────────

@@ -10,7 +10,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useUser } from '@clerk/nextjs';
-import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
+import { renderIconByName, renderDataTypeIcon, getTypeLabel } from '../modelmanager/objecttype/IconColorPicker';
 import { getMediaSetPreview } from './mediaSetPreviewStore';
 import type { PipelineMediaSetNodeData } from './PipelineMediaSetNode';
 import styles from './bottomPanelDataset.module.css';
@@ -22,7 +22,7 @@ interface Props {
 }
 
 const COLUMNS: { name: string; type: string }[] = [
-  { name: 'media_reference', type: 'Media reference' },
+  { name: 'media_reference', type: 'MediaReference' },
   { name: 'media_item_rid', type: 'string' },
   { name: 'timestamp', type: 'timestamp' },
   { name: 'path', type: 'string' },
@@ -258,7 +258,7 @@ export default function BottomPanelMediaSetView({ nodeId, data }: Props) {
                       <th key={col.name} className={styles.th}>
                         <span className={styles.thInner}>
                           <span className={styles.thName}>{col.name}</span>
-                          <span style={typeLabelStyle}>{col.type}</span>
+                          <span style={{ ...typeLabelStyle, display: 'inline-flex', alignItems: 'center', gap: 3 }}>{renderDataTypeIcon(col.type, 12, 'currentColor')}{getTypeLabel(col.type)}</span>
                         </span>
                       </th>
                     ))}

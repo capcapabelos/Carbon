@@ -12,7 +12,7 @@ import { useUser } from '@clerk/nextjs';
 import { renderIconByName, renderDataTypeIcon } from '../modelmanager/objecttype/IconColorPicker';
 import FileBrowserModal, { type BrowsedItem } from '../modelmanager/FileBrowserModal';
 import { useDarkMode } from '@/context/DarkModeContext';
-import { BASE_TYPES } from '@/lib/types/base-types';
+import { BASE_TYPES, getTypeLabel } from '@/lib/types/base-types';
 
 export interface ManualColumn {
   id: string;
@@ -435,7 +435,7 @@ export default function ManualTableEditor({ onClose, onApply, initial }: Props) 
                                 onClick={() => { retypeColumn(c.id, t.value); setTypeMenuColId(null); }}
                               >
                                 {renderDataTypeIcon(t.value, 14)}
-                                <span style={{ flex: 1 }}>{t.value}</span>
+                                <span style={{ flex: 1 }}>{t.label ?? t.value}</span>
                                 <span style={{ fontSize: 10.5, color: 'var(--ws-text-tertiary)' }}>{t.group}</span>
                               </div>
                             ))}
@@ -501,7 +501,7 @@ export default function ManualTableEditor({ onClose, onApply, initial }: Props) 
                           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
                             <div style={{ flex: 1, minWidth: 0 }}>
                               <div style={{ fontWeight: 600, color: 'var(--ws-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.name || 'column'}</div>
-                              <div style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', marginTop: 1 }}>{c.type}</div>
+                              <div style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', marginTop: 1 }}>{getTypeLabel(c.type)}</div>
                             </div>
                             <span style={{ color: 'var(--ws-text-quaternary)', flexShrink: 0 }}>{renderIconByName('chevron-down', 12, 'currentColor')}</span>
                           </div>
