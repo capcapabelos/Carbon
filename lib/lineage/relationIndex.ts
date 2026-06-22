@@ -71,7 +71,7 @@ export async function buildRelationIndex(db: SupabaseClient, opts?: { workspaceI
   const edges: RelationEdge[] = [];
 
   // ── Camino Z: credential → sync → dataset, with the canonical-owner filter ──
-  const syncFilesRaw = (pfRes.data || []).filter(pf => pf.type === 'sync');
+  const syncFilesRaw = (pfRes.data || []).filter((pf: any) => pf.type === 'sync');
   const syncFiles = [...syncFilesRaw].sort((a: any, b: any) => {
     const at = (a.created_at as string) || '';
     const bt = (b.created_at as string) || '';
@@ -234,8 +234,8 @@ export async function buildRelationIndex(db: SupabaseClient, opts?: { workspaceI
     edges,
     nodes,
     datasetCredentials: (dsRes.data || [])
-      .filter(d => d.credential_id && !claimedByCredAndDatasetId.has(`${d.credential_id}:${d.id}`))
-      .map(d => ({ datasetId: d.id, credentialId: d.credential_id })),
-    datasetObjectTypes: (otdRes.data || []).map(l => ({ datasetId: l.dataset_id, objectTypeId: l.object_type_id })),
+      .filter((d: any) => d.credential_id && !claimedByCredAndDatasetId.has(`${d.credential_id}:${d.id}`))
+      .map((d: any) => ({ datasetId: d.id, credentialId: d.credential_id })),
+    datasetObjectTypes: (otdRes.data || []).map((l: any) => ({ datasetId: l.dataset_id, objectTypeId: l.object_type_id })),
   };
 }
