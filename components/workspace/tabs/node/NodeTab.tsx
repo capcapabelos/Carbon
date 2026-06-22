@@ -119,7 +119,7 @@ export default function NodeTab() {
   const [exploreTab, setExploreTab] = useState<ExploreTab>(savedNav.current?.exploreTab || 'graphs');
 
   const [activeGraph, setActiveGraph] = useState<NodeGraph | null>(null);
-  const [tempGraph, setTempGraph] = useState<{ id: string; name: string; graph_data: any; linkBuilderMode?: boolean; linkBuilderSourceNode?: any } | null>(null);
+  const [tempGraph, setTempGraph] = useState<{ id: string; name: string; graph_data: any; linkBuilderMode?: boolean; linkBuilderSourceNode?: any; scheduleSeedArtifactId?: string } | null>(null);
   const [savedFileId, setSavedFileId] = useState<string | null>(null);
   const [showNewGraphModal, setShowNewGraphModal] = useState(false);
   const [deepLinkBuilder, setDeepLinkBuilder] = useState<{ mode: boolean; sourceNode: any } | null>(null);
@@ -177,7 +177,7 @@ export default function NodeTab() {
   // v3.3: Capture deepState into ref as soon as it arrives (before userId may be ready)
   useEffect(() => {
     const ds = (currentView as any)?.deepState as Record<string, any> | undefined;
-    if (ds && (ds.graphId || ds.graphData)) {
+    if (ds && (ds.graphId || ds.graphData || ds.scheduleForArtifact)) {
       pendingDeepState.current = ds;
     }
   }, [currentView]);
@@ -214,7 +214,9 @@ export default function NodeTab() {
       ? `gid-${ds.graphId}-${currentView.id}`
       : ds.graphData
         ? `gdata-${currentView.id}`
-        : null;
+        : ds.scheduleForArtifact
+          ? `sched-${currentView.id}`
+          : null;
     if (!deepNavKey || deepNavConsumed.current === deepNavKey) return;
     if (!userId) return; // Safe to bail — deepState is preserved in pendingDeepState ref
     deepNavConsumed.current = deepNavKey;
@@ -252,6 +254,25 @@ export default function NodeTab() {
         graph_data: { nodes: gd.nodes || [], edges: gd.edges || [], viewport: gd.viewport || { x: 0, y: 0, zoom: 1 } },
         linkBuilderMode: ds.linkBuilderMode || false,
         linkBuilderSourceNode: ds.linkBuilderSourceNode || null,
+      });
+      setActiveGraph(null);
+      setSavedFileId(null);
+      setView('editor');
+    }
+
+    // ── Case C: scheduleForArtifact — fresh temp graph seeded into "create schedule" ──
+    // The artifact is spawned as a lineage node; GraphEditor opens the Schedules
+    // sidebar's New-schedule form with it selected (see scheduleSeed).
+    if (ds.scheduleForArtifact) {
+      const a = ds.scheduleForArtifact;
+      setTempGraph({
+        id: `temp-${Date.now()}`,
+        name: a.name ? `Schedule — ${a.name}` : 'New schedule',
+        graph_data: {
+          nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 },
+          lineageState: { nodes: [{ id: `la-${a.id}`, type: a.type, name: a.name, metadata: { _sourceItemId: a.id }, depth: 0, x: 600, y: 400 }], edges: [] },
+        },
+        scheduleSeedArtifactId: a.id,
       });
       setActiveGraph(null);
       setSavedFileId(null);
@@ -425,6 +446,7 @@ export default function NodeTab() {
         linkBuilderMode={tempGraph?.linkBuilderMode || deepLinkBuilder?.mode}
         linkBuilderSourceNode={tempGraph?.linkBuilderSourceNode || deepLinkBuilder?.sourceNode}
         isTemporary={!!tempGraph}
+        scheduleSeed={tempGraph?.scheduleSeedArtifactId ? { artifactId: tempGraph.scheduleSeedArtifactId } : undefined}
         fileId={savedFileId}
         onOpenInFiles={(projectId, folderId) => ws.navigateTo({ id: 'files', type: 'files', label: 'Files', deepState: folderId ? { projectId, folderId } : { projectId } })}
       />

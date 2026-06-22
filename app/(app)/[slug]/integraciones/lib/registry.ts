@@ -1,16 +1,17 @@
 // app/dashboard/integraciones/lib/registry.ts
 /**
- * Integrations Registry - v6.0
+ * Integrations Registry - v6.1
  *
- * Incluye:
- * - 3 integraciones OAuth nativas (Microsoft, Calendar, Shopify)
- * - 6 bases de datos con worker implementado (Oracle, MySQL, PostgreSQL, Supabase, SQL Server, DynamoDB)
- * - 1 integración v5.0: HubSpot
- * - 2 integraciones v5.1: Microsoft Excel, Microsoft Azure
+ * 8 sources, todos tabulares / con esquema:
+ * - 5 bases de datos: Oracle, MySQL, PostgreSQL, SQL Server, DynamoDB
+ * - 1 CRM: HubSpot
+ * - 1 spreadsheet: Microsoft Excel
+ * - 1 document store: Azure Cosmos DB
  *
  * Consume CredentialRegistry para campos dinámicos de credenciales.
  *
  * 🔥 v6.0: Removed non-tabular sources (Gmail, Slack, Meta, Drive, Notion, Box, Cloudflare, Figma)
+ * 🔥 v6.1: Removed Microsoft 365 (inactivo) — era el único source webhook; el stack queda full-polling.
  */
 
 import { CredentialRegistry } from '@/lib/nodes/credentials/registry';
@@ -66,29 +67,13 @@ export const CATEGORY_LABELS: Record<IntegrationCategory, string> = {
 // ============================================================================
 
 export const INTEGRATIONS: IntegrationDefinition[] = [
-  // =========================================================================
-  // OAUTH NATIVAS (3)
-  // =========================================================================
-
-  // COMMUNICATION
-  {
-    id: 'microsoft',
-    name: 'Microsoft 365',
-    description: 'Outlook, Calendario, OneDrive y Teams.',
-    logo: '/logos/microsoft.png',
-    category: 'communication',
-    type: 'webhook',
-    credentialType: 'microsoftOAuth2Api',
-    connectPath: '/api/integrations/microsoft/connect',
-    queueName: 'outlook-webhooks',
-  },
-
   // (removed v6.0: Google Calendar, Shopify — no longer in the sources stack.
+  //  removed v6.1: Microsoft 365 — inactivo.
   //  Canvas/orchestrator nodes for these services live in lib/nodes/* and are
   //  unaffected by this removal.)
 
   // =========================================================================
-  // DATABASES CON WORKER (6)
+  // DATABASES CON WORKER (5)
   // =========================================================================
   {
     id: 'oracle',

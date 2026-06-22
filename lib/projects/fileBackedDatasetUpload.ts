@@ -30,6 +30,7 @@ import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { MEDIA_SET_SCHEMA } from '@/lib/pipelines/mediaSetSchema';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
+import { allowedExtsFor, extOf } from '@/lib/media/mediaTypes';
 
 export type FileBackedKind = 'media_set' | 'unstructured_dataset';
 
@@ -293,6 +294,136 @@ export async function handleFileBackedDatasetUpload(
   });
 }
 
+/** POST handler for creating an EMPTY, fully-configured media set from the
+ *  "Create media set" wizard (JSON body, no files). It stands up the exact same
+ *  artifact shape as the upload flow — a VISIBLE project_files row (type=
+ *  media_set) + a file-backed datasets row (service=media_set) + an empty
+ *  committed SNAPSHOT — minus any items, so it is a media set of full standing
+ *  ready to receive uploads via append. The wizard config (schema primary +
+ *  additional input formats, transaction policy, retention policy) is persisted
+ *  into project_files.metadata.
+ *  Body (application/json): { projectId, parentId?, name?, schemaType?,
+ *  schemaLabel?, primaryFormat?, additionalFormats?, transactionPolicy?,
+ *  retention?: { enabled, window } }. → 201 { file, datasetId }. */
+export async function handleMediaSetCreate(request: NextRequest): Promise<NextResponse> {
+  return withRLSContext(async () => {
+    const ctx = await requirePermission('write');
+    if (!ctx.ok) return ctx.response;
+    const { userId, workspaceId } = ctx;
+
+    let body: any;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ error: 'invalid_json' }, { status: 400 });
+    }
+
+    const projectId = (body.projectId as string) || '';
+    const parentId = (body.parentId as string) || null;
+    if (!projectId) return NextResponse.json({ error: 'projectId_required' }, { status: 400 });
+
+    const name = ((body.name as string) || '').trim() || `Media set - ${new Date().toISOString()}`;
+    const schemaType = (body.schemaType as string) || null;
+    const primaryFormat = (body.primaryFormat as string) || null;
+    const additionalFormats = Array.isArray(body.additionalFormats)
+      ? body.additionalFormats.filter((x: unknown): x is string => typeof x === 'string')
+      : [];
+    const schemaLabel = (body.schemaLabel as string) || schemaType || 'Media set';
+    const transactionPolicy = body.transactionPolicy === 'transactional' ? 'transactional' : 'transactionless';
+    const retentionEnabled = !!body.retention?.enabled;
+    const retentionWindow = (body.retention?.window as string) || 'never';
+
+    const datasetId = randomUUID();
+    const now = new Date().toISOString();
+
+    // ── 1. project_files row (type=media_set, VISIBLE) — carries the config ──
+    const { data: fileRecord, error: fileErr } = await supabaseRLS
+      .from('project_files')
+      .insert({
+        project_id: projectId,
+        workspace_id: workspaceId,
+        created_by: userId,
+        parent_id: parentId,
+        name,
+        type: 'media_set',
+        source_id: datasetId,
+        metadata: {
+          media_set: true,
+          schema_label: schemaLabel,
+          multimodal: false,
+          media_schema_type: schemaType,
+          primary_format: primaryFormat,
+          additional_formats: additionalFormats,
+          transaction_policy: transactionPolicy,
+          retention: { enabled: retentionEnabled, window: retentionWindow },
+          item_count: 0,
+          dataset_id: datasetId,
+        },
+      })
+      .select()
+      .single();
+
+    if (fileErr || !fileRecord) {
+      return NextResponse.json({ error: 'file_insert_failed', message: fileErr?.message }, { status: 500 });
+    }
+
+    // ── 2. Backing datasets row (service=media_set, empty, file-backed) ──
+    const { error: dsErr } = await supabaseAdmin
+      .from('datasets')
+      .insert({
+        id: datasetId,
+        workspace_id: workspaceId,
+        created_by: userId,
+        project_id: projectId,
+        file_id: fileRecord.id,
+        credential_id: null,
+        service: 'media_set',
+        name,
+        display_name: name,
+        schema: MEDIA_SET_SCHEMA,
+        row_count: 0,
+        column_count: MEDIA_SET_SCHEMA.length,
+        size_bytes: 0,
+        status: 'active',
+        content_type: 'file',
+        storage_backend: 'supabase_storage',
+        last_sync_at: now,
+      });
+
+    if (dsErr) {
+      await swallow(supabaseRLS.from('project_files').delete().eq('id', fileRecord.id));
+      return NextResponse.json({ error: 'dataset_insert_failed', message: dsErr.message }, { status: 500 });
+    }
+
+    // ── 3. Empty committed SNAPSHOT (establishes v1; items arrive via append) ──
+    await swallow(
+      supabaseAdmin.from('dataset_transactions').insert({
+        dataset_id: datasetId,
+        type: 'SNAPSHOT',
+        status: 'committed',
+        committed_at: now,
+        row_count: 0,
+        metadata: { source: 'media_set_create', empty: true, transaction_policy: transactionPolicy },
+      }),
+    );
+
+    // ── 4. Schema version v1 (best-effort) ──
+    try {
+      await recordSchemaVersion({
+        datasetId,
+        workspaceId,
+        columns: MEDIA_SET_SCHEMA as unknown as Array<Record<string, unknown>>,
+        origin: 'parse',
+        createdBy: userId ?? null,
+      });
+    } catch (err) {
+      console.warn('[media_set create] recordSchemaVersion failed:', err);
+    }
+
+    return NextResponse.json({ file: fileRecord, datasetId }, { status: 201 });
+  });
+}
+
 /** POST handler for /api/projects/media-set/append — imports files INTO an
  *  EXISTING file-backed dataset (media set OR unstructured dataset; the manifest
  *  shape is shared). Fields (multipart/form-data): datasetId, importType
@@ -315,7 +446,7 @@ export async function handleFileBackedDatasetAppend(request: NextRequest): Promi
     }
 
     const datasetId = (formData.get('datasetId') as string) || '';
-    const importType: 'update' | 'snapshot' =
+    let importType: 'update' | 'snapshot' =
       (formData.get('importType') as string) === 'snapshot' ? 'snapshot' : 'update';
     const files = formData.getAll('file').filter((f): f is File => f instanceof File);
     if (!datasetId) return NextResponse.json({ error: 'datasetId_required' }, { status: 400 });
@@ -335,10 +466,62 @@ export async function handleFileBackedDatasetAppend(request: NextRequest): Promi
     // we touch it with the service-role client.
     const { data: ds, error: dsErr } = await supabaseRLS
       .from('datasets')
-      .select('id, service')
+      .select('id, service, file_id')
       .eq('id', datasetId)
       .single();
     if (dsErr || !ds) return NextResponse.json({ error: 'dataset_not_found' }, { status: 404 });
+
+    // ── Transaction policy (media sets) ──
+    // Stamped by the create wizard on project_files.metadata; absent on
+    // upload-created sets → atomic default. It governs the write semantics:
+    //   · transactional   → one atomic batch (all-or-nothing), ≤10,000 files.
+    //   · transactionless → items committed independently; a failed item is
+    //                        skipped, never aborting the batch; no snapshot.
+    let policy: 'transactional' | 'transactionless' | null = null;
+    // Schema gate: a configured (non-multimodal) media set only accepts files
+    // whose format matches its primary + additional input formats. null → no
+    // constraint (multimodal media set / unstructured dataset / legacy set).
+    let allowedExts: Set<string> | null = null;
+    if (ds.file_id) {
+      const { data: pf } = await supabaseAdmin
+        .from('project_files').select('metadata').eq('id', ds.file_id).single();
+      const meta = (pf?.metadata as any) || {};
+      const tp = meta.transaction_policy;
+      policy = tp === 'transactional' ? 'transactional' : tp === 'transactionless' ? 'transactionless' : null;
+      if (meta.primary_format && !meta.multimodal) {
+        allowedExts = allowedExtsFor(meta.primary_format, meta.additional_formats);
+      }
+    }
+
+    // Per-file outcomes for the "Upload file" summary. Files that don't match the
+    // schema are rejected up front and never uploaded.
+    type FileResult = { name: string; status: 'uploaded' | 'failed'; reason?: string; bytes: number };
+    const results: FileResult[] = [];
+    const accepted: File[] = [];
+    for (const f of files) {
+      if (allowedExts && !allowedExts.has(extOf(f.name))) {
+        results.push({ name: f.name, status: 'failed', reason: 'File does not match the given schema', bytes: f.size });
+      } else {
+        accepted.push(f);
+      }
+    }
+
+    if (policy === 'transactional' && accepted.length > 10000) {
+      return NextResponse.json(
+        { error: 'transaction_limit', message: 'Transactional media sets allow at most 10,000 files per transaction.' },
+        { status: 400 },
+      );
+    }
+    // Transactionless has no snapshot concept — a full replace isn't allowed.
+    if (policy === 'transactionless') importType = 'update';
+
+    // All submitted files were rejected by the schema gate — nothing to upload.
+    if (!accepted.length) {
+      return NextResponse.json(
+        { datasetId, importType, results, submitted: files.length, uploaded: 0, failed: results.length },
+        { status: 200 },
+      );
+    }
 
     const prefix = ds.service === 'unstructured_dataset'
       ? KIND_CFG.unstructured_dataset.storagePrefix
@@ -361,15 +544,6 @@ export async function handleFileBackedDatasetAppend(request: NextRequest): Promi
       .order('row_index', { ascending: true });
     const existingRows = (existing || []) as Array<{ row_index: number; data: any }>;
 
-    const incomingNames = new Set(files.map((f) => safeFilename(f.name)));
-    // snapshot supersedes everything; update supersedes only same-name rows.
-    const supersededRows = importType === 'snapshot'
-      ? existingRows
-      : existingRows.filter((r) => incomingNames.has(String(r.data?.path ?? '')));
-    const pathsToRemove = supersededRows
-      .map((r) => parseRef(r.data).storagePath)
-      .filter((p): p is string => !!p);
-
     const maxIndex = existingRows.length ? existingRows[existingRows.length - 1].row_index : -1;
     const startIndex = importType === 'snapshot' ? 0 : maxIndex + 1;
 
@@ -378,14 +552,16 @@ export async function handleFileBackedDatasetAppend(request: NextRequest): Promi
       await supabaseAdmin.storage.createBucket(BUCKET, { public: false });
     }
 
-    // Upload bytes + build the new manifest rows.
+    // Upload bytes + build the new manifest rows. Per-item failure handling is
+    // policy-driven: transactionless skips a bad item and keeps going ("failures
+    // are limited to an item"); transactional / upload-created is all-or-nothing.
     const uploadedPaths: string[] = [];
     const manifestRows: Array<{ row_index: number; data: Record<string, any> }> = [];
-    try {
-      for (let i = 0; i < files.length; i++) {
-        const f = files[i];
-        const filename = safeFilename(f.name);
-        const storagePath = `${prefix}/${workspaceId}/${datasetId}/${Date.now()}-${i}-${filename}`;
+    for (let i = 0; i < accepted.length; i++) {
+      const f = accepted[i];
+      const filename = safeFilename(f.name);
+      const storagePath = `${prefix}/${workspaceId}/${datasetId}/${Date.now()}-${i}-${filename}`;
+      try {
         const buffer = Buffer.from(await f.arrayBuffer());
         const { error: upErr } = await supabaseAdmin.storage
           .from(BUCKET)
@@ -411,11 +587,32 @@ export async function handleFileBackedDatasetAppend(request: NextRequest): Promi
             path: filename,
           },
         });
+        results.push({ name: f.name, status: 'uploaded', bytes: f.size });
+      } catch (err: any) {
+        if (policy !== 'transactionless') {
+          if (uploadedPaths.length) await supabaseAdmin.storage.from(BUCKET).remove(uploadedPaths).catch(() => {});
+          return NextResponse.json({ error: 'upload_failed', message: err?.message ?? 'Upload failed' }, { status: 500 });
+        }
+        results.push({ name: f.name, status: 'failed', reason: 'Upload failed', bytes: f.size });
       }
-    } catch (err: any) {
-      if (uploadedPaths.length) await supabaseAdmin.storage.from(BUCKET).remove(uploadedPaths).catch(() => {});
-      return NextResponse.json({ error: 'upload_failed', message: err?.message ?? 'Upload failed' }, { status: 500 });
     }
+    if (!manifestRows.length) {
+      if (uploadedPaths.length) await supabaseAdmin.storage.from(BUCKET).remove(uploadedPaths).catch(() => {});
+      return NextResponse.json(
+        { datasetId, importType, results, submitted: files.length, uploaded: 0, failed: results.length },
+        { status: 200 },
+      );
+    }
+
+    // Which existing rows this import supersedes — keyed on what ACTUALLY landed
+    // (a skipped transactionless item must not drop its same-name predecessor).
+    const succeededNames = new Set(manifestRows.map((r) => String(r.data.path)));
+    const supersededRows = importType === 'snapshot'
+      ? existingRows
+      : existingRows.filter((r) => succeededNames.has(String(r.data?.path ?? '')));
+    const pathsToRemove = supersededRows
+      .map((r) => parseRef(r.data).storagePath)
+      .filter((p): p is string => !!p);
 
     const { data: txn, error: txnErr } = await supabaseAdmin
       .from('dataset_transactions')
@@ -476,6 +673,10 @@ export async function handleFileBackedDatasetAppend(request: NextRequest): Promi
       .update({ row_count: (finalRows || []).length, size_bytes: total, last_sync_at: uploadedAt })
       .eq('id', datasetId);
 
-    return NextResponse.json({ datasetId, added: files.length, importType }, { status: 200 });
+    const uploaded = results.filter((r) => r.status === 'uploaded').length;
+    return NextResponse.json(
+      { datasetId, importType, results, submitted: files.length, uploaded, failed: results.length - uploaded },
+      { status: 200 },
+    );
   });
 }

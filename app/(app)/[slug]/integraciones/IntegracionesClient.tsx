@@ -46,6 +46,8 @@ interface IntegracionesClientProps {
   initialDetailTab?: string | null;
   /** Deep-link: auto-focus this sync (its project_files id) inside Edit syncs. */
   initialFocusSyncId?: string | null;
+  /** Deep-link: open this table export's detail view (its project_files id). */
+  initialOpenExportFileId?: string | null;
   onViewChange?: (view: string, integrationId?: string | null, credentialId?: string | null) => void;
   /** "Subir datos estáticos" overview card → open Pipeline Builder's create
    *  flow. Provided by IntegrationsTab (inside the workspace shell); omitted on
@@ -71,6 +73,7 @@ export default function IntegracionesClient({
   initialCredentialId,
   initialDetailTab,
   initialFocusSyncId,
+  initialOpenExportFileId,
   onViewChange,
   onUploadStatic,
   onGenerateTestData,
@@ -105,7 +108,12 @@ export default function IntegracionesClient({
   });
   const [oauthConnected, setOauthConnected] = useState(false);
   const [resumeWizardStep, setResumeWizardStep] = useState<string | undefined>(undefined);
-  const [subView, setSubView] = useState<{ label: string; logo?: string } | null>(null);
+  // Seed the breadcrumb sub-view when deep-linking into an export, so the
+  // detail view stays open on mount (the source's sub-view reset effect
+  // closes sub-views whenever subView is null).
+  const [subView, setSubView] = useState<{ label: string; logo?: string } | null>(
+    canRestoreDeep && initialOpenExportFileId ? { label: 'Export' } : null,
+  );
 
   const previousViewRef = useRef<ActiveView>('overview');
   const [existingCredentialId, setExistingCredentialId] = useState<string | null>(
@@ -557,7 +565,7 @@ export default function IntegracionesClient({
           <SourceSetupWizard integration={selectedIntegration} onBack={handleBackFromSetup} onComplete={handleSetupComplete} userId={userId} oauthConnected={oauthConnected} resumeStep={resumeWizardStep} hideHeader />
         )}
         {activeView === 'source-detail' && selectedIntegration && sourceConfig && userId && (
-          <SourceDetailView integration={selectedIntegration} sourceConfig={sourceConfig} userId={userId} existingCredentialId={existingCredentialId} initialTab={detailInitialTab ?? undefined} initialFocusSyncId={canRestoreDeep ? initialFocusSyncId ?? null : null} onBack={handleBackFromDetail} onSyncComplete={() => statusData.refetch()} hideHeader onSubViewChange={setSubView} subView={subView} onCredentialIdChange={(cid) => setExistingCredentialId(cid)} />
+          <SourceDetailView integration={selectedIntegration} sourceConfig={sourceConfig} userId={userId} existingCredentialId={existingCredentialId} initialTab={detailInitialTab ?? undefined} initialFocusSyncId={canRestoreDeep ? initialFocusSyncId ?? null : null} initialExportFileId={canRestoreDeep ? initialOpenExportFileId ?? null : null} onBack={handleBackFromDetail} onSyncComplete={() => statusData.refetch()} hideHeader onSubViewChange={setSubView} subView={subView} onCredentialIdChange={(cid) => setExistingCredentialId(cid)} />
         )}
       </div>
     </div>

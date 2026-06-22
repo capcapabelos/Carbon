@@ -108,6 +108,36 @@ export function detectSchemaByName(name: string): MediaSchema | null {
   return MEDIA_SCHEMAS.find((s) => s.exts.includes(ext)) ?? null;
 }
 
+// Format names that map to more than one file extension — so a file uploaded as
+// `photo.jpeg` still matches a media set that lists `JPG` as an input format.
+const FORMAT_ALIASES: Record<string, string[]> = {
+  jpg: ['jpeg'], jpeg: ['jpg'],
+  tiff: ['tif'], tif: ['tiff'],
+  html: ['htm'], htm: ['html'],
+  yaml: ['yml'], yml: ['yaml'],
+  mpeg: ['mpg'], mpg: ['mpeg'],
+  aiff: ['aif'], aif: ['aiff'],
+};
+
+/** The set of file extensions a configured media set accepts, derived from its
+ *  primary format + additional input formats (the formats extrapolated to the
+ *  primary on upload). Empty when the set is unconstrained / multimodal. */
+export function allowedExtsFor(
+  primaryFormat?: string | null,
+  additionalFormats?: string[] | null,
+): Set<string> {
+  const out = new Set<string>();
+  const add = (fmt: string) => {
+    const lower = (fmt || '').toLowerCase();
+    if (!lower) return;
+    out.add(lower);
+    (FORMAT_ALIASES[lower] || []).forEach((a) => out.add(a));
+  };
+  if (primaryFormat) add(primaryFormat);
+  (additionalFormats || []).forEach(add);
+  return out;
+}
+
 // Renderable-in-browser sets, keyed by extension so a missing/wrong mime type
 // still resolves correctly. Deliberately web-codec-only: formats the browser
 // can't decode (TIFF, HEIC, JP2, AVI, MKV, …) resolve to the typed glyph

@@ -129,6 +129,22 @@ import {
 } from '../lib/workers/pipelines/deploy-worker';
 
 // ============================================================================
+// TABLE EXPORT WORKER — drives table_export_runs state machine (JDBC writes)
+// ============================================================================
+import {
+  startTableExportWorker,
+  stopTableExportWorker,
+} from '../lib/workers/table-export-worker';
+
+// ============================================================================
+// SCHEDULE RUN WORKER — drives schedule_runs; orchestrates build dispatch
+// ============================================================================
+import {
+  startScheduleRunWorker,
+  stopScheduleRunWorker,
+} from '../lib/workers/schedule/schedule-run-worker';
+
+// ============================================================================
 // POLLING SCHEDULER
 // ============================================================================
 import { startPollingScheduler, stopPollingScheduler } from '../lib/workers/polling/polling-scheduler';
@@ -203,6 +219,12 @@ const CONFIG = {
   // ML Training Worker (PR3 — ON by default)
   ENABLE_ML_TRAINING: process.env.ENABLE_ML_TRAINING !== 'false',
 
+  // Table Export Worker (execution engine — ON by default)
+  ENABLE_TABLE_EXPORT: process.env.ENABLE_TABLE_EXPORT !== 'false',
+
+  // Schedule execution engine (time triggers + manual runs)
+  ENABLE_SCHEDULE_WORKER: process.env.ENABLE_SCHEDULE_WORKER !== 'false',
+
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
   POLLING_SCHEDULER_CRON: process.env.POLLING_SCHEDULER_CRON || '* * * * *',
@@ -228,6 +250,8 @@ let trainingStatusWorkerInstance: Worker | null = null;
 let graphImportWorkerInstance: Worker | null = null;
 let mlTrainingWorkerInstance: Worker | null = null;
 let pipelineDeployWorkerInstance: Worker | null = null;
+let tableExportWorkerInstance: Worker | null = null;
+let scheduleRunWorkerInstance: Worker | null = null;
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
 
@@ -382,6 +406,28 @@ async function startWorkers(): Promise<void> {
       workerLogger.error({ error: err.message }, 'Failed to start Pipeline Deploy Worker');
     }
 
+    // ── TABLE EXPORT WORKER (execution engine) ──
+    if (CONFIG.ENABLE_TABLE_EXPORT) {
+      console.log('\n📤 Starting Table Export Worker...');
+      try {
+        tableExportWorkerInstance = startTableExportWorker();
+        workerLogger.info('Table Export Worker started (dataset → external table via JDBC)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start Table Export Worker');
+      }
+    }
+
+    // ── SCHEDULE RUN WORKER (execution engine) ──
+    if (CONFIG.ENABLE_SCHEDULE_WORKER) {
+      console.log('\n🗓️  Starting Schedule Run Worker...');
+      try {
+        scheduleRunWorkerInstance = startScheduleRunWorker();
+        workerLogger.info('Schedule Run Worker started (schedule build orchestration)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start Schedule Run Worker');
+      }
+    }
+
     // ── SYSTEM WORKERS ──
     console.log('\n⚙️  Starting System Workers...');
     workers.push(createBusinessProfileWorker());
@@ -491,6 +537,22 @@ async function shutdown(): Promise<void> {
       await stopDeployWorker();
       pipelineDeployWorkerInstance = null;
       workerLogger.info('Pipeline Deploy Worker stopped');
+    }
+
+    // Table Export Worker (execution engine)
+    if (tableExportWorkerInstance) {
+      workerLogger.info('Shutting down Table Export Worker...');
+      await stopTableExportWorker(tableExportWorkerInstance);
+      tableExportWorkerInstance = null;
+      workerLogger.info('Table Export Worker stopped');
+    }
+
+    // Schedule Run Worker (execution engine)
+    if (scheduleRunWorkerInstance) {
+      workerLogger.info('Shutting down Schedule Run Worker...');
+      await stopScheduleRunWorker();
+      scheduleRunWorkerInstance = null;
+      workerLogger.info('Schedule Run Worker stopped');
     }
 
     // Digital Twin Worker (v8.0)

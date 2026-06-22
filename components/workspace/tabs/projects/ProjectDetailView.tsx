@@ -43,6 +43,7 @@ import ArtifactActivityPanel from '@/components/workspace/shared/ArtifactActivit
 import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import NewWebLinkModal from './NewWebLinkModal';
 import UploadFilesModal from './UploadFilesModal';
+import CreateMediaSetModal, { type MediaSetCreatePayload } from './CreateMediaSetModal';
 import { openProjectFile } from './openProjectFile';
 import { useWorkspaceSlugOptional } from '@/lib/workspace/useWorkspaceSlug';
 import { buildWorkspacePath } from '@/lib/workspace/url';
@@ -409,6 +410,8 @@ export default function ProjectDetailView({
   const [webLinkOpen, setWebLinkOpen] = useState(false);
   // "Upload files" modal (drag-and-drop zone) — replaces the bare file picker.
   const [uploadOpen, setUploadOpen] = useState(false);
+  // "Create media set" wizard — opened from +New › Media set.
+  const [mediaSetWizardOpen, setMediaSetWizardOpen] = useState(false);
 
   // Inline creation state (replaces browser prompt)
   const [inlineCreate, setInlineCreate] = useState<{ type: string } | null>(null);
@@ -616,6 +619,7 @@ export default function ProjectDetailView({
   // ── Create file/folder — triggers inline row ──
   const handleNewAction = useCallback(async (action: NewItemAction) => {
     if (action.type === 'upload') { setShowNewDropdown(false); setUploadOpen(true); return; }
+    if (action.type === 'media_set') { setShowNewDropdown(false); setMediaSetWizardOpen(true); return; }
 
     // Data source isn't folder-scoped (a connection doesn't live in a project
     // folder) — open the Data Connection app straight on its new-source selector.
@@ -1115,6 +1119,28 @@ export default function ProjectDetailView({
       setUploadProgress(null);
     }
   }, [project.id, currentParentId, fetchFiles]);
+
+  // ── Create media set from the wizard (empty + fully configured) ──
+  // The +New › Media set wizard posts JSON (no files); the backend stands up a
+  // media set of full standing in the current folder with the chosen schema /
+  // transaction / retention config. On success we refresh and open it.
+  const createMediaSetFromWizard = useCallback(async (payload: MediaSetCreatePayload) => {
+    const resp = await fetch('/api/projects/media-set', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectId: project.id, parentId: currentParentId, ...payload }),
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      toast.error(err.message || err.error || 'Failed to create media set');
+      throw new Error('create_failed');
+    }
+    const data = await resp.json().catch(() => ({}));
+    toast.success('Media set created');
+    setMediaSetWizardOpen(false);
+    await fetchFiles(currentParentId);
+    if (data.file) handleOpenFile(data.file);
+  }, [project.id, currentParentId, fetchFiles, handleOpenFile]);
 
   // ── Unstructured dataset upload (deliberate, browse-visible artifact) ──
   // The staged "Upload to a new unstructured dataset" path: all picked files go
@@ -1734,6 +1760,14 @@ export default function ProjectDetailView({
             if (p.kind === 'media-set') createMediaSet({ files: p.files, schemaLabel: p.schemaLabel, multimodal: p.multimodal });
             else createUnstructuredDataset({ files: p.files });
           }}
+        />
+      )}
+
+      {mediaSetWizardOpen && (
+        <CreateMediaSetModal
+          locationName={folderStack.length ? folderStack[folderStack.length - 1].name : project.name}
+          onCancel={() => setMediaSetWizardOpen(false)}
+          onCreate={createMediaSetFromWizard}
         />
       )}
 

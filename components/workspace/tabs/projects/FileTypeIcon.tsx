@@ -66,6 +66,7 @@ export const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
   training_run:  { bp: 'learning',     color: '#8B5CF6' },
   trained_model: { bp: 'model',        color: '#8B5CF6' },
   source:        { bp: 'data-cloud',   color: '#8b949e' },
+  table_export:  { bp: 'cloud-upload', color: '#8b949e' },
   sync:          { bp: 'data-sync',    color: '#E07B39' },
   map:           { bp: 'path-search',  color: '#15803d' },
   media_set:     { bp: 'media',        color: '#2d72d2' },

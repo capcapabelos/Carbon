@@ -109,6 +109,8 @@ const PUSHABLE_FILE_TYPES = new Set([
   // Camino Z: source files collapse to credential nodes on canvas; sync files
   // become first-class sync artifacts that sit between credential and dataset.
   'source', 'sync',
+  // Project & Files data artifacts that also belong in the lineage DAG.
+  'media_set', 'unstructured_dataset', 'table_export',
 ]);
 const SRC_COLOR = '#8b949e';
 
@@ -143,6 +145,10 @@ const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
   // Camino Z: source/sync paleta — synced with components/workspace/tabs/projects
   source: { bp: 'database', color: '#8b949e' },
   sync: { bp: 'data-sync', color: '#E07B39' },
+  // Data artifacts — icon/color mirror the canonical FileTypeIcon map.
+  media_set: { bp: 'media', color: '#2d72d2' },
+  unstructured_dataset: { bp: 'th', color: '#8A9BA8' },
+  table_export: { bp: 'cloud-upload', color: '#8b949e' },
 };
 
 /** Resolve provider/model name to a local SVG icon path. */

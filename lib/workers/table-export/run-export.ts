@@ -1,0 +1,320 @@
+// lib/workers/table-export/run-export.ts
+// Core table-export execution logic, decoupled from the BullMQ glue (mirrors
+// the ml process-training-run / deploy-worker separation).
+//
+// Flow: claim the run → load config + dataset schema → decrypt the source
+// credential → connect to the destination DB → introspect + validate the
+// target table (name case-sensitive + base-type match per mapping) → open a
+// transaction → truncate (per mode) → read the source rows for the mode's
+// window (snapshot vs delta) → batched INSERT → COMMIT → advance the
+// incremental watermark. Failures roll the transaction back and land as a
+// structured error on the run.
+
+import crypto from 'crypto';
+import { workerDb } from '@/lib/db/worker-pool';
+import { workerLogger } from '@/lib/logger';
+import { normalizeDbType } from '@/lib/types/base-types';
+import { createDestinationWriter } from './destination';
+import type { DestColumn } from './destination';
+import { resolveMode } from './modes';
+import type { ModeSemantics } from './modes';
+import { TableExportError, asTableExportError } from './errors';
+
+const LOG = '[TableExport]';
+
+// Source base types that can't be written into a relational column as-is.
+const UNSUPPORTED_BASE_TYPES = new Set<string>([
+  'Object', 'Array', 'Binary', 'Vector', 'Geometry', 'Geohash',
+  'GeoPoint', 'TimeSeries', 'Attachment', 'MediaReference', 'Media',
+]);
+
+interface ColumnMapping { dataset: string; dest: string; }
+interface SchemaColumn { name: string; type: string; }
+interface Watermark { lastCommittedAt: string; lastId: string; }
+interface ReadPlan { transactionIds: string[] | null; truncate: boolean; watermark: Watermark | null; }
+
+// AES-256-GCM credential decryption (matches lib/services/credentials.ts).
+function decryptCredentials(encryptedData: any): Record<string, any> {
+  if (!encryptedData || typeof encryptedData !== 'object') throw new Error('Invalid encrypted data');
+  if (!('iv' in encryptedData) || !('data' in encryptedData)) return encryptedData as Record<string, any>;
+  const key = process.env.CREDENTIALS_ENCRYPTION_KEY || process.env.NEXTAUTH_SECRET || 'default-dev-key-32-chars-long!!';
+  const keyBuffer = crypto.scryptSync(key, 'salt', 32);
+  const iv = Buffer.from(encryptedData.iv, 'hex');
+  const authTag = Buffer.from(encryptedData.authTag, 'hex');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', keyBuffer, iv);
+  decipher.setAuthTag(authTag);
+  let decrypted = decipher.update(encryptedData.data, 'hex', 'utf8');
+  decrypted += decipher.final('utf8');
+  return JSON.parse(decrypted);
+}
+
+// ════════════════════════════════════════════════════════════════════
+// ENTRY POINT
+// ════════════════════════════════════════════════════════════════════
+
+export async function runExport(runId: string, exportId: string): Promise<void> {
+  // Claim the run (queued → running). Only 'queued' is claimable so a
+  // duplicate/replayed job can never run a second concurrent executor against
+  // a row that's already 'running' (which would double-write the destination).
+  const claim = await workerDb.query(
+    `UPDATE table_export_runs SET status='running', started_at=COALESCE(started_at, now()), updated_at=now()
+       WHERE id=$1 AND status='queued' RETURNING id`,
+    [runId],
+  );
+  if (claim.rowCount === 0) {
+    workerLogger.info({ runId }, `${LOG} run not claimable (not queued) — skip`);
+    return;
+  }
+
+  try {
+    const rowsExported = await execute(exportId);
+    await finalizeSuccess(runId, rowsExported);
+    workerLogger.info({ runId, exportId, rowsExported }, `${LOG} export succeeded`);
+  } catch (err) {
+    const e = asTableExportError(err);
+    await finalizeFailure(runId, e.code, e.message, e.columns);
+    workerLogger.error({ runId, exportId, code: e.code, error: e.message }, `${LOG} export failed`);
+    // Not re-thrown: table_export_runs holds the canonical outcome, and
+    // attempts:1 means BullMQ wouldn't retry anyway.
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════
+// EXECUTION
+// ════════════════════════════════════════════════════════════════════
+
+async function execute(exportId: string): Promise<number> {
+  const cfgRes = await workerDb.query(
+    `SELECT id, name, service, credential_id, dataset_file_id, dataset_name,
+            destination_schema, destination_table, export_mode, column_mappings,
+            batching_enabled, batch_size, config, created_by
+       FROM table_exports WHERE id=$1`,
+    [exportId],
+  );
+  const cfg = cfgRes.rows[0];
+  if (!cfg) throw new TableExportError('config_invalid', 'Export configuration not found');
+
+  const service: string = cfg.service;
+  const credentialId: string = cfg.credential_id;
+  const destTable: string = cfg.destination_table;
+  const schemaName: string = cfg.destination_schema || 'public';
+  const mappings: ColumnMapping[] = Array.isArray(cfg.column_mappings) ? cfg.column_mappings : [];
+  const semantics = resolveMode(cfg.export_mode);
+
+  if (!service || !credentialId) throw new TableExportError('config_invalid', 'Export is missing its source connection');
+  if (!destTable) throw new TableExportError('config_invalid', 'Export is missing a destination table');
+  if (mappings.length === 0) throw new TableExportError('config_invalid', 'Export has no column mappings');
+
+  // Source dataset (id + schema).
+  const dsRes = await workerDb.query(`SELECT id, schema FROM datasets WHERE file_id=$1 LIMIT 1`, [cfg.dataset_file_id]);
+  const ds = dsRes.rows[0];
+  if (!ds) throw new TableExportError('config_invalid', 'Exported dataset not found');
+  const datasetId: string = ds.id;
+  const sourceSchema: SchemaColumn[] = Array.isArray(ds.schema)
+    ? ds.schema.map((c: any) => ({ name: c?.name, type: c?.type || 'string' })).filter((c: SchemaColumn) => !!c.name)
+    : [];
+  if (sourceSchema.length === 0) throw new TableExportError('file_format', 'Source dataset has no usable schema');
+  const sourceByName = new Map(sourceSchema.map(c => [c.name, c] as const));
+
+  // Credential.
+  const credRow = await workerDb.getCredential(credentialId, cfg.created_by);
+  if (!credRow) throw new TableExportError('credential_missing', 'Source credential not found');
+  let creds: Record<string, any>;
+  try { creds = decryptCredentials(credRow.encrypted_data); }
+  catch { throw new TableExportError('credential_missing', 'Source credential could not be decrypted'); }
+
+  // Destination connection + validation.
+  const writer = createDestinationWriter(service, creds as any);
+  try {
+    await writer.connect();
+    const destColumns = await writer.getColumns(schemaName, destTable);
+    if (destColumns.length === 0) {
+      throw new TableExportError('table_not_found', `Destination table "${schemaName}"."${destTable}" does not exist`);
+    }
+    const destByName = new Map(destColumns.map(c => [c.name, c] as const));
+
+    validateMappings(mappings, sourceByName, destByName);
+
+    const plan = await planRead(datasetId, cfg.config, semantics);
+
+    // Single atomic transaction: truncate + all inserts, or nothing.
+    const batchSize = cfg.batching_enabled && cfg.batch_size ? cfg.batch_size : 1000;
+    const destCols = mappings.map(m => m.dest);
+    const tx = await writer.beginTransaction();
+    let total = 0;
+    try {
+      if (plan.truncate) await tx.truncate(schemaName, destTable);
+      for await (const rows of streamRows(datasetId, plan)) {
+        const tuples = rows.map(data => mappings.map(m => normalizeValue((data ?? {})[m.dataset])));
+        total += await tx.insert(schemaName, destTable, destCols, tuples, batchSize);
+      }
+      await tx.commit();
+    } catch (e) {
+      await tx.rollback();
+      throw e;
+    }
+
+    // Advance the watermark only after a successful committed write.
+    await advanceWatermark(exportId, cfg.config, plan);
+    return total;
+  } finally {
+    await writer.close();
+  }
+}
+
+// ── Validation ──────────────────────────────────────────────────────
+
+function validateMappings(
+  mappings: ColumnMapping[],
+  sourceByName: Map<string, SchemaColumn>,
+  destByName: Map<string, DestColumn>,
+): void {
+  const usedDest = new Set<string>();
+  for (const m of mappings) {
+    if (!m?.dataset || !m?.dest) continue;
+    if (usedDest.has(m.dest)) {
+      throw new TableExportError('config_invalid', `Destination column "${m.dest}" is mapped more than once`, [m.dest]);
+    }
+    usedDest.add(m.dest);
+    const src = sourceByName.get(m.dataset);
+    if (!src) throw new TableExportError('config_invalid', `Mapped source column "${m.dataset}" is not in the dataset`, [m.dataset]);
+    const dest = destByName.get(m.dest);
+    if (!dest) throw new TableExportError('column_name_mismatch', `Destination column "${m.dest}" does not exist in the target table`, [m.dest]);
+    const srcBase = normalizeDbType(src.type);
+    if (UNSUPPORTED_BASE_TYPES.has(srcBase)) {
+      throw new TableExportError('unsupported_type', `Column "${m.dataset}" has an unsupported type (${srcBase}) for table export`, [m.dataset]);
+    }
+    const destBase = normalizeDbType(dest.type);
+    if (srcBase !== destBase) {
+      throw new TableExportError('type_mismatch', `Type mismatch on "${m.dataset}" → "${m.dest}": source is ${srcBase}, destination is ${destBase}`, [m.dest]);
+    }
+  }
+}
+
+// ── Read planning (snapshot vs delta, truncation, fail-if-not-append) ──
+
+async function planRead(datasetId: string, config: any, semantics: ModeSemantics): Promise<ReadPlan> {
+  const wm: Watermark | null = config?.export_watermark?.lastCommittedAt
+    ? { lastCommittedAt: config.export_watermark.lastCommittedAt, lastId: config.export_watermark.lastId ?? '' }
+    : null;
+
+  let txns: { id: string; type: string; committed_at: string }[] = [];
+  try {
+    // Deterministic total order so the "latest" / boundary is stable across
+    // runs even when several transactions share a millisecond timestamp.
+    const r = await workerDb.query(
+      `SELECT id, type, committed_at FROM dataset_transactions
+         WHERE dataset_id=$1 AND committed_at IS NOT NULL
+         ORDER BY committed_at ASC, id ASC`,
+      [datasetId],
+    );
+    txns = r.rows.map((t: any) => ({ id: String(t.id), type: String(t.type || '').toLowerCase(), committed_at: t.committed_at }));
+  } catch {
+    txns = []; // dataset has no transaction ledger → fall back to "all current rows".
+  }
+
+  // "New" = strictly after the watermark in (committed_at, id) lexicographic order.
+  const isNew = (t: { id: string; committed_at: string }) =>
+    !wm ? true : (t.committed_at > wm.lastCommittedAt || (t.committed_at === wm.lastCommittedAt && t.id > wm.lastId));
+  const newTxns = txns.filter(isNew);
+  const latest = txns.length ? txns[txns.length - 1] : null;
+  const boundary = newTxns.length ? newTxns[newTxns.length - 1] : latest;
+  const watermark: Watermark | null = boundary ? { lastCommittedAt: boundary.committed_at, lastId: boundary.id } : null;
+
+  const isAppend = (t: string) => t.includes('append');
+  // Fail-safe: unknown/empty types count as "not append" (could be a snapshot).
+  const snapshotDetected = newTxns.length === 0
+    ? true // no ledger / first run → treat the current rows as a fresh snapshot
+    : newTxns.some(t => t.type.includes('snapshot') || !isAppend(t.type));
+  const nonAppendDetected = newTxns.some(t => !isAppend(t.type));
+
+  if (semantics.failIfNotAppend && wm && nonAppendDetected) {
+    throw new TableExportError('not_append', 'A snapshot/update/delete transaction was detected, but this export is configured to fail unless all transactions are appends', []);
+  }
+
+  let truncate = false;
+  if (semantics.truncation === 'always') truncate = true;
+  else if (semantics.truncation === 'on_snapshot') truncate = snapshotDetected;
+
+  let transactionIds: string[] | null = null;
+  if (txns.length > 0) {
+    const readFull = semantics.readMode === 'snapshot' || (semantics.truncation === 'on_snapshot' && snapshotDetected);
+    transactionIds = readFull ? (latest ? [latest.id] : null) : newTxns.map(t => t.id);
+  }
+
+  return { transactionIds, truncate, watermark };
+}
+
+// ── Row streaming (keyset paginated over dataset_rows) ──
+
+async function* streamRows(datasetId: string, plan: ReadPlan): AsyncIterable<Record<string, any>[]> {
+  if (plan.transactionIds && plan.transactionIds.length === 0) return; // nothing new to export
+  const PAGE = 2000;
+  let cursor: string | number = -1;
+  for (;;) {
+    const params: any[] = [datasetId];
+    let where = 'dataset_id = $1';
+    if (plan.transactionIds) {
+      params.push(plan.transactionIds);
+      where += ` AND transaction_id = ANY($${params.length}::uuid[])`;
+    }
+    params.push(cursor);
+    where += ` AND row_index > $${params.length}`;
+    params.push(PAGE);
+    const r = await workerDb.query(
+      `SELECT row_index, data FROM dataset_rows WHERE ${where} ORDER BY row_index ASC LIMIT $${params.length}`,
+      params,
+    );
+    if (r.rows.length === 0) break;
+    yield r.rows.map((x: any) => (x.data ?? {}) as Record<string, any>);
+    cursor = r.rows[r.rows.length - 1].row_index;
+    if (r.rows.length < PAGE) break;
+  }
+}
+
+function normalizeValue(v: unknown): unknown {
+  if (v === undefined || v === null) return null;
+  if (typeof v === 'object') return JSON.stringify(v);
+  return v;
+}
+
+// ── Watermark + finalisation (defensive: never throw out of the worker) ──
+
+async function advanceWatermark(exportId: string, currentConfig: any, plan: ReadPlan): Promise<void> {
+  if (!plan.watermark) return;
+  try {
+    const base = currentConfig && typeof currentConfig === 'object' ? currentConfig : {};
+    const merged = { ...base, export_watermark: plan.watermark };
+    await workerDb.query(`UPDATE table_exports SET config=$1::jsonb, updated_at=now() WHERE id=$2`, [JSON.stringify(merged), exportId]);
+  } catch (e: any) {
+    workerLogger.warn({ exportId, error: e?.message }, `${LOG} failed to advance watermark`);
+  }
+}
+
+async function finalizeSuccess(runId: string, rowsExported: number): Promise<void> {
+  try {
+    await workerDb.query(
+      `UPDATE table_export_runs
+          SET status='succeeded', rows_exported=$2, finished_at=now(), updated_at=now(),
+              error_code=NULL, error_message=NULL, error_columns=NULL
+        WHERE id=$1`,
+      [runId, rowsExported],
+    );
+  } catch (e: any) {
+    workerLogger.error({ runId, error: e?.message }, `${LOG} failed to finalize success`);
+  }
+}
+
+async function finalizeFailure(runId: string, code: string, message: string, columns: string[]): Promise<void> {
+  try {
+    await workerDb.query(
+      `UPDATE table_export_runs
+          SET status='failed', finished_at=now(), updated_at=now(),
+              error_code=$2, error_message=$3, error_columns=$4::jsonb
+        WHERE id=$1`,
+      [runId, code, (message || 'Export failed').slice(0, 2000), JSON.stringify(columns ?? [])],
+    );
+  } catch (e: any) {
+    workerLogger.error({ runId, error: e?.message }, `${LOG} failed to finalize failure`);
+  }
+}

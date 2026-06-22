@@ -105,6 +105,12 @@ const ARTIFACT_TYPE_GROUPS: ArtifactGroup[] = [
   { type: 'workflow',      label: 'Workflows',      icon: 'flow-branch',  color: '#EA580C', hidden: true }, // orange
   { type: 'dashboard',     label: 'Dashboards',     icon: 'presentation', color: '#2563EB', hidden: true }, // blue
   { type: 'notebook',      label: 'Notebooks',      icon: 'manual',       color: '#845EF7', hidden: true }, // violet
+  // Project & Files data artifacts — pushed from the Projects browser, not a
+  // top-level group, so hidden; present here so icon/color resolve to match
+  // the canvas card (LINEAGE_COLORS) and FileTypeIcon.
+  { type: 'media_set',            label: 'Media sets',            icon: 'media',        color: '#2d72d2', hidden: true }, // blue
+  { type: 'unstructured_dataset', label: 'Unstructured datasets', icon: 'th',           color: '#8A9BA8', hidden: true }, // intermediate grey
+  { type: 'table_export',         label: 'Table exports',         icon: 'cloud-upload', color: '#8b949e', hidden: true }, // source grey
 ];
 
 const VISIBLE_ARTIFACT_GROUPS = ARTIFACT_TYPE_GROUPS.filter(g => !g.hidden);

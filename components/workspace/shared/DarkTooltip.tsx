@@ -25,7 +25,15 @@ export default function DarkTooltip({
   const show = () => {
     if (typeof window === 'undefined') return;
     const r = ref.current?.getBoundingClientRect();
-    if (r) setPos({ left: r.left + r.width / 2, top: r.bottom + 8 });
+    if (!r) return;
+    // Clamp the centre so the (centred) pill stays within the viewport — keeps
+    // edge-anchored tooltips from spilling off-screen. Non-edge triggers are
+    // unaffected (no clamp needed).
+    const w = maxWidth || Math.min(label.length * 6.4 + 22, 320);
+    const m = 8;
+    let cx = r.left + r.width / 2;
+    cx = Math.max(w / 2 + m, Math.min(cx, window.innerWidth - w / 2 - m));
+    setPos({ left: cx, top: r.bottom + 8 });
   };
   const hide = () => setPos(null);
   return (

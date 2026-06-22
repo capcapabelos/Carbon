@@ -32,6 +32,7 @@ import EditSyncsTab from './EditSyncsTab';
 import type { SyncItem, SyncSchedule } from './EditSyncsTab';
 import BuildView from './BuildView';
 import type { BuildInfo } from './BuildView';
+import NewTableExportView from './NewTableExportView';
 import { DatasetDetailView } from './actions';
 import type { DatasetInfo } from './actions';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
@@ -71,6 +72,9 @@ interface SourceDetailViewProps {
   /** Deep-link: auto-focus this sync (its project_files id) in Edit syncs on
    *  mount — used when a sync artifact is opened from Project & Files. */
   initialFocusSyncId?: string | null;
+  /** Deep-link: open this table export's detail view on mount — used when a
+   *  table_export artifact is opened from Project & Files. */
+  initialExportFileId?: string | null;
 }
 
 type DetailTab = 'overview' | 'connection' | 'edit-syncs' | 'explore' | 'builds';
@@ -110,6 +114,7 @@ export default function SourceDetailView({
   subView,
   onCredentialIdChange,
   initialFocusSyncId,
+  initialExportFileId,
 }: SourceDetailViewProps) {
   const isExisting = !!existingCredentialId;
   const router = useRouter();
@@ -122,6 +127,8 @@ export default function SourceDetailView({
   const [syncs, setSyncs] = useState<SyncItem[]>([]);
   const [isSyncing, setIsSyncing] = useState(false);
   const [build, setBuild] = useState<BuildInfo | null>(null);
+  const [exportViewOpen, setExportViewOpen] = useState(!!initialExportFileId);
+  const [exportLoadFileId, setExportLoadFileId] = useState<string | null>(initialExportFileId ?? null);
   const connectionInitiated = useRef(false);
 
   // Camino Z: when the user clicks a sync name in the Overview table, we
@@ -218,6 +225,7 @@ export default function SourceDetailView({
   useEffect(() => {
     if (subView === null) {
       setOpenedDataset(null);
+      setExportViewOpen(false);
     }
   }, [subView]);
 
@@ -1053,6 +1061,21 @@ export default function SourceDetailView({
     );
   }
 
+  if (exportViewOpen) {
+    return (
+      <NewTableExportView
+        userId={userId}
+        serviceId={integration.id}
+        credentialId={credentialIdState}
+        sourceName={sourceConfig.sourceName}
+        serviceName={integration.name}
+        loadExportFileId={exportLoadFileId}
+        onTitleChange={(label) => onSubViewChange?.({ label: label || 'New export' })}
+        onBack={() => { setExportViewOpen(false); setExportLoadFileId(null); onSubViewChange?.(null); }}
+      />
+    );
+  }
+
 
   // Helper: truncate sync name for table display
   const truncateSyncName = (name: string, max: number = 32) => {
@@ -1219,9 +1242,9 @@ export default function SourceDetailView({
               </p>
 
               {[
-                { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 3v18" /></svg>), title: 'Table exports', badge: 'BETA', desc: 'Table exports allows exporting data from the platform to external systems using JDBC. This process necessitates providing a destination database, schema, and table.', action: 'Enable' },
-                { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><path d="M4 12h16M4 6h16M4 18h16" /><circle cx="18" cy="12" r="3" /></svg>), title: 'CDC syncs', badge: null, desc: 'Change Data Capture (CDC) is a data integration pattern used commonly in enterprises to stream real-time updates from a relational database to other consumers.', action: '+ New' },
-                { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" /></svg>), title: 'Code imports', badge: null, desc: 'Import this source to write custom code for syncing and exporting data.', action: 'Enable' },
+                { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 3v18" /></svg>), title: 'Table exports', badge: 'BETA', desc: 'Table exports allows exporting data from the platform to external systems using JDBC. This process necessitates providing a destination database, schema, and table.', action: 'New', onClick: () => { setExportViewOpen(true); onSubViewChange?.({ label: 'New export' }); } },
+                { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><path d="M4 12h16M4 6h16M4 18h16" /><circle cx="18" cy="12" r="3" /></svg>), title: 'CDC syncs', badge: null, desc: 'Change Data Capture (CDC) is a data integration pattern used commonly in enterprises to stream real-time updates from a relational database to other consumers.', action: '+ New', onClick: undefined },
+                { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" /></svg>), title: 'Code imports', badge: null, desc: 'Import this source to write custom code for syncing and exporting data.', action: 'Enable', onClick: undefined },
               ].map(cap => (
                 <div key={cap.title} className={styles.wizCard} style={{ display: 'flex', alignItems: 'flex-start', gap: 16, marginBottom: 12 }}>
                   <div style={{ width: 48, height: 48, borderRadius: 4, background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{cap.icon}</div>
@@ -1232,8 +1255,10 @@ export default function SourceDetailView({
                     </div>
                     <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: 0, lineHeight: 1.55 }}>{cap.desc}</p>
                   </div>
-                  <button className={cap.action === '+ New' ? styles.newSourceBtn : styles.wizNetworkBtn}
-                    style={{ flexShrink: 0, ...(cap.action === '+ New' ? { fontSize: 12, padding: '5px 12px' } : {}) }}>
+                  <button
+                    className={(cap.action === '+ New' || cap.action === 'New') ? styles.newSourceBtn : styles.wizNetworkBtn}
+                    onClick={cap.onClick}
+                    style={{ flexShrink: 0, ...((cap.action === '+ New' || cap.action === 'New') ? { fontSize: 12, padding: '5px 12px' } : {}) }}>
                     {cap.action}
                   </button>
                 </div>
@@ -1320,7 +1345,7 @@ export default function SourceDetailView({
                 {connSection === 'export-config' && (<>
                   <h3 style={{ fontSize: 18, fontWeight: 600, margin: '0 0 16px', color: 'var(--ws-text)' }}>Export configuration</h3>
                   <div className={styles.wizCard} style={{ textAlign: 'center', padding: '40px 24px' }}>
-                    <p style={{ color: 'var(--ws-text-tertiary)', fontSize: 13, margin: 0 }}>No export configurations. Enable Table exports from the Overview tab to configure.</p>
+                    <p style={{ color: 'var(--ws-text-tertiary)', fontSize: 13, margin: 0 }}>No export configurations. Use “New” under Table exports in the Overview tab to create one.</p>
                   </div>
                 </>)}
 

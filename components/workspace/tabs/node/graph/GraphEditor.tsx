@@ -74,6 +74,12 @@ import type { ColorGroup } from './ColorGroupEditor';
 import PipelineLegend from '@/components/workspace/tabs/pipelines/PipelineLegend';
 import LineageSidebar from './LineageSidebar';
 import type { LineageItemSelection } from './LineageSidebar';
+import SchedulesSidebar from './SchedulesSidebar';
+import ScheduleRolePopover from './ScheduleRolePopover';
+import { canBeTarget, canBeTrigger, isSchedulable } from '@/lib/schedules/buildable';
+import { computeWillAttemptBuild, resolveScheduleColor } from '@/lib/schedules/roles';
+import { SCHEDULE_ROLE_COLORS, type ScheduleAssignment, type ScheduleResource, type ScheduleRole } from '@/lib/schedules/types';
+import { resolveBuildSet, type ResourceRef } from '@/lib/schedules/buildSet';
 import GraphSidebar from './GraphSidebar';
 import type { SidebarTab } from './GraphSidebar';
 
@@ -117,7 +123,11 @@ export interface LineageNode {
   id: string;
   type: 'credential' | 'dataset' | 'sync' | 'mapping' | 'object_type' | 'link_type'
     | 'file' | 'graph' | 'page' | 'workflow' | 'dashboard' | 'notebook'
-    | 'training_run' | 'trained_model' | 'action_type';
+    | 'training_run' | 'trained_model' | 'action_type'
+    // Project & Files first-class artifacts that also live in the lineage DAG:
+    //   media_set / unstructured_dataset = browse-visible data containers (leaf)
+    //   table_export = a dataset/object pushed OUT to an external destination
+    | 'media_set' | 'unstructured_dataset' | 'table_export';
   name: string;
   metadata: Record<string, any>;
   depth: number;
@@ -142,11 +152,11 @@ export interface LineageEdge {
 //                                  relation_index API only emits this direct
 //                                  edge when no sync file claims the pair.
 const ONE_HOP_DOWN: Record<string, Set<string>> = {
-  credential:   new Set(['sync', 'dataset', 'graph']),
+  credential:   new Set(['sync', 'dataset', 'graph', 'table_export']),
   sync:         new Set(['dataset']),
-  dataset:      new Set(['mapping', 'object_type', 'training_run', 'file']),
+  dataset:      new Set(['mapping', 'object_type', 'training_run', 'file', 'table_export']),
   mapping:      new Set(['object_type']),
-  object_type:  new Set(['link_type', 'file', 'action_type']),
+  object_type:  new Set(['link_type', 'file', 'action_type', 'table_export']),
   link_type:    new Set(['action_type']),
   training_run: new Set(['trained_model']),
 };
@@ -161,6 +171,11 @@ const ONE_HOP_UP: Record<string, Set<string>> = {
   file:          new Set(['dataset', 'object_type', 'link_type']),
   graph:         new Set(['credential']),
   action_type:   new Set(['object_type', 'link_type']),
+  // A table export converges TWO upstream parents at the same level: the
+  // dataset/object it pushes out AND the destination source it writes to.
+  // media_set / unstructured_dataset are standalone leaves (their backing
+  // dataset is intermediate/hidden), so they declare no hops.
+  table_export:  new Set(['dataset', 'object_type', 'credential']),
 };
 
 interface GraphData {
@@ -203,6 +218,9 @@ interface Props {
   fileId?: string | null;
   /** Breadcrumb deep-link — opens Project & Files at the project root or a folder. */
   onOpenInFiles?: (projectId: string, folderId?: string | null) => void;
+  /** Seed a fresh canvas straight into "create schedule" for one artifact: opens
+   *  the Schedules sidebar in the New-schedule form with the artifact selected. */
+  scheduleSeed?: { artifactId: string } | null;
 }
 
 type RightTab = 'model_config' | 'simulation' | 'search_around';
@@ -509,6 +527,9 @@ export const LINEAGE_TYPE_ACCENT: Record<string, string> = {
   file: '#78909C', graph: '#2d72d2', page: '#2d72d2', workflow: '#F59E0B',
   dashboard: '#7c3aed', notebook: '#845EF7', training_run: '#8B5CF6', trained_model: '#8B5CF6',
   action_type: '#5c7080',
+  // Project & Files first-class artifacts — colors mirror FileTypeIcon:
+  // media-set blue, unstructured grey (intermediate), export source-grey.
+  media_set: '#2d72d2', unstructured_dataset: '#8A9BA8', table_export: '#8b949e',
 };
 
 // Default appearance: white/neutral cards waiting to be painted
@@ -529,6 +550,10 @@ export const LINEAGE_COLORS: Record<string, { bg: string; border: string; text: 
   training_run:  { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#8B5CF6', icon: 'learning' },
   trained_model: { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#8B5CF6', icon: 'model' },
   action_type:   { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#5c7080', icon: 'take-action' },
+  // Project & Files first-class artifacts — icon/color synced with FileTypeIcon.
+  media_set:            { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#2d72d2', icon: 'media' },
+  unstructured_dataset: { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#8A9BA8', icon: 'th' },
+  table_export:         { bg: 'var(--ws-bg-elevated, #fff)', border: 'var(--ws-border, #e5e7eb)', text: '#8b949e', icon: 'cloud-upload' },
 };
 
 function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onContextMenu, colorOverride, isPaintMode, onExpandLeft, onExpandRight, hasLeft, hasRight, leftExpanded, rightExpanded, dimmed, isDragging }: {
@@ -603,6 +628,7 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
     link_type: 'LINK TYPE', object_type: 'OBJECT TYPE', file: 'FILE', graph: 'GRAPH',
     page: 'PAGE', workflow: 'WORKFLOW', dashboard: 'DASHBOARD', notebook: 'NOTEBOOK',
     training_run: 'TRAINING RUN', trained_model: 'MODEL', action_type: 'ACTION TYPE',
+    media_set: 'MEDIA SET', unstructured_dataset: 'UNSTRUCTURED', table_export: 'TABLE EXPORT',
   };
   const typeLabel = TYPE_LABELS[node.type] || node.type.toUpperCase().replace(/_/g, ' ');
 
@@ -618,6 +644,11 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
     const op = node.metadata?.operation;
     const contract = node.metadata?.contract;
     subtitle = [op, contract].filter(Boolean).join(' · ');
+  }
+  // Export destination — only when the satellite has hydrated it; honest blank otherwise.
+  else if (node.type === 'table_export') {
+    const dest = node.metadata?.destination_table || node.metadata?.dataset_name;
+    subtitle = dest ? `→ ${dest}` : '';
   }
 
   // ── Colors: dimmed = painted keeps color but tenue, unpainted goes gray ──
@@ -654,7 +685,9 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
   const isTwoBand = node.type === 'object_type' || node.type === 'link_type';
   if (isTwoBand) {
     const LW = 200, topH = 32, botH = 28, LH = topH + botH;
-    const color = node.metadata?.color || typeAccent;
+    // colorOverride wins (e.g. a trigger-marked object_type goes orange in
+    // schedule mode); otherwise the type's own customized color.
+    const color = colorOverride || node.metadata?.color || typeAccent;
     const lmIsCamo = isCamoColor(color);
     const lmSolid = lmIsCamo ? resolveColor(color) : color;
     const lmFill = lmIsCamo ? `url(#${camoPatternId(color)})` : color;
@@ -890,13 +923,32 @@ function LineageEdgeElement({ edge, sourceNode, targetNode, isGraphNode, dimmed,
 // GRAPH EDITOR — Main (v8)
 // ───────────────────────────────────────────────���─────────────────
 
-export default function GraphEditor({ graph, userId, onBack, onSave, onMaterialize, linkBuilderMode, linkBuilderSourceNode, fileId, onOpenInFiles }: Props) {
+export default function GraphEditor({ graph, userId, onBack, onSave, onMaterialize, linkBuilderMode, linkBuilderSourceNode, fileId, onOpenInFiles, scheduleSeed }: Props) {
   const [graphName, setGraphName] = useState(graph.name);
   const [isEditingName, setIsEditingName] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('overview');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [lineageSidebarOpen, setLineageSidebarOpen] = useState(false);
+  // Schedules tool sidebar — shares the right-side slot with Lineage, so the
+  // two are mutually exclusive (opening one closes the other).
+  const [schedulesSidebarOpen, setSchedulesSidebarOpen] = useState(false);
+  // Schedule configuration session: scheduleConfiguring is true while the
+  // "New schedule" form is open; scheduleAssignments maps a canvas node id →
+  // its role (target/trigger/excluded). While configuring, node colors come
+  // from these roles instead of color groups (see getColorOverride). SSOT lives
+  // here so the canvas, the role popover, the legend and the sidebar all share
+  // one source — mirrors the colorGroups lift. See lib/schedules.
+  const [scheduleConfiguring, setScheduleConfiguring] = useState(false);
+  const [scheduleAssignments, setScheduleAssignments] = useState<Map<string, ScheduleAssignment>>(new Map());
+  // Full ('selected') vs Connecting build, and "Exclude some resources" — lifted
+  // here so the canvas role popover + sidebar stay in sync (the popover offers
+  // Input only in a connecting build, Exclude only when excludeSome is on).
+  const [scheduleBuildType, setScheduleBuildType] = useState<'selected' | 'connecting'>('selected');
+  const [scheduleExcludeSome, setScheduleExcludeSome] = useState(false);
+  // Raw relation_index ({edges, nodes}) stashed from the fetch — used to detect
+  // schedule resources (build set + roles) that aren't expanded on the canvas.
+  const [relationRaw, setRelationRaw] = useState<{ edges: any[]; nodes: any[] }>({ edges: [], nodes: [] });
   const [rightTab, setRightTab] = useState<RightTab | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
 
@@ -911,6 +963,16 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   // Single-click lineage selection. Hoisted for the same TDZ reason —
   // flowEdges memo needs it to mirror the renderer's purple-edge rule.
   const [selectedLineageId, setSelectedLineageId] = useState<string | null>(null);
+  // Seed (from "Add schedule" on a table_export overview): open Schedules into the
+  // New-schedule form with the seeded artifact selected, ready to mark as target.
+  const scheduleSeedDone = useRef(false);
+  useEffect(() => {
+    if (!scheduleSeed?.artifactId || scheduleSeedDone.current) return;
+    scheduleSeedDone.current = true;
+    setLineageSidebarOpen(false);
+    setSchedulesSidebarOpen(true);
+    setSelectedLineageId(`la-${scheduleSeed.artifactId}`);
+  }, [scheduleSeed?.artifactId]);
   // Flow visualization toggle (animated particles flowing along lineage edges).
   // Pure visual layer — no business logic touched.
   const [flowActive, setFlowActive] = useState(false);
@@ -1435,6 +1497,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
 
     const cache = { graph };
     relationCacheRef.current = cache;
+    setRelationRaw({ edges: j.edges || [], nodes: j.nodes || [] });
     return cache;
   }, []);
 
@@ -1448,10 +1511,10 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   // Pre-load on mount, when sidebar opens, or when artifacts exist
   useEffect(() => {
     if (relationCacheRef.current) return;
-    if (lineageSidebarOpen || lineageNodes.length > 0) {
+    if (lineageSidebarOpen || lineageNodes.length > 0 || scheduleConfiguring) {
       fetchRelationCache();
     }
-  }, [lineageSidebarOpen, lineageNodes.length, fetchRelationCache]);
+  }, [lineageSidebarOpen, lineageNodes.length, scheduleConfiguring, fetchRelationCache]);
 
   /** Verify which directions an artifact actually has data for. Sets _hasLeft/_hasRight in metadata.
    *  Respects the 1-hop type filter so chevrons only show for valid next-hop types. */
@@ -1745,7 +1808,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
         }
         // Camino Z: `sync` is a project_files row, hydrated via files_by_ids
         // alongside the other project_files-based artifact types.
-        const fileTypes = ['training_run', 'trained_model', 'notebook', 'sync'];
+        const fileTypes = ['training_run', 'trained_model', 'notebook', 'sync', 'media_set', 'unstructured_dataset', 'table_export'];
         const fileIds = fileTypes.flatMap(t => byType.get(t) || []);
         if (fileIds.length > 0) {
           fetches.push(fetch(`/api/projects?userId=${encodeURIComponent(userId)}&scope=files_by_ids&ids=${fileIds.join(',')}`).then(r => r.ok ? r.json() : { files: [] }).then(j => {
@@ -2112,22 +2175,253 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     }));
   }, [activeColorGroupId]);
 
-  // Get color override for a node from color groups
+  // ── Schedule role derivations ──────────────────────────────────
+  // Buildable nodes are the only ones a schedule can target/build. Models are
+  // buildable only when tabular/classical (see lib/schedules/buildable).
+  // Target-capable nodes: feed "will attempt build" + the "Unbuilt" legend count.
+  const buildableNodeIds = useMemo(
+    () => lineageNodes.filter(n => canBeTarget({ type: n.type, metadata: n.metadata })).map(n => n.id),
+    [lineageNodes],
+  );
+  const buildableIdSet = useMemo(() => new Set(buildableNodeIds), [buildableNodeIds]);
+  // Schedulable nodes (target OR trigger capable): drive which nodes show the
+  // role popover. Broader than buildable — includes trigger-only object_types.
+  const schedulableIdSet = useMemo(
+    () => new Set(lineageNodes.filter(n => isSchedulable({ type: n.type, metadata: n.metadata })).map(n => n.id)),
+    [lineageNodes],
+  );
+  // "Will attempt build" = transitive upstream buildable deps of the targets.
+  const scheduleWillBuild = useMemo(
+    () => computeWillAttemptBuild(
+      scheduleAssignments,
+      lineageEdges.map(e => ({ sourceId: e.sourceId, targetId: e.targetId })),
+      id => buildableIdSet.has(id),
+    ),
+    [scheduleAssignments, lineageEdges, buildableIdSet],
+  );
+  // Schedule roles rendered through the SHARED PipelineLegend (read-only): each
+  // role is a synthetic color group whose nodeIds give the live count. Order +
+  // colors match the build-state legend; 'unbuilt' = buildable nodes with no role.
+  const scheduleLegendGroups = useMemo<ColorGroup[]>(() => {
+    const target: string[] = [], trigger: string[] = [], excluded: string[] = [], input: string[] = [];
+    for (const a of scheduleAssignments.values()) {
+      if (a.role === 'target') target.push(a.id);
+      else if (a.role === 'trigger') trigger.push(a.id);
+      else if (a.role === 'excluded') excluded.push(a.id);
+      else if (a.role === 'input') input.push(a.id);
+    }
+    const unbuilt = buildableNodeIds.filter(id => !scheduleAssignments.has(id) && !scheduleWillBuild.has(id));
+    return [
+      { id: '__sched-wab', name: 'Will attempt build', color: SCHEDULE_ROLE_COLORS.will_attempt_build!, nodeIds: [...scheduleWillBuild] },
+      { id: '__sched-target', name: 'Target', color: SCHEDULE_ROLE_COLORS.target!, nodeIds: target },
+      // Input boundary is a connecting-build concept — omit it from a full build.
+      ...(scheduleBuildType === 'connecting' ? [{ id: '__sched-input', name: 'Input', color: SCHEDULE_ROLE_COLORS.input!, nodeIds: input }] : []),
+      { id: '__sched-excluded', name: 'Excluded', color: SCHEDULE_ROLE_COLORS.excluded!, nodeIds: excluded },
+      { id: '__sched-trigger', name: 'Trigger', color: SCHEDULE_ROLE_COLORS.trigger!, nodeIds: trigger },
+      { id: '__sched-unbuilt', name: 'Unbuilt', color: '#e5e7eb', nodeIds: unbuilt },
+    ];
+  }, [scheduleAssignments, scheduleWillBuild, buildableNodeIds, scheduleBuildType]);
+  const scheduleTargets = useMemo(
+    () => [...scheduleAssignments.values()].filter(a => a.role === 'target') as ScheduleResource[],
+    [scheduleAssignments],
+  );
+  const scheduleTriggers = useMemo(
+    () => [...scheduleAssignments.values()].filter(a => a.role === 'trigger') as ScheduleResource[],
+    [scheduleAssignments],
+  );
+  const scheduleExcluded = useMemo(
+    () => [...scheduleAssignments.values()].filter(a => a.role === 'excluded') as ScheduleResource[],
+    [scheduleAssignments],
+  );
+  const scheduleInputs = useMemo(
+    () => [...scheduleAssignments.values()].filter(a => a.role === 'input') as ScheduleResource[],
+    [scheduleAssignments],
+  );
+  // Canonical artifact ids currently on the canvas — the overview uses this to
+  // flag saved schedule resources that aren't on the graph.
+  const scheduleCanvasArtifactIds = useMemo(
+    () => new Set(lineageNodes.map(n => (n.metadata?._sourceItemId as string) || n.id.replace(/^la-/, ''))),
+    [lineageNodes],
+  );
+  // Schedule resources (the resolved build set + marked roles) that are NOT
+  // expanded on the canvas — walks the FULL relation_index, not just on-canvas
+  // edges, so it catches e.g. a target's backing dataset that wasn't expanded.
+  const scheduleOffGraphResources = useMemo<Array<{ id: string; type: string; name: string }>>(() => {
+    if (!scheduleConfiguring) return [];
+    const targets: ResourceRef[] = [], excluded: ResourceRef[] = [], inputs: ResourceRef[] = [];
+    const triggerIds: string[] = [];
+    const canon = (a: ScheduleAssignment) => (a.metadata?._sourceItemId as string) || a.id.replace(/^la-/, '');
+    for (const a of scheduleAssignments.values()) {
+      const cid = canon(a);
+      if (a.role === 'target') targets.push({ id: cid, type: a.type, name: a.name });
+      else if (a.role === 'excluded') excluded.push({ id: cid, type: a.type, name: a.name });
+      else if (a.role === 'input') inputs.push({ id: cid, type: a.type, name: a.name });
+      else if (a.role === 'trigger') triggerIds.push(cid);
+    }
+    if (targets.length === 0) return [];
+    const nodes = relationRaw.nodes || [];
+    if (nodes.length === 0) return []; // relation index not loaded yet
+    const edges = (relationRaw.edges || []).map((e: any) => ({ sourceId: e.from, targetId: e.to }));
+    const plan = resolveBuildSet({ buildType: scheduleBuildType, targets, excluded, inputs, edges, nodes });
+    const nodeMap = new Map<string, any>(nodes.map((n: any) => [n.id, n]));
+    // Genuinely relevant FOR THE BUILD: the resolved build set (what's rebuilt)
+    // + the triggers that fire it. Excluded / inputs are config boundaries that
+    // are NOT built, so they don't count toward the "not on the graph" warning.
+    const relevant = new Set<string>([
+      ...plan.ordered.map(n => n.id), ...triggerIds,
+    ]);
+    const missing: Array<{ id: string; type: string; name: string }> = [];
+    for (const id of relevant) {
+      if (scheduleCanvasArtifactIds.has(id)) continue;
+      const n = nodeMap.get(id);
+      if (!n) continue;
+      missing.push({ id, type: n.type, name: n.name || '' });
+    }
+    return missing;
+  }, [scheduleConfiguring, scheduleAssignments, scheduleBuildType, relationRaw, scheduleCanvasArtifactIds]);
+
+  // "Add" on the warning: expand ALL missing artifacts onto the canvas in one
+  // batch (spread down a column to the right), then let edge-reconciliation wire
+  // them up. Done in a single setLineageNodes so N>1 nodes don't stack.
+  const handleAddMissingToGraph = useCallback(async () => {
+    // Reveal each missing relevant resource exactly the way its chevron would:
+    // walk from an on-canvas anchor toward the target and drive expandArtifact(),
+    // so nodes spawn-and-ease into their lineage slot (animation/positioning/edges)
+    // and the anchor's arrow flips to expanded — as if the arrow had been pressed.
+    const targetIds = new Set(scheduleOffGraphResources.map(r => r.id));
+    if (targetIds.size === 0) return;
+    const cache = relationCacheRef.current || await fetchRelationCache();
+    if (!cache) return;
+    const tried = new Set<string>();
+    for (let guard = 0; guard < 24; guard++) {
+      const onCanvas = new Map(
+        lineageNodesRef.current.map(n => [(n.metadata?._sourceItemId as string) || n.id.replace('la-', ''), n] as const),
+      );
+      if ([...targetIds].every(id => onCanvas.has(id))) break;
+      let anchorId: string | null = null;
+      let dir: 'left' | 'right' | null = null;
+      let key = '';
+      for (const [srcItemId, anchor] of onCanvas) {
+        const rels = cache.graph.get(srcItemId);
+        if (!rels) continue;
+        for (const r of rels) {
+          if (!targetIds.has(r.id) || onCanvas.has(r.id)) continue;
+          const d: 'left' | 'right' = r.direction === 'downstream' ? 'right' : 'left';
+          const k = `${anchor.id}:${d}`;
+          // Don't re-press an arrow already expanded that way (would collapse it),
+          // and don't loop on an anchor whose 1-hop type filter can't reach the target.
+          if (tried.has(k) || artifactExpandedStateRef.current.get(anchor.id)?.[d]) continue;
+          anchorId = anchor.id; dir = d; key = k; break;
+        }
+        if (anchorId) break;
+      }
+      if (!anchorId || !dir) break;
+      tried.add(key);
+      await expandArtifact(anchorId, dir);
+    }
+  }, [scheduleOffGraphResources, expandArtifact, fetchRelationCache]);
+  // Derived "will attempt build" nodes as resources (for the project-scope grouping).
+  const scheduleWillBuildResources = useMemo(
+    () => [...scheduleWillBuild]
+      .map(id => lineageNodes.find(n => n.id === id))
+      .filter((n): n is LineageNode => !!n)
+      .map(n => ({ id: n.id, name: n.name, type: n.type, metadata: n.metadata } as ScheduleResource)),
+    [scheduleWillBuild, lineageNodes],
+  );
+
+  // Assign / clear a role on a set of resources (canvas popover + sidebar share this).
+  const assignScheduleRole = useCallback((resources: ScheduleResource[], role: ScheduleRole) => {
+    setScheduleAssignments(prev => {
+      const next = new Map(prev);
+      for (const r of resources) next.set(r.id, { ...r, role });
+      return next;
+    });
+    // Excluding anything auto-reveals the "Exclude some resources" list.
+    if (role === 'excluded') setScheduleExcludeSome(true);
+  }, []);
+  const clearScheduleRole = useCallback((ids: string[]) => {
+    setScheduleAssignments(prev => {
+      const next = new Map(prev);
+      for (const id of ids) next.delete(id);
+      return next;
+    });
+  }, []);
+  // Drop every excluded assignment (used when exclude is turned off).
+  const clearExcludedRoles = useCallback(() => {
+    setScheduleAssignments(prev => {
+      let changed = false;
+      const next = new Map<string, ScheduleAssignment>();
+      for (const [k, v] of prev) { if (v.role === 'excluded') { changed = true; continue; } next.set(k, v); }
+      return changed ? next : prev;
+    });
+  }, []);
+  // Drop every input assignment (the input boundary only exists in a connecting build).
+  const clearInputRoles = useCallback(() => {
+    setScheduleAssignments(prev => {
+      let changed = false;
+      const next = new Map<string, ScheduleAssignment>();
+      for (const [k, v] of prev) { if (v.role === 'input') { changed = true; continue; } next.set(k, v); }
+      return changed ? next : prev;
+    });
+  }, []);
+  const handleBuildTypeChange = useCallback((t: 'selected' | 'connecting') => {
+    setScheduleBuildType(t);
+    if (t === 'selected') clearInputRoles(); // inputs are connecting-build only
+  }, [clearInputRoles]);
+  const handleExcludeSomeChange = useCallback((v: boolean) => {
+    setScheduleExcludeSome(v);
+    if (!v) clearExcludedRoles();
+  }, [clearExcludedRoles]);
+  // Re-open a saved schedule: rebuild scheduleAssignments from its stored refs
+  // (canonical artifact id → canvas node id `la-<id>`). Nodes present on the
+  // canvas get re-coloured; absent ones still surface as sidebar chips.
+  const loadScheduleRoles = useCallback((
+    targets: Array<{ id: string; type: string; name: string }>,
+    triggers: Array<{ id: string; type: string; name: string }>,
+    excluded: Array<{ id: string; type: string; name: string }>,
+    inputs: Array<{ id: string; type: string; name: string }>,
+  ) => {
+    const next = new Map<string, ScheduleAssignment>();
+    const add = (refs: Array<{ id: string; type: string; name: string }> | undefined, role: ScheduleRole) => {
+      for (const r of (refs || [])) {
+        if (!r?.id) continue;
+        const nodeId = `la-${r.id}`;
+        next.set(nodeId, { id: nodeId, name: r.name, type: r.type, metadata: { _sourceItemId: r.id }, role });
+      }
+    };
+    add(targets, 'target'); add(triggers, 'trigger'); add(excluded, 'excluded'); add(inputs, 'input');
+    setScheduleAssignments(next);
+  }, []);
+  // Stable identity (the sidebar effect depends on it) + a guarded wipe so the
+  // empty-Map case is a no-op state update — without both, the false-on-mount
+  // path loops (fresh callback identity × always-fresh `new Map()`).
+  const handleConfiguringChange = useCallback((v: boolean) => {
+    setScheduleConfiguring(v);
+    if (!v) {
+      setScheduleAssignments(prev => (prev.size === 0 ? prev : new Map()));
+      setScheduleBuildType('selected');
+      setScheduleExcludeSome(false);
+    }
+  }, []);
+
+  // Get color override for a node from color groups (or schedule roles while configuring)
   const getColorOverride = useCallback((nodeId: string): string | null => {
+    if (scheduleConfiguring) return resolveScheduleColor(nodeId, scheduleAssignments, scheduleWillBuild);
     for (const g of colorGroups) {
       if (g.nodeIds.includes(nodeId)) return g.color;
     }
     return null;
-  }, [colorGroups]);
+  }, [scheduleConfiguring, scheduleAssignments, scheduleWillBuild, colorGroups]);
 
   // Get color override for a lineage artifact
   const getLineageColorOverride = useCallback((nodeId: string): string | null => {
+    if (scheduleConfiguring) return resolveScheduleColor(nodeId, scheduleAssignments, scheduleWillBuild);
     const key = `lineage-${nodeId}`;
     for (const g of colorGroups) {
       if (g.nodeIds.includes(key)) return g.color;
     }
     return null;
-  }, [colorGroups]);
+  }, [scheduleConfiguring, scheduleAssignments, scheduleWillBuild, colorGroups]);
 
   // Check if lineage mode is active on any node
   const isAnyLineageActive = nodes.some(n => n.isLineageMode);
@@ -2698,13 +2992,52 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
           {/* Legend — calqued from the Pipeline canvas: always-visible top-right
               pill/panel (PipelineLegend) sharing the same ColorGroup model. */}
           <div className={styles.legendCluster}>
-            <PipelineLegend
-              groups={colorGroups}
-              onChange={setColorGroups}
-              activeGroupId={activeColorGroupId}
-              onActivatePaint={setActiveColorGroupId}
-            />
+            {scheduleConfiguring ? (
+              <PipelineLegend
+                groups={scheduleLegendGroups}
+                onChange={() => {}}
+                activeGroupId={null}
+                onActivatePaint={() => {}}
+                readOnly
+              />
+            ) : (
+              <PipelineLegend
+                groups={colorGroups}
+                onChange={setColorGroups}
+                activeGroupId={activeColorGroupId}
+                onActivatePaint={setActiveColorGroupId}
+              />
+            )}
           </div>
+
+          {/* Schedule role popover — floats under the selected buildable node(s) */}
+          {scheduleConfiguring && (() => {
+            const selIds = new Set<string>(expandSelectionIds || []);
+            if (selectedLineageId) selIds.add(selectedLineageId);
+            const selected = lineageNodes.filter(n => selIds.has(n.id) && schedulableIdSet.has(n.id));
+            if (selected.length === 0) return null;
+            const anchor = selected.find(n => n.id === selectedLineageId) || selected[0];
+            const sx = (anchor.x || 0) * zoom + viewOffset.x;
+            const sy = (anchor.y || 0) * zoom + viewOffset.y + 22 * zoom + 12; // below the card (half-height ~22)
+            const resources: ScheduleResource[] = selected.map(n => ({ id: n.id, name: n.name, type: n.type, metadata: n.metadata }));
+            // Offer a role only when EVERY selected node supports it (a mixed
+            // selection of a target-only + a trigger-only node offers neither).
+            const allCanTarget = selected.every(n => canBeTarget({ type: n.type, metadata: n.metadata }));
+            const allCanTrigger = selected.every(n => canBeTrigger({ type: n.type, metadata: n.metadata }));
+            // Input shares the target's nature (canBeInput === canBeTarget); only
+            // offered in a connecting build.
+            return (
+              <ScheduleRolePopover
+                x={sx} y={sy} count={selected.length}
+                currentRole={scheduleAssignments.get(anchor.id)?.role || null}
+                canTarget={allCanTarget} canTrigger={allCanTrigger}
+                canInput={allCanTarget && scheduleBuildType === 'connecting'}
+                canExclude={allCanTarget && scheduleExcludeSome}
+                onAssign={role => assignScheduleRole(resources, role)}
+                onClear={() => clearScheduleRole(resources.map(r => r.id))}
+              />
+            );
+          })()}
           {/* Paint mode indicator */}
           {activeColorGroupId && (() => {
             const activeGroup = colorGroups.find(g => g.id === activeColorGroupId);
@@ -2721,8 +3054,11 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
             );
           })()}
           <div className={styles.zoomControls}>
-            <button className={`${styles.zoomBtn} ${lineageSidebarOpen ? styles.zoomBtnActive : ''}`} title="Data Lineage" onClick={() => setLineageSidebarOpen(p => !p)}>
+            <button className={`${styles.zoomBtn} ${lineageSidebarOpen ? styles.zoomBtnActive : ''}`} title="Data Lineage" onClick={() => setLineageSidebarOpen(p => { const next = !p; if (next) setSchedulesSidebarOpen(false); return next; })}>
               {renderIconByName('data-lineage', 15, lineageSidebarOpen ? '#2d72d2' : 'currentColor')}
+            </button>
+            <button className={`${styles.zoomBtn} ${schedulesSidebarOpen ? styles.zoomBtnActive : ''}`} title="Schedules" onClick={() => setSchedulesSidebarOpen(p => { const next = !p; if (next) setLineageSidebarOpen(false); return next; })}>
+              {renderIconByName('timeline-events', 15, schedulesSidebarOpen ? '#2d72d2' : 'currentColor')}
             </button>
             <div className={styles.zoomDivider} />
             <button className={styles.zoomBtn} title="Fit" onClick={handleFitView}><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 6V3a1 1 0 011-1h3M10 2h3a1 1 0 011 1v3M14 10v3a1 1 0 01-1 1h-3M6 14H3a1 1 0 01-1-1v-3" /></svg></button>
@@ -2732,6 +3068,35 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
         </div>
 
         <LineageSidebar open={lineageSidebarOpen} onClose={() => setLineageSidebarOpen(false)} userId={userId} onSelectItem={handleLineageSelect} />
+
+        <SchedulesSidebar
+          open={schedulesSidebarOpen}
+          onClose={() => setSchedulesSidebarOpen(false)}
+          userId={userId}
+          selectedNode={(() => {
+            const la = lineageNodes.find(n => n.id === selectedLineageId);
+            if (la) return { id: la.id, name: la.name, type: la.type, metadata: la.metadata };
+            const gn = nodes.find(n => n.id === selectedNodeId);
+            return gn ? { id: gn.id, name: gn.label, type: 'node', metadata: gn.properties } : null;
+          })()}
+          targetResources={scheduleTargets}
+          triggerResources={scheduleTriggers}
+          excludedResources={scheduleExcluded}
+          inputResources={scheduleInputs}
+          willBuildResources={scheduleWillBuildResources}
+          onAddRole={(role, resource) => assignScheduleRole([resource], role)}
+          onRemoveRole={(id) => clearScheduleRole([id])}
+          onConfiguringChange={handleConfiguringChange}
+          buildType={scheduleBuildType}
+          onBuildTypeChange={handleBuildTypeChange}
+          excludeSome={scheduleExcludeSome}
+          onExcludeSomeChange={handleExcludeSomeChange}
+          onLoadRoles={loadScheduleRoles}
+          graphFileId={fileId}
+          offGraphResources={scheduleOffGraphResources}
+          onAddMissingToGraph={handleAddMissingToGraph}
+          autoStartNew={!!scheduleSeed?.artifactId}
+        />
       </div>
 
       {showAddModal && <AddObjectsModal userId={userId} onClose={() => setShowAddModal(false)} onAdd={handleAddObjects} />}

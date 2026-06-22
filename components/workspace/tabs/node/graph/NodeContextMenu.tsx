@@ -586,7 +586,15 @@ export function ArtifactContextMenu({ x, y, artifactName, artifactType, onClose,
   const pos = useMenuPosition(ref, x, y);
   useOutsideClick(ref, onClose);
 
-  const typeLabel = artifactType === 'credential' ? 'Source' : artifactType === 'sync' ? 'Sync' : artifactType === 'dataset' ? 'Dataset' : artifactType === 'mapping' ? 'Mapping' : artifactType === 'link_type' ? 'Link Type' : 'Object Type';
+  const ARTIFACT_TYPE_LABELS: Record<string, string> = {
+    credential: 'Source', sync: 'Sync', dataset: 'Dataset', mapping: 'Mapping',
+    link_type: 'Link Type', object_type: 'Object Type',
+    media_set: 'Media Set', unstructured_dataset: 'Unstructured Dataset', table_export: 'Table Export',
+  };
+  // Humanise any unmapped type (e.g. training_run → "Training Run") instead of
+  // silently mislabelling it "Object Type".
+  const typeLabel = ARTIFACT_TYPE_LABELS[artifactType]
+    || artifactType.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 
   return (
     <div ref={ref} style={getMenuStyle(pos)}>

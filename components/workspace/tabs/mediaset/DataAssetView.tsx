@@ -35,6 +35,7 @@ import { checkArtifactNameAvailable } from '@/lib/projects/nameAvailability';
 import { buildArtifactRid } from '@/lib/projects/artifactRid';
 import MediaThumbnail from './MediaThumbnail';
 import MediaLightbox from './MediaLightbox';
+import UploadSummaryModal, { type UploadFileResult } from './UploadSummaryModal';
 import CellContextMenu from './CellContextMenu';
 import SqlConsoleDock from './SqlConsoleDock';
 import ColumnContextMenu, { type ColumnMenuAction } from './ColumnContextMenu';
@@ -259,6 +260,9 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
   const [sideTab, setSideTab] = useState<'about' | 'columns'>('about'); // unstructured only
   const [importOpen, setImportOpen] = useState(false);
   const [reload, setReload] = useState(0);
+  const [uploadSummary, setUploadSummary] = useState<
+    { results: UploadFileResult[]; submitted: number; uploaded: number; failed: number } | null
+  >(null);
   const [autoApplyTried, setAutoApplyTried] = useState(false);
   // ── Keyset pagination (Datasets-tab parity) ──
   // A dataset can hold millions of rows, so the grid loads one page at a time
@@ -293,11 +297,16 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
     list.forEach((f) => fd.append('file', f));
     try {
       const r = await fetch('/api/projects/media-set/append', { method: 'POST', body: fd });
-      if (!r.ok) throw new Error();
-      toast.success(importType === 'snapshot'
-        ? `Replaced content · ${list.length} file${list.length === 1 ? '' : 's'}`
-        : `Imported ${list.length} file${list.length === 1 ? '' : 's'}`);
-      setReload((n) => n + 1);
+      const json = await r.json().catch(() => null);
+      if (!r.ok || !json) { toast.error(json?.message || 'Failed to import files'); return; }
+      // Foundry-style per-file outcome (schema mismatches surface here).
+      setUploadSummary({
+        results: json.results || [],
+        submitted: json.submitted ?? list.length,
+        uploaded: json.uploaded ?? 0,
+        failed: json.failed ?? 0,
+      });
+      if ((json.uploaded ?? 0) > 0) setReload((n) => n + 1);
     } catch {
       toast.error('Failed to import files');
     }
@@ -913,7 +922,7 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
             ) : error ? (
               <div style={emptyState}>{renderIconByName(cfg.icon, 28, 'var(--ws-text-quaternary)')}<div>{error}</div></div>
             ) : items.length === 0 ? (
-              <div style={emptyState}>{renderIconByName(cfg.icon, 28, 'var(--ws-text-quaternary)')}<div>No items in this {cfg.noun} yet.</div></div>
+              <EmptyMediaState icon={cfg.icon} noun={cfg.noun} onFiles={(f) => appendFiles(f, 'update')} />
             ) : viewMode === 'grid' ? (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, padding: 16, alignContent: 'flex-start' }}>
                 {items.map((it, i) => {
@@ -1011,6 +1020,15 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
           onStagedImport={({ files, importType }) => { setImportOpen(false); appendFiles(files, importType); }}
         />
       )}
+      {uploadSummary && (
+        <UploadSummaryModal
+          results={uploadSummary.results}
+          submitted={uploadSummary.submitted}
+          uploaded={uploadSummary.uploaded}
+          failed={uploadSummary.failed}
+          onClose={() => setUploadSummary(null)}
+        />
+      )}
       {moving && fileId && (
         <MoveArtifactModal userId={user?.id || ''} fileId={fileId} name={name} fileType={cfg.fileType} onClose={() => setMoving(false)} />
       )}
@@ -1058,6 +1076,57 @@ const emptyState: React.CSSProperties = {
   display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
   gap: 10, height: '100%', color: 'var(--ws-text-tertiary)', fontSize: 13,
 };
+
+// Empty-state for a media set / file-backed dataset with no items: our family
+// glyph + a drag-and-drop zone that imports straight from the user's machine
+// (reuses the append flow, so files land as real items).
+function EmptyMediaState({
+  icon, noun, onFiles,
+}: {
+  icon: string;
+  noun: string;
+  onFiles: (files: FileList | File[]) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const depth = useRef(0);
+  return (
+    <div style={{ ...emptyState, gap: 14 }}>
+      {renderIconByName(icon, 36, 'var(--ws-text-quaternary)')}
+      <div style={{ textAlign: 'center' }}>
+        <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--ws-text-secondary)' }}>Empty {noun}</div>
+        <div style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', marginTop: 2 }}>Start by adding data.</div>
+      </div>
+      <div
+        onClick={() => inputRef.current?.click()}
+        onDragEnter={(e) => { e.preventDefault(); depth.current += 1; setDragging(true); }}
+        onDragOver={(e) => e.preventDefault()}
+        onDragLeave={(e) => { e.preventDefault(); depth.current -= 1; if (depth.current <= 0) { depth.current = 0; setDragging(false); } }}
+        onDrop={(e) => {
+          e.preventDefault(); depth.current = 0; setDragging(false);
+          if (e.dataTransfer.files?.length) onFiles(e.dataTransfer.files);
+        }}
+        style={{
+          marginTop: 4, width: 420, maxWidth: '80%', padding: '26px 20px', cursor: 'pointer',
+          border: `1.5px dashed ${dragging ? '#2d72d2' : 'var(--ws-border-strong)'}`,
+          borderRadius: 8, background: dragging ? 'rgba(45,114,210,.06)' : 'transparent',
+          textAlign: 'center', fontSize: 13, color: 'var(--ws-text-secondary)',
+          transition: 'border-color .12s, background .12s',
+        }}
+      >
+        Drop files here or{' '}
+        <span style={{ color: '#2d72d2', fontWeight: 500 }}>choose from your computer.</span>
+        <input
+          ref={inputRef}
+          type="file"
+          multiple
+          style={{ display: 'none' }}
+          onChange={(e) => { if (e.target.files?.length) onFiles(e.target.files); e.target.value = ''; }}
+        />
+      </div>
+    </div>
+  );
+}
 const thStyle: React.CSSProperties = {
   position: 'sticky', top: 0, textAlign: 'left', padding: '8px 12px', fontWeight: 600,
   background: 'var(--ws-bg-elevated)', borderBottom: LINE, whiteSpace: 'nowrap',

@@ -25,11 +25,14 @@ interface Props {
   onChange: (groups: ColorGroup[]) => void;
   activeGroupId: string | null;
   onActivatePaint: (groupId: string | null) => void;
+  /** Read-only mode: fixed rows with derived counts (e.g. schedule roles).
+   *  Hides the per-row edit + "Add color" affordances and disables painting. */
+  readOnly?: boolean;
 }
 
 type PickerTarget = { mode: 'create' } | { mode: 'edit'; id: string };
 
-export default function PipelineLegend({ groups, onChange, activeGroupId, onActivatePaint }: Props) {
+export default function PipelineLegend({ groups, onChange, activeGroupId, onActivatePaint, readOnly = false }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [picker, setPicker] = useState<PickerTarget | null>(null);
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
@@ -120,6 +123,18 @@ export default function PipelineLegend({ groups, onChange, activeGroupId, onActi
       <div className={styles.body}>
         {groups.map((g) => {
           const active = activeGroupId === g.id;
+          // Read-only (schedule roles): static row, no paint/edit affordances.
+          if (readOnly) {
+            return (
+              <div key={g.id} className={styles.chip}>
+                <div className={styles.chipMain} style={{ cursor: 'default' }}>
+                  <span className={styles.chipSwatch} style={{ background: g.color }} />
+                  <span className={styles.chipName}>{g.name}</span>
+                  <span className={styles.chipCount}>({g.nodeIds.length})</span>
+                </div>
+              </div>
+            );
+          }
           return (
             <div key={g.id} className={`${styles.chip} ${active ? styles.chipActive : ''}`}>
               <button
@@ -144,10 +159,12 @@ export default function PipelineLegend({ groups, onChange, activeGroupId, onActi
             </div>
           );
         })}
-        <button type="button" className={styles.addBtn} onClick={(e) => openPicker({ mode: 'create' }, e)}>
-          <Plus size={13} />
-          <span>Add color</span>
-        </button>
+        {!readOnly && (
+          <button type="button" className={styles.addBtn} onClick={(e) => openPicker({ mode: 'create' }, e)}>
+            <Plus size={13} />
+            <span>Add color</span>
+          </button>
+        )}
       </div>
       {pickerPopover}
     </div>

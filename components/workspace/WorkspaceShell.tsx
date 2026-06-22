@@ -220,7 +220,7 @@ export type RecentIconType =
   | 'source' | 'object' | 'link' | 'app' | 'graph' | 'lineage'
   | 'workflow' | 'search' | 'settings' | 'model'
   | 'studio' | 'object_type' | 'action_type'
-  | 'dashboard' | 'page' | 'dataset_tab' | 'pipeline';
+  | 'dashboard' | 'page' | 'dataset_tab' | 'pipeline' | 'table_export';
 // NB: `'twin'` was removed in 2026-04 — the legacy Twin tab is gone.
 // `'graph'` now represents an instance of the new Graphs feature (blue
 // bp graph icon), and `'lineage'` represents the Canvas / lineage editor
@@ -416,7 +416,7 @@ const RECENT_ICON_MAP: Record<string, string> = {
   graph: 'graph', lineage: 'data-lineage',
   search: 'search', model: 'cube', settings: 'cog',
   studio: 'layers', dashboard: 'timeline-area-chart',
-  page: 'page-layout', dataset_tab: 'th', pipeline: 'flow-branch',
+  page: 'page-layout', dataset_tab: 'th', pipeline: 'flow-branch', table_export: 'cloud-upload',
 };
 
 export function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconType: RecentIconType; iconName?: string; color: string; size?: number }) {
@@ -428,6 +428,8 @@ export function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconT
   // console orange glyph regardless of any stored colour, matching FileTypeIcon.
   if (iconType === 'source') return <BpIcon name="data-cloud" size={size} color="var(--ws-text-tertiary, #8b949e)" />;
   if (iconType === 'notebook') return <BpIcon name="console" size={size} color="#F37726" />;
+  // Canonical table_export glyph — same as FileTypeIcon (cloud-upload / grey).
+  if (iconType === 'table_export') return <BpIcon name="cloud-upload" size={size} color="var(--ws-text-tertiary, #8b949e)" />;
   // If a custom iconName is provided (e.g. object with its type icon), use it
   if (iconName) return <BpIcon name={iconName} size={size} color={color} />;
   const bpName = RECENT_ICON_MAP[iconType] || 'document';
@@ -446,6 +448,7 @@ export const RECENT_COLORS: Partial<Record<RecentIconType, string>> = {
   dashboard: '#7c3aed',
   page: '#2d72d2',
   pipeline: '#3b82f6',
+  table_export: '#8b949e',
 };
 
 // ─────────────────────────────────────────────────────────────────
@@ -824,9 +827,9 @@ function ToolRail({
   const Label = ({ text }: { text: string }) => { if (!expanded) return null; return <div style={{ fontSize: 9.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'rgba(255,255,255,0.2)', padding: '8px 18px 4px', userSelect: 'none' }}>{text}</div>; };
 
   return (
-    <aside style={{ width: railW, height: '100vh', position: 'fixed', top: 0, left: 0, display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', justifyContent: 'space-between', padding: '10px 0 12px', zIndex: 200, background: 'linear-gradient(180deg, #2d2d2f 0%, #28282a 100%)', borderRight: '1px solid rgba(255,255,255,0.07)', boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.04)', transition: `width 0.25s ${EASE}`, overflow: 'hidden' }}>
+    <aside style={{ width: railW, height: '100vh', position: 'fixed', top: 0, left: 0, display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', justifyContent: 'space-between', padding: '10px 0 12px', zIndex: 200, background: 'linear-gradient(180deg, #363a42 0%, #2c2f36 100%)', borderRight: '1px solid rgba(255,255,255,0.07)', boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.04)', transition: `width 0.25s ${EASE}`, overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: expanded ? 'center' : 'center', flexDirection: expanded ? 'row' : 'column', gap: expanded ? 10 : 0, padding: expanded ? '4px 16px 0' : '4px 0 0', marginBottom: 4 }}>
-        <div style={{ width: 32, height: 32, flexShrink: 0 }}><img src="/icons/node.png" alt="Node" style={{ width: '100%', height: '100%', objectFit: 'contain' }} /></div>
+        <div style={{ width: 36, height: 36, flexShrink: 0 }}><img src="/icons/node-mark.png" alt="Node" style={{ width: '100%', height: '100%', objectFit: 'contain' }} /></div>
       </div>
       <Div />
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', gap: 2, flex: 1, paddingTop: 4, overflowY: 'auto', overflowX: 'hidden' }}>

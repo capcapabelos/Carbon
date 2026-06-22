@@ -42,6 +42,15 @@ export const QUEUE_NAMES = {
   // progresses tasks JSONB on `deployed_pipelines` and publishes
   // updates to Redis channel `deploy:<deploymentId>` for SSE.
   PIPELINE_DEPLOY: 'pipeline-deploy',
+  // Table export (execution engine) — POST /api/table-exports/run enqueues;
+  // table-export-worker writes the dataset to the external destination table
+  // per export_mode and progresses `table_export_runs.status`.
+  TABLE_EXPORT: 'table-export',
+  // Schedule execution engine — the engine's OWN orchestration queue. Time
+  // triggers add repeatable jobs here; manual/update add one-off jobs. The
+  // schedule-run worker resolves the build set from lineage and dispatches to
+  // existing build queues; canonical run state lives in `schedule_runs`.
+  SCHEDULE_RUN: 'schedule-run',
 } as const;
 
 export enum JobPriority { CRITICAL = 1, HIGH = 2, NORMAL = 3, LOW = 4 }
@@ -75,10 +84,22 @@ const mlTrainingQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.
 // Pipeline deploy queue — same reasoning as ML: long-running runs whose canonical state lives in `deployed_pipelines.status`. attempts:1 so a BullMQ retry doesn't spawn a second materialisation against the same outputs (would create duplicate datasets). Failed deploys land as status='failed' with `error_message` filled in; replay via the UI (the user clicks Deploy again).
 const pipelineDeployQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.PIPELINE_DEPLOY), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.PIPELINE_DEPLOY).defaultJobOptions, attempts: 1, backoff: { type: 'fixed', delay: 5000 }, priority: JobPriority.HIGH, removeOnComplete: { age: 24 * 3600, count: 500 }, removeOnFail: { age: 7 * 24 * 3600, count: 500 } } };
 
+// Table export queue — same reasoning as ML/deploy: a Run's canonical state
+// lives in `table_export_runs.status`, so attempts:1 prevents a BullMQ retry
+// from re-writing the destination (which could duplicate rows). Failed runs
+// surface as status='failed' with a structured error; the user re-runs.
+const tableExportQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.TABLE_EXPORT), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.TABLE_EXPORT).defaultJobOptions, attempts: 1, backoff: { type: 'fixed', delay: 5000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 24 * 3600, count: 500 }, removeOnFail: { age: 7 * 24 * 3600, count: 500 } } };
+
+// Schedule-run queue — orchestration job whose canonical state lives in
+// `schedule_runs.status`. attempts:1 matches the ML/deploy/table-export
+// siblings: a BullMQ retry could re-dispatch child builds against the same
+// targets. Time triggers self-heal on the next tick; manual re-fires via the API.
+const scheduleRunQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.SCHEDULE_RUN), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.SCHEDULE_RUN).defaultJobOptions, attempts: 1, backoff: { type: 'fixed', delay: 5000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 24 * 3600, count: 500 }, removeOnFail: { age: 7 * 24 * 3600, count: 500 } } };
+
 // QUEUE SINGLETONS
 let outlookWebhooksQueue: Queue | null = null; let persistenceQueue: Queue | null = null; let dataIngestionQueue: Queue | null = null; let workflowExecutionQueue: Queue | null = null; let profileSyncQueue: Queue | null = null; let hubspotPollingQueue: Queue | null = null;
 // let positionIngestionQueue: Queue | null = null; // no borrar
-let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null; let canvasWorkflowExecutionQueue: Queue | null = null; let graphImportQueue: Queue | null = null; let actionTypeExecutionQueue: Queue | null = null; let chainDispatchQueue: Queue | null = null; let mlTrainingQueue: Queue | null = null; let pipelineDeployQueue: Queue | null = null;
+let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null; let canvasWorkflowExecutionQueue: Queue | null = null; let graphImportQueue: Queue | null = null; let actionTypeExecutionQueue: Queue | null = null; let chainDispatchQueue: Queue | null = null; let mlTrainingQueue: Queue | null = null; let pipelineDeployQueue: Queue | null = null; let tableExportQueue: Queue | null = null; let scheduleRunQueue: Queue | null = null;
 
 // QUEUE GETTERS
 export const getProfileSyncQueue = (): Queue => { if (!profileSyncQueue) { profileSyncQueue = new Queue(QUEUE_NAMES.PROFILE_SYNC, profileSyncQueueConfig); profileSyncQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue initialized'); } return profileSyncQueue; };
@@ -102,6 +123,8 @@ export const getActionTypeExecutionQueue = (): Queue => { if (!actionTypeExecuti
 export const getChainDispatchQueue = (): Queue => { if (!chainDispatchQueue) { chainDispatchQueue = new Queue(QUEUE_NAMES.CHAIN_DISPATCH, chainDispatchQueueConfig); chainDispatchQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.CHAIN_DISPATCH }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.CHAIN_DISPATCH }, 'Queue initialized (Chain Dispatch)'); } return chainDispatchQueue; };
 export const getMLTrainingQueue = (): Queue => { if (!mlTrainingQueue) { mlTrainingQueue = new Queue(QUEUE_NAMES.ML_TRAINING, mlTrainingQueueConfig); mlTrainingQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.ML_TRAINING }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.ML_TRAINING }, 'Queue initialized (ML Training)'); } return mlTrainingQueue; };
 export const getPipelineDeployQueue = (): Queue => { if (!pipelineDeployQueue) { pipelineDeployQueue = new Queue(QUEUE_NAMES.PIPELINE_DEPLOY, pipelineDeployQueueConfig); pipelineDeployQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.PIPELINE_DEPLOY }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.PIPELINE_DEPLOY }, 'Queue initialized (Pipeline Deploy)'); } return pipelineDeployQueue; };
+export const getTableExportQueue = (): Queue => { if (!tableExportQueue) { tableExportQueue = new Queue(QUEUE_NAMES.TABLE_EXPORT, tableExportQueueConfig); tableExportQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.TABLE_EXPORT }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.TABLE_EXPORT }, 'Queue initialized (Table Export)'); } return tableExportQueue; };
+export const getScheduleRunQueue = (): Queue => { if (!scheduleRunQueue) { scheduleRunQueue = new Queue(QUEUE_NAMES.SCHEDULE_RUN, scheduleRunQueueConfig); scheduleRunQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.SCHEDULE_RUN }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.SCHEDULE_RUN }, 'Queue initialized (Schedule Run)'); } return scheduleRunQueue; };
 
 // AGGREGATE
 export const getAllQueues = (): Queue[] => [
@@ -115,6 +138,8 @@ export const getAllQueues = (): Queue[] => [
   getActionTypeExecutionQueue(),
   getMLTrainingQueue(),
   getPipelineDeployQueue(),
+  getTableExportQueue(),
+  getScheduleRunQueue(),
 ];
 
 export const closeAllQueues = async (): Promise<void> => {
@@ -127,7 +152,7 @@ export const closeAllQueues = async (): Promise<void> => {
     neo4jSyncQueue, digitalTwinQueue,
     studioDigestQueue, studioTrainingPairsQueue, studioTrainingStatusQueue,
     canvasWorkflowExecutionQueue, graphImportQueue, actionTypeExecutionQueue,
-    mlTrainingQueue, pipelineDeployQueue,
+    mlTrainingQueue, pipelineDeployQueue, tableExportQueue, scheduleRunQueue,
   ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
@@ -145,7 +170,7 @@ export const closeAllQueues = async (): Promise<void> => {
   studioDigestQueue = null; studioTrainingPairsQueue = null; studioTrainingStatusQueue = null;
   canvasWorkflowExecutionQueue = null; graphImportQueue = null;
   actionTypeExecutionQueue = null; mlTrainingQueue = null;
-  pipelineDeployQueue = null;
+  pipelineDeployQueue = null; tableExportQueue = null; scheduleRunQueue = null;
 };
 
 const getQueueMap = (): Record<string, () => Queue> => ({
@@ -167,6 +192,8 @@ const getQueueMap = (): Record<string, () => Queue> => ({
   [QUEUE_NAMES.ACTION_TYPE_EXECUTION]: getActionTypeExecutionQueue,
   [QUEUE_NAMES.ML_TRAINING]: getMLTrainingQueue,
   [QUEUE_NAMES.PIPELINE_DEPLOY]: getPipelineDeployQueue,
+  [QUEUE_NAMES.TABLE_EXPORT]: getTableExportQueue,
+  [QUEUE_NAMES.SCHEDULE_RUN]: getScheduleRunQueue,
 });
 
 export const getQueueMetrics = async (queueName: string): Promise<Record<string, number>> => {

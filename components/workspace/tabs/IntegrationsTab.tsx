@@ -21,6 +21,8 @@ interface IntNavState {
   detailTab?: string | null;
   /** Deep-link only: auto-focus this sync (its project_files id) in Edit syncs. */
   focusSyncId?: string | null;
+  /** Deep-link only: open this table export's detail view (its project_files id). */
+  openExportFileId?: string | null;
 }
 
 function saveIntNav(state: IntNavState) {
@@ -40,19 +42,20 @@ function restoreIntNav(): IntNavState | null {
 /** Public deep-link helper: writes the IntegrationsTab session state so that
  *  the next time the tab mounts it lands directly on the requested view.
  *  Callers should call this BEFORE navigating to type:'integrations'. */
-export function prepareIntegrationsDeepLink(state: { activeView: string; integrationId?: string | null; credentialId?: string | null; detailTab?: string | null; focusSyncId?: string | null }) {
+export function prepareIntegrationsDeepLink(state: { activeView: string; integrationId?: string | null; credentialId?: string | null; detailTab?: string | null; focusSyncId?: string | null; openExportFileId?: string | null }) {
   saveIntNav({
     activeView: state.activeView,
     integrationId: state.integrationId ?? null,
     credentialId: state.credentialId ?? null,
     detailTab: state.detailTab ?? null,
     focusSyncId: state.focusSyncId ?? null,
+    openExportFileId: state.openExportFileId ?? null,
   });
 }
 
 export default function IntegrationsTab() {
   const saved = useRef(restoreIntNav());
-  const { navigateTo } = useWorkspace();
+  const { navigateTo, currentView } = useWorkspace();
 
   // "Subir datos estáticos" overview card. Mirrors the Training Studio
   // "Create a pipeline" hand-off — minus the model: jump to Pipeline Builder
@@ -93,7 +96,22 @@ export default function IntegrationsTab() {
     saveIntNav({ activeView: view, integrationId: integrationId || null, credentialId: credentialId || null });
   }, []);
 
-  const initial = isOAuthReturn.current ? null : saved.current;
+  // A recent / deep-link can carry the export deep-link directly in nav.deepState
+  // (e.g. clicking a table_export recent) — land on the export detail rather than
+  // the persisted session state.
+  const dsLink = (currentView as any)?.deepState;
+  const initial = isOAuthReturn.current
+    ? null
+    : (dsLink?.openExportFileId
+        ? {
+            activeView: dsLink.activeView || 'source-detail',
+            integrationId: dsLink.integrationId ?? null,
+            credentialId: dsLink.credentialId ?? null,
+            detailTab: dsLink.detailTab ?? null,
+            focusSyncId: dsLink.focusSyncId ?? null,
+            openExportFileId: dsLink.openExportFileId,
+          }
+        : saved.current);
 
   return (
     <div style={{ height: '100%', overflow: 'auto' }}>
@@ -103,6 +121,7 @@ export default function IntegrationsTab() {
         initialCredentialId={initial?.credentialId}
         initialDetailTab={initial?.detailTab}
         initialFocusSyncId={initial?.focusSyncId}
+        initialOpenExportFileId={initial?.openExportFileId}
         onViewChange={handleViewChange}
         onUploadStatic={handleUploadStatic}
         onGenerateTestData={handleGenerateTestData}

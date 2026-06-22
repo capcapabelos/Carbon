@@ -24,7 +24,7 @@ export interface NewItemAction {
     | 'folder' | 'file' | 'link' | 'dataset' | 'notebook' | 'upload' | 'page'
     | 'object_type' | 'action_type' | 'shared_property' | 'link_type'
     | 'source' | 'pipeline' | 'lineage' | 'graph' | 'map' | 'dashboard'
-    | 'trained_model' | 'fine_tuned_model';
+    | 'media_set' | 'trained_model' | 'fine_tuned_model';
   name?: string;
   url?: string;
 }
@@ -105,6 +105,12 @@ const ITEMS: DropdownItem[] = [
     desc: 'Create or import a structured dataset.',
     category: ['all', 'data', 'models'],
     action: 'dataset',
+  },
+  {
+    id: 'media_set', icon: 'media_set', name: 'Media set',
+    desc: 'Upload media files into a new media set in Node.',
+    category: ['all', 'data'],
+    action: 'media_set',
   },
   {
     id: 'pipeline', icon: 'pipeline', name: 'Pipeline builder',

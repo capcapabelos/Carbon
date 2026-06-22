@@ -886,7 +886,7 @@ async function handlePOST(request: NextRequest) {
     return NextResponse.json({ error: 'projectId, name, fileType required' }, { status: 400 });
   }
 
-const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'object_type', 'object', 'graph', 'lineage', 'training_run', 'trained_model', 'workflow', 'dashboard', 'link_type', 'action_type', 'shared_property', 'knowledge', 'source', 'sync', 'pipeline', 'transform_path', 'map', 'media_set', 'unstructured_dataset'];
+const validTypes = ['folder', 'file', 'dataset', 'page', 'link', 'notebook', 'object_type', 'object', 'graph', 'lineage', 'training_run', 'trained_model', 'workflow', 'dashboard', 'link_type', 'action_type', 'shared_property', 'knowledge', 'source', 'sync', 'pipeline', 'transform_path', 'map', 'media_set', 'unstructured_dataset', 'table_export'];
   if (!validTypes.includes(fileType)) {
     return NextResponse.json({ error: `Invalid fileType. Must be: ${validTypes.join(', ')}` }, { status: 400 });
   }
