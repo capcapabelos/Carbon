@@ -7,7 +7,7 @@
 -- repeatable is removed while paused, the manual-run endpoint refuses, and the
 -- worker skips it defensively. In-progress runs continue to completion.
 --
--- Idempotent. Rollback: ALTER TABLE public.schedules DROP COLUMN IF EXISTS paused;
+-- Idempotent. Rollback: ALTER TABLE public.schedules DROP COLUMN IF EXISTS .paused;
 -- ═══════════════════════════════════════════════════════════════════
 
 ALTER TABLE public.schedules
