@@ -21,6 +21,7 @@ import RawPreviewModal from './RawPreviewModal';
 import SchemaTableView from './SchemaTableView';
 import DatasetImpactPanel from './DatasetImpactPanel';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
+import SchemaColumnList from '@/components/shared/SchemaColumnList';
 
 // ============================================================================
 // PAGINATION CONSTANTS
@@ -69,6 +70,7 @@ interface ColumnDef {
   name: string;
   type: string;
   nullable?: boolean;
+  isPrimaryKey?: boolean;
 }
 
 interface DatasetRow {
@@ -561,16 +563,10 @@ export default function DatasetDetailView({
                 )}
 
                 {sidebarTab === 'columns' && (
-                  columns.length === 0 ? (
-                    <span className={styles.dsSidebarSectionBody}>No columns detected. Run a sync to populate schema.</span>
-                  ) : (
-                    columns.map((col, i) => (
-                      <div key={i} className={styles.colListItem}>
-                        <span className={styles.colListName}>{col.name}</span>
-                        <span className={styles.colListType}>{col.type}</span>
-                      </div>
-                    ))
-                  )
+                  <SchemaColumnList
+                    columns={dsRecord?.schema ?? []}
+                    emptyText="No columns detected. Run a sync to populate schema."
+                  />
                 )}
 
                 {sidebarTab === 'schedules' && (
@@ -882,30 +878,11 @@ export default function DatasetDetailView({
               {detailSection === 'schema' && (
                 <div style={{ maxWidth: 800 }}>
                   <h3 style={{ fontSize: 16, fontWeight: 600, margin: '0 0 20px' }}>Schema</h3>
-                  {dsRecord?.schema && dsRecord.schema.length > 0 ? (
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                      <thead>
-                        <tr style={{ borderBottom: '2px solid var(--ws-border-light)', textAlign: 'left' }}>
-                          <th style={{ padding: '8px 12px', fontWeight: 600, color: 'var(--ws-text-secondary)', width: 40 }}>#</th>
-                          <th style={{ padding: '8px 12px', fontWeight: 600, color: 'var(--ws-text-secondary)' }}>Column</th>
-                          <th style={{ padding: '8px 12px', fontWeight: 600, color: 'var(--ws-text-secondary)' }}>Type</th>
-                          <th style={{ padding: '8px 12px', fontWeight: 600, color: 'var(--ws-text-secondary)' }}>Nullable</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {dsRecord.schema.map((col, i) => (
-                          <tr key={i} style={{ borderBottom: '1px solid var(--ws-border)' }}>
-                            <td style={{ padding: '8px 12px', color: 'var(--ws-text-tertiary)' }}>{i + 1}</td>
-                            <td style={{ padding: '8px 12px', fontWeight: 500 }}>{col.name}</td>
-                            <td style={{ padding: '8px 12px', fontFamily: 'monospace', fontSize: 12, color: 'var(--ws-text-secondary)' }}>{col.type}</td>
-                            <td style={{ padding: '8px 12px', color: 'var(--ws-text-secondary)' }}>{col.nullable ? 'yes' : 'no'}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  ) : (
-                    <p style={{ color: 'var(--ws-text-tertiary)', fontSize: 13 }}>No schema available. Run a sync to populate.</p>
-                  )}
+                  <SchemaColumnList
+                    columns={dsRecord?.schema ?? []}
+                    showExpand
+                    emptyText="No schema available. Run a sync to populate."
+                  />
                 </div>
               )}
 

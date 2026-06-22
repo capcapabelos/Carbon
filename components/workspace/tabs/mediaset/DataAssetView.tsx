@@ -14,8 +14,9 @@ import { createPortal } from 'react-dom';
 import { useUser } from '@clerk/nextjs';
 import { toast } from 'sonner';
 import { useDarkMode } from '@/context/DarkModeContext';
-import { renderIconByName, renderDataTypeIcon, getTypeLabel } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
-import { PK_GOLD } from '@/components/workspace/tabs/modelmanager/objecttype/PropertyRoleBadges';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import SchemaColumnList from '@/components/shared/SchemaColumnList';
+import TypeBadge from '@/components/workspace/shared/TypeBadge';
 import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import ArtifactBreadcrumb from '@/components/workspace/shared/ArtifactBreadcrumb';
 import AppMenuBar from '@/components/workspace/shared/AppMenuBar';
@@ -776,33 +777,11 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
             )}
 
             {cfg.tabular && sideTab === 'columns' ? (
-              schemaApplied && appliedSchema.length ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 7, padding: '8px 0' }}>
-                  {appliedSchema.map((c) => (
-                    <div key={c.name} style={{ border: LINE, borderRadius: 6, padding: '8px 10px', background: 'var(--ws-bg-elevated)' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span style={{ color: 'var(--ws-text-tertiary)', fontSize: 9, lineHeight: 1, flexShrink: 0 }}>▸</span>
-                        <span style={{ display: 'inline-flex', flexShrink: 0 }}>{renderDataTypeIcon(c.type, 15)}</span>
-                        <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600, color: 'var(--ws-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={c.name}>{c.name}</span>
-                        <span style={{ color: 'var(--ws-text-quaternary)', display: 'inline-flex', flexShrink: 0 }}>{renderIconByName('maximize', 13, 'currentColor')}</span>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 4, paddingLeft: 18 }}>
-                        <span style={{ display: 'inline-flex' }}>{renderDataTypeIcon(c.type, 12, 'var(--ws-text-tertiary)')}</span>
-                        <span style={{ fontSize: 11.5, color: 'var(--ws-text-tertiary)' }}>{(c.type || 'string').toLowerCase()}</span>
-                        {c.isPrimaryKey && (
-                          <span title="Primary key" style={{ marginLeft: 'auto', display: 'inline-flex', flexShrink: 0 }}>
-                            {renderIconByName('key', 12, PK_GOLD)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div style={{ fontSize: 12.5, color: 'var(--ws-text-tertiary)', padding: '10px 0' }}>
-                  No schema — this dataset has no columns to infer.
-                </div>
-              )
+              <SchemaColumnList
+                columns={schemaApplied ? appliedSchema : []}
+                showExpand
+                emptyText="No schema — this dataset has no columns to infer."
+              />
             ) : (
             <>
             {/* A media set has no switcher above, so it keeps a rule to set the
@@ -969,7 +948,7 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
                 <thead>
                   <tr>
                     <th style={thStyle}>#</th>
-                    {COLUMNS.map((c) => <th key={c.name} style={thStyle}>{c.name}<span style={{ marginLeft: 6, fontSize: 9.5, opacity: 0.6, fontFamily: 'monospace', display: 'inline-flex', alignItems: 'center', gap: 3 }}>{renderDataTypeIcon(c.type, 11, 'currentColor')}{getTypeLabel(c.type)}</span></th>)}
+                    {COLUMNS.map((c) => <th key={c.name} style={thStyle}>{c.name}<TypeBadge type={c.type} darkTooltip compact={false} iconSize={11} style={{ marginLeft: 6 }} /></th>)}
                   </tr>
                 </thead>
                 <tbody>
@@ -1608,7 +1587,7 @@ function UnstructuredRightPane({ name, icon, iconColor, items, loading, error, d
                       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ws-text)', letterSpacing: '-0.01em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.name || 'column'}</div>
-                          <div style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', marginTop: 1, display: 'flex', alignItems: 'center', gap: 4 }}>{renderDataTypeIcon(c.type, 12, 'currentColor')}{getTypeLabel(c.type)}</div>
+                          <div style={{ marginTop: 1, display: 'flex', alignItems: 'center' }}><TypeBadge type={c.type} darkTooltip compact={false} iconSize={12} /></div>
                         </div>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
                           {pinned && (

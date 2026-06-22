@@ -14,6 +14,10 @@
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import styles from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { PK_GOLD } from '@/components/workspace/tabs/modelmanager/objecttype/PropertyRoleBadges';
+import TypeBadge from '@/components/workspace/shared/TypeBadge';
+import DarkTooltip from '@/components/workspace/shared/DarkTooltip';
 import SyncPanel from './SyncPanel';
 const PREVIEW_PAGE_SIZE = 100;
 
@@ -68,7 +72,7 @@ export default function ExploreSource({
   const [treeFilter, setTreeFilter] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [previewResource, setPreviewResource] = useState<SourceResource | null>(null);
-  const [previewData, setPreviewData] = useState<{ columns: { name: string; type: string }[]; rows: Record<string, any>[]; totalRows: number } | null>(null);
+  const [previewData, setPreviewData] = useState<{ columns: { name: string; type: string; isPrimaryKey?: boolean }[]; rows: Record<string, any>[]; totalRows: number } | null>(null);
   const [contentPreview, setContentPreview] = useState<{ title: string; content: string; metadata: Record<string, any> } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewPage, setPreviewPage] = useState(0);
@@ -77,6 +81,16 @@ export default function ExploreSource({
   // always null (first page). For offset-based services we never write here.
   const [previewCursors, setPreviewCursors] = useState<(string | null)[]>([null]);
   const [collapsedSchemas, setCollapsedSchemas] = useState<Set<string>>(new Set());
+  const [colSearch, setColSearch] = useState('');
+
+  // Column filter for the preview header search (mirrors the dataset detail
+  // grid). Filters which columns the table renders; the meta count still
+  // reflects the full schema.
+  const shownPreviewColumns = useMemo(() => {
+    const cols = previewData?.columns ?? [];
+    const q = colSearch.trim().toLowerCase();
+    return q ? cols.filter(c => c.name.toLowerCase().includes(q)) : cols;
+  }, [previewData, colSearch]);
   const [existingDatasets, setExistingDatasets] = useState<Set<string>>(new Set());
 
   // Group resources by schema for tree
@@ -548,74 +562,99 @@ export default function ExploreSource({
             /* ── Resource selected: show preview ── */
             <>
               <div style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                padding: '10px 16px', borderBottom: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)', flexShrink: 0,
+                display: 'flex', alignItems: 'center', gap: 10,
+                padding: '8px 14px', borderBottom: '1px solid var(--ws-text-tertiary)',
+                background: 'var(--ws-bg-elevated)', flexShrink: 0,
+                fontSize: 11.5, color: 'var(--ws-text-secondary)', flexWrap: 'wrap',
               }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <button onClick={() => { setPreviewResource(null); setContentPreview(null); }} style={{
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    width: 28, height: 28, border: 'none', borderRadius: 3, background: 'none',
-                    color: 'var(--ws-text-secondary)', cursor: 'pointer', fontSize: 16,
-                  }}>←</button>
-                  {previewResource.type === 'table'
-                    ? renderDatasetIcon(16, 'var(--ws-text-secondary)')
-                    : <svg width="16" height="16" viewBox="0 0 24 24" fill="var(--ws-text-secondary)"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /></svg>
-                  }
-                  <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)' }}>
+                <button onClick={() => { setPreviewResource(null); setContentPreview(null); setColSearch(''); }} aria-label="Back" style={{
+                  display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                  width: 22, height: 22, padding: 0, borderRadius: 3,
+                  border: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)',
+                  color: 'var(--ws-text-secondary)', cursor: 'pointer', fontFamily: 'inherit',
+                }}>
+                  <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
+                </button>
+
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'var(--ws-bg-hover)', padding: '3px 8px', borderRadius: 4, color: 'var(--ws-text)' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
+                    {previewResource.type === 'table'
+                      ? renderDatasetIcon(13, 'var(--ws-text-secondary)')
+                      : <svg width="13" height="13" viewBox="0 0 24 24" fill="var(--ws-text-secondary)"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /></svg>
+                    }
+                  </span>
+                  <span style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: "'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace", fontSize: 11.5, fontWeight: 500 }} title={previewResource.name}>
                     {previewResource.type === 'table'
                       ? `"${previewResource.path.includes('.') ? previewResource.path.split('.')[0] : 'public'}"."${previewResource.name}"`
                       : contentPreview?.title || previewResource.name
                     }
                   </span>
-                  {previewData && previewData.columns.length > 0 && (() => {
-                    const totalPages = Math.max(1, Math.ceil(previewData.totalRows / PREVIEW_PAGE_SIZE));
-                    const isFirst = previewPage === 0;
-                    const hasNext =
-                      !!previewCursors[previewPage + 1] ||
-                      (previewPage + 1) * PREVIEW_PAGE_SIZE < previewData.totalRows;
-                    const navBtn: React.CSSProperties = {
-                      display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                      width: 22, height: 22, padding: 0, borderRadius: 3,
-                      border: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)',
-                      color: 'var(--ws-text-secondary)', cursor: 'pointer', fontFamily: 'inherit',
-                    };
-                    const navBtnDisabled: React.CSSProperties = {
-                      ...navBtn, color: 'var(--ws-text-quaternary)', cursor: 'not-allowed',
-                    };
-                    return (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 4, fontSize: 12, color: 'var(--ws-text-tertiary)' }}>
-                        <span>
-                          Showing {(previewPage * PREVIEW_PAGE_SIZE + 1).toLocaleString()}–
-                          {(previewPage * PREVIEW_PAGE_SIZE + previewData.rows.length).toLocaleString()} of{' '}
-                          {previewData.totalRows.toLocaleString()} rows
-                        </span>
-                        <span style={{ color: 'var(--ws-text-quaternary)' }}>·</span>
-                        <span>Page <strong style={{ color: 'var(--ws-text-secondary)' }}>{previewPage + 1}</strong> of <strong style={{ color: 'var(--ws-text-secondary)' }}>{totalPages.toLocaleString()}</strong></span>
-                        <button
-                          onClick={handlePrevPreviewPage}
-                          disabled={isFirst || previewLoading}
-                          aria-label="Previous page"
-                          style={isFirst || previewLoading ? navBtnDisabled : navBtn}
-                        >
-                          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
-                        </button>
-                        <button
-                          onClick={handleNextPreviewPage}
-                          disabled={!hasNext || previewLoading}
-                          aria-label="Next page"
-                          style={!hasNext || previewLoading ? navBtnDisabled : navBtn}
-                        >
-                          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 4l4 4-4 4" /></svg>
-                        </button>
+                </span>
+
+                <span style={{ flex: 1 }} />
+
+                {previewData && previewData.columns.length > 0 && (() => {
+                  const totalPages = Math.max(1, Math.ceil(previewData.totalRows / PREVIEW_PAGE_SIZE));
+                  const isFirst = previewPage === 0;
+                  const hasNext =
+                    !!previewCursors[previewPage + 1] ||
+                    (previewPage + 1) * PREVIEW_PAGE_SIZE < previewData.totalRows;
+                  const navBtn: React.CSSProperties = {
+                    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                    width: 22, height: 22, padding: 0, borderRadius: 3,
+                    border: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-elevated)',
+                    color: 'var(--ws-text-secondary)', cursor: 'pointer', fontFamily: 'inherit',
+                  };
+                  const navBtnDisabled: React.CSSProperties = {
+                    ...navBtn, color: 'var(--ws-text-quaternary)', cursor: 'not-allowed',
+                  };
+                  return (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: 'var(--ws-text-tertiary)' }}>
+                      <span>
+                        Showing {(previewPage * PREVIEW_PAGE_SIZE + 1).toLocaleString()}–
+                        {(previewPage * PREVIEW_PAGE_SIZE + previewData.rows.length).toLocaleString()} of{' '}
+                        {previewData.totalRows.toLocaleString()} rows
                       </span>
-                    );
-                  })()}
-                </div>
+                      <span>· {previewData.columns.length} columns</span>
+                      <span>Page <strong style={{ color: 'var(--ws-text-secondary)' }}>{previewPage + 1}</strong> of <strong style={{ color: 'var(--ws-text-secondary)' }}>{totalPages.toLocaleString()}</strong></span>
+                      <button
+                        onClick={handlePrevPreviewPage}
+                        disabled={isFirst || previewLoading}
+                        aria-label="Previous page"
+                        style={isFirst || previewLoading ? navBtnDisabled : navBtn}
+                      >
+                        <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10 12L6 8l4-4" /></svg>
+                      </button>
+                      <button
+                        onClick={handleNextPreviewPage}
+                        disabled={!hasNext || previewLoading}
+                        aria-label="Next page"
+                        style={!hasNext || previewLoading ? navBtnDisabled : navBtn}
+                      >
+                        <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 4l4 4-4 4" /></svg>
+                      </button>
+                    </span>
+                  );
+                })()}
+
+                {previewData && previewData.columns.length > 0 && (
+                  <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" style={{ position: 'absolute', left: 8, color: 'var(--ws-text-quaternary)', pointerEvents: 'none' }}><circle cx="7" cy="7" r="4.5" /><path d="M11 11l3 3" /></svg>
+                    <input
+                      type="text"
+                      value={colSearch}
+                      onChange={(e) => setColSearch(e.target.value)}
+                      placeholder="Search columns…"
+                      style={{ width: 180, padding: '5px 8px 5px 26px', fontSize: 12, border: '1px solid var(--ws-text-tertiary)', borderRadius: 4, background: 'var(--ws-bg-elevated)', color: 'var(--ws-text)', fontFamily: 'inherit', outline: 'none' }}
+                    />
+                  </span>
+                )}
+
                 <button onClick={() => toggleAddToSync(previewResource)} style={{
                   display: 'inline-flex', alignItems: 'center', gap: 6,
-                  padding: '7px 16px', borderRadius: 3, border: 'none',
+                  padding: '6px 14px', borderRadius: 3, border: 'none',
                   background: selectedIds.has(previewResource.id) ? '#238551' : '#2d72d2',
-                  color: '#fff', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer',
+                  color: '#fff', fontSize: 12.5, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer',
                 }}>
                   {selectedIds.has(previewResource.id) ? 'Added to Sync ✓' : `Add ${previewResource.type === 'page' ? 'page' : previewResource.type === 'file' ? 'file' : 'dataset'} to Sync →`}
                 </button>
@@ -627,25 +666,32 @@ export default function ExploreSource({
                 ) : previewData && previewData.columns.length > 0 ? (
                   <>
                   <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: previewData.columns.length * 160 }}>
+                    <table style={{ borderCollapse: 'separate', borderSpacing: 0, width: '100%', minWidth: 'max-content', fontSize: 12.5, fontFamily: "'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace", background: 'var(--ws-bg-elevated)' }}>
                       <thead>
                         <tr>
-                          <th style={{ position: 'sticky', top: 0, zIndex: 2, padding: '6px 12px', background: 'var(--ws-bg-subtle)', borderBottom: '2px solid var(--ws-border-light)', textAlign: 'center', fontSize: 11, color: 'var(--ws-text-tertiary)', fontWeight: 400, width: 40 }}>#</th>
-                          {previewData.columns.map(col => (
-                            <th key={col.name} style={{ position: 'sticky', top: 0, zIndex: 2, padding: '8px 12px', background: 'var(--ws-bg-subtle)', borderBottom: '2px solid var(--ws-border-light)', textAlign: 'left', fontWeight: 600, color: 'var(--ws-text)' }}>
-                              <div>{col.name}</div>
-                              <div style={{ fontSize: 10, fontWeight: 500, color: 'var(--ws-text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>{col.type}</div>
+                          <th style={{ position: 'sticky', top: 0, zIndex: 2, background: 'var(--ws-bg)', borderBottom: '1px solid var(--ws-text-tertiary)', borderRight: '1px solid var(--ws-text-tertiary)', width: 44, minWidth: 44, textAlign: 'right', padding: '6px 10px', color: 'var(--ws-text-quaternary)', fontSize: 11.5, fontWeight: 400 }}>#</th>
+                          {shownPreviewColumns.map(col => (
+                            <th key={col.name} style={{ position: 'sticky', top: 0, zIndex: 2, background: 'var(--ws-bg)', borderBottom: '1px solid var(--ws-text-tertiary)', borderRight: '1px solid var(--ws-text-tertiary)', textAlign: 'left', padding: 0, fontWeight: 500 }}>
+                              <span style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', whiteSpace: 'nowrap' }}>
+                                <span style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--ws-text)' }}>{col.name}</span>
+                                {col.isPrimaryKey && (
+                                  <DarkTooltip label="Primary key" style={{ flexShrink: 0 }}>
+                                    {renderIconByName('key', 12, PK_GOLD)}
+                                  </DarkTooltip>
+                                )}
+                                <TypeBadge type={col.type} darkTooltip />
+                              </span>
                             </th>
                           ))}
                         </tr>
                       </thead>
                       <tbody>
                         {previewData.rows.map((row, i) => (
-                          <tr key={i} style={{ borderBottom: '1px solid var(--ws-border)' }}>
-                            <td style={{ padding: '6px 12px', color: 'var(--ws-text-tertiary)', textAlign: 'center', fontSize: 11 }}>{previewPage * PREVIEW_PAGE_SIZE + i + 1}</td>
-                            {previewData.columns.map(col => (
-                              <td key={col.name} style={{ padding: '6px 12px', color: 'var(--ws-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 300 }}>
-                                {row[col.name] != null ? String(row[col.name]) : ''}
+                          <tr key={i} style={i % 2 === 1 ? { background: 'var(--ws-bg-subtle)' } : undefined}>
+                            <td style={{ borderBottom: '1px solid var(--ws-text-tertiary)', borderRight: '1px solid var(--ws-text-tertiary)', padding: '6px 10px', width: 44, minWidth: 44, textAlign: 'right', color: 'var(--ws-text-quaternary)', fontSize: 11.5, background: 'var(--ws-bg-subtle)' }}>{previewPage * PREVIEW_PAGE_SIZE + i + 1}</td>
+                            {shownPreviewColumns.map(col => (
+                              <td key={col.name} style={{ borderBottom: '1px solid var(--ws-text-tertiary)', borderRight: '1px solid var(--ws-text-tertiary)', padding: '6px 12px', whiteSpace: 'nowrap', color: 'var(--ws-text)' }}>
+                                {row[col.name] != null ? String(row[col.name]) : <span style={{ color: 'var(--ws-text-quaternary)' }}>null</span>}
                               </td>
                             ))}
                           </tr>

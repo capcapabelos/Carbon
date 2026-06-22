@@ -8,9 +8,13 @@
 // list (lib/types/base-types) and reuses the same icon + color.
 // ═══════════════════════════════════════════════════════════════════
 
+'use client';
+
 import React from 'react';
 import { getTypeMeta, getTypeLabel, normalizeDbType } from '@/lib/types/base-types';
 import { renderDataTypeIcon } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { useDarkMode } from '@/context/DarkModeContext';
+import DarkTooltip from '@/components/workspace/shared/DarkTooltip';
 
 const ICON_SIZE_BY_NAME: Record<string, number> = {
   numerical: 22, // compensates for visual weight of the default numeric glyph
@@ -28,6 +32,9 @@ interface TypeBadgeProps {
   iconSize?: number;
   /** Optional style overrides merged onto the root <span>. */
   style?: React.CSSProperties;
+  /** Wrap the badge in the regulation black hover tooltip showing the full
+   *  base-type name (and suppress the native title). */
+  darkTooltip?: boolean;
 }
 
 export default function TypeBadge({
@@ -36,15 +43,20 @@ export default function TypeBadge({
   title,
   iconSize,
   style,
+  darkTooltip = false,
 }: TypeBadgeProps) {
+  const { darkMode } = useDarkMode();
   const canonical = normalizeDbType(type || '');
   const meta = getTypeMeta(canonical);
   const display = getTypeLabel(canonical);
   const size = iconSize ?? ICON_SIZE_BY_NAME[meta.icon] ?? DEFAULT_ICON_SIZE;
   const label = compact && display.length > 6 ? display.slice(0, 5) : display;
-  return (
+  // Dark mode: the base palette is tuned for light backgrounds, so lift the
+  // colour toward white and raise opacity to keep icon + name legible.
+  const color = darkMode ? `color-mix(in srgb, ${meta.color} 58%, #ffffff)` : meta.color;
+  const badge = (
     <span
-      title={title ?? type}
+      title={darkTooltip ? '' : (title ?? type)}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -52,17 +64,18 @@ export default function TypeBadge({
         fontSize: 9.5,
         fontFamily: "'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace",
         fontWeight: 600,
-        opacity: 0.7,
+        opacity: darkMode ? 0.92 : 0.7,
         textTransform: 'lowercase',
         letterSpacing: '0.02em',
         whiteSpace: 'nowrap',
         flexShrink: 0,
-        color: meta.color,
+        color,
         ...style,
       }}
     >
-      {renderDataTypeIcon(canonical, size)}
+      {renderDataTypeIcon(canonical, size, color)}
       {label}
     </span>
   );
+  return darkTooltip ? <DarkTooltip label={display}>{badge}</DarkTooltip> : badge;
 }

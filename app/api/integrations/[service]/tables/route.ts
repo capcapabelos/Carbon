@@ -956,9 +956,20 @@ async function handlePUT(
   }
 
   // ── Enqueue full_sync job for this specific sync file ──
+  // The producer (this route, on Vercel) and the worker (on Railway) MUST share
+  // the same Redis instance. If they diverge, the job is enqueued where no
+  // worker listens and the sync silently never runs — so we log the Redis host
+  // we enqueued to (compare against the worker's startup "Redis target" log) and
+  // surface any enqueue failure instead of swallowing it.
+  const redisHost = (() => {
+    try { const u = new URL(process.env.REDIS_URL || ''); return `${u.hostname}:${u.port || '6379'}`; }
+    catch { return process.env.REDIS_URL ? 'set(unparseable)' : 'unset'; }
+  })();
+
   let dispatched = false;
+  let dispatchError: string | null = null;
+  const queueName = `${service}-polling`;
   try {
-    const queueName = `${service}-polling`;
     const queue = new Queue(queueName, { connection: getRedisConnection() });
     await queue.add(
       `${service}-full-sync-${resultSyncFileId}`,
@@ -976,8 +987,10 @@ async function handlePUT(
       }
     );
     dispatched = true;
-  } catch (e) {
-    console.warn('[Tables API] Queue not available:', e);
+    console.log(`[Tables API] ✅ Enqueued full_sync → queue="${queueName}" redis=${redisHost} syncFile=${resultSyncFileId}`);
+  } catch (e: any) {
+    dispatchError = e?.message || String(e);
+    console.error(`[Tables API] ❌ Enqueue FAILED → queue="${queueName}" redis=${redisHost}: ${dispatchError}`);
   }
 
   return NextResponse.json({
@@ -987,6 +1000,9 @@ async function handlePUT(
     syncConfig: finalSyncConfig,
     outputFolder: resolvedOutputFolder,
     dispatched,
+    queueName,
+    redisHost,
+    dispatchError,
     message: `${selectedTables.length} ${service === 'excel' ? 'sheets' : service === 'azure' ? 'containers' : 'tables'} selected. ${dispatched ? 'Sync starting…' : 'Sync queued (worker offline).'}`,
   });
 }

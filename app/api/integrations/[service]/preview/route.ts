@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { requirePermission } from '@/lib/graphs/auth';
 import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
+import { ensurePrimaryKey } from '@/lib/schema/detectPrimaryKey';
 
 // ============================================================================
 // DECRYPTION
@@ -55,7 +56,7 @@ function safeRow(row: Record<string, any>): Record<string, any> {
 // ============================================================================
 
 interface PreviewResult {
-  columns: { name: string; type: string }[];
+  columns: { name: string; type: string; isPrimaryKey?: boolean }[];
   rows: Record<string, any>[];
   totalRows: number;
   nextCursor?: string;
@@ -95,9 +96,21 @@ async function previewTableInline(
             ORDER BY ordinal_position
           `, [schemaName, tableName]);
 
+          const pkQuery = await client.query(`
+            SELECT kcu.column_name
+            FROM information_schema.table_constraints tc
+            JOIN information_schema.key_column_usage kcu
+              ON tc.constraint_name = kcu.constraint_name
+             AND tc.table_schema = kcu.table_schema
+            WHERE tc.constraint_type = 'PRIMARY KEY'
+              AND tc.table_schema = $1 AND tc.table_name = $2
+          `, [schemaName, tableName]);
+          const pkSet = new Set(pkQuery.rows.map((r: any) => r.column_name));
+
           const columns = colQuery.rows.map((c: any) => ({
             name: c.column_name,
             type: c.data_type.toUpperCase(),
+            isPrimaryKey: pkSet.has(c.column_name),
           }));
 
           // Estimated count from pg_class.reltuples (zero scan cost).
@@ -137,7 +150,7 @@ async function previewTableInline(
 
         try {
           const [colRows] = await conn.execute(`
-            SELECT COLUMN_NAME, DATA_TYPE
+            SELECT COLUMN_NAME, DATA_TYPE, COLUMN_KEY
             FROM information_schema.COLUMNS
             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
             ORDER BY ORDINAL_POSITION
@@ -146,6 +159,7 @@ async function previewTableInline(
           const columns = (colRows as any[]).map(c => ({
             name: c.COLUMN_NAME,
             type: c.DATA_TYPE.toUpperCase(),
+            isPrimaryKey: c.COLUMN_KEY === 'PRI',
           }));
 
           // Estimated count from information_schema (zero scan cost).
@@ -198,9 +212,23 @@ async function previewTableInline(
               ORDER BY ORDINAL_POSITION
             `);
 
+          const pkResult = await pool.request()
+            .input('tableName', tableName)
+            .input('tableSchema', schemaName)
+            .query(`
+              SELECT kcu.COLUMN_NAME
+              FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc
+              JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu
+                ON tc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
+              WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY'
+                AND tc.TABLE_NAME = @tableName AND tc.TABLE_SCHEMA = @tableSchema
+            `);
+          const pkSet = new Set(pkResult.recordset.map((r: any) => r.COLUMN_NAME));
+
           const columns = colResult.recordset.map((c: any) => ({
             name: c.COLUMN_NAME,
             type: c.DATA_TYPE.toUpperCase(),
+            isPrimaryKey: pkSet.has(c.COLUMN_NAME),
           }));
 
           // Estimated count from sys.dm_db_partition_stats (zero scan cost).
@@ -264,9 +292,20 @@ async function previewTableInline(
             ORDER BY COLUMN_ID
           `, { owner, tableName: tableName.toUpperCase() });
 
+          const pkResult = await conn.execute(`
+            SELECT cc.COLUMN_NAME
+            FROM ALL_CONSTRAINTS c
+            JOIN ALL_CONS_COLUMNS cc
+              ON cc.CONSTRAINT_NAME = c.CONSTRAINT_NAME AND cc.OWNER = c.OWNER
+            WHERE c.CONSTRAINT_TYPE = 'P'
+              AND c.OWNER = :owner AND c.TABLE_NAME = :tableName
+          `, { owner, tableName: tableName.toUpperCase() });
+          const pkSet = new Set(((pkResult.rows || []) as any[]).map(r => r.COLUMN_NAME));
+
           const columns = ((colResult.rows || []) as any[]).map(c => ({
             name: c.COLUMN_NAME,
             type: c.DATA_TYPE,
+            isPrimaryKey: pkSet.has(c.COLUMN_NAME),
           }));
 
           // Estimated count from ALL_TABLES.NUM_ROWS (zero scan cost,
@@ -661,9 +700,15 @@ export async function GET(
     }, { status: 200 });
   }
 
+  // Mirror the sync's PK resolution (base-polling-worker.columnsToSchema):
+  // introspected PK wins; otherwise stamp the heuristic pick so the preview
+  // matches what the dataset will show post-sync. No-op when a column already
+  // carries isPrimaryKey, or when no candidate emerges.
+  const previewColumns = ensurePrimaryKey(result.columns);
+
   return NextResponse.json({
     previewType: 'table',
-    columns: result.columns,
+    columns: previewColumns,
     rows: result.rows,
     totalRows: result.totalRows,
     nextCursor: result.nextCursor,

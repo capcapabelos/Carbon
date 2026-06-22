@@ -267,7 +267,16 @@ async function startWorkers(): Promise<void> {
 
     const redisHealthy = await checkRedisHealth();
     if (!redisHealthy) throw new Error('Redis connection unhealthy');
-    workerLogger.info('Redis connection healthy');
+    // Log the Redis host this worker consumes from. It MUST match the host the
+    // API enqueues to (see the "[Tables API] Enqueued" log / the PUT response's
+    // redisHost field). A mismatch = jobs enqueued where no worker listens =
+    // syncs silently never run despite the worker looking healthy.
+    const redisHost = (() => {
+      try { const u = new URL(process.env.REDIS_URL || ''); return `${u.hostname}:${u.port || '6379'}`; }
+      catch { return process.env.REDIS_URL ? 'set(unparseable)' : 'unset'; }
+    })();
+    workerLogger.info({ redisHost }, `🔌 Worker Redis target: ${redisHost}`);
+    console.log(`\n🔌 Worker consuming queues from Redis: ${redisHost}\n`);
 
     const dbHealth = await workerDb.healthCheck();
     if (!dbHealth.alive) throw new Error('Worker DB pool unhealthy');
