@@ -226,6 +226,8 @@ export default function SourceDetailView({
     if (subView === null) {
       setOpenedDataset(null);
       setExportViewOpen(false);
+      // Drop the loaded export id too — otherwise the next "New" reopens it.
+      setExportLoadFileId(null);
     }
   }, [subView]);
 
@@ -1242,7 +1244,7 @@ export default function SourceDetailView({
               </p>
 
               {[
-                { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 3v18" /></svg>), title: 'Table exports', badge: 'BETA', desc: 'Table exports allows exporting data from the platform to external systems using JDBC. This process necessitates providing a destination database, schema, and table.', action: 'New', onClick: () => { setExportViewOpen(true); onSubViewChange?.({ label: 'New export' }); } },
+                { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 3v18" /></svg>), title: 'Table exports', badge: 'BETA', desc: 'Table exports allows exporting data from the platform to external systems using JDBC. This process necessitates providing a destination database, schema, and table.', action: 'New', onClick: () => { setExportLoadFileId(null); setExportViewOpen(true); onSubViewChange?.({ label: 'New export' }); } },
                 { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><path d="M4 12h16M4 6h16M4 18h16" /><circle cx="18" cy="12" r="3" /></svg>), title: 'CDC syncs', badge: null, desc: 'Change Data Capture (CDC) is a data integration pattern used commonly in enterprises to stream real-time updates from a relational database to other consumers.', action: '+ New', onClick: undefined },
                 { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" /></svg>), title: 'Code imports', badge: null, desc: 'Import this source to write custom code for syncing and exporting data.', action: 'Enable', onClick: undefined },
               ].map(cap => (

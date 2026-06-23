@@ -208,7 +208,7 @@ class PostgresDestinationWriter implements DestinationWriter {
       `SELECT a.attname AS name
          FROM pg_index i
          JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
-        WHERE i.indrelid = format('%I.%I', $1, $2)::regclass AND i.indisprimary
+        WHERE i.indrelid = format('%I.%I', $1::text, $2::text)::regclass AND i.indisprimary
         ORDER BY array_position(i.indkey, a.attnum)`,
       [schema, table],
     );
