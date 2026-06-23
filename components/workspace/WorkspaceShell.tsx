@@ -82,6 +82,7 @@ import {
 } from 'lucide-react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
+import { prepareIntegrationsDeepLink } from '@/components/workspace/tabs/integrationsNav';
 import { renderDatasetIcon, DATASET_COLOR } from '@/lib/icons/dataset';
 import dynamic from 'next/dynamic';
 
@@ -487,6 +488,28 @@ function migrateRecents(items: any[]): RecentItem[] {
       });
       continue;
     }
+    // Dataset artifacts must open in their integral Project & Files detail
+    // view (DataAssetView under 'media-set'), never the Datasets tab. Rewrite
+    // any recent persisted before this rule that still targets 'datasets'.
+    if (iconType === 'dataset' && navType === 'datasets') {
+      const dsp = (it?.nav?.deepState ?? {}) as Record<string, any>;
+      out.push({
+        ...(it as RecentItem),
+        nav: {
+          viewType: 'media-set',
+          viewLabel: it?.nav?.viewLabel ?? it.label,
+          deepState: {
+            kind: 'dataset',
+            mediaSetFileId: dsp.fileId ?? dsp.mediaSetFileId ?? null,
+            mediaSetName: it.label,
+            datasetId: dsp.selectedDatasetId ?? dsp.datasetId ?? null,
+            projectId: dsp.projectId ?? null,
+          },
+        },
+      });
+      continue;
+    }
+
     // Anything else passes through untouched.
     if (navType) out.push(it as RecentItem);
   }
@@ -1258,6 +1281,14 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   }, []);
 
   const handleRecentNav = useCallback((item: RecentItem) => {
+    // Integrations recents (source / sync / table_export) carry their deep-link
+    // in nav.deepState. Prime the IntegrationsTab session channel BEFORE
+    // navigating — exactly as openProjectFile does for the Project & Files item
+    // — so a table_export recent lands on its detail view, not the source
+    // overview (IntegrationsTab reads this channel on mount).
+    if (item.nav.viewType === 'integrations' && item.nav.deepState?.activeView) {
+      prepareIntegrationsDeepLink(item.nav.deepState as any);
+    }
     navigateTo({ type: item.nav.viewType, label: item.nav.viewLabel, objectId: item.nav.objectId, objectName: item.nav.objectName, typeName: item.nav.typeName, typeColor: item.nav.typeColor, query: item.nav.query, deepState: item.nav.deepState });
   }, [navigateTo]);
 

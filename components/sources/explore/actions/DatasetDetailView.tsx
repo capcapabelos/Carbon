@@ -111,14 +111,6 @@ function stripQuotedName(name: string): string {
   return name;
 }
 
-function mapColumnType(dbType: string): 'string' | 'integer' | 'number' | 'datetime' | 'boolean' {
-  const t = dbType.toLowerCase();
-  if (t.includes('int') || t === 'bigint' || t === 'smallint') return 'integer';
-  if (t.includes('numeric') || t.includes('decimal') || t.includes('float') || t.includes('double') || t === 'real') return 'number';
-  if (t.includes('timestamp') || t.includes('date') || t.includes('time') || t === 'datetime') return 'datetime';
-  if (t === 'boolean' || t === 'bool') return 'boolean';
-  return 'string';
-}
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
@@ -202,9 +194,12 @@ export default function DatasetDetailView({
 
   const columns = useMemo(() => {
     if (!dsRecord?.schema) return [];
+    // Pass the raw base type + PK flag straight through — TypeBadge normalises
+    // the type and renders the icon/label, mirroring the Explore-source preview.
     return dsRecord.schema.map(col => ({
       name: col.name,
-      type: mapColumnType(col.type),
+      type: col.type,
+      isPrimaryKey: col.isPrimaryKey,
     }));
   }, [dsRecord?.schema]);
 

@@ -79,11 +79,15 @@ function humanizeName(colName: string): string {
 // AUTO-DETECTION HEURISTICS
 // ============================================================================
 
-function autoDetectRoles(columns: { name: string; type: string }[]): {
+function autoDetectRoles(columns: { name: string; type: string; isPrimaryKey?: boolean }[]): {
   primaryKey: string | null;
   title: string | null;
 } {
-  let primaryKey: string | null = null;
+  // Default to the dataset's REAL primary key (datasets.schema[].isPrimaryKey,
+  // the SSOT). The object type maps to it by default; the user can change it
+  // afterwards without ever affecting the dataset's own PK. The name heuristics
+  // below are only a fallback for schemaless/legacy datasets with no PK flag.
+  let primaryKey: string | null = columns.find(c => c.isPrimaryKey === true)?.name ?? null;
   let title: string | null = null;
 
   const titlePatterns = ['name', 'title', 'display_name', 'label', 'email', 'subject', 'heading', 'first_name'];
@@ -160,7 +164,7 @@ export default function PropertiesStep({
           return;
         }
 
-        const columns: { name: string; type: string }[] = data.columns || [];
+        const columns: { name: string; type: string; isPrimaryKey?: boolean }[] = data.columns || [];
 
         if (columns.length === 0) {
           setSchemaUnavailable(true);

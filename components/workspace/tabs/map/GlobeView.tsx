@@ -56,10 +56,23 @@ import { fetchLayers, saveLayer, deleteLayer } from './mapPersistence';
 import { shapeDef, type ShapeKind } from './shapes';
 import type { AddToMapResult } from './AddToMapModal';
 
-export default function GlobeView() {
+interface GlobeViewProps {
+  // The saved map artifact open, or null for the unsaved scratch canvas. When
+  // null the globe never loads from or writes to the backend — it's purely
+  // in-memory, so leaving the Map app (which unmounts this) and returning
+  // starts from an empty globe. When it flips null → id (the user hit "Save
+  // new…"), the current in-memory canvas is adopted into that new artifact in
+  // place — no remount, no reload, nothing on screen changes.
+  mapFileId: string | null;
+}
+
+export default function GlobeView({ mapFileId }: GlobeViewProps) {
   const mapRef = useRef<MapRef>(null);
   const { darkMode } = useDarkMode();
   const [mode, setMode] = useState<BaseMode>('map');
+  // Read inside the stable layer callbacks so persistence tracks the current
+  // map without rebuilding them.
+  const mapFileIdRef = useRef(mapFileId); mapFileIdRef.current = mapFileId;
 
   // Imported object types live here as layers so the plotting phase can read
   // them straight off the globe. One layer per object type (see ./layers).
@@ -77,31 +90,40 @@ export default function GlobeView() {
     setLayers(next);
   }, []);
 
+  // Load once, for the artifact we MOUNTED with (a saved map opened from
+  // Project & Files). A scratch canvas mounts with no id and never loads.
+  // Saving (null → id) is handled by the adopt effect below — NOT here — so it
+  // never reloads or resets what's already on screen.
   useEffect(() => {
-    fetchLayers()
+    const fid = mapFileIdRef.current;
+    if (!fid) return;
+    fetchLayers(fid)
       .then((loaded) => {
         if (dirtyRef.current) return; // user already mutated — don't overwrite
         layersRef.current = loaded;
         setLayers(loaded);
       })
       .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const addLayer = useCallback((result: AddToMapResult) => {
     const next = mergeLayer(layersRef.current, result);
     commit(next);
+    const fid = mapFileIdRef.current;
     const layer = next.find((l) => l.objectTypeId === result.objectTypeId);
-    if (layer) void saveLayer(layer);
+    if (fid && layer) void saveLayer(fid, layer);
   }, [commit]);
   const removeLayer = useCallback((id: string) => {
     commit(layersRef.current.filter((l) => l.id !== id));
-    void deleteLayer(id);
+    if (mapFileIdRef.current) void deleteLayer(mapFileIdRef.current, id);
   }, [commit]);
   const toggleLayer = useCallback((id: string) => {
     const next = layersRef.current.map((l) => (l.id === id ? { ...l, visible: !l.visible } : l));
     commit(next);
+    const fid = mapFileIdRef.current;
     const layer = next.find((l) => l.id === id);
-    if (layer) void saveLayer(layer);
+    if (fid && layer) void saveLayer(fid, layer);
   }, [commit]);
 
   // ── Plotted points (lifted so the Selection panel sees the SAME data the
@@ -119,7 +141,22 @@ export default function GlobeView() {
     setSelectedIds(new Set(ids));
     setActiveId(null);
   }, []);
-  const draw = useMapDraw({ points, onSelectInside });
+  const draw = useMapDraw({ points, onSelectInside, mapFileId });
+
+  // Adopt-on-save: when the canvas goes from unsaved (null) to a saved artifact
+  // (id), persist the current in-memory canvas INTO that new artifact in place —
+  // layers upsert, shapes flush + reconcile their ids. No remount, no reload:
+  // the globe (and the user's view) stays exactly as it was, now backed by the
+  // saved map. Later edits persist live via the id refs.
+  const prevFileIdRef = useRef(mapFileId);
+  useEffect(() => {
+    const prev = prevFileIdRef.current;
+    prevFileIdRef.current = mapFileId;
+    if (prev || !mapFileId) return; // only the null → id (first save) transition
+    for (const layer of layersRef.current) void saveLayer(mapFileId, layer);
+    void draw.flushTo(mapFileId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapFileId]);
   // A tool is "drawing" once its engine is live (per the SHAPES registry).
   const drawing = draw.tool != null && shapeDef(draw.tool).implemented;
   const onPickTool = useCallback((tool: string | null) => draw.pickTool(tool as ShapeKind | null), [draw.pickTool]);

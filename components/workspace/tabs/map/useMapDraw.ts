@@ -29,6 +29,10 @@ function newId(): string {
 interface Options {
   points: MapPoint[];
   onSelectInside: (ids: string[]) => void;
+  // The saved map artifact these shapes belong to. null = unsaved scratch
+  // canvas: shapes live in memory only and are never loaded or persisted, so
+  // leaving and re-entering the Map app starts from an empty globe.
+  mapFileId: string | null;
 }
 
 export interface MapDraw {
@@ -44,21 +48,31 @@ export interface MapDraw {
   updateShapeRing: (id: string, ring: LngLat[], persist?: boolean) => void;
   persistShape: (id: string) => void;
   annotateShape: (id: string, patch: { name?: string; notes?: string }) => void;
+  flushTo: (mapFileId: string) => Promise<void>;
 }
 
-export function useMapDraw({ points, onSelectInside }: Options): MapDraw {
+export function useMapDraw({ points, onSelectInside, mapFileId }: Options): MapDraw {
   const [tool, setTool] = useState<ShapeKind | null>(null);
   const [shapes, setShapes] = useState<DrawnShape[]>([]);
   const [selectedShapeId, setSelectedShapeId] = useState<string | null>(null);
   const pointsRef = useRef(points); pointsRef.current = points;
   const shapesRef = useRef(shapes); shapesRef.current = shapes;
   const onSelectRef = useRef(onSelectInside); onSelectRef.current = onSelectInside;
+  // Read inside the stable ([]-dep) callbacks so persistence tracks the current
+  // map without rebuilding them. null = scratch → skip all backend writes.
+  const mapFileIdRef = useRef(mapFileId); mapFileIdRef.current = mapFileId;
   const dirtyRef = useRef(false);
 
+  // Load once, for the artifact we MOUNTED with. A scratch canvas mounts with
+  // no id and never loads; saving is handled by flushTo (called from GlobeView),
+  // not here, so it never reloads or resets the drawn shapes on screen.
   useEffect(() => {
-    fetchShapes()
+    const fid = mapFileIdRef.current;
+    if (!fid) return;
+    fetchShapes(fid)
       .then((loaded) => { if (!dirtyRef.current && loaded.length) setShapes(loaded); })
       .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Arming a tool and selecting a shape are mutually exclusive modes.
@@ -90,7 +104,9 @@ export function useMapDraw({ points, onSelectInside }: Options): MapDraw {
     }
 
     // Reconcile the optimistic id with the server-assigned one once it lands.
-    void saveShape(shape).then((saved) => {
+    // Scratch canvas (no map id) keeps the local id and never persists.
+    const fid = mapFileIdRef.current;
+    if (fid) void saveShape(fid, shape).then((saved) => {
       if (saved) setShapes((s) => s.map((x) => (x.id === shape.id ? { ...x, id: saved.id } : x)));
     });
   }, []);
@@ -99,7 +115,7 @@ export function useMapDraw({ points, onSelectInside }: Options): MapDraw {
     dirtyRef.current = true;
     setShapes((s) => s.filter((x) => x.id !== id));
     setSelectedShapeId((cur) => (cur === id ? null : cur));
-    void deleteShape(id);
+    if (mapFileIdRef.current) void deleteShape(id);
   }, []);
 
   // Live ring edit (Transform). `persist` PATCHes the row on drag-end; the
@@ -107,7 +123,7 @@ export function useMapDraw({ points, onSelectInside }: Options): MapDraw {
   const updateShapeRing = useCallback((id: string, ring: LngLat[], persist = false) => {
     dirtyRef.current = true;
     setShapes((s) => s.map((x) => (x.id === id ? { ...x, ring } : x)));
-    if (persist) {
+    if (persist && mapFileIdRef.current) {
       const shape = shapesRef.current.find((x) => x.id === id);
       if (shape) void updateShape({ ...shape, ring });
     }
@@ -116,6 +132,7 @@ export function useMapDraw({ points, onSelectInside }: Options): MapDraw {
   // Persist a shape's current (already-local) ring — used to commit a live edit
   // like a buffer once the user settles on a value.
   const persistShape = useCallback((id: string) => {
+    if (!mapFileIdRef.current) return;
     const shape = shapesRef.current.find((x) => x.id === id);
     if (shape) void updateShape(shape);
   }, []);
@@ -130,11 +147,23 @@ export function useMapDraw({ points, onSelectInside }: Options): MapDraw {
     const next: DrawnShape = { ...shape, meta };
     dirtyRef.current = true;
     setShapes((s) => s.map((x) => (x.id === id ? next : x)));
-    void updateShape(next);
+    if (mapFileIdRef.current) void updateShape(next);
+  }, []);
+
+  // Adopt every in-memory shape into a freshly-saved map: persist each and
+  // reconcile its optimistic id with the server id so later edits address the
+  // right row. Called by GlobeView on the unsaved → saved transition.
+  const flushTo = useCallback(async (fid: string) => {
+    await Promise.all(
+      shapesRef.current.map(async (shape) => {
+        const saved = await saveShape(fid, shape);
+        if (saved) setShapes((s) => s.map((x) => (x.id === shape.id ? { ...x, id: saved.id } : x)));
+      }),
+    );
   }, []);
 
   return {
     tool, shapes, selectedShapeId, pickTool, exitDraw, commitShape,
-    clearShape, selectShape, selectWithin, updateShapeRing, persistShape, annotateShape,
+    clearShape, selectShape, selectWithin, updateShapeRing, persistShape, annotateShape, flushTo,
   };
 }

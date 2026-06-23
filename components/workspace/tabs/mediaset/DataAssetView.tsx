@@ -17,6 +17,8 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import SchemaColumnList from '@/components/shared/SchemaColumnList';
 import TypeBadge from '@/components/workspace/shared/TypeBadge';
+import DarkTooltip from '@/components/workspace/shared/DarkTooltip';
+import { PK_GOLD } from '@/components/workspace/tabs/modelmanager/objecttype/PropertyRoleBadges';
 import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import ArtifactBreadcrumb from '@/components/workspace/shared/ArtifactBreadcrumb';
 import AppMenuBar from '@/components/workspace/shared/AppMenuBar';
@@ -1589,7 +1591,8 @@ function UnstructuredRightPane({ name, icon, iconColor, items, loading, error, d
                           <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ws-text)', letterSpacing: '-0.01em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.name || 'column'}</div>
                           <div style={{ marginTop: 1, display: 'flex', alignItems: 'center' }}><TypeBadge type={c.type} darkTooltip compact={false} iconSize={12} /></div>
                         </div>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                        <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, flexShrink: 0 }}>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                           {pinned && (
                             <span title="Pinned" style={{ color: '#2d72d2', display: 'inline-flex' }}>
                               {renderIconByName('pin', 12, 'currentColor')}
@@ -1615,6 +1618,12 @@ function UnstructuredRightPane({ name, icon, iconColor, items, loading, error, d
                           >
                             {renderIconByName(sorted ? (columnSort!.dir === 'asc' ? 'sort-asc' : 'sort-desc') : 'chevron-down', 12, 'currentColor')}
                           </button>
+                          </span>
+                          {c.isPrimaryKey && (
+                            <DarkTooltip label="Primary key" style={{ flexShrink: 0 }}>
+                              {renderIconByName('key', 12, PK_GOLD)}
+                            </DarkTooltip>
+                          )}
                         </span>
                       </div>
                     </th>

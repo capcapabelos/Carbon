@@ -17,9 +17,9 @@ function rowToShape(row: any): DrawnShape {
   };
 }
 
-export async function fetchShapes(): Promise<DrawnShape[]> {
+export async function fetchShapes(mapFileId: string): Promise<DrawnShape[]> {
   try {
-    const res = await fetch('/api/map/shapes');
+    const res = await fetch(`/api/map/shapes?mapFileId=${encodeURIComponent(mapFileId)}`);
     if (!res.ok) return [];
     const rows: any[] = (await res.json()).shapes || [];
     return rows.map(rowToShape).filter((s) => s.ring.length > 0);
@@ -28,12 +28,12 @@ export async function fetchShapes(): Promise<DrawnShape[]> {
   }
 }
 
-export async function saveShape(shape: DrawnShape): Promise<DrawnShape | null> {
+export async function saveShape(mapFileId: string, shape: DrawnShape): Promise<DrawnShape | null> {
   try {
     const res = await fetch('/api/map/shapes', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind: shape.kind, geometry: shapeToGeometry(shape), meta: shape.meta || {} }),
+      body: JSON.stringify({ mapFileId, kind: shape.kind, geometry: shapeToGeometry(shape), meta: shape.meta || {} }),
     });
     if (!res.ok) return null;
     const row = (await res.json()).shape;

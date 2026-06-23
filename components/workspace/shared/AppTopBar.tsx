@@ -75,15 +75,26 @@ export function TopBarButton({
   children,
   ariaLabel,
   variant = 'default',
+  disabled = false,
 }: {
   onClick?: () => void;
   children: React.ReactNode;
   ariaLabel?: string;
   variant?: 'default' | 'primary';
+  disabled?: boolean;
 }) {
   const cls = `${styles.actionBtn}${variant === 'primary' ? ` ${styles.actionBtnPrimary}` : ''}`;
   return (
-    <button type="button" className={cls} onClick={onClick} aria-label={ariaLabel}>
+    // Disabled: dim + ignore pointer events so a wrapping tooltip (e.g.
+    // DarkTooltip) receives the hover and the cursor reads from the wrapper.
+    <button
+      type="button"
+      className={cls}
+      onClick={onClick}
+      aria-label={ariaLabel}
+      disabled={disabled}
+      style={disabled ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
+    >
       {children}
     </button>
   );

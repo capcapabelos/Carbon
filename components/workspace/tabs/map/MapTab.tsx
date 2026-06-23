@@ -39,11 +39,26 @@ export default function MapTab({ deepState }: MapTabProps) {
   const ws = useWorkspace();
   const [saveOpen, setSaveOpen] = useState(false);
   // The map artifact currently open. Null = unsaved canvas ("Save new…" bar).
-  const [savedMap, setSavedMap] = useState<SaveMapResult | null>(null);
+  // Seeded synchronously from a deep-link so opening a saved map mounts the
+  // artifact globe directly (no scratch→saved flash / double map init).
+  const [savedMap, setSavedMap] = useState<SaveMapResult | null>(() =>
+    deepState?.mapFileId
+      ? { fileId: deepState.mapFileId, name: deepState?.mapName || 'Map', projectId: deepState?.projectId || '', parentId: null }
+      : null,
+  );
+
+  // Bumped to force a fresh, empty globe when the user deliberately leaves a map
+  // for the scratch canvas (Back / New). Saving does NOT bump it, so the save
+  // transition keeps the very same globe on screen (GlobeView adopts the canvas
+  // in place). Leaving the Map app entirely unmounts this tab — which resets
+  // everything for free, so re-entering an unsaved canvas starts empty.
+  const [resetKey, setResetKey] = useState(0);
+  const resetToScratch = useCallback(() => { setSavedMap(null); setResetKey((k) => k + 1); }, []);
 
   // Deep-link from Project & Files: clicking a map row opens this app with
-  // { mapFileId, mapName, projectId } → switch to that artifact's chrome.
-  const deepHandled = useRef(false);
+  // { mapFileId, mapName, projectId }. Seeded above; this effect only catches a
+  // late-arriving or changed deep-link on an already-mounted tab.
+  const deepHandled = useRef(!!deepState?.mapFileId);
   useEffect(() => {
     const id = deepState?.mapFileId;
     if (deepHandled.current || !id) return;
@@ -93,8 +108,8 @@ export default function MapTab({ deepState }: MapTabProps) {
           userId={user?.id || ''}
           fileId={savedMap.fileId}
           name={savedMap.name}
-          onBack={() => setSavedMap(null)}
-          onNew={() => setSavedMap(null)}
+          onBack={resetToScratch}
+          onNew={resetToScratch}
           onRenamed={(n) => setSavedMap(prev => (prev ? { ...prev, name: n } : prev))}
           onOpenInFiles={openInFiles}
           onSave={() => toast.success('Map saved')}
@@ -107,7 +122,12 @@ export default function MapTab({ deepState }: MapTabProps) {
           right={<TopBarButton variant="primary" onClick={() => setSaveOpen(true)}>Save new...</TopBarButton>}
         />
       )}
-      <GlobeView />
+      {/* Keyed by `resetKey`, NOT by the artifact id — so SAVING (scratch → saved)
+          keeps the very same globe mounted and seamless: GlobeView adopts the
+          canvas in place, nothing on screen changes. Only Back / New bump the key
+          for a deliberate fresh canvas. mapFileId=null is the unsaved scratch:
+          in-memory only, never persisted, so re-entering the app starts empty. */}
+      <GlobeView key={resetKey} mapFileId={savedMap?.fileId ?? null} />
       {saveOpen && (
         <SaveMapModal
           userId={user?.id || ''}

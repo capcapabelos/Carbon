@@ -50,6 +50,10 @@ interface ColumnResult {
   type: string;
   nullable: boolean;
   sampleValues: any[];
+  /** Whether this column is the dataset's primary key, read from
+   *  datasets.schema[].isPrimaryKey (the SSOT). Consumers (e.g. the object
+   *  type wizard) default the object type's PK to this column. */
+  isPrimaryKey?: boolean;
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -243,6 +247,7 @@ export async function GET(request: NextRequest) {
           type: cd.type ? normalizeDbType(cd.type) : 'String',
           nullable: true,
           sampleValues: [],
+          isPrimaryKey: cd.isPrimaryKey === true,
         }));
         return NextResponse.json({
           columns,
@@ -347,11 +352,15 @@ async function buildResponse(
     const nonNull = values.filter(v => v != null);
 
     let type = inferType(nonNull);
+    let isPrimaryKey = false;
 
-    // Override with dataset schema metadata if available (normalized)
+    // Override with dataset schema metadata if available (normalized).
+    // Also carry the PK flag — datasets.schema[].isPrimaryKey is the SSOT;
+    // the object type wizard defaults its PK to this column.
     if (dataset.schema && Array.isArray(dataset.schema)) {
       const colDef = dataset.schema.find((cd: any) => cd.name === key);
       if (colDef?.type) type = normalizeDbType(colDef.type);
+      if (colDef?.isPrimaryKey === true) isPrimaryKey = true;
     }
 
     return {
@@ -359,6 +368,7 @@ async function buildResponse(
       type,
       nullable: values.some(v => v == null),
       sampleValues: nonNull.slice(0, 3),
+      isPrimaryKey,
     };
   });
 

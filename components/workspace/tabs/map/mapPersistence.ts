@@ -5,6 +5,10 @@
 // the plotting path (useMapData) sees them exactly as it would after an
 // in-session "Add selected". `all` layers carry no objects — useMapData
 // streams them live from the type.
+//
+// Everything is scoped to a SAVED map artifact (`mapFileId`). The unsaved
+// scratch canvas never calls these — it lives entirely in memory until the user
+// saves it, at which point GlobeView adopts the canvas into the new artifact.
 // ═══════════════════════════════════════════════════════════════════
 import type { MapLayer, LayerObject } from './layers';
 
@@ -35,10 +39,10 @@ function layerToPayload(layer: MapLayer) {
   };
 }
 
-export async function fetchLayers(): Promise<MapLayer[]> {
+export async function fetchLayers(mapFileId: string): Promise<MapLayer[]> {
   let rows: any[] = [];
   try {
-    const res = await fetch('/api/map/layers');
+    const res = await fetch(`/api/map/layers?mapFileId=${encodeURIComponent(mapFileId)}`);
     if (!res.ok) return [];
     rows = (await res.json()).layers || [];
   } catch {
@@ -70,18 +74,21 @@ export async function fetchLayers(): Promise<MapLayer[]> {
   return layers;
 }
 
-export async function saveLayer(layer: MapLayer): Promise<void> {
+export async function saveLayer(mapFileId: string, layer: MapLayer): Promise<void> {
   try {
     await fetch('/api/map/layers', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(layerToPayload(layer)),
+      body: JSON.stringify({ mapFileId, ...layerToPayload(layer) }),
     });
   } catch {}
 }
 
-export async function deleteLayer(objectTypeId: string): Promise<void> {
+export async function deleteLayer(mapFileId: string, objectTypeId: string): Promise<void> {
   try {
-    await fetch(`/api/map/layers?objectTypeId=${encodeURIComponent(objectTypeId)}`, { method: 'DELETE' });
+    await fetch(
+      `/api/map/layers?mapFileId=${encodeURIComponent(mapFileId)}&objectTypeId=${encodeURIComponent(objectTypeId)}`,
+      { method: 'DELETE' },
+    );
   } catch {}
 }

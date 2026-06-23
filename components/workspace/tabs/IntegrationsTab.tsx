@@ -11,47 +11,13 @@ import React, { useCallback, useRef } from 'react';
 import IntegracionesClient from '@/app/(app)/[slug]/integraciones/IntegracionesClient';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 
-const IT_SESSION_KEY = 'integrations_tab_nav';
+// Deep-link / session-nav helpers live in a standalone module so other
+// surfaces (WorkspaceShell recents replay, openProjectFile) can prime the
+// Integrations deep-link without importing this heavy, code-split component.
+import { saveIntNav, restoreIntNav, prepareIntegrationsDeepLink } from './integrationsNav';
 
-interface IntNavState {
-  activeView: string;
-  integrationId: string | null;
-  credentialId: string | null;
-  /** Deep-link only: land SourceDetailView on this tab (e.g. 'edit-syncs'). */
-  detailTab?: string | null;
-  /** Deep-link only: auto-focus this sync (its project_files id) in Edit syncs. */
-  focusSyncId?: string | null;
-  /** Deep-link only: open this table export's detail view (its project_files id). */
-  openExportFileId?: string | null;
-}
-
-function saveIntNav(state: IntNavState) {
-  try { sessionStorage.setItem(IT_SESSION_KEY, JSON.stringify(state)); } catch {}
-}
-
-function restoreIntNav(): IntNavState | null {
-  try {
-    const raw = sessionStorage.getItem(IT_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.activeView === 'string') return parsed;
-  } catch {}
-  return null;
-}
-
-/** Public deep-link helper: writes the IntegrationsTab session state so that
- *  the next time the tab mounts it lands directly on the requested view.
- *  Callers should call this BEFORE navigating to type:'integrations'. */
-export function prepareIntegrationsDeepLink(state: { activeView: string; integrationId?: string | null; credentialId?: string | null; detailTab?: string | null; focusSyncId?: string | null; openExportFileId?: string | null }) {
-  saveIntNav({
-    activeView: state.activeView,
-    integrationId: state.integrationId ?? null,
-    credentialId: state.credentialId ?? null,
-    detailTab: state.detailTab ?? null,
-    focusSyncId: state.focusSyncId ?? null,
-    openExportFileId: state.openExportFileId ?? null,
-  });
-}
+// Re-exported so existing importers (e.g. openProjectFile) keep their path.
+export { prepareIntegrationsDeepLink };
 
 export default function IntegrationsTab() {
   const saved = useRef(restoreIntNav());

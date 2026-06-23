@@ -203,3 +203,28 @@ async function handlePATCH(request: NextRequest) {
   await syncRepeatable(data);
   return NextResponse.json({ schedule: data });
 }
+
+export async function DELETE(request: NextRequest) {
+  return withRLSContext(() => handleDELETE(request));
+}
+
+async function handleDELETE(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+
+  const id = request.nextUrl.searchParams.get('id');
+  if (!id) return NextResponse.json({ error: 'id is required' }, { status: 400 });
+
+  // Grab workspace_id before the row is gone so we can drop its repeatable job.
+  const { data: sched } = await supabaseRLS
+    .from('schedules').select('id, workspace_id').eq('id', id).maybeSingle();
+
+  // RLS scopes the delete to the caller's workspace.
+  const { error } = await supabaseRLS.from('schedules').delete().eq('id', id);
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+  // Best-effort: remove any time-trigger repeatable (the row is the SSOT).
+  if (sched) { try { await deactivateScheduleRepeatable(sched.id, sched.workspace_id); } catch { /* already gone */ } }
+
+  return NextResponse.json({ ok: true });
+}

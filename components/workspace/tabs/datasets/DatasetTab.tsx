@@ -989,7 +989,10 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
         iconType: 'dataset',
         label: ds.display_name || ds.name,
         path: `Dataset > ${ds.display_name || ds.name}`,
-        nav: { viewType: 'datasets', viewLabel: ds.display_name || ds.name, deepState: { selectedDatasetId: ds.id, fileId: ds.file_id, projectId: ds.project_id } },
+        // A dataset artifact always opens in its integral Project & Files
+        // detail view (DataAssetView under 'media-set'), never the Datasets
+        // tab — even when opened from here. Mirrors openProjectFile's dataset case.
+        nav: { viewType: 'media-set', viewLabel: ds.display_name || ds.name, deepState: { kind: 'dataset', mediaSetFileId: ds.file_id, mediaSetName: ds.display_name || ds.name, datasetId: ds.id, projectId: ds.project_id } },
       });
     }
   }, [datasets, trackRecent]);

@@ -87,7 +87,7 @@ async function execute(exportId: string): Promise<number> {
   const cfgRes = await workerDb.query(
     `SELECT id, name, service, credential_id, dataset_file_id, dataset_name,
             destination_schema, destination_table, export_mode, column_mappings,
-            batching_enabled, batch_size, config, created_by
+            batching_enabled, batch_size, config, created_by, workspace_id
        FROM table_exports WHERE id=$1`,
     [exportId],
   );
@@ -116,8 +116,18 @@ async function execute(exportId: string): Promise<number> {
   if (sourceSchema.length === 0) throw new TableExportError('file_format', 'Source dataset has no usable schema');
   const sourceByName = new Map(sourceSchema.map(c => [c.name, c] as const));
 
-  // Credential.
-  const credRow = await workerDb.getCredential(credentialId, cfg.created_by);
+  // Credential — the source connection's credential is a WORKSPACE resource
+  // (configured once on the Data Connection), not the export creator's personal
+  // secret. Resolve it by id within the export's workspace, NOT by created_by:
+  // a schedule run, a teammate's export, or a credential set up under a different
+  // identity must still use the same already-configured source credential. This
+  // mirrors how the source/preview resolves it (id-scoped, see
+  // lib/services/credentials.ts loadServiceCredentials).
+  const credRes = await workerDb.query(
+    `SELECT encrypted_data, metadata FROM user_credentials WHERE id=$1 AND workspace_id=$2`,
+    [credentialId, cfg.workspace_id],
+  );
+  const credRow = credRes.rows[0];
   if (!credRow) throw new TableExportError('credential_missing', 'Source credential not found');
   let creds: Record<string, any>;
   try { creds = decryptCredentials(credRow.encrypted_data); }

@@ -124,6 +124,8 @@ interface Props {
   onAddMissingToGraph?: () => void;
   /** Open straight into the New-schedule form once (the "Add schedule" deep-link). */
   autoStartNew?: boolean;
+  /** Deep-link: open this saved schedule's read-only overview on mount. */
+  autoOpenScheduleId?: string | null;
 }
 
 /** Canvas node id (`la-<artifactId>`) → canonical artifact id stored in a schedule. */
@@ -217,7 +219,7 @@ function ResourceBox({ resources, selectedNode, eligible, onAdd, onRemove }: {
   );
 }
 
-export default function SchedulesSidebar({ open, onClose, userId, selectedNode, targetResources, triggerResources, excludedResources, inputResources, willBuildResources, onAddRole, onRemoveRole, onConfiguringChange, buildType, onBuildTypeChange, excludeSome, onExcludeSomeChange, onLoadRoles, graphFileId, offGraphResources, onAddMissingToGraph, autoStartNew }: Props) {
+export default function SchedulesSidebar({ open, onClose, userId, selectedNode, targetResources, triggerResources, excludedResources, inputResources, willBuildResources, onAddRole, onRemoveRole, onConfiguringChange, buildType, onBuildTypeChange, excludeSome, onExcludeSomeChange, onLoadRoles, graphFileId, offGraphResources, onAddMissingToGraph, autoStartNew, autoOpenScheduleId }: Props) {
   // Keep mounted through the exit so the collapse animates — mirrors LineageSidebar.
   const [render, setRender] = useState(open);
   const [shown, setShown] = useState(false);
@@ -464,6 +466,24 @@ export default function SchedulesSidebar({ open, onClose, userId, selectedNode, 
       startNew();
     }
   }, [open, autoStartNew, view]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Schedule-card / recent deep-link: open the requested schedule's read-only
+  // overview once. Fetches the workspace schedules and selects it by id.
+  const autoOpenedRef = useRef(false);
+  useEffect(() => {
+    if (!open || !autoOpenScheduleId || autoOpenedRef.current) return;
+    autoOpenedRef.current = true;
+    (async () => {
+      try {
+        const res = await fetch('/api/schedules');
+        const data = res.ok ? await res.json() : { schedules: [] };
+        const found = (data.schedules || []).find((x: any) => x.id === autoOpenScheduleId);
+        // openSchedule (not a bare setView) so the canvas colours the schedule's
+        // target/trigger nodes — works for both a saved canvas and a reconstructed one.
+        if (found) openSchedule(found);
+      } catch { /* leave on list */ }
+    })();
+  }, [open, autoOpenScheduleId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSave = async () => {
     if (targetResources.length === 0 || saving) return;

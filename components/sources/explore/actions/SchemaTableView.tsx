@@ -6,6 +6,10 @@
 import React, { useState, useMemo } from 'react';
 import styles from './actions.module.css';
 import { formatPaginationRange } from '@/components/workspace/shared/PaginationFooter';
+import TypeBadge from '@/components/workspace/shared/TypeBadge';
+import DarkTooltip from '@/components/workspace/shared/DarkTooltip';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { PK_GOLD } from '@/components/workspace/tabs/modelmanager/objecttype/PropertyRoleBadges';
 
 // ============================================================================
 // TYPES
@@ -15,7 +19,8 @@ type ColumnType = 'string' | 'integer' | 'number' | 'datetime' | 'boolean';
 
 interface Column {
   name: string;
-  type: ColumnType;
+  type: string;
+  isPrimaryKey?: boolean;
 }
 
 interface SchemaTableViewProps {
@@ -39,27 +44,6 @@ interface SchemaTableViewProps {
     onPrev: () => void;
     onNext: () => void;
   };
-}
-
-// ============================================================================
-// TYPE ICONS (matching Node's »» and ⊙ indicators)
-// ============================================================================
-
-function TypeIcon({ type }: { type: ColumnType }) {
-  const cls = `${styles.stColType} ${styles[`stColType${type.charAt(0).toUpperCase() + type.slice(1)}`] || ''}`;
-  const icons: Record<ColumnType, string> = {
-    string: '»»',
-    integer: '»»',
-    number: '»»',
-    datetime: '⊙',
-    boolean: '◉',
-  };
-  return (
-    <span className={cls}>
-      <span className={styles.stColTypeIcon}>{icons[type]}</span>
-      {type}
-    </span>
-  );
 }
 
 // ============================================================================
@@ -318,18 +302,21 @@ export default function SchemaTableView({
             </div>
           </div>
         ) : (
-          <table className={styles.stTable}>
+          <table style={{ borderCollapse: 'separate', borderSpacing: 0, width: '100%', minWidth: 'max-content', fontSize: 12.5, fontFamily: "'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace", background: 'var(--ws-bg-elevated)' }}>
             <thead>
               <tr>
-                <th className={styles.stRowNumHeader}>
-                  <div className={styles.stColHeaderInner} />
-                </th>
+                <th style={{ position: 'sticky', top: 0, zIndex: 2, background: 'var(--ws-bg)', borderBottom: '1px solid var(--ws-text-tertiary)', borderRight: '1px solid var(--ws-text-tertiary)', width: 44, minWidth: 44, textAlign: 'right', padding: '6px 10px', color: 'var(--ws-text-quaternary)', fontSize: 11.5, fontWeight: 400 }}>#</th>
                 {visibleColumns.map(col => (
-                  <th key={col.name} className={styles.stColHeader} style={{ minWidth: 140 }}>
-                    <div className={styles.stColHeaderInner}>
-                      <span className={styles.stColName} title={col.name}>{col.name}</span>
-                      <TypeIcon type={col.type} />
-                    </div>
+                  <th key={col.name} style={{ position: 'sticky', top: 0, zIndex: 2, background: 'var(--ws-bg)', borderBottom: '1px solid var(--ws-text-tertiary)', borderRight: '1px solid var(--ws-text-tertiary)', textAlign: 'left', padding: 0, fontWeight: 500 }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', whiteSpace: 'nowrap' }}>
+                      <span style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--ws-text)' }} title={col.name}>{col.name}</span>
+                      {col.isPrimaryKey && (
+                        <DarkTooltip label="Primary key" style={{ flexShrink: 0 }}>
+                          {renderIconByName('key', 12, PK_GOLD)}
+                        </DarkTooltip>
+                      )}
+                      <TypeBadge type={col.type} darkTooltip />
+                    </span>
                   </th>
                 ))}
               </tr>
@@ -341,13 +328,14 @@ export default function SchemaTableView({
                 const globalRowNum = pagination
                   ? pagination.page * pagination.pageSize + rowIdx + 1
                   : rowIdx + 1;
+                const isSel = selectedRow === rowIdx;
                 return (
                 <tr
                   key={rowIdx}
-                  className={`${styles.stRow} ${selectedRow === rowIdx ? styles.stRowSelected : ''}`}
                   onClick={() => setSelectedRow(rowIdx === selectedRow ? null : rowIdx)}
+                  style={{ cursor: 'pointer', background: isSel ? 'var(--ws-accent-primary-soft)' : (rowIdx % 2 === 1 ? 'var(--ws-bg-subtle)' : undefined) }}
                 >
-                  <td className={styles.stRowNumCell}>{globalRowNum}</td>
+                  <td style={{ borderBottom: '1px solid var(--ws-text-tertiary)', borderRight: '1px solid var(--ws-text-tertiary)', padding: '6px 10px', width: 44, minWidth: 44, textAlign: 'right', color: 'var(--ws-text-quaternary)', fontSize: 11.5, background: 'var(--ws-bg-subtle)' }}>{globalRowNum}</td>
                   {visibleColumns.map(col => {
                     const val = row[col.name];
                     const display = val == null || val === '' || val === 'null'
@@ -356,8 +344,8 @@ export default function SchemaTableView({
                     return (
                       <td
                         key={col.name}
-                        className={`${styles.stCell} ${display === null ? styles.stCellNull : ''}`}
                         title={display || undefined}
+                        style={{ borderBottom: '1px solid var(--ws-text-tertiary)', borderRight: '1px solid var(--ws-text-tertiary)', padding: '6px 12px', whiteSpace: 'nowrap', color: display === null ? 'var(--ws-text-quaternary)' : 'var(--ws-text)' }}
                       >
                         {display ?? 'null'}
                       </td>

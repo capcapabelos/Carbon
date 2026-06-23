@@ -26,6 +26,35 @@ import ExportColumnSelect from './ExportColumnSelect';
 import BuildView from './BuildView';
 import type { BuildInfo } from './BuildView';
 
+// A single row in a schedule card's "⋯" actions menu — visual parity with the
+// Pipeline Builder's artifact context menu (pipelineNodeContextMenu.module.css
+// `.item`), translated to inline styles. icon-color-picker icon + label; `danger`
+// tints it red (delete). Hover lifts the background and turns the icon primary.
+function ScheduleActionItem({ icon, label, danger, onClick }: { icon: string; label: string; danger?: boolean; onClick: () => void }) {
+  const [hover, setHover] = useState(false);
+  const iconColor = danger ? 'var(--color-danger, #ef4444)' : (hover ? 'var(--primary, #6366f1)' : 'var(--text-color-secondary, #6b7280)');
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%',
+        padding: '6px 11px', border: 'none', borderRadius: 4, fontSize: 13, fontWeight: 500,
+        fontFamily: 'inherit', textAlign: 'left', cursor: 'pointer', transition: 'all 0.15s ease',
+        color: danger ? 'var(--color-danger, #ef4444)' : 'var(--text-color-primary, #1a1a2e)',
+        background: hover ? (danger ? 'rgba(239, 68, 68, 0.08)' : 'var(--input-bg-color, #f5f5f7)') : 'transparent',
+      }}
+    >
+      <span style={{ display: 'flex', alignItems: 'center', gap: 9, flex: 1, minWidth: 0 }}>
+        <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 18, height: 18, flexShrink: 0, color: iconColor, transition: 'color 0.15s ease' }}>{renderIconByName(icon, 16, 'currentColor')}</span>
+        <span style={{ flex: '0 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
+      </span>
+    </button>
+  );
+}
+
 // ============================================================================
 // TYPES
 // ============================================================================
@@ -277,6 +306,17 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
   }, [phase, exportFileId, activeTab]);
   const userFullName = [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim() || (user?.fullName ?? '').trim() || user?.primaryEmailAddress?.emailAddress || 'You';
   const resolveScheduleUser = (uid?: string) => (uid ? (uid === user?.id ? userFullName : (memberNames[uid] || 'A member')) : 'Unknown');
+
+  // Refresh the schedule list after an action (run / enable-disable / delete).
+  const reloadSchedules = useCallback(async () => {
+    if (!exportFileId) return;
+    try {
+      const res = await fetch(`/api/schedules?resourceId=${encodeURIComponent(exportFileId)}`);
+      if (res.ok) { const j = await res.json(); setSchedules(j.schedules || []); }
+    } catch { /* keep prior list */ }
+  }, [exportFileId]);
+  // The schedule card's "⋯" actions menu (portalled). Holds the schedule + anchor.
+  const [actionsMenu, setActionsMenu] = useState<{ schedule: any; x: number; y: number } | null>(null);
 
   // A table_export is a first-class Project & Files artifact → mark it in Recents
   // when its detail opens, and persist the integrations deep-link so re-opening
@@ -1017,7 +1057,20 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
                             <span style={{ display: 'inline-flex', marginTop: 1, color: 'var(--ws-text-secondary)' }}>{renderIconByName('timeline-events', 16, 'currentColor')}</span>
                             <div style={{ flex: 1, minWidth: 0 }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)' }}>{s.name}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    // Saved canvas → open it. Otherwise reconstruct an ephemeral
+                                    // canvas from the schedule's own refs — no saved canvas needed.
+                                    navigateTo(s.graph_file_id
+                                      ? { type: 'graph', label: s.name || 'Schedule', deepState: { graphFileId: s.graph_file_id, openScheduleId: s.id } }
+                                      : { type: 'graph', label: s.name || 'Schedule', deepState: { reconstructSchedule: s } });
+                                  }}
+                                  title="Open in canvas"
+                                  style={{ border: 'none', background: 'transparent', padding: 0, margin: 0, font: 'inherit', fontSize: 14, fontWeight: 600, color: 'var(--ws-text)', cursor: 'pointer', textAlign: 'left' }}
+                                  onMouseEnter={e => { e.currentTarget.style.textDecoration = 'underline'; }}
+                                  onMouseLeave={e => { e.currentTarget.style.textDecoration = 'none'; }}
+                                >{s.name}</button>
                                 {s.paused && (
                                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 600, color: 'var(--ws-text-secondary)', background: 'var(--ws-bg-subtle, #eef1f5)', borderRadius: 4, padding: '1px 7px' }}>
                                     <svg width="9" height="9" viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="3" width="3" height="10" rx="1" /><rect x="9" y="3" width="3" height="10" rx="1" /></svg>Paused
@@ -1028,7 +1081,7 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
                                 Updated by {resolveScheduleUser(s.created_by)} {fmtDate(s.updated_at ? new Date(s.updated_at) : null)} · Created by {resolveScheduleUser(s.created_by)} {fmtDate(s.created_at ? new Date(s.created_at) : null)}
                               </div>
                             </div>
-                            <button onClick={() => toast.info('Schedule actions', { description: 'Edit / pause / delete coming next.' })} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--ws-text-tertiary)', padding: 2, display: 'inline-flex' }} aria-label="Schedule actions">
+                            <button onClick={(e) => { e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setActionsMenu({ schedule: s, x: r.right, y: r.bottom + 4 }); }} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--ws-text-tertiary)', padding: 2, display: 'inline-flex' }} aria-label="Schedule actions">
                               <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3" cy="8" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="13" cy="8" r="1.4" /></svg>
                             </button>
                           </div>
@@ -1063,13 +1116,59 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
                         </div>
                       );
                     })}
-                    <button onClick={() => {
-                      if (!exportFileId) { toast.error('Save the export before scheduling it.'); return; }
-                      navigateTo({ type: 'graph', label: 'New schedule', deepState: { scheduleForArtifact: { id: exportFileId, type: 'table_export', name: exportName.trim() || 'export' } } });
-                    }} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, border: 'none', background: 'transparent', cursor: 'pointer', color: '#2d72d2', fontSize: 13, fontWeight: 500, fontFamily: 'inherit', padding: 0, alignSelf: 'flex-start' }}>
-                      {renderIconByName('plus', 15, 'currentColor')}
-                      Add schedule
-                    </button>
+                    {/* Once a schedule card exists, drop the "Add schedule" button. */}
+                    {schedules.length === 0 && (
+                      <button onClick={() => {
+                        if (!exportFileId) { toast.error('Save the export before scheduling it.'); return; }
+                        navigateTo({ type: 'graph', label: 'New schedule', deepState: { scheduleForArtifact: { id: exportFileId, type: 'table_export', name: exportName.trim() || 'export' } } });
+                      }} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, border: 'none', background: 'transparent', cursor: 'pointer', color: '#2d72d2', fontSize: 13, fontWeight: 500, fontFamily: 'inherit', padding: 0, alignSelf: 'flex-start' }}>
+                        {renderIconByName('plus', 15, 'currentColor')}
+                        Add schedule
+                      </button>
+                    )}
+                    {actionsMenu && createPortal(
+                      <>
+                        <div onMouseDown={() => setActionsMenu(null)} style={{ position: 'fixed', inset: 0, zIndex: 9998 }} />
+                        <div style={{ position: 'fixed', top: actionsMenu.y, left: actionsMenu.x, transform: 'translateX(-100%)', minWidth: 180, maxWidth: 240, background: 'var(--card-bg-light, #ffffff)', border: '1px solid var(--border-color-light, rgba(0,0,0,0.08))', borderRadius: 6, boxShadow: '0 0 0 1px rgba(0,0,0,0.04), 0 4px 8px rgba(0,0,0,0.08), 0 12px 24px rgba(0,0,0,0.12)', overflow: 'hidden', backdropFilter: 'blur(12px)', padding: 5, zIndex: 9999 }}>
+                          <ScheduleActionItem icon="data-lineage" label="Explore lineage and edit" onClick={() => {
+                            const s = actionsMenu.schedule; setActionsMenu(null);
+                            navigateTo(s.graph_file_id
+                              ? { type: 'graph', label: s.name || 'Schedule', deepState: { graphFileId: s.graph_file_id, openScheduleId: s.id } }
+                              : { type: 'graph', label: s.name || 'Schedule', deepState: { reconstructSchedule: s } });
+                          }} />
+                          <ScheduleActionItem icon="build" label="Run now" onClick={async () => {
+                            const s = actionsMenu.schedule; setActionsMenu(null);
+                            try {
+                              const res = await fetch(`/api/schedules/${s.id}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+                              if (res.status === 202) { toast.success('Run started'); reloadSchedules(); }
+                              else if (res.status === 409) { toast.info('A run is already in progress'); }
+                              else { const b = await res.json().catch(() => ({} as any)); toast.error(b?.error === 'schedule_paused' ? 'Schedule is paused — enable it first' : (b?.error || 'Failed to start run')); }
+                            } catch { toast.error('Failed to start run'); }
+                          }} />
+                          <div style={{ height: 1, background: 'var(--border-color-light, #e5e7eb)', margin: '5px 4px' }} />
+                          <ScheduleActionItem
+                            icon={actionsMenu.schedule.paused ? 'play' : 'pause'}
+                            label={actionsMenu.schedule.paused ? 'Enable schedule' : 'Disable schedule'}
+                            onClick={async () => {
+                              const s = actionsMenu.schedule; setActionsMenu(null);
+                              try {
+                                const res = await fetch(`/api/schedules/${s.id}/pause`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paused: !s.paused }) });
+                                if (res.ok) { toast.success(s.paused ? 'Schedule enabled' : 'Schedule disabled'); reloadSchedules(); }
+                                else { toast.error('Failed to update schedule'); }
+                              } catch { toast.error('Failed to update schedule'); }
+                            }} />
+                          <ScheduleActionItem icon="trash" label="Delete schedule" danger onClick={async () => {
+                            const s = actionsMenu.schedule; setActionsMenu(null);
+                            try {
+                              const res = await fetch(`/api/schedules?id=${encodeURIComponent(s.id)}`, { method: 'DELETE' });
+                              if (res.ok) { toast.success('Schedule deleted'); reloadSchedules(); }
+                              else { toast.error('Failed to delete schedule'); }
+                            } catch { toast.error('Failed to delete schedule'); }
+                          }} />
+                        </div>
+                      </>,
+                      document.body
+                    )}
                   </div>
                 </div>
               </div>

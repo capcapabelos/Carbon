@@ -27,6 +27,8 @@ import { BP, renderIconByName } from '@/components/workspace/tabs/modelmanager/o
 import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
 import AppTopBar, { TopBarButton } from '@/components/workspace/shared/AppTopBar';
 import ArtifactBreadcrumb from '@/components/workspace/shared/ArtifactBreadcrumb';
+import SaveToProjectModal, { type SaveResult } from './SaveToProjectModal';
+import DarkTooltip from '@/components/workspace/shared/DarkTooltip';
 import ShareResourceModal from '@/components/workspace/shared/ShareResourceModal';
 import { ORPHAN_ORANGE } from '@/components/sources/OrphanIndicator';
 import { resolveColor, isCamoColor, getCamoRectSvg } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
@@ -221,6 +223,14 @@ interface Props {
   /** Seed a fresh canvas straight into "create schedule" for one artifact: opens
    *  the Schedules sidebar in the New-schedule form with the artifact selected. */
   scheduleSeed?: { artifactId: string } | null;
+  openScheduleId?: string | null;
+  /** Ephemeral scratch canvas: no autosave, no DB row until the user hits
+   *  "Save new…". Leaving the app (which unmounts this) discards it. */
+  ephemeral?: boolean;
+  /** Fired once the scratch is adopted into a real `lineage` artifact. */
+  onSavedAsArtifact?: (result: SaveResult) => void;
+  /** +New seed: pre-populate the Save-new modal's destination folder. */
+  createSeed?: { projectId: string; folderId: string | null; folderName: string | null } | null;
 }
 
 type RightTab = 'model_config' | 'simulation' | 'search_around';
@@ -923,7 +933,7 @@ function LineageEdgeElement({ edge, sourceNode, targetNode, isGraphNode, dimmed,
 // GRAPH EDITOR — Main (v8)
 // ───────────────────────────────────────────────���─────────────────
 
-export default function GraphEditor({ graph, userId, onBack, onSave, onMaterialize, linkBuilderMode, linkBuilderSourceNode, fileId, onOpenInFiles, scheduleSeed }: Props) {
+export default function GraphEditor({ graph, userId, onBack, onSave, onMaterialize, linkBuilderMode, linkBuilderSourceNode, fileId, onOpenInFiles, scheduleSeed, openScheduleId, ephemeral, onSavedAsArtifact, createSeed }: Props) {
   const [graphName, setGraphName] = useState(graph.name);
   const [isEditingName, setIsEditingName] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -955,6 +965,19 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   const [nodes, setNodes] = useState<GraphNode[]>(graph.graph_data?.nodes || []);
   const [edges, setEdges] = useState<GraphEdge[]>(graph.graph_data?.edges || []);
 
+  // ── Ephemeral scratch → saved artifact (the Map pattern) ──
+  // While ephemeral, the canvas lives only in memory: autosave is suppressed and
+  // nothing hits the DB until the user clicks "Save new…". On save the scratch is
+  // adopted IN PLACE (no remount) — autoSaveGraphId, localFileId, name and the
+  // ephemeral flag all flip together, and autosave takes over from there.
+  const [isEphemeral, setIsEphemeral] = useState(!!ephemeral);
+  const ephemeralRef = useRef(isEphemeral); ephemeralRef.current = isEphemeral;
+  const [showSaveModal, setShowSaveModal] = useState(false);
+  // Effective project_files id: starts from the prop, updated on Save-new. The
+  // prop resolves async for deep-opened graphs, so sync it in until we own one.
+  const [localFileId, setLocalFileId] = useState<string | null>(fileId ?? null);
+  useEffect(() => { if (fileId && !localFileId) setLocalFileId(fileId); }, [fileId, localFileId]);
+
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   // Multi-selection set produced by artifact expansion (children auto-selected).
   // Hoisted up here so handleLayout / flowEdges memo (defined further down)
@@ -973,6 +996,15 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     setSchedulesSidebarOpen(true);
     setSelectedLineageId(`la-${scheduleSeed.artifactId}`);
   }, [scheduleSeed?.artifactId]);
+  // Deep-link from a schedule card/recent: open the Schedules sidebar so it can
+  // surface the requested schedule's overview (SchedulesSidebar consumes the id).
+  const openScheduleDone = useRef(false);
+  useEffect(() => {
+    if (!openScheduleId || openScheduleDone.current) return;
+    openScheduleDone.current = true;
+    setLineageSidebarOpen(false);
+    setSchedulesSidebarOpen(true);
+  }, [openScheduleId]);
   // Flow visualization toggle (animated particles flowing along lineage edges).
   // Pure visual layer — no business logic touched.
   const [flowActive, setFlowActive] = useState(false);
@@ -1183,9 +1215,17 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoSaveGraphId = useRef(graph.id);
 
-  const doAutoSave = useCallback(async () => {
+  // Snapshot the live canvas into a graph_data payload — shared by autosave and
+  // the Save-new modal, so a freshly-saved artifact captures exactly what's on
+  // screen.
+  const buildGraphData = useCallback(() => {
     const lineageState = lineageNodes.length > 0 ? { forNodeId: lineageForNodeId, widgetNodeId: lineageWidgetNodeId, nodes: lineageNodes, edges: lineageEdges } : undefined;
-    const graphDataPayload = { nodes, edges, viewport: { x: viewOffset.x, y: viewOffset.y, zoom }, colorGroups, annotations: ann.items.length > 0 ? ann.items : undefined, lineageState };
+    return { nodes, edges, viewport: { x: viewOffset.x, y: viewOffset.y, zoom }, colorGroups, annotations: ann.items.length > 0 ? ann.items : undefined, lineageState };
+  }, [nodes, edges, viewOffset, zoom, colorGroups, ann.items, lineageNodes, lineageEdges, lineageForNodeId, lineageWidgetNodeId]);
+
+  const doAutoSave = useCallback(async () => {
+    if (ephemeralRef.current) return; // scratch canvas: never touch the DB until "Save new…"
+    const graphDataPayload = buildGraphData();
     const gid = autoSaveGraphId.current;
 
     // Only auto-save if graph has a real (non-temp) id
@@ -1222,11 +1262,12 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
     }
     // Reset status after 2s
     setTimeout(() => setAutoSaveStatus(prev => prev === 'saved' || prev === 'error' ? 'idle' : prev), 2000);
-  }, [graph, graphName, nodes, edges, viewOffset, zoom, userId, onSave, colorGroups, ann.items, lineageNodes, lineageEdges, lineageForNodeId, lineageWidgetNodeId]);
+  }, [buildGraphData, graphName, graph, onSave]);
 
   // Trigger autosave 1.5s after any change to nodes, edges, or graphName
   useEffect(() => {
     if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+    if (ephemeralRef.current) return; // scratch canvas: no autosave until "Save new…"
     // Skip initial render / empty state
     if (nodes.length === 0 && edges.length === 0 && lineageNodes.length === 0) return;
     autoSaveTimer.current = setTimeout(() => { doAutoSave(); }, 1500);
@@ -2764,6 +2805,9 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   const pendingEdges = linksVisible ? edges.filter(e => e.isPending) : [];
   const getPendingEdgeForNode = (nodeId: string) => pendingEdges.find(e => e.sourceNodeId === nodeId || e.targetNodeId === nodeId);
   const selectedLineageNode = selectedLineageId ? lineageNodes.find(n => n.id === selectedLineageId) || null : null;
+  // Nothing on the canvas yet → "Save new…" is disabled (can't save an empty
+  // canvas). Same emptiness test the autosave gate uses.
+  const isCanvasEmpty = nodes.length === 0 && edges.length === 0 && lineageNodes.length === 0;
 
   return (
     <div className={styles.container}>
@@ -2774,7 +2818,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
         onIconClick={onBack}
         content={
           <ArtifactBreadcrumb
-            fileId={fileId}
+            fileId={localFileId}
             name={graphName}
             fallbackRoot="Canvas"
             onOpenInFiles={onOpenInFiles}
@@ -2786,16 +2830,26 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
           />
         }
         right={
-          <>
-            {autoSaveStatus === 'saving' && (<span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)', fontWeight: 500 }}><div className={styles.spinner} style={{ width: 12, height: 12, borderWidth: 1.5 }} />Saving…</span>)}
-            {autoSaveStatus === 'saved' && (<span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#34d399', fontWeight: 500 }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 8l3.5 3.5L13 5" /></svg>Saved</span>)}
-            {autoSaveStatus === 'error' && (<span style={{ fontSize: 11, color: '#ef4444', fontWeight: 500 }}>Save failed</span>)}
-            {fileId && (
-              <TopBarButton onClick={() => setSharing(true)} ariaLabel="Share">
-                {renderIconByName('people', 14, 'currentColor')} Share
-              </TopBarButton>
-            )}
-          </>
+          isEphemeral ? (
+            isCanvasEmpty ? (
+              <DarkTooltip label="Add artifacts to the canvas before saving" placement="left" style={{ cursor: 'not-allowed' }}>
+                <TopBarButton variant="primary" disabled>Save new…</TopBarButton>
+              </DarkTooltip>
+            ) : (
+              <TopBarButton variant="primary" onClick={() => setShowSaveModal(true)}>Save new…</TopBarButton>
+            )
+          ) : (
+            <>
+              {autoSaveStatus === 'saving' && (<span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)', fontWeight: 500 }}><div className={styles.spinner} style={{ width: 12, height: 12, borderWidth: 1.5 }} />Saving…</span>)}
+              {autoSaveStatus === 'saved' && (<span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#34d399', fontWeight: 500 }}><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 8l3.5 3.5L13 5" /></svg>Saved</span>)}
+              {autoSaveStatus === 'error' && (<span style={{ fontSize: 11, color: '#ef4444', fontWeight: 500 }}>Save failed</span>)}
+              {localFileId && (
+                <TopBarButton onClick={() => setSharing(true)} ariaLabel="Share">
+                  {renderIconByName('people', 14, 'currentColor')} Share
+                </TopBarButton>
+              )}
+            </>
+          )
         }
       />
 
@@ -3092,17 +3146,41 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
           excludeSome={scheduleExcludeSome}
           onExcludeSomeChange={handleExcludeSomeChange}
           onLoadRoles={loadScheduleRoles}
-          graphFileId={fileId}
+          graphFileId={localFileId}
           offGraphResources={scheduleOffGraphResources}
           onAddMissingToGraph={handleAddMissingToGraph}
           autoStartNew={!!scheduleSeed?.artifactId}
+          autoOpenScheduleId={openScheduleId}
         />
       </div>
 
       {showAddModal && <AddObjectsModal userId={userId} onClose={() => setShowAddModal(false)} onAdd={handleAddObjects} />}
 
-      {sharing && fileId && (
-        <ShareResourceModal fileId={fileId} name={graphName} fileType="lineage" onClose={() => setSharing(false)} />
+      {sharing && localFileId && (
+        <ShareResourceModal fileId={localFileId} name={graphName} fileType="lineage" onClose={() => setSharing(false)} />
+      )}
+
+      {/* Save-new: adopt the ephemeral scratch into a real `lineage` artifact in
+          place — set the live id/fileId/name and flip off ephemeral, all without
+          remounting, so the canvas on screen never changes. Autosave takes over. */}
+      {showSaveModal && (
+        <SaveToProjectModal
+          userId={userId}
+          defaultName={graphName}
+          graphData={buildGraphData()}
+          initialProjectId={createSeed?.projectId ?? null}
+          initialFolderId={createSeed?.folderId ?? null}
+          initialFolderName={createSeed?.folderName ?? null}
+          onSaved={(result) => {
+            autoSaveGraphId.current = result.graphId;
+            setLocalFileId(result.fileId);
+            setGraphName(result.name);
+            setIsEphemeral(false);
+            setShowSaveModal(false);
+            onSavedAsArtifact?.(result);
+          }}
+          onClose={() => setShowSaveModal(false)}
+        />
       )}
 
       {showCreateLink && createLinkSourceNode && (
