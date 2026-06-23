@@ -51,7 +51,24 @@ class PostgresTx implements DestinationTx {
   constructor(private readonly client: any) {}
 
   async truncate(schema: string, table: string): Promise<void> {
-    await this.client.query(`TRUNCATE TABLE ${pgQuoteIdent(schema)}.${pgQuoteIdent(table)}`);
+    const ident = `${pgQuoteIdent(schema)}.${pgQuoteIdent(table)}`;
+    // TRUNCATE is the fast path, but Postgres refuses it when ANOTHER table
+    // references this one via a foreign key ("cannot truncate a table referenced
+    // in a foreign key constraint") — it can't enforce referential integrity in
+    // bulk. Fall back to DELETE, which IS FK-aware, inside a savepoint so the
+    // failed TRUNCATE doesn't abort the surrounding export transaction. (DELETE
+    // still errors if real child rows would be orphaned — that's correct.)
+    await this.client.query('SAVEPOINT export_clear');
+    try {
+      await this.client.query(`TRUNCATE TABLE ${ident}`);
+      await this.client.query('RELEASE SAVEPOINT export_clear');
+    } catch (err: any) {
+      const isFkTruncate = err?.code === '0A000' || /referenced in a foreign key/i.test(String(err?.message || ''));
+      if (!isFkTruncate) throw err;
+      await this.client.query('ROLLBACK TO SAVEPOINT export_clear');
+      await this.client.query(`DELETE FROM ${ident}`);
+      await this.client.query('RELEASE SAVEPOINT export_clear');
+    }
   }
 
   async insert(schema: string, table: string, columns: string[], rows: unknown[][], batchSize: number): Promise<number> {
