@@ -147,16 +147,35 @@ async function execute(exportId: string): Promise<number> {
 
     const plan = await planRead(datasetId, cfg.config, semantics);
 
-    // Single atomic transaction: truncate + all inserts, or nothing.
     const batchSize = cfg.batching_enabled && cfg.batch_size ? cfg.batch_size : 1000;
     const destCols = mappings.map(m => m.dest);
+
+    // Merge (upsert) write strategy: never truncates/deletes → FK-safe. Resolve
+    // the destination's primary key as the ON CONFLICT target; every PK column
+    // must be among the mapped columns so a row can actually be matched.
+    let conflictCols: string[] | null = null;
+    if (semantics.writeMode === 'upsert') {
+      const pk = await writer.getPrimaryKey(schemaName, destTable);
+      if (pk.length === 0) {
+        throw new TableExportError('no_primary_key', `Merge mode needs a primary key (or unique constraint) on "${schemaName}"."${destTable}" to match rows. Add one to the destination table, or choose a different export mode.`);
+      }
+      const unmapped = pk.filter(c => !destCols.includes(c));
+      if (unmapped.length > 0) {
+        throw new TableExportError('config_invalid', `Merge mode needs the destination primary key column(s) ${unmapped.map(c => `"${c}"`).join(', ')} to be included in the column mappings.`, unmapped);
+      }
+      conflictCols = pk;
+    }
+
+    // Single atomic transaction: (truncate +) all writes, or nothing.
     const tx = await writer.beginTransaction();
     let total = 0;
     try {
       if (plan.truncate) await tx.truncate(schemaName, destTable);
       for await (const rows of streamRows(datasetId, plan)) {
         const tuples = rows.map(data => mappings.map(m => normalizeValue((data ?? {})[m.dataset])));
-        total += await tx.insert(schemaName, destTable, destCols, tuples, batchSize);
+        total += conflictCols
+          ? await tx.upsert(schemaName, destTable, destCols, conflictCols, tuples, batchSize)
+          : await tx.insert(schemaName, destTable, destCols, tuples, batchSize);
       }
       await tx.commit();
     } catch (e) {

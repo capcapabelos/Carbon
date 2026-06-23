@@ -14,7 +14,9 @@ export type TableExportErrorCode =
   | 'type_mismatch'           // base type of source ≠ destination for a mapping
   | 'unsupported_type'        // a source base type can't be exported to a relational column
   | 'file_format'             // source dataset has no usable rows/schema
-  | 'not_append';             // fail-if-not-append guard tripped (snapshot/update/delete)
+  | 'not_append'              // fail-if-not-append guard tripped (snapshot/update/delete)
+  | 'fk_referenced'           // can't clear the target: its rows are referenced by a FK
+  | 'no_primary_key';         // Merge mode but the target has no primary key to match on
 
 export class TableExportError extends Error {
   override readonly name = 'TableExportError';

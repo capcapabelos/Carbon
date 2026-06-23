@@ -25,6 +25,7 @@ const VALID_MODES = [
   'incremental',
   'incremental_truncate',
   'incremental_fail_if_not_append',
+  'merge',
 ];
 
 export async function GET(request: NextRequest) {
@@ -149,4 +150,71 @@ async function handlePOST(request: NextRequest) {
   }
 
   return NextResponse.json({ file, export: exportRow, rid: exportRid }, { status: 201 });
+}
+
+// ── PUT — update an existing export's CONFIG in place (not its name/location;
+//    renames go through the artifact-rename flow). Lets the user change the mode
+//    (e.g. switch to Merge), mappings, destination, batching, … and re-save. ──
+export async function PUT(request: NextRequest) {
+  return withRLSContext(() => handlePUT(request));
+}
+
+async function handlePUT(request: NextRequest) {
+  const ctx = await requirePermission('write');
+  if (!ctx.ok) return ctx.response;
+
+  let body: any;
+  try { body = await request.json(); } catch { return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 }); }
+
+  const {
+    id, service, credentialId, datasetFileId, datasetName,
+    destinationSchema, destinationTable, exportMode, columnMappings,
+    batchingEnabled, batchSize, config,
+  } = body;
+
+  if (!id) return NextResponse.json({ error: 'id is required' }, { status: 400 });
+  if (!destinationTable?.trim()) return NextResponse.json({ error: 'destinationTable is required' }, { status: 400 });
+
+  const mode = VALID_MODES.includes(exportMode) ? exportMode : 'mirror';
+
+  // RLS scopes the update to the caller's workspace — a missing row (null below)
+  // means the export isn't visible to this user.
+  const { data: exportRow, error: expErr } = await supabaseRLS
+    .from('table_exports')
+    .update({
+      service: service || null,
+      credential_id: credentialId || null,
+      dataset_file_id: datasetFileId || null,
+      dataset_name: datasetName || null,
+      destination_schema: destinationSchema || null,
+      destination_table: destinationTable.trim(),
+      export_mode: mode,
+      column_mappings: Array.isArray(columnMappings) ? columnMappings : [],
+      batching_enabled: !!batchingEnabled,
+      batch_size: batchingEnabled ? (batchSize ?? null) : null,
+      config: config && typeof config === 'object' ? config : {},
+    })
+    .eq('id', id)
+    .select()
+    .maybeSingle();
+
+  if (expErr) return NextResponse.json({ error: expErr.message }, { status: 500 });
+  if (!exportRow) return NextResponse.json({ error: 'Export not found' }, { status: 404 });
+
+  // Keep the project_files mirror's metadata in sync (icon / browse read it).
+  if (exportRow.file_id) {
+    await supabaseRLS.from('project_files').update({
+      metadata: {
+        service: service || null,
+        credentialId: credentialId || null,
+        exportRid: exportRow.export_rid,
+        datasetName: datasetName || null,
+        destinationSchema: destinationSchema || null,
+        destinationTable: destinationTable.trim(),
+        exportMode: mode,
+      },
+    }).eq('id', exportRow.file_id);
+  }
+
+  return NextResponse.json({ export: exportRow });
 }

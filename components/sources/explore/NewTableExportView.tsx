@@ -65,7 +65,8 @@ type ExportMode =
   | 'full_truncate'
   | 'incremental'
   | 'incremental_truncate'
-  | 'incremental_fail_if_not_append';
+  | 'incremental_fail_if_not_append'
+  | 'merge';
 
 type ReadMode = 'snapshot' | 'incremental';
 type Truncation = 'never' | 'always' | 'on_snapshot';
@@ -131,6 +132,14 @@ const EXPORT_MODES: ExportModeDef[] = [
     desc: 'The external table will always match what you see in the dataset. This is achieved by always incrementally exporting any unexported transactions from the current dataset view, and truncating the external table when the dataset is snapshotted. This mode does not support update and delete transactions in the upstream dataset.',
     readMode: 'incremental',
     truncation: 'on_snapshot',
+    recommended: true,
+  },
+  {
+    id: 'merge',
+    title: 'Merge into external table (upsert by primary key)',
+    desc: 'Insert new rows and update existing ones, matched on the primary key of the destination table — without truncating or deleting. The safe choice when the target table is referenced by foreign keys (it never breaks them), or when you simply want to keep rows in place. Requires a primary key (or unique constraint) on the destination, and that key must be among your column mappings. Rows removed from the source are NOT deleted from the target.',
+    readMode: 'snapshot',
+    truncation: 'never',
     recommended: true,
   },
   {
@@ -338,7 +347,9 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
   const nameInvalid = !exportName.trim();
   const tableInvalid = !destTable.trim();
   const destReady = !!destSchema.trim() && !!destTable.trim();
-  const canSave = !!selected && !nameInvalid && !tableInvalid && !!exportLocation && !dupError && !dupChecking;
+  // Location is only needed to CREATE; an existing export (exportId set) updates
+  // in place, so it doesn't require picking a location again.
+  const canSave = !!selected && !nameInvalid && !tableInvalid && (!!exportId || !!exportLocation) && !dupError && !dupChecking;
   // No more rows than columns available on the narrower side.
   const canAddMapping = mappings.length < Math.min(datasetColumns.length, destColumns.length);
 
@@ -451,15 +462,17 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
   const clearMappings = useCallback(() => setMappings([]), []);
 
   const handleSave = useCallback(async () => {
-    if (!canSave || !exportLocation || saving) return;
+    const isUpdate = !!exportId;
+    if (!canSave || saving || (!isUpdate && !exportLocation)) return;
     setSaving(true);
     try {
       const resp = await fetch('/api/table-exports', {
-        method: 'POST',
+        method: isUpdate ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          projectId: exportLocation.projectId,
-          folderId: exportLocation.folderId,
+          ...(isUpdate
+            ? { id: exportId }
+            : { projectId: exportLocation!.projectId, folderId: exportLocation!.folderId }),
           name: exportName.trim(),
           service: serviceId,
           credentialId,
@@ -483,19 +496,22 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
         throw new Error(err?.error || 'Failed to save export');
       }
       const data = await resp.json();
-      setExportId(data.export?.id || null);
-      setExportFileId(data.export?.file_id || data.export?.fileId || null);
-      setExportRid(data.rid || '');
+      if (!isUpdate) {
+        setExportId(data.export?.id || null);
+        setExportFileId(data.export?.file_id || data.export?.fileId || null);
+        setExportRid(data.rid || '');
+        setPhase('detail');
+      }
       setSavedAt(new Date());
       setActiveTab('overview');
-      setPhase('detail');
       onTitleChange?.(exportName.trim());
+      toast.success(isUpdate ? 'Export updated' : 'Export saved');
     } catch (e: any) {
       toast.error(e?.message || 'Failed to save export');
     } finally {
       setSaving(false);
     }
-  }, [canSave, exportLocation, saving, exportName, serviceId, credentialId, selected, datasetLabel, destSchema, destTable, mode, mappings, enableBatching, batchSize, kindLabel, onTitleChange]);
+  }, [canSave, saving, exportId, exportLocation, exportName, serviceId, credentialId, selected, datasetLabel, destSchema, destTable, mode, mappings, enableBatching, batchSize, kindLabel, onTitleChange]);
 
   // Deep-link load: hydrate a saved export from its satellite row and mount
   // straight into the detail view. Fired when opened from a Project & Files
@@ -1182,7 +1198,22 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
               </div>
             )}
 
-            {activeTab === 'configuration' && configBody}
+            {activeTab === 'configuration' && (
+              <>
+                {configBody}
+                <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 24px 28px' }}>
+                  <button
+                    className={styles.wizContinueBtn}
+                    onClick={handleSave}
+                    disabled={!canSave || saving}
+                    title={!canSave ? 'A dataset and destination table are required' : undefined}
+                    style={{ padding: '7px 16px', ...((!canSave || saving) ? { opacity: 0.5, cursor: 'not-allowed' } : {}) }}
+                  >
+                    {saving ? 'Saving…' : 'Save changes'}
+                  </button>
+                </div>
+              </>
+            )}
 
             {activeTab === 'build' && (
               build ? (
