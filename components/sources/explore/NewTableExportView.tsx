@@ -461,6 +461,22 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
   const removeMapping = useCallback((i: number) => setMappings(prev => prev.filter((_, idx) => idx !== i)), []);
   const clearMappings = useCallback(() => setMappings([]), []);
 
+  // The current (in-memory) export config as an API payload — shared by Save and
+  // by Run, so Run can persist exactly what's on screen before executing.
+  const currentConfigBody = useCallback(() => ({
+    service: serviceId,
+    credentialId,
+    datasetFileId: selected?.id,
+    datasetName: datasetLabel,
+    destinationSchema: destSchema.trim(),
+    destinationTable: destTable.trim(),
+    exportMode: mode,
+    columnMappings: mappings.filter(m => m.dataset && m.dest),
+    batchingEnabled: enableBatching,
+    batchSize,
+    config: { kindLabel },
+  }), [serviceId, credentialId, selected, datasetLabel, destSchema, destTable, mode, mappings, enableBatching, batchSize, kindLabel]);
+
   const handleSave = useCallback(async () => {
     const isUpdate = !!exportId;
     if (!canSave || saving || (!isUpdate && !exportLocation)) return;
@@ -474,17 +490,7 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
             ? { id: exportId }
             : { projectId: exportLocation!.projectId, folderId: exportLocation!.folderId }),
           name: exportName.trim(),
-          service: serviceId,
-          credentialId,
-          datasetFileId: selected?.id,
-          datasetName: datasetLabel,
-          destinationSchema: destSchema.trim(),
-          destinationTable: destTable.trim(),
-          exportMode: mode,
-          columnMappings: mappings.filter(m => m.dataset && m.dest),
-          batchingEnabled: enableBatching,
-          batchSize,
-          config: { kindLabel },
+          ...currentConfigBody(),
         }),
       });
       if (!resp.ok) {
@@ -511,7 +517,7 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
     } finally {
       setSaving(false);
     }
-  }, [canSave, saving, exportId, exportLocation, exportName, serviceId, credentialId, selected, datasetLabel, destSchema, destTable, mode, mappings, enableBatching, batchSize, kindLabel, onTitleChange]);
+  }, [canSave, saving, exportId, exportLocation, exportName, currentConfigBody, onTitleChange]);
 
   // Deep-link load: hydrate a saved export from its satellite row and mount
   // straight into the detail view. Fired when opened from a Project & Files
@@ -625,8 +631,24 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
     pollRef.current = setTimeout(() => pollRun(runId, attempt + 1), 1500);
   }, [buildFromRun]);
 
+  // Persist the current config to the existing export (PUT) before running, so the
+  // worker exports exactly what's configured on screen — not the last saved row.
+  const persistConfig = useCallback(async (): Promise<boolean> => {
+    if (!exportId) return false;
+    try {
+      const resp = await fetch('/api/table-exports', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: exportId, ...currentConfigBody() }),
+      });
+      return resp.ok;
+    } catch { return false; }
+  }, [exportId, currentConfigBody]);
+
   const handleRun = useCallback(async () => {
     if (!exportId) { toast.error('Save the export before running it'); return; }
+    // Save the current config first so the run exports exactly what's on screen.
+    const persisted = await persistConfig();
+    if (!persisted) { toast.error('Could not save the configuration before running'); return; }
     if (pollRef.current) { clearTimeout(pollRef.current); pollRef.current = null; }
     activeRunIdRef.current = null; // invalidate any in-flight poll loop
     setActiveTab('build');
@@ -651,7 +673,7 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
       toast.error('Could not start export', { description: e?.message });
       setBuild(null);
     }
-  }, [exportId, exportName, destSchema, destTable, pollRun]);
+  }, [exportId, persistConfig, exportName, destSchema, destTable, pollRun]);
 
   // Stop polling on unmount.
   useEffect(() => () => { activeRunIdRef.current = null; if (pollRef.current) clearTimeout(pollRef.current); }, []);
