@@ -77,7 +77,7 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import {
   Home, Search, Brain, Bell, Moon, Sun, Settings, X,
   Network, Box, Layers, Plug, Command, Sparkles, Loader2,
-  FolderOpen, Cuboid, Clock, Database, MessageCircleQuestion,
+  FolderOpen, Cuboid, Clock, Database,
   PanelLeftClose, PanelLeftOpen, Star,
 } from 'lucide-react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
@@ -337,6 +337,9 @@ const EASE = 'cubic-bezier(0.25, 0.1, 0.25, 1)';
 const RAIL_COLLAPSED = 56;
 const RAIL_EXPANDED  = 200;
 const PANEL_W = 380;
+// The Claude assistant panel is a touch wider than the generic side panels so
+// the chat composer (model selector + voice controls) breathes like claude.ai.
+const CIRO_PANEL_W = 440;
 const RECENTS_W = 320;
 
 const C: Record<string, string> = {
@@ -345,7 +348,7 @@ const C: Record<string, string> = {
   workflows: '#F59E0B', integrations: '#2D8659', 'ai-studio': '#FF2D92',
   settings: '#8E8E93', files: '#E8A838', model: '#E07B39',
   search: '#6366f1', notifications: '#f59e0b',
-  recents: '#78909C', ciro: '#10B981',
+  recents: '#78909C', ciro: '#D97757',
   twin: '#2d72d2',
   studio: '#8B5CF6',
   dashboards: '#7c3aed',
@@ -904,7 +907,7 @@ function ToolRail({
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', gap: 2 }}>
         <Div />
         <Btn label={darkMode ? 'Light mode' : 'Dark mode'} onClick={onToggleDarkMode} customIcon={darkMode ? <BpIcon name="flash" size={18} /> : <BpIcon name="moon" size={18} />} />
-        <Btn icon={MessageCircleQuestion} label="Ask Ciro" active={activePanel === 'ciro'} color={C.ciro} onClick={onOpenAskCiro} />
+        <Btn label="Claude" active={activePanel === 'ciro'} color={C.ciro} onClick={onOpenAskCiro} customIcon={<img src="/logos/claude.svg" alt="Claude" width={19} height={19} style={{ display: 'block' }} />} />
         {mounted && isLoaded && isSignedIn && (
           <div style={{ marginTop: 6, padding: expanded ? '4px 12px' : '4px 0', display: 'flex', alignItems: 'center', gap: 10 }}>
             <div style={{ borderRadius: '50%', padding: 2, background: 'rgba(255,255,255,0.06)', flexShrink: 0 }}><UserButton afterSignOutUrl="https://www.nodeworkspace.com/sign-in" /></div>
@@ -1316,13 +1319,14 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization, openJupyter, openPipelines, openMap, openObjectExplorer, openGlobalSearch, activePanel, togglePanel, railExpanded, openHome, appDefinitions, favorites, toggleFavorite, handleOpenApp, openApplicationsModal]);
 
   const hasPanel = activePanel !== null;
+  const panelW = activePanel === 'ciro' ? CIRO_PANEL_W : PANEL_W;
 
   return (
     <WorkspaceContext.Provider value={value}>
       <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}@keyframes wsRecentsIn{from{opacity:0;transform:translateX(-6px) scale(0.97)}to{opacity:1;transform:translateX(0) scale(1)}}`}</style>
       <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
         <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onOpenJupyter={openJupyter} onOpenPipelines={openPipelines} onOpenMap={openMap} onOpenObjectExplorer={openObjectExplorer} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
-        <div style={{ marginLeft: railW, flex: 1, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? PANEL_W : 0 }}>
+        <div style={{ marginLeft: railW, flex: 1, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? panelW : 0 }}>
           <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets' || currentView.type === 'map' || currentView.type === 'object-explorer' || currentView.type === 'media-set') ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
             {currentView.type === 'object'       && <ObjectTab tab={currentView} />}
@@ -1355,11 +1359,17 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
           </div>
         </div>
         {hasPanel && (
-          <div style={{ position: 'fixed', top: 0, right: 0, width: PANEL_W, height: '100vh', background: darkMode ? 'linear-gradient(180deg, var(--ws-panel-bg), var(--ws-panel-bg-end))' : 'linear-gradient(180deg, var(--ws-panel-bg), var(--ws-panel-bg-end))', backdropFilter: 'blur(40px) saturate(180%)', borderLeft: `1px solid ${darkMode ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.04)'}`, boxShadow: darkMode ? '-4px 0 20px rgba(0,0,0,0.25)' : '-4px 0 20px rgba(0,0,0,0.05)', zIndex: 150, display: 'flex', flexDirection: 'column', animation: `wsSlideIn 0.2s ${EASE}` }}>
-            <PanelHeader title={activePanel === 'ciro' ? 'Ask Ciro' : 'Notifications'} darkMode={darkMode} onClose={() => setActivePanel(null)} />
-            <div style={{ flex: 1, overflow: 'auto' }}>
-              {activePanel === 'ciro' ? <CiroPanel darkMode={darkMode} /> : <NotificationsPanel darkMode={darkMode} />}
-            </div>
+          <div style={{ position: 'fixed', top: 0, right: 0, width: panelW, height: '100vh', background: activePanel === 'ciro' ? (darkMode ? '#262624' : '#FAF9F5') : 'linear-gradient(180deg, var(--ws-panel-bg), var(--ws-panel-bg-end))', backdropFilter: activePanel === 'ciro' ? 'none' : 'blur(40px) saturate(180%)', borderLeft: `1px solid ${activePanel === 'ciro' ? (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.08)') : darkMode ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.04)'}`, boxShadow: darkMode ? '-4px 0 24px rgba(0,0,0,0.28)' : '-4px 0 24px rgba(0,0,0,0.08)', zIndex: 150, display: 'flex', flexDirection: 'column', animation: `wsSlideIn 0.2s ${EASE}` }}>
+            {activePanel === 'ciro' ? (
+              <CiroPanel darkMode={darkMode} onClose={() => setActivePanel(null)} />
+            ) : (
+              <>
+                <PanelHeader title="Notifications" darkMode={darkMode} onClose={() => setActivePanel(null)} />
+                <div style={{ flex: 1, overflow: 'auto' }}>
+                  <NotificationsPanel darkMode={darkMode} />
+                </div>
+              </>
+            )}
           </div>
         )}
         <GlobalSearchModal open={showGlobalSearch} onClose={() => setShowGlobalSearch(false)} />

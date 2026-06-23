@@ -19,7 +19,8 @@ export type TableExportErrorCode =
   | 'no_primary_key'          // Merge mode but the target has no primary key to match on
   | 'not_null_violation'      // a NOT NULL destination column received an empty value
   | 'unique_violation'        // a duplicate violates a unique constraint
-  | 'value_too_long';         // a value doesn't fit the destination column type
+  | 'value_too_long'          // a string value doesn't fit the destination column length
+  | 'numeric_out_of_range';   // a number has more digits than the destination precision allows
 
 export class TableExportError extends Error {
   override readonly name = 'TableExportError';
@@ -58,7 +59,7 @@ export function asTableExportError(err: unknown): { code: TableExportErrorCode |
 // `detail`. Translate the ones the export commonly trips into a clear "here's
 // what to fix" message instead of the raw driver text.
 function mapPgWriteError(err: unknown): { code: TableExportErrorCode; message: string; columns: string[] } | null {
-  const pg = err as { code?: string; column?: string; table?: string; constraint?: string; detail?: string };
+  const pg = err as { code?: string; column?: string; table?: string; constraint?: string; detail?: string; message?: string };
   switch (pg?.code) {
     case '23502': { // not_null_violation
       const col = pg.column;
@@ -89,9 +90,23 @@ function mapPgWriteError(err: unknown): { code: TableExportErrorCode; message: s
     }
     case '22001': { // string_data_right_truncation
       const at = pg.table ? ` in "${pg.table}"` : '';
+      // The per-cell diagnoser (diagnose.ts) usually localises this to a column,
+      // row and value before we get here. As a fallback, lift the limit out of
+      // the driver text ("…character varying(255)") so the message still carries
+      // the actual number.
+      const lim = /character (?:varying)?\s*\((\d+)\)/i.exec(pg.message || '')?.[1];
+      const limClause = lim ? ` The column holds at most ${lim} characters.` : '';
       return {
         code: 'value_too_long',
-        message: `A value is too long for a destination column${at}. Widen the column type in your database, or trim the source data.`,
+        message: `A value is too long for a destination column${at}.${limClause} Widen the column type in your database, or trim the source data.`,
+        columns: [],
+      };
+    }
+    case '22003': { // numeric_value_out_of_range
+      const at = pg.table ? ` in "${pg.table}"` : '';
+      return {
+        code: 'numeric_out_of_range',
+        message: `A number is out of range for a destination column${at}. Increase the column's precision in your database, or scale the source value down.`,
         columns: [],
       };
     }

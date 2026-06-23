@@ -4752,225 +4752,11 @@
   margin-bottom: 12px;
 }
 
-.buildLayout {
-  display: grid;
-  grid-template-columns: 240px 1fr;
-  flex: 1;
-  min-height: 0;
-  height: 100%;
-}
-
-.buildInfoPanel {
-  padding: 20px;
-  border-right: 1px solid var(--ws-border-light);
-  background: var(--ws-bg-elevated);
-  overflow-y: auto;
-}
-
-.buildInfoTitle {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ws-text);
-  margin: 0 0 16px;
-}
-
-.buildInfoGrid {
-  display: grid;
-  grid-template-columns: 80px 1fr;
-  gap: 8px 12px;
-  font-size: 12.5px;
-}
-
-.buildInfoLabel {
-  color: var(--ws-text-secondary);
-  font-weight: 500;
-}
-
-.buildInfoValue {
-  color: var(--ws-text);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  word-break: break-all;
-}
-
 .buildStatusDot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   flex-shrink: 0;
-}
-
-.buildMain {
-  padding: 20px 28px;
-  overflow-y: auto;
-}
-
-.buildProgressHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-
-.buildProgressHeader h4 {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ws-text);
-  margin: 0;
-}
-
-.buildRebuildBtn {
-  padding: 7px 16px;
-  border-radius: 3px;
-  border: none;
-  background: #238551;
-  color: #fff;
-  font-size: 13px;
-  font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
-}
-
-.buildRebuildBtn:hover {
-  background: #1c6e42;
-}
-
-.buildLegend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.buildLegendItem {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--ws-text-secondary);
-}
-
-.buildLegendDot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-
-.buildGantt {
-  margin-bottom: 24px;
-}
-
-.buildGanttRow {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 6px 0;
-}
-
-.buildGanttLabel {
-  width: 160px;
-  flex-shrink: 0;
-  font-size: 12.5px;
-  color: var(--ws-text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.buildGanttBarTrack {
-  flex: 1;
-  height: 20px;
-  background: var(--ws-border);
-  border-radius: 3px;
-  overflow: hidden;
-}
-
-.buildGanttBar {
-  height: 100%;
-  border-radius: 3px;
-  min-width: 4px;
-}
-
-.buildDatasetsTable {
-  border: 1px solid var(--ws-border-light);
-  border-radius: 4px;
-  overflow: hidden;
-}
-
-.buildDatasetsHead {
-  display: grid;
-  grid-template-columns: 1fr 120px 80px 100px 80px;
-  padding: 8px 16px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--ws-text-secondary);
-  background: var(--ws-bg-subtle);
-  border-bottom: 1px solid var(--ws-border-light);
-}
-
-.buildDatasetsRow {
-  display: grid;
-  grid-template-columns: 1fr 120px 80px 100px 80px;
-  padding: 12px 16px;
-  align-items: center;
-  font-size: 13px;
-  color: var(--ws-text);
-  border-bottom: 1px solid var(--ws-border);
-}
-
-.buildDatasetsRow:last-child {
-  border-bottom: none;
-}
-
-.buildDatasetName {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.buildDatasetNameText {
-  font-weight: 500;
-  color: #2d72d2;
-}
-
-.buildDatasetPath {
-  font-size: 11px;
-  color: var(--ws-text-tertiary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.buildDatasetStatus {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.buildDatasetActions {
-  display: flex;
-  gap: 4px;
-}
-
-.buildActionBtn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 3px;
-  border: 1px solid var(--ws-border-light);
-  background: var(--ws-bg-elevated);
-  color: var(--ws-text-secondary);
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.buildActionBtn:hover {
-  background: var(--ws-bg-subtle);
 }
 
 .buildOpenBtn {
@@ -4993,6 +4779,32 @@
   background: #2d72d2;
   color: #fff;
   border-color: #2d72d2;
+}
+
+/* ── Claude "Explain logs" panel (Builds › Logs card) ── */
+/* Opens a space the size of the log via an expand+fade, then the skeleton
+   shimmer fills it while the explanation streams in. */
+.claudeReveal {
+  overflow: hidden;
+  animation: claudeReveal 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@keyframes claudeReveal {
+  from { opacity: 0; max-height: 0; transform: translateY(-4px); }
+  to   { opacity: 1; max-height: 620px; transform: translateY(0); }
+}
+
+.claudeSkelBar {
+  height: 11px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--ws-bg-subtle) 25%, rgba(217, 119, 87, 0.18) 50%, var(--ws-bg-subtle) 75%);
+  background-size: 200% 100%;
+  animation: claudeShimmer 1.4s linear infinite;
+}
+
+@keyframes claudeShimmer {
+  from { background-position: 200% 0; }
+  to   { background-position: -200% 0; }
 }
 
 /* ══════════════════════════════════════════════════════════════════

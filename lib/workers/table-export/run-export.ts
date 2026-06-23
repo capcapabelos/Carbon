@@ -13,7 +13,7 @@
 import crypto from 'crypto';
 import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
-import { normalizeDbType } from '@/lib/types/base-types';
+import { normalizeDbType, getCompatGroup } from '@/lib/types/base-types';
 import { createDestinationWriter } from './destination';
 import type { DestColumn } from './destination';
 import { resolveMode } from './modes';
@@ -149,6 +149,9 @@ async function execute(exportId: string): Promise<number> {
 
     const batchSize = cfg.batching_enabled && cfg.batch_size ? cfg.batch_size : 1000;
     const destCols = mappings.map(m => m.dest);
+    // Destination column metadata aligned to destCols/tuple order, so a failed
+    // write can be diagnosed down to the exact column, row and value.
+    const destMeta = mappings.map(m => destByName.get(m.dest));
 
     // Merge (upsert) write strategy: never truncates/deletes → FK-safe. Resolve
     // the destination's primary key as the ON CONFLICT target; every PK column
@@ -171,11 +174,13 @@ async function execute(exportId: string): Promise<number> {
     let total = 0;
     try {
       if (plan.truncate) await tx.truncate(schemaName, destTable);
-      for await (const rows of streamRows(datasetId, plan)) {
-        const tuples = rows.map(data => mappings.map(m => normalizeValue((data ?? {})[m.dataset])));
+      for await (const page of streamRows(datasetId, plan)) {
+        const tuples = page.map(p => mappings.map(m => normalizeValue((p.data ?? {})[m.dataset])));
+        const rowIndexes = page.map(p => p.rowIndex);
+        const diag = { meta: destMeta, rowIndexes };
         total += conflictCols
-          ? await tx.upsert(schemaName, destTable, destCols, conflictCols, tuples, batchSize)
-          : await tx.insert(schemaName, destTable, destCols, tuples, batchSize);
+          ? await tx.upsert(schemaName, destTable, destCols, conflictCols, tuples, batchSize, diag)
+          : await tx.insert(schemaName, destTable, destCols, tuples, batchSize, diag);
       }
       await tx.commit();
     } catch (e) {
@@ -214,7 +219,7 @@ function validateMappings(
       throw new TableExportError('unsupported_type', `Column "${m.dataset}" has an unsupported type (${srcBase}) for table export`, [m.dataset]);
     }
     const destBase = normalizeDbType(dest.type);
-    if (srcBase !== destBase) {
+    if (getCompatGroup(srcBase) !== getCompatGroup(destBase)) {
       throw new TableExportError('type_mismatch', `Type mismatch on "${m.dataset}" → "${m.dest}": source is ${srcBase}, destination is ${destBase}`, [m.dest]);
     }
   }
@@ -276,7 +281,7 @@ async function planRead(datasetId: string, config: any, semantics: ModeSemantics
 
 // ── Row streaming (keyset paginated over dataset_rows) ──
 
-async function* streamRows(datasetId: string, plan: ReadPlan): AsyncIterable<Record<string, any>[]> {
+async function* streamRows(datasetId: string, plan: ReadPlan): AsyncIterable<{ rowIndex: number; data: Record<string, any> }[]> {
   if (plan.transactionIds && plan.transactionIds.length === 0) return; // nothing new to export
   const PAGE = 2000;
   let cursor: string | number = -1;
@@ -295,7 +300,7 @@ async function* streamRows(datasetId: string, plan: ReadPlan): AsyncIterable<Rec
       params,
     );
     if (r.rows.length === 0) break;
-    yield r.rows.map((x: any) => (x.data ?? {}) as Record<string, any>);
+    yield r.rows.map((x: any) => ({ rowIndex: Number(x.row_index), data: (x.data ?? {}) as Record<string, any> }));
     cursor = r.rows[r.rows.length - 1].row_index;
     if (r.rows.length < PAGE) break;
   }

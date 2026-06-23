@@ -1,8 +1,9 @@
 // components/workspace/tabs/ciro/CiroPanel.tsx
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, MessageCircleQuestion, Sparkles, Square } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useUser } from '@clerk/nextjs';
+import { ArrowUp, Square, Plus, ChevronDown, Mic, AudioLines, X, SquarePen } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import styles from './CiroPanel.module.css';
 
@@ -12,14 +13,24 @@ interface ChatMessage {
   content: string;
 }
 
-const SUGGESTIONS = [
-  'How do I create my first object type?',
-  'Explain action types and connectors',
-  'What can I build with a Notepad?',
-  'Help me write a Cypher query',
-];
+function timeGreeting(): string {
+  const h = new Date().getHours();
+  if (h < 6) return 'Buenas noches';
+  if (h < 12) return 'Buenos días';
+  if (h < 20) return 'Buenas tardes';
+  return 'Buenas noches';
+}
 
-export default function CiroPanel({ darkMode: _darkMode }: { darkMode: boolean }) {
+export default function CiroPanel({ darkMode = true, onClose }: { darkMode?: boolean; onClose?: () => void }) {
+  // Resolve the display name exactly like the workspace home (dashboard/page.tsx).
+  const { user, isLoaded } = useUser();
+  const displayName = isLoaded
+    ? (user?.firstName || user?.username || user?.primaryEmailAddress?.emailAddress.split('@')[0] || null)
+    : null;
+  // Panel is client-only (dynamic import, ssr:false) so a clock-based initial
+  // value can't cause a hydration mismatch.
+  const [greeting, setGreeting] = useState(() => timeGreeting());
+
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
@@ -34,7 +45,7 @@ export default function CiroPanel({ darkMode: _darkMode }: { darkMode: boolean }
     const ta = taRef.current;
     if (!ta) return;
     ta.style.height = 'auto';
-    ta.style.height = `${Math.min(ta.scrollHeight, 160)}px`;
+    ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
   }, [input]);
 
   // Auto-scroll on new content
@@ -130,6 +141,15 @@ export default function CiroPanel({ darkMode: _darkMode }: { darkMode: boolean }
     abortRef.current?.abort();
   }, []);
 
+  const handleNewChat = useCallback(() => {
+    abortRef.current?.abort();
+    setMessages([]);
+    setInput('');
+    setError(null);
+    setGreeting(timeGreeting());
+    requestAnimationFrame(() => taRef.current?.focus());
+  }, []);
+
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -141,61 +161,132 @@ export default function CiroPanel({ darkMode: _darkMode }: { darkMode: boolean }
   const lastMsg = messages[messages.length - 1];
   const showThinking = streaming && lastMsg?.role === 'assistant' && !lastMsg.content;
 
-  return (
-    <div className={styles.root}>
-      {/* ── Conversation ── */}
-      <div ref={scrollRef} className={styles.scroll}>
-        {isEmpty ? (
-          <EmptyState onPick={text => sendMessage(text)} />
-        ) : (
-          <div className={styles.messages}>
-            {messages.map((m, i) => (
-              <Message
-                key={m.id}
-                msg={m}
-                isStreamingTail={streaming && i === messages.length - 1 && m.role === 'assistant'}
-              />
-            ))}
-            {showThinking && (
-              <div className={styles.thinking} aria-label="Ciro is thinking">
-                <span /><span /><span />
-              </div>
-            )}
-            {error && <div className={styles.error}>{error}</div>}
-          </div>
-        )}
-      </div>
+  const composer = (
+    <Composer
+      taRef={taRef}
+      input={input}
+      streaming={streaming}
+      onChange={setInput}
+      onKeyDown={handleKeyDown}
+      onSend={() => sendMessage(input)}
+      onStop={handleStop}
+    />
+  );
 
-      {/* ── Composer ── */}
-      <div className={styles.composer}>
-        <div className={styles.composerInner}>
-          <textarea
-            ref={taRef}
-            className={styles.textarea}
-            placeholder="Ask Ciro anything…"
-            value={input}
-            onChange={e => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            rows={1}
-            disabled={streaming && !input}
-          />
-          {streaming ? (
-            <button className={styles.stop} onClick={handleStop} aria-label="Stop">
-              <Square size={13} fill="currentColor" />
-            </button>
-          ) : (
-            <button
-              className={styles.send}
-              onClick={() => sendMessage(input)}
-              disabled={!input.trim()}
-              aria-label="Send"
-            >
-              <ArrowUp size={16} strokeWidth={2.4} />
+  return (
+    <div className={`${styles.root} ${darkMode ? styles.dark : styles.light}`}>
+      {/* ── Slim top bar: brand + new chat + close ── */}
+      <div className={styles.topbar}>
+        <div className={styles.brand}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logos/claude.svg" alt="" width={18} height={18} className={styles.brandLogo} />
+          <span className={styles.brandName}>Claude</span>
+        </div>
+        <div className={styles.topActions}>
+          <button className={styles.topBtn} onClick={handleNewChat} aria-label="Nuevo chat" title="Nuevo chat">
+            <SquarePen size={16} />
+          </button>
+          {onClose && (
+            <button className={styles.topBtn} onClick={onClose} aria-label="Cerrar" title="Cerrar">
+              <X size={17} />
             </button>
           )}
         </div>
-        <div className={styles.hint}>
-          {streaming ? 'Streaming response…' : 'Enter to send · Shift+Enter for new line'}
+      </div>
+
+      {isEmpty ? (
+        /* ── Home screen — claude.ai greeting + centered composer ── */
+        <div className={styles.home}>
+          <div className={styles.greeting}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logos/claude.svg" alt="" width={26} height={26} className={styles.greetLogo} />
+            <h1 className={styles.greetText}>
+              {greeting}{displayName ? `, ${displayName}` : ''}
+            </h1>
+          </div>
+          {composer}
+        </div>
+      ) : (
+        /* ── Conversation ── */
+        <>
+          <div ref={scrollRef} className={styles.scroll}>
+            <div className={styles.messages}>
+              {messages.map((m, i) => (
+                <Message
+                  key={m.id}
+                  msg={m}
+                  isStreamingTail={streaming && i === messages.length - 1 && m.role === 'assistant'}
+                />
+              ))}
+              {showThinking && (
+                <div className={styles.thinking} aria-label="Claude está escribiendo">
+                  <span /><span /><span />
+                </div>
+              )}
+              {error && <div className={styles.error}>{error}</div>}
+            </div>
+          </div>
+          {composer}
+        </>
+      )}
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════
+// Composer — claude.ai input box: textarea + bottom toolbar
+// ════════════════════════════════════════════════════════════
+
+function Composer({ taRef, input, streaming, onChange, onKeyDown, onSend, onStop }: {
+  taRef: React.RefObject<HTMLTextAreaElement | null>;
+  input: string;
+  streaming: boolean;
+  onChange: (v: string) => void;
+  onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
+  onSend: () => void;
+  onStop: () => void;
+}) {
+  const hasText = input.trim().length > 0;
+  return (
+    <div className={styles.composer}>
+      <div className={styles.inputBox}>
+        <textarea
+          ref={taRef}
+          className={styles.textarea}
+          placeholder="Escribe / para habilidades"
+          value={input}
+          onChange={e => onChange(e.target.value)}
+          onKeyDown={onKeyDown}
+          rows={1}
+          autoFocus
+        />
+        <div className={styles.toolbar}>
+          <button className={styles.plusBtn} aria-label="Adjuntar" type="button">
+            <Plus size={18} strokeWidth={2} />
+          </button>
+          <div className={styles.toolbarRight}>
+            <button className={styles.modelBtn} type="button">
+              <span className={styles.modelName}>Opus 4.8</span>
+              <span className={styles.modelEffort}>Medio</span>
+              <ChevronDown size={13} strokeWidth={2.2} className={styles.modelChevron} />
+            </button>
+            <button className={styles.iconBtn} aria-label="Dictar" type="button">
+              <Mic size={17} strokeWidth={1.9} />
+            </button>
+            {streaming ? (
+              <button className={styles.sendBtn} data-variant="stop" onClick={onStop} aria-label="Detener" type="button">
+                <Square size={11} fill="currentColor" />
+              </button>
+            ) : hasText ? (
+              <button className={styles.sendBtn} onClick={onSend} aria-label="Enviar" type="button">
+                <ArrowUp size={17} strokeWidth={2.4} />
+              </button>
+            ) : (
+              <button className={styles.voiceBtn} aria-label="Modo voz" type="button">
+                <AudioLines size={17} strokeWidth={1.9} />
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -203,30 +294,8 @@ export default function CiroPanel({ darkMode: _darkMode }: { darkMode: boolean }
 }
 
 // ════════════════════════════════════════════════════════════
-// Sub-components
+// Message
 // ════════════════════════════════════════════════════════════
-
-function EmptyState({ onPick }: { onPick: (text: string) => void }) {
-  return (
-    <div className={styles.empty}>
-      <div className={styles.emptyMark}>
-        <MessageCircleQuestion size={22} />
-      </div>
-      <div className={styles.emptyTitle}>Ask Ciro</div>
-      <div className={styles.emptySubtitle}>
-        Your AI guide for Node — explore objects, build queries, and learn the platform.
-      </div>
-      <div className={styles.suggestions}>
-        {SUGGESTIONS.map(s => (
-          <button key={s} className={styles.suggestion} onClick={() => onPick(s)}>
-            <Sparkles size={11} style={{ marginRight: 7, verticalAlign: -1, color: '#10B981' }} />
-            {s}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 const MEMO_MARKDOWN_COMPONENTS = {
   // Open external links in a new tab
@@ -245,10 +314,9 @@ function Message({ msg, isStreamingTail }: { msg: ChatMessage; isStreamingTail: 
   return (
     <div className={`${styles.msg} ${styles.assistantMsg}`}>
       <div className={styles.assistantHeader}>
-        <span className={styles.assistantAvatar}>
-          <MessageCircleQuestion size={11} strokeWidth={2.2} />
-        </span>
-        Ciro
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logos/claude.svg" alt="" width={15} height={15} className={styles.assistantAvatar} />
+        Claude
       </div>
       <div className={styles.assistantBody}>
         {msg.content ? (

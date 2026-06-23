@@ -6,7 +6,7 @@
 
 ### The open-source data integration ecosystem
 
-Connect any source, model it as an ontology, transform it, and operationalize it — analytics, automation and machine learning — under one governed, self-hostable roof.
+Connect any source, model it as an ontology, transform it, and operationalize it, analytics, automation and machine learning, under one governed, self-hostable roof.
 
 [![Built with Next.js](https://img.shields.io/badge/built%20with-Next.js-black.svg)](https://nextjs.org)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#contributing)
@@ -17,9 +17,9 @@ Connect any source, model it as an ontology, transform it, and operationalize it
 
 ## What is Node?
 
-Most teams stitch their data stack together from a dozen disconnected tools — one for ingestion, one for the warehouse, one for pipelines, one for dashboards, one for ML, one for automation. The seams are where the value leaks out.
+Most teams stitch their data stack together from a dozen disconnected tools, one for ingestion, one for the warehouse, one for pipelines, one for dashboards, one for ML, one for automation. The seams are where the value leaks out.
 
-**Node collapses that stack into a single, governed ecosystem.** Bring data in from any source, give it a shared meaning with an **ontology**, transform it with visual pipelines or notebooks, and put it to work — dashboards, maps, graphs, models and automated workflows — all on top of the same governed data, with full lineage and role-based access throughout.
+**Node collapses that stack into a single, governed ecosystem.** Bring data in from any source, give it a shared meaning with an **ontology**, transform it with visual pipelines or notebooks, and put it to work, dashboards, maps, graphs, models and automated workflows, all on top of the same governed data, with full lineage and role-based access throughout.
 
 Open source. Self-hostable. Multi-tenant from the ground up.
 

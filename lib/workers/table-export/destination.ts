@@ -7,10 +7,22 @@
 // `unsupported_destination` until their writers land.
 
 import { TableExportError } from './errors';
+import { diagnoseWriteError } from './diagnose';
+import type { WriteDiagnostics } from './diagnose';
 
 export interface DestColumn {
   name: string;
+  /** information_schema data_type, e.g. "character varying", "numeric". */
   type: string;
+  /** character_maximum_length for varchar/char (null ⇒ unbounded, e.g. text). */
+  maxLength?: number | null;
+  /** numeric_precision / numeric_scale for numeric/decimal columns. */
+  precision?: number | null;
+  scale?: number | null;
+  /** is_nullable = 'YES'. */
+  nullable?: boolean;
+  /** udt_name, e.g. "varchar", "bpchar", "numeric", "int4". */
+  udtName?: string;
 }
 
 export interface DestinationCredentials {
@@ -28,9 +40,9 @@ export interface DestinationCredentials {
  *  destination is never left truncated + partially written). */
 export interface DestinationTx {
   truncate(schema: string, table: string): Promise<void>;
-  insert(schema: string, table: string, columns: string[], rows: unknown[][], batchSize: number): Promise<number>;
+  insert(schema: string, table: string, columns: string[], rows: unknown[][], batchSize: number, diag?: WriteDiagnostics): Promise<number>;
   /** Upsert: INSERT … ON CONFLICT (conflictColumns) DO UPDATE — never deletes. */
-  upsert(schema: string, table: string, columns: string[], conflictColumns: string[], rows: unknown[][], batchSize: number): Promise<number>;
+  upsert(schema: string, table: string, columns: string[], conflictColumns: string[], rows: unknown[][], batchSize: number, diag?: WriteDiagnostics): Promise<number>;
   commit(): Promise<void>;
   rollback(): Promise<void>;
 }
@@ -50,6 +62,26 @@ export interface DestinationWriter {
 
 function pgQuoteIdent(name: string): string {
   return `"${String(name).replace(/"/g, '""')}"`;
+}
+
+// Turn a failed batch write into a precise, cell-level error when we can localise
+// it (diagnose.ts re-scans the batch against the column metadata to find the
+// exact column/row/value); otherwise return the original error so the caller's
+// SQLSTATE-only mapper handles it. `offset` is the batch's start within the rows
+// passed to insert/upsert, so the right slice of row_indexes is used.
+function diagnoseBatch(
+  err: unknown,
+  diag: WriteDiagnostics | undefined,
+  columns: string[],
+  batch: unknown[][],
+  offset: number,
+  schema: string,
+  table: string,
+): unknown {
+  if (!diag) return err;
+  const rowIndexes = diag.rowIndexes.slice(offset, offset + batch.length);
+  const rich = diagnoseWriteError(err, { columns, meta: diag.meta, rows: batch, rowIndexes, schema, table });
+  return rich ?? err;
 }
 
 class PostgresTx implements DestinationTx {
@@ -91,7 +123,7 @@ class PostgresTx implements DestinationTx {
     }
   }
 
-  async insert(schema: string, table: string, columns: string[], rows: unknown[][], batchSize: number): Promise<number> {
+  async insert(schema: string, table: string, columns: string[], rows: unknown[][], batchSize: number, diag?: WriteDiagnostics): Promise<number> {
     if (rows.length === 0) return 0;
     const target = `${pgQuoteIdent(schema)}.${pgQuoteIdent(table)}`;
     const colList = columns.map(pgQuoteIdent).join(', ');
@@ -111,13 +143,17 @@ class PostgresTx implements DestinationTx {
         }
       }
       const sql = `INSERT INTO ${target} (${colList}) VALUES ${placeholders.join(', ')}`;
-      const res = await this.client.query(sql, params);
-      written += res.rowCount ?? batch.length;
+      try {
+        const res = await this.client.query(sql, params);
+        written += res.rowCount ?? batch.length;
+      } catch (err) {
+        throw diagnoseBatch(err, diag, columns, batch, i, schema, table);
+      }
     }
     return written;
   }
 
-  async upsert(schema: string, table: string, columns: string[], conflictColumns: string[], rows: unknown[][], batchSize: number): Promise<number> {
+  async upsert(schema: string, table: string, columns: string[], conflictColumns: string[], rows: unknown[][], batchSize: number, diag?: WriteDiagnostics): Promise<number> {
     if (rows.length === 0) return 0;
     const target = `${pgQuoteIdent(schema)}.${pgQuoteIdent(table)}`;
     const colList = columns.map(pgQuoteIdent).join(', ');
@@ -144,8 +180,12 @@ class PostgresTx implements DestinationTx {
         }
       }
       const sql = `INSERT INTO ${target} (${colList}) VALUES ${placeholders.join(', ')} ON CONFLICT (${conflictList}) ${action}`;
-      const res = await this.client.query(sql, params);
-      written += res.rowCount ?? batch.length;
+      try {
+        const res = await this.client.query(sql, params);
+        written += res.rowCount ?? batch.length;
+      } catch (err) {
+        throw diagnoseBatch(err, diag, columns, batch, i, schema, table);
+      }
     }
     return written;
   }
@@ -194,13 +234,22 @@ class PostgresDestinationWriter implements DestinationWriter {
 
   async getColumns(schema: string, table: string): Promise<DestColumn[]> {
     const { rows } = await this.pool.query(
-      `SELECT column_name, data_type
+      `SELECT column_name, data_type, character_maximum_length,
+              numeric_precision, numeric_scale, is_nullable, udt_name
          FROM information_schema.columns
         WHERE table_schema = $1 AND table_name = $2
         ORDER BY ordinal_position`,
       [schema, table],
     );
-    return (rows ?? []).map((r: any) => ({ name: r.column_name as string, type: r.data_type as string }));
+    return (rows ?? []).map((r: any) => ({
+      name: r.column_name as string,
+      type: r.data_type as string,
+      maxLength: r.character_maximum_length ?? null,
+      precision: r.numeric_precision ?? null,
+      scale: r.numeric_scale ?? null,
+      nullable: r.is_nullable === 'YES',
+      udtName: r.udt_name as string,
+    }));
   }
 
   async getPrimaryKey(schema: string, table: string): Promise<string[]> {

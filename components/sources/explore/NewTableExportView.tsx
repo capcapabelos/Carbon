@@ -589,6 +589,9 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
       startedAt: fmtTime(run.started_at || run.created_at),
       endedAt: run.finished_at ? fmtTime(run.finished_at) : null,
       duration,
+      error: (status === 'failed' && run.error_message)
+        ? { message: run.error_message as string, code: (run.error_code as string) || undefined }
+        : undefined,
       datasets: [{
         id: `job-${run.id}`,
         name: run.dataset_name || exportName.trim() || destTable || 'export',
@@ -1239,7 +1242,18 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
 
             {activeTab === 'build' && (
               build ? (
-                <BuildView build={build} />
+                <BuildView
+                  build={build}
+                  onExplain={async (err) => {
+                    const resp = await fetch('/api/table-exports/explain', {
+                      method: 'POST', headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ error: err.message, code: err.code, destination: `${destSchema.trim() || 'public'}.${destTable.trim()}` }),
+                    });
+                    if (!resp.ok) { const e = await resp.json().catch(() => ({})); throw new Error(e?.message || 'Explain failed'); }
+                    const d = await resp.json();
+                    return d?.explanation || '';
+                  }}
+                />
               ) : (
                 <div className={styles.buildEmpty}>
                   <div className={styles.buildEmptyIcon}>
