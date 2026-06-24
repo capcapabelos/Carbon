@@ -260,7 +260,7 @@ describe('applyInbound', () => {
     const items = [item({ Name: 'Alice', Email: 'a@b.com' }, 'rec1')];
     const bindings = [
       ib('name', 'Name'),
-      ib('email', 'Email', 'Email'),
+      ib('email', 'Email', 'String'),
     ];
     const out = applyInbound(items, bindings);
     expect(out).toHaveLength(1);
@@ -281,21 +281,21 @@ describe('applyInbound', () => {
 
   it('applies normalization=lower', () => {
     const items = [item({ Email: 'ALICE@EXAMPLE.COM' })];
-    const bindings = [ib('email', 'Email', 'Email', { operator: 'lower' })];
+    const bindings = [ib('email', 'Email', 'String', { operator: 'lower' })];
     const out = applyInbound(items, bindings);
     expect(out[0].properties.email).toBe('alice@example.com');
   });
 
   it('applies normalization=normalize_email (trim + lower)', () => {
     const items = [item({ Email: '  ALICE@EXAMPLE.COM  ' })];
-    const bindings = [ib('email', 'Email', 'Email', { operator: 'normalize_email' })];
+    const bindings = [ib('email', 'Email', 'String', { operator: 'normalize_email' })];
     const out = applyInbound(items, bindings);
     expect(out[0].properties.email).toBe('alice@example.com');
   });
 
   it('applies normalization=normalize_phone (strip non-digits)', () => {
     const items = [item({ Phone: '+1 (555) 123-4567' })];
-    const bindings = [ib('phone', 'Phone', 'Phone', { operator: 'normalize_phone' })];
+    const bindings = [ib('phone', 'Phone', 'String', { operator: 'normalize_phone' })];
     const out = applyInbound(items, bindings);
     expect(out[0].properties.phone).toBe('+15551234567');
   });

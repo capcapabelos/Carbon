@@ -119,14 +119,14 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   { nativeType: `${QB}Boolean`,         canonical: 'Boolean', writable: true, systemField: false },
   { nativeType: `${QB}Date`,            canonical: 'Date',      writable: true, systemField: false },
   { nativeType: `${QB}DateTime`,        canonical: 'Timestamp', writable: true, systemField: false },
-  { nativeType: `${QB}URI`,             canonical: 'URL',     writable: true, systemField: false },
+  { nativeType: `${QB}URI`,             canonical: 'String',  writable: true, systemField: false },
 
   // ── Reference / lookup (1) ──────────────────────────────────
   { nativeType: `${QB}ReferenceType`, canonical: 'String', writable: true, systemField: false },
 
   // ── Composite contact (3) — JSON sub-objects ────────────────
-  { nativeType: `${QB}EmailAddress`,    canonical: 'Email',  writable: true, systemField: false },
-  { nativeType: `${QB}PhoneNumber`,     canonical: 'Phone',  writable: true, systemField: false },
+  { nativeType: `${QB}EmailAddress`,    canonical: 'String', writable: true, systemField: false },
+  { nativeType: `${QB}PhoneNumber`,     canonical: 'String', writable: true, systemField: false },
   { nativeType: `${QB}PhysicalAddress`, canonical: 'Object', writable: true, systemField: false },
 
   // ── Memo wrapper (1) ────────────────────────────────────────
@@ -143,7 +143,7 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   { nativeType: `${QB}TxnTaxDetail`, canonical: 'Object', writable: true, systemField: false },
 
   // ── Enum (1) ────────────────────────────────────────────────
-  { nativeType: `${QB}Enum`, canonical: 'Enum', writable: true, systemField: false },
+  { nativeType: `${QB}Enum`, canonical: 'String', writable: true, systemField: false },
 ];
 
 const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
@@ -155,12 +155,8 @@ const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
 // ──────────────────────────────────────────────────────────────────
 
 const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
-  String:    `${QB}String`,
+  String:    `${QB}MaxLengthString`,
   Text:      `${QB}MaxLengthString`,
-  Email:     `${QB}EmailAddress`,
-  URL:       `${QB}URI`,
-  Phone:     `${QB}PhoneNumber`,
-  UUID:      `${QB}String`,           // QBO no tiene UUID native — String fallback
   Boolean:   `${QB}Boolean`,
   Short:     `${QB}Numeric`,
   Integer:   `${QB}Numeric`,
@@ -172,7 +168,6 @@ const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
   Timestamp: `${QB}DateTime`,
   Object:    `${QB}PhysicalAddress`,  // closest object shape — caller usually picks specific
   Array:     `${QB}Line`,
-  Enum:      `${QB}Enum`,
   // Sin equivalente nativo: Time, Geometry, GeoPoint, Geohash, Binary,
   // Attachment, Media, Vector, TimeSeries.
 };

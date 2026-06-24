@@ -12,6 +12,7 @@
 
 import supabaseAdmin from '@/lib/db/client';
 import { getPipelineDeployQueue, getTableExportQueue } from '@/lib/queues/definitions';
+import { getPollingQueue } from '@/lib/queues/polling-definitions';
 import { workerLogger } from '@/lib/logger';
 import type { BuildPlanNode } from '@/lib/schedules/buildSet';
 
@@ -22,24 +23,44 @@ export interface ChildDescriptor {
   type: string;
   queue: string;
   jobId: string;
-  statusTable: 'deployed_pipelines' | 'table_export_runs';
+  statusTable: 'deployed_pipelines' | 'table_export_runs' | 'dataset_sync';
 }
 
 export type DispatchResult =
-  | { ok: true; child: ChildDescriptor }
+  | { ok: true; noop?: false; child: ChildDescriptor }
+  | { ok: true; noop: true; reason: string }
   | { ok: false; errorCode: string; errorMessage: string };
 
 export type ChildOutcome = { status: 'succeeded' | 'failed'; errorCode?: string; errorMessage?: string };
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
+/** Why a node type has no schedule build path yet — honest, actionable copy.
+ *  These are types that CAN be a target (canBeTarget) but whose dispatch isn't
+ *  implemented in this phase. Datos primero: models + media land in a later phase. */
+function unbuildableReason(type: string): string {
+  switch (type) {
+    case 'training_run':
+    case 'trained_model':
+    case 'model':
+      return `Scheduled model (re)training isn't available yet — building '${type}' targets is coming in a later phase.`;
+    case 'media_set':
+    case 'unstructured_dataset':
+      return `'${type}' targets can't be built on a schedule yet (no scheduled ingestion path).`;
+    case 'sync':
+      return `A sync is an ingestion mechanism, not a build target — schedule the dataset it produces instead.`;
+    default:
+      return `'${type}' has no schedule build path.`;
+  }
+}
+
 /** Dispatch one buildable node to its existing build queue. */
 export async function dispatchNode(ctx: DispatchCtx, node: BuildPlanNode): Promise<DispatchResult> {
   try {
     if (node.type === 'table_export') return await dispatchTableExport(ctx, node);
     if (node.type === 'dataset') return await dispatchDataset(ctx, node);
-    // sync (F2), training_run/trained_model (F3), media_set, unstructured_dataset → no build path.
-    return { ok: false, errorCode: 'unbuildable_type', errorMessage: `'${node.type}' has no schedule build path` };
+    // sync (F2), training_run/trained_model (F3), media_set, unstructured_dataset → no build path yet.
+    return { ok: false, errorCode: 'unbuildable_type', errorMessage: unbuildableReason(node.type) };
   } catch (e: any) {
     return { ok: false, errorCode: 'infra', errorMessage: e?.message ?? 'dispatch failed' };
   }
@@ -79,21 +100,50 @@ async function dispatchTableExport(ctx: DispatchCtx, node: BuildPlanNode): Promi
   return { ok: true, child: { nodeId: node.id, type: node.type, queue: 'table-export', jobId: run.id, statusTable: 'table_export_runs' } };
 }
 
-// ── dataset (pipeline output) → PIPELINE_DEPLOY (mirrors POST /pipelines/[id]/deploy) ──
+// ── dataset dispatch. Three shapes:
+//    • pipeline output (service='pipeline_output') → PIPELINE_DEPLOY.
+//    • synced dataset AS the target → re-run its sync (Fase 3).
+//    • raw/synced source that's only a target's UPSTREAM → transparent no-op
+//      (read as-is). Foundry treats raw sources as inputs, not build steps; and
+//      re-syncing every export's upstream would surprise (esp. update triggers
+//      that already fired because the sync ran). A plain upload as target has no
+//      build path → visible `unbuildable_type`. ──
 async function dispatchDataset(ctx: DispatchCtx, node: BuildPlanNode): Promise<DispatchResult> {
-  const { data: ds } = await supabaseAdmin
+  const { data: ds, error: dsErr } = await supabaseAdmin
     .from('datasets')
-    .select('id, service, metadata, sync_file_id')
+    .select('id, service, sync_file_id, file_id')
     .eq('id', node.id)
     .eq('workspace_id', ctx.workspaceId)
     .maybeSingle();
-  if (!ds) return { ok: false, errorCode: 'target_not_in_lineage', errorMessage: 'dataset not found' };
+  if (dsErr) return { ok: false, errorCode: 'infra', errorMessage: `dataset lookup failed: ${dsErr.message}` };
+  if (!ds) {
+    return node.isTarget
+      ? { ok: false, errorCode: 'target_not_in_lineage', errorMessage: 'dataset not found' }
+      : { ok: true, noop: true, reason: 'upstream dataset not found — treated as source boundary' };
+  }
 
-  const outputId = (ds.metadata as any)?.pipeline_output_id as string | undefined;
+  // The producing output id lives on the dataset's project_files row metadata,
+  // NOT on `datasets` (which has no metadata column). Only pipeline outputs
+  // (service='pipeline_output') carry one.
+  let outputId: string | undefined;
+  if (ds.service === 'pipeline_output' && ds.file_id) {
+    const { data: pf } = await supabaseAdmin
+      .from('project_files')
+      .select('metadata')
+      .eq('id', ds.file_id)
+      .maybeSingle();
+    outputId = (pf?.metadata as any)?.pipeline_output_id as string | undefined;
+  }
+
   if (!outputId) {
-    // A synced dataset (sync_file_id set) builds via its sync — deferred to F2.
-    // A plain uploaded dataset has no build path at all.
-    return { ok: false, errorCode: 'unbuildable_type', errorMessage: ds.sync_file_id ? 'synced dataset (sync build is F2)' : 'dataset has no producing pipeline' };
+    // Not a pipeline output → raw/synced source.
+    if (node.isTarget) {
+      // Building a synced dataset = re-running its sync. A plain upload (no sync) has no build path.
+      if (ds.sync_file_id) return await dispatchSyncedDataset(ctx, node, ds.sync_file_id, ds.service);
+      return { ok: false, errorCode: 'unbuildable_type', errorMessage: 'dataset has no producing pipeline' };
+    }
+    // Upstream source (not the target) → transparent boundary, read as-is.
+    return { ok: true, noop: true, reason: ds.sync_file_id ? 'synced source — read as-is' : 'source dataset — read as-is' };
   }
 
   // Resolve the producing pipeline by scanning specs for the pipeline_output node.
@@ -144,6 +194,35 @@ async function dispatchDataset(ctx: DispatchCtx, node: BuildPlanNode): Promise<D
   return { ok: true, child: { nodeId: node.id, type: node.type, queue: 'pipeline-deploy', jobId: deployed.id, statusTable: 'deployed_pipelines' } };
 }
 
+// ── synced dataset (explicit target) → re-run its sync on the per-service
+//    *-polling queue ("building a synced dataset = re-running its sync"). Syncs
+//    have no run-status table, so the child is tracked via its BullMQ job's
+//    terminal state (the polling queue retains completed jobs 24h). ──
+const POLLING_SERVICES = new Set(['oracle', 'mysql', 'postgresql', 'supabase', 'sqlserver', 'dynamodb', 'hubspot', 'excel', 'azure']);
+
+async function dispatchSyncedDataset(ctx: DispatchCtx, node: BuildPlanNode, syncFileId: string, service: string | null): Promise<DispatchResult> {
+  if (!service || !POLLING_SERVICES.has(service)) {
+    return { ok: false, errorCode: 'unbuildable_type', errorMessage: `no polling queue for service '${service ?? 'unknown'}'` };
+  }
+  // The sync file (project_files type='sync') carries the credential + owner.
+  const { data: syncFile } = await supabaseAdmin
+    .from('project_files').select('source_id, created_by').eq('id', syncFileId).maybeSingle();
+  if (!syncFile) return { ok: false, errorCode: 'unbuildable_type', errorMessage: 'synced dataset has no sync file' };
+  const credentialId = (syncFile as any).source_id as string | null;
+  const userId = (syncFile as any).created_by as string | null;
+  if (!credentialId) return { ok: false, errorCode: 'unbuildable_type', errorMessage: 'sync is missing its credential' };
+
+  const queueName = `${service}-polling`;
+  const bucket = Math.floor(Date.now() / 60_000);
+  const jobId = `schedule-sync-${syncFileId}-${bucket}`; // per-minute dedup; distinct from the polling scheduler's `incremental-sync-*`
+  await getPollingQueue(queueName).add(
+    `${service}-sync-${syncFileId}`,
+    { userId, credentialId, syncFileId, serviceType: service, jobType: 'incremental_sync', triggeredAt: new Date().toISOString() },
+    { jobId, priority: 3 },
+  );
+  return { ok: true, child: { nodeId: node.id, type: node.type, queue: queueName, jobId, statusTable: 'dataset_sync' } };
+}
+
 // ── Track a dispatched child to a terminal state ──
 // deployed_pipelines: success token is 'success'; table_export_runs: 'succeeded'.
 function normalizeStatus(table: ChildDescriptor['statusTable'], status: string | null | undefined): 'succeeded' | 'failed' | 'pending' {
@@ -161,6 +240,22 @@ export async function pollChildToTerminal(
   const intervalMs = opts?.intervalMs ?? 3_000;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    // Sync children have no run-status table — track the BullMQ job instead.
+    if (child.statusTable === 'dataset_sync') {
+      const job = await getPollingQueue(child.queue).getJob(child.jobId);
+      if (job) {
+        if (await job.isFailed()) return { status: 'failed', errorCode: 'sync_failed', errorMessage: (job.failedReason || 'sync failed').slice(0, 500) };
+        if (await job.isCompleted()) return { status: 'succeeded' };
+      } else {
+        // The polling queue retains completed jobs 24h, so a missing job within
+        // the poll window means it completed-and-was-pruned (or never enqueued) —
+        // treat as done rather than spinning to a false timeout failure.
+        return { status: 'succeeded' };
+      }
+      await sleep(intervalMs);
+      continue;
+    }
+
     const { data } = await supabaseAdmin
       .from(child.statusTable)
       .select('status, error_message, error_code')

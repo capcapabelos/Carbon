@@ -114,10 +114,10 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
 
   // ── Data-cell types ──────────────────────────────────────────
   { nativeType: `${DV}string`,        canonical: 'String',    writable: true,  systemField: false },
-  { nativeType: `${DV}textLong`,      canonical: 'Text',      writable: true,  systemField: false },
-  { nativeType: `${DV}email`,         canonical: 'Email',     writable: true,  systemField: false },
-  { nativeType: `${DV}url`,           canonical: 'URL',       writable: true,  systemField: false },
-  { nativeType: `${DV}phone`,         canonical: 'Phone',     writable: true,  systemField: false },
+  { nativeType: `${DV}textLong`,      canonical: 'String',    writable: true,  systemField: false },
+  { nativeType: `${DV}email`,         canonical: 'String',    writable: true,  systemField: false },
+  { nativeType: `${DV}url`,           canonical: 'String',    writable: true,  systemField: false },
+  { nativeType: `${DV}phone`,         canonical: 'String',    writable: true,  systemField: false },
   { nativeType: `${DV}integer`,       canonical: 'Integer',   writable: true,  systemField: false },
   { nativeType: `${DV}decimal`,       canonical: 'Decimal',   writable: true,  systemField: false },
   { nativeType: `${DV}double`,        canonical: 'Double',    writable: true,  systemField: false },
@@ -125,11 +125,11 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   { nativeType: `${DV}boolean`,       canonical: 'Boolean',   writable: true,  systemField: false },
   { nativeType: `${DV}date`,          canonical: 'Date',      writable: true,  systemField: false },
   { nativeType: `${DV}datetime`,      canonical: 'Timestamp', writable: true,  systemField: false },
-  { nativeType: `${DV}enumeration`,   canonical: 'Enum',      writable: true,  systemField: false },
+  { nativeType: `${DV}enumeration`,   canonical: 'String',    writable: true,  systemField: false },
   { nativeType: `${DV}multipleEnums`, canonical: 'Array',     writable: true,  systemField: false },
   { nativeType: `${DV}lookup`,        canonical: 'String',    writable: true,  systemField: false },
   // GUID = system-assigned IDs. Read-only en outbound (user no asigna IDs en Dynamics).
-  { nativeType: `${DV}guid`,          canonical: 'UUID',      writable: false, systemField: false },
+  { nativeType: `${DV}guid`,          canonical: 'String',    writable: false, systemField: false },
   // Binary = files/images. Read-only en este Fase (upload requeriría multipart).
   { nativeType: `${DV}binary`,        canonical: 'Binary',    writable: false, systemField: false },
   { nativeType: `${DV}json`,          canonical: 'Object',    writable: true,  systemField: false },
@@ -144,12 +144,8 @@ const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
 // ──────────────────────────────────────────────────────────────────
 
 const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
-  String:    `${DV}string`,
+  String:    `${DV}textLong`,
   Text:      `${DV}textLong`,
-  Email:     `${DV}email`,
-  URL:       `${DV}url`,
-  Phone:     `${DV}phone`,
-  UUID:      `${DV}guid`,
   Boolean:   `${DV}boolean`,
   Short:     `${DV}integer`,
   Integer:   `${DV}integer`,
@@ -159,7 +155,6 @@ const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
   Decimal:   `${DV}money`,        // user override a :decimal si non-monetary
   Date:      `${DV}date`,
   Timestamp: `${DV}datetime`,
-  Enum:      `${DV}enumeration`,
   Array:     `${DV}multipleEnums`,
   Object:    `${DV}json`,
   Binary:    `${DV}binary`,

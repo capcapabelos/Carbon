@@ -174,8 +174,6 @@ describe('googleBigQueryHandshakeAdapter — type translation', () => {
     expect(adapter.canonicalToNativeType('Object')).toBe('googlebigquery:json');
     expect(adapter.canonicalToNativeType('Array')).toBe('googlebigquery:array');
     expect(adapter.canonicalToNativeType('Binary')).toBe('googlebigquery:bytes');
-    expect(adapter.canonicalToNativeType('Email')).toBe('googlebigquery:string');
-    expect(adapter.canonicalToNativeType('UUID')).toBe('googlebigquery:string');
   });
 
   it('canonicalToNativeType: unsupported canonicals return null', () => {

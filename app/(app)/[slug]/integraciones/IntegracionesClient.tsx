@@ -531,7 +531,7 @@ export default function IntegracionesClient({
                   return (
                     <React.Fragment key={i}>
                       {i > 0 && <span className={styles.navBreadcrumbSep}>›</span>}
-                      {seg.logo && <span className={styles.navBreadcrumbLogo}><Image src={seg.logo} alt="" width={16} height={16} style={{ objectFit: 'contain' }} /></span>}
+                      {seg.logo && <span className={styles.navBreadcrumbLogo}><Image src={seg.logo} alt="" width={26} height={26} style={{ objectFit: 'contain' }} /></span>}
                       {isLast ? (
                         <span className={styles.navBreadcrumbCurrent}>{seg.label}</span>
                       ) : (

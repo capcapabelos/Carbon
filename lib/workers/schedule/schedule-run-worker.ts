@@ -17,13 +17,14 @@
 // enforced by threading workspace_id through every query.
 // ═══════════════════════════════════════════════════════════════════
 
-import { Worker, Job } from 'bullmq';
+import { Worker } from 'bullmq';
 import { QUEUE_NAMES } from '@/lib/queues/definitions';
 import { createRedisConnection } from '@/lib/queues/redis';
 import supabaseAdmin from '@/lib/db/client';
 import { workerLogger } from '@/lib/logger';
 import { buildRelationIndex } from '@/lib/lineage/relationIndex';
 import { resolveBuildSet, type ResourceRef } from '@/lib/schedules/buildSet';
+import { reconcileScheduleRepeatables } from '@/lib/schedules/repeatable';
 import { dispatchNode, pollChildToTerminal } from './dispatch';
 
 export interface ScheduleRunJobData {
@@ -73,6 +74,34 @@ async function updateChildJobs(runId: string, childJobs: unknown): Promise<void>
   await supabaseAdmin.from('schedule_runs').update({ child_jobs: childJobs }).eq('id', runId);
 }
 
+/** Resolve each artifact id → its owning project_id, probing the tables that
+ *  carry one (project_files → datasets → object_types). Mirrors
+ *  /api/schedules/resolve-projects but server-side via supabaseAdmin, scoped to
+ *  the workspace. Used to enforce a 'project'-scoped schedule's build filter. */
+async function resolveProjectsByArtifact(ids: string[], workspaceId: string): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  if (!ids.length) return map;
+
+  const { data: pf } = await supabaseAdmin.from('project_files').select('id, project_id').in('id', ids).eq('workspace_id', workspaceId);
+  for (const r of (pf || [])) if ((r as any).project_id) map.set(r.id, (r as any).project_id);
+
+  let rest = ids.filter(id => !map.has(id));
+  if (rest.length) {
+    const { data: ds } = await supabaseAdmin.from('datasets').select('id, project_id').in('id', rest).eq('workspace_id', workspaceId);
+    for (const r of (ds || [])) if ((r as any).project_id) map.set(r.id, (r as any).project_id);
+  }
+
+  rest = ids.filter(id => !map.has(id));
+  if (rest.length) {
+    // object_types may not carry project_id in every deployment — guard it.
+    try {
+      const { data: ot, error } = await supabaseAdmin.from('object_types').select('id, project_id').in('id', rest);
+      if (!error) for (const r of (ot || [])) if ((r as any).project_id) map.set(r.id, (r as any).project_id);
+    } catch { /* no project_id on object_types — skip */ }
+  }
+  return map;
+}
+
 /** Claim a manual run (queued→running), or mint+claim a time run after an
  *  overlap guard. Returns the runId to process, or null to skip cleanly. */
 async function ensureRun(data: ScheduleRunJobData): Promise<string | null> {
@@ -116,15 +145,17 @@ async function ensureRun(data: ScheduleRunJobData): Promise<string | null> {
   return run.id;
 }
 
-async function processJob(job: Job<ScheduleRunJobData>): Promise<void> {
-  const data = job.data;
+/** Process one schedule run. Exported so smoke tests / future triggers can
+ *  invoke the engine in-process, bypassing the queue. The BullMQ worker callback
+ *  just forwards `job.data` here. */
+export async function processScheduleRun(data: ScheduleRunJobData): Promise<void> {
   const runId = await ensureRun(data);
   if (!runId) return;
 
   try {
     const { data: sched } = await supabaseAdmin
       .from('schedules')
-      .select('id, workspace_id, state, build_type, targets, excluded, config, paused')
+      .select('id, workspace_id, state, build_type, scope, targets, excluded, config, paused')
       .eq('id', data.scheduleId)
       .maybeSingle();
 
@@ -153,12 +184,32 @@ async function processJob(job: Job<ScheduleRunJobData>): Promise<void> {
       await markRun(runId, 'failed', { build_type: buildType, error_code: 'unbuildable_type', error_message: `target(s) cannot be built: ${plan.nonBuildableTargets.join(', ')}`, error_columns: plan.nonBuildableTargets });
       return;
     }
-    if (plan.ordered.length === 0) {
+    // Project scope (G5): when scope='project', keep only build-set nodes whose
+    // owning project is in config.projectScope.included (and not excluded). The
+    // included list is the authoritative allow-list (the sidebar forces user
+    // scope if it would be empty, so an empty list here means "don't filter"
+    // rather than "drop everything").
+    let ordered = plan.ordered;
+    if ((sched as any).scope === 'project') {
+      const ps = (sched.config as any)?.projectScope;
+      const included = new Set<string>(Array.isArray(ps?.included) ? ps.included : []);
+      const excluded = new Set<string>(Array.isArray(ps?.excluded) ? ps.excluded : []);
+      if (included.size > 0) {
+        const byNode = await resolveProjectsByArtifact(ordered.map(n => n.id), data.workspaceId);
+        const before = ordered.length;
+        ordered = ordered.filter(n => { const p = byNode.get(n.id); return !!p && included.has(p) && !excluded.has(p); });
+        if (ordered.length !== before) {
+          workerLogger.info({ runId, before, after: ordered.length }, '[ScheduleRun] project scope filtered the build set');
+        }
+      }
+    }
+
+    if (ordered.length === 0) {
       await markRun(runId, 'skipped', { build_type: buildType, error_message: 'empty build set' });
       return;
     }
 
-    workerLogger.info({ runId, scheduleId: data.scheduleId, nodes: plan.ordered.length }, '[ScheduleRun] dispatching build set');
+    workerLogger.info({ runId, scheduleId: data.scheduleId, nodes: ordered.length }, '[ScheduleRun] dispatching build set');
 
     // Topological dispatch, gating each node on its in-plan parents succeeding.
     const status = new Map<string, 'succeeded' | 'failed' | 'skipped'>();
@@ -166,7 +217,7 @@ async function processJob(job: Job<ScheduleRunJobData>): Promise<void> {
     const failedNodes: string[] = [];
     const ctx = { workspaceId: data.workspaceId, runId, scheduleId: data.scheduleId };
 
-    for (const node of plan.ordered) {
+    for (const node of ordered) {
       const parentBad = node.parents.some(p => status.has(p) && status.get(p) !== 'succeeded');
       if (parentBad) {
         status.set(node.id, 'skipped');
@@ -185,6 +236,15 @@ async function processJob(job: Job<ScheduleRunJobData>): Promise<void> {
         continue;
       }
 
+      if (d.noop) {
+        // Transparent boundary (raw/synced source — nothing to rebuild in F1).
+        // Counts as 'succeeded' so downstream gating + the run roll-up proceed.
+        status.set(node.id, 'succeeded');
+        childJobs.push({ nodeId: node.id, type: node.type, status: 'noop', reason: d.reason });
+        await updateChildJobs(runId, childJobs);
+        continue;
+      }
+
       childJobs.push({ ...d.child, status: 'running' });
       await updateChildJobs(runId, childJobs);
       const outcome = await pollChildToTerminal(d.child);
@@ -195,10 +255,10 @@ async function processJob(job: Job<ScheduleRunJobData>): Promise<void> {
       await updateChildJobs(runId, childJobs);
     }
 
-    const allOk = plan.ordered.every(n => status.get(n.id) === 'succeeded');
+    const allOk = ordered.every(n => status.get(n.id) === 'succeeded');
     await markRun(runId, allOk ? 'succeeded' : 'failed', {
       build_type: buildType,
-      build_set: plan.ordered.map(n => ({ id: n.id, type: n.type, isTarget: n.isTarget })),
+      build_set: ordered.map(n => ({ id: n.id, type: n.type, isTarget: n.isTarget })),
       child_jobs: childJobs,
       ...(allOk ? {} : { error_code: 'upstream_failed', error_message: `${failedNodes.length} node(s) failed or were skipped`, error_columns: failedNodes }),
     });
@@ -214,7 +274,7 @@ let scheduleRunWorker: Worker | null = null;
 export function startScheduleRunWorker(): Worker {
   scheduleRunWorker = new Worker<ScheduleRunJobData>(
     QUEUE_NAMES.SCHEDULE_RUN,
-    async (job) => processJob(job),
+    async (job) => processScheduleRun(job.data),
     {
       connection: createRedisConnection(),
       concurrency: Number(process.env.SCHEDULE_CONCURRENCY ?? 2),
@@ -223,6 +283,14 @@ export function startScheduleRunWorker(): Worker {
   scheduleRunWorker.on('failed', (job, err) => {
     workerLogger.error({ jobId: job?.id, error: err.message }, '[ScheduleRun] Job failed');
   });
+
+  // Self-heal time triggers on startup: register repeatables for any active
+  // time schedules missing one (saved while the worker/Redis was down, or
+  // before this wiring existed), and drop orphans. Fire-and-forget — a failure
+  // here must not prevent the worker from coming up.
+  reconcileScheduleRepeatables().catch(err =>
+    workerLogger.error({ error: err?.message }, '[ScheduleRun] repeatable reconcile failed'));
+
   workerLogger.info('🗓️  [ScheduleRun] Worker started');
   return scheduleRunWorker;
 }

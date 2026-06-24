@@ -133,17 +133,27 @@ async function execute(exportId: string): Promise<number> {
   try { creds = decryptCredentials(credRow.encrypted_data); }
   catch { throw new TableExportError('credential_missing', 'Source credential could not be decrypted'); }
 
-  // Destination connection + validation.
-  const writer = createDestinationWriter(service, creds as any);
+  // Destination connection + validation. For a document destination (Cosmos) the
+  // target database can differ from the credential's connection database — the
+  // UI's "Destination database" field, persisted on config.destinationDatabase.
+  // DynamoDB also collects a "database" field for UI parity, but its native
+  // writer keys on table + region (region from the credential), so the override
+  // is harmless there.
+  const destDatabase = (cfg.config as any)?.destinationDatabase;
+  const writer = createDestinationWriter(service, (destDatabase ? { ...creds, database: destDatabase } : creds) as any);
   try {
     await writer.connect();
     const destColumns = await writer.getColumns(schemaName, destTable);
-    if (destColumns.length === 0) {
-      throw new TableExportError('table_not_found', `Destination table "${schemaName}"."${destTable}" does not exist`);
-    }
     const destByName = new Map(destColumns.map(c => [c.name, c] as const));
-
-    validateMappings(mappings, sourceByName, destByName);
+    // Schemaless destinations (document stores like Cosmos) have no fixed column
+    // schema: getColumns confirms the target exists out-of-band and returns [],
+    // and any mapped field is valid. Skip the relational existence + type checks.
+    if (!writer.schemaless) {
+      if (destColumns.length === 0) {
+        throw new TableExportError('table_not_found', `Destination table "${schemaName}"."${destTable}" does not exist`);
+      }
+      validateMappings(mappings, sourceByName, destByName);
+    }
 
     const plan = await planRead(datasetId, cfg.config, semantics);
 

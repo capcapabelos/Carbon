@@ -465,12 +465,12 @@ export function listNativeTypes(): ReadonlyArray<{ nativeType: string; canonical
     // Content
     { nativeType: `${TG}Text`,             canonical: 'Text'    },
     { nativeType: `${TG}Caption`,          canonical: 'Text'    },
-    { nativeType: `${TG}ParseMode`,        canonical: 'Enum'    },
+    { nativeType: `${TG}ParseMode`,        canonical: 'String'  },
     { nativeType: `${TG}Bool`,             canonical: 'Boolean' },
     // File
     { nativeType: `${TG}FileRef`,          canonical: 'String'  },
     { nativeType: `${TG}FileId`,           canonical: 'String'  },
-    { nativeType: `${TG}FileUrl`,          canonical: 'URL'     },
+    { nativeType: `${TG}FileUrl`,          canonical: 'String'  },
     // Geo
     { nativeType: `${TG}Latitude`,         canonical: 'Double'  },
     { nativeType: `${TG}Longitude`,        canonical: 'Double'  },
@@ -481,7 +481,7 @@ export function listNativeTypes(): ReadonlyArray<{ nativeType: string; canonical
     // Reference
     { nativeType: `${TG}CallbackId`,       canonical: 'String'  },
     { nativeType: `${TG}InlineQueryId`,    canonical: 'String'  },
-    { nativeType: `${TG}MediaType`,        canonical: 'Enum'    },
+    { nativeType: `${TG}MediaType`,        canonical: 'String'  },
   ];
 }
 

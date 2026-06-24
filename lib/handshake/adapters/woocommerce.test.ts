@@ -270,7 +270,7 @@ describe('nativeTypes', () => {
     expect(woocommerceHandshakeAdapter.nativeTypeToCanonical('woocommerce:Email')).toBe('String');
     expect(woocommerceHandshakeAdapter.nativeTypeToCanonical('woocommerce:Price')).toBe('String');  // decimal-as-string
     expect(woocommerceHandshakeAdapter.nativeTypeToCanonical('woocommerce:Bool')).toBe('Boolean');
-    expect(woocommerceHandshakeAdapter.nativeTypeToCanonical('woocommerce:OrderStatus')).toBe('Enum');
+    expect(woocommerceHandshakeAdapter.nativeTypeToCanonical('woocommerce:OrderStatus')).toBe('String');
     expect(woocommerceHandshakeAdapter.nativeTypeToCanonical('woocommerce:LineItem')).toBe('Object');
   });
 
@@ -281,7 +281,6 @@ describe('nativeTypes', () => {
   it('canonicalToNativeType preferences', () => {
     expect(woocommerceHandshakeAdapter.canonicalToNativeType('Text')).toBe('woocommerce:Text');
     expect(woocommerceHandshakeAdapter.canonicalToNativeType('Long')).toBe('woocommerce:WCEntityId');
-    expect(woocommerceHandshakeAdapter.canonicalToNativeType('URL')).toBe('woocommerce:StoreUrl');
   });
 
   it('isWritable flips on/off correctly', () => {

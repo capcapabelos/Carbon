@@ -161,12 +161,10 @@ const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
 const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
   String:    `${WC}Text`,
   Text:      `${WC}Text`,
-  URL:       `${WC}StoreUrl`,
   Long:      `${WC}WCEntityId`,
   Integer:   `${WC}Limit`,
   Boolean:   `${WC}Bool`,
   Object:    `${WC}MetaData`,
-  Enum:      `${WC}OrderStatus`,
 };
 
 // ──────────────────────────────────────────────────────────────────

@@ -256,14 +256,14 @@ describe('hubspotHandshakeAdapter — type translation', () => {
   it('nativeTypeToCanonical: data-cell types', () => {
     const a = hubspotHandshakeAdapter;
     expect(a.nativeTypeToCanonical('hubspot:string')).toBe('String');
-    expect(a.nativeTypeToCanonical('hubspot:phone')).toBe('Phone');
-    expect(a.nativeTypeToCanonical('hubspot:html')).toBe('Text');
+    expect(a.nativeTypeToCanonical('hubspot:phone')).toBe('String');
+    expect(a.nativeTypeToCanonical('hubspot:html')).toBe('String');
     expect(a.nativeTypeToCanonical('hubspot:number')).toBe('Double');
     expect(a.nativeTypeToCanonical('hubspot:currency')).toBe('Decimal');
     expect(a.nativeTypeToCanonical('hubspot:date')).toBe('Date');
     expect(a.nativeTypeToCanonical('hubspot:datetime')).toBe('Timestamp');
     expect(a.nativeTypeToCanonical('hubspot:bool')).toBe('Boolean');
-    expect(a.nativeTypeToCanonical('hubspot:enumeration')).toBe('Enum');
+    expect(a.nativeTypeToCanonical('hubspot:enumeration')).toBe('String');
     expect(a.nativeTypeToCanonical('hubspot:multipleEnums')).toBe('Array');
     expect(a.nativeTypeToCanonical('hubspot:json')).toBe('Object');
     expect(a.nativeTypeToCanonical('hubspot:objectCoordinates')).toBe('Object');
@@ -276,10 +276,8 @@ describe('hubspotHandshakeAdapter — type translation', () => {
 
   it('canonicalToNativeType: defaults', () => {
     const a = hubspotHandshakeAdapter;
-    expect(a.canonicalToNativeType('String')).toBe('hubspot:string');
+    expect(a.canonicalToNativeType('String')).toBe('hubspot:html');
     expect(a.canonicalToNativeType('Text')).toBe('hubspot:html');
-    expect(a.canonicalToNativeType('Email')).toBe('hubspot:string');
-    expect(a.canonicalToNativeType('Phone')).toBe('hubspot:phone');
     expect(a.canonicalToNativeType('Boolean')).toBe('hubspot:bool');
     expect(a.canonicalToNativeType('Integer')).toBe('hubspot:number');
     expect(a.canonicalToNativeType('Double')).toBe('hubspot:number');
@@ -288,7 +286,6 @@ describe('hubspotHandshakeAdapter — type translation', () => {
     expect(a.canonicalToNativeType('Timestamp')).toBe('hubspot:datetime');
     expect(a.canonicalToNativeType('Object')).toBe('hubspot:json');
     expect(a.canonicalToNativeType('Array')).toBe('hubspot:multipleEnums');
-    expect(a.canonicalToNativeType('Enum')).toBe('hubspot:enumeration');
   });
 
   it('canonicalToNativeType: unsupported returns null', () => {

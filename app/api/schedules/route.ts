@@ -29,6 +29,23 @@ function sanitizeRefs(v: unknown): ResourceRef[] {
     .map(r => ({ id: r.id, type: String(r.type ?? ''), name: String(r.name ?? '') }));
 }
 
+/** Validate the connecting-build invariant (≥1 input) and fold the input ids —
+ *  which live in config.inputs — into resource_ids so an `update` trigger can
+ *  match a schedule on its inputs too. Shared by POST + PATCH. */
+function resolveResourceIds(
+  buildType: unknown,
+  targetRefs: ResourceRef[], triggerRefs: ResourceRef[], excludedRefs: ResourceRef[],
+  config: any,
+): { error: string } | { resourceIds: string[] } {
+  const inputRefs = sanitizeRefs(config?.inputs);
+  if (buildType === 'connecting' && inputRefs.length === 0) {
+    return { error: 'a connecting build requires at least one input resource' };
+  }
+  return {
+    resourceIds: Array.from(new Set([...targetRefs, ...triggerRefs, ...excludedRefs, ...inputRefs].map(r => r.id))),
+  };
+}
+
 /** Register or remove the BullMQ repeatable job for a saved schedule based on
  *  its persisted trigger. A queue hiccup must NOT fail the save — the row is
  *  the source of truth, and the worker re-checks state at fire time. */
@@ -119,7 +136,9 @@ async function handlePOST(request: NextRequest) {
   const badTrigger = triggerRefs.find(r => !TRIGGERABLE_TYPES.has(r.type));
   if (badTrigger) return NextResponse.json({ error: `'${badTrigger.type}' cannot be a schedule trigger` }, { status: 400 });
 
-  const resourceIds = Array.from(new Set([...targetRefs, ...triggerRefs, ...excludedRefs].map(r => r.id)));
+  const ridResult = resolveResourceIds(buildType, targetRefs, triggerRefs, excludedRefs, config);
+  if ('error' in ridResult) return NextResponse.json({ error: ridResult.error }, { status: 400 });
+  const resourceIds = ridResult.resourceIds;
 
   const { data, error } = await supabaseRLS
     .from('schedules')
@@ -176,7 +195,9 @@ async function handlePATCH(request: NextRequest) {
   const badTrigger = triggerRefs.find(r => !TRIGGERABLE_TYPES.has(r.type));
   if (badTrigger) return NextResponse.json({ error: `'${badTrigger.type}' cannot be a schedule trigger` }, { status: 400 });
 
-  const resourceIds = Array.from(new Set([...targetRefs, ...triggerRefs, ...excludedRefs].map(r => r.id)));
+  const ridResult = resolveResourceIds(buildType, targetRefs, triggerRefs, excludedRefs, config);
+  if ('error' in ridResult) return NextResponse.json({ error: ridResult.error }, { status: 400 });
+  const resourceIds = ridResult.resourceIds;
 
   // RLS (workspace_id IN user_workspace_ids()) scopes the update to the caller's workspace.
   const { data, error } = await supabaseRLS

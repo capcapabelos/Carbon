@@ -706,16 +706,16 @@ export function listNativeTypes(): ReadonlyArray<{ nativeType: string; canonical
     // Content (5)
     { nativeType: `${WA}Text`,                   canonical: 'Text'    },
     { nativeType: `${WA}Caption`,                canonical: 'Text'    },
-    { nativeType: `${WA}MessageType`,            canonical: 'Enum'    },
+    { nativeType: `${WA}MessageType`,            canonical: 'String'  },
     { nativeType: `${WA}Bool`,                   canonical: 'Boolean' },
     { nativeType: `${WA}LanguageCode`,           canonical: 'String'  },
     // Location (2)
     { nativeType: `${WA}Latitude`,               canonical: 'Double'  },
     { nativeType: `${WA}Longitude`,              canonical: 'Double'  },
     // Media (4)
-    { nativeType: `${WA}MediaType`,              canonical: 'Enum'    },
-    { nativeType: `${WA}MediaSource`,            canonical: 'Enum'    },
-    { nativeType: `${WA}MediaLink`,              canonical: 'URL'     },
+    { nativeType: `${WA}MediaType`,              canonical: 'String'  },
+    { nativeType: `${WA}MediaSource`,            canonical: 'String'  },
+    { nativeType: `${WA}MediaLink`,              canonical: 'String'  },
     { nativeType: `${WA}MediaMimeType`,          canonical: 'String'  },
     // Template (4)
     { nativeType: `${WA}TemplateName`,           canonical: 'String'  },
@@ -723,7 +723,7 @@ export function listNativeTypes(): ReadonlyArray<{ nativeType: string; canonical
     { nativeType: `${WA}TemplateComponent`,      canonical: 'Object'  },
     { nativeType: `${WA}TemplateParameter`,      canonical: 'Object'  },
     // Interactive (4)
-    { nativeType: `${WA}InteractiveType`,        canonical: 'Enum'    },
+    { nativeType: `${WA}InteractiveType`,        canonical: 'String'  },
     { nativeType: `${WA}InteractiveButton`,      canonical: 'Object'  },
     { nativeType: `${WA}InteractiveListSection`, canonical: 'Object'  },
     { nativeType: `${WA}InteractiveBody`,        canonical: 'Text'    },

@@ -179,7 +179,7 @@ function makeDraft(over: Partial<HandshakeDraft> & {
 }
 
 const CUSTOMER_CREATE_FIELDS: WooCommerceFieldDescriptor[] = [
-  makeField({ name: 'email', nativeType: 'woocommerce:Email', dataType: 'Email', required: true, maxLength: 320 }),
+  makeField({ name: 'email', nativeType: 'woocommerce:Email', dataType: 'String', required: true, maxLength: 320 }),
   makeField({ name: 'first_name', nativeType: 'woocommerce:Text', dataType: 'Text', required: false, maxLength: 100 }),
   makeField({ name: 'role', nativeType: 'woocommerce:CustomerRole', dataType: 'CustomerRole',
     required: false, enumValues: ['customer', 'shop_manager', 'administrator'] }),

@@ -122,9 +122,7 @@ describe('defaultBindingSourceFor', () => {
 
 describe('inputKindFor', () => {
   it.each([
-    ['String', 'text'],     ['Text', 'text'],     ['Enum', 'text'],
-    ['Email', 'text'],      ['URL', 'text'],      ['Phone', 'text'],
-    ['UUID', 'text'],
+    ['String', 'text'],     ['Text', 'text'],
     ['Short', 'number'],    ['Integer', 'number'], ['Long', 'number'],
     ['Float', 'number'],    ['Double', 'number'],  ['Decimal', 'number'],
     ['Boolean', 'boolean'],
@@ -151,8 +149,8 @@ describe('parseStaticValue', () => {
     expect(parseStaticValue('', 'String')).toEqual({ ok: true, value: '' });
   });
 
-  it('text: empty for Email returns ""', () => {
-    expect(parseStaticValue('', 'Email')).toEqual({ ok: true, value: '' });
+  it('text: empty for Text returns ""', () => {
+    expect(parseStaticValue('', 'Text')).toEqual({ ok: true, value: '' });
   });
 
   it('number: parses integer', () => {

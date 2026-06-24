@@ -25,6 +25,7 @@ import ExploreAutofillModal from './ExploreAutofillModal';
 import ExportColumnSelect from './ExportColumnSelect';
 import BuildView from './BuildView';
 import type { BuildInfo } from './BuildView';
+import { buildArtifactRid } from '@/lib/projects/artifactRid';
 
 // A single row in a schedule card's "⋯" actions menu — visual parity with the
 // Pipeline Builder's artifact context menu (pipelineNodeContextMenu.module.css
@@ -114,6 +115,42 @@ interface NewTableExportViewProps {
 type ExportPhase = 'config' | 'detail';
 type DetailTab = 'overview' | 'history' | 'configuration' | 'build';
 
+// The detail tab is remembered per-export (sessionStorage) so a refresh lands
+// back where the user was — notably the Build tab with its success/error log.
+function readSavedTab(fileId: string | null | undefined): DetailTab {
+  if (!fileId || typeof window === 'undefined') return 'overview';
+  try {
+    const t = sessionStorage.getItem(`teTab:${fileId}`);
+    if (t === 'overview' || t === 'history' || t === 'configuration' || t === 'build') return t;
+  } catch {}
+  return 'overview';
+}
+
+// Human labels for the persisted export modes (History transaction detail).
+const EXPORT_MODE_LABELS: Record<string, string> = {
+  mirror: 'Mirror',
+  full_no_truncate: 'Full · no truncate',
+  full_truncate: 'Full · truncate',
+  incremental: 'Incremental',
+  incremental_truncate: 'Incremental · truncate',
+  incremental_fail_if_not_append: 'Incremental · append-only',
+  merge: 'Merge',
+};
+
+function fmtRunDateTime(s: string | null | undefined): string {
+  if (!s) return '—';
+  try { return new Date(s).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+  catch { return '—'; }
+}
+
+function fmtRunDuration(start: string | null | undefined, end: string | null | undefined): string {
+  if (!start || !end) return '—';
+  const ms = new Date(end).getTime() - new Date(start).getTime();
+  if (!isFinite(ms) || ms < 0) return '—';
+  const sec = Math.round(ms / 1000);
+  return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
+}
+
 
 interface ExportModeDef {
   id: ExportMode;
@@ -179,6 +216,11 @@ const EXPORT_MODES: ExportModeDef[] = [
     failIfNotAppend: true,
   },
 ];
+
+// Document / key-value stores (Azure Cosmos DB, AWS DynamoDB) support only the 3
+// NON-truncating, insert-mode exports — they have no TRUNCATE, and a write is an
+// upsert by key/id. Order matches the relational catalog.
+const DOC_STORE_MODE_IDS: ExportMode[] = ['full_no_truncate', 'incremental', 'incremental_fail_if_not_append'];
 
 // ============================================================================
 // SUBCOMPONENTS
@@ -253,14 +295,18 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
   // project_files id of this export (= its lineage node id). From the deep-link
   // prop when opened saved, or from the POST response right after creating.
   const [exportFileId, setExportFileId] = useState<string | null>(loadExportFileId || null);
-  const [activeTab, setActiveTab] = useState<DetailTab>('overview');
+  const [activeTab, setActiveTab] = useState<DetailTab>(() => readSavedTab(loadExportFileId));
   const [exportRid, setExportRid] = useState('');
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [ridCopied, setRidCopied] = useState(false);
   const [build, setBuild] = useState<BuildInfo | null>(null);
+  const [history, setHistory] = useState<any[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [exportId, setExportId] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
+  // Guards the one-shot Build re-hydration from the latest run on mount.
+  const hydratedRunRef = useRef(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [exploreOpen, setExploreOpen] = useState(false);
   const [locationPickerOpen, setLocationPickerOpen] = useState(false);
@@ -271,8 +317,20 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
   const [dupError, setDupError] = useState<string | null>(null);
   const [dupChecking, setDupChecking] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [mode, setMode] = useState<ExportMode>('mirror');
+  // Cosmos DB / DynamoDB / Excel are non-relational destinations: only the 3
+  // non-truncating export modes apply (a write is an upsert-by-key, or an append
+  // for Excel — none truncate), and the config card keeps the same database /
+  // schema / table fields for parity with the Foundry card. Each native writer
+  // uses only what it needs: Cosmos → id + partition key, DynamoDB → table +
+  // region (from the credential), Excel → "{workbookId}:{worksheet}" in the
+  // table field (the Explore picker's format) + Graph auth from the credential.
+  const isCosmos = serviceId === 'azure';
+  const isDynamo = serviceId === 'dynamodb';
+  const isExcel = serviceId === 'excel';
+  const isDocStore = isCosmos || isDynamo || isExcel;
+  const [mode, setMode] = useState<ExportMode>(isDocStore ? 'incremental' : 'mirror');
   const [showMoreModes, setShowMoreModes] = useState(false);
+  const [destDatabase, setDestDatabase] = useState('');
   const [destSchema, setDestSchema] = useState('');
   const [destTable, setDestTable] = useState('');
   const [destColumns, setDestColumns] = useState<ColumnDef[]>([]);
@@ -346,7 +404,7 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
   const datasetLabel = selected ? (selected.displayName || selected.name) : null;
   const nameInvalid = !exportName.trim();
   const tableInvalid = !destTable.trim();
-  const destReady = !!destSchema.trim() && !!destTable.trim();
+  const destReady = isDocStore ? !!destTable.trim() : (!!destSchema.trim() && !!destTable.trim());
   // Location is only needed to CREATE; an existing export (exportId set) updates
   // in place, so it doesn't require picking a location again.
   const canSave = !!selected && !nameInvalid && !tableInvalid && (!!exportId || !!exportLocation) && !dupError && !dupChecking;
@@ -384,7 +442,9 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
     return () => { controller.abort(); clearTimeout(timer); };
   }, [exportName, exportLocation, userId]);
 
-  const visibleModes = showMoreModes ? EXPORT_MODES : EXPORT_MODES.filter(m => m.recommended);
+  const visibleModes = isDocStore
+    ? EXPORT_MODES.filter(m => DOC_STORE_MODE_IDS.includes(m.id))
+    : (showMoreModes ? EXPORT_MODES : EXPORT_MODES.filter(m => m.recommended));
 
   const loadDatasetColumns = useCallback(async (item: BrowsedItem) => {
     const toCols = (schema: any[]): ColumnDef[] =>
@@ -474,8 +534,8 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
     columnMappings: mappings.filter(m => m.dataset && m.dest),
     batchingEnabled: enableBatching,
     batchSize,
-    config: { kindLabel },
-  }), [serviceId, credentialId, selected, datasetLabel, destSchema, destTable, mode, mappings, enableBatching, batchSize, kindLabel]);
+    config: { kindLabel, ...(isDocStore ? { destinationDatabase: destDatabase.trim() } : {}) },
+  }), [serviceId, credentialId, selected, datasetLabel, destSchema, destTable, mode, mappings, enableBatching, batchSize, kindLabel, isDocStore, destDatabase]);
 
   const handleSave = useCallback(async () => {
     const isUpdate = !!exportId;
@@ -503,9 +563,10 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
       }
       const data = await resp.json();
       if (!isUpdate) {
+        const newFileId = data.export?.file_id || data.export?.fileId || null;
         setExportId(data.export?.id || null);
-        setExportFileId(data.export?.file_id || data.export?.fileId || null);
-        setExportRid(data.rid || '');
+        setExportFileId(newFileId);
+        setExportRid(newFileId ? buildArtifactRid('table_export', newFileId) : '');
         setPhase('detail');
       }
       setSavedAt(new Date());
@@ -534,8 +595,9 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
         if (!ex || cancelled) return;
         setExportId(ex.id || null);
         setExportName(ex.name || '');
-        setExportRid(ex.export_rid || '');
+        setExportRid(ex.file_id ? buildArtifactRid('table_export', ex.file_id) : '');
         setSavedAt(ex.created_at ? new Date(ex.created_at) : null);
+        setDestDatabase(ex.config?.destinationDatabase || '');
         setDestSchema(ex.destination_schema || '');
         setDestTable(ex.destination_table || '');
         setMode((ex.export_mode as ExportMode) || 'mirror');
@@ -559,7 +621,7 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
           } catch { /* noop */ }
         }
         if (cancelled) return;
-        setActiveTab('overview');
+        setActiveTab(readSavedTab(loadExportFileId));
         setPhase('detail');
         onTitleChange?.(ex.name || '');
       } catch { /* noop */ }
@@ -567,6 +629,13 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadExportFileId]);
+
+  // Remember the active tab per-export so a refresh restores it (the Build tab
+  // must persist exactly as the user left it).
+  useEffect(() => {
+    if (!exportFileId) return;
+    try { sessionStorage.setItem(`teTab:${exportFileId}`, activeTab); } catch {}
+  }, [activeTab, exportFileId]);
 
   const fmtTime = (s: string | null) => s ? new Date(s).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '—';
 
@@ -634,6 +703,31 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
     pollRef.current = setTimeout(() => pollRun(runId, attempt + 1), 1500);
   }, [buildFromRun]);
 
+  // On mount (once exportId is known), re-hydrate the Build tab from the
+  // export's most recent run so a finished run's success/error survives a
+  // refresh; resume polling if the run is still in flight.
+  useEffect(() => {
+    if (phase !== 'detail' || !exportId || hydratedRunRef.current) return;
+    hydratedRunRef.current = true;
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await fetch(`/api/table-exports/runs?exportId=${encodeURIComponent(exportId)}`);
+        if (!r.ok || cancelled) return;
+        const d = await r.json();
+        const run = d?.run;
+        if (!run || cancelled) return;
+        setBuild(buildFromRun(run));
+        if (run.status === 'queued' || run.status === 'running') {
+          activeRunIdRef.current = run.id;
+          pollRun(run.id, 0);
+        }
+      } catch { /* no run yet */ }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, exportId]);
+
   // Persist the current config to the existing export (PUT) before running, so the
   // worker exports exactly what's configured on screen — not the last saved row.
   const persistConfig = useCallback(async (): Promise<boolean> => {
@@ -681,6 +775,23 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
   // Stop polling on unmount.
   useEffect(() => () => { activeRunIdRef.current = null; if (pollRef.current) clearTimeout(pollRef.current); }, []);
 
+  // History tab: load every successful build (with its transaction details).
+  useEffect(() => {
+    if (activeTab !== 'history' || !exportId) return;
+    let cancelled = false;
+    setHistoryLoading(true);
+    (async () => {
+      try {
+        const r = await fetch(`/api/table-exports/runs?exportId=${encodeURIComponent(exportId)}&history=1`);
+        if (!r.ok || cancelled) return;
+        const d = await r.json();
+        if (!cancelled) setHistory(Array.isArray(d.runs) ? d.runs : []);
+      } catch { /* keep prior list */ }
+      finally { if (!cancelled) setHistoryLoading(false); }
+    })();
+    return () => { cancelled = true; };
+  }, [activeTab, exportId]);
+
   const copyRid = useCallback(() => {
     if (!exportRid) return;
     try { navigator.clipboard?.writeText(exportRid); } catch { /* noop */ }
@@ -692,7 +803,10 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
   const fmtDate = (d: Date | null) => d
     ? d.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
     : '—';
-  const createdBy = user?.primaryEmailAddress?.emailAddress || 'You';
+  const createdBy = [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim()
+    || (user?.fullName ?? '').trim()
+    || user?.username
+    || 'You';
 
   const configBody = (
     <div style={{ maxWidth: 880, width: '100%', margin: '0 auto', padding: '28px 40px' }}>
@@ -837,13 +951,15 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
               })}
             </div>
 
-            <button
-              onClick={() => setShowMoreModes(v => !v)}
-              style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '10px', marginTop: 10, border: '1px solid var(--ws-border)', borderRadius: 4, background: 'var(--ws-bg-elevated)', cursor: 'pointer', color: 'var(--ws-text-secondary)', fontSize: 13, fontWeight: 500 }}
-            >
-              {renderIconByName('eye-open', 16, 'currentColor')}
-              {showMoreModes ? 'Show fewer export modes' : 'Show more export modes'}
-            </button>
+            {!isDocStore && (
+              <button
+                onClick={() => setShowMoreModes(v => !v)}
+                style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '10px', marginTop: 10, border: '1px solid var(--ws-border)', borderRadius: 4, background: 'var(--ws-bg-elevated)', cursor: 'pointer', color: 'var(--ws-text-secondary)', fontSize: 13, fontWeight: 500 }}
+              >
+                {renderIconByName('eye-open', 16, 'currentColor')}
+                {showMoreModes ? 'Show fewer export modes' : 'Show more export modes'}
+              </button>
+            )}
           </div>
 
           {/* Destination configuration (service-specific) */}
@@ -863,6 +979,12 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
             <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: '0 0 16px', lineHeight: 1.5 }}>
               These are the {serviceName}-specific settings to specify where you would like the exported data to be written. Your inputs must precisely match the values at the destination you&apos;re writing to.
             </p>
+            {isDocStore && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 16 }}>
+                <label className={styles.wizFieldLabel}>Destination database</label>
+                <input className={styles.wizFieldInput} placeholder="my-database-name" value={destDatabase} onChange={e => setDestDatabase(e.target.value)} />
+              </div>
+            )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 16 }}>
               <label className={styles.wizFieldLabel}>Destination schema</label>
               <input className={styles.wizFieldInput} placeholder="my-schema-name" value={destSchema} onChange={e => setDestSchema(e.target.value)} />
@@ -1081,7 +1203,10 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
                       <span style={{ display: 'inline-flex', color: 'var(--ws-text-secondary)' }}>{renderIconByName('calendar', 15, 'currentColor')}</span>
                       Schedules
                     </span>
-                    <button onClick={() => toast.info('Schedules', { description: 'Schedule management is wired with the backend in the next step.' })} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: 'none', background: 'transparent', cursor: 'pointer', color: '#2d72d2', fontSize: 13, fontWeight: 500, fontFamily: 'inherit' }}>
+                    <button onClick={() => {
+                      if (!exportFileId) { toast.error('Save the export before scheduling it.'); return; }
+                      navigateTo({ type: 'graph', label: 'Schedules', deepState: { scheduleForArtifact: { id: exportFileId, type: 'table_export', name: exportName.trim() || 'export', listOnly: true } } });
+                    }} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: 'none', background: 'transparent', cursor: 'pointer', color: '#2d72d2', fontSize: 13, fontWeight: 500, fontFamily: 'inherit' }}>
                       View all schedules
                       {renderIconByName('arrow-top-right', 13, 'currentColor')}
                     </button>
@@ -1216,10 +1341,74 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
             )}
 
             {activeTab === 'history' && (
-              <div style={{ maxWidth: 720, width: '100%', margin: '0 auto', padding: '48px 24px', textAlign: 'center' }}>
-                <div style={{ display: 'inline-flex', marginBottom: 14, color: 'var(--ws-text-quaternary, #b4bcc4)' }}>{renderIconByName('history', 40, 'currentColor')}</div>
-                <h3 style={{ fontSize: 16, fontWeight: 600, margin: '0 0 6px', color: 'var(--ws-text)' }}>No export history yet</h3>
-                <p style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', margin: 0 }}>Runs of this export will appear here once it has been executed.</p>
+              <div style={{ maxWidth: 880, width: '100%', margin: '0 auto', padding: '28px 24px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <div>
+                  <h3 style={{ fontSize: 17, fontWeight: 700, margin: '0 0 6px', color: 'var(--ws-text)' }}>History</h3>
+                  <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: 0 }}>A record of every successful export build and the transaction it wrote.</p>
+                </div>
+
+                {historyLoading && history.length === 0 ? (
+                  <div style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--ws-text-tertiary)', fontSize: 13 }}>Loading history…</div>
+                ) : history.length === 0 ? (
+                  <div className={styles.wizCard} style={{ padding: '48px 24px', textAlign: 'center' }}>
+                    <div style={{ display: 'inline-flex', marginBottom: 14, color: 'var(--ws-text-quaternary, #b4bcc4)' }}>{renderIconByName('history', 40, 'currentColor')}</div>
+                    <h3 style={{ fontSize: 16, fontWeight: 600, margin: '0 0 6px', color: 'var(--ws-text)' }}>No successful builds yet</h3>
+                    <p style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', margin: 0 }}>Once an export run completes successfully, it&apos;s recorded here with its transaction details.</p>
+                  </div>
+                ) : (
+                  history.map((run) => (
+                    <div key={run.id} className={styles.wizCard} style={{ padding: 0 }}>
+                      {/* Header — succeeded + when, rows badge on the right */}
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '13px 20px', borderBottom: '1px solid var(--ws-border-light)' }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 600, color: 'var(--ws-text)' }}>
+                          <svg width="16" height="16" viewBox="0 0 24 24" style={{ flexShrink: 0 }}><circle cx="12" cy="12" r="10" fill="#238551" /><polyline points="8 12 11 15 16 9" fill="none" stroke="#fff" strokeWidth="2" /></svg>
+                          Succeeded
+                          <span style={{ fontSize: 12.5, fontWeight: 400, color: 'var(--ws-text-tertiary)' }}>· {fmtRunDateTime(run.finished_at || run.created_at)}</span>
+                        </span>
+                        {typeof run.rows_exported === 'number' && (
+                          <span style={{ fontSize: 12, fontWeight: 600, padding: '3px 10px', borderRadius: 20, background: 'rgba(35,133,81,0.12)', color: '#238551', whiteSpace: 'nowrap' }}>
+                            {run.rows_exported.toLocaleString()} rows
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Transaction details */}
+                      <div style={{ padding: '16px 20px', display: 'grid', gridTemplateColumns: '130px minmax(0, 1fr)', rowGap: 12, columnGap: 16, fontSize: 13, alignItems: 'center' }}>
+                        <span style={{ color: 'var(--ws-text-secondary)' }}>Rows exported</span>
+                        <span style={{ color: 'var(--ws-text)' }}>{typeof run.rows_exported === 'number' ? run.rows_exported.toLocaleString() : '—'}</span>
+
+                        <span style={{ color: 'var(--ws-text-secondary)' }}>Destination</span>
+                        <span style={{ color: 'var(--ws-text)', fontFamily: 'var(--font-mono, monospace)', fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{run.destination || '—'}</span>
+
+                        <span style={{ color: 'var(--ws-text-secondary)' }}>Mode</span>
+                        <span style={{ color: 'var(--ws-text)' }}>{EXPORT_MODE_LABELS[run.export_mode] || run.export_mode || '—'}</span>
+
+                        <span style={{ color: 'var(--ws-text-secondary)' }}>Dataset</span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--ws-text)', minWidth: 0 }}>
+                          <span style={{ display: 'inline-flex', flexShrink: 0 }}>{renderDatasetIcon(14, 'var(--ws-text-secondary)')}</span>
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{run.dataset_name || '—'}</span>
+                        </span>
+
+                        <span style={{ color: 'var(--ws-text-secondary)' }}>Duration</span>
+                        <span style={{ color: 'var(--ws-text)' }}>{fmtRunDuration(run.started_at, run.finished_at)}</span>
+
+                        <span style={{ color: 'var(--ws-text-secondary)' }}>Started</span>
+                        <span style={{ color: 'var(--ws-text)' }}>{fmtRunDateTime(run.started_at)}</span>
+
+                        <span style={{ color: 'var(--ws-text-secondary)' }}>Ended</span>
+                        <span style={{ color: 'var(--ws-text)' }}>{fmtRunDateTime(run.finished_at)}</span>
+
+                        <span style={{ color: 'var(--ws-text-secondary)' }}>Triggered by</span>
+                        <span style={{ color: 'var(--ws-text)' }}>{resolveScheduleUser(run.triggered_by)}</span>
+
+                        <span style={{ color: 'var(--ws-text-secondary)' }}>Build ID</span>
+                        <span style={{ display: 'inline-flex', minWidth: 0 }}>
+                          <span style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 12, color: 'var(--ws-text)', padding: '3px 9px', borderRadius: 3, border: '1px solid var(--ws-border)', background: 'var(--ws-bg-subtle)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>{run.id}</span>
+                        </span>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             )}
 

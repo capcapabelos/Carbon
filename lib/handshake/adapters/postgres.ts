@@ -106,7 +106,7 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   { nativeType: `${PG}database`, canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${PG}schema`,   canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${PG}table`,    canonical: 'String',  writable: true, systemField: true },
-  { nativeType: `${PG}query`,    canonical: 'Text',    writable: true, systemField: true },
+  { nativeType: `${PG}query`,    canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${PG}cursor`,   canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${PG}limit`,    canonical: 'Integer', writable: true, systemField: true },
 
@@ -126,7 +126,7 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   // ── Char/Text (3) ───────────────────────────────────────────
   { nativeType: `${PG}char`,    canonical: 'String', writable: true, systemField: false },
   { nativeType: `${PG}varchar`, canonical: 'String', writable: true, systemField: false },
-  { nativeType: `${PG}text`,    canonical: 'Text',   writable: true, systemField: false },
+  { nativeType: `${PG}text`,    canonical: 'String', writable: true, systemField: false },
 
   // ── Binary (1) ──────────────────────────────────────────────
   { nativeType: `${PG}bytea`, canonical: 'Binary', writable: true, systemField: false },
@@ -149,14 +149,14 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   { nativeType: `${PG}macaddr8`, canonical: 'String', writable: true, systemField: false },
 
   // ── UUID (1) ────────────────────────────────────────────────
-  { nativeType: `${PG}uuid`, canonical: 'UUID', writable: true, systemField: false },
+  { nativeType: `${PG}uuid`, canonical: 'String', writable: true, systemField: false },
 
   // ── JSON (2) ────────────────────────────────────────────────
   { nativeType: `${PG}json`,  canonical: 'Object', writable: true, systemField: false },
   { nativeType: `${PG}jsonb`, canonical: 'Object', writable: true, systemField: false },
 
   // ── XML (1) ─────────────────────────────────────────────────
-  { nativeType: `${PG}xml`, canonical: 'Text', writable: true, systemField: false },
+  { nativeType: `${PG}xml`, canonical: 'String', writable: true, systemField: false },
 
   // ── Bit (2) ─────────────────────────────────────────────────
   { nativeType: `${PG}bit`,    canonical: 'Binary', writable: true, systemField: false },
@@ -167,8 +167,8 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   { nativeType: `${PG}multirange`, canonical: 'String', writable: true, systemField: false },
 
   // ── Text search (2) ─────────────────────────────────────────
-  { nativeType: `${PG}tsvector`, canonical: 'Text', writable: true, systemField: false },
-  { nativeType: `${PG}tsquery`,  canonical: 'Text', writable: true, systemField: false },
+  { nativeType: `${PG}tsvector`, canonical: 'String', writable: true, systemField: false },
+  { nativeType: `${PG}tsquery`,  canonical: 'String', writable: true, systemField: false },
 
   // ── Geometric umbrella (1) ──────────────────────────────────
   { nativeType: `${PG}geometric`, canonical: 'Geometry', writable: true, systemField: false },
@@ -177,7 +177,7 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   { nativeType: `${PG}array`, canonical: 'Array', writable: true, systemField: false },
 
   // ── ENUM (1) ────────────────────────────────────────────────
-  { nativeType: `${PG}enum`, canonical: 'Enum', writable: true, systemField: false },
+  { nativeType: `${PG}enum`, canonical: 'String', writable: true, systemField: false },
 
   // ── Composite (1) ───────────────────────────────────────────
   { nativeType: `${PG}composite`, canonical: 'Object', writable: true, systemField: false },
@@ -198,12 +198,8 @@ const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
 // ──────────────────────────────────────────────────────────────────
 
 const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
-  String:    `${PG}varchar`,
+  String:    `${PG}text`,
   Text:      `${PG}text`,
-  Email:     `${PG}varchar`,
-  URL:       `${PG}text`,
-  Phone:     `${PG}varchar`,
-  UUID:      `${PG}uuid`,           // Native UUID type! (vs Oracle/MySQL varchar fallback)
   Boolean:   `${PG}boolean`,
   Short:     `${PG}smallint`,
   Integer:   `${PG}integer`,
@@ -217,7 +213,6 @@ const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
   Binary:    `${PG}bytea`,
   Object:    `${PG}jsonb`,          // Prefer JSONB over JSON (binary, indexable)
   Array:     `${PG}array`,
-  Enum:      `${PG}enum`,
   Vector:    `${PG}vector`,         // pgvector extension
   Geometry:  `${PG}geometry`,       // PostGIS extension
   // Sin equivalente nativo: GeoPoint, Geohash, Attachment, Media, TimeSeries

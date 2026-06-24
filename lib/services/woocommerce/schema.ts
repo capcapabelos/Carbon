@@ -721,7 +721,7 @@ export function listNativeTypes(): ReadonlyArray<{ nativeType: string; canonical
   return [
     // System (3)
     { nativeType: `${WC}Method`,        canonical: 'String'  },
-    { nativeType: `${WC}StoreUrl`,      canonical: 'URL'     },
+    { nativeType: `${WC}StoreUrl`,      canonical: 'String'  },
     { nativeType: `${WC}Limit`,         canonical: 'Integer' },
     // Identifier (6)
     { nativeType: `${WC}WCEntityId`,    canonical: 'Long'    },
@@ -756,9 +756,9 @@ export function listNativeTypes(): ReadonlyArray<{ nativeType: string; canonical
     { nativeType: `${WC}ShippingLine`,  canonical: 'Object'  },
     { nativeType: `${WC}FeeLine`,       canonical: 'Object'  },
     // Status (3)
-    { nativeType: `${WC}CustomerRole`,  canonical: 'Enum'    },
-    { nativeType: `${WC}ProductStatus`, canonical: 'Enum'    },
-    { nativeType: `${WC}OrderStatus`,   canonical: 'Enum'    },
+    { nativeType: `${WC}CustomerRole`,  canonical: 'String'  },
+    { nativeType: `${WC}ProductStatus`, canonical: 'String'  },
+    { nativeType: `${WC}OrderStatus`,   canonical: 'String'  },
     // Content (3)
     { nativeType: `${WC}Text`,          canonical: 'Text'    },
     { nativeType: `${WC}Bool`,          canonical: 'Boolean' },

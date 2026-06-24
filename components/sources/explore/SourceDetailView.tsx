@@ -19,6 +19,7 @@
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import Image from 'next/image';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { useRouter } from 'next/navigation';
 import { useWorkspaceSlug } from '@/lib/workspace/useWorkspaceSlug';
 import { buildWorkspacePath } from '@/lib/workspace/url';
@@ -129,6 +130,13 @@ export default function SourceDetailView({
   const [build, setBuild] = useState<BuildInfo | null>(null);
   const [exportViewOpen, setExportViewOpen] = useState(!!initialExportFileId);
   const [exportLoadFileId, setExportLoadFileId] = useState<string | null>(initialExportFileId ?? null);
+  // Table exports for this source (+ each one's latest run = Build status),
+  // listed in the Overview "Table exports" table.
+  const [tableExports, setTableExports] = useState<any[]>([]);
+  // HubSpot is an object/CRM source (exportKind 'object'): it has no table-export
+  // destination writer, and CDC is relational-only — so its Overview offers only
+  // Batch syncs + Code imports (both Table exports and CDC syncs are hidden).
+  const isHubspot = integration.id === 'hubspot';
   const connectionInitiated = useRef(false);
 
   // Camino Z: when the user clicks a sync name in the Overview table, we
@@ -681,6 +689,24 @@ export default function SourceDetailView({
       console.warn('[SourceDetail] failed to refresh syncs:', err);
     }
   }, [credentialIdState, userId]);
+
+  // Load this source's table exports (with each export's latest run) for the
+  // Overview table. Re-fetches when returning from an export sub-view so a
+  // freshly-created export or a just-finished run shows up.
+  useEffect(() => {
+    if (!credentialIdState) { setTableExports([]); return; }
+    if (exportViewOpen) return; // skip while inside an export sub-view
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await fetch(`/api/table-exports?credentialId=${encodeURIComponent(credentialIdState)}`);
+        if (!r.ok || cancelled) return;
+        const d = await r.json();
+        if (!cancelled) setTableExports(Array.isArray(d.exports) ? d.exports : []);
+      } catch { /* keep prior list */ }
+    })();
+    return () => { cancelled = true; };
+  }, [credentialIdState, exportViewOpen]);
 
   // ── Dataset orphan flags by name ──
   // Map of dataset.name → status === 'orphaned'. Lets the Overview "Batch
@@ -1236,6 +1262,131 @@ export default function SourceDetailView({
               </div>
             </div>
 
+            {/* Table exports — capability card until the first export, then the inline table.
+                Hidden for HubSpot (object/CRM source — no table-export writer). */}
+            {!isHubspot && (
+            <div style={{ marginBottom: 40 }}>
+              {tableExports.length === 0 ? (
+                <div className={styles.wizCard} style={{ display: 'flex', alignItems: 'flex-start', gap: 16 }}>
+                  <div style={{ width: 48, height: 48, borderRadius: 4, background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    {renderIconByName('cloud-upload', 24, 'var(--ws-text-secondary)')}
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                      <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--ws-text)' }}>Table exports</span>
+                    </div>
+                    <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: 0, lineHeight: 1.55 }}>
+                      Table exports allows exporting data from the platform to external systems using JDBC. This process necessitates providing a destination database, schema, and table.
+                    </p>
+                  </div>
+                  <button className={styles.newSourceBtn} style={{ flexShrink: 0, fontSize: 12, padding: '5px 12px' }}
+                    onClick={() => { setExportLoadFileId(null); setExportViewOpen(true); onSubViewChange?.({ label: 'New export' }); }}>
+                    + New
+                  </button>
+                </div>
+              ) : (<>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                <h3 style={{ fontSize: 17, fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--ws-text)' }}>
+                  Table exports
+                  {tableExports.length > 0 && (
+                    <span style={{ fontSize: 11, fontWeight: 700, padding: '1px 7px', borderRadius: 8, background: 'var(--ws-bg-subtle)', color: 'var(--ws-text-secondary)' }}>{tableExports.length}</span>
+                  )}
+                </h3>
+                <button className={styles.newSourceBtn} style={{ fontSize: 12, padding: '5px 14px' }}
+                  onClick={() => { setExportLoadFileId(null); setExportViewOpen(true); onSubViewChange?.({ label: 'New export' }); }}>
+                  <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><line x1="8" y1="2" x2="8" y2="14" /><line x1="2" y1="8" x2="14" y2="8" /></svg>
+                  New
+                </button>
+              </div>
+              <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: '0 0 14px' }}>
+                Table exports allow you to write datasets with schemas to an external system.
+              </p>
+
+              <div className={styles.wizCard} style={{ padding: 0, overflow: 'hidden' }}>
+                {/* Table header */}
+                <div style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'minmax(220px, 1.2fr) minmax(200px, 1.2fr) minmax(180px, 1fr) 100px',
+                  padding: '10px 20px', fontSize: 12, fontWeight: 600,
+                  color: 'var(--ws-text-secondary)', borderBottom: '1px solid var(--ws-border-light)',
+                  background: 'var(--ws-bg-subtle)', gap: 12,
+                }}>
+                  <span>Name</span>
+                  <span>Exported dataset</span>
+                  <span>Build status</span>
+                  <span>Next run</span>
+                </div>
+
+                {/* Table body */}
+                <div style={{ maxHeight: 320, overflowY: 'auto' }}>
+                    {tableExports.map((exp) => {
+                      const st = exp.lastRun?.status as string | undefined;
+                      return (
+                        <div key={exp.id} style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'minmax(220px, 1.2fr) minmax(200px, 1.2fr) minmax(180px, 1fr) 100px',
+                          padding: '12px 20px', fontSize: 13, alignItems: 'center',
+                          borderBottom: '1px solid var(--ws-border)', gap: 12,
+                        }}>
+                          {/* Name — table-export icon + clickable name (opens the export detail) */}
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden' }}>
+                            <span style={{ display: 'flex', flexShrink: 0 }}>{renderIconByName('cloud-upload', 14, '#8b949e')}</span>
+                            <button type="button" className={styles.sdvSyncName}
+                              onClick={() => { setExportLoadFileId(exp.file_id); setExportViewOpen(true); onSubViewChange?.({ label: exp.name }); }}
+                              title={`Open ${exp.name}`}>
+                              {exp.name}
+                            </button>
+                          </span>
+
+                          {/* Exported dataset */}
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden', color: 'var(--ws-text)' }}>
+                            {renderDatasetIcon(14, 'var(--ws-text-secondary)')}
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{exp.dataset_name || '—'}</span>
+                          </span>
+
+                          {/* Build status */}
+                          <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              {!st && (
+                                <>
+                                  <svg width="14" height="14" viewBox="0 0 24 24" style={{ flexShrink: 0 }}><circle cx="12" cy="12" r="10" fill="#cd4246" /><path d="M12 7v6" stroke="#fff" strokeWidth="2" strokeLinecap="round" /><circle cx="12" cy="16.4" r="1.2" fill="#fff" /></svg>
+                                  <span style={{ color: '#cd4246', fontWeight: 500 }}>Never ran</span>
+                                </>
+                              )}
+                              {st === 'succeeded' && (
+                                <>
+                                  <svg width="14" height="14" viewBox="0 0 24 24" style={{ flexShrink: 0 }}><circle cx="12" cy="12" r="10" fill="#238551" /><polyline points="8 12 11 15 16 9" fill="none" stroke="#fff" strokeWidth="2" /></svg>
+                                  <span className={styles.sdvStatusSucceeded}>Succeeded</span>
+                                </>
+                              )}
+                              {(st === 'running' || st === 'queued') && <span className={styles.sdvStatusRunning}>Running…</span>}
+                              {(st === 'failed' || st === 'cancelled') && <span className={styles.sdvStatusFailed}>Failed</span>}
+                            </span>
+                            {st === 'succeeded' && typeof exp.lastRun?.rows_exported === 'number' && (
+                              <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary)' }}>{exp.lastRun.rows_exported.toLocaleString()} rows exported</span>
+                            )}
+                            {(st === 'failed' || st === 'cancelled') && (
+                              <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary)' }}>0 of 1 jobs succeeded</span>
+                            )}
+                          </span>
+
+                          {/* Next run */}
+                          <span style={{
+                            fontSize: 11.5, padding: '3px 10px', borderRadius: 3,
+                            background: 'var(--ws-bg-subtle)', color: 'var(--ws-text-secondary)', width: 'fit-content',
+                            fontWeight: 500, border: '1px solid var(--ws-border-light)',
+                          }}>
+                            {exp.nextRun || 'Manual'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+              </div>
+              </>)}
+            </div>
+            )}
+
             {/* Explore source capabilities */}
             <div>
               <h3 style={{ fontSize: 17, fontWeight: 700, margin: '0 0 6px', color: 'var(--ws-text)' }}>Explore source capabilities</h3>
@@ -1244,10 +1395,9 @@ export default function SourceDetailView({
               </p>
 
               {[
-                { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 3v18" /></svg>), title: 'Table exports', badge: 'BETA', desc: 'Table exports allows exporting data from the platform to external systems using JDBC. This process necessitates providing a destination database, schema, and table.', action: 'New', onClick: () => { setExportLoadFileId(null); setExportViewOpen(true); onSubViewChange?.({ label: 'New export' }); } },
                 { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><path d="M4 12h16M4 6h16M4 18h16" /><circle cx="18" cy="12" r="3" /></svg>), title: 'CDC syncs', badge: null, desc: 'Change Data Capture (CDC) is a data integration pattern used commonly in enterprises to stream real-time updates from a relational database to other consumers.', action: '+ New', onClick: undefined },
                 { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" /></svg>), title: 'Code imports', badge: null, desc: 'Import this source to write custom code for syncing and exporting data.', action: 'Enable', onClick: undefined },
-              ].map(cap => (
+              ].filter(cap => !(isHubspot && cap.title === 'CDC syncs')).map(cap => (
                 <div key={cap.title} className={styles.wizCard} style={{ display: 'flex', alignItems: 'flex-start', gap: 16, marginBottom: 12 }}>
                   <div style={{ width: 48, height: 48, borderRadius: 4, background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{cap.icon}</div>
                   <div style={{ flex: 1 }}>

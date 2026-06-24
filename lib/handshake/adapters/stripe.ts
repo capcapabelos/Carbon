@@ -130,9 +130,9 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   { nativeType: `${SR}Numeric`,         canonical: 'Decimal', writable: true, systemField: false },
   { nativeType: `${SR}PositiveNumeric`, canonical: 'Decimal', writable: true, systemField: false },
   { nativeType: `${SR}Boolean`,         canonical: 'Boolean', writable: true, systemField: false },
-  { nativeType: `${SR}Email`,           canonical: 'Email',   writable: true, systemField: false },
-  { nativeType: `${SR}URL`,             canonical: 'URL',     writable: true, systemField: false },
-  { nativeType: `${SR}Enum`,            canonical: 'Enum',    writable: true, systemField: false },
+  { nativeType: `${SR}Email`,           canonical: 'String',  writable: true, systemField: false },
+  { nativeType: `${SR}URL`,             canonical: 'String',  writable: true, systemField: false },
+  { nativeType: `${SR}Enum`,            canonical: 'String',  writable: true, systemField: false },
 
   // ── Money (1) — composito {amount: cents, currency} ─────────
   { nativeType: `${SR}Money`, canonical: 'Decimal', writable: true, systemField: false },
@@ -156,7 +156,7 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   // ── Special (3) ────────────────────────────────────────────
   { nativeType: `${SR}Source`,         canonical: 'String', writable: true, systemField: false },
   { nativeType: `${SR}PaymentMethod`,  canonical: 'String', writable: true, systemField: false },
-  { nativeType: `${SR}CouponDuration`, canonical: 'Enum',   writable: true, systemField: false },
+  { nativeType: `${SR}CouponDuration`, canonical: 'String', writable: true, systemField: false },
 ];
 
 const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
@@ -168,12 +168,8 @@ const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
 // ──────────────────────────────────────────────────────────────────
 
 const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
-  String:    `${SR}String`,
+  String:    `${SR}MaxLengthString`,
   Text:      `${SR}MaxLengthString`,
-  Email:     `${SR}Email`,
-  URL:       `${SR}URL`,
-  Phone:     `${SR}MaxLengthString`,  // Stripe no tiene Phone type — String fallback
-  UUID:      `${SR}String`,
   Boolean:   `${SR}Boolean`,
   Short:     `${SR}Numeric`,
   Integer:   `${SR}Numeric`,
@@ -185,7 +181,6 @@ const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
   Timestamp: `${SR}Timestamp`,
   Object:    `${SR}MetadataDict`,
   Array:     `${SR}StringList`,
-  Enum:      `${SR}Enum`,
   // Sin equivalente: Time, Geometry, GeoPoint, Geohash, Vector, Binary,
   // Attachment, Media, TimeSeries.
 };

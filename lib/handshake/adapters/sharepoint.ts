@@ -111,7 +111,7 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   { nativeType: `${SP}choice`,        canonical: 'String',    writable: true,  systemField: false },
   { nativeType: `${SP}lookup`,        canonical: 'String',    writable: true,  systemField: false },
   { nativeType: `${SP}personOrGroup`, canonical: 'String',    writable: true,  systemField: false },
-  { nativeType: `${SP}hyperlink`,     canonical: 'URL',       writable: true,  systemField: false },
+  { nativeType: `${SP}hyperlink`,     canonical: 'String',    writable: true,  systemField: false },
   { nativeType: `${SP}currency`,      canonical: 'Decimal',   writable: true,  systemField: false },
   // calculated siempre read-only — SharePoint computes server-side.
   { nativeType: `${SP}calculated`,    canonical: 'String',    writable: false, systemField: false },
@@ -128,10 +128,6 @@ const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
 const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
   String:    `${SP}text`,
   Text:      `${SP}text`,
-  Email:     `${SP}text`,
-  URL:       `${SP}hyperlink`,
-  Phone:     `${SP}text`,
-  UUID:      `${SP}text`,
   Boolean:   `${SP}boolean`,
   Short:     `${SP}number`,
   Integer:   `${SP}number`,
@@ -143,7 +139,6 @@ const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
   Timestamp: `${SP}dateTime`,
   Object:    `${SP}text`,        // SP cells son scalar — JSON.stringify upstream
   Array:     `${SP}text`,        // idem (CSV-style upstream)
-  Enum:      `${SP}choice`,
   // Sin equivalente: Time, GeoPoint, Geohash, Geometry, Vector,
   //                  Binary, Attachment, Media, TimeSeries
 };

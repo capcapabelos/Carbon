@@ -114,7 +114,7 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   { nativeType: `${SQ}database`, canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${SQ}schema`,   canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${SQ}table`,    canonical: 'String',  writable: true, systemField: true },
-  { nativeType: `${SQ}query`,    canonical: 'Text',    writable: true, systemField: true },
+  { nativeType: `${SQ}query`,    canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${SQ}cursor`,   canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${SQ}limit`,    canonical: 'Integer', writable: true, systemField: true },
 
@@ -137,12 +137,12 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   // ── String UTF-8 ────────────────────────────────────────────
   { nativeType: `${SQ}char`,           canonical: 'String',    writable: true, systemField: false },
   { nativeType: `${SQ}varchar`,        canonical: 'String',    writable: true, systemField: false },
-  { nativeType: `${SQ}text`,           canonical: 'Text',      writable: true, systemField: false },
+  { nativeType: `${SQ}text`,           canonical: 'String',    writable: true, systemField: false },
 
   // ── String UTF-16 (Unicode) ─────────────────────────────────
   { nativeType: `${SQ}nchar`,          canonical: 'String',    writable: true, systemField: false },
   { nativeType: `${SQ}nvarchar`,       canonical: 'String',    writable: true, systemField: false },
-  { nativeType: `${SQ}ntext`,          canonical: 'Text',      writable: true, systemField: false },
+  { nativeType: `${SQ}ntext`,          canonical: 'String',    writable: true, systemField: false },
 
   // ── Temporal ────────────────────────────────────────────────
   { nativeType: `${SQ}date`,           canonical: 'Date',      writable: true, systemField: false },
@@ -159,8 +159,8 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
 
   // ── Other ───────────────────────────────────────────────────
   { nativeType: `${SQ}bit`,              canonical: 'Boolean', writable: true, systemField: false },
-  { nativeType: `${SQ}uniqueidentifier`, canonical: 'UUID',    writable: true, systemField: false },
-  { nativeType: `${SQ}xml`,              canonical: 'Text',    writable: true, systemField: false },
+  { nativeType: `${SQ}uniqueidentifier`, canonical: 'String',  writable: true, systemField: false },
+  { nativeType: `${SQ}xml`,              canonical: 'String',  writable: true, systemField: false },
   { nativeType: `${SQ}sql_variant`,      canonical: 'String',  writable: true, systemField: false },
 ];
 
@@ -175,10 +175,6 @@ const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
 const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
   String:    `${SQ}nvarchar`,
   Text:      `${SQ}nvarchar`,
-  Email:     `${SQ}nvarchar`,
-  URL:       `${SQ}nvarchar`,
-  Phone:     `${SQ}nvarchar`,
-  UUID:      `${SQ}uniqueidentifier`,
   Boolean:   `${SQ}bit`,
   Short:     `${SQ}smallint`,
   Integer:   `${SQ}int`,

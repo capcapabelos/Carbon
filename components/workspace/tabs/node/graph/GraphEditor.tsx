@@ -222,7 +222,7 @@ interface Props {
   onOpenInFiles?: (projectId: string, folderId?: string | null) => void;
   /** Seed a fresh canvas straight into "create schedule" for one artifact: opens
    *  the Schedules sidebar in the New-schedule form with the artifact selected. */
-  scheduleSeed?: { artifactId: string } | null;
+  scheduleSeed?: { artifactId: string; listOnly?: boolean } | null;
   openScheduleId?: string | null;
   /** Ephemeral scratch canvas: no autosave, no DB row until the user hits
    *  "Save new…". Leaving the app (which unmounts this) discards it. */
@@ -3149,7 +3149,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
           graphFileId={localFileId}
           offGraphResources={scheduleOffGraphResources}
           onAddMissingToGraph={handleAddMissingToGraph}
-          autoStartNew={!!scheduleSeed?.artifactId}
+          autoStartNew={!!scheduleSeed?.artifactId && !scheduleSeed?.listOnly}
           autoOpenScheduleId={openScheduleId}
         />
       </div>

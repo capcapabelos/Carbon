@@ -217,7 +217,7 @@ describe('nativeTypeToCanonical / canonicalToNativeType / isWritable', () => {
     ['postgres:money',            'Decimal'],
     ['postgres:char',             'String'],
     ['postgres:varchar',          'String'],
-    ['postgres:text',             'Text'],
+    ['postgres:text',             'String'],
     ['postgres:bytea',            'Binary'],
     ['postgres:date',             'Date'],
     ['postgres:time',             'Time'],
@@ -230,19 +230,19 @@ describe('nativeTypeToCanonical / canonicalToNativeType / isWritable', () => {
     ['postgres:cidr',             'String'],
     ['postgres:macaddr',          'String'],
     ['postgres:macaddr8',         'String'],
-    ['postgres:uuid',             'UUID'],
+    ['postgres:uuid',             'String'],
     ['postgres:json',             'Object'],
     ['postgres:jsonb',            'Object'],
-    ['postgres:xml',              'Text'],
+    ['postgres:xml',              'String'],
     ['postgres:bit',              'Binary'],
     ['postgres:varbit',           'Binary'],
     ['postgres:range',            'String'],
     ['postgres:multirange',       'String'],
-    ['postgres:tsvector',         'Text'],
-    ['postgres:tsquery',          'Text'],
+    ['postgres:tsvector',         'String'],
+    ['postgres:tsquery',          'String'],
     ['postgres:geometric',        'Geometry'],
     ['postgres:array',            'Array'],
-    ['postgres:enum',             'Enum'],
+    ['postgres:enum',             'String'],
     ['postgres:composite',        'Object'],
     ['postgres:geometry',         'Geometry'],
     ['postgres:vector',           'Vector'],
@@ -255,7 +255,7 @@ describe('nativeTypeToCanonical / canonicalToNativeType / isWritable', () => {
   });
 
   it.each([
-    ['String',    'postgres:varchar'],
+    ['String',    'postgres:text'],
     ['Text',      'postgres:text'],
     ['Boolean',   'postgres:boolean'],
     ['Short',     'postgres:smallint'],
@@ -269,12 +269,7 @@ describe('nativeTypeToCanonical / canonicalToNativeType / isWritable', () => {
     ['Timestamp', 'postgres:timestamptz'],     // prefer TZ-aware
     ['Object',    'postgres:jsonb'],            // prefer JSONB
     ['Array',     'postgres:array'],
-    ['Enum',      'postgres:enum'],
     ['Binary',    'postgres:bytea'],
-    ['UUID',      'postgres:uuid'],             // native UUID! not varchar
-    ['Email',     'postgres:varchar'],
-    ['URL',       'postgres:text'],
-    ['Phone',     'postgres:varchar'],
     ['Vector',    'postgres:vector'],
     ['Geometry',  'postgres:geometry'],
   ] as const)('canonical %s → %s', (canonical, expected) => {

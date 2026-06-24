@@ -97,7 +97,7 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   { nativeType: `${HS}returnAll`,     canonical: 'Boolean', writable: true, systemField: true },
   // Required-field aliases — el legacy executor lee estos top-level (no
   // bajo additionalFields). Ver `crmCreate` línea 209-221 del executor.
-  { nativeType: `${HS}email`,         canonical: 'Email',   writable: true, systemField: true },
+  { nativeType: `${HS}email`,         canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${HS}name`,          canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${HS}dealName`,      canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${HS}stage`,         canonical: 'String',  writable: true, systemField: true },
@@ -107,14 +107,14 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
 
   // ── Data-cell types ──────────────────────────────────────────
   { nativeType: `${HS}string`,            canonical: 'String',    writable: true, systemField: false },
-  { nativeType: `${HS}phone`,             canonical: 'Phone',     writable: true, systemField: false },
-  { nativeType: `${HS}html`,              canonical: 'Text',      writable: true, systemField: false },
+  { nativeType: `${HS}phone`,             canonical: 'String',    writable: true, systemField: false },
+  { nativeType: `${HS}html`,              canonical: 'String',    writable: true, systemField: false },
   { nativeType: `${HS}number`,            canonical: 'Double',    writable: true, systemField: false },
   { nativeType: `${HS}currency`,          canonical: 'Decimal',   writable: true, systemField: false },
   { nativeType: `${HS}date`,              canonical: 'Date',      writable: true, systemField: false },
   { nativeType: `${HS}datetime`,          canonical: 'Timestamp', writable: true, systemField: false },
   { nativeType: `${HS}bool`,              canonical: 'Boolean',   writable: true, systemField: false },
-  { nativeType: `${HS}enumeration`,       canonical: 'Enum',      writable: true, systemField: false },
+  { nativeType: `${HS}enumeration`,       canonical: 'String',    writable: true, systemField: false },
   { nativeType: `${HS}multipleEnums`,     canonical: 'Array',     writable: true, systemField: false },
   { nativeType: `${HS}json`,              canonical: 'Object',    writable: true, systemField: false },
   { nativeType: `${HS}objectCoordinates`, canonical: 'Object',    writable: true, systemField: false },
@@ -129,13 +129,8 @@ const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
 // ──────────────────────────────────────────────────────────────────
 
 const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
-  String:    `${HS}string`,
+  String:    `${HS}html`,
   Text:      `${HS}html`,        // multiline → html (rich); user override a :string si plain
-  Enum:      `${HS}enumeration`,
-  Email:     `${HS}string`,      // HubSpot no tiene type=email; valida en property level
-  URL:       `${HS}string`,      // idem
-  Phone:     `${HS}phone`,
-  UUID:      `${HS}string`,
   Boolean:   `${HS}bool`,
   Short:     `${HS}number`,
   Integer:   `${HS}number`,

@@ -143,6 +143,10 @@ import {
   startScheduleRunWorker,
   stopScheduleRunWorker,
 } from '../lib/workers/schedule/schedule-run-worker';
+import {
+  startScheduleUpdatePoller,
+  stopScheduleUpdatePoller,
+} from '../lib/workers/schedule/schedule-update-poller';
 
 // ============================================================================
 // POLLING SCHEDULER
@@ -224,6 +228,9 @@ const CONFIG = {
 
   // Schedule execution engine (time triggers + manual runs)
   ENABLE_SCHEDULE_WORKER: process.env.ENABLE_SCHEDULE_WORKER !== 'false',
+
+  // Schedule UPDATE-trigger poller (fires schedules on data commits)
+  ENABLE_SCHEDULE_UPDATE_POLLER: process.env.ENABLE_SCHEDULE_UPDATE_POLLER !== 'false',
 
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
@@ -437,6 +444,17 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── SCHEDULE UPDATE POLLER (fires update-triggered schedules on data commits) ──
+    if (CONFIG.ENABLE_SCHEDULE_UPDATE_POLLER) {
+      console.log('\n🔔 Starting Schedule Update Poller...');
+      try {
+        startScheduleUpdatePoller();
+        workerLogger.info('Schedule Update Poller started (update triggers, 1-min tick)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start Schedule Update Poller');
+      }
+    }
+
     // ── SYSTEM WORKERS ──
     console.log('\n⚙️  Starting System Workers...');
     workers.push(createBusinessProfileWorker());
@@ -562,6 +580,12 @@ async function shutdown(): Promise<void> {
       await stopScheduleRunWorker();
       scheduleRunWorkerInstance = null;
       workerLogger.info('Schedule Run Worker stopped');
+    }
+
+    // Schedule Update Poller
+    if (CONFIG.ENABLE_SCHEDULE_UPDATE_POLLER) {
+      stopScheduleUpdatePoller();
+      workerLogger.info('Schedule Update Poller stopped');
     }
 
     // Digital Twin Worker (v8.0)

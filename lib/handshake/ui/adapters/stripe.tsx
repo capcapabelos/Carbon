@@ -286,7 +286,7 @@ export function StripeFieldDescriptor({ field }: FieldDescriptorProps) {
             → {refTarget}
           </span>
         )}
-        {(type === 'Enum' || type === 'CouponDuration') && enumCount > 0 && (
+        {type === 'CouponDuration' && enumCount > 0 && (
           <span style={{ ...CHIP_BASE, background: 'rgba(40, 140, 80, 0.10)', color: '#1f6a3a' }}>
             {enumCount} value{enumCount === 1 ? '' : 's'}
           </span>

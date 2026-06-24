@@ -140,15 +140,13 @@ const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
 // ──────────────────────────────────────────────────────────────────
 
 const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
-  String:    `${WA}RecipientPhoneE164`,  // most common String use is recipient phone
+  String:    `${WA}Text`,
   Text:      `${WA}Text`,
-  URL:       `${WA}MediaLink`,
   Long:      `${WA}MessageId`,
   Integer:   `${WA}Limit`,
   Double:    `${WA}Latitude`,
   Boolean:   `${WA}Bool`,
   Object:    `${WA}AdditionalFields`,
-  Enum:      `${WA}MessageType`,
 };
 
 // ──────────────────────────────────────────────────────────────────

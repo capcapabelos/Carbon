@@ -215,9 +215,9 @@ describe('nativeTypeToCanonical / canonicalToNativeType / isWritable', () => {
     ['oracle:varchar2',                 'String'],
     ['oracle:nchar',                    'String'],
     ['oracle:nvarchar2',                'String'],
-    ['oracle:long',                     'Text'],
-    ['oracle:clob',                     'Text'],
-    ['oracle:nclob',                    'Text'],
+    ['oracle:long',                     'String'],
+    ['oracle:clob',                     'String'],
+    ['oracle:nclob',                    'String'],
     ['oracle:blob',                     'Binary'],
     ['oracle:bfile',                    'Binary'],
     ['oracle:raw',                      'Binary'],
@@ -230,7 +230,7 @@ describe('nativeTypeToCanonical / canonicalToNativeType / isWritable', () => {
     ['oracle:interval_day_to_second',   'String'],
     ['oracle:rowid',                    'String'],
     ['oracle:urowid',                   'String'],
-    ['oracle:xmltype',                  'Text'],
+    ['oracle:xmltype',                  'String'],
     ['oracle:json',                     'Object'],
     ['oracle:boolean',                  'Boolean'],
     ['oracle:vector',                   'Vector'],
@@ -244,7 +244,7 @@ describe('nativeTypeToCanonical / canonicalToNativeType / isWritable', () => {
   });
 
   it.each([
-    ['String',    'oracle:varchar2'],
+    ['String',    'oracle:clob'],
     ['Text',      'oracle:clob'],
     ['Boolean',   'oracle:boolean'],
     ['Integer',   'oracle:integer'],
@@ -257,14 +257,9 @@ describe('nativeTypeToCanonical / canonicalToNativeType / isWritable', () => {
     ['Time',      'oracle:timestamp'],
     ['Object',    'oracle:json'],
     ['Array',     'oracle:json'],
-    ['Enum',      'oracle:varchar2'],
     ['Binary',    'oracle:raw'],
     ['Vector',    'oracle:vector'],
     ['Geometry',  'oracle:sdo_geometry'],
-    ['UUID',      'oracle:varchar2'],
-    ['Email',     'oracle:varchar2'],
-    ['URL',       'oracle:varchar2'],
-    ['Phone',     'oracle:varchar2'],
   ] as const)('canonical %s → %s', (canonical, expected) => {
     expect(oracleHandshakeAdapter.canonicalToNativeType(canonical)).toBe(expected);
   });

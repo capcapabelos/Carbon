@@ -293,15 +293,15 @@ describe('nativeTypeToCanonical', () => {
     ['stripe:Numeric',         'Decimal'],
     ['stripe:Money',           'Decimal'],
     ['stripe:Boolean',         'Boolean'],
-    ['stripe:Email',           'Email'],
-    ['stripe:URL',             'URL'],
+    ['stripe:Email',           'String'],
+    ['stripe:URL',             'String'],
     ['stripe:Timestamp',       'Timestamp'],
     ['stripe:Address',         'Object'],
     ['stripe:MetadataDict',    'Object'],
     ['stripe:StripeIdRef',     'String'],
     ['stripe:StringList',      'Array'],
-    ['stripe:Enum',            'Enum'],
-    ['stripe:CouponDuration',  'Enum'],
+    ['stripe:Enum',            'String'],
+    ['stripe:CouponDuration',  'String'],
     ['stripe:ID',              'String'],
     ['stripe:Created',         'Timestamp'],
   ])('%s → %s', (nt, c) => {
@@ -317,9 +317,7 @@ describe('nativeTypeToCanonical', () => {
 
 describe('canonicalToNativeType', () => {
   it.each([
-    ['String',    'stripe:String'],
-    ['Email',     'stripe:Email'],
-    ['URL',       'stripe:URL'],
+    ['String',    'stripe:MaxLengthString'],
     ['Boolean',   'stripe:Boolean'],
     ['Decimal',   'stripe:Money'],          // Decimal → Money (Stripe core type)
     ['Integer',   'stripe:Numeric'],
@@ -327,7 +325,6 @@ describe('canonicalToNativeType', () => {
     ['Timestamp', 'stripe:Timestamp'],
     ['Object',    'stripe:MetadataDict'],
     ['Array',     'stripe:StringList'],
-    ['Enum',      'stripe:Enum'],
   ])('%s → %s', (c, nt) => {
     expect(stripeHandshakeAdapter.canonicalToNativeType(c as any)).toBe(nt);
   });

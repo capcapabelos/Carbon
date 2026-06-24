@@ -263,7 +263,7 @@ export default function WorkspaceHome() {
   const greeting = useGreeting();
 
   const displayName = isLoaded
-    ? (user?.firstName || user?.username || user?.primaryEmailAddress?.emailAddress.split('@')[0] || null)
+    ? (user?.firstName || user?.primaryEmailAddress?.emailAddress.split('@')[0] || null)
     : null;
 
   return (

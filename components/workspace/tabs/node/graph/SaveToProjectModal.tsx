@@ -67,6 +67,9 @@ export default function SaveToProjectModal({ userId, defaultName, graphId, graph
       }
     : null;
   const [location, setLocation] = useState<{ projectId: string; projectName: string; folderId: string | null; folderPath: string } | null>(seededLocation);
+  // Live name-uniqueness: no two canvases may share a name in the same folder.
+  const [dupTaken, setDupTaken] = useState(false);
+  const [dupChecking, setDupChecking] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
 
   const { markDone } = useCreateAutosave({
@@ -81,6 +84,37 @@ export default function SaveToProjectModal({ userId, defaultName, graphId, graph
   // seed takes precedence over useFavoriteLocation.
   const { favorite } = useFavoriteLocation(userId);
   useEffect(() => { if (!seededLocation && favorite && !location) setLocation(favorite); }, [seededLocation, favorite, location]);
+
+  // Debounced duplicate-name check at the chosen location — a canvas (type
+  // 'lineage') can't share a name with a sibling canvas in the same folder.
+  // Aborts in-flight requests so a fast typer never sees a stale verdict.
+  useEffect(() => {
+    const trimmed = fileName.trim();
+    if (!trimmed || !location?.projectId) { setDupTaken(false); setDupChecking(false); return; }
+    setDupChecking(true);
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({
+          userId,
+          projectId: location.projectId,
+          ...(location.folderId ? { parentId: location.folderId } : {}),
+        });
+        const resp = await fetch(`/api/projects?${params}`, { signal: controller.signal });
+        if (!resp.ok) throw new Error('check failed');
+        const data = await resp.json();
+        const taken = (data.files || []).some(
+          (f: { name: string; type: string }) => f.type === 'lineage' && (f.name ?? '').trim().toLowerCase() === trimmed.toLowerCase(),
+        );
+        if (!controller.signal.aborted) setDupTaken(taken);
+      } catch (err: any) {
+        if (err?.name !== 'AbortError') setDupTaken(false);
+      } finally {
+        if (!controller.signal.aborted) setDupChecking(false);
+      }
+    }, 350);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [fileName, location?.projectId, location?.folderId, userId]);
 
   const handleLocationSelect = (loc: LocationSelection) => {
     setLocation(loc);
@@ -142,7 +176,7 @@ export default function SaveToProjectModal({ userId, defaultName, graphId, graph
     }
   };
 
-  const canSave = fileName.trim().length > 0 && location !== null && !isSaving;
+  const canSave = fileName.trim().length > 0 && location !== null && !isSaving && !dupTaken && !dupChecking;
 
   return createPortal(
     <>
@@ -170,13 +204,25 @@ export default function SaveToProjectModal({ userId, defaultName, graphId, graph
                   autoFocus
                   onKeyDown={e => { if (e.key === 'Enter' && canSave) handleSave(); }}
                 />
-                {fileName.trim() && (
-                  <svg width={18} height={18} viewBox="0 0 18 18" fill="none" style={{ flexShrink: 0 }}>
-                    <circle cx="9" cy="9" r="8" fill="#238551" />
-                    <path d="M5.5 9.5l2 2 5-5" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
+                {fileName.trim() && !dupChecking && (
+                  dupTaken ? (
+                    <svg width={18} height={18} viewBox="0 0 18 18" fill="none" style={{ flexShrink: 0 }}>
+                      <circle cx="9" cy="9" r="8" fill="#c23030" />
+                      <path d="M6 6l6 6M12 6l-6 6" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" />
+                    </svg>
+                  ) : (
+                    <svg width={18} height={18} viewBox="0 0 18 18" fill="none" style={{ flexShrink: 0 }}>
+                      <circle cx="9" cy="9" r="8" fill="#238551" />
+                      <path d="M5.5 9.5l2 2 5-5" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  )
                 )}
               </div>
+              {dupTaken && (
+                <div style={{ fontSize: 12, color: '#c23030', marginTop: 6 }}>
+                  A canvas named “{fileName.trim()}” already exists in this folder.
+                </div>
+              )}
             </div>
 
             {/* Location */}

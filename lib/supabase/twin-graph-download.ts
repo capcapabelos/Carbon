@@ -243,7 +243,7 @@ export async function downloadTwinGraph(
     if (otProps) {
       for (const p of otProps) {
         const label = p.display_name || p.column_name;
-        let val = p.data_type || 'Text';
+        let val = p.data_type || 'String';
         if (p.role === 'primary') val += ' (PK)';
         else if (p.role === 'title') val += ' (Title)';
         props[`prop_${label}`] = val;

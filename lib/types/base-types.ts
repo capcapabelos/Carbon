@@ -106,18 +106,18 @@ export const BASE_TYPES: BaseTypeEntry[] = [
 
 // Legacy / deprecated types — never surface in selectors. Kept here so
 // `getBaseType`, `getCompatGroup`, and `getTypeMeta` keep resolving for
-// existing data that still references them (Email columns in legacy
-// schemas, etc.). New picks must come from `BASE_TYPES`.
+// existing data that still references them. New picks must come from
+// `BASE_TYPES`.
 //
-// Migration intent: Email/URL/Phone/UUID/Text/Enum collapse to String;
-// Vector collapses to Array; Geohash/Geometry/Time have no first-class
-// equivalent — store as Object or String at the storage layer. Array &
-// Binary live here (recognised, but no longer offered as picks). Media
-// is superseded by the active MediaReference type.
+// Email/URL/Phone/UUID/Enum were retired — their aliases resolve to
+// String, and any persisted values fall back to String via the alias
+// path. Text is retained as a recognised long-text canonical. Vector
+// collapses to Array; Geohash/Geometry/Time have no first-class
+// equivalent — store as Object or String. Array & Binary live here
+// (recognised, not offered as picks). Media → MediaReference.
 
 export const LEGACY_BASE_TYPES: BaseTypeEntry[] = [
   { value: 'Text',          group: 'String',       compatGroup: 'string',   icon: 'document',       color: BASE_TYPE_COLOR, description: 'Long text / multi-line', deprecated: true },
-  { value: 'Enum',          group: 'String',       compatGroup: 'string',   icon: 'properties',     color: BASE_TYPE_COLOR, description: 'Fixed set of values', deprecated: true },
   { value: 'Time',          group: 'Date & Time',  compatGroup: 'datetime', icon: 'time',           color: BASE_TYPE_COLOR, description: 'Time without date', deprecated: true },
   // Array & Binary — recognised for legacy data + the SQL compiler's
   // internal type tags, but no longer offered as standalone picks.
@@ -127,10 +127,6 @@ export const LEGACY_BASE_TYPES: BaseTypeEntry[] = [
   { value: 'Geometry',      group: 'Geospatial',   compatGroup: 'geo',      icon: 'path',           color: BASE_TYPE_COLOR, description: 'Polygon, line, or point', deprecated: true, ontologyAllowed: false },
   { value: 'Vector',        group: 'Structured',   compatGroup: 'array',    icon: 'scatter-plot',   color: BASE_TYPE_COLOR, description: 'Embedding / numeric array', deprecated: true, ontologyAllowed: false },
   { value: 'Media',         group: 'Files',        compatGroup: 'media',    icon: 'media',          color: BASE_TYPE_COLOR, description: 'Image, video, or audio (superseded by MediaReference)', deprecated: true, ontologyAllowed: false },
-  { value: 'Email',         group: 'Identity',     compatGroup: 'string',   icon: 'envelope',       color: BASE_TYPE_COLOR, description: 'Email address', deprecated: true },
-  { value: 'URL',           group: 'Identity',     compatGroup: 'string',   icon: 'link',           color: BASE_TYPE_COLOR, description: 'Web link', deprecated: true },
-  { value: 'Phone',         group: 'Identity',     compatGroup: 'string',   icon: 'phone',          color: BASE_TYPE_COLOR, description: 'Phone number', deprecated: true },
-  { value: 'UUID',          group: 'Identity',     compatGroup: 'string',   icon: 'key',            color: BASE_TYPE_COLOR, description: 'Universally unique identifier', deprecated: true },
 ];
 
 // ── Lookup helpers ─────────────────────────────────────────────
@@ -255,9 +251,9 @@ const FALLBACK_META = { icon: 'property', color: BASE_TYPE_COLOR };
 
 export const ALIAS_TO_CANONICAL: Record<string, string> = {
   // String
-  string: 'String', text: 'Text', varchar: 'String', char: 'String',
+  string: 'String', text: 'String', varchar: 'String', char: 'String',
   nvarchar: 'String', nchar: 'String', citext: 'String', name: 'String',
-  enum: 'Enum',
+  enum: 'String',
   // Numeric
   short: 'Short', smallint: 'Short', tinyint: 'Short',
   int: 'Integer', integer: 'Integer', int4: 'Integer', serial: 'Integer',
@@ -285,9 +281,9 @@ export const ALIAS_TO_CANONICAL: Record<string, string> = {
   binary: 'Binary', bytea: 'Binary', blob: 'Binary', varbinary: 'Binary',
   attachment: 'Attachment',
   media: 'MediaReference', mediareference: 'MediaReference', image: 'MediaReference',
-  // Identity
-  email: 'Email', url: 'URL', uri: 'URL', phone: 'Phone',
-  uuid: 'UUID', guid: 'UUID',
+  // Identity → String
+  email: 'String', url: 'String', uri: 'String', phone: 'String',
+  uuid: 'String', guid: 'String',
   // Series
   timeseries: 'TimeSeries',
 };

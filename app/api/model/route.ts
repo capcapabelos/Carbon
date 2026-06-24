@@ -193,7 +193,7 @@ async function handleGET(request: NextRequest) {
         if (!error) break;
       }
       if (error) throw error;
-      const properties = (data || []).map((p: any) => ({ id: p.id, object_type_id: p.object_type_id, object_type_name: p.object_types?.name || '', object_type_color: p.object_types?.color || '#2d72d2', object_type_icon: p.object_types?.icon || 'cube', object_type_status: p.object_types?.status || 'active', object_type_collapsed: !!p.object_types?.properties_collapsed, column_name: p.column_name, display_name: p.display_name, data_type: p.data_type || 'Text', role: p.role, enabled: p.enabled, searchable: p.searchable, sort_order: p.sort_order, shared_property_id: p.shared_property_id || null }));
+      const properties = (data || []).map((p: any) => ({ id: p.id, object_type_id: p.object_type_id, object_type_name: p.object_types?.name || '', object_type_color: p.object_types?.color || '#2d72d2', object_type_icon: p.object_types?.icon || 'cube', object_type_status: p.object_types?.status || 'active', object_type_collapsed: !!p.object_types?.properties_collapsed, column_name: p.column_name, display_name: p.display_name, data_type: p.data_type || 'String', role: p.role, enabled: p.enabled, searchable: p.searchable, sort_order: p.sort_order, shared_property_id: p.shared_property_id || null }));
       return NextResponse.json({ properties });
     }
 
@@ -416,7 +416,7 @@ async function handleCreateObjectType(body: any, userId: string, workspaceId: st
   if (properties && properties.length > 0) {
     const propRows = properties.map((p: any, idx: number) => ({
       object_type_id: objectType.id, column_name: p.columnName || p.column_name, display_name: p.displayName || p.display_name,
-      data_type: p.dataType || p.data_type || 'Text', raw_type: p.rawType || p.raw_type || null, role: p.role || null,
+      data_type: p.dataType || p.data_type || 'String', raw_type: p.rawType || p.raw_type || null, role: p.role || null,
       enabled: p.enabled !== false, searchable: p.searchable !== false, sort_order: idx,
       source: 'dataset', source_dataset_id: resolvedDatasetId || null,
     }));
@@ -521,7 +521,7 @@ async function handleBatchCreate(body: any, userId: string, workspaceId: string)
     if (ot.properties && ot.properties.length > 0) {
       const propRows = ot.properties.map((p: any, idx: number) => ({
         object_type_id: created.id, column_name: p.columnName || p.column_name, display_name: p.displayName || p.display_name,
-        data_type: p.dataType || p.data_type || 'Text', raw_type: p.rawType || p.raw_type || null, role: p.role || null,
+        data_type: p.dataType || p.data_type || 'String', raw_type: p.rawType || p.raw_type || null, role: p.role || null,
         enabled: p.enabled !== false, searchable: p.searchable !== false, sort_order: idx,
         source: 'dataset', source_dataset_id: resolvedDatasetId || null,
       }));
@@ -617,7 +617,7 @@ async function handleCreateLink(body: any, userId: string, workspaceId: string) 
           object_type_id: otData.id,
           column_name: colName,
           display_name: p.name || `Property ${idx + 1}`,
-          data_type: p.dataType || p.data_type || 'Text',
+          data_type: p.dataType || p.data_type || 'String',
           role: isPk ? 'primary' : isTitle ? 'title' : null,
           enabled: true,
           searchable: isPk || isTitle,

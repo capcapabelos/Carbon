@@ -25,7 +25,7 @@ export default function CiroPanel({ darkMode = true, onClose }: { darkMode?: boo
   // Resolve the display name exactly like the workspace home (dashboard/page.tsx).
   const { user, isLoaded } = useUser();
   const displayName = isLoaded
-    ? (user?.firstName || user?.username || user?.primaryEmailAddress?.emailAddress.split('@')[0] || null)
+    ? (user?.firstName || user?.primaryEmailAddress?.emailAddress.split('@')[0] || null)
     : null;
   // Panel is client-only (dynamic import, ssr:false) so a clock-based initial
   // value can't cause a hydration mismatch.

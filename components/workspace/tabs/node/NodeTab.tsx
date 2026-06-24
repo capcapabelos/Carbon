@@ -61,7 +61,7 @@ export default function NodeTab() {
   // node + open the New-schedule form) and a schedule card's shortcut (reconstruct
   // the schedule's canvas from its resource refs + open its read-only overview).
   // Stays ephemeral — saved to Project & Files only if the user hits "Save new".
-  const [scratchSeed, setScratchSeed] = useState<{ graphData: any; name: string; scheduleSeedArtifactId?: string; openScheduleId?: string } | null>(null);
+  const [scratchSeed, setScratchSeed] = useState<{ graphData: any; name: string; scheduleSeedArtifactId?: string; scheduleSeedListOnly?: boolean; openScheduleId?: string } | null>(null);
 
   // Ephemeral scratch identity. A fresh id remounts GraphEditor to a blank
   // canvas (Back / New / +New). Saving keeps the SAME id so adopt-on-save is
@@ -168,6 +168,7 @@ export default function NodeTab() {
         name: a.name ? `Schedule — ${a.name}` : 'New schedule',
         graphData: { nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 }, lineageState: { nodes: [{ id: `la-${a.id}`, type: a.type, name: a.name, metadata: { _sourceItemId: a.id }, depth: 0, x: 600, y: 400 }], edges: [] } },
         scheduleSeedArtifactId: a.id,
+        scheduleSeedListOnly: !!a.listOnly,
       });
       setActiveGraph(null); setTempGraph(null); setSavedFileId(null); setOpenScheduleId(null); setDeepLinkBuilder(null);
       setScratchId(newScratchId()); setBooting(false);
@@ -309,7 +310,7 @@ export default function NodeTab() {
       onMaterialize={(data) => { ws.navigateTo({ type: 'model', label: 'Ontology Manager', deepState: { materialize: data } }); }}
       linkBuilderMode={tempGraph?.linkBuilderMode || deepLinkBuilder?.mode}
       linkBuilderSourceNode={tempGraph?.linkBuilderSourceNode || deepLinkBuilder?.sourceNode}
-      scheduleSeed={scratchSeed?.scheduleSeedArtifactId ? { artifactId: scratchSeed.scheduleSeedArtifactId } : undefined}
+      scheduleSeed={scratchSeed?.scheduleSeedArtifactId ? { artifactId: scratchSeed.scheduleSeedArtifactId, listOnly: scratchSeed.scheduleSeedListOnly } : undefined}
       openScheduleId={scratchSeed?.openScheduleId ?? openScheduleId}
       fileId={savedFileId}
       createSeed={ephemeral ? createSeed : null}

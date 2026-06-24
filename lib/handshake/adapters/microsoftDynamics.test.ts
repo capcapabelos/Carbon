@@ -220,10 +220,10 @@ describe('native type catalog', () => {
 
   it('nativeTypeToCanonical mappings', () => {
     expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:string')).toBe('String');
-    expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:textLong')).toBe('Text');
-    expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:email')).toBe('Email');
-    expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:url')).toBe('URL');
-    expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:phone')).toBe('Phone');
+    expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:textLong')).toBe('String');
+    expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:email')).toBe('String');
+    expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:url')).toBe('String');
+    expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:phone')).toBe('String');
     expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:integer')).toBe('Integer');
     expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:decimal')).toBe('Decimal');
     expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:double')).toBe('Double');
@@ -231,10 +231,10 @@ describe('native type catalog', () => {
     expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:boolean')).toBe('Boolean');
     expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:date')).toBe('Date');
     expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:datetime')).toBe('Timestamp');
-    expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:enumeration')).toBe('Enum');
+    expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:enumeration')).toBe('String');
     expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:multipleEnums')).toBe('Array');
     expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:lookup')).toBe('String');
-    expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:guid')).toBe('UUID');
+    expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:guid')).toBe('String');
     expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:json')).toBe('Object');
     expect(microsoftDynamicsHandshakeAdapter.nativeTypeToCanonical('dynamics:binary')).toBe('Binary');
   });
@@ -244,19 +244,14 @@ describe('native type catalog', () => {
   });
 
   it('canonicalToNativeType — full coverage', () => {
-    expect(microsoftDynamicsHandshakeAdapter.canonicalToNativeType('String')).toBe('dynamics:string');
+    expect(microsoftDynamicsHandshakeAdapter.canonicalToNativeType('String')).toBe('dynamics:textLong');
     expect(microsoftDynamicsHandshakeAdapter.canonicalToNativeType('Text')).toBe('dynamics:textLong');
-    expect(microsoftDynamicsHandshakeAdapter.canonicalToNativeType('Email')).toBe('dynamics:email');
-    expect(microsoftDynamicsHandshakeAdapter.canonicalToNativeType('URL')).toBe('dynamics:url');
-    expect(microsoftDynamicsHandshakeAdapter.canonicalToNativeType('Phone')).toBe('dynamics:phone');
-    expect(microsoftDynamicsHandshakeAdapter.canonicalToNativeType('UUID')).toBe('dynamics:guid');
     expect(microsoftDynamicsHandshakeAdapter.canonicalToNativeType('Boolean')).toBe('dynamics:boolean');
     expect(microsoftDynamicsHandshakeAdapter.canonicalToNativeType('Integer')).toBe('dynamics:integer');
     expect(microsoftDynamicsHandshakeAdapter.canonicalToNativeType('Double')).toBe('dynamics:double');
     expect(microsoftDynamicsHandshakeAdapter.canonicalToNativeType('Decimal')).toBe('dynamics:money');
     expect(microsoftDynamicsHandshakeAdapter.canonicalToNativeType('Date')).toBe('dynamics:date');
     expect(microsoftDynamicsHandshakeAdapter.canonicalToNativeType('Timestamp')).toBe('dynamics:datetime');
-    expect(microsoftDynamicsHandshakeAdapter.canonicalToNativeType('Enum')).toBe('dynamics:enumeration');
     expect(microsoftDynamicsHandshakeAdapter.canonicalToNativeType('Array')).toBe('dynamics:multipleEnums');
     expect(microsoftDynamicsHandshakeAdapter.canonicalToNativeType('Object')).toBe('dynamics:json');
     expect(microsoftDynamicsHandshakeAdapter.canonicalToNativeType('Binary')).toBe('dynamics:binary');

@@ -214,8 +214,8 @@ describe('nativeTypeToCanonical / canonicalToNativeType / isWritable', () => {
     ['mysql:float',      'Float'],
     ['mysql:double',     'Double'],
     ['mysql:varchar',    'String'],
-    ['mysql:text',       'Text'],
-    ['mysql:longtext',   'Text'],
+    ['mysql:text',       'String'],
+    ['mysql:longtext',   'String'],
     ['mysql:varbinary',  'Binary'],
     ['mysql:longblob',   'Binary'],
     ['mysql:date',       'Date'],
@@ -225,7 +225,7 @@ describe('nativeTypeToCanonical / canonicalToNativeType / isWritable', () => {
     ['mysql:boolean',    'Boolean'],
     ['mysql:enum',       'String'],
     ['mysql:set',        'String'],
-    ['mysql:json',       'Text'],
+    ['mysql:json',       'String'],
     ['mysql:geometry',   'String'],
   ] as const)('%s → %s', (nativeType, expected) => {
     expect(mysqlHandshakeAdapter.nativeTypeToCanonical(nativeType)).toBe(expected);
@@ -236,7 +236,7 @@ describe('nativeTypeToCanonical / canonicalToNativeType / isWritable', () => {
   });
 
   it.each([
-    ['String',    'mysql:varchar'],
+    ['String',    'mysql:text'],
     ['Text',      'mysql:text'],
     ['Boolean',   'mysql:boolean'],
     ['Integer',   'mysql:int'],
@@ -246,7 +246,6 @@ describe('nativeTypeToCanonical / canonicalToNativeType / isWritable', () => {
     ['Timestamp', 'mysql:datetime'],
     ['Object',    'mysql:json'],
     ['Array',     'mysql:json'],
-    ['Enum',      'mysql:enum'],
     ['Binary',    'mysql:varbinary'],
   ] as const)('canonical %s → %s', (canonical, expected) => {
     expect(mysqlHandshakeAdapter.canonicalToNativeType(canonical)).toBe(expected);

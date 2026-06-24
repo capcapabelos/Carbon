@@ -289,7 +289,7 @@ describe('nativeTypes', () => {
   it('nativeTypeToCanonical resolves correctly', () => {
     expect(whatsappHandshakeAdapter.nativeTypeToCanonical('whatsapp:Text')).toBe('Text');
     expect(whatsappHandshakeAdapter.nativeTypeToCanonical('whatsapp:Latitude')).toBe('Double');
-    expect(whatsappHandshakeAdapter.nativeTypeToCanonical('whatsapp:MediaLink')).toBe('URL');
+    expect(whatsappHandshakeAdapter.nativeTypeToCanonical('whatsapp:MediaLink')).toBe('String');
     expect(whatsappHandshakeAdapter.nativeTypeToCanonical('whatsapp:Bool')).toBe('Boolean');
   });
 
@@ -299,7 +299,6 @@ describe('nativeTypes', () => {
 
   it('canonicalToNativeType preferences', () => {
     expect(whatsappHandshakeAdapter.canonicalToNativeType('Text')).toBe('whatsapp:Text');
-    expect(whatsappHandshakeAdapter.canonicalToNativeType('URL')).toBe('whatsapp:MediaLink');
     expect(whatsappHandshakeAdapter.canonicalToNativeType('Boolean')).toBe('whatsapp:Bool');
   });
 

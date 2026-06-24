@@ -69,12 +69,12 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
 
   // ── Data-cell types (writable) ────────────────────────────────
   { nativeType: `${AT}singleLineText`,        canonical: 'String',     writable: true, systemField: false },
-  { nativeType: `${AT}multilineText`,         canonical: 'Text',       writable: true, systemField: false },
-  { nativeType: `${AT}richText`,              canonical: 'Text',       writable: true, systemField: false },
-  { nativeType: `${AT}email`,                 canonical: 'Email',      writable: true, systemField: false },
-  { nativeType: `${AT}url`,                   canonical: 'URL',        writable: true, systemField: false },
-  { nativeType: `${AT}phoneNumber`,           canonical: 'Phone',      writable: true, systemField: false },
-  { nativeType: `${AT}singleSelect`,          canonical: 'Enum',       writable: true, systemField: false },
+  { nativeType: `${AT}multilineText`,         canonical: 'String',     writable: true, systemField: false },
+  { nativeType: `${AT}richText`,              canonical: 'String',     writable: true, systemField: false },
+  { nativeType: `${AT}email`,                 canonical: 'String',     writable: true, systemField: false },
+  { nativeType: `${AT}url`,                   canonical: 'String',     writable: true, systemField: false },
+  { nativeType: `${AT}phoneNumber`,           canonical: 'String',     writable: true, systemField: false },
+  { nativeType: `${AT}singleSelect`,          canonical: 'String',     writable: true, systemField: false },
   { nativeType: `${AT}multipleSelects`,       canonical: 'Array',      writable: true, systemField: false },
   { nativeType: `${AT}checkbox`,              canonical: 'Boolean',    writable: true, systemField: false },
   { nativeType: `${AT}number`,                canonical: 'Double',     writable: true, systemField: false },
@@ -115,13 +115,8 @@ const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
 // rechaza el binding o aplica normalization (ej. JSON-stringify a Text).
 // ──────────────────────────────────────────────────────────────────
 const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
-  String:     `${AT}singleLineText`,
+  String:     `${AT}multilineText`,
   Text:       `${AT}multilineText`,
-  Enum:       `${AT}singleSelect`,
-  Email:      `${AT}email`,
-  URL:        `${AT}url`,
-  Phone:      `${AT}phoneNumber`,
-  UUID:       `${AT}singleLineText`,
   Boolean:    `${AT}checkbox`,
   Short:      `${AT}number`,
   Integer:    `${AT}number`,

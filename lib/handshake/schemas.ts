@@ -24,14 +24,13 @@ import type {
 // lib/handshake/types.ts y de BASE_TYPES+LEGACY en lib/types/base-types.ts
 // ──────────────────────────────────────────────────────────────────
 export const CanonicalDataTypeSchema = z.enum([
-  'String', 'Text', 'Enum',
+  'String', 'Text',
   'Short', 'Integer', 'Long', 'Float', 'Double', 'Decimal',
   'Boolean',
   'Date', 'Time', 'Timestamp',
   'GeoPoint', 'Geohash', 'Geometry',
   'Object', 'Array', 'Vector',
   'Binary', 'Attachment', 'Media', 'MediaReference',
-  'Email', 'URL', 'Phone', 'UUID',
   'TimeSeries',
 ]);
 

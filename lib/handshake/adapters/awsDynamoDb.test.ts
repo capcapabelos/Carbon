@@ -168,8 +168,6 @@ describe('nativeTypeToCanonical', () => {
 describe('canonicalToNativeType', () => {
   it.each([
     ['String',    'awsdynamodb:string'],
-    ['Email',     'awsdynamodb:string'],
-    ['Phone',     'awsdynamodb:string'],
     ['Boolean',   'awsdynamodb:boolean'],
     ['Integer',   'awsdynamodb:number'],
     ['Double',    'awsdynamodb:number'],

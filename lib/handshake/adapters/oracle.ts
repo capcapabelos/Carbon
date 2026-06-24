@@ -114,7 +114,7 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   // ── Endpoint-level (6 system) ────────────────────────────────
   { nativeType: `${ORA}schema`, canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${ORA}table`,  canonical: 'String',  writable: true, systemField: true },
-  { nativeType: `${ORA}query`,  canonical: 'Text',    writable: true, systemField: true },
+  { nativeType: `${ORA}query`,  canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${ORA}cursor`, canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${ORA}limit`,  canonical: 'Integer', writable: true, systemField: true },
   { nativeType: `${ORA}offset`, canonical: 'Integer', writable: true, systemField: true },
@@ -129,15 +129,15 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   // ── String single-byte (3) ──────────────────────────────────
   { nativeType: `${ORA}char`,     canonical: 'String', writable: true, systemField: false },
   { nativeType: `${ORA}varchar2`, canonical: 'String', writable: true, systemField: false },
-  { nativeType: `${ORA}long`,     canonical: 'Text',   writable: true, systemField: false },
+  { nativeType: `${ORA}long`,     canonical: 'String', writable: true, systemField: false },
 
   // ── String UTF-16 (2) ───────────────────────────────────────
   { nativeType: `${ORA}nchar`,     canonical: 'String', writable: true, systemField: false },
   { nativeType: `${ORA}nvarchar2`, canonical: 'String', writable: true, systemField: false },
 
   // ── LOB (4) ─────────────────────────────────────────────────
-  { nativeType: `${ORA}clob`,  canonical: 'Text',   writable: true, systemField: false },
-  { nativeType: `${ORA}nclob`, canonical: 'Text',   writable: true, systemField: false },
+  { nativeType: `${ORA}clob`,  canonical: 'String', writable: true, systemField: false },
+  { nativeType: `${ORA}nclob`, canonical: 'String', writable: true, systemField: false },
   { nativeType: `${ORA}blob`,  canonical: 'Binary', writable: true, systemField: false },
   { nativeType: `${ORA}bfile`, canonical: 'Binary', writable: false, systemField: false },
 
@@ -158,7 +158,7 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   { nativeType: `${ORA}urowid`, canonical: 'String', writable: false, systemField: false },
 
   // ── Other (4) ───────────────────────────────────────────────
-  { nativeType: `${ORA}xmltype`, canonical: 'Text',    writable: true, systemField: false },
+  { nativeType: `${ORA}xmltype`, canonical: 'String',  writable: true, systemField: false },
   { nativeType: `${ORA}json`,    canonical: 'Object',  writable: true, systemField: false },
   { nativeType: `${ORA}boolean`, canonical: 'Boolean', writable: true, systemField: false },
   { nativeType: `${ORA}vector`,  canonical: 'Vector',  writable: true, systemField: false },
@@ -176,12 +176,8 @@ const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
 // ──────────────────────────────────────────────────────────────────
 
 const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
-  String:    `${ORA}varchar2`,
+  String:    `${ORA}clob`,         // CLOB modern preferred over LONG (deprecated)
   Text:      `${ORA}clob`,         // CLOB modern preferred over LONG (deprecated)
-  Email:     `${ORA}varchar2`,
-  URL:       `${ORA}varchar2`,
-  Phone:     `${ORA}varchar2`,
-  UUID:      `${ORA}varchar2`,     // Oracle no UUID native; varchar2(36)
   Boolean:   `${ORA}boolean`,      // Oracle 23c+; for 19c- use NUMBER(1) governed
   Short:     `${ORA}number`,
   Integer:   `${ORA}integer`,
@@ -195,7 +191,6 @@ const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
   Binary:    `${ORA}raw`,
   Object:    `${ORA}json`,         // Oracle 21c+ JSON native
   Array:     `${ORA}json`,
-  Enum:      `${ORA}varchar2`,     // Oracle no ENUM native
   Vector:    `${ORA}vector`,       // Oracle 23c+
   Geometry:  `${ORA}sdo_geometry`,
   // Sin equivalente: GeoPoint, Geohash, Attachment, Media, TimeSeries

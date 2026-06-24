@@ -68,9 +68,6 @@ export function inferOtDataType(
   // Fallback heurístico genérico — buenos defaults sin conocer el servicio.
   // Útil hasta que el adapter UI esté wireado.
   const lower = nativeType.toLowerCase();
-  if (lower.includes('email'))     return 'Email';
-  if (lower.includes('url'))       return 'URL';
-  if (lower.includes('phone'))     return 'Phone';
   if (lower.includes('boolean'))   return 'Boolean';
   if (lower.includes('checkbox'))  return 'Boolean';
   if (lower.includes('number'))    return 'Double';
@@ -81,7 +78,6 @@ export function inferOtDataType(
   if (lower.includes('date'))      return 'Date';
   if (lower.includes('time'))      return 'Time';
   if (lower.includes('attachment') || lower.includes('media')) return 'Attachment';
-  if (lower.includes('select'))    return 'Enum';
   if (lower.includes('json')       || lower.includes('object')) return 'Object';
   if (lower.includes('array')      || lower.includes('list'))   return 'Array';
   return 'String';

@@ -212,8 +212,6 @@ describe('native type catalog', () => {
   it('canonicalToNativeType — full coverage', () => {
     expect(excelHandshakeAdapter.canonicalToNativeType('String')).toBe('excel:string');
     expect(excelHandshakeAdapter.canonicalToNativeType('Text')).toBe('excel:string');
-    expect(excelHandshakeAdapter.canonicalToNativeType('Email')).toBe('excel:string');
-    expect(excelHandshakeAdapter.canonicalToNativeType('UUID')).toBe('excel:string');
     expect(excelHandshakeAdapter.canonicalToNativeType('Boolean')).toBe('excel:boolean');
     expect(excelHandshakeAdapter.canonicalToNativeType('Integer')).toBe('excel:number');
     expect(excelHandshakeAdapter.canonicalToNativeType('Double')).toBe('excel:number');
@@ -226,7 +224,6 @@ describe('native type catalog', () => {
 
   it('canonicalToNativeType returns null for non-expressable', () => {
     expect(excelHandshakeAdapter.canonicalToNativeType('Time')).toBeNull();
-    expect(excelHandshakeAdapter.canonicalToNativeType('Enum')).toBeNull();
     expect(excelHandshakeAdapter.canonicalToNativeType('GeoPoint')).toBeNull();
     expect(excelHandshakeAdapter.canonicalToNativeType('Vector')).toBeNull();
     expect(excelHandshakeAdapter.canonicalToNativeType('Binary')).toBeNull();

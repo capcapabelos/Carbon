@@ -222,8 +222,8 @@ describe('nativeTypeToCanonical / canonicalToNativeType / isWritable', () => {
     expect(sharepointHandshakeAdapter.nativeTypeToCanonical('sharepoint:text')).toBe('String');
   });
 
-  it('hyperlink → URL', () => {
-    expect(sharepointHandshakeAdapter.nativeTypeToCanonical('sharepoint:hyperlink')).toBe('URL');
+  it('hyperlink → String', () => {
+    expect(sharepointHandshakeAdapter.nativeTypeToCanonical('sharepoint:hyperlink')).toBe('String');
   });
 
   it('currency → Decimal', () => {
@@ -250,8 +250,6 @@ describe('nativeTypeToCanonical / canonicalToNativeType / isWritable', () => {
     ['Decimal',   'sharepoint:currency'],
     ['Date',      'sharepoint:date'],
     ['Timestamp', 'sharepoint:dateTime'],
-    ['URL',       'sharepoint:hyperlink'],
-    ['Enum',      'sharepoint:choice'],
   ] as const)('canonical %s → %s', (canonical, expected) => {
     expect(sharepointHandshakeAdapter.canonicalToNativeType(canonical)).toBe(expected);
   });

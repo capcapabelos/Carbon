@@ -169,7 +169,6 @@ describe('googleSheetsHandshakeAdapter — type translation', () => {
     expect(a.canonicalToNativeType('Time')).toBe('googlesheets:string');
     expect(a.canonicalToNativeType('Object')).toBe('googlesheets:string');
     expect(a.canonicalToNativeType('Array')).toBe('googlesheets:string');
-    expect(a.canonicalToNativeType('Email')).toBe('googlesheets:string');
   });
 
   it('canonicalToNativeType: unsupported returns null', () => {

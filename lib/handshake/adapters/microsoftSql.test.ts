@@ -210,17 +210,17 @@ describe('nativeTypeToCanonical / canonicalToNativeType / isWritable', () => {
     ['mssql:real',             'Float'],
     ['mssql:nvarchar',         'String'],
     ['mssql:varchar',          'String'],
-    ['mssql:text',             'Text'],
-    ['mssql:ntext',            'Text'],
+    ['mssql:text',             'String'],
+    ['mssql:ntext',            'String'],
     ['mssql:date',             'Date'],
     ['mssql:time',             'Time'],
     ['mssql:datetime',         'Timestamp'],
     ['mssql:datetime2',        'Timestamp'],
     ['mssql:datetimeoffset',   'Timestamp'],
     ['mssql:bit',              'Boolean'],
-    ['mssql:uniqueidentifier', 'UUID'],
+    ['mssql:uniqueidentifier', 'String'],
     ['mssql:varbinary',        'Binary'],
-    ['mssql:xml',              'Text'],
+    ['mssql:xml',              'String'],
   ] as const)('%s → %s', (nativeType, expected) => {
     expect(mssqlHandshakeAdapter.nativeTypeToCanonical(nativeType)).toBe(expected);
   });
@@ -238,7 +238,6 @@ describe('nativeTypeToCanonical / canonicalToNativeType / isWritable', () => {
     ['Double',    'mssql:float'],
     ['Date',      'mssql:date'],
     ['Timestamp', 'mssql:datetime2'],
-    ['UUID',      'mssql:uniqueidentifier'],
     ['Binary',    'mssql:varbinary'],
   ] as const)('canonical %s → %s', (canonical, expected) => {
     expect(mssqlHandshakeAdapter.canonicalToNativeType(canonical)).toBe(expected);

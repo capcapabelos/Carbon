@@ -245,7 +245,6 @@ export function QuickBooksFieldDescriptor({ field }: FieldDescriptorProps) {
   const systemManaged = field.systemManaged === true;
   const computed      = field.computed === true;
   const maxLength     = typeof field.maxLength === 'number' ? field.maxLength : null;
-  const enumCount     = Array.isArray(field.enumValues) ? field.enumValues.length : 0;
   const refTarget     = formatReferenceTarget(field.referenceTarget);
   const isArray       = field.array === true;
   const description   = typeof field.description === 'string' ? field.description : '';
@@ -281,11 +280,6 @@ export function QuickBooksFieldDescriptor({ field }: FieldDescriptorProps) {
         {refTarget && (
           <span style={{ ...CHIP_BASE, background: 'rgba(0, 100, 200, 0.10)', color: '#1a5599' }}>
             → {refTarget}
-          </span>
-        )}
-        {type === 'Enum' && enumCount > 0 && (
-          <span style={{ ...CHIP_BASE, background: 'rgba(40, 140, 80, 0.10)', color: '#1f6a3a' }}>
-            {enumCount} value{enumCount === 1 ? '' : 's'}
           </span>
         )}
         {isArray && (

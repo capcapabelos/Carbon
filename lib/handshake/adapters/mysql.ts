@@ -105,7 +105,7 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   // ── Endpoint-level (6 system) ────────────────────────────────
   { nativeType: `${MY}database`, canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${MY}table`,    canonical: 'String',  writable: true, systemField: true },
-  { nativeType: `${MY}query`,    canonical: 'Text',    writable: true, systemField: true },
+  { nativeType: `${MY}query`,    canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${MY}cursor`,   canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${MY}limit`,    canonical: 'Integer', writable: true, systemField: true },
   { nativeType: `${MY}offset`,   canonical: 'Integer', writable: true, systemField: true },
@@ -128,10 +128,10 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   // ── String UTF (6) ──────────────────────────────────────────
   { nativeType: `${MY}char`,       canonical: 'String', writable: true, systemField: false },
   { nativeType: `${MY}varchar`,    canonical: 'String', writable: true, systemField: false },
-  { nativeType: `${MY}tinytext`,   canonical: 'Text',   writable: true, systemField: false },
-  { nativeType: `${MY}text`,       canonical: 'Text',   writable: true, systemField: false },
-  { nativeType: `${MY}mediumtext`, canonical: 'Text',   writable: true, systemField: false },
-  { nativeType: `${MY}longtext`,   canonical: 'Text',   writable: true, systemField: false },
+  { nativeType: `${MY}tinytext`,   canonical: 'String', writable: true, systemField: false },
+  { nativeType: `${MY}text`,       canonical: 'String', writable: true, systemField: false },
+  { nativeType: `${MY}mediumtext`, canonical: 'String', writable: true, systemField: false },
+  { nativeType: `${MY}longtext`,   canonical: 'String', writable: true, systemField: false },
 
   // ── Binary (6) ──────────────────────────────────────────────
   { nativeType: `${MY}binary`,     canonical: 'Binary', writable: true, systemField: false },
@@ -153,7 +153,7 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   { nativeType: `${MY}boolean`, canonical: 'Boolean', writable: true, systemField: false },
   { nativeType: `${MY}enum`,    canonical: 'String',  writable: true, systemField: false },
   { nativeType: `${MY}set`,     canonical: 'String',  writable: true, systemField: false },
-  { nativeType: `${MY}json`,    canonical: 'Text',    writable: true, systemField: false },
+  { nativeType: `${MY}json`,    canonical: 'String',  writable: true, systemField: false },
 
   // ── Spatial umbrella (1, Fase 18+ refinement) ───────────────
   { nativeType: `${MY}geometry`, canonical: 'String', writable: true, systemField: false },
@@ -168,12 +168,8 @@ const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
 // ──────────────────────────────────────────────────────────────────
 
 const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
-  String:    `${MY}varchar`,
+  String:    `${MY}text`,
   Text:      `${MY}text`,
-  Email:     `${MY}varchar`,
-  URL:       `${MY}varchar`,
-  Phone:     `${MY}varchar`,
-  UUID:      `${MY}varchar`,    // MySQL no tiene UUID native — usar varchar(36)
   Boolean:   `${MY}boolean`,    // alias TINYINT(1)
   Short:     `${MY}smallint`,
   Integer:   `${MY}int`,
@@ -187,7 +183,6 @@ const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
   Binary:    `${MY}varbinary`,
   Object:    `${MY}json`,       // MySQL JSON native (5.7+)
   Array:     `${MY}json`,
-  Enum:      `${MY}enum`,
   // Sin equivalente: GeoPoint, Geohash, Vector, Attachment, Media, TimeSeries
 };
 

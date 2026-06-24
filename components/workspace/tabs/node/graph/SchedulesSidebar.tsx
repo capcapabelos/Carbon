@@ -115,7 +115,8 @@ interface Props {
   ) => void;
   /** Reports whether the New schedule form is open, so the canvas enters/exits schedule mode. */
   onConfiguringChange: (configuring: boolean) => void;
-  /** The graph/canvas file this schedule is configured on (stored for context). */
+  /** The graph/canvas file this schedule is configured on. Required to save —
+   *  the schedule's card reopens this canvas, so it must be a saved artifact. */
   graphFileId?: string | null;
   /** Schedule resources (resolved build set + marked roles) NOT expanded on the
    *  canvas — drives the "N relevant resource(s) not on the graph" warning. */
@@ -814,12 +815,17 @@ export default function SchedulesSidebar({ open, onClose, userId, selectedNode, 
   const hasTrigger = triggerResources.length > 0;
   const needsInput = buildType === 'connecting';
   const hasInput = inputResources.length > 0;
-  const canSave = hasTarget && hasTrigger && (!needsInput || hasInput);
-  const saveMissing: string[] = [];
-  if (needsInput && !hasInput) saveMissing.push('an input');
-  if (!hasTarget) saveMissing.push('a target');
-  if (!hasTrigger) saveMissing.push('a trigger');
-  const saveMissingMsg = saveMissing.length ? `Mark ${saveMissing.join(' and ')} to save` : '';
+  // The schedule must live on a SAVED canvas (Save-new → a Project & Files
+  // artifact). Its card reopens that canvas, so an unsaved scratch can't back it.
+  const canvasSaved = !!graphFileId;
+  const canSave = hasTarget && hasTrigger && (!needsInput || hasInput) && canvasSaved;
+  const roleMissing: string[] = [];
+  if (!hasTarget) roleMissing.push('a target');
+  if (!hasTrigger) roleMissing.push('a trigger');
+  if (needsInput && !hasInput) roleMissing.push('an input');
+  const saveMissingMsg = roleMissing.length
+    ? `Mark ${roleMissing.join(' and ')} to save`
+    : !canvasSaved ? 'Save the canvas first' : '';
   return (
     <div className={styles.lineageSidebar} style={animStyle}>
       {/* Back bar */}
@@ -850,7 +856,7 @@ export default function SchedulesSidebar({ open, onClose, userId, selectedNode, 
             );
             return canSave
               ? saveBtn
-              : <DarkTooltip label={saveMissingMsg} maxWidth={190}>{saveBtn}</DarkTooltip>;
+              : <DarkTooltip label={saveMissingMsg} placement="left">{saveBtn}</DarkTooltip>;
           })()}
         </div>
       </div>

@@ -127,10 +127,6 @@ const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
 const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
   String:    `${XL}string`,
   Text:      `${XL}string`,
-  Email:     `${XL}string`,
-  URL:       `${XL}string`,
-  Phone:     `${XL}string`,
-  UUID:      `${XL}string`,
   Boolean:   `${XL}boolean`,
   Short:     `${XL}number`,
   Integer:   `${XL}number`,

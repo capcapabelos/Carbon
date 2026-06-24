@@ -92,6 +92,19 @@ describe('resolveBuildSet — Connecting', () => {
     expect(ids(plan)).toEqual(['D1', 'TE1']);
   });
 
+  it('builds only the target when the input is its direct parent (nothing between)', () => {
+    const plan = resolveBuildSet({
+      buildType: 'connecting',
+      targets: [{ id: 'TE1', type: 'table_export' }],
+      inputs: [{ id: 'D1', type: 'dataset' }], // D1 is TE1's direct parent
+      edges: EDGES,
+      nodes: NODES,
+    });
+    // D1 is the boundary (excluded); nothing lies between D1 and TE1 → only TE1.
+    expect(ids(plan)).toEqual(['TE1']);
+    expect(plan.ordered[0].parents).toEqual([]); // D1 contracted away as a boundary
+  });
+
   it('inputs are ignored in a Full build', () => {
     const plan = resolveBuildSet({
       buildType: 'selected',

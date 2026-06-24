@@ -27,21 +27,20 @@
 // ═══════════════════════════════════════════════════════════════════
 
 // ──────────────────────────────────────────────────────────────────
-// Canonical OT data types (los 28 de lib/types/base-types.ts —
-// 15 activos en BASE_TYPES + 13 en LEGACY_BASE_TYPES)
+// Canonical OT data types (los 23 de lib/types/base-types.ts —
+// 15 activos en BASE_TYPES + 8 en LEGACY_BASE_TYPES)
 // ──────────────────────────────────────────────────────────────────
 // Locked aquí como literal union para type-checking en bindings.
 // Si BASE_TYPES cambia en lib/types/base-types.ts, actualiza esto
 // (y el z.enum espejo en lib/handshake/schemas.ts + CANONICAL_LITERAL_TYPES).
 export type CanonicalDataType =
-  | 'String' | 'Text' | 'Enum'
+  | 'String' | 'Text'
   | 'Short' | 'Integer' | 'Long' | 'Float' | 'Double' | 'Decimal'
   | 'Boolean'
   | 'Date' | 'Time' | 'Timestamp'
   | 'GeoPoint' | 'Geohash' | 'Geometry'
   | 'Object' | 'Array' | 'Vector'
   | 'Binary' | 'Attachment' | 'Media' | 'MediaReference'
-  | 'Email' | 'URL' | 'Phone' | 'UUID'
   | 'TimeSeries';
 
 // ──────────────────────────────────────────────────────────────────

@@ -14,9 +14,9 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
-import crypto from 'crypto';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
+import { buildArtifactRid } from '@/lib/projects/artifactRid';
 
 const VALID_MODES = [
   'mirror',
@@ -39,6 +39,55 @@ async function handleGET(request: NextRequest) {
   const sp = request.nextUrl.searchParams;
   const fileId = sp.get('fileId');
   const id = sp.get('id');
+  const credentialId = sp.get('credentialId');
+
+  // ── List mode: every export for a source + each one's latest run (Build
+  //    status) and whether it's on a schedule (Next run). Powers the source
+  //    Overview "Table exports" table. ──
+  if (credentialId && !fileId && !id) {
+    const { data: exports, error: listErr } = await supabaseRLS
+      .from('table_exports')
+      .select('id, file_id, name, dataset_name, dataset_file_id, destination_schema, destination_table, export_mode, created_at')
+      .eq('credential_id', credentialId)
+      .order('created_at', { ascending: false });
+    if (listErr) return NextResponse.json({ error: listErr.message }, { status: 500 });
+
+    const rows = exports ?? [];
+    const exportIds = rows.map((e) => e.id);
+    const fileIds = rows.map((e) => e.file_id).filter(Boolean) as string[];
+
+    // Latest run per export (rows newest-first → first seen wins).
+    const lastRunByExport: Record<string, any> = {};
+    if (exportIds.length) {
+      const { data: runs } = await supabaseRLS
+        .from('table_export_runs')
+        .select('id, export_id, status, rows_exported, error_code, error_message, started_at, finished_at, created_at')
+        .in('export_id', exportIds)
+        .order('created_at', { ascending: false });
+      for (const r of runs ?? []) if (!lastRunByExport[r.export_id]) lastRunByExport[r.export_id] = r;
+    }
+
+    // Exports targeted by ANY active schedule (time / update / manual trigger)
+    // → "Custom" next run; an export with no schedule → "Manual".
+    const scheduledFileIds = new Set<string>();
+    if (fileIds.length) {
+      const { data: scheds } = await supabaseRLS
+        .from('schedules')
+        .select('resource_ids')
+        .eq('state', 'active');
+      for (const s of scheds ?? []) {
+        for (const rid of (s.resource_ids ?? [])) if (fileIds.includes(rid)) scheduledFileIds.add(rid);
+      }
+    }
+
+    const list = rows.map((e) => ({
+      ...e,
+      lastRun: lastRunByExport[e.id] ?? null,
+      nextRun: e.file_id && scheduledFileIds.has(e.file_id) ? 'Custom' : 'Manual',
+    }));
+    return NextResponse.json({ exports: list });
+  }
+
   if (!fileId && !id) {
     return NextResponse.json({ error: 'fileId or id required' }, { status: 400 });
   }
@@ -83,7 +132,6 @@ async function handlePOST(request: NextRequest) {
   }
 
   const mode = VALID_MODES.includes(exportMode) ? exportMode : 'mirror';
-  const exportRid = `ri.magritte..export.${crypto.randomUUID()}`;
 
   // 1. Project & Files artifact row.
   const { data: file, error: fileErr } = await supabaseRLS
@@ -98,7 +146,6 @@ async function handlePOST(request: NextRequest) {
       metadata: {
         service: service || null,
         credentialId: credentialId || null,
-        exportRid,
         datasetName: datasetName || null,
         destinationSchema: destinationSchema || null,
         destinationTable: destinationTable || null,
@@ -117,6 +164,12 @@ async function handlePOST(request: NextRequest) {
     }
     return NextResponse.json({ error: fileErr.message }, { status: 500 });
   }
+
+  // RID = the canonical artifact identifier, derived from the file id —
+  // `ri.node.main.table-export.<file_id>` (Foundry's ri.<service>.<instance>.
+  // <kind>.<locator> transmuted to the Node paradigm). Same shape Project & Files
+  // shows for this artifact, so the RID is consistent everywhere.
+  const exportRid = buildArtifactRid('table_export', file.id);
 
   // 2. Satellite config row.
   const { data: exportRow, error: expErr } = await supabaseRLS
@@ -207,7 +260,6 @@ async function handlePUT(request: NextRequest) {
       metadata: {
         service: service || null,
         credentialId: credentialId || null,
-        exportRid: exportRow.export_rid,
         datasetName: datasetName || null,
         destinationSchema: destinationSchema || null,
         destinationTable: destinationTable.trim(),

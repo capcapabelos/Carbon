@@ -71,13 +71,13 @@ describe('inferOtDataType', () => {
   });
 
   it('uses inferFn callback when provided', () => {
-    const fn = (nt: string) => nt === 'airtable:email' ? 'Email' as const : null;
-    expect(inferOtDataType('airtable:email', fn)).toBe('Email');
+    const fn = (nt: string) => nt === 'airtable:flag' ? 'Boolean' as const : null;
+    expect(inferOtDataType('airtable:flag', fn)).toBe('Boolean');
   });
 
   it('falls back to heuristic when inferFn returns null', () => {
     const fn = () => null;
-    expect(inferOtDataType('airtable:email', fn)).toBe('Email');
+    expect(inferOtDataType('airtable:checkbox', fn)).toBe('Boolean');
   });
 
   it.each([
@@ -247,14 +247,14 @@ describe('updateServiceFieldWithAutoType', () => {
 
   it('preserves user-overridden otDataType', () => {
     // User had nativeType='mock:string' (would infer String) but explicitly
-    // chose 'Email' — user override.
+    // chose 'Integer' — user override.
     const cur = [ib('a', {
       serviceField: 'OldField',
       serviceNativeType: 'mock:string',
-      otDataType: 'Email',  // user override
+      otDataType: 'Integer',  // user override
     })];
     const next = updateServiceFieldWithAutoType(cur, 'a', 'NewField', 'mock:url');
-    expect(next[0].otDataType).toBe('Email');  // preserved
+    expect(next[0].otDataType).toBe('Integer');  // preserved
   });
 
   it('no-op for missing id', () => {
@@ -379,7 +379,7 @@ describe('setNormalization', () => {
   it('preserves rest of binding', () => {
     const cur = ib('a', {
       otProperty: 'x',
-      otDataType: 'Email',
+      otDataType: 'String',
       serviceNativeType: 'mock:email',
     });
     const next = setNormalization(cur, 'normalize_email');

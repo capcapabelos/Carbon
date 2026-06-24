@@ -312,10 +312,10 @@ describe('native type catalog', () => {
 
   it('nativeTypeToCanonical mappings for data types', () => {
     expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:string')).toBe('String');
-    expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:textLong')).toBe('Text');
-    expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:email')).toBe('Email');
-    expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:url')).toBe('URL');
-    expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:phone')).toBe('Phone');
+    expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:textLong')).toBe('String');
+    expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:email')).toBe('String');
+    expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:url')).toBe('String');
+    expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:phone')).toBe('String');
     expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:bool')).toBe('Boolean');
     expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:number')).toBe('Double');
     expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:currency')).toBe('Decimal');
@@ -323,7 +323,7 @@ describe('native type catalog', () => {
     expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:date')).toBe('Date');
     expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:datetime')).toBe('Timestamp');
     expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:time')).toBe('Time');
-    expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:enumeration')).toBe('Enum');
+    expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:enumeration')).toBe('String');
     expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:multipleEnums')).toBe('Array');
     expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:reference')).toBe('String');
     expect(salesforceHandshakeAdapter.nativeTypeToCanonical('salesforce:geolocation')).toBe('GeoPoint');
@@ -336,11 +336,8 @@ describe('native type catalog', () => {
   });
 
   it('canonicalToNativeType — full coverage', () => {
-    expect(salesforceHandshakeAdapter.canonicalToNativeType('String')).toBe('salesforce:string');
+    expect(salesforceHandshakeAdapter.canonicalToNativeType('String')).toBe('salesforce:textLong');
     expect(salesforceHandshakeAdapter.canonicalToNativeType('Text')).toBe('salesforce:textLong');
-    expect(salesforceHandshakeAdapter.canonicalToNativeType('Email')).toBe('salesforce:email');
-    expect(salesforceHandshakeAdapter.canonicalToNativeType('URL')).toBe('salesforce:url');
-    expect(salesforceHandshakeAdapter.canonicalToNativeType('Phone')).toBe('salesforce:phone');
     expect(salesforceHandshakeAdapter.canonicalToNativeType('Boolean')).toBe('salesforce:bool');
     expect(salesforceHandshakeAdapter.canonicalToNativeType('Integer')).toBe('salesforce:number');
     expect(salesforceHandshakeAdapter.canonicalToNativeType('Double')).toBe('salesforce:number');
@@ -348,12 +345,10 @@ describe('native type catalog', () => {
     expect(salesforceHandshakeAdapter.canonicalToNativeType('Date')).toBe('salesforce:date');
     expect(salesforceHandshakeAdapter.canonicalToNativeType('Timestamp')).toBe('salesforce:datetime');
     expect(salesforceHandshakeAdapter.canonicalToNativeType('Time')).toBe('salesforce:time');
-    expect(salesforceHandshakeAdapter.canonicalToNativeType('Enum')).toBe('salesforce:enumeration');
     expect(salesforceHandshakeAdapter.canonicalToNativeType('Array')).toBe('salesforce:multipleEnums');
     expect(salesforceHandshakeAdapter.canonicalToNativeType('Object')).toBe('salesforce:json');
     expect(salesforceHandshakeAdapter.canonicalToNativeType('GeoPoint')).toBe('salesforce:geolocation');
     expect(salesforceHandshakeAdapter.canonicalToNativeType('Binary')).toBe('salesforce:base64');
-    expect(salesforceHandshakeAdapter.canonicalToNativeType('UUID')).toBe('salesforce:string');
   });
 
   it('canonicalToNativeType returns null for non-expressable canonicals', () => {

@@ -151,10 +151,10 @@ describe('nativeTypeToCanonical', () => {
     expect(supabaseHandshakeAdapter.nativeTypeToCanonical('supabase:integer')).toBe('Integer');
     expect(supabaseHandshakeAdapter.nativeTypeToCanonical('supabase:bigint')).toBe('Long');
   });
-  it('maps text-family to String/Text', () => {
+  it('maps text-family to String', () => {
     expect(supabaseHandshakeAdapter.nativeTypeToCanonical('supabase:char')).toBe('String');
     expect(supabaseHandshakeAdapter.nativeTypeToCanonical('supabase:varchar')).toBe('String');
-    expect(supabaseHandshakeAdapter.nativeTypeToCanonical('supabase:text')).toBe('Text');
+    expect(supabaseHandshakeAdapter.nativeTypeToCanonical('supabase:text')).toBe('String');
   });
   it('maps datetime to Date/Time/Timestamp', () => {
     expect(supabaseHandshakeAdapter.nativeTypeToCanonical('supabase:date')).toBe('Date');
@@ -164,12 +164,12 @@ describe('nativeTypeToCanonical', () => {
     expect(supabaseHandshakeAdapter.nativeTypeToCanonical('supabase:timestamptz')).toBe('Timestamp');
   });
   it('maps uuid + jsonb + boolean + array + enum + vector', () => {
-    expect(supabaseHandshakeAdapter.nativeTypeToCanonical('supabase:uuid')).toBe('UUID');
+    expect(supabaseHandshakeAdapter.nativeTypeToCanonical('supabase:uuid')).toBe('String');
     expect(supabaseHandshakeAdapter.nativeTypeToCanonical('supabase:jsonb')).toBe('Object');
     expect(supabaseHandshakeAdapter.nativeTypeToCanonical('supabase:json')).toBe('Object');
     expect(supabaseHandshakeAdapter.nativeTypeToCanonical('supabase:boolean')).toBe('Boolean');
     expect(supabaseHandshakeAdapter.nativeTypeToCanonical('supabase:array')).toBe('Array');
-    expect(supabaseHandshakeAdapter.nativeTypeToCanonical('supabase:enum')).toBe('Enum');
+    expect(supabaseHandshakeAdapter.nativeTypeToCanonical('supabase:enum')).toBe('String');
     expect(supabaseHandshakeAdapter.nativeTypeToCanonical('supabase:vector')).toBe('Vector');
   });
   it('maps numeric/decimal/real/double_precision/money', () => {
@@ -191,14 +191,11 @@ describe('nativeTypeToCanonical', () => {
 });
 
 describe('canonicalToNativeType', () => {
-  it('String → supabase:varchar', () => {
-    expect(supabaseHandshakeAdapter.canonicalToNativeType('String')).toBe('supabase:varchar');
+  it('String → supabase:text', () => {
+    expect(supabaseHandshakeAdapter.canonicalToNativeType('String')).toBe('supabase:text');
   });
   it('Text → supabase:text', () => {
     expect(supabaseHandshakeAdapter.canonicalToNativeType('Text')).toBe('supabase:text');
-  });
-  it('UUID → supabase:uuid (native)', () => {
-    expect(supabaseHandshakeAdapter.canonicalToNativeType('UUID')).toBe('supabase:uuid');
   });
   it('Object → supabase:jsonb (preferred over json)', () => {
     expect(supabaseHandshakeAdapter.canonicalToNativeType('Object')).toBe('supabase:jsonb');

@@ -125,15 +125,13 @@ const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
 // ──────────────────────────────────────────────────────────────────
 
 const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
-  String:    `${TG}ChatId`,        // Most common String use is chat_id
+  String:    `${TG}Text`,
   Text:      `${TG}Text`,
-  URL:       `${TG}FileUrl`,
   Long:      `${TG}MessageId`,
   Integer:   `${TG}Limit`,
   Double:    `${TG}Latitude`,
   Boolean:   `${TG}Bool`,
   Object:    `${TG}InlineKeyboard`,
-  Enum:      `${TG}ParseMode`,
 };
 
 // ──────────────────────────────────────────────────────────────────

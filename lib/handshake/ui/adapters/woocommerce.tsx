@@ -215,7 +215,7 @@ export function WooCommerceFieldDescriptor({ field }: FieldDescriptorProps) {
         }}>
           {dataType}
           {maxLen !== null && (
-            dataType === 'Text' || dataType === 'Email' || dataType === 'Sku' ||
+            dataType === 'Text' || dataType === 'String' || dataType === 'Sku' ||
             dataType === 'Slug' || dataType === 'Username'
           ) && ` (${maxLen})`}
         </span>
@@ -787,7 +787,7 @@ export function validateWooCommerceBody(draft: HandshakeDraft): HandshakeValidat
   for (const b of outbound) {
     const f = fieldByName.get(b.serviceField);
     if (!f) continue;
-    if (f.dataType !== 'Email') continue;
+    if (f.dataType !== 'String') continue;
     if (b.source.kind !== 'static') continue;
     if (typeof b.source.value !== 'string') continue;
     const v = b.source.value.trim();

@@ -50,14 +50,13 @@ export const UI_BINDING_KINDS_WITH_LOOKUP: ReadonlyArray<BindingSource['kind']> 
 // ──────────────────────────────────────────────────────────────────
 
 export const CANONICAL_LITERAL_TYPES: ReadonlyArray<CanonicalDataType> = [
-  'String', 'Text', 'Enum',
+  'String', 'Text',
   'Short', 'Integer', 'Long', 'Float', 'Double', 'Decimal',
   'Boolean',
   'Date', 'Time', 'Timestamp',
   'GeoPoint', 'Geohash', 'Geometry',
   'Object', 'Array', 'Vector',
   'Binary', 'Attachment', 'Media', 'MediaReference',
-  'Email', 'URL', 'Phone', 'UUID',
   'TimeSeries',
 ];
 
@@ -125,7 +124,7 @@ export type StaticInputKind = 'text' | 'number' | 'boolean' | 'date' | 'datetime
 
 /**
  * Determina el tipo de input HTML adecuado para un canonical literalType.
- * String/Email/URL/Phone/UUID/Enum → text
+ * String/Text → text
  * Numeric → number
  * Boolean → boolean (checkbox or select)
  * Date → date
@@ -134,8 +133,7 @@ export type StaticInputKind = 'text' | 'number' | 'boolean' | 'date' | 'datetime
  */
 export function inputKindFor(literalType: CanonicalDataType): StaticInputKind {
   switch (literalType) {
-    case 'String': case 'Text': case 'Enum':
-    case 'Email':  case 'URL':  case 'Phone': case 'UUID':
+    case 'String': case 'Text':
     case 'GeoPoint': case 'Geohash':           // geo simple as text
       return 'text';
     case 'Short': case 'Integer': case 'Long':

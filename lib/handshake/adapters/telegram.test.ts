@@ -99,16 +99,16 @@ describe('nativeTypeToCanonical', () => {
   it('maps content types', () => {
     expect(telegramHandshakeAdapter.nativeTypeToCanonical('telegram:Text')).toBe('Text');
     expect(telegramHandshakeAdapter.nativeTypeToCanonical('telegram:Caption')).toBe('Text');
-    expect(telegramHandshakeAdapter.nativeTypeToCanonical('telegram:ParseMode')).toBe('Enum');
+    expect(telegramHandshakeAdapter.nativeTypeToCanonical('telegram:ParseMode')).toBe('String');
     expect(telegramHandshakeAdapter.nativeTypeToCanonical('telegram:Bool')).toBe('Boolean');
   });
   it('maps file/geo/composite/reference types', () => {
     expect(telegramHandshakeAdapter.nativeTypeToCanonical('telegram:FileRef')).toBe('String');
-    expect(telegramHandshakeAdapter.nativeTypeToCanonical('telegram:FileUrl')).toBe('URL');
+    expect(telegramHandshakeAdapter.nativeTypeToCanonical('telegram:FileUrl')).toBe('String');
     expect(telegramHandshakeAdapter.nativeTypeToCanonical('telegram:Latitude')).toBe('Double');
     expect(telegramHandshakeAdapter.nativeTypeToCanonical('telegram:InlineKeyboard')).toBe('Object');
     expect(telegramHandshakeAdapter.nativeTypeToCanonical('telegram:CallbackId')).toBe('String');
-    expect(telegramHandshakeAdapter.nativeTypeToCanonical('telegram:MediaType')).toBe('Enum');
+    expect(telegramHandshakeAdapter.nativeTypeToCanonical('telegram:MediaType')).toBe('String');
   });
   it('returns null for unknown nativeType', () => {
     expect(telegramHandshakeAdapter.nativeTypeToCanonical('telegram:does_not_exist')).toBeNull();
@@ -117,8 +117,8 @@ describe('nativeTypeToCanonical', () => {
 });
 
 describe('canonicalToNativeType', () => {
-  it('String → telegram:ChatId (most common String use)', () => {
-    expect(telegramHandshakeAdapter.canonicalToNativeType('String')).toBe('telegram:ChatId');
+  it('String → telegram:Text', () => {
+    expect(telegramHandshakeAdapter.canonicalToNativeType('String')).toBe('telegram:Text');
   });
   it('Text → telegram:Text', () => {
     expect(telegramHandshakeAdapter.canonicalToNativeType('Text')).toBe('telegram:Text');

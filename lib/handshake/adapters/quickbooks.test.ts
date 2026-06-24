@@ -275,14 +275,14 @@ describe('nativeTypeToCanonical', () => {
     ['quickbooks:Boolean',         'Boolean'],
     ['quickbooks:Date',            'Date'],
     ['quickbooks:DateTime',        'Timestamp'],
-    ['quickbooks:URI',             'URL'],
-    ['quickbooks:EmailAddress',    'Email'],
-    ['quickbooks:PhoneNumber',     'Phone'],
+    ['quickbooks:URI',             'String'],
+    ['quickbooks:EmailAddress',    'String'],
+    ['quickbooks:PhoneNumber',     'String'],
     ['quickbooks:PhysicalAddress', 'Object'],
     ['quickbooks:Line',            'Array'],
     ['quickbooks:LinkedTxn',       'Array'],
     ['quickbooks:CustomField',     'Array'],
-    ['quickbooks:Enum',            'Enum'],
+    ['quickbooks:Enum',            'String'],
     ['quickbooks:ReferenceType',   'String'],
     ['quickbooks:IDType',          'String'],
   ])('%s → %s', (nt, c) => {
@@ -298,16 +298,12 @@ describe('nativeTypeToCanonical', () => {
 
 describe('canonicalToNativeType', () => {
   it.each([
-    ['String',    'quickbooks:String'],
-    ['Email',     'quickbooks:EmailAddress'],
-    ['URL',       'quickbooks:URI'],
-    ['Phone',     'quickbooks:PhoneNumber'],
+    ['String',    'quickbooks:MaxLengthString'],
     ['Boolean',   'quickbooks:Boolean'],
     ['Decimal',   'quickbooks:Numeric'],
     ['Integer',   'quickbooks:Numeric'],
     ['Date',      'quickbooks:Date'],
     ['Timestamp', 'quickbooks:DateTime'],
-    ['Enum',      'quickbooks:Enum'],
     ['Array',     'quickbooks:Line'],
   ])('%s → %s', (c, nt) => {
     expect(quickbooksHandshakeAdapter.canonicalToNativeType(c as any)).toBe(nt);

@@ -121,14 +121,14 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   { nativeType: `${SF}where`,            canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${SF}orderBy`,          canonical: 'String',  writable: true, systemField: true },
   { nativeType: `${SF}title`,            canonical: 'String',  writable: true, systemField: true },
-  { nativeType: `${SF}body`,             canonical: 'Text',    writable: true, systemField: true },
+  { nativeType: `${SF}body`,             canonical: 'String',  writable: true, systemField: true },
 
   // ── Data-cell types ──────────────────────────────────────────
   { nativeType: `${SF}string`,        canonical: 'String',    writable: true,  systemField: false },
-  { nativeType: `${SF}textLong`,      canonical: 'Text',      writable: true,  systemField: false },
-  { nativeType: `${SF}email`,         canonical: 'Email',     writable: true,  systemField: false },
-  { nativeType: `${SF}url`,           canonical: 'URL',       writable: true,  systemField: false },
-  { nativeType: `${SF}phone`,         canonical: 'Phone',     writable: true,  systemField: false },
+  { nativeType: `${SF}textLong`,      canonical: 'String',    writable: true,  systemField: false },
+  { nativeType: `${SF}email`,         canonical: 'String',    writable: true,  systemField: false },
+  { nativeType: `${SF}url`,           canonical: 'String',    writable: true,  systemField: false },
+  { nativeType: `${SF}phone`,         canonical: 'String',    writable: true,  systemField: false },
   { nativeType: `${SF}bool`,          canonical: 'Boolean',   writable: true,  systemField: false },
   { nativeType: `${SF}number`,        canonical: 'Double',    writable: true,  systemField: false },
   { nativeType: `${SF}currency`,      canonical: 'Decimal',   writable: true,  systemField: false },
@@ -136,7 +136,7 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   { nativeType: `${SF}date`,          canonical: 'Date',      writable: true,  systemField: false },
   { nativeType: `${SF}datetime`,      canonical: 'Timestamp', writable: true,  systemField: false },
   { nativeType: `${SF}time`,          canonical: 'Time',      writable: true,  systemField: false },
-  { nativeType: `${SF}enumeration`,   canonical: 'Enum',      writable: true,  systemField: false },
+  { nativeType: `${SF}enumeration`,   canonical: 'String',    writable: true,  systemField: false },
   { nativeType: `${SF}multipleEnums`, canonical: 'Array',     writable: true,  systemField: false },
   { nativeType: `${SF}reference`,     canonical: 'String',    writable: true,  systemField: false },
   // Compound parents — read-only at the parent level. Subfields como
@@ -157,13 +157,8 @@ const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
 // ──────────────────────────────────────────────────────────────────
 
 const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
-  String:    `${SF}string`,
+  String:    `${SF}textLong`,
   Text:      `${SF}textLong`,
-  Enum:      `${SF}enumeration`,
-  Email:     `${SF}email`,
-  URL:       `${SF}url`,
-  Phone:     `${SF}phone`,
-  UUID:      `${SF}string`,
   Boolean:   `${SF}bool`,
   Short:     `${SF}number`,
   Integer:   `${SF}number`,

@@ -123,12 +123,12 @@ describe('airtableHandshakeAdapter.actionProfile', () => {
 describe('airtableHandshakeAdapter.nativeTypeToCanonical', () => {
   it.each([
     ['airtable:singleLineText',     'String'],
-    ['airtable:multilineText',      'Text'],
-    ['airtable:richText',           'Text'],
-    ['airtable:email',              'Email'],
-    ['airtable:url',                'URL'],
-    ['airtable:phoneNumber',        'Phone'],
-    ['airtable:singleSelect',       'Enum'],
+    ['airtable:multilineText',      'String'],
+    ['airtable:richText',           'String'],
+    ['airtable:email',              'String'],
+    ['airtable:url',                'String'],
+    ['airtable:phoneNumber',        'String'],
+    ['airtable:singleSelect',       'String'],
     ['airtable:multipleSelects',    'Array'],
     ['airtable:checkbox',           'Boolean'],
     ['airtable:number',             'Double'],
@@ -159,12 +159,8 @@ describe('airtableHandshakeAdapter.nativeTypeToCanonical', () => {
 
 describe('airtableHandshakeAdapter.canonicalToNativeType', () => {
   it.each([
-    ['String',     'airtable:singleLineText'],
+    ['String',     'airtable:multilineText'],
     ['Text',       'airtable:multilineText'],
-    ['Enum',       'airtable:singleSelect'],
-    ['Email',      'airtable:email'],
-    ['URL',        'airtable:url'],
-    ['Phone',      'airtable:phoneNumber'],
     ['Boolean',    'airtable:checkbox'],
     ['Integer',    'airtable:number'],
     ['Double',     'airtable:number'],

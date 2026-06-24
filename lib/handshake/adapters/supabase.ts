@@ -120,7 +120,7 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   // ── Char/Text (3) ───────────────────────────────────────────
   { nativeType: `${SB}char`,    canonical: 'String', writable: true, systemField: false },
   { nativeType: `${SB}varchar`, canonical: 'String', writable: true, systemField: false },
-  { nativeType: `${SB}text`,    canonical: 'Text',   writable: true, systemField: false },
+  { nativeType: `${SB}text`,    canonical: 'String', writable: true, systemField: false },
 
   // ── Binary (1) ──────────────────────────────────────────────
   { nativeType: `${SB}bytea`, canonical: 'Binary', writable: true, systemField: false },
@@ -142,7 +142,7 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   { nativeType: `${SB}macaddr`, canonical: 'String', writable: true, systemField: false },
 
   // ── UUID (1) ────────────────────────────────────────────────
-  { nativeType: `${SB}uuid`, canonical: 'UUID', writable: true, systemField: false },
+  { nativeType: `${SB}uuid`, canonical: 'String', writable: true, systemField: false },
 
   // ── JSON (2) ────────────────────────────────────────────────
   { nativeType: `${SB}json`,  canonical: 'Object', writable: true, systemField: false },
@@ -152,7 +152,7 @@ const NATIVE_TYPE_CATALOG: NativeTypeMapping[] = [
   { nativeType: `${SB}array`, canonical: 'Array', writable: true, systemField: false },
 
   // ── ENUM (1) ────────────────────────────────────────────────
-  { nativeType: `${SB}enum`, canonical: 'Enum', writable: true, systemField: false },
+  { nativeType: `${SB}enum`, canonical: 'String', writable: true, systemField: false },
 
   // ── Vector pgvector extension (1) ───────────────────────────
   { nativeType: `${SB}vector`, canonical: 'Vector', writable: true, systemField: false },
@@ -170,12 +170,8 @@ const NATIVE_BY_KEY = new Map<string, NativeTypeMapping>(
 // ──────────────────────────────────────────────────────────────────
 
 const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
-  String:    `${SB}varchar`,
+  String:    `${SB}text`,
   Text:      `${SB}text`,
-  Email:     `${SB}varchar`,
-  URL:       `${SB}text`,
-  Phone:     `${SB}varchar`,
-  UUID:      `${SB}uuid`,
   Boolean:   `${SB}boolean`,
   Short:     `${SB}smallint`,
   Integer:   `${SB}integer`,
@@ -189,7 +185,6 @@ const CANONICAL_TO_NATIVE: Partial<Record<CanonicalDataType, string>> = {
   Binary:    `${SB}bytea`,
   Object:    `${SB}jsonb`,
   Array:     `${SB}array`,
-  Enum:      `${SB}enum`,
   Vector:    `${SB}vector`,
 };
 
