@@ -240,6 +240,7 @@ export default function ObjectTypeDatasources({ objectType, properties, userId, 
           confirmLabel="Link dataset"
           selectableTypes={['dataset', 'file']}
           excludeIds={datasets.map(d => d.dataset_id)}
+          blockNonOntologyDatasets
           onConfirm={handleBrowseSelect}
           onClose={() => setShowBrowser(false)}
         />

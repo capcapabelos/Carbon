@@ -30,7 +30,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { renderDataTypeIcon } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
-import { BASE_TYPES, normalizeDbType, getCompatGroup } from '@/lib/types/base-types';
+import { DATASET_TYPES, normalizeDbType, getCompatGroup } from '@/lib/types/base-types';
 import p from './rowEditPanel.module.css';
 
 // Mirrors DatasetTab's local SchemaColumn shape so prop assignment
@@ -202,8 +202,8 @@ export default function ColumnEditPanel({
             }}
           >
             {(() => {
-              const groups: { group: string; items: typeof BASE_TYPES }[] = [];
-              for (const bt of BASE_TYPES) {
+              const groups: { group: string; items: typeof DATASET_TYPES }[] = [];
+              for (const bt of DATASET_TYPES) {
                 const last = groups[groups.length - 1];
                 if (last && last.group === bt.group) last.items.push(bt);
                 else groups.push({ group: bt.group, items: [bt] });

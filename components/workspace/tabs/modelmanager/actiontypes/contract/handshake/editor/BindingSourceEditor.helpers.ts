@@ -13,6 +13,7 @@
 //   · Mutaciones inmutables (setKind, etc.)
 // ═══════════════════════════════════════════════════════════════════
 
+import { CANONICAL_DATA_TYPES } from '@/lib/handshake/types';
 import type {
   BindingSource,
   CanonicalDataType,
@@ -49,16 +50,8 @@ export const UI_BINDING_KINDS_WITH_LOOKUP: ReadonlyArray<BindingSource['kind']> 
 // Listas canónicas (re-exportadas como ReadonlyArray para pickers)
 // ──────────────────────────────────────────────────────────────────
 
-export const CANONICAL_LITERAL_TYPES: ReadonlyArray<CanonicalDataType> = [
-  'String', 'Text',
-  'Short', 'Integer', 'Long', 'Float', 'Double', 'Decimal',
-  'Boolean',
-  'Date', 'Time', 'Timestamp',
-  'GeoPoint', 'Geohash', 'Geometry',
-  'Object', 'Array', 'Vector',
-  'Binary', 'Attachment', 'Media', 'MediaReference',
-  'TimeSeries',
-];
+// Derived from the single CANONICAL_DATA_TYPES source — no hand-kept mirror.
+export const CANONICAL_LITERAL_TYPES: ReadonlyArray<CanonicalDataType> = CANONICAL_DATA_TYPES;
 
 export const CONTEXTUAL_TOKENS: ReadonlyArray<ContextualToken> = [
   'user.id',

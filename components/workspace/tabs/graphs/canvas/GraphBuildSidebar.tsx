@@ -24,7 +24,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { validateCatalog, compileCatalog } from '@/lib/graphs/persistence';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import {
-  BASE_TYPES as CANONICAL_TYPES,
+  DATASET_TYPES as CANONICAL_TYPES,
   normalizeDbType,
   getTypeMeta,
   type BaseTypeEntry,

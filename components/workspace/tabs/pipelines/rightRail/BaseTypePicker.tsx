@@ -1,7 +1,8 @@
 // components/workspace/tabs/pipelines/rightRail/BaseTypePicker.tsx
 // Click-trigger over the type-icon: opens a floating list of the
-// canonical BASE_TYPES so the user can override the property's base
-// type. Uses position: fixed + viewport-anchored coordinates so the
+// domain's base types (getDatasetTypes / getOntologyTypes, selected by
+// the required `domain` prop) so the user can override the column's
+// base type. Uses position: fixed + viewport-anchored coordinates so the
 // popup escapes the surrounding panel's overflow:auto cleanly
 // (column / property lists are scrollable; an absolute popup gets
 // clipped near the panel edges).
@@ -11,7 +12,7 @@ import { createPortal } from 'react-dom';
 import { Search, Info } from 'lucide-react';
 import { renderIconByName } from '../../modelmanager/objecttype/IconColorPicker';
 import Tooltip from '@/components/ui/Tooltip';
-import { BASE_TYPES, getBaseType, getTypeMeta, getTypeLabel } from '@/lib/types/base-types';
+import { DATASET_TYPES, ONTOLOGY_TYPES, getBaseType, getTypeMeta, getTypeLabel } from '@/lib/types/base-types';
 import styles from './baseTypePicker.module.css';
 
 interface Props {
@@ -23,12 +24,18 @@ interface Props {
    *  'Integer'). Parent decides whether to persist the override
    *  locally or push it server-side. */
   onChange: (baseTypeValue: string) => void;
+  /** Which universe this column lives in. Datasets (physical) offer
+   *  getDatasetTypes(); object-type properties (ontology) offer
+   *  getOntologyTypes(). Required — there is no safe default: the wrong
+   *  set leaks ontology-only types into a dataset column or offers
+   *  Map/Binary as an ontology property. */
+  domain: 'dataset' | 'ontology';
 }
 
 const POPUP_WIDTH  = 230;
 const POPUP_HEIGHT = 320;
 
-export function BaseTypePicker({ currentType, onChange }: Props) {
+export function BaseTypePicker({ currentType, onChange, domain }: Props) {
   const [open, setOpen] = useState(false);
   // `entered` drives the enter animation. We render with the closed
   // class first, then flip on the next frame so the browser has a
@@ -48,17 +55,18 @@ export function BaseTypePicker({ currentType, onChange }: Props) {
   // surface the trigger icon but no highlighted row.
   const activeValue = currentEntry?.value ?? null;
 
+  const source = domain === 'dataset' ? DATASET_TYPES : ONTOLOGY_TYPES;
   const visible = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    if (!q) return BASE_TYPES;
-    return BASE_TYPES.filter(
+    if (!q) return source;
+    return source.filter(
       (t) =>
         t.value.toLowerCase().includes(q) ||
         (t.label?.toLowerCase().includes(q) ?? false) ||
         t.group.toLowerCase().includes(q) ||
         t.description.toLowerCase().includes(q),
     );
-  }, [filter]);
+  }, [filter, source]);
 
   // Anchor: align popup left edge with the trigger, drop below by
   // default; flip above when there's not enough viewport room.

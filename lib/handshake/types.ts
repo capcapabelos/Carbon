@@ -27,21 +27,28 @@
 // ═══════════════════════════════════════════════════════════════════
 
 // ──────────────────────────────────────────────────────────────────
-// Canonical OT data types (los 23 de lib/types/base-types.ts —
-// 15 activos en BASE_TYPES + 8 en LEGACY_BASE_TYPES)
+// Canonical handshake data types — the SINGLE source of truth.
 // ──────────────────────────────────────────────────────────────────
-// Locked aquí como literal union para type-checking en bindings.
-// Si BASE_TYPES cambia en lib/types/base-types.ts, actualiza esto
-// (y el z.enum espejo en lib/handshake/schemas.ts + CANONICAL_LITERAL_TYPES).
-export type CanonicalDataType =
-  | 'String' | 'Text'
-  | 'Short' | 'Integer' | 'Long' | 'Float' | 'Double' | 'Decimal'
-  | 'Boolean'
-  | 'Date' | 'Time' | 'Timestamp'
-  | 'GeoPoint' | 'Geohash' | 'Geometry'
-  | 'Object' | 'Array' | 'Vector'
-  | 'Binary' | 'Attachment' | 'Media' | 'MediaReference'
-  | 'TimeSeries';
+// The z.enum (lib/handshake/schemas.ts), CANONICAL_LITERAL_TYPES, and
+// the CanonicalTypePicker groups all DERIVE from this array, so the four
+// representations can never drift. This is the RECOGNISED set — a
+// superset that keeps legacy + dataset-shaped values (Text/Time/Geohash/
+// Geometry/Media/Array/Binary) so already-persisted bindings still
+// validate against the z.enum gate. The ontology-property picker narrows
+// what it OFFERS separately; this list governs only what is RECOGNISED.
+// ADD-ONLY: removing a member rejects persisted bindings that hold it.
+export const CANONICAL_DATA_TYPES = [
+  'String', 'Text',
+  'Short', 'Integer', 'Long', 'Float', 'Double', 'Decimal',
+  'Boolean',
+  'Date', 'Time', 'Timestamp',
+  'GeoPoint', 'Geohash', 'Geometry',
+  'Object', 'Array', 'Vector',
+  'Binary', 'Attachment', 'Media', 'MediaReference',
+  'TimeSeries',
+] as const;
+
+export type CanonicalDataType = typeof CANONICAL_DATA_TYPES[number];
 
 // ──────────────────────────────────────────────────────────────────
 // Contract type (v1 scope: sin 'stepped')

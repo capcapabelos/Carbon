@@ -1,6 +1,7 @@
 // ═══════════════════════════════════════════════════════════════════
 // editor/widgets/CanonicalTypePicker.tsx — Fase 5.4
-// Picker de los 27 tipos canónicos (agrupados por familia).
+// Picker de los tipos canónicos (agrupados por familia). Cubre el set
+// completo de CanonicalDataType (lib/handshake/types.ts).
 // ═══════════════════════════════════════════════════════════════════
 
 'use client';
@@ -15,8 +16,8 @@ export interface CanonicalTypePickerProps {
   disabled?: boolean;
 }
 
-// Agrupación visual de los 27 tipos por familia (mismo orden que
-// lib/types/base-types.ts).
+// Agrupación visual por familia (cubre todo CanonicalDataType — mismo
+// orden que lib/types/base-types.ts).
 const TYPE_GROUPS: Array<{ label: string; types: CanonicalDataType[] }> = [
   { label: 'String',     types: ['String', 'Text'] },
   { label: 'Numeric',    types: ['Short', 'Integer', 'Long', 'Float', 'Double', 'Decimal'] },
@@ -24,7 +25,7 @@ const TYPE_GROUPS: Array<{ label: string; types: CanonicalDataType[] }> = [
   { label: 'Date & Time', types: ['Date', 'Time', 'Timestamp'] },
   { label: 'Geospatial', types: ['GeoPoint', 'Geohash', 'Geometry'] },
   { label: 'Structured', types: ['Object', 'Array', 'Vector'] },
-  { label: 'Binary',     types: ['Binary', 'Attachment', 'Media'] },
+  { label: 'Binary',     types: ['Binary', 'Attachment', 'Media', 'MediaReference'] },
   { label: 'Series',     types: ['TimeSeries'] },
 ];
 

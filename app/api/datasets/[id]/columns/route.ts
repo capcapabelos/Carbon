@@ -5,7 +5,7 @@
 //   columnName: string;        // current name of the column to edit
 //   updates: {
 //     name?:        string;
-//     type?:        string;    // must be a BASE_TYPES canonical
+//     type?:        string;    // must be a DATASET_TYPES canonical
 //     description?: string | null;
 //   };
 // }
@@ -20,8 +20,8 @@
 // Atomic per-column metadata edit for editable datasets. Refuses to
 // touch sync_active datasets (those carry the refresh badge in the
 // UI — connector-owned, read-only). Validates the new type belongs
-// to the canonical BASE_TYPES vocabulary so downstream consumers
-// (object_types, link_types, dashboards) stay in the typed pipeline.
+// to the canonical DATASET_TYPES vocabulary (physical column types)
+// so downstream consumers stay in the typed pipeline.
 //
 // On rename: enforces uniqueness against sibling columns. Downstream
 // schema_dependencies that pin to the old name will see a "column
@@ -40,12 +40,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { requirePermission } from '@/lib/graphs/auth';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
-import { BASE_TYPES } from '@/lib/types/base-types';
+import { DATASET_TYPES } from '@/lib/types/base-types';
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const CANONICAL_TYPES = new Set(BASE_TYPES.map((t) => t.value));
+const CANONICAL_TYPES = new Set(DATASET_TYPES.map((t) => t.value));
 
 interface PatchBody {
   columnName?: string;
@@ -131,7 +131,7 @@ export async function PATCH(
     if (!CANONICAL_TYPES.has(t)) {
       return NextResponse.json(
         {
-          error: `updates.type must be one of the ${BASE_TYPES.length} canonical types`,
+          error: `updates.type must be one of the ${DATASET_TYPES.length} canonical dataset types`,
         },
         { status: 400 },
       );

@@ -70,6 +70,12 @@ export function inferOtDataType(
   const lower = nativeType.toLowerCase();
   if (lower.includes('boolean'))   return 'Boolean';
   if (lower.includes('checkbox'))  return 'Boolean';
+  // phone/email/url are String refinements (the dedicated canonical
+  // types were retired). Match phone before the numeric check so
+  // "phoneNumber" doesn't false-match the `number` substring.
+  if (lower.includes('phone'))     return 'String';
+  if (lower.includes('email'))     return 'String';
+  if (lower.includes('url'))       return 'String';
   if (lower.includes('number'))    return 'Double';
   if (lower.includes('integer'))   return 'Integer';
   if (lower.includes('decimal'))   return 'Decimal';

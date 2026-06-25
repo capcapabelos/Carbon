@@ -830,16 +830,37 @@ export function renderIconByName(
 // ═══════════════════════════════════════════════════
 
 // ── Re-exports from global type system ──
+// This module is the hub the Model Manager ontology pickers import the
+// type system from. Surfaces the domain-scoped accessors here so those
+// pickers consume getOntologyTypes() without reaching past this re-export.
 import {
   BASE_TYPES as _BASE_TYPES,
+  DATASET_TYPES as _DATASET_TYPES,
+  ONTOLOGY_TYPES as _ONTOLOGY_TYPES,
+  getDatasetTypes as _getDatasetTypes,
+  getOntologyTypes as _getOntologyTypes,
   getCompatGroup as _getCompatGroup,
   getTypeMeta,
   getTypeLabel as _getTypeLabel,
+  isDatasetAllowed as _isDatasetAllowed,
+  isOntologyAllowed as _isOntologyAllowed,
+  isArrayAllowed as _isArrayAllowed,
   ALIAS_TO_CANONICAL,
 } from '@/lib/types/base-types';
 import type { BaseTypeEntry } from '@/lib/types/base-types';
 
-export { _BASE_TYPES as BASE_TYPES, _getCompatGroup as getCompatGroup, _getTypeLabel as getTypeLabel };
+export {
+  _BASE_TYPES as BASE_TYPES,
+  _DATASET_TYPES as DATASET_TYPES,
+  _ONTOLOGY_TYPES as ONTOLOGY_TYPES,
+  _getDatasetTypes as getDatasetTypes,
+  _getOntologyTypes as getOntologyTypes,
+  _getCompatGroup as getCompatGroup,
+  _getTypeLabel as getTypeLabel,
+  _isDatasetAllowed as isDatasetAllowed,
+  _isOntologyAllowed as isOntologyAllowed,
+  _isArrayAllowed as isArrayAllowed,
+};
 export type { BaseTypeEntry };
 
 /**

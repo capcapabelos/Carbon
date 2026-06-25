@@ -14,25 +14,17 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { z } from 'zod';
+import { CANONICAL_DATA_TYPES } from './types';
 import type {
   BindingSource,
   HandshakeValidationCode,
 } from './types';
 
 // ──────────────────────────────────────────────────────────────────
-// Canonical OT data types (los 28) — espejo de CanonicalDataType en
-// lib/handshake/types.ts y de BASE_TYPES+LEGACY en lib/types/base-types.ts
+// CanonicalDataTypeSchema — DERIVED from the single CANONICAL_DATA_TYPES
+// source in lib/handshake/types.ts. No hand-kept mirror to drift.
 // ──────────────────────────────────────────────────────────────────
-export const CanonicalDataTypeSchema = z.enum([
-  'String', 'Text',
-  'Short', 'Integer', 'Long', 'Float', 'Double', 'Decimal',
-  'Boolean',
-  'Date', 'Time', 'Timestamp',
-  'GeoPoint', 'Geohash', 'Geometry',
-  'Object', 'Array', 'Vector',
-  'Binary', 'Attachment', 'Media', 'MediaReference',
-  'TimeSeries',
-]);
+export const CanonicalDataTypeSchema = z.enum(CANONICAL_DATA_TYPES);
 
 // ──────────────────────────────────────────────────────────────────
 // Contract

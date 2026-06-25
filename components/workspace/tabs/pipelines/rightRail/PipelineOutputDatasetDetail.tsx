@@ -358,6 +358,7 @@ export function PipelineOutputDatasetDetail({ output, onBack }: Props) {
               <div key={col.name} className={styles.columnRow}>
                 <GripVertical size={13} className={styles.grip} />
                 <BaseTypePicker
+                  domain="dataset"
                   currentType={effectiveType}
                   onChange={(next) => setTypeOverride(col.name, next)}
                 />
@@ -409,6 +410,7 @@ export function PipelineOutputDatasetDetail({ output, onBack }: Props) {
               <div key={`added-${idx}`} className={styles.columnRow}>
                 <GripVertical size={13} className={styles.grip} />
                 <BaseTypePicker
+                  domain="dataset"
                   currentType={a.type}
                   onChange={(next) => updateAddedColumn(idx, { type: next })}
                 />

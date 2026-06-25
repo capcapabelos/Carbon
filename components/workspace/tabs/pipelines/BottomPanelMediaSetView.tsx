@@ -22,7 +22,7 @@ interface Props {
 }
 
 const COLUMNS: { name: string; type: string }[] = [
-  { name: 'media_reference', type: 'MediaReference' },
+  { name: 'media_reference', type: 'string' },
   { name: 'media_item_rid', type: 'string' },
   { name: 'timestamp', type: 'timestamp' },
   { name: 'path', type: 'string' },

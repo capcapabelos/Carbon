@@ -8,7 +8,7 @@ import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import CreateSharedPropertyWizard, { type SharedPropertyConfig } from '../CreateSharedPropertyWizard';
 import styles from './objecttype.module.css';
 import type { PropertyData } from './ObjectTypeView';
-import { renderDataTypeIcon, renderIconByName, BASE_TYPES, getCompatGroup } from './IconColorPicker';
+import { renderDataTypeIcon, renderIconByName, getOntologyTypes, getCompatGroup } from './IconColorPicker';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import { PkBadge, TitleBadge, RoleTooltip, formatTypeLabel } from './PropertyRoleBadges';
 import { ObjectTypeStatusIcon } from './objectTypeStatus';
@@ -19,7 +19,12 @@ import type { RebindDatasetMeta } from './schema-resolution/useRebindCandidates'
 import PropertyTimelineSection, { type PropertyTimelineSectionHandle } from './schema-resolution/PropertyTimelineSection';
 
 // Types that CANNOT be used as primary key
-const DISALLOWED_PK_TYPES = new Set(['Object', 'Array', 'Vector', 'Binary', 'Media', 'Attachment', 'TimeSeries', 'Geometry']);
+// PK eligibility = simple scalar compat groups. Derived via getCompatGroup
+// (alias-safe) so it never drifts from the catalog as advanced types
+// (Vector, Geoshape, Map, GeoPoint, …) are added — they fall outside the
+// scalar groups and are blocked automatically.
+const PK_ELIGIBLE_COMPAT_GROUPS = new Set(['string', 'numeric', 'decimal', 'boolean', 'date', 'timestamp']);
+const isPkDisallowedType = (type: string) => !PK_ELIGIBLE_COMPAT_GROUPS.has(getCompatGroup(type));
 
 interface LinkedDataset {
   id: string;
@@ -160,7 +165,7 @@ export default function PropertySidebar({
   const hasTextChanges = name !== property.display_name || dataType !== property.data_type || description !== (property.description || '');
 
   // ── PK validation ──
-  const pkTypeBlocked = DISALLOWED_PK_TYPES.has(property.data_type);
+  const pkTypeBlocked = isPkDisallowedType(property.data_type);
   const pkCompatGroup = useMemo(() => getCompatGroup(property.data_type), [property.data_type]);
 
   // Inline update — fires API call without triggering full reload
@@ -521,7 +526,7 @@ export default function PropertySidebar({
                 <div className={styles.propSidebarTypeDropdown}>
                   {(() => {
                     let lastGroup = '';
-                    return BASE_TYPES.map(bt => {
+                    return getOntologyTypes().map(bt => {
                       const showGroup = bt.group !== lastGroup;
                       lastGroup = bt.group;
                       return (
@@ -931,7 +936,7 @@ export default function PropertySidebar({
                     .map(col => {
                       const cg = getCompatGroup(col.type);
                       const typeIncompat = cg !== pkCompatGroup && cg !== 'unknown';
-                      const complexBlocked = DISALLOWED_PK_TYPES.has(col.type);
+                      const complexBlocked = isPkDisallowedType(col.type);
                       const alreadyBacking = mappedColumnNames.has(col.name) && col.name !== property.column_name;
                       const isDisabled = typeIncompat || complexBlocked;
                       const isSelected = col.name === selectedCol;

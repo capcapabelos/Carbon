@@ -9,7 +9,7 @@
 import React, { useState, useRef, useCallback } from 'react';
 import p from './sharedpropertypanel.module.css';
 import sp from './sharedproperty.module.css';
-import { renderIconByName, renderDataTypeIcon, BASE_TYPES } from './objecttype/IconColorPicker';
+import { renderIconByName, renderDataTypeIcon, getOntologyTypes, isArrayAllowed } from './objecttype/IconColorPicker';
 import { getTypeLabel } from '@/lib/types/base-types';
 
 export interface SharedPropertyRow {
@@ -93,7 +93,7 @@ export default function SharedPropertyPanel({ property, userId, onClose, onSaved
     aliases: aliases.split(',').map(a => a.trim()).filter(Boolean),
     api_name: apiName.trim(),
     base_type: baseType,
-    allow_multiple: allowMultiple,
+    allow_multiple: allowMultiple && isArrayAllowed(baseType),
     value_type: valueType,
     require_values: requireValues,
     visibility,
@@ -211,7 +211,7 @@ export default function SharedPropertyPanel({ property, userId, onClose, onSaved
                 </button>
                 {baseOpen && (
                   <div className={sp.dropdown}>
-                    {(() => { let lg = ''; return BASE_TYPES.map(bt => {
+                    {(() => { let lg = ''; return getOntologyTypes().map(bt => {
                       const show = bt.group !== lg; lg = bt.group;
                       return (
                         <React.Fragment key={bt.value}>
@@ -232,7 +232,7 @@ export default function SharedPropertyPanel({ property, userId, onClose, onSaved
             <div className={p.field}>
               <div className={p.rowBetween}>
                 <div className={p.rowMain}><span className={sp.label}>Allow multiple</span><Help text="Let this property hold a list of values rather than a single one." /></div>
-                <button type="button" className={`${sp.toggle} ${allowMultiple ? sp.toggleOn : ''}`} onClick={() => setAllowMultiple(v => !v)} aria-pressed={allowMultiple} aria-label="Allow multiple"><span className={sp.toggleThumb} /></button>
+                <button type="button" className={`${sp.toggle} ${allowMultiple && isArrayAllowed(baseType) ? sp.toggleOn : ''}`} onClick={() => { if (isArrayAllowed(baseType)) setAllowMultiple(v => !v); }} disabled={!isArrayAllowed(baseType)} title={isArrayAllowed(baseType) ? undefined : 'Vector and Time series cannot be lists'} aria-pressed={allowMultiple && isArrayAllowed(baseType)} aria-label="Allow multiple"><span className={sp.toggleThumb} /></button>
               </div>
             </div>
 

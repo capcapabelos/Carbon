@@ -25,11 +25,11 @@ export interface ColumnInfo {
 // columns whose normalised type isn't in the set are surfaced disabled
 // in the dropdown with a "type not supported" tooltip.
 // ─────────────────────────────────────────────────────────────────────
-const NUMERIC_TYPES      = ['Short', 'Integer', 'Long', 'Float', 'Double', 'Decimal'];
+const NUMERIC_TYPES      = ['Byte', 'Short', 'Integer', 'Long', 'Float', 'Double', 'Decimal'];
 const TEMPORAL_TYPES     = ['Date', 'Timestamp'];
-const ID_TYPES           = ['String', 'Short', 'Integer', 'Long']; // no Boolean (only 2 groups), no Float (fractional IDs), no Date
-const CATEGORICAL_TYPES  = ['String', 'Boolean', 'Short', 'Integer', 'Long']; // classification target
-const FEATURE_TYPES      = ['String', 'Short', 'Integer', 'Long', 'Float', 'Double', 'Decimal', 'Boolean', 'Date', 'Timestamp']; // any primitive trainable as feature; excludes Object/Array/Binary
+const ID_TYPES           = ['String', 'Byte', 'Short', 'Integer', 'Long']; // no Boolean (only 2 groups), no Float (fractional IDs), no Date
+const CATEGORICAL_TYPES  = ['String', 'Boolean', 'Byte', 'Short', 'Integer', 'Long']; // classification target
+const FEATURE_TYPES      = ['String', 'Byte', 'Short', 'Integer', 'Long', 'Float', 'Double', 'Decimal', 'Boolean', 'Date', 'Timestamp']; // any primitive trainable as feature; excludes Map/Array/Struct/Binary
 
 const TYPE_NOT_SUPPORTED_MSG = 'Column may not be selected because the column type is not supported.';
 const ROLE_CONFLICT_MSG       = 'Column already used by another role.';

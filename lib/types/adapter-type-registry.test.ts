@@ -4,7 +4,42 @@ import {
   hasAdapterRegistry,
   inferTypeStrict,
   inferSchemaFromRows,
+  REGISTRY,
 } from './adapter-type-registry';
+import { getBaseType, isDatasetAllowed } from './base-types';
+
+// ─────────────────────────────────────────────────────────────────────
+// Emit-vocabulary guard — the adapter registry is the typed-source
+// ingestion engine, so it must ONLY ever emit DATASET column types:
+// never an ontology-only type (GeoPoint/Geoshape/Vector/Attachment/…) or
+// a non-catalog value (UUID/Enum). Adding a geo/ontology/unknown type to
+// any adapter map fails this test.
+// ─────────────────────────────────────────────────────────────────────
+describe('registry emits dataset-only vocabulary', () => {
+  it('every adapter map value is a recognised, dataset-allowed type', () => {
+    const offenders: string[] = [];
+    for (const [adapter, map] of Object.entries(REGISTRY)) {
+      const values = [
+        ...Object.values(map.exact),
+        ...(map.patterns ?? []).map((p) => p.type),
+      ];
+      for (const v of values) {
+        const ok = getBaseType(v) !== undefined && isDatasetAllowed(v);
+        if (!ok) offenders.push(`${adapter}:${v}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('geo / uuid / enum source types ingest as dataset vocabulary, not ontology types', () => {
+    expect(resolveAdapterType('postgres', 'postgres:point')).toBe('String');
+    expect(resolveAdapterType('postgres', 'postgres:geometry')).toBe('String');
+    expect(resolveAdapterType('postgres', 'postgres:uuid')).toBe('String');
+    expect(resolveAdapterType('mysql', 'mysql:enum')).toBe('String');
+    expect(resolveAdapterType('mysql', "mysql:enum('a','b')")).toBe('String');
+    expect(resolveAdapterType('sqlserver', 'sqlserver:uniqueidentifier')).toBe('String');
+  });
+});
 
 // ─────────────────────────────────────────────────────────────────────
 // Capa 1 — resolveAdapterType
@@ -49,7 +84,7 @@ describe('resolveAdapterType', () => {
     it('maps structured types', () => {
       expect(r('json')).toBe('Object');
       expect(r('jsonb')).toBe('Object');
-      expect(r('uuid')).toBe('UUID');
+      expect(r('uuid')).toBe('String'); // geo/uuid ingest as dataset vocabulary
       expect(r('bytea')).toBe('Binary');
     });
 
@@ -94,7 +129,7 @@ describe('resolveAdapterType', () => {
       expect(r('varchar')).toBe('String');
       expect(r('datetime')).toBe('Timestamp');
       expect(r('json')).toBe('Object');
-      expect(r('enum')).toBe('Enum');
+      expect(r('enum')).toBe('String'); // Enum retired → String
     });
 
     it('handles parametric patterns', () => {
@@ -120,7 +155,7 @@ describe('resolveAdapterType', () => {
     it('maps standard types', () => {
       expect(r('int')).toBe('Integer');
       expect(r('datetime2')).toBe('Timestamp');
-      expect(r('uniqueidentifier')).toBe('UUID');
+      expect(r('uniqueidentifier')).toBe('String'); // UUID → String (dataset vocabulary)
       expect(r('money')).toBe('Decimal');
     });
   });

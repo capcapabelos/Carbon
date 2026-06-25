@@ -33,7 +33,7 @@ const POSTGRES: AdapterTypeMap = {
     'numeric': 'Decimal', 'decimal': 'Decimal', 'money': 'Decimal',
     'character varying': 'String', 'varchar': 'String', 'text': 'String',
     'char': 'String', 'character': 'String', 'citext': 'String', 'name': 'String',
-    'uuid': 'UUID',
+    'uuid': 'String',
     'date': 'Date',
     'time': 'Time', 'time without time zone': 'Time', 'time with time zone': 'Time',
     'timestamp': 'Timestamp', 'timestamptz': 'Timestamp',
@@ -41,8 +41,10 @@ const POSTGRES: AdapterTypeMap = {
     'json': 'Object', 'jsonb': 'Object',
     'bytea': 'Binary',
     'interval': 'String',
-    'point': 'GeoPoint', 'geometry': 'Geometry', 'geography': 'Geometry',
-    'polygon': 'Geometry', 'linestring': 'Geometry',
+    // Geo types ingest as String (physical) — geographic meaning is a
+    // Map / ontology-layer concern, not a dataset column type.
+    'point': 'String', 'geometry': 'String', 'geography': 'String',
+    'polygon': 'String', 'linestring': 'String',
   },
   patterns: [
     { test: /^character varying\(\d+\)$/, type: 'String' },
@@ -64,21 +66,21 @@ const MYSQL: AdapterTypeMap = {
     'tinyint(1)': 'Boolean',
     'char': 'String', 'varchar': 'String',
     'tinytext': 'String', 'text': 'String', 'mediumtext': 'String', 'longtext': 'String',
-    'enum': 'Enum', 'set': 'String',
+    'enum': 'String', 'set': 'String',
     'date': 'Date', 'time': 'Time',
     'datetime': 'Timestamp', 'timestamp': 'Timestamp',
     'year': 'Integer',
     'binary': 'Binary', 'varbinary': 'Binary',
     'tinyblob': 'Binary', 'blob': 'Binary', 'mediumblob': 'Binary', 'longblob': 'Binary',
     'json': 'Object',
-    'geometry': 'Geometry', 'point': 'GeoPoint',
-    'polygon': 'Geometry', 'linestring': 'Geometry',
+    'geometry': 'String', 'point': 'String',
+    'polygon': 'String', 'linestring': 'String',
   },
   patterns: [
     { test: /^varchar\(\d+\)$/, type: 'String' },
     { test: /^char\(\d+\)$/, type: 'String' },
     { test: /^decimal\(\d+,\s*\d+\)$/, type: 'Decimal' },
-    { test: /^enum\(.*\)$/, type: 'Enum' },
+    { test: /^enum\(.*\)$/, type: 'String' },
     { test: /^int\(\d+\)$/, type: 'Integer' },
     { test: /^bigint\(\d+\)$/, type: 'Long' },
     { test: /^tinyint\(\d+\)$/, type: 'Short' },
@@ -99,9 +101,9 @@ const SQLSERVER: AdapterTypeMap = {
     'datetime': 'Timestamp', 'datetime2': 'Timestamp',
     'smalldatetime': 'Timestamp', 'datetimeoffset': 'Timestamp',
     'binary': 'Binary', 'varbinary': 'Binary', 'image': 'Binary',
-    'uniqueidentifier': 'UUID',
+    'uniqueidentifier': 'String',
     'xml': 'String',
-    'geography': 'Geometry', 'geometry': 'Geometry',
+    'geography': 'String', 'geometry': 'String',
   },
   patterns: [
     { test: /^varchar\(\d+\)$/, type: 'String' },
@@ -125,7 +127,7 @@ const ORACLE: AdapterTypeMap = {
     'timestamp': 'Timestamp', 'timestamp(6)': 'Timestamp',
     'timestamp with time zone': 'Timestamp', 'timestamp with local time zone': 'Timestamp',
     'blob': 'Binary', 'raw': 'Binary', 'long raw': 'Binary',
-    'sdo_geometry': 'Geometry',
+    'sdo_geometry': 'String',
     'xmltype': 'String',
     'rowid': 'String', 'urowid': 'String',
   },
@@ -175,7 +177,7 @@ export type AdapterName =
   | 'dynamodb' | 'cosmosdb' | 'excel' | 'hubspot'
   | 'woocommerce' | 'shopify' | 'generic';
 
-const REGISTRY: Record<string, AdapterTypeMap> = {
+export const REGISTRY: Record<string, AdapterTypeMap> = {
   postgres: POSTGRES,
   postgresql: POSTGRES,
   mysql: MYSQL,
