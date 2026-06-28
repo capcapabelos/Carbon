@@ -79,3 +79,12 @@ autogluon.timeseries==1.4.0
 # KernelExplainer to produce per-feature contributions. ~500KB dep,
 # numpy + scipy already pulled by sklearn / pandas above.
 shap==0.48.0
+
+# Stage 0a (lakehouse dual-write) — Iceberg writer behind the /lakehouse/sync
+# endpoint (app/lakehouse/*, app/routers/lakehouse.py). s3fs handles the
+# path-style Supabase S3 endpoint; sql-postgres backs the persistent catalog.
+# No [pyarrow] extra — pyarrow is already pinned above (18.1.0). Pin pyiceberg
+# exactly once the first py3.12 deploy confirms the pyiceberg↔pyarrow combo.
+# (Local spike deps — duckdb, python-dotenv, sql-sqlite — live in
+#  scripts/requirements-spike.txt, not here.)
+pyiceberg[s3fs,sql-postgres]>=0.8,<1.0
