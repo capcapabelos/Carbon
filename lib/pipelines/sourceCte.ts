@@ -23,8 +23,8 @@ export const SQL_CAST: Record<string, string> = {
   // String-ish (Identity types compatGroup='string')
   String: 'text', Text: 'text', Enum: 'text',
   Email: 'text', URL: 'text', Phone: 'text', UUID: 'uuid',
-  // Numeric
-  Short: 'smallint', Integer: 'int', Long: 'bigint',
+  // Numeric (Byte has no Postgres int1 — smallint is the narrowest fit)
+  Byte: 'smallint', Short: 'smallint', Integer: 'int', Long: 'bigint',
   Float: 'real',     Double: 'double precision', Decimal: 'numeric',
   // Boolean
   Boolean: 'boolean',
@@ -38,7 +38,9 @@ export const SQL_CAST: Record<string, string> = {
   TimeSeries: 'jsonb',
 };
 
-export const JSONB_BASE_TYPES = new Set(['Object', 'Array', 'Vector']);
+// Structured dataset types projected as raw JSONB (no scalar cast).
+// Map is the dynamic key/value dataset type; Object is Struct.
+export const JSONB_BASE_TYPES = new Set(['Object', 'Map', 'Array', 'Vector']);
 
 export function projectionForColumn(col: SchemaColumn): string {
   const ident = `"${col.name.replace(/"/g, '""')}"`;

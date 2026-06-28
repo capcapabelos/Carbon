@@ -13,7 +13,7 @@ import React, { useState, useCallback, useMemo, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom';
 import styles from './modelmanager.module.css';
 import sp from './sharedproperty.module.css';
-import { renderIconByName, renderDataTypeIcon, BASE_TYPES } from './objecttype/IconColorPicker';
+import { renderIconByName, renderDataTypeIcon, getOntologyTypes, isArrayAllowed } from './objecttype/IconColorPicker';
 import { getTypeLabel } from '@/lib/types/base-types';
 import ProjectLocationPicker, { type LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
@@ -144,7 +144,7 @@ export default function CreateSharedPropertyWizard({ userId, onClose, onComplete
         aliases: aliases.split(',').map(a => a.trim()).filter(Boolean),
         apiName: (apiName.trim() || toApiName(name)),
       },
-      configuration: { baseType, allowMultiple, visibility, requireValues },
+      configuration: { baseType, allowMultiple: allowMultiple && isArrayAllowed(baseType), visibility, requireValues },
       saveLocation,
     });
   }, [isLast, currentIdx, canCreate, submitting, name, description, aliases, apiName, baseType, allowMultiple, visibility, requireValues, saveLocation, onComplete, markDone]);
@@ -273,7 +273,7 @@ export default function CreateSharedPropertyWizard({ userId, onClose, onComplete
                         <div className={sp.dropdown}>
                           {(() => {
                             let lastGroup = '';
-                            return BASE_TYPES.map(bt => {
+                            return getOntologyTypes().map(bt => {
                               const showGroup = bt.group !== lastGroup;
                               lastGroup = bt.group;
                               return (
@@ -304,7 +304,7 @@ export default function CreateSharedPropertyWizard({ userId, onClose, onComplete
                           <Help text="Let this shared property hold a list of values rather than a single one." />
                         </div>
                       </div>
-                      <button type="button" className={`${sp.toggle} ${allowMultiple ? sp.toggleOn : ''}`} onClick={() => setAllowMultiple(v => !v)} aria-pressed={allowMultiple} aria-label="Allow multiple">
+                      <button type="button" className={`${sp.toggle} ${allowMultiple && isArrayAllowed(baseType) ? sp.toggleOn : ''}`} onClick={() => { if (isArrayAllowed(baseType)) setAllowMultiple(v => !v); }} disabled={!isArrayAllowed(baseType)} title={isArrayAllowed(baseType) ? undefined : 'Vector and Time series cannot be lists'} aria-pressed={allowMultiple && isArrayAllowed(baseType)} aria-label="Allow multiple">
                         <span className={sp.toggleThumb} />
                       </button>
                     </div>

@@ -86,6 +86,7 @@ export default function DataSourceStep({ value, onChange, showTip, onDismissTip,
           title="Select a data source"
           confirmLabel="Select"
           selectableTypes={['dataset']}
+          blockNonOntologyDatasets
           onConfirm={handleConfirm}
           onClose={() => setShowBrowser(false)}
         />

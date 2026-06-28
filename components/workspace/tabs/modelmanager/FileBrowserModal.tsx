@@ -65,6 +65,11 @@ interface FileBrowserModalProps {
    *  signals (BaseAdapter subclass, publish() call, or a framework
    *  import). The badge is a hint only — selection is NOT gated. */
   scanContent?: 'adapter';
+  /** When true, datasets whose schema holds a column that is not a valid
+   *  ontology property type (Map / Array / Binary) are rendered non-
+   *  selectable — they cannot back an object type. Off for every other
+   *  picker (those datasets are valid sources elsewhere). */
+  blockNonOntologyDatasets?: boolean;
   onConfirm: (items: BrowsedItem[]) => void;
   onClose: () => void;
 }
@@ -180,8 +185,11 @@ function adapterGateTooltip(_result: AdapterScanResult | undefined, scanning: bo
 // COMPONENT
 // ============================================================================
 
+const NON_BACKABLE_TOOLTIP =
+  "This dataset has Map, Array, or Binary columns, which can't be ontology properties — so it can't back an object type.";
+
 export default function FileBrowserModal({
-  userId, mode, title, confirmLabel, disabled, selectableTypes, excludeIds, initialSelection, scanContent, onConfirm, onClose,
+  userId, mode, title, confirmLabel, disabled, selectableTypes, excludeIds, initialSelection, scanContent, blockNonOntologyDatasets, onConfirm, onClose,
 }: FileBrowserModalProps) {
   const selectable = selectableTypes || ['dataset', 'file', 'page'];
   const defaultTitle = mode === 'single' ? 'Select a data source' : 'Select data sources';
@@ -209,6 +217,12 @@ export default function FileBrowserModal({
   const [selected, setSelected] = useState<Map<string, BrowsedItem>>(
     () => new Map((initialSelection || []).map(i => [i.id, i]))
   );
+
+  // Ontology-backable gate (blockNonOntologyDatasets): ids of datasets
+  // that can't back an object type (Map/Array/Binary columns) + the ids
+  // already resolved, so each is POSTed at most once.
+  const [nonBackable, setNonBackable] = useState<Set<string>>(() => new Set());
+  const [backableChecked, setBackableChecked] = useState<Set<string>>(() => new Set());
 
   // ════════════════════════════════════════════════════════════════════
   // ADAPTER-SCAN LAYER (scanContent === 'adapter')
@@ -430,6 +444,51 @@ export default function FileBrowserModal({
   // eslint-disable-next-line react-hooks/exhaustive-deps -- adapterScans/Scanning are intentionally derived
   }, [scanContent, isInSearch, files, searchResults]);
 
+  // When gating object-type backing, resolve which visible datasets hold
+  // Map/Array/Binary columns (non-ontology) so their rows can be disabled.
+  // Batched POST; each candidate id checked once. Fails open (rows stay
+  // selectable) — the create flow's materialiser still drops non-ontology
+  // columns, so this gate is a UX guard, not the integrity backstop.
+  useEffect(() => {
+    if (!blockNonOntologyDatasets) return;
+    const ids: string[] = [];
+    const add = (id?: string | null) => { if (id) ids.push(id); };
+    if (isInSearch) {
+      for (const r of searchResults) if (r.type === 'dataset') add(r.id);
+    } else {
+      for (const f of files) if (f.type === 'dataset') {
+        const m = (f as any).metadata;
+        add(f.id); add(f.source_id); add(m?.datasetId); add(m?.dataset_id);
+      }
+    }
+    const toCheck = [...new Set(ids)].filter((id) => !backableChecked.has(id));
+    if (toCheck.length === 0) return;
+
+    setBackableChecked((prev) => {
+      const next = new Set(prev);
+      for (const id of toCheck) next.add(id);
+      return next;
+    });
+
+    fetch('/api/datasets/ontology-backable', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: toCheck }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const blocked: string[] = Array.isArray(data?.nonBackable) ? data.nonBackable : [];
+        if (blocked.length === 0) return;
+        setNonBackable((prev) => {
+          const next = new Set(prev);
+          for (const id of blocked) next.add(id);
+          return next;
+        });
+      })
+      .catch(() => { /* fail open — leave rows selectable */ });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- backableChecked/nonBackable are intentionally derived
+  }, [blockNonOntologyDatasets, isInSearch, files, searchResults]);
+
   // ── Navigation ──
   const openProject = (p: ProjectItem) => {
     setNavProjectId(p.id); setNavProjectName(p.name); setFolderStack([]);
@@ -607,9 +666,12 @@ export default function FileBrowserModal({
                 const isUnreadyNotebook =
                   scanContent === 'adapter' && r.type === 'notebook'
                     && adapterScans.get(r.id)?.status !== 'ready';
+                const isNonBackableDataset =
+                  blockNonOntologyDatasets === true && r.type === 'dataset' && nonBackable.has(r.id);
                 const isDisabled = r.type === 'project'
                   || (!canSelect && r.type !== 'folder')
-                  || isUnreadyNotebook;
+                  || isUnreadyNotebook
+                  || isNonBackableDataset;
 
                 const row = (
                   <div
@@ -678,6 +740,20 @@ export default function FileBrowserModal({
                     </Tooltip>
                   );
                 }
+                if (isNonBackableDataset) {
+                  return (
+                    <Tooltip
+                      key={r.id}
+                      content={NON_BACKABLE_TOOLTIP}
+                      placement="left"
+                      maxWidth={300}
+                      gap={10}
+                      wrapperStyle={{ display: 'block' }}
+                    >
+                      {row}
+                    </Tooltip>
+                  );
+                }
                 return <React.Fragment key={r.id}>{row}</React.Fragment>;
               })
             )
@@ -715,7 +791,13 @@ export default function FileBrowserModal({
                 const isUnreadyNotebook =
                   scanContent === 'adapter' && f.type === 'notebook'
                     && adapterScans.get(f.id)?.status !== 'ready';
-                const isDisabled = (!isFolder && !canSelect) || isExcluded || isUnreadyNotebook;
+                const isNonBackableDataset =
+                  blockNonOntologyDatasets === true && f.type === 'dataset'
+                    && (nonBackable.has(f.id)
+                        || (f.source_id ? nonBackable.has(f.source_id) : false)
+                        || (fMeta?.datasetId ? nonBackable.has(fMeta.datasetId) : false)
+                        || (fMeta?.dataset_id ? nonBackable.has(fMeta.dataset_id) : false));
+                const isDisabled = (!isFolder && !canSelect) || isExcluded || isUnreadyNotebook || isNonBackableDataset;
 
                 const row = (
                   <div
@@ -747,7 +829,7 @@ export default function FileBrowserModal({
                           />
                         )}
                       </span>
-                      <span className={styles.fbRowType}>{isExcluded ? 'Already linked' : typeLabel(f.type)}</span>
+                      <span className={styles.fbRowType}>{isExcluded ? 'Already linked' : isNonBackableDataset ? 'Not supported for object types' : typeLabel(f.type)}</span>
                     </div>
                     {isFolder && (
                       <svg width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="var(--ws-text-quaternary)" strokeWidth="1.5">
@@ -767,6 +849,20 @@ export default function FileBrowserModal({
                     <Tooltip
                       key={f.id}
                       content={adapterGateTooltip(adapterScans.get(f.id), adapterScanning.has(f.id))}
+                      placement="left"
+                      maxWidth={300}
+                      gap={10}
+                      wrapperStyle={{ display: 'block' }}
+                    >
+                      {row}
+                    </Tooltip>
+                  );
+                }
+                if (isNonBackableDataset) {
+                  return (
+                    <Tooltip
+                      key={f.id}
+                      content={NON_BACKABLE_TOOLTIP}
                       placement="left"
                       maxWidth={300}
                       gap={10}

@@ -24,6 +24,7 @@ from .pg import AsyncPgClient, create_pg_pool
 from .routers import deploy as deploy_router
 from .routers import import_headless as import_headless_router
 from .routers import jobs as jobs_router
+from .routers import lakehouse as lakehouse_router
 from .routers import llm as llm_router
 from .routers import materialize as materialize_router
 from .routers import predict as predict_router
@@ -399,6 +400,7 @@ app.include_router(predict_router.router)
 app.include_router(deploy_router.router)
 app.include_router(llm_router.router)
 app.include_router(import_headless_router.router)
+app.include_router(lakehouse_router.router)
 
 
 @app.get("/metrics")

@@ -380,6 +380,7 @@ export function PipelineOutputObjectTypeDetail({ output, onBack }: Props) {
             return (
               <div key={col.name} className={styles.propertyRow}>
                 <BaseTypePicker
+                  domain="ontology"
                   currentType={effectiveType}
                   onChange={(next) => setTypeOverride(col.name, next)}
                 />
@@ -428,6 +429,7 @@ export function PipelineOutputObjectTypeDetail({ output, onBack }: Props) {
             return (
               <div key={`added-${idx}`} className={styles.propertyRow}>
                 <BaseTypePicker
+                  domain="ontology"
                   currentType={a.type}
                   onChange={(next) => updateAddedColumn(idx, { type: next })}
                 />

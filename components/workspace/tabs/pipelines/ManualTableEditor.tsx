@@ -12,7 +12,7 @@ import { useUser } from '@clerk/nextjs';
 import { renderIconByName, renderDataTypeIcon } from '../modelmanager/objecttype/IconColorPicker';
 import FileBrowserModal, { type BrowsedItem } from '../modelmanager/FileBrowserModal';
 import { useDarkMode } from '@/context/DarkModeContext';
-import { BASE_TYPES, getTypeLabel } from '@/lib/types/base-types';
+import { DATASET_TYPES, getTypeLabel } from '@/lib/types/base-types';
 
 export interface ManualColumn {
   id: string;
@@ -427,7 +427,7 @@ export default function ManualTableEditor({ onClose, onApply, initial }: Props) 
                         <>
                           <div style={{ position: 'fixed', inset: 0, zIndex: 4 }} onClick={() => setTypeMenuColId(null)} />
                           <div style={S.typeMenu}>
-                            {BASE_TYPES.map((t) => (
+                            {DATASET_TYPES.map((t) => (
                               <div
                                 key={t.value}
                                 title={t.description}

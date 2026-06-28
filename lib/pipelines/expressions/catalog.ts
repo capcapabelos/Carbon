@@ -113,13 +113,18 @@ const DATE_PARTS = [
   { value: 'dayofweek',  label: 'Day of week' },
 ];
 
-// Mirrors BASE_TYPES so cast targets stay aligned with the Foundry-
-// strict set. Listed inline (not derived) so the catalog stays a pure
-// data file with no cross-package imports.
+// The castable scalar subset of the dataset types — every type a value
+// can be cast TO in an expression (structured/blob/geo types are not
+// scalar cast targets). Listed inline (not derived) so the catalog stays
+// a pure data file with no cross-package imports; keep in sync with the
+// numeric + scalar groups of DATASET_TYPES (lib/types/base-types.ts).
 const CAST_TARGETS = [
   { value: 'String',    label: 'String' },
+  { value: 'Byte',      label: 'Byte' },
+  { value: 'Short',     label: 'Short' },
   { value: 'Integer',   label: 'Integer' },
   { value: 'Long',      label: 'Long' },
+  { value: 'Float',     label: 'Float' },
   { value: 'Double',    label: 'Double' },
   { value: 'Decimal',   label: 'Decimal' },
   { value: 'Boolean',   label: 'Boolean' },

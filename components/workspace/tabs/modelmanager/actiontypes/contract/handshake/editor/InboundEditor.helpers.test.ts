@@ -81,9 +81,9 @@ describe('inferOtDataType', () => {
   });
 
   it.each([
-    ['mock:email',      'Email'],
-    ['mock:url',        'URL'],
-    ['mock:phoneNumber', 'Phone'],
+    ['mock:email',      'String'],
+    ['mock:url',        'String'],
+    ['mock:phoneNumber', 'String'],
     ['mock:checkbox',   'Boolean'],
     ['mock:boolean',    'Boolean'],
     ['mock:number',     'Double'],
@@ -96,7 +96,7 @@ describe('inferOtDataType', () => {
     ['mock:time',       'Time'],
     ['mock:attachment', 'Attachment'],
     ['mock:media',      'Attachment'],
-    ['mock:singleSelect', 'Enum'],
+    ['mock:singleSelect', 'String'],
     ['mock:json',       'Object'],
     ['mock:object',     'Object'],
     ['mock:array',      'Array'],
@@ -129,7 +129,7 @@ describe('defaultInboundBinding', () => {
   });
 
   it('auto-infers otDataType from serviceNativeType', () => {
-    expect(defaultInboundBinding({ serviceNativeType: 'mock:email' }).otDataType).toBe('Email');
+    expect(defaultInboundBinding({ serviceNativeType: 'mock:email' }).otDataType).toBe('String');
   });
 
   it('explicit otDataType override beats auto-infer', () => {
@@ -173,7 +173,7 @@ describe('addInboundBinding', () => {
       serviceNativeType: 'mock:email',
     });
     expect(next[0].serviceField).toBe('Email');
-    expect(next[0].otDataType).toBe('Email');
+    expect(next[0].otDataType).toBe('String');
   });
 });
 
@@ -242,7 +242,7 @@ describe('updateServiceFieldWithAutoType', () => {
     const next = updateServiceFieldWithAutoType(cur, 'a', 'NewField', 'mock:email');
     expect(next[0].serviceField).toBe('NewField');
     expect(next[0].serviceNativeType).toBe('mock:email');
-    expect(next[0].otDataType).toBe('Email');  // auto-inferred from new nativeType
+    expect(next[0].otDataType).toBe('String');  // auto-inferred from new nativeType (email → String)
   });
 
   it('preserves user-overridden otDataType', () => {
@@ -384,7 +384,7 @@ describe('setNormalization', () => {
     });
     const next = setNormalization(cur, 'normalize_email');
     expect(next.otProperty).toBe('x');
-    expect(next.otDataType).toBe('Email');
+    expect(next.otDataType).toBe('String');
     expect(next.serviceNativeType).toBe('mock:email');
   });
 });
@@ -404,7 +404,7 @@ describe('CRUD composability', () => {
       b.id === 'a' ? setNormalization(b, 'lower') : b,
     );
     expect(bindings[0].normalization).toEqual({ operator: 'lower' });
-    expect(bindings[0].otDataType).toBe('Email');  // auto-inferred
+    expect(bindings[0].otDataType).toBe('String');  // auto-inferred (email → String)
     expect(validateInboundBindings(bindings)).toEqual([]);
   });
 

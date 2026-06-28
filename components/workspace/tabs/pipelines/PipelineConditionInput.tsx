@@ -30,7 +30,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { createPortal } from 'react-dom';
 import { Calendar as CalendarIcon, ChevronDown, ChevronLeft, ChevronRight, MinusCircle, Plus, Trash2 } from 'lucide-react';
 import {
-  BASE_TYPES,
+  DATASET_TYPES,
   getBaseType,
   getCompatGroup,
   getDefaultValueForBaseType,
@@ -579,7 +579,7 @@ function ValueTab({
   // display with a calendar pop-out instead.
   if (typeLocked) {
     const compatGroup = getBaseType(baseType)?.compatGroup;
-    const peers = BASE_TYPES.filter((bt) => bt.compatGroup === compatGroup);
+    const peers = DATASET_TYPES.filter((bt) => bt.compatGroup === compatGroup);
     const isComplex = baseType === 'Array' || baseType === 'Object';
     if (isComplex) {
       // Locked complex type (Array / Object): the type is fixed, so the
@@ -1661,10 +1661,10 @@ function TypeSelector({
   // precedence over `restrictToCompatGroup` (group filter).
   const groupedTypes = useMemo(() => {
     const types = restrictToTypes
-      ? BASE_TYPES.filter((bt) => restrictToTypes.includes(bt.value))
+      ? DATASET_TYPES.filter((bt) => restrictToTypes.includes(bt.value))
       : restrictToCompatGroup
-      ? BASE_TYPES.filter((bt) => bt.compatGroup === restrictToCompatGroup)
-      : BASE_TYPES;
+      ? DATASET_TYPES.filter((bt) => bt.compatGroup === restrictToCompatGroup)
+      : DATASET_TYPES;
     const order: string[] = [];
     const byGroup = new Map<string, BaseTypeEntry[]>();
     for (const bt of types) {

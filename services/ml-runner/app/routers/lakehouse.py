@@ -1,0 +1,95 @@
+"""POST /lakehouse/sync — publish a dataset as an Iceberg snapshot (Stage 0a).
+
+The Node iceberg-sync-worker resolves BASE_TYPE → Iceberg type (the single
+source of truth in lib/types/iceberg-types.ts) and POSTs the resolved schema
+here. We read the rows and write a full-overwrite Iceberg snapshot. This
+service holds no BASE_TYPES knowledge — it's a dumb executor.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, ConfigDict, Field
+
+from ..auth import require_token
+from ..lakehouse.health import check_health
+from ..lakehouse.sync_service import run_lakehouse_sync
+from ..pg import AsyncPgClient
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+
+class LakehouseField(BaseModel):
+    name: str
+    type: str  # resolved Iceberg type token, e.g. 'string', 'long', 'timestamptz'
+    nullable: bool = True
+
+
+class LakehouseSyncRequest(BaseModel):
+    # Accept the wire key `schema` while exposing it as `columns` internally
+    # (avoids shadowing pydantic's schema machinery).
+    model_config = ConfigDict(populate_by_name=True)
+
+    dataset_id: str
+    namespace: str = "datasets"
+    columns: list[LakehouseField] = Field(alias="schema", min_length=1)
+
+
+class LakehouseSyncResponse(BaseModel):
+    identifier: str
+    rows: int
+    snapshot_id: int | None
+    location: str
+    size_bytes: int
+
+
+@router.post(
+    "/lakehouse/sync",
+    dependencies=[Depends(require_token)],
+    response_model=LakehouseSyncResponse,
+)
+async def post_lakehouse_sync(
+    body: LakehouseSyncRequest, request: Request
+) -> LakehouseSyncResponse:
+    pg: AsyncPgClient | None = request.app.state.pg
+    if pg is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="postgres_unavailable",
+        )
+
+    fields = [c.model_dump() for c in body.columns]
+
+    try:
+        result = await run_lakehouse_sync(pg, body.namespace, body.dataset_id, fields)
+    except RuntimeError as err:
+        # Misconfiguration (missing LAKEHOUSE_* env / catalog).
+        logger.error("lakehouse sync config error: %s", err)
+        raise HTTPException(status_code=500, detail=str(err)) from err
+    except Exception as err:  # noqa: BLE001 — surface a clean 500 to the worker
+        logger.exception("lakehouse sync failed", extra={"dataset_id": body.dataset_id})
+        raise HTTPException(status_code=500, detail=f"lakehouse_sync_failed: {err}") from err
+
+    return LakehouseSyncResponse(
+        identifier=result.identifier,
+        rows=result.rows,
+        snapshot_id=result.snapshot_id,
+        location=result.location,
+        size_bytes=result.size_bytes,
+    )
+
+
+@router.get("/lakehouse/health", dependencies=[Depends(require_token)])
+async def get_lakehouse_health() -> dict:
+    """Diagnose catalog connectivity + bucket writability without a commit.
+
+    Returns {ok, catalog:{ok,...}, storage:{ok,...}}. The catalog probe also
+    creates pyiceberg's metadata tables on first call, verifying the
+    iceberg_catalog role's CREATE privilege.
+    """
+    return await asyncio.to_thread(check_health)

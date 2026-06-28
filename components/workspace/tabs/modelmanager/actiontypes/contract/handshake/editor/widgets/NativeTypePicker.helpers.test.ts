@@ -151,9 +151,9 @@ describe('candidatesForCanonical with airtableHandshakeAdapter', () => {
     expect(keys).toContain('airtable:multipleCollaborators');
   });
 
-  it('String canonical → singleLineText is the default first', () => {
+  it('String canonical → multilineText is the default first', () => {
     const out = candidatesForCanonical(airtableHandshakeAdapter, 'String');
-    expect(out[0].nativeType).toBe('airtable:singleLineText');
+    expect(out[0].nativeType).toBe('airtable:multilineText');
   });
 
   it('Vector canonical (no Airtable native) → []', () => {
@@ -197,7 +197,7 @@ describe('isAmbiguousCanonical', () => {
 
 describe('canonicalForNativeType', () => {
   it('resolves canonical via the adapter', () => {
-    expect(canonicalForNativeType(airtableHandshakeAdapter, 'airtable:email')).toBe('Email');
+    expect(canonicalForNativeType(airtableHandshakeAdapter, 'airtable:email')).toBe('String');
     expect(canonicalForNativeType(airtableHandshakeAdapter, 'airtable:multipleSelects')).toBe('Array');
   });
 

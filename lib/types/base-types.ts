@@ -8,13 +8,25 @@
 // normalizeDbType, dataset ingestion, and any future type logic.
 //
 // Each base type has:
-//   - value:        canonical name (display + storage key)
-//   - group:        visual grouping in dropdowns
-//   - compatGroup:  types within the same group are interchangeable
-//   - icon:         Blueprint icon name (from IconColorPicker BP map)
-//   - color:        default color for rendering
-//   - description:  short human-readable hint
-//   - deprecated:   hide from selectors; kept for legacy lookup only
+//   - value:          canonical name (display + storage key)
+//   - group:          visual grouping in dropdowns
+//   - compatGroup:    types within the same group are interchangeable
+//   - icon:           Blueprint icon name (from IconColorPicker BP map)
+//   - color:          default color for rendering
+//   - description:    short human-readable hint
+//   - deprecated:     hide from selectors; kept for legacy lookup only
+//   - datasetAllowed: valid as a physical dataset column type (default true)
+//   - ontologyAllowed:valid as an object-type property type (default true)
+//   - arrayAllowed:   may be array-wrapped / allow_multiple (default true)
+//
+// TWO UNIVERSES — dataset (physical column) types and ontology (object-
+// type property) types are DIFFERENT sets. Map/Array/Binary are dataset-
+// only; GeoPoint/Geoshape/Vector/TimeSeries/Attachment/MediaReference are
+// ontology-only; the primitives + Struct are shared. Pickers iterate
+// getDatasetTypes() / getOntologyTypes(), NEVER the raw catalog. Lookups
+// (getBaseType/getCompatGroup/getTypeMeta) still resolve the FULL union
+// (active + legacy) so persisted + SQL-compiler-internal tags never fall
+// back.
 
 export interface BaseTypeEntry {
   value: string;
@@ -34,9 +46,20 @@ export interface BaseTypeEntry {
    *  (override or upstream) base type can't be persisted as an
    *  ontology property — Foundry surfaces these with a warning
    *  "Property type X is not supported by ontology". Defaults to
-   *  true (most primitives are valid). Structured / blob / geo /
-   *  vector / time-series types all set this to false. */
+   *  true. The ontology layer drops Map / Array / Binary (dataset-
+   *  only physical shapes). Read via isOntologyAllowed /
+   *  getOntologyTypes. */
   ontologyAllowed?: boolean;
+  /** False ⇒ NOT a valid dataset (physical column) type. The dataset
+   *  layer drops the ontology-only semantic types (GeoPoint, Geoshape,
+   *  Vector, TimeSeries, Attachment, MediaReference) — they are authored
+   *  only on object-type properties, never produced as a dataset column.
+   *  Defaults to true. Read via isDatasetAllowed / getDatasetTypes. */
+  datasetAllowed?: boolean;
+  /** False ⇒ this type cannot be array-wrapped (allow_multiple). Every
+   *  base type may be a list EXCEPT Vector, Time series, and Array
+   *  itself. Defaults to true. Read via isArrayAllowed. */
+  arrayAllowed?: boolean;
 }
 
 // ── Canonical base types ────────────────────────────────────────
@@ -47,16 +70,16 @@ export interface BaseTypeEntry {
 // without per-component work.
 //
 // Notes on the catalog:
-//   - 'Object' surfaces under the label 'Struct' (structured data). The
-//     canonical value stays 'Object' because it is load-bearing across
-//     the SQL compiler, the expressions catalog, and persisted schemas;
-//     only the display name changed.
-//   - Array & Binary are demoted to LEGACY_BASE_TYPES: still recognised
-//     for legacy data and the compiler's internal tags, but no longer
-//     offered as standalone picks.
-//   - TimeSeries, Attachment, MediaReference are first-class file/series
-//     types. GeoPoint is the Node-specific lat/lng type so synced geo
-//     columns persist as ontology properties and map.
+//   - 'Object' surfaces under the label 'Struct'. The canonical value
+//     stays 'Object' (load-bearing across the SQL compiler, expressions
+//     catalog, persisted schemas). It is a SHARED type — valid in both
+//     datasets and the ontology.
+//   - Map, Array, Binary live in EXTENDED_BASE_TYPES as DATASET-only
+//     active types (no ontology equivalent). Vector + Geoshape live there
+//     as ONTOLOGY-only active types.
+//   - TimeSeries, Attachment, MediaReference, GeoPoint are ONTOLOGY-only
+//     (datasetAllowed:false) — authored on object-type properties, never
+//     produced as a dataset column.
 
 // Every base type renders in one neutral gray — type icons are monochrome
 // platform-wide. Recolor all of them by changing this single value.
@@ -90,18 +113,41 @@ export const BASE_TYPES: BaseTypeEntry[] = [
   // ── Structured ── (canonical value stays 'Object' — load-bearing
   // across the SQL compiler, expressions catalog, and persisted schemas
   // — but surfaces under the user-facing label 'Struct')
-  { value: 'Object', label: 'Struct', group: 'Structured', compatGroup: 'json', icon: 'curly-braces', color: BASE_TYPE_COLOR, description: 'Structured data (object / map / struct)', ontologyAllowed: false },
+  { value: 'Object', label: 'Struct', group: 'Structured', compatGroup: 'json', icon: 'curly-braces', color: BASE_TYPE_COLOR, description: 'Multi-field structured data (struct)', ontologyAllowed: true },
 
-  // ── Geospatial ── (Node-specific — a first-class lat/lng type so
-  // synced geo columns persist + map)
-  { value: 'GeoPoint',      group: 'Geospatial',   compatGroup: 'geo',      icon: 'globe',             color: BASE_TYPE_COLOR, description: 'Latitude / longitude pair' },
+  // ── Geospatial ── (ONTOLOGY-only — authored on object-type properties,
+  // never produced as a dataset column)
+  { value: 'GeoPoint',      group: 'Geospatial',   compatGroup: 'geo',      icon: 'globe',             color: BASE_TYPE_COLOR, description: 'Latitude / longitude pair', datasetAllowed: false },
 
-  // ── Series ──
-  { value: 'TimeSeries', label: 'Time series', group: 'Series', compatGroup: 'series', icon: 'timeline-line-chart', color: BASE_TYPE_COLOR, description: 'Stored historic time values' },
+  // ── Series ── (ONTOLOGY-only; cannot be array-wrapped)
+  { value: 'TimeSeries', label: 'Time series', group: 'Series', compatGroup: 'series', icon: 'timeline-line-chart', color: BASE_TYPE_COLOR, description: 'Stored historic time values', datasetAllowed: false, arrayAllowed: false },
 
-  // ── Files ──
-  { value: 'Attachment',     group: 'Files',       compatGroup: 'attachment', icon: 'document',        color: BASE_TYPE_COLOR, description: 'Uploaded file' },
-  { value: 'MediaReference', label: 'Media reference', group: 'Files', compatGroup: 'media', icon: 'media', color: BASE_TYPE_COLOR, description: 'File contained in a media set' },
+  // ── Files ── (ONTOLOGY-only)
+  { value: 'Attachment',     group: 'Files',       compatGroup: 'attachment', icon: 'document',        color: BASE_TYPE_COLOR, description: 'Uploaded file', datasetAllowed: false },
+  { value: 'MediaReference', label: 'Media reference', group: 'Files', compatGroup: 'media', icon: 'media', color: BASE_TYPE_COLOR, description: 'File contained in a media set', datasetAllowed: false },
+];
+
+// ── Extended catalog ────────────────────────────────────────────
+// Active types that are DOMAIN-RESTRICTED — valid in one universe only,
+// so they are NOT part of the legacy `BASE_TYPES` picker list but ARE
+// returned by the domain-scoped accessors getDatasetTypes() /
+// getOntologyTypes(). Kept separate from BASE_TYPES so surfaces that
+// still iterate BASE_TYPES directly (pre-split pickers) are unchanged
+// until they migrate to the accessors.
+//
+//   DATASET-only  : Map, Array, Binary — physical shapes with no ontology
+//                   property equivalent.
+//   ONTOLOGY-only : Vector, Geoshape — semantic types authored only on
+//                   object-type properties.
+//   Byte          : SHARED — a true primitive that was missing from the
+//                   original catalog (it aliased up to Short).
+export const EXTENDED_BASE_TYPES: BaseTypeEntry[] = [
+  { value: 'Byte',     group: 'Numeric',    compatGroup: 'numeric', icon: 'numerical',      color: BASE_TYPE_COLOR, description: '8-bit signed integer' },
+  { value: 'Map',      group: 'Structured', compatGroup: 'json',    icon: 'map',            color: BASE_TYPE_COLOR, description: 'Dynamic key / value map', ontologyAllowed: false },
+  { value: 'Array',    group: 'Structured', compatGroup: 'array',   icon: 'array',          color: BASE_TYPE_COLOR, description: 'Ordered list of values', ontologyAllowed: false, arrayAllowed: false },
+  { value: 'Binary',   group: 'Binary',     compatGroup: 'binary',  icon: 'document-code',  color: BASE_TYPE_COLOR, description: 'Raw bytes / blob', ontologyAllowed: false },
+  { value: 'Vector',   group: 'Structured', compatGroup: 'vector',  icon: 'scatter-plot',   color: BASE_TYPE_COLOR, description: 'Embedding for semantic search', datasetAllowed: false, arrayAllowed: false },
+  { value: 'Geoshape', group: 'Geospatial', compatGroup: 'geo',     icon: 'polygon-filter', color: BASE_TYPE_COLOR, description: 'Polygon or line geometry', datasetAllowed: false },
 ];
 
 // Legacy / deprecated types — never surface in selectors. Kept here so
@@ -111,29 +157,27 @@ export const BASE_TYPES: BaseTypeEntry[] = [
 //
 // Email/URL/Phone/UUID/Enum were retired — their aliases resolve to
 // String, and any persisted values fall back to String via the alias
-// path. Text is retained as a recognised long-text canonical. Vector
-// collapses to Array; Geohash/Geometry/Time have no first-class
-// equivalent — store as Object or String. Array & Binary live here
-// (recognised, not offered as picks). Media → MediaReference.
+// path. Text is retained as a recognised long-text canonical.
+// Geohash/Geometry/Time/Media have no first-class equivalent or were
+// superseded (Geohash/Geometry → Geoshape, Media → MediaReference) —
+// recognised for legacy data, never offered as picks. Array, Binary,
+// and Vector are NO LONGER here — they were promoted to active,
+// domain-restricted types in EXTENDED_BASE_TYPES.
 
 export const LEGACY_BASE_TYPES: BaseTypeEntry[] = [
   { value: 'Text',          group: 'String',       compatGroup: 'string',   icon: 'document',       color: BASE_TYPE_COLOR, description: 'Long text / multi-line', deprecated: true },
   { value: 'Time',          group: 'Date & Time',  compatGroup: 'datetime', icon: 'time',           color: BASE_TYPE_COLOR, description: 'Time without date', deprecated: true },
-  // Array & Binary — recognised for legacy data + the SQL compiler's
-  // internal type tags, but no longer offered as standalone picks.
-  { value: 'Array',         group: 'Structured',   compatGroup: 'array',    icon: 'array',          color: BASE_TYPE_COLOR, description: 'Ordered list of values', deprecated: true, ontologyAllowed: false },
-  { value: 'Binary',        group: 'Binary',       compatGroup: 'binary',   icon: 'document-code',  color: BASE_TYPE_COLOR, description: 'Raw bytes / blob', deprecated: true, ontologyAllowed: false },
   { value: 'Geohash',       group: 'Geospatial',   compatGroup: 'geo',      icon: 'heatmap',        color: BASE_TYPE_COLOR, description: 'Geohash-encoded location', deprecated: true, ontologyAllowed: false },
   { value: 'Geometry',      group: 'Geospatial',   compatGroup: 'geo',      icon: 'path',           color: BASE_TYPE_COLOR, description: 'Polygon, line, or point', deprecated: true, ontologyAllowed: false },
-  { value: 'Vector',        group: 'Structured',   compatGroup: 'array',    icon: 'scatter-plot',   color: BASE_TYPE_COLOR, description: 'Embedding / numeric array', deprecated: true, ontologyAllowed: false },
   { value: 'Media',         group: 'Files',        compatGroup: 'media',    icon: 'media',          color: BASE_TYPE_COLOR, description: 'Image, video, or audio (superseded by MediaReference)', deprecated: true, ontologyAllowed: false },
 ];
 
 // ── Lookup helpers ─────────────────────────────────────────────
 
 const _byValue = new Map<string, BaseTypeEntry>();
-for (const bt of BASE_TYPES)         _byValue.set(bt.value, bt);
-for (const bt of LEGACY_BASE_TYPES)  _byValue.set(bt.value, bt);
+for (const bt of BASE_TYPES)          _byValue.set(bt.value, bt);
+for (const bt of EXTENDED_BASE_TYPES) _byValue.set(bt.value, bt);
+for (const bt of LEGACY_BASE_TYPES)   _byValue.set(bt.value, bt);
 
 /** Get a base type entry by its canonical value. Case-sensitive. */
 export function getBaseType(value: string): BaseTypeEntry | undefined {
@@ -155,6 +199,7 @@ export function getCompatGroup(type: string): string {
  *  Boolean / Date / Timestamp / …) renders directly. */
 export function getDefaultValueForBaseType(baseType: string): string {
   switch (baseType) {
+    case 'Byte':
     case 'Short':
     case 'Integer':
     case 'Long':
@@ -244,6 +289,57 @@ export function isOntologyAllowed(type: string): boolean {
   return true;
 }
 
+/** Whether a type can be a PHYSICAL dataset column. Inverse-domain
+ *  counterpart to isOntologyAllowed — false for the ontology-only
+ *  semantic types (GeoPoint, Geoshape, Vector, TimeSeries, Attachment,
+ *  MediaReference). Unknown types default to true (be permissive).
+ *  Aliases resolve through the canonical entry. */
+export function isDatasetAllowed(type: string): boolean {
+  const entry = _byValue.get(type);
+  if (entry) return entry.datasetAllowed !== false;
+  const canonical = ALIAS_TO_CANONICAL[type.toLowerCase()];
+  if (canonical) {
+    const e = _byValue.get(canonical);
+    if (e) return e.datasetAllowed !== false;
+  }
+  return true;
+}
+
+/** Whether a type can be array-wrapped (allow_multiple / list-of).
+ *  False for Vector, Time series, and Array itself. Unknown types
+ *  default to true. Aliases resolve through the canonical entry. */
+export function isArrayAllowed(type: string): boolean {
+  const entry = _byValue.get(type);
+  if (entry) return entry.arrayAllowed !== false;
+  const canonical = ALIAS_TO_CANONICAL[type.toLowerCase()];
+  if (canonical) {
+    const e = _byValue.get(canonical);
+    if (e) return e.arrayAllowed !== false;
+  }
+  return true;
+}
+
+// ── Domain-scoped selectable sets ───────────────────────────────
+// The two universes a base type can live in. Derived once from the
+// ACTIVE catalog (BASE_TYPES + EXTENDED_BASE_TYPES) by domain flag —
+// deprecated / legacy entries never appear. Pickers MUST iterate the
+// accessor for their domain rather than BASE_TYPES:
+//   - dataset column types       → getDatasetTypes()
+//   - object-type property types → getOntologyTypes()
+const _ACTIVE_CATALOG: BaseTypeEntry[] = [...BASE_TYPES, ...EXTENDED_BASE_TYPES];
+
+export const DATASET_TYPES: BaseTypeEntry[] =
+  _ACTIVE_CATALOG.filter((e) => !e.deprecated && e.datasetAllowed !== false);
+
+export const ONTOLOGY_TYPES: BaseTypeEntry[] =
+  _ACTIVE_CATALOG.filter((e) => !e.deprecated && e.ontologyAllowed !== false);
+
+/** Base types selectable as a physical dataset column (15 types). */
+export function getDatasetTypes(): BaseTypeEntry[] { return DATASET_TYPES; }
+
+/** Base types selectable as an object-type property (semantic set). */
+export function getOntologyTypes(): BaseTypeEntry[] { return ONTOLOGY_TYPES; }
+
 const FALLBACK_META = { icon: 'property', color: BASE_TYPE_COLOR };
 
 // ── Alias maps ────────────────────────────────────────────────
@@ -261,7 +357,7 @@ export const ALIAS_TO_CANONICAL: Record<string, string> = {
   float: 'Float', float4: 'Float', real: 'Float',
   double: 'Double', float8: 'Double', 'double precision': 'Double',
   decimal: 'Decimal', numeric: 'Decimal', money: 'Decimal', number: 'Decimal',
-  byte: 'Short',
+  byte: 'Byte',
   // Boolean
   boolean: 'Boolean', bool: 'Boolean', bit: 'Boolean', 'yes/no': 'Boolean',
   // Date & Time
@@ -274,7 +370,7 @@ export const ALIAS_TO_CANONICAL: Record<string, string> = {
   geometry: 'Geometry', geography: 'Geometry', point: 'GeoPoint',
   polygon: 'Geometry', linestring: 'Geometry',
   // Structured
-  json: 'Object', jsonb: 'Object', object: 'Object', map: 'Object',
+  json: 'Object', jsonb: 'Object', object: 'Object', map: 'Map',
   struct: 'Object', record: 'Object',
   array: 'Array', vector: 'Vector',
   // Binary

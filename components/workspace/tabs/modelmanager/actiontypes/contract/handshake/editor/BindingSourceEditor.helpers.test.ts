@@ -52,10 +52,9 @@ describe('UI_BINDING_KINDS', () => {
 // ────────────────────────────────────────────────────────────────────
 
 describe('canonical lists', () => {
-  it('CANONICAL_LITERAL_TYPES has 28 types', () => {
-    expect(CANONICAL_LITERAL_TYPES).toHaveLength(28);
+  it('CANONICAL_LITERAL_TYPES has 23 types', () => {
+    expect(CANONICAL_LITERAL_TYPES).toHaveLength(23);
     expect(CANONICAL_LITERAL_TYPES).toContain('String');
-    expect(CANONICAL_LITERAL_TYPES).toContain('Email');
     expect(CANONICAL_LITERAL_TYPES).toContain('TimeSeries');
     expect(CANONICAL_LITERAL_TYPES).toContain('MediaReference');
   });

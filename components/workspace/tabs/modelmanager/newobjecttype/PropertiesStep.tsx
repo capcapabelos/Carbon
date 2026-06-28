@@ -11,6 +11,7 @@ import React, { useEffect, useCallback, useState } from 'react';
 import styles from '../modelmanager.module.css';
 import type { PropertyDef } from './CreateObjectWizard';
 import { renderDataTypeIcon } from '../objecttype/IconColorPicker';
+import { getOntologyTypes, getTypeLabel, normalizeDbType } from '@/lib/types/base-types';
 import { PkBadge, TitleBadge, RoleTooltip, formatTypeLabel } from '../objecttype/PropertyRoleBadges';
 
 // ============================================================================
@@ -28,43 +29,6 @@ interface PropertiesStepProps {
 // ============================================================================
 // FRIENDLY TYPE MAPPING
 // ============================================================================
-
-const FRIENDLY_TYPES: Record<string, { label: string; icon: string }> = {
-  text: { label: 'Text', icon: 'Aa' },
-  varchar: { label: 'Text', icon: 'Aa' },
-  char: { label: 'Text', icon: 'Aa' },
-  string: { label: 'Text', icon: 'Aa' },
-  uuid: { label: 'Unique ID', icon: '#' },
-  integer: { label: 'Number', icon: '123' },
-  int: { label: 'Number', icon: '123' },
-  bigint: { label: 'Number', icon: '123' },
-  smallint: { label: 'Number', icon: '123' },
-  float: { label: 'Decimal', icon: '1.2' },
-  double: { label: 'Decimal', icon: '1.2' },
-  decimal: { label: 'Decimal', icon: '1.2' },
-  numeric: { label: 'Decimal', icon: '1.2' },
-  number: { label: 'Number', icon: '123' },
-  money: { label: 'Currency', icon: '€' },
-  boolean: { label: 'Yes/No', icon: '◉' },
-  bool: { label: 'Yes/No', icon: '◉' },
-  date: { label: 'Date', icon: '📅' },
-  timestamp: { label: 'Date & time', icon: '📅' },
-  timestamptz: { label: 'Date & time', icon: '📅' },
-  datetime: { label: 'Date & time', icon: '📅' },
-  time: { label: 'Time', icon: '⏰' },
-  email: { label: 'Email', icon: '@' },
-  url: { label: 'URL', icon: '🔗' },
-  json: { label: 'Data', icon: '{}' },
-  jsonb: { label: 'Data', icon: '{}' },
-  array: { label: 'List', icon: '[]' },
-  object: { label: 'Object', icon: '{}' },
-  unknown: { label: 'Text', icon: 'Aa' },
-};
-
-function getFriendlyType(rawType: string): { label: string; icon: string } {
-  const lower = rawType.toLowerCase().replace(/\(.*\)/, '').trim();
-  return FRIENDLY_TYPES[lower] || FRIENDLY_TYPES.unknown;
-}
 
 function humanizeName(colName: string): string {
   return colName
@@ -119,7 +83,7 @@ function autoDetectRoles(columns: { name: string; type: string; isPrimaryKey?: b
 // AVAILABLE TYPES FOR MANUAL ADD
 // ============================================================================
 
-const MANUAL_TYPES = ['Text', 'Number', 'Decimal', 'Yes/No', 'Date', 'Date & time', 'Email', 'URL', 'Data'];
+// Manual-add types come from the canonical ontology set (getOntologyTypes).
 
 // ============================================================================
 // COMPONENT
@@ -134,7 +98,7 @@ export default function PropertiesStep({
 
   // ── Manual add state ──
   const [newColName, setNewColName] = useState('');
-  const [newColType, setNewColType] = useState('Text');
+  const [newColType, setNewColType] = useState('String');
 
   // ── Fetch real schema from API ──
   useEffect(() => {
@@ -157,8 +121,8 @@ export default function PropertiesStep({
           setSchemaUnavailable(true);
           // Create default ID + Name properties for the user
           onChange([
-            { columnName: 'id', displayName: 'ID', type: 'Text', rawType: 'text', enabled: true, role: 'primary' },
-            { columnName: 'name', displayName: 'Name', type: 'Text', rawType: 'text', enabled: true, role: 'title' },
+            { columnName: 'id', displayName: 'ID', type: 'String', rawType: 'text', enabled: true, role: 'primary' },
+            { columnName: 'name', displayName: 'Name', type: 'String', rawType: 'text', enabled: true, role: 'title' },
           ]);
           setInitialized(true);
           return;
@@ -169,8 +133,8 @@ export default function PropertiesStep({
         if (columns.length === 0) {
           setSchemaUnavailable(true);
           onChange([
-            { columnName: 'id', displayName: 'ID', type: 'Text', rawType: 'text', enabled: true, role: 'primary' },
-            { columnName: 'name', displayName: 'Name', type: 'Text', rawType: 'text', enabled: true, role: 'title' },
+            { columnName: 'id', displayName: 'ID', type: 'String', rawType: 'text', enabled: true, role: 'primary' },
+            { columnName: 'name', displayName: 'Name', type: 'String', rawType: 'text', enabled: true, role: 'title' },
           ]);
           setInitialized(true);
           return;
@@ -181,7 +145,7 @@ export default function PropertiesStep({
         const props: PropertyDef[] = columns.map(col => ({
           columnName: col.name,
           displayName: humanizeName(col.name),
-          type: getFriendlyType(col.type).label,
+          type: normalizeDbType(col.type),
           rawType: col.type,
           enabled: true,
           role: col.name === roles.primaryKey ? 'primary' as const
@@ -196,8 +160,8 @@ export default function PropertiesStep({
           console.error('[PropertiesStep] Schema fetch error:', err);
           setSchemaUnavailable(true);
           onChange([
-            { columnName: 'id', displayName: 'ID', type: 'Text', rawType: 'text', enabled: true, role: 'primary' },
-            { columnName: 'name', displayName: 'Name', type: 'Text', rawType: 'text', enabled: true, role: 'title' },
+            { columnName: 'id', displayName: 'ID', type: 'String', rawType: 'text', enabled: true, role: 'primary' },
+            { columnName: 'name', displayName: 'Name', type: 'String', rawType: 'text', enabled: true, role: 'title' },
           ]);
           setInitialized(true);
         }
@@ -336,7 +300,7 @@ export default function PropertiesStep({
                       {renderDataTypeIcon(prop.type, 13)}
                     </span>
                   </RoleTooltip>
-                  {prop.type}
+                  {getTypeLabel(prop.type)}
                 </span>
               </div>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -393,7 +357,7 @@ export default function PropertiesStep({
               color: 'var(--ws-text)',
             }}
           >
-            {MANUAL_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+            {getOntologyTypes().map(bt => <option key={bt.value} value={bt.value}>{bt.label ?? bt.value}</option>)}
           </select>
           <button
             onClick={addManualProperty}
