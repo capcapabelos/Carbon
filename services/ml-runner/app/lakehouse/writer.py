@@ -138,12 +138,9 @@ def build_catalog(config: dict[str, str]) -> Any:
             s3c = dict(ck.get("s3") or {})
             s3c.setdefault("addressing_style", "path")
             ck["s3"] = s3c
-            # botocore >=1.36 adds a proactive CRC32 checksum via
-            # Content-Encoding: aws-chunked, which S3-compatible stores
-            # (Supabase/R2/MinIO) reject ("must have required property 'Body'").
-            # Only emit checksums when the operation actually requires them.
-            ck.setdefault("request_checksum_calculation", "when_required")
-            ck.setdefault("response_checksum_validation", "when_required")
+            # NB: the botocore checksum fix is NOT here — config_kwargs doesn't
+            # reach the checksum resolver (confirmed: apache/iceberg-python#1546).
+            # It's applied via env vars in app/lakehouse/__init__.py.
             kwargs["config_kwargs"] = ck
             return _orig_init(self, *args, **kwargs)
 
