@@ -25,7 +25,7 @@ import { IntegrationRegistry, IntegrationDefinition } from './lib/registry';
 import ConnectionOverview from '@/components/sources/ConnectionOverview';
 import type { ConnectedSource } from '@/components/sources/ConnectionOverview';
 import SourcesList from '@/components/sources/SourcesList';
-import NewSourceSelector from '@/components/sources/NewSourceSelector';
+import NewSourceSelector, { getProtocolLabel } from '@/components/sources/NewSourceSelector';
 import { PlusIcon } from '@/components/sources/Icons';
 import SourceSetupWizard from '@/components/sources/newsource/SourceSetupWizard';
 import type { SourceConfig } from '@/components/sources/newsource/SourceSetupWizard';
@@ -206,37 +206,40 @@ export default function IntegracionesClient({
     supabase: statusData.supabase, dynamodb: statusData.dynamodb, sqlserver: statusData.sqlserver,
     hubspot: statusData.hubspot,
     excel: statusData.excel, azure: statusData.azure,
+    s3: statusData.s3, snowflake: statusData.snowflake,
+    hbase: statusData.hbase, kafka: statusData.kafka,
+    jdbc: statusData.jdbc, restapi: statusData.restapi,
   }), [statusData]);
 
   const connectedSources: ConnectedSource[] = useMemo(() => {
-    const sources: ConnectedSource[] = [];
+    const rows: (ConnectedSource & { _ts: number })[] = [];
     IntegrationRegistry.getAll().forEach(integration => {
       const status = statusMap[integration.id as keyof typeof statusMap];
       if (status?.connected === 'connected') {
         const connectionTypeMap: Record<string, string> = { webhook: 'Webhook Worker', polling: 'Polling Worker', hybrid: 'Hybrid Worker' };
-        const protocolMap: Record<string, string> = {
-          oracle: 'Oracle (JDBC)', mysql: 'MySQL (JDBC)', postgresql: 'PostgreSQL (JDBC)',
-          supabase: 'Supabase (REST)', sqlserver: 'SQL Server (JDBC)', dynamodb: 'DynamoDB (AWS SDK)',
-          microsoft: 'Microsoft 365 (OAuth)', calendar: 'Google Calendar (OAuth)',
-          shopify: 'Shopify (OAuth)', hubspot: 'HubSpot (API)',
-          excel: 'Microsoft Excel (OAuth/API)', azure: 'Microsoft Azure (OAuth/API)',
-        };
+        // Protocol label follows the curated catalog convention (NewSourceSelector):
+        // parenthesis only where it adds signal, suppressed otherwise.
+        const protoLabel = getProtocolLabel(integration);
         const credId = status.credentialId;
-        sources.push({
+        rows.push({
           id: `${integration.id}-${credId || 'default'}`,
           integrationId: integration.id,
           name: `Data Connection — ${integration.name}`,
           logo: integration.logo,
-          type: protocolMap[integration.id] || integration.name,
+          type: protoLabel ? `${integration.name} (${protoLabel})` : integration.name,
           syncCount: credId ? (syncCounts[credId] || 0) : 0,
           connectionType: connectionTypeMap[integration.type] || 'Worker',
           credentialId: credId,
           isFavorite: false,
           trashed: credId ? trashedCredentialIds.has(credId) : false,
+          // credential.updated_at — most recent connect bubbles to the top of
+          // "Recientes" so a just-created source isn't hidden past the cap.
+          _ts: status.lastUsed ? new Date(status.lastUsed).getTime() : 0,
         });
       }
     });
-    return sources;
+    rows.sort((a, b) => b._ts - a._ts);
+    return rows.map(({ _ts, ...s }) => s);
   }, [statusMap, syncCounts, trashedCredentialIds]);
 
   // ============================================================================
@@ -329,7 +332,13 @@ export default function IntegracionesClient({
 
   const handleSetupComplete = useCallback((config: SourceConfig) => {
     setSourceConfig(config); setOauthConnected(false); setResumeWizardStep(undefined);
-    setExistingCredentialId(null);
+    // The wizard already created the credential + source file (verified OR
+    // unverified). Treat the new source as existing so the detail view uses
+    // that credentialId directly — it loads the source-file metadata (incl. the
+    // `unverified` flag that drives Explore's empty state) and skips a
+    // redundant re-connect. Land on Explore, as before.
+    setExistingCredentialId(config.credentialId || null);
+    setDetailInitialTab(config.credentialId ? 'explore' : null);
     const integration = IntegrationRegistry.getAll().find(i => i.id === config.integrationId);
     if (integration) setSelectedIntegration(integration);
     previousViewRef.current = 'overview';

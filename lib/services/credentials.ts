@@ -9,6 +9,9 @@
 
 import crypto from 'crypto';
 import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
+// Real service-role client (BYPASSES RLS) — only for worker contexts where no
+// Clerk request scope exists. `supabaseAdmin` above is actually the RLS client.
+import supabaseServiceRole from '@/lib/db/client';
 
 export type ServiceCredentials = Record<string, any>;
 
@@ -78,5 +81,32 @@ export async function loadServiceCredentials(
       error:  `Failed to decrypt credentials: ${e?.message ?? 'unknown error'}`,
       status: 500,
     };
+  }
+}
+
+/**
+ * Service-role variant for WORKER contexts (no Clerk request → no RLS JWT).
+ * Bypasses RLS via the admin client, so callers MUST already have established
+ * the credential belongs to the job's workspace before invoking.
+ */
+export async function loadServiceCredentialsAdmin(
+  credentialId: string,
+  serviceType:  string,
+): Promise<LoadCredentialsResult | LoadCredentialsError> {
+  const { data, error } = await supabaseServiceRole
+    .from('user_credentials')
+    .select('id, service_type, encrypted_data')
+    .eq('id', credentialId)
+    .eq('service_type', serviceType)
+    .single();
+
+  if (error || !data) {
+    return { ok: false, error: 'Credential not found', status: 404 };
+  }
+  try {
+    const credentials = decryptCredentialPayload(data.encrypted_data);
+    return { ok: true, credentials };
+  } catch (e: any) {
+    return { ok: false, error: `Failed to decrypt credentials: ${e?.message ?? 'unknown error'}`, status: 500 };
   }
 }

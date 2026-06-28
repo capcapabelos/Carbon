@@ -4,38 +4,72 @@
 import type { ICredentialType, INodeProperties } from '../types';
 
 export const s3CredentialsProperties: INodeProperties[] = [
+  // ── Card: Connection settings ──
   {
-    displayName: 'S3 Endpoint',
+    displayName: 'URL',
+    name: 'url',
+    type: 'string',
+    default: 's3://',
+    placeholder: 's3://',
+    section: 'Connection settings',
+    description: 'URL of the S3 bucket. Data connection supports the s3a protocol. Should contain a trailing slash.',
+  },
+  {
+    displayName: 'S3 endpoint',
     name: 'endpoint',
     type: 'string',
     default: '',
-    placeholder: 'e.g. https://s3.amazonaws.com or https://minio.example.com:9000',
-    description: 'The S3-compatible endpoint URL',
+    placeholder: 's3.amazonaws.com',
+    section: 'Connection settings',
+    description: 'The endpoint to use to access S3.',
   },
   {
     displayName: 'Region',
     name: 'region',
     type: 'string',
     default: 'us-east-1',
-    description: 'The AWS region or region identifier for the S3 service',
+    section: 'Connection settings',
+    description: 'The AWS region to use when configuring AWS services. This is required when using STS roles. Warning: Providing region together with an s3Endpoint also containing the region can cause failures.',
+  },
+
+  // ── Card: Credentials (dynamic — fields depend on the selected method) ──
+  {
+    displayName: 'Credentials',
+    name: 'authMethod',
+    type: 'options',
+    section: 'Credentials',
+    options: [
+      { name: 'None', value: 'none' },
+      { name: 'Access key and secret', value: 'accessKey' },
+      // Not available yet — rendered greyed-out, matching Foundry.
+      { name: 'Cloud identity', value: 'cloudIdentity', disabled: true },
+      { name: 'OpenID Connect', value: 'oidc', disabled: true },
+    ],
+    default: 'none',
+    description: 'How to authenticate against S3.',
   },
   {
-    displayName: 'Access Key ID',
+    displayName: 'Access key ID',
     name: 'accessKeyId',
     type: 'string',
     default: '',
-    required: true,
-    description: 'The access key for authenticating with the S3 service',
+    section: 'Credentials',
+    displayOptions: { show: { authMethod: ['accessKey'] } },
+    description: 'The access key for authenticating with the S3 service.',
   },
   {
-    displayName: 'Secret Access Key',
+    displayName: 'Secret access key',
     name: 'secretAccessKey',
     type: 'string',
     typeOptions: { password: true },
     default: '',
     required: true,
-    description: 'The secret key for authenticating with the S3 service',
+    section: 'Credentials',
+    displayOptions: { show: { authMethod: ['accessKey'] } },
+    description: 'The secret key for authenticating with the S3 service.',
   },
+
+  // ── Advanced (hidden in the source wizard; consumed by canvas executors) ──
   {
     displayName: 'Force Path Style',
     name: 'forcePathStyle',

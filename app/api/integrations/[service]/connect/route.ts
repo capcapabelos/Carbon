@@ -22,6 +22,12 @@ const CREDENTIAL_SERVICES: Record<string, ServiceConfig> = {
   // (removed v6.0: supabase — no longer in sources stack)
   sqlserver:  { name: 'SQL Server',       credentialType: 'microsoftSqlApi', queueName: 'sqlserver-polling' },
   dynamodb:   { name: 'DynamoDB',         credentialType: 'dynamoDBApi',     queueName: 'dynamodb-polling' },
+  hbase:      { name: 'Apache HBase',     credentialType: 'hbase',           queueName: 'hbase-polling' },
+  snowflake:  { name: 'Snowflake',        credentialType: 'snowflake',       queueName: 'snowflake-polling' },
+  s3:         { name: 'Amazon S3',        credentialType: 's3',              queueName: 's3-polling' },
+  kafka:      { name: 'Apache Kafka',     credentialType: 'kafkaSource',     queueName: 'kafka-polling' },
+  jdbc:       { name: 'JDBC',             credentialType: 'jdbc',            queueName: 'jdbc-polling' },
+  restapi:    { name: 'REST API',         credentialType: 'restApi',         queueName: 'restapi-webhooks' },
   
   // ── API Token services ──
   hubspot:    { name: 'HubSpot',          credentialType: 'hubspotAppToken', queueName: 'hubspot-polling' },
@@ -81,6 +87,77 @@ function encryptCredentials(data: Record<string, any>): any {
  */
 function sanitizeCredentials(service: string, credentials: Record<string, any>): void {
   // (removed v6.0: supabase host normalization — no longer in sources stack)
+
+  // Apache HBase — keep the URL scheme on `server` (needed to reach the REST
+  // gateway over http/https); just trim and normalize the port.
+  if (service === 'hbase') {
+    for (const key of Object.keys(credentials)) {
+      if (typeof credentials[key] === 'string') credentials[key] = credentials[key].trim();
+    }
+    if (credentials.server) credentials.server = credentials.server.replace(/\/+$/, '');
+    if (!credentials.port) credentials.port = 8080;
+    credentials.port = parseInt(String(credentials.port), 10) || 8080;
+    return;
+  }
+
+  // Snowflake — trim everything; the account identifier must not carry a scheme.
+  if (service === 'snowflake') {
+    for (const key of Object.keys(credentials)) {
+      if (typeof credentials[key] === 'string') credentials[key] = credentials[key].trim();
+    }
+    if (credentials.account) {
+      credentials.account = credentials.account.replace(/^https?:\/\//, '').replace(/\/+$/, '');
+    }
+    if (!credentials.authMethod) credentials.authMethod = 'basic';
+    return;
+  }
+
+  // Apache Kafka — trim strings + bootstrap server entries; default authMethod.
+  if (service === 'kafka') {
+    for (const key of Object.keys(credentials)) {
+      if (typeof credentials[key] === 'string') credentials[key] = credentials[key].trim();
+    }
+    if (Array.isArray(credentials.bootstrapServers)) {
+      credentials.bootstrapServers = credentials.bootstrapServers
+        .map((s: any) => String(s).trim()).filter(Boolean);
+    }
+    if (!credentials.authMethod) credentials.authMethod = 'none';
+    return;
+  }
+
+  // Amazon S3 — trim strings; keep the s3:// URL scheme intact.
+  if (service === 's3') {
+    for (const key of Object.keys(credentials)) {
+      if (typeof credentials[key] === 'string') credentials[key] = credentials[key].trim();
+    }
+    if (!credentials.authMethod) credentials.authMethod = 'none';
+    if (!credentials.region) credentials.region = 'us-east-1';
+    return;
+  }
+
+  // Generic JDBC — trim the connection URL + driver class; leave the uploaded
+  // driver list (jdbcDrivers / jdbcSelectedDriver) untouched.
+  if (service === 'jdbc') {
+    if (typeof credentials.url === 'string') credentials.url = credentials.url.trim();
+    if (typeof credentials.driverClass === 'string') credentials.driverClass = credentials.driverClass.trim();
+    return;
+  }
+
+  // REST API — domains/secrets are arrays of objects (not flat fields). Trim each
+  // domain base URL and drop entirely-empty domain/secret rows so we never store
+  // half-filled entries.
+  if (service === 'restapi') {
+    if (Array.isArray(credentials.domains)) {
+      credentials.domains = credentials.domains
+        .map((d: any) => ({ ...d, url: typeof d?.url === 'string' ? d.url.trim() : d?.url }))
+        .filter((d: any) => String(d?.url ?? '').trim());
+    }
+    if (Array.isArray(credentials.secrets)) {
+      credentials.secrets = credentials.secrets
+        .filter((s: any) => String(s?.name ?? '').trim() && String(s?.value ?? '').trim());
+    }
+    return;
+  }
 
   // API Token services — just trim whitespace
   if (['hubspot', 'excel', 'azure'].includes(service)) {
@@ -392,6 +469,210 @@ async function testConnection(
       case 'oracle': {
         return { success: true, details: { driverOptional: true } };
       }
+      case 'jdbc': {
+        // The JDBC driver executes inside a JVM that isn't available in this
+        // Node runtime, so we can't open a live connection here. Validate what
+        // we can server-side — the connection-string format, the driver class,
+        // and that at least one driver .jar was uploaded — and defer the live
+        // test to the worker (same convention as oracle/snowflake above).
+        const url = String(credentials.url || '').trim();
+        const driverClass = String(credentials.driverClass || '').trim();
+        const driverCount = Array.isArray(credentials.jdbcDrivers) ? credentials.jdbcDrivers.length : 0;
+        if (!url) return { success: false, error: 'La URL JDBC es requerida.' };
+        if (!/^jdbc:/i.test(url)) return { success: false, error: 'La URL debe empezar por "jdbc:".' };
+        if (!driverClass) return { success: false, error: 'El driver class es requerido.' };
+        if (driverCount === 0) return { success: false, error: 'Debes subir al menos un driver JDBC (.jar).' };
+        return { success: true, details: { driverOptional: true, method: 'jdbc-format' } };
+      }
+      case 'restapi': {
+        // No live probe: domains may require auth or block HEAD, and reachability
+        // is exercised per-webhook at execution time. Validate the config shape —
+        // at least one domain with a base URL.
+        const domains = Array.isArray(credentials.domains) ? credentials.domains : [];
+        const withUrl = domains.filter((d: any) => String(d?.url ?? '').trim());
+        if (withUrl.length === 0) return { success: false, error: 'Configura al menos un dominio con una URL base.' };
+        return { success: true, details: { domains: withUrl.length, method: 'restapi-config' } };
+      }
+      case 'hbase': {
+        // Probe the HBase REST gateway (Stargate) — the cdata JDBC driver itself
+        // isn't available server-side, so we validate the REST endpoint instead.
+        const rawServer = String(credentials.server || '').trim();
+        if (!rawServer) return { success: false, error: 'Server es requerido.' };
+        if (!credentials.user) return { success: false, error: 'User es requerido.' };
+
+        let base = rawServer.replace(/\/+$/, '');
+        if (!/^https?:\/\//i.test(base)) base = `http://${base}`;
+        const u = new URL(base);
+        if (credentials.port) u.port = String(credentials.port);
+        u.pathname = '/version/cluster';
+
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if ((credentials.authScheme || 'Basic') === 'Basic') {
+          headers.Authorization =
+            'Basic ' + Buffer.from(`${credentials.user}:${credentials.password || ''}`).toString('base64');
+        }
+        const res = await fetch(u.toString(), { headers, signal: AbortSignal.timeout(10000) });
+        if (!res.ok) {
+          if (res.status === 401 || res.status === 403) {
+            return { success: false, error: 'Credenciales inválidas para el HBase REST server.' };
+          }
+          return { success: false, error: `HBase REST respondió ${res.status}` };
+        }
+        return { success: true, details: { method: 'hbase-rest' } };
+      }
+      case 'snowflake': {
+        if (!credentials.account) return { success: false, error: 'Account identifier es requerido.' };
+        const method = credentials.authMethod || 'basic';
+        if (method === 'oauth') return { success: false, error: 'External OAuth aún no está disponible.' };
+        if (!credentials.username) return { success: false, error: 'Username es requerido.' };
+        if (method === 'keypair') {
+          if (!credentials.privateKey) return { success: false, error: 'Private Key es requerido.' };
+        } else if (method === 'pat') {
+          if (!credentials.pat) return { success: false, error: 'Programmatic Access Token es requerido.' };
+        } else {
+          if (!credentials.password) return { success: false, error: 'Password es requerido.' };
+        }
+
+        let snowflake: any;
+        try {
+          const mod: any = await import('snowflake-sdk' as string);
+          snowflake = mod?.default || mod;
+        } catch {
+          // Driver not installed → can't verify; don't block (matches oracle).
+          return { success: true, details: { driverOptional: true } };
+        }
+
+        const opts: any = { account: credentials.account, application: 'Node' };
+        if (credentials.username) opts.username = credentials.username;
+        if (credentials.database) opts.database = credentials.database;
+        if (method === 'keypair') {
+          opts.authenticator = 'SNOWFLAKE_JWT';
+          opts.privateKey = credentials.privateKey;
+          if (credentials.privateKeyPassphrase) opts.privateKeyPass = credentials.privateKeyPassphrase;
+        } else if (method === 'pat') {
+          opts.authenticator = 'PROGRAMMATIC_ACCESS_TOKEN';
+          opts.token = credentials.pat;
+        } else {
+          opts.password = credentials.password;
+        }
+
+        const connection = snowflake.createConnection(opts);
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('timeout')), 10000);
+          connection.connect((err: any) => {
+            clearTimeout(timer);
+            if (err) reject(err);
+            else resolve();
+          });
+        });
+        try { connection.destroy(() => {}); } catch { /* noop */ }
+        return { success: true, details: { method: `snowflake-${method}` } };
+      }
+      case 's3': {
+        const method = credentials.authMethod || 'none';
+        if (method === 'cloudIdentity' || method === 'oidc') {
+          return { success: false, error: 'Este método de autenticación aún no está disponible.' };
+        }
+        if (method !== 'accessKey') {
+          // "None" → anonymous access; nothing to verify against.
+          return { success: true, details: { method: 'none' } };
+        }
+        if (!credentials.accessKeyId) return { success: false, error: 'Access key ID es requerido.' };
+        if (!credentials.secretAccessKey) return { success: false, error: 'Secret access key es requerido.' };
+
+        let s3mod: any;
+        try {
+          s3mod = await import('@aws-sdk/client-s3' as string);
+        } catch {
+          return { success: true, details: { driverOptional: true } };
+        }
+
+        let endpoint = (credentials.endpoint || '').trim();
+        if (endpoint && !/^https?:\/\//i.test(endpoint)) endpoint = `https://${endpoint}`;
+
+        const client = new s3mod.S3Client({
+          region: credentials.region || 'us-east-1',
+          ...(endpoint ? { endpoint } : {}),
+          forcePathStyle: !!credentials.forcePathStyle,
+          credentials: { accessKeyId: credentials.accessKeyId, secretAccessKey: credentials.secretAccessKey },
+        });
+
+        const bucket = String(credentials.url || '')
+          .replace(/^s3a?:\/\//i, '').replace(/^\/+/, '').split('/')[0] || '';
+        const op = bucket
+          ? client.send(new s3mod.HeadBucketCommand({ Bucket: bucket }))
+          : client.send(new s3mod.ListBucketsCommand({}));
+        await Promise.race([
+          op,
+          new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 10000)),
+        ]);
+        return { success: true, details: { method: 'accessKey', bucket } };
+      }
+      case 'kafka': {
+        const brokers = (Array.isArray(credentials.bootstrapServers) ? credentials.bootstrapServers : [])
+          .map((s: any) => String(s).trim()).filter(Boolean);
+        if (brokers.length === 0) return { success: false, error: 'Bootstrap servers es requerido.' };
+        const method = credentials.authMethod || 'none';
+        if (method === 'ssl' || method === 'kerberos') {
+          return { success: false, error: 'Este método de autenticación aún no está disponible.' };
+        }
+        if (method === 'basic') {
+          if (!credentials.username) return { success: false, error: 'Username es requerido.' };
+          if (!credentials.password) return { success: false, error: 'Password es requerido.' };
+        }
+        if (method === 'azureAd') {
+          if (!credentials.clientSecret) return { success: false, error: 'Client secret es requerido.' };
+          return { success: true, details: { method: 'azureAd' } };
+        }
+        if (method === 'oauth') {
+          if (!credentials.oauthClientSecret) return { success: false, error: 'Client secret es requerido.' };
+          const tokenUrl = String(credentials.tokenEndpointUri || '').trim();
+          if (!tokenUrl) return { success: true, details: { method: 'oauth' } };
+          const body = new URLSearchParams({
+            grant_type: 'client_credentials',
+            client_id: credentials.oauthClientId || '',
+            client_secret: credentials.oauthClientSecret || '',
+            ...(credentials.scopes ? { scope: credentials.scopes } : {}),
+          });
+          const res = await fetch(tokenUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: body.toString(),
+            signal: AbortSignal.timeout(10000),
+          });
+          if (!res.ok) {
+            const e: any = await res.json().catch(() => ({}));
+            return { success: false, error: `OAuth token error: ${e.error_description || e.error || res.status}` };
+          }
+          return { success: true, details: { method: 'oauth' } };
+        }
+
+        let kafkajs: any;
+        try { kafkajs = await import('kafkajs' as string); }
+        catch { return { success: true, details: { driverOptional: true } }; }
+
+        const opts: any = {
+          clientId: 'node-source', brokers, connectionTimeout: 8000, requestTimeout: 8000,
+          retry: { retries: 0 }, logLevel: 0,
+        };
+        if (method === 'basic') {
+          opts.ssl = true;
+          opts.sasl = { mechanism: 'plain', username: credentials.username, password: credentials.password };
+        }
+        const client = new kafkajs.Kafka(opts);
+        const admin = client.admin();
+        try {
+          await Promise.race([
+            (async () => { await admin.connect(); await admin.listTopics(); })(),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 10000)),
+          ]);
+          try { await admin.disconnect(); } catch { /* noop */ }
+          return { success: true, details: { method } };
+        } catch (e: any) {
+          try { await admin.disconnect(); } catch { /* noop */ }
+          throw e;
+        }
+      }
       default:
         return { success: true, details: { driverOptional: true } };
     }
@@ -455,6 +736,10 @@ export async function POST(
       // an extra path-resolution hop.
       folderPath,
       projectName,
+      // The wizard's "continue without setting valid credentials" path: skip
+      // the connection test and persist the source as UNVERIFIED (no live
+      // preview until real credentials are added).
+      allowUnverified,
     } = body;
 
     if (!projectId) {
@@ -477,13 +762,21 @@ export async function POST(
     sanitizeCredentials(service, credentials);
     console.log(`[API] ${service} connect — after sanitize`);
 
-    // Test connection
-    const testResult = await testConnection(service, credentials);
-    if (!testResult.success) {
-      return NextResponse.json(
-        { success: false, error: `Connection failed: ${testResult.error}` }, 
-        { status: 400 }
-      );
+    // Test connection — unless the user explicitly chose to proceed without
+    // valid credentials. An unverified source is saved as-is: it lives in
+    // Project & Files and can be configured, but has no live preview until
+    // real credentials are added (Explore shows an empty/error state).
+    let unverified = false;
+    if (allowUnverified) {
+      unverified = true;
+    } else {
+      const testResult = await testConnection(service, credentials);
+      if (!testResult.success) {
+        return NextResponse.json(
+          { success: false, error: `Connection failed: ${testResult.error}` },
+          { status: 400 }
+        );
+      }
     }
 
     // Encrypt and save
@@ -530,6 +823,8 @@ export async function POST(
               service,
               credentialId: credential.id,
               connectedAt: new Date().toISOString(),
+              // Saved without a passing connection test → no live preview.
+              unverified,
               // Cached location of this source file in project & files.
               // This is the default `outputFolder` for any sync created from
               // this source — readers should treat the source's parent as the
@@ -587,7 +882,10 @@ export async function POST(
       success: true,
       credentialId: credential.id,
       sourceFileId,
-      message: `${config.name} connected successfully`,
+      unverified,
+      message: unverified
+        ? `${config.name} source created without verified credentials`
+        : `${config.name} connected successfully`,
       ...(discoveryDispatched ? { discovery: 'dispatched' } : {}),
     });
 

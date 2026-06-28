@@ -167,26 +167,28 @@ export default function ConnectionOverview({
               <span className={styles.recentColEdited}>Última edición</span>
               <span className={styles.recentColViewed}>Último acceso</span>
             </div>
-            {recentSources.slice(0, 8).map(source => (
-              <button
-                key={source.id}
-                className={styles.recentTableRow}
-                onClick={() => onSelectSource(source)}
-              >
-                <div className={styles.recentColFile}>
-                  <div className={styles.recentSourceLogo}>
-                    <Image src={source.logo} alt={source.name} fill style={{ objectFit: 'contain', transform: source.id === 'azure' ? 'scale(2.2)' : undefined }} />
+            <div className={styles.recentTableBody}>
+              {recentSources.slice(0, 50).map(source => (
+                <button
+                  key={source.id}
+                  className={styles.recentTableRow}
+                  onClick={() => onSelectSource(source)}
+                >
+                  <div className={styles.recentColFile}>
+                    <div className={styles.recentSourceLogo}>
+                      <Image src={source.logo} alt={source.name} fill style={{ objectFit: 'contain', transform: source.id === 'azure' ? 'scale(2.2)' : undefined }} />
+                    </div>
+                    <div className={styles.recentSourceInfo}>
+                      <span className={styles.recentSourceName}>{source.name}</span>
+                      <span className={styles.recentSourceType}>{source.type}</span>
+                    </div>
                   </div>
-                  <div className={styles.recentSourceInfo}>
-                    <span className={styles.recentSourceName}>{source.name}</span>
-                    <span className={styles.recentSourceType}>{source.type}</span>
-                  </div>
-                </div>
-                <span className={styles.recentColCreator}>—</span>
-                <span className={styles.recentColEdited}>{source.lastEdited || '—'}</span>
-                <span className={styles.recentColViewed}>{source.lastViewed || '—'}</span>
-              </button>
-            ))}
+                  <span className={styles.recentColCreator}>—</span>
+                  <span className={styles.recentColEdited}>{source.lastEdited || '—'}</span>
+                  <span className={styles.recentColViewed}>{source.lastViewed || '—'}</span>
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </div>

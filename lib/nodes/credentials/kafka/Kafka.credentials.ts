@@ -7,7 +7,7 @@ export class Kafka implements ICredentialType {
   displayName = 'Kafka';
   documentationUrl = '';
   authValue = 'kafka';
-  
+
   properties: INodeProperties[] = [
     {
       displayName: 'Client ID',

@@ -21,13 +21,14 @@ import { Worker } from 'bullmq';
 // WEBHOOK WORKERS  (v6.0: Shopify webhook worker removed — no longer in sources stack)
 // ============================================================================
 import { startOutlookWebhookWorker } from '../lib/workers/outlook-webhook-worker';
+import { startRestapiWebhooksWorker } from '../lib/workers/restapi-webhooks-worker';
 
 // ============================================================================
 // POLLING WORKERS (Databases)  (v6.0: Supabase removed — use PostgreSQL adapter directly)
 // ============================================================================
 import {
   createOraclePollingWorker, createMySQLPollingWorker, createPostgreSQLPollingWorker,
-  createSQLServerPollingWorker, createDynamoDBPollingWorker,
+  createSQLServerPollingWorker, createDynamoDBPollingWorker, createS3PollingWorker,
 } from '../lib/workers/polling';
 
 // v4.6: Microsoft services
@@ -137,6 +138,18 @@ import {
 } from '../lib/workers/table-export-worker';
 
 // ============================================================================
+// ICEBERG DUAL-WRITE (Stage 0a) — ledger poller + sync worker (lakehouse)
+// ============================================================================
+import {
+  startIcebergSyncWorker,
+  stopIcebergSyncWorker,
+} from '../lib/workers/iceberg/sync-worker';
+import {
+  startIcebergSyncPoller,
+  closeIcebergSyncPoller,
+} from '../lib/workers/iceberg/sync-poller';
+
+// ============================================================================
 // SCHEDULE RUN WORKER — drives schedule_runs; orchestrates build dispatch
 // ============================================================================
 import {
@@ -147,6 +160,23 @@ import {
   startScheduleUpdatePoller,
   stopScheduleUpdatePoller,
 } from '../lib/workers/schedule/schedule-update-poller';
+
+// ============================================================================
+// CDC SYNC ENGINE — Phase A (BullMQ activation worker: slot/publication +
+// initial snapshot) + Phase B (leader-elected persistent pgoutput WAL tail)
+// ============================================================================
+import {
+  startCdcSyncWorker,
+  stopCdcSyncWorker,
+} from '../lib/workers/cdc-sync-worker';
+import {
+  startCdcManager,
+  stopCdcManager,
+} from '../lib/workers/cdc/cdc-manager';
+import {
+  startCdcPoller,
+  stopCdcPoller,
+} from '../lib/workers/cdc/cdc-poller';
 
 // ============================================================================
 // POLLING SCHEDULER
@@ -185,6 +215,8 @@ const CONFIG = {
   // v4.6: Microsoft polling workers
   ENABLE_EXCEL_POLLING: process.env.ENABLE_EXCEL_POLLING === 'true',
   ENABLE_AZURE_POLLING: process.env.ENABLE_AZURE_POLLING === 'true',
+  // Amazon S3 (object storage → dataset)
+  ENABLE_S3_POLLING: process.env.ENABLE_S3_POLLING === 'true',
 
   // Cloud API workers (ON by default)
   ENABLE_HUBSPOT_WORKER: process.env.ENABLE_HUBSPOT_WORKER !== 'false',
@@ -232,6 +264,14 @@ const CONFIG = {
   // Schedule UPDATE-trigger poller (fires schedules on data commits)
   ENABLE_SCHEDULE_UPDATE_POLLER: process.env.ENABLE_SCHEDULE_UPDATE_POLLER !== 'false',
 
+  // CDC sync engine (activation worker + leader-elected WAL-tail manager)
+  ENABLE_CDC: process.env.ENABLE_CDC !== 'false',
+
+  // Iceberg dual-write (Stage 0a) — OPT-IN. Requires the 20261223 migration,
+  // a writable LAKEHOUSE_CATALOG_URI, the LAKEHOUSE_S3_* env, and ML_RUNNER_URL.
+  ENABLE_ICEBERG_SYNC: process.env.ENABLE_ICEBERG_SYNC === 'true',
+  ICEBERG_SYNC_CRON: process.env.ICEBERG_SYNC_CRON || '* * * * *',
+
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
   POLLING_SCHEDULER_CRON: process.env.POLLING_SCHEDULER_CRON || '* * * * *',
@@ -259,6 +299,8 @@ let mlTrainingWorkerInstance: Worker | null = null;
 let pipelineDeployWorkerInstance: Worker | null = null;
 let tableExportWorkerInstance: Worker | null = null;
 let scheduleRunWorkerInstance: Worker | null = null;
+let cdcSyncWorkerInstance: Worker | null = null;
+let icebergSyncWorkerInstance: Worker | null = null;
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
 
@@ -296,6 +338,7 @@ async function startWorkers(): Promise<void> {
     // ── WEBHOOK WORKERS ── (v6.0: Shopify removed)
     console.log('\n📥 Starting Webhook Workers...');
     workers.push(startOutlookWebhookWorker());
+    workers.push(startRestapiWebhooksWorker());
 
     // ── POLLING WORKERS (Databases) ── (v6.0: Supabase removed)
     console.log('\n🔄 Starting Polling Workers...');
@@ -308,6 +351,9 @@ async function startWorkers(): Promise<void> {
     // v4.6: Microsoft polling workers
     if (CONFIG.ENABLE_EXCEL_POLLING) { const w = createExcelPollingWorker(); w.start(); pollingWorkers.push(w); }
     if (CONFIG.ENABLE_AZURE_POLLING) { const w = createAzurePollingWorker(); w.start(); pollingWorkers.push(w); }
+
+    // Amazon S3 polling worker (object storage → dataset)
+    if (CONFIG.ENABLE_S3_POLLING) { const w = createS3PollingWorker(); w.start(); pollingWorkers.push(w); }
 
     // v5.0: HubSpot ahora vive en el patrón polling unificado (dataset_rows).
     // Honor el flag ENABLE_HUBSPOT_WORKER para no romper deployments existentes.
@@ -455,6 +501,31 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── CDC SYNC ENGINE (activation worker + leader-elected WAL-tail manager) ──
+    if (CONFIG.ENABLE_CDC) {
+      console.log('\n📡 Starting CDC Sync Engine...');
+      try {
+        cdcSyncWorkerInstance = startCdcSyncWorker();
+        startCdcManager();
+        startCdcPoller();
+        workerLogger.info('CDC Sync Engine started (snapshot worker + pgoutput WAL tail + SQL Server/Oracle pollers)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start CDC Sync Engine');
+      }
+    }
+
+    // ── ICEBERG DUAL-WRITE (Stage 0a) ──
+    if (CONFIG.ENABLE_ICEBERG_SYNC) {
+      console.log('\n🧊 Starting Iceberg Dual-Write...');
+      try {
+        icebergSyncWorkerInstance = startIcebergSyncWorker();
+        startIcebergSyncPoller(CONFIG.ICEBERG_SYNC_CRON);
+        workerLogger.info('Iceberg Dual-Write started (commit-ledger poller + sync worker)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start Iceberg Dual-Write');
+      }
+    }
+
     // ── SYSTEM WORKERS ──
     console.log('\n⚙️  Starting System Workers...');
     workers.push(createBusinessProfileWorker());
@@ -588,6 +659,23 @@ async function shutdown(): Promise<void> {
       workerLogger.info('Schedule Update Poller stopped');
     }
 
+    // CDC Sync Engine
+    if (cdcSyncWorkerInstance || CONFIG.ENABLE_CDC) {
+      workerLogger.info('Shutting down CDC Sync Engine...');
+      await stopCdcManager();
+      await stopCdcPoller();
+      if (cdcSyncWorkerInstance) { await stopCdcSyncWorker(cdcSyncWorkerInstance); cdcSyncWorkerInstance = null; }
+      workerLogger.info('CDC Sync Engine stopped');
+    }
+
+    // Iceberg Dual-Write (Stage 0a)
+    if (icebergSyncWorkerInstance || CONFIG.ENABLE_ICEBERG_SYNC) {
+      workerLogger.info('Shutting down Iceberg Dual-Write...');
+      await closeIcebergSyncPoller();
+      if (icebergSyncWorkerInstance) { await stopIcebergSyncWorker(icebergSyncWorkerInstance); icebergSyncWorkerInstance = null; }
+      workerLogger.info('Iceberg Dual-Write stopped');
+    }
+
     // Digital Twin Worker (v8.0)
     if (digitalTwinWorkerInstance) {
       workerLogger.info('Shutting down Digital Twin Worker...');
@@ -664,6 +752,7 @@ console.log(`   - SQL Server: ${CONFIG.ENABLE_SQLSERVER_POLLING ? '✅' : '❌'}
 console.log(`   - DynamoDB:   ${CONFIG.ENABLE_DYNAMODB_POLLING ? '✅' : '❌'}`);
 console.log(`   - Excel:      ${CONFIG.ENABLE_EXCEL_POLLING ? '✅' : '❌'}`);
 console.log(`   - Azure:      ${CONFIG.ENABLE_AZURE_POLLING ? '✅' : '❌'}`);
+console.log(`   - Amazon S3:  ${CONFIG.ENABLE_S3_POLLING ? '✅' : '❌'}`);
 console.log('\nCloud API Workers:');
 console.log(`   - HubSpot:    ${CONFIG.ENABLE_HUBSPOT_WORKER ? '✅' : '❌'}`);
 console.log('\nIntelligence:');

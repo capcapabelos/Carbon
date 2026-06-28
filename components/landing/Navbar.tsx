@@ -4,8 +4,6 @@ import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useUser, SignOutButton } from '@clerk/nextjs'
-import Image from 'next/image'
-import ChamaLogo from '@/components/landing/ChamaLogo'
 
 // ============================================================================
 // EMBEDDED STYLES (hover, media queries, pseudo-elements, keyframes, focus)
@@ -14,18 +12,22 @@ import ChamaLogo from '@/components/landing/ChamaLogo'
 const NAV_STYLES = `
 /* === Variables === */
 :root {
-  --nb-height: 64px;
-  --nb-radius: 999px;
-  --nb-max-w: 900px;
-  --nb-bg: rgba(255,255,255,0.72);
-  --nb-bg-scroll: rgba(255,255,255,0.88);
-  --nb-border: rgba(0,0,0,0.08);
-  --nb-border-scroll: rgba(0,0,0,0.12);
-  --nb-shadow: 0 4px 24px -4px rgba(0,0,0,0.1), 0 0 1px rgba(0,0,0,0.05) inset;
-  --nb-shadow-scroll: 0 8px 32px -4px rgba(0,0,0,0.15), 0 0 1px rgba(0,0,0,0.08) inset;
+  --nb-height: 68px;
+  --nb-radius: 18px;
+  --nb-btn-radius: 10px;
+  --nb-max-w: 1320px;
+  --nb-bg: rgba(255,255,255,0.14);
+  --nb-bg-scroll: rgba(255,255,255,0.45);
+  --nb-border: transparent;
+  --nb-border-scroll: transparent;
+  --nb-shadow: 0 2px 12px -6px rgba(0,0,0,0.08);
+  --nb-shadow-scroll: 0 4px 18px -8px rgba(0,0,0,0.12);
   --nb-text: #1d1d1f;
   --nb-text2: rgba(0,0,0,0.55);
   --nb-text-muted: rgba(0,0,0,0.4);
+  --nb-mark-color: #ffffff;
+  --nb-mark-opacity: 1;
+  --nb-brand-opacity: 0.75;
   --nb-accent: #0071e3;
   --nb-accent-glow: rgba(0,113,227,0.3);
   --nb-cta-bg: linear-gradient(135deg, #0071e3 0%, #0077ED 100%);
@@ -37,12 +39,12 @@ const NAV_STYLES = `
   --nb-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 body[data-theme='dark'] {
-  --nb-bg: rgba(28,28,30,0.72);
-  --nb-bg-scroll: rgba(28,28,30,0.88);
-  --nb-border: rgba(255,255,255,0.08);
-  --nb-border-scroll: rgba(255,255,255,0.12);
-  --nb-shadow: 0 4px 24px -4px rgba(0,0,0,0.3), 0 0 1px rgba(255,255,255,0.1) inset;
-  --nb-shadow-scroll: 0 8px 32px -4px rgba(0,0,0,0.5), 0 0 1px rgba(255,255,255,0.15) inset;
+  --nb-bg: rgba(20,20,22,0.18);
+  --nb-bg-scroll: rgba(20,20,22,0.5);
+  --nb-border: transparent;
+  --nb-border-scroll: transparent;
+  --nb-shadow: 0 2px 12px -6px rgba(0,0,0,0.3);
+  --nb-shadow-scroll: 0 4px 18px -8px rgba(0,0,0,0.45);
   --nb-text: #f5f5f7;
   --nb-text2: rgba(255,255,255,0.55);
   --nb-text-muted: rgba(255,255,255,0.4);
@@ -51,18 +53,36 @@ body[data-theme='dark'] {
   --nb-logout-bg: rgba(255,59,48,0.12);
 }
 .nb-force-dark {
-  --nb-bg: rgba(28,28,30,0.72);
-  --nb-bg-scroll: rgba(28,28,30,0.88);
-  --nb-border: rgba(255,255,255,0.08);
-  --nb-border-scroll: rgba(255,255,255,0.12);
-  --nb-shadow: 0 4px 24px -4px rgba(0,0,0,0.3), 0 0 1px rgba(255,255,255,0.1) inset;
-  --nb-shadow-scroll: 0 8px 32px -4px rgba(0,0,0,0.5), 0 0 1px rgba(255,255,255,0.15) inset;
+  --nb-bg: rgba(20,20,22,0.18);
+  --nb-bg-scroll: rgba(20,20,22,0.5);
+  --nb-border: transparent;
+  --nb-border-scroll: transparent;
+  --nb-shadow: 0 2px 12px -6px rgba(0,0,0,0.3);
+  --nb-shadow-scroll: 0 4px 18px -8px rgba(0,0,0,0.45);
   --nb-text: #f5f5f7;
   --nb-text2: rgba(255,255,255,0.55);
   --nb-text-muted: rgba(255,255,255,0.4);
   --nb-hover-bg: rgba(255,255,255,0.06);
   --nb-active-bg: rgba(255,255,255,0.1);
   --nb-logout-bg: rgba(255,59,48,0.12);
+}
+
+/* Over a light surface the island flips to frosted white with dark text/logo. */
+.nb-on-light {
+  --nb-bg: rgba(255,255,255,0.55);
+  --nb-bg-scroll: rgba(255,255,255,0.72);
+  --nb-border: rgba(0,0,0,0.06);
+  --nb-border-scroll: rgba(0,0,0,0.08);
+  --nb-shadow: 0 2px 12px -6px rgba(0,0,0,0.08);
+  --nb-shadow-scroll: 0 4px 18px -8px rgba(0,0,0,0.12);
+  --nb-text: #1d1d1f;
+  --nb-text2: rgba(0,0,0,0.55);
+  --nb-text-muted: rgba(0,0,0,0.4);
+  --nb-mark-color: #1d1d1f;
+  --nb-brand-opacity: 0.9;
+  --nb-hover-bg: rgba(0,0,0,0.04);
+  --nb-active-bg: rgba(0,0,0,0.07);
+  --nb-logout-bg: rgba(255,59,48,0.1);
 }
 
 /* === Island transitions === */
@@ -79,7 +99,10 @@ body[data-theme='dark'] {
 .nb-container.nb-scrolled { padding: 6px 16px; }
 
 /* === Brand === */
+.nb-brand { opacity: var(--nb-brand-opacity); transition: opacity 0.3s var(--nb-ease); }
 .nb-brand:hover { opacity: 0.85; }
+.nb-brand-icon { transition: color 0.3s var(--nb-ease), opacity 0.3s var(--nb-ease); }
+.nb-brand-logo { transition: color 0.3s var(--nb-ease); }
 
 /* === Nav items === */
 .nb-nav-item {
@@ -126,7 +149,7 @@ body[data-theme='dark'] {
 /* === Toggle === */
 .nb-toggle:hover { background: var(--nb-hover-bg); }
 .nb-toggle .nb-bar {
-  transition: transform 0.3s var(--nb-ease), opacity 0.3s var(--nb-ease), width 0.3s var(--nb-ease);
+  transition: transform 0.3s var(--nb-ease), opacity 0.3s var(--nb-ease), width 0.3s var(--nb-ease), background 0.3s var(--nb-ease);
 }
 .nb-toggle.nb-active .nb-bar:nth-child(1) { transform: translateY(7px) rotate(45deg); }
 .nb-toggle.nb-active .nb-bar:nth-child(2) { opacity: 0; width: 0; }
@@ -233,6 +256,7 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
   const [isLanding, setIsLanding] = useState(false)
+  const [onLight, setOnLight] = useState(false)
 
   useEffect(() => {
     // Only runs client-side; the server render assumes app-domain behaviour
@@ -244,6 +268,34 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
     const h = () => setScrolled(window.scrollY > 20)
     window.addEventListener('scroll', h, { passive: true })
     return () => window.removeEventListener('scroll', h)
+  }, [])
+
+  // Flip the island to its light theme whenever a [data-nav-light] surface
+  // sits behind the navbar band (probed at the island's vertical centre).
+  useEffect(() => {
+    let raf = 0
+    const check = () => {
+      raf = 0
+      const probe = 44
+      const lights = document.querySelectorAll('[data-nav-light]')
+      let over = false
+      for (let i = 0; i < lights.length; i++) {
+        const r = lights[i].getBoundingClientRect()
+        if (r.top <= probe && r.bottom > probe) { over = true; break }
+      }
+      setOnLight(over)
+    }
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(check) }
+    check()
+    // `html, body { height:100%; overflow-x:hidden }` makes the body the scroll
+    // container, so window 'scroll' never fires — capture catches it instead.
+    window.addEventListener('scroll', onScroll, { passive: true, capture: true })
+    window.addEventListener('resize', onScroll)
+    return () => {
+      window.removeEventListener('scroll', onScroll, { capture: true })
+      window.removeEventListener('resize', onScroll)
+      if (raf) cancelAnimationFrame(raf)
+    }
   }, [])
 
   useEffect(() => {
@@ -271,7 +323,7 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
       <style dangerouslySetInnerHTML={{ __html: NAV_STYLES }} />
 
       <header
-        className={`nb-container${scrolled ? ' nb-scrolled' : ''}${forceDark ? ' nb-force-dark' : ''}`}
+        className={`nb-container${scrolled ? ' nb-scrolled' : ''}${forceDark ? ' nb-force-dark' : ''}${onLight ? ' nb-on-light' : ''}`}
         style={{
           position: 'fixed', top: 0, left: 0, right: 0, zIndex: 1000,
           display: 'flex', justifyContent: 'center',
@@ -300,22 +352,33 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
             href="/"
             className="nb-brand"
             onClick={() => setMenuOpen(false)}
+            aria-label="IO"
             style={{
-              display: 'flex', alignItems: 'center', gap: 12,
+              display: 'flex', alignItems: 'center', gap: 4,
               textDecoration: 'none', transition: 'opacity 0.2s',
             }}
           >
-            <div
+            <svg
               className="nb-brand-icon"
+              viewBox="0 0 100 100"
+              aria-hidden="true"
               style={{
-                position: 'relative', width: 36, height: 36,
-                borderRadius: 8, overflow: 'hidden', flexShrink: 0,
+                width: 18, height: 18, flexShrink: 0,
+                color: 'var(--nb-mark-color)',
+                opacity: 'var(--nb-mark-opacity)',
               }}
             >
-              <Image src="/icons/node.png" alt="Node" width={32} height={32} priority
-                style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-            </div>
-            <ChamaLogo className="nb-brand-logo" />
+              <polygon points="100,0 0,100 100,100" fill="currentColor" />
+            </svg>
+            <span
+              className="nb-brand-logo"
+              style={{
+                fontFamily: 'inherit', fontSize: '1.55rem', fontWeight: 700,
+                letterSpacing: '-0.01em', lineHeight: 1, color: 'var(--nb-text)',
+              }}
+            >
+              IO
+            </span>
           </Link>
 
           {/* Desktop Nav */}
@@ -330,7 +393,7 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
                   style={{
                     position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center',
                     height: 44, padding: '0 16px', background: 'transparent',
-                    borderRadius: 'var(--nb-radius)', color: 'var(--nb-text2)',
+                    borderRadius: 'var(--nb-btn-radius)', color: 'var(--nb-text2)',
                     fontFamily: 'inherit', fontSize: '0.95rem', fontWeight: 500,
                     letterSpacing: '0.01em', textDecoration: 'none',
                   }}
@@ -344,7 +407,7 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
                     position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center',
                     gap: 8, height: 48, padding: '0 24px',
                     background: 'var(--nb-cta-bg)', textDecoration: 'none',
-                    borderRadius: 'var(--nb-radius)', color: '#fff',
+                    borderRadius: 'var(--nb-btn-radius)', color: '#fff',
                     fontFamily: 'inherit', fontSize: '0.9rem', fontWeight: 600,
                     letterSpacing: '0.02em', overflow: 'hidden',
                   }}
@@ -365,7 +428,7 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
                   style={{
                     position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center',
                     height: 44, padding: '0 16px', background: 'transparent', border: 'none',
-                    borderRadius: 'var(--nb-radius)', color: 'var(--nb-text2)',
+                    borderRadius: 'var(--nb-btn-radius)', color: 'var(--nb-text2)',
                     fontFamily: 'inherit', fontSize: '0.95rem', fontWeight: 500,
                     letterSpacing: '0.01em', cursor: 'pointer',
                   }}
@@ -378,7 +441,7 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
                     style={{
                       position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center',
                       height: 44, padding: '0 16px', background: 'transparent', border: 'none',
-                      borderRadius: 'var(--nb-radius)', color: 'var(--nb-text-muted)',
+                      borderRadius: 'var(--nb-btn-radius)', color: 'var(--nb-text-muted)',
                       fontFamily: 'inherit', fontSize: '0.95rem', fontWeight: 500,
                       letterSpacing: '0.01em', cursor: 'pointer',
                     }}
@@ -395,7 +458,7 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
                   style={{
                     position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center',
                     height: 44, padding: '0 16px', background: 'transparent', border: 'none',
-                    borderRadius: 'var(--nb-radius)', color: 'var(--nb-text2)',
+                    borderRadius: 'var(--nb-btn-radius)', color: 'var(--nb-text2)',
                     fontFamily: 'inherit', fontSize: '0.95rem', fontWeight: 500,
                     letterSpacing: '0.01em', cursor: 'pointer',
                   }}
@@ -409,7 +472,7 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
                     position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center',
                     gap: 8, height: 48, padding: '0 24px',
                     background: 'var(--nb-cta-bg)', border: 'none',
-                    borderRadius: 'var(--nb-radius)', color: '#fff',
+                    borderRadius: 'var(--nb-btn-radius)', color: '#fff',
                     fontFamily: 'inherit', fontSize: '0.9rem', fontWeight: 600,
                     letterSpacing: '0.02em', cursor: 'pointer', overflow: 'hidden',
                   }}
@@ -429,7 +492,7 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
                   width: 160, height: 40,
                   background: 'linear-gradient(90deg, rgba(0,0,0,0.03) 0%, rgba(0,0,0,0.06) 50%, rgba(0,0,0,0.03) 100%)',
                   backgroundSize: '200% 100%',
-                  borderRadius: 'var(--nb-radius)',
+                  borderRadius: 'var(--nb-btn-radius)',
                 }}
               />
             )}

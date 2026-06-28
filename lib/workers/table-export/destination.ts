@@ -56,6 +56,9 @@ export interface DestinationCredentials {
   clientSecret?: string;
   tenantId?: string;
   driveId?: string;
+  // Apache HBase (REST gateway / Stargate): reuses server + port + user +
+  // password; authScheme selects the gateway auth (Basic by default).
+  authScheme?: string;
 }
 
 /** A bound write transaction. truncate + insert run on a single connection
@@ -74,6 +77,14 @@ export interface DestinationWriter {
   /** Schemaless destinations (e.g. document stores) have no fixed column schema,
    *  so the engine skips strict column-existence + type validation for them. */
   readonly schemaless?: boolean;
+  /** Schemaless writers that still constrain the SOURCE column types they accept
+   *  (e.g. HBase, reached through Foundry's relational CData/JDBC contract:
+   *  Array/Map/Struct and other non-scalar types have no cell representation and
+   *  fail the export). The engine validates mapped source columns against this set
+   *  even though it skips the relational dest-column existence/compat checks.
+   *  Omitted ⇒ no source-type restriction (Cosmos/DynamoDB are true JSON stores
+   *  that accept nested values). */
+  readonly unsupportedSourceTypes?: ReadonlySet<string>;
   connect(): Promise<void>;
   /** Existing columns of the destination table. Empty array ⇒ table not found
    *  (relational writers). Schemaless writers return [] after confirming the
@@ -1728,6 +1739,215 @@ class ExcelDestinationWriter implements DestinationWriter {
   async close(): Promise<void> { /* HTTP — nothing to close */ }
 }
 
+// ── Apache HBase (native REST / Stargate gateway — wide-column, schemaless) ──
+//
+// HBase is a wide-column NoSQL store: rows are addressed by a row key, and cells
+// are grouped into column families and addressed as "family:qualifier", with
+// dynamic per-row qualifiers (no fixed table schema). We don't have the CData
+// JDBC driver (Foundry's path) in this Node runtime — the source already talks to
+// the HBase REST gateway (Stargate) — so this writes via that same REST API. Only
+// the 3 NON-truncating, insert-mode exports apply (full_no_truncate / incremental
+// / incremental_fail_if_not_append — all truncation:'never' + writeMode:'insert'),
+// so truncate()/upsert() are never invoked by the engine (they throw defensively
+// if a truncating/merge mode slips through). A cell write is an UPSERT by (row
+// key, family:qualifier) — idempotent, so a re-export overwrites rather than
+// duplicating. The dataset must map one column to the row key (a destination
+// column named "rowkey"/"row_key"/"row"/"key"); every other mapped column is
+// written as a "family:qualifier" cell (a bare name is placed into the table's
+// first declared column family). Host/port + Basic auth come from the source
+// credential. The HBase namespace is the destination schema ("ns:table" in the
+// table field also works); the UI "database" field is parity-only (ignored here,
+// like DynamoDB's region-from-credential).
+
+// Reserved destination-column names that designate the HBase row key.
+const HBASE_ROW_KEY_NAMES = new Set(['rowkey', 'row_key', 'row', 'key']);
+function isHbaseRowKey(name: string): boolean {
+  return HBASE_ROW_KEY_NAMES.has(String(name).trim().toLowerCase());
+}
+
+// "ns:table" is used verbatim; otherwise a non-default namespace from `schema`
+// is prefixed. 'default'/'public'/'' all mean the default namespace (just table).
+function hbaseTablePath(schema: string, table: string): string {
+  const t = String(table || '').trim();
+  if (t.includes(':')) return t;
+  const ns = String(schema || '').trim();
+  if (ns && !['default', 'public'].includes(ns.toLowerCase())) return `${ns}:${t}`;
+  return t;
+}
+
+function hbaseB64(s: string): string { return Buffer.from(s, 'utf8').toString('base64'); }
+
+// Apache HBase is reached through a relational (CData/JDBC) contract in Foundry,
+// whose supported column types are the scalar JDBC ones — DECIMAL, BIGINT, BINARY,
+// BOOLEAN, SMALLINT, DATE, DOUBLE, FLOAT, INTEGER, VARCHAR, TIMESTAMP. Array, Map
+// and Struct (our Array/Map/Object) — plus our other non-scalar base types — have
+// no JDBC cell representation and fail the export, matching Foundry's documented
+// behaviour. NOTE: BINARY *is* supported (HBase is byte-native), unlike the
+// generic relational unsupported-set, so it's deliberately excluded here. These
+// are canonical base-type names (normalizeDbType output).
+const HBASE_UNSUPPORTED_SOURCE_TYPES: ReadonlySet<string> = new Set([
+  'Object', 'Array', 'Map', 'Vector', 'Geometry', 'Geohash',
+  'GeoPoint', 'TimeSeries', 'Attachment', 'MediaReference', 'Media',
+]);
+
+class HbaseTx implements DestinationTx {
+  constructor(
+    private readonly baseUrl: string,
+    private readonly headers: Record<string, string>,
+    /** column families declared on the table — used to place bare-named cells. */
+    private readonly families: string[],
+  ) {}
+
+  async truncate(): Promise<void> {
+    throw new TableExportError('unsupported_destination', 'Apache HBase has no relational TRUNCATE — use a "Full dataset without truncation" or an incremental export mode.');
+  }
+
+  // The engine never calls this for HBase (the 3 valid modes are writeMode:insert),
+  // but guard it: Merge mode would route here. A cell write is already upsert-by-key.
+  async upsert(): Promise<number> {
+    throw new TableExportError('unsupported_destination', 'Merge export mode is not available for Apache HBase — a cell write is upsert-by-(row key, column) already; use a Full or incremental mode.');
+  }
+
+  // Map a mapped destination column to its HBase cell column ("family:qualifier").
+  // A name already containing ':' is used verbatim; a bare name lands in the
+  // table's first declared column family (or "cf" if none was introspected).
+  private cellColumn(dest: string): string {
+    if (dest.includes(':')) return dest;
+    const family = this.families[0] || 'cf';
+    return `${family}:${dest}`;
+  }
+
+  async insert(schema: string, table: string, columns: string[], rows: unknown[][], batchSize: number): Promise<number> {
+    if (rows.length === 0) return 0;
+    const keyIdx = columns.findIndex(isHbaseRowKey);
+    if (keyIdx < 0) {
+      throw new TableExportError('config_invalid', 'Apache HBase export requires a column mapped to the row key — name the destination column "rowkey".');
+    }
+    const path = hbaseTablePath(schema, table);
+    const writeHeaders = { ...this.headers, 'Content-Type': 'application/json' };
+
+    // Bound the rows per REST request (each row carries up to columns.length-1
+    // cells). The URL row key is a placeholder — the authoritative keys are in the
+    // body; we pass the first row's key so a single-row batch matches exactly.
+    const CHUNK = Math.max(1, Math.min(batchSize || 1000, 1000));
+    let written = 0;
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      const slice = rows.slice(i, i + CHUNK);
+      const Row = slice.map((row) => {
+        const rk = row[keyIdx];
+        if (rk == null || rk === '') {
+          throw new TableExportError('not_null_violation', 'The column mapped to the HBase row key has an empty value — row keys must be non-empty.', [columns[keyIdx]]);
+        }
+        const Cell: { column: string; ['$']: string }[] = [];
+        for (let c = 0; c < columns.length; c += 1) {
+          if (c === keyIdx) continue;
+          const v = row[c];
+          if (v === undefined || v === null) continue; // HBase stores no nulls — skip absent cells
+          Cell.push({ column: hbaseB64(this.cellColumn(columns[c])), $: hbaseB64(typeof v === 'string' ? v : String(v)) });
+        }
+        return { key: hbaseB64(String(rk)), Cell };
+      });
+      const urlKey = encodeURIComponent(String(slice[0][keyIdx]));
+      let res: Response;
+      try {
+        res = await fetch(`${this.baseUrl}/${encodeURI(path)}/${urlKey}`, {
+          method: 'PUT', headers: writeHeaders, body: JSON.stringify({ Row }),
+        });
+      } catch (e: any) {
+        throw new TableExportError('connection_failed', `HBase write network error: ${e?.message ?? e}`);
+      }
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) throw new TableExportError('connection_failed', `HBase REST auth rejected (${res.status}).`);
+        if (res.status === 404) throw new TableExportError('table_not_found', `HBase table "${path}" not found.`);
+        const txt = await res.text().catch(() => '');
+        // 400 = a malformed write (e.g. an unknown column family) → config-level so
+        // the user can fix the mapping; other non-2xx → generic (→ `unknown`).
+        if (res.status === 400) throw new TableExportError('config_invalid', `HBase rejected the write (400): ${String(txt).slice(0, 200)}`);
+        throw new Error(`HBase write failed (${res.status}): ${String(txt).slice(0, 200)}`);
+      }
+      written += slice.length;
+    }
+    return written;
+  }
+
+  // HBase REST puts aren't transactional across rows — nothing to commit/roll
+  // back. Cell writes are idempotent by (row key, column), so a re-run heals a
+  // partially-written export.
+  async commit(): Promise<void> { /* no-op */ }
+  async rollback(): Promise<void> { /* no-op */ }
+}
+
+class HbaseDestinationWriter implements DestinationWriter {
+  readonly schemaless = true;
+  // Schemaless at the destination (no fixed columns), but type-constrained at the
+  // source: the engine rejects non-scalar source columns per Foundry's HBase
+  // CData/JDBC contract (see HBASE_UNSUPPORTED_SOURCE_TYPES).
+  readonly unsupportedSourceTypes = HBASE_UNSUPPORTED_SOURCE_TYPES;
+  private baseUrl = '';
+  private headers: Record<string, string> = {};
+  private families: string[] = [];
+  constructor(private readonly creds: DestinationCredentials) {}
+
+  private buildBase(): string {
+    let base = String(this.creds.server || this.creds.host || '').trim().replace(/\/+$/, '');
+    if (!base) throw new TableExportError('connection_failed', 'Apache HBase requires a REST gateway server URL.');
+    if (!/^https?:\/\//i.test(base)) base = `http://${base}`;
+    const u = new URL(base);
+    if (this.creds.port) u.port = String(this.creds.port);
+    return u.toString().replace(/\/+$/, '');
+  }
+
+  async connect(): Promise<void> {
+    this.baseUrl = this.buildBase();
+    this.headers = { Accept: 'application/json' };
+    const scheme = this.creds.authScheme || 'Basic';
+    const user = this.creds.user || this.creds.username || '';
+    if (scheme === 'Basic' && user) {
+      this.headers.Authorization = 'Basic ' + Buffer.from(`${user}:${this.creds.password || ''}`).toString('base64');
+    }
+    // Liveness: the REST gateway version endpoint (cheap, validates reachability
+    // + auth — the same probe the connect/test route uses).
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}/version/cluster`, { headers: this.headers });
+    } catch (e: any) {
+      throw new TableExportError('connection_failed', `Could not reach the HBase REST gateway: ${e?.message ?? e}`);
+    }
+    if (res.status === 401 || res.status === 403) throw new TableExportError('connection_failed', `HBase REST auth rejected (${res.status}).`);
+    if (!res.ok) throw new TableExportError('connection_failed', `Could not connect to the HBase REST gateway (${res.status}).`);
+  }
+
+  // Schemaless: confirm the table exists + cache its column families (so insert()
+  // can place bare-named cells into a default family), then return [] (the engine
+  // skips column/type validation for schemaless writers).
+  async getColumns(schema: string, table: string): Promise<DestColumn[]> {
+    const path = hbaseTablePath(schema, table);
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}/${encodeURI(path)}/schema`, { headers: this.headers });
+    } catch (e: any) {
+      throw new TableExportError('connection_failed', `Could not reach the HBase REST gateway: ${e?.message ?? e}`);
+    }
+    if (res.status === 404) throw new TableExportError('table_not_found', `HBase table "${path}" does not exist.`);
+    if (res.status === 401 || res.status === 403) throw new TableExportError('connection_failed', `HBase REST auth rejected (${res.status}).`);
+    if (!res.ok) throw new TableExportError('connection_failed', `Could not read the HBase table schema for "${path}" (${res.status}).`);
+    const meta: any = await res.json().catch(() => ({}));
+    this.families = Array.isArray(meta?.ColumnSchema)
+      ? meta.ColumnSchema.map((c: any) => String(c?.name || '')).filter(Boolean)
+      : [];
+    return [];
+  }
+
+  // HBase keys on the row key — there's no SQL primary key. Merge mode is unsupported.
+  async getPrimaryKey(): Promise<string[]> { return []; }
+
+  async beginTransaction(): Promise<DestinationTx> {
+    return new HbaseTx(this.baseUrl, this.headers, this.families);
+  }
+
+  async close(): Promise<void> { /* HTTP — nothing to close (undici pools transparently) */ }
+}
+
 // ── Factory ─────────────────────────────────────────────────────────
 
 const SERVICE_LABEL: Record<string, string> = {
@@ -1738,6 +1958,7 @@ const SERVICE_LABEL: Record<string, string> = {
   azure: 'Azure Cosmos DB',
   dynamodb: 'AWS DynamoDB',
   excel: 'Microsoft Excel',
+  hbase: 'Apache HBase',
 };
 
 export function createDestinationWriter(service: string, creds: DestinationCredentials): DestinationWriter {
@@ -1756,6 +1977,8 @@ export function createDestinationWriter(service: string, creds: DestinationCrede
       return new DynamoDbDestinationWriter(creds);
     case 'excel':
       return new ExcelDestinationWriter(creds);
+    case 'hbase':
+      return new HbaseDestinationWriter(creds);
     default:
       throw new TableExportError(
         'unsupported_destination',

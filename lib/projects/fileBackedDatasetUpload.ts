@@ -332,6 +332,11 @@ export async function handleMediaSetCreate(request: NextRequest): Promise<NextRe
     const transactionPolicy = body.transactionPolicy === 'transactional' ? 'transactional' : 'transactionless';
     const retentionEnabled = !!body.retention?.enabled;
     const retentionWindow = (body.retention?.window as string) || 'never';
+    // Optional: a source→media-set sync config (S3 / Azure Blob / …). When
+    // present, this media set is the OUTPUT of a media sync — the config (source,
+    // credential, filters, schedule, build policy, sync RID) rides on the media
+    // set's metadata so the sync engine can resolve it later.
+    const mediaSync = body.mediaSync && typeof body.mediaSync === 'object' ? body.mediaSync : null;
 
     const datasetId = randomUUID();
     const now = new Date().toISOString();
@@ -358,6 +363,7 @@ export async function handleMediaSetCreate(request: NextRequest): Promise<NextRe
           retention: { enabled: retentionEnabled, window: retentionWindow },
           item_count: 0,
           dataset_id: datasetId,
+          ...(mediaSync ? { media_sync: mediaSync } : {}),
         },
       })
       .select()

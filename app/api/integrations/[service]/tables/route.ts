@@ -129,6 +129,23 @@ function generateCosmosAuthToken(
 }
 
 // ============================================================================
+// HBASE REST GATEWAY (Stargate) — base URL + auth headers from the credential
+// (mirrors the connect/test probe; reused for discovery + preview).
+// ============================================================================
+
+function hbaseRestTarget(credentials: Record<string, any>): { baseUrl: string; headers: Record<string, string> } {
+  let base = String(credentials.server || credentials.host || '').trim().replace(/\/+$/, '');
+  if (base && !/^https?:\/\//i.test(base)) base = `http://${base}`;
+  const u = new URL(base || 'http://localhost:8080');
+  if (credentials.port) u.port = String(credentials.port);
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if ((credentials.authScheme || 'Basic') === 'Basic' && credentials.user) {
+    headers.Authorization = 'Basic ' + Buffer.from(`${credentials.user}:${credentials.password || ''}`).toString('base64');
+  }
+  return { baseUrl: u.toString().replace(/\/+$/, ''), headers };
+}
+
+// ============================================================================
 // COLUMN INFO HELPER TYPE
 // ============================================================================
 
@@ -445,6 +462,30 @@ async function discoverTablesInline(
       }
 
       // ================================================================
+      // AMAZON S3 — prefix→dataset discovery (delegates to S3Adapter)
+      // ================================================================
+      case 's3': {
+        const { S3Adapter } = await import('@/lib/workers/adapters/cloud/s3-adapter');
+        const adapter = new S3Adapter();
+        try {
+          await adapter.connect(credentials);
+          const schemas = await adapter.discoverTables();
+          const tables: DiscoveredTable[] = schemas.map(s => ({
+            name: s.tableName,
+            schema: s.schema,
+            rows: s.estimatedRows,
+            columns_count: s.columns.length,
+            has_timestamp: false,
+          }));
+          return { tables };
+        } catch (err: any) {
+          return { tables: [], error: err.message };
+        } finally {
+          await adapter.disconnect();
+        }
+      }
+
+      // ================================================================
       // MICROSOFT EXCEL (unchanged)
       // ================================================================
       case 'excel': {
@@ -580,6 +621,37 @@ async function discoverTablesInline(
         } catch (err: any) {
           return { tables: [], error: err.message };
         }
+      }
+
+      // ================================================================
+      // APACHE HBASE — list tables via the REST gateway (Stargate)
+      //
+      // `GET /` returns every table name across namespaces ("ns:table" for
+      // non-default namespaces, bare for the default one). Column families come
+      // from the per-table schema, but listing those is N+1 and unnecessary for
+      // the picker — the real cell columns are surfaced on preview (a scan).
+      // ================================================================
+      case 'hbase': {
+        const { baseUrl, headers } = hbaseRestTarget(credentials);
+        let res: Response;
+        try {
+          res = await fetch(`${baseUrl}/`, { headers });
+        } catch (err: any) {
+          return { tables: [], error: `Could not reach the HBase REST gateway: ${err?.message ?? err}` };
+        }
+        if (!res.ok) return { tables: [], error: `HBase REST responded ${res.status}` };
+        const data = await res.json().catch(() => ({} as any));
+        const names: string[] = Array.isArray(data?.table)
+          ? data.table.map((t: any) => String(t?.name || '')).filter(Boolean)
+          : [];
+        const tables: DiscoveredTable[] = names.map((name) => ({
+          name,
+          schema: name.includes(':') ? name.split(':')[0] : 'default',
+          rows: 0,
+          columns_count: 0,
+          has_timestamp: false,
+        }));
+        return { tables };
       }
 
       default:

@@ -15,16 +15,16 @@ class KafkaTester extends BaseTester {
   
   private async testKafkaConnection(credentials: Record<string, any>): Promise<TestResult> {
     const { clientId, brokers, authentication, username, password, saslMechanism } = credentials;
-    
+
     if (!brokers) return { success: false, error: 'Brokers are required' };
-    
+
     const brokerList = brokers.split(',').map((b: string) => b.trim());
     for (const broker of brokerList) {
       if (!broker.includes(':')) {
         return { success: false, error: `Invalid broker format: ${broker}` };
       }
     }
-    
+
     if (authentication && (!username || !password)) {
       return { success: false, error: 'Username and Password are required for auth' };
     }

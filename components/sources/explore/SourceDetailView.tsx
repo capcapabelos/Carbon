@@ -34,6 +34,13 @@ import type { SyncItem, SyncSchedule } from './EditSyncsTab';
 import BuildView from './BuildView';
 import type { BuildInfo } from './BuildView';
 import NewTableExportView from './NewTableExportView';
+import NewCDCSyncView from './NewCDCSyncView';
+import NewMediaSetSyncView from './NewMediaSetSyncView';
+import { useWorkspace } from '@/components/workspace/WorkspaceShell';
+import { openProjectFile } from '@/components/workspace/tabs/projects/openProjectFile';
+import CDCSyncsTab from './CDCSyncsTab';
+import WebhooksTab from './WebhooksTab';
+import { sourceSupportsCdc } from '@/lib/cdc/source-profiles';
 import { DatasetDetailView } from './actions';
 import type { DatasetInfo } from './actions';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
@@ -78,15 +85,21 @@ interface SourceDetailViewProps {
   initialExportFileId?: string | null;
 }
 
-type DetailTab = 'overview' | 'connection' | 'edit-syncs' | 'explore' | 'builds';
+type DetailTab = 'overview' | 'connection' | 'webhooks' | 'cdc-syncs' | 'edit-syncs' | 'explore' | 'builds';
 
 const TABS: { id: DetailTab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'connection', label: 'Connection settings' },
+  { id: 'webhooks', label: 'Webhooks' },
+  { id: 'cdc-syncs', label: 'CDC syncs' },
   { id: 'edit-syncs', label: 'Edit syncs' },
   { id: 'explore', label: 'Explore source' },
   { id: 'builds', label: 'Builds' },
 ];
+
+// REST API is an egress/code source — not a data-pull source — so its detail
+// view exposes only these tabs (no Edit syncs / Explore / Builds / CDC).
+const RESTAPI_TABS: DetailTab[] = ['overview', 'connection', 'webhooks'];
 
 type ConnSection = 'name-location' | 'connection-details' | 'export-config' | 'code-import' | 'output-folder';
 
@@ -120,6 +133,7 @@ export default function SourceDetailView({
   const isExisting = !!existingCredentialId;
   const router = useRouter();
   const slug = useWorkspaceSlug();
+  const { navigateTo, trackRecent } = useWorkspace();
   const [activeTab, setActiveTab] = useState<DetailTab>(
     initialTab ?? (isExisting ? 'overview' : 'explore'),
   );
@@ -130,13 +144,36 @@ export default function SourceDetailView({
   const [build, setBuild] = useState<BuildInfo | null>(null);
   const [exportViewOpen, setExportViewOpen] = useState(!!initialExportFileId);
   const [exportLoadFileId, setExportLoadFileId] = useState<string | null>(initialExportFileId ?? null);
+  // CDC sync sub-view (Change Data Capture → output stream). UI-first; no backend yet.
+  const [cdcViewOpen, setCdcViewOpen] = useState(false);
+  const [cdcLoadFileId, setCdcLoadFileId] = useState<string | null>(null);
+  // "New media set sync" sub-view (S3 + other media-capable sources). UI-first —
+  // no media-sync backend yet, so there's no list to fetch (unlike exports/CDC).
+  const [mediaSyncViewOpen, setMediaSyncViewOpen] = useState(false);
+  // Media set syncs for this source (the output media sets carrying a media_sync
+  // config) — listed in the Overview "Media set syncs" container once non-empty.
+  const [mediaSyncs, setMediaSyncs] = useState<any[]>([]);
+  // When re-opening a saved sync from the container, the media set row to hydrate.
+  const [mediaSyncLoadRow, setMediaSyncLoadRow] = useState<any>(null);
   // Table exports for this source (+ each one's latest run = Build status),
   // listed in the Overview "Table exports" table.
   const [tableExports, setTableExports] = useState<any[]>([]);
+  // CDC syncs for this source, listed in the Overview "CDC syncs" section
+  // (a capability card until the first sync, then an inline table — mirrors
+  // Table exports).
+  const [cdcSyncs, setCdcSyncs] = useState<any[]>([]);
   // HubSpot is an object/CRM source (exportKind 'object'): it has no table-export
   // destination writer, and CDC is relational-only — so its Overview offers only
   // Batch syncs + Code imports (both Table exports and CDC syncs are hidden).
   const isHubspot = integration.id === 'hubspot';
+  const isRestapi = integration.id === 'restapi';
+  // Amazon S3 is an object/file store (exportKind 'file'), not a tabular database:
+  // its Overview replaces the JDBC "Table exports" capability with File exports +
+  // Virtual tables + Media set syncs (matching Foundry's S3 source overview).
+  const isS3 = integration.id === 's3';
+  // CDC is a per-source capability (PostgreSQL has a streaming engine; SQL Server
+  // is UI-first). Only CDC-capable relational sources show the tab + capability card.
+  const supportsCdc = sourceSupportsCdc(integration.id);
   const connectionInitiated = useRef(false);
 
   // Camino Z: when the user clicks a sync name in the Overview table, we
@@ -236,6 +273,8 @@ export default function SourceDetailView({
       setExportViewOpen(false);
       // Drop the loaded export id too — otherwise the next "New" reopens it.
       setExportLoadFileId(null);
+      setCdcViewOpen(false);
+      setCdcLoadFileId(null);
     }
   }, [subView]);
 
@@ -387,7 +426,7 @@ export default function SourceDetailView({
           ? { ...s, status: 'failed' as const }
           : s,
         ));
-        setBuild(prev => prev ? { ...prev, status: 'failed', datasets: failed } : null);
+        setBuild(prev => prev ? { ...prev, status: 'failed', datasets: failed, error: { message: err?.message || 'The sync failed to run.' } } : null);
         setIsSyncing(false);
       }
     } else {
@@ -708,6 +747,46 @@ export default function SourceDetailView({
     return () => { cancelled = true; };
   }, [credentialIdState, exportViewOpen]);
 
+  // CDC syncs for the Overview "CDC syncs" section — re-fetches when returning
+  // from the CDC sub-view so a freshly-created sync shows up (mirrors exports).
+  useEffect(() => {
+    if (!credentialIdState) { setCdcSyncs([]); return; }
+    if (cdcViewOpen) return; // skip while inside the CDC sub-view
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await fetch(`/api/cdc-syncs?credentialId=${encodeURIComponent(credentialIdState)}`);
+        if (!r.ok || cancelled) return;
+        const d = await r.json();
+        if (!cancelled) setCdcSyncs(Array.isArray(d.syncs) ? d.syncs : []);
+      } catch { /* keep prior list */ }
+    })();
+    return () => { cancelled = true; };
+  }, [credentialIdState, cdcViewOpen]);
+
+  // Media set syncs for the Overview "Media set syncs" container — re-fetches when
+  // returning from the media-sync sub-view so a freshly-created sync shows up.
+  useEffect(() => {
+    if (!credentialIdState) { setMediaSyncs([]); return; }
+    if (mediaSyncViewOpen) return; // skip while inside the media-sync sub-view
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await fetch(`/api/media-set-syncs?credentialId=${encodeURIComponent(credentialIdState)}`);
+        if (!r.ok || cancelled) return;
+        const d = await r.json();
+        if (!cancelled) setMediaSyncs(Array.isArray(d.syncs) ? d.syncs : []);
+      } catch { /* keep prior list */ }
+    })();
+    return () => { cancelled = true; };
+  }, [credentialIdState, mediaSyncViewOpen]);
+
+  const handleDeleteCdcOverview = useCallback(async (id: string) => {
+    setCdcSyncs((prev) => prev.filter((s) => s.id !== id)); // optimistic
+    try { await fetch(`/api/cdc-syncs?id=${encodeURIComponent(id)}`, { method: 'DELETE' }); }
+    catch { /* keep prior list */ }
+  }, []);
+
   // ── Dataset orphan flags by name ──
   // Map of dataset.name → status === 'orphaned'. Lets the Overview "Batch
   // syncs" table render the OrphanIndicator next to the dataset column.
@@ -945,7 +1024,7 @@ export default function SourceDetailView({
         const ids = new Set(failed.map(s => s.id));
         return [...prev.filter(s => !ids.has(s.id)), ...failed];
       });
-      setBuild(prev => prev ? { ...prev, status: 'failed', datasets: failed } : null);
+      setBuild(prev => prev ? { ...prev, status: 'failed', datasets: failed, error: { message: err?.message || 'The sync failed to run.' } } : null);
       setIsSyncing(false);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -961,6 +1040,7 @@ export default function SourceDetailView({
     success: boolean,
     isNewSync = false,
     sidebarSyncIds?: string[],
+    errorMessage?: string,
   ) => {
     const endTime = new Date();
     const secs = Math.round((endTime.getTime() - startTime.getTime()) / 1000);
@@ -997,7 +1077,14 @@ export default function SourceDetailView({
       });
     }
 
-    setBuild(prev => prev ? { ...prev, status, endedAt: endTime.toLocaleString(), duration: `${secs}s`, datasets: completed } : null);
+    setBuild(prev => prev ? {
+      ...prev,
+      status,
+      endedAt: endTime.toLocaleString(),
+      duration: `${secs}s`,
+      datasets: completed,
+      ...(success ? {} : { error: { message: errorMessage || 'The sync did not complete — the source connection may have dropped or the run failed on the worker.' } }),
+    } : null);
     setIsSyncing(false);
     if (success) {
       onSyncComplete?.();
@@ -1034,7 +1121,7 @@ export default function SourceDetailView({
       } catch {
         consecutiveErrors++;
         if (consecutiveErrors >= 5) {
-          finalizeBuild(startTime, syncItems, false, isNewSync, sidebarSyncIds);
+          finalizeBuild(startTime, syncItems, false, isNewSync, sidebarSyncIds, 'Lost connection to the source while waiting for the sync to finish. The run may still be processing on the worker — refresh to check, or re-run the sync.');
           return;
         }
       }
@@ -1089,6 +1176,37 @@ export default function SourceDetailView({
     );
   }
 
+  if (cdcViewOpen) {
+    return (
+      <NewCDCSyncView
+        userId={userId}
+        serviceId={integration.id}
+        credentialId={credentialIdState}
+        sourceName={sourceConfig.sourceName}
+        serviceName={integration.name}
+        loadCdcFileId={cdcLoadFileId}
+        onTitleChange={(label) => onSubViewChange?.({ label: label || 'New CDC sync' })}
+        onSaved={() => { setCdcViewOpen(false); setCdcLoadFileId(null); setActiveTab('cdc-syncs'); onSubViewChange?.(null); }}
+        onBack={() => { setCdcViewOpen(false); setCdcLoadFileId(null); onSubViewChange?.(null); }}
+      />
+    );
+  }
+
+  if (mediaSyncViewOpen) {
+    return (
+      <NewMediaSetSyncView
+        userId={userId}
+        serviceId={integration.id}
+        credentialId={credentialIdState}
+        sourceName={sourceConfig.sourceName}
+        serviceName={integration.name}
+        loadMediaSync={mediaSyncLoadRow}
+        onTitleChange={(label) => onSubViewChange?.({ label: label || 'New media set sync' })}
+        onBack={() => { setMediaSyncViewOpen(false); setMediaSyncLoadRow(null); onSubViewChange?.(null); }}
+      />
+    );
+  }
+
   if (exportViewOpen) {
     return (
       <NewTableExportView
@@ -1130,7 +1248,14 @@ export default function SourceDetailView({
 
       {/* ── TAB NAVIGATION ── */}
       <div className={styles.sdvTabBar}>
-        {TABS.map(tab => (
+        {TABS.filter(tab => {
+          // REST API: only Overview / Connection settings / Webhooks.
+          if (isRestapi) return RESTAPI_TABS.includes(tab.id);
+          // Webhooks tab is REST-API-only; every other source hides it.
+          if (tab.id === 'webhooks') return false;
+          // CDC syncs only for CDC-capable relational sources.
+          return tab.id !== 'cdc-syncs' || supportsCdc;
+        }).map(tab => (
           <button key={tab.id}
             className={`${styles.sdvTab} ${activeTab === tab.id ? styles.sdvTabActive : ''}`}
             onClick={() => setActiveTab(tab.id)}
@@ -1150,7 +1275,44 @@ export default function SourceDetailView({
         {activeTab === 'overview' && (
           <div className={styles.sdvPlaceholder} style={{ maxWidth: 1100, margin: '0 auto', width: '100%' }}>
 
-            {/* Batch syncs */}
+            {/* ─────────── Source capabilities. Each capability is a CONTAINER once it
+                has items (rendered here, top-down); the ones still empty appear as
+                capability cards under the "Explore source capabilities" heading below,
+                which disappears once every capability is a container. ─────────── */}
+
+            {/* REST API: egress/code capabilities only (no data-pull syncs/exports). */}
+            {isRestapi && (
+              <div>
+                <h3 style={{ fontSize: 17, fontWeight: 700, margin: '0 0 6px', color: 'var(--ws-text)' }}>Explore source capabilities</h3>
+                <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: '0 0 16px' }}>
+                  To get the most value out of your data source, it can help to test out the full suite of its capabilities.
+                </p>
+
+                {/* Webhooks card */}
+                <div className={styles.wizCard} style={{ display: 'flex', alignItems: 'flex-start', gap: 16, marginBottom: 12 }}>
+                  <div className={styles.wizCapIconProfiled} style={{ width: 48, height: 48, borderRadius: 4, background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    {renderIconByName('antenna', 26, '#8b8b96')}
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                      <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--ws-text)' }}>Webhooks</span>
+                    </div>
+                    <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: 0, lineHeight: 1.55 }}>
+                      Webhooks offer a method for making requests to systems outside of the platform. For instance, you can create a webhook that executes an HTTP request to an external server when a user clicks a button in an application.
+                    </p>
+                  </div>
+                  <button className={styles.newSourceBtn} style={{ flexShrink: 0, fontSize: 12, padding: '5px 12px' }}
+                    onClick={() => setActiveTab('webhooks')}>
+                    + New
+                  </button>
+                </div>
+
+              </div>
+            )}
+
+            {!isRestapi && (<>
+            {/* Batch syncs — container (when it has syncs) */}
+            {syncs.length > 0 && (
             <div style={{ marginBottom: 40 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                 <h3 style={{ fontSize: 17, fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--ws-text)' }}>
@@ -1261,30 +1423,11 @@ export default function SourceDetailView({
                 )}
               </div>
             </div>
+            )}
 
-            {/* Table exports — capability card until the first export, then the inline table.
-                Hidden for HubSpot (object/CRM source — no table-export writer). */}
-            {!isHubspot && (
+            {/* Table exports — container (hidden for HubSpot + S3) */}
+            {!isHubspot && !isS3 && tableExports.length > 0 && (
             <div style={{ marginBottom: 40 }}>
-              {tableExports.length === 0 ? (
-                <div className={styles.wizCard} style={{ display: 'flex', alignItems: 'flex-start', gap: 16 }}>
-                  <div style={{ width: 48, height: 48, borderRadius: 4, background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    {renderIconByName('cloud-upload', 24, 'var(--ws-text-secondary)')}
-                  </div>
-                  <div style={{ flex: 1 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                      <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--ws-text)' }}>Table exports</span>
-                    </div>
-                    <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: 0, lineHeight: 1.55 }}>
-                      Table exports allows exporting data from the platform to external systems using JDBC. This process necessitates providing a destination database, schema, and table.
-                    </p>
-                  </div>
-                  <button className={styles.newSourceBtn} style={{ flexShrink: 0, fontSize: 12, padding: '5px 12px' }}
-                    onClick={() => { setExportLoadFileId(null); setExportViewOpen(true); onSubViewChange?.({ label: 'New export' }); }}>
-                    + New
-                  </button>
-                </div>
-              ) : (<>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                 <h3 style={{ fontSize: 17, fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--ws-text)' }}>
                   Table exports
@@ -1383,40 +1526,290 @@ export default function SourceDetailView({
                     })}
                   </div>
               </div>
-              </>)}
             </div>
             )}
 
-            {/* Explore source capabilities */}
+            {/* Media set syncs — container (S3 + media-capable sources, when non-empty) */}
+            {isS3 && mediaSyncs.length > 0 && (
+            <div style={{ marginBottom: 40 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                <h3 style={{ fontSize: 17, fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--ws-text)' }}>
+                  Media set syncs
+                  <span style={{ fontSize: 11, fontWeight: 700, padding: '1px 7px', borderRadius: 8, background: 'var(--ws-bg-subtle)', color: 'var(--ws-text-secondary)' }}>{mediaSyncs.length}</span>
+                </h3>
+                <button className={styles.newSourceBtn} style={{ fontSize: 12, padding: '5px 14px' }}
+                  onClick={() => { setMediaSyncLoadRow(null); setMediaSyncViewOpen(true); onSubViewChange?.({ label: 'New media set sync' }); }}>
+                  <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><line x1="8" y1="2" x2="8" y2="14" /><line x1="2" y1="8" x2="14" y2="8" /></svg>
+                  New
+                </button>
+              </div>
+              <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: '0 0 14px' }}>
+                Media set syncs allow you to sync media items to a media set.
+              </p>
+
+              <div className={styles.wizCard} style={{ padding: 0, overflow: 'hidden' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(220px, 1.2fr) minmax(200px, 1.2fr) minmax(180px, 1fr) 140px', padding: '10px 20px', fontSize: 12, fontWeight: 600, color: 'var(--ws-text-secondary)', borderBottom: '1px solid var(--ws-border-light)', background: 'var(--ws-bg-subtle)', gap: 12 }}>
+                  <span>Name</span>
+                  <span>Media set</span>
+                  <span>Build status</span>
+                  <span>Next run</span>
+                </div>
+                <div style={{ maxHeight: 320, overflowY: 'auto' }}>
+                  {mediaSyncs.map((s) => {
+                    const sched = s.metadata?.media_sync?.schedule;
+                    const scheduled = sched?.mode === 'scheduled';
+                    const nextRun = scheduled
+                      ? `Tomorrow at ${sched.at?.hour ?? '12'}:${sched.at?.minute ?? '00'} ${sched.at?.meridiem ?? 'AM'}`
+                      : 'Manual';
+                    return (
+                      <div key={s.id} style={{ display: 'grid', gridTemplateColumns: 'minmax(220px, 1.2fr) minmax(200px, 1.2fr) minmax(180px, 1fr) 140px', padding: '12px 20px', fontSize: 13, alignItems: 'center', borderBottom: '1px solid var(--ws-border)', gap: 12 }}>
+                        {/* Name — re-open the sync detail */}
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden' }}>
+                          <span style={{ display: 'flex', flexShrink: 0 }}>{renderIconByName('import', 14, '#8b949e')}</span>
+                          <button type="button" className={styles.sdvSyncName}
+                            onClick={() => { setMediaSyncLoadRow(s); setMediaSyncViewOpen(true); onSubViewChange?.({ label: s.name }); }}
+                            title={`Open ${s.name}`}>{s.name}</button>
+                        </span>
+                        {/* Media set — open in Project & Files */}
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden' }}>
+                          <span style={{ display: 'flex', flexShrink: 0 }}>{renderIconByName('media', 14, '#2d72d2')}</span>
+                          <button type="button" className={styles.sdvSyncName}
+                            onClick={() => openProjectFile(s, { navigateTo: (v) => navigateTo(v as any), trackRecent })}
+                            title={`Open ${s.name}`}>{s.name}</button>
+                        </span>
+                        {/* Build status — Never ran (the import engine is a later layer) */}
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <svg width="14" height="14" viewBox="0 0 24 24" style={{ flexShrink: 0 }}><circle cx="12" cy="12" r="10" fill="#cd4246" /><path d="M12 7v6" stroke="#fff" strokeWidth="2" strokeLinecap="round" /><circle cx="12" cy="16.4" r="1.2" fill="#fff" /></svg>
+                          <span style={{ color: '#cd4246', fontWeight: 500 }}>Never ran</span>
+                        </span>
+                        {/* Next run */}
+                        <span style={{ fontSize: 11.5, padding: '3px 10px', borderRadius: 3, background: scheduled ? 'rgba(45,114,210,0.1)' : 'var(--ws-bg-subtle)', color: scheduled ? '#2d72d2' : 'var(--ws-text-secondary)', width: 'fit-content', fontWeight: 500, border: `1px solid ${scheduled ? 'rgba(45,114,210,0.25)' : 'var(--ws-border-light)'}` }}>
+                          {nextRun}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+            )}
+
+            {/* CDC syncs — container (CDC-capable relational sources) */}
+            {supportsCdc && cdcSyncs.length > 0 && (
+            <div style={{ marginBottom: 40 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                <h3 style={{ fontSize: 17, fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--ws-text)' }}>
+                  CDC syncs
+                  <span style={{ fontSize: 11, fontWeight: 700, padding: '1px 7px', borderRadius: 8, background: 'var(--ws-bg-subtle)', color: 'var(--ws-text-secondary)' }}>{cdcSyncs.length}</span>
+                </h3>
+                <button className={styles.newSourceBtn} style={{ fontSize: 12, padding: '5px 14px' }}
+                  onClick={() => { setCdcLoadFileId(null); setCdcViewOpen(true); onSubViewChange?.({ label: 'New CDC sync' }); }}>
+                  <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2"><line x1="8" y1="2" x2="8" y2="14" /><line x1="2" y1="8" x2="14" y2="8" /></svg>
+                  New
+                </button>
+              </div>
+              <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: '0 0 14px' }}>
+                Change-data-capture syncs allow you to sync low latency changefeeds as streams.
+              </p>
+
+              <div className={styles.wizCard} style={{ padding: 0, overflow: 'hidden' }}>
+                {/* Table header */}
+                <div style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'minmax(220px, 1.3fr) minmax(200px, 1fr) 100px',
+                  padding: '10px 20px', fontSize: 12, fontWeight: 600,
+                  color: 'var(--ws-text-secondary)', borderBottom: '1px solid var(--ws-border-light)',
+                  background: 'var(--ws-bg-subtle)', gap: 12,
+                }}>
+                  <span>Output dataset</span>
+                  <span>Sync resource id</span>
+                  <span>Actions</span>
+                </div>
+
+                {/* Table body */}
+                <div style={{ maxHeight: 320, overflowY: 'auto' }}>
+                  {cdcSyncs.map((s) => (
+                    <div key={s.id} style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'minmax(220px, 1.3fr) minmax(200px, 1fr) 100px',
+                      padding: '12px 20px', fontSize: 13, alignItems: 'center',
+                      borderBottom: '1px solid var(--ws-border)', gap: 12,
+                    }}>
+                      {/* Output dataset — icon + name (opens the CDC syncs tab) */}
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden' }}>
+                        <span style={{ display: 'flex', flexShrink: 0 }}>{renderDatasetIcon(14, 'var(--ws-text-secondary)')}</span>
+                        <button type="button" className={styles.sdvSyncName}
+                          onClick={() => setActiveTab('cdc-syncs')} title="Open CDC syncs">
+                          {s.output_dataset_name || `"${s.table_schema}"."${s.table_name}"`}
+                        </button>
+                      </span>
+
+                      {/* Sync resource id */}
+                      <span style={{ color: 'var(--ws-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {s.sync_resource_id || ''}
+                      </span>
+
+                      {/* Actions */}
+                      <button onClick={() => handleDeleteCdcOverview(s.id)}
+                        style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#cd4246', fontSize: 13, fontWeight: 500, padding: 0, textAlign: 'left', justifySelf: 'start' }}>
+                        Delete
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+            )}
+
+            {/* Explore source capabilities — the heading + the capability cards for the
+                capabilities that don't have items yet. The heading stays while ≥1
+                capability is still a card, and disappears once all are containers. */}
+            {(syncs.length === 0 || (!isHubspot && !isS3 && tableExports.length === 0) || (supportsCdc && cdcSyncs.length === 0) || isS3) && (
             <div>
               <h3 style={{ fontSize: 17, fontWeight: 700, margin: '0 0 6px', color: 'var(--ws-text)' }}>Explore source capabilities</h3>
               <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: '0 0 16px' }}>
                 To get the most value out of your data source, it can help to test out the full suite of its capabilities.
               </p>
 
-              {[
-                { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><path d="M4 12h16M4 6h16M4 18h16" /><circle cx="18" cy="12" r="3" /></svg>), title: 'CDC syncs', badge: null, desc: 'Change Data Capture (CDC) is a data integration pattern used commonly in enterprises to stream real-time updates from a relational database to other consumers.', action: '+ New', onClick: undefined },
-                { icon: (<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--ws-text-secondary)" strokeWidth="1.5"><polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" /></svg>), title: 'Code imports', badge: null, desc: 'Import this source to write custom code for syncing and exporting data.', action: 'Enable', onClick: undefined },
-              ].filter(cap => !(isHubspot && cap.title === 'CDC syncs')).map(cap => (
-                <div key={cap.title} className={styles.wizCard} style={{ display: 'flex', alignItems: 'flex-start', gap: 16, marginBottom: 12 }}>
-                  <div style={{ width: 48, height: 48, borderRadius: 4, background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{cap.icon}</div>
+              {/* Batch syncs card */}
+              {syncs.length === 0 && (
+                <div className={styles.wizCard} style={{ display: 'flex', alignItems: 'flex-start', gap: 16, marginBottom: 12 }}>
+                  <div style={{ width: 48, height: 48, borderRadius: 4, background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    {renderIconByName('data-sync', 24, '#E07B39')}
+                  </div>
                   <div style={{ flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                      <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--ws-text)' }}>{cap.title}</span>
-                      {cap.badge && <span className={styles.sdvBetaBadge}>{cap.badge}</span>}
+                      <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--ws-text)' }}>Batch syncs</span>
                     </div>
-                    <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: 0, lineHeight: 1.55 }}>{cap.desc}</p>
+                    <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: 0, lineHeight: 1.55 }}>
+                      Batch syncs allow scheduled snapshot or incremental syncs to datasets.
+                    </p>
                   </div>
-                  <button
-                    className={(cap.action === '+ New' || cap.action === 'New') ? styles.newSourceBtn : styles.wizNetworkBtn}
-                    onClick={cap.onClick}
-                    style={{ flexShrink: 0, ...((cap.action === '+ New' || cap.action === 'New') ? { fontSize: 12, padding: '5px 12px' } : {}) }}>
-                    {cap.action}
+                  <button className={styles.newSourceBtn} style={{ flexShrink: 0, fontSize: 12, padding: '5px 12px' }}
+                    onClick={() => setActiveTab('explore')}>
+                    + New
                   </button>
                 </div>
-              ))}
+              )}
+
+              {/* Table exports card (hidden for HubSpot + S3) */}
+              {!isHubspot && !isS3 && tableExports.length === 0 && (
+                <div className={styles.wizCard} style={{ display: 'flex', alignItems: 'flex-start', gap: 16, marginBottom: 12 }}>
+                  <div style={{ width: 48, height: 48, borderRadius: 4, background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    {renderIconByName('cloud-upload', 24, 'var(--ws-text-secondary)')}
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                      <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--ws-text)' }}>Table exports</span>
+                    </div>
+                    <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: 0, lineHeight: 1.55 }}>
+                      Table exports allows exporting data from the platform to external systems using JDBC. This process necessitates providing a destination database, schema, and table.
+                    </p>
+                  </div>
+                  <button className={styles.newSourceBtn} style={{ flexShrink: 0, fontSize: 12, padding: '5px 12px' }}
+                    onClick={() => { setExportLoadFileId(null); setExportViewOpen(true); onSubViewChange?.({ label: 'New export' }); }}>
+                    + New
+                  </button>
+                </div>
+              )}
+
+              {/* ── S3 (object/file store): File exports + Virtual tables + Media set
+                  syncs replace the JDBC "Table exports" capability ── */}
+              {isS3 && (<>
+                {/* File exports */}
+                <div className={styles.wizCard} style={{ display: 'flex', alignItems: 'flex-start', gap: 16, marginBottom: 12 }}>
+                  <div style={{ width: 48, height: 48, borderRadius: 4, background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    {renderIconByName('export', 24, '#5c7080')}
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                      <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--ws-text)' }}>File exports</span>
+                    </div>
+                    <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: 0, lineHeight: 1.55 }}>
+                      File export is the schema-less process of transferring data from the platform to external systems in batches. It&apos;s beneficial for synchronizing cleaned and transformed data with warehouses or data lakes. It&apos;s also helpful for exporting inference results or recording operational data.
+                    </p>
+                  </div>
+                  <button className={styles.newSourceBtn} disabled style={{ flexShrink: 0, fontSize: 12, padding: '5px 12px', opacity: 0.5, cursor: 'not-allowed' }}
+                    title="File exports are not available for this source yet">
+                    Enable
+                  </button>
+                </div>
+
+                {/* Virtual tables */}
+                <div className={styles.wizCard} style={{ display: 'flex', alignItems: 'flex-start', gap: 16, marginBottom: 12 }}>
+                  <div style={{ width: 48, height: 48, borderRadius: 4, background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    {renderIconByName('th-derived', 24, '#2d72d2')}
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                      <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--ws-text)' }}>Virtual tables</span>
+                    </div>
+                    <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: 0, lineHeight: 1.55 }}>
+                      Virtual tables enable you to query tables in supported data platforms without needing to store the data in a dataset first. They serve as pointers to tables in an external source system, abstracting the source system and storage formats.
+                    </p>
+                  </div>
+                  <button className={styles.newSourceBtn} style={{ flexShrink: 0, fontSize: 12, padding: '5px 12px' }}
+                    onClick={() => toast.info('Virtual tables', { description: 'Coming soon for Amazon S3.' })}>
+                    + New
+                  </button>
+                </div>
+
+                {/* Media set syncs — capability card (only while there are no syncs;
+                    once it has items it becomes the container above) */}
+                {mediaSyncs.length === 0 && (
+                <div className={styles.wizCard} style={{ display: 'flex', alignItems: 'flex-start', gap: 16, marginBottom: 12 }}>
+                  <div style={{ width: 48, height: 48, borderRadius: 4, background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    {renderIconByName('media', 24, '#8b6bb1')}
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                      <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--ws-text)' }}>Media set syncs</span>
+                    </div>
+                    <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: 0, lineHeight: 1.55 }}>
+                      Media imports are created to handle large-scale, unstructured data such as audio, images, and PDFs. Data Connection supports media synchronization from sources like Azure Blob Filesystem (ABFS), Amazon S3, and external transforms.
+                    </p>
+                  </div>
+                  <button className={styles.newSourceBtn} style={{ flexShrink: 0, fontSize: 12, padding: '5px 12px' }}
+                    onClick={() => { setMediaSyncLoadRow(null); setMediaSyncViewOpen(true); onSubViewChange?.({ label: 'New media set sync' }); }}>
+                    + New
+                  </button>
+                </div>
+                )}
+              </>)}
+
+              {/* CDC syncs card (CDC-capable relational sources) */}
+              {supportsCdc && cdcSyncs.length === 0 && (
+                <div className={styles.wizCard} style={{ display: 'flex', alignItems: 'flex-start', gap: 16, marginBottom: 12 }}>
+                  <div style={{ width: 48, height: 48, borderRadius: 4, background: 'var(--ws-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    {renderIconByName('comparison', 24, '#2d72d2')}
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                      <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--ws-text)' }}>CDC syncs</span>
+                    </div>
+                    <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: 0, lineHeight: 1.55 }}>
+                      Change Data Capture (CDC) is a data integration pattern used commonly in enterprises to stream real-time updates from a relational database to other consumers.
+                    </p>
+                  </div>
+                  <button className={styles.newSourceBtn} style={{ flexShrink: 0, fontSize: 12, padding: '5px 12px' }}
+                    onClick={() => { setCdcLoadFileId(null); setCdcViewOpen(true); onSubViewChange?.({ label: 'New CDC sync' }); }}>
+                    + New
+                  </button>
+                </div>
+              )}
             </div>
+            )}
+            </>)}
           </div>
+        )}
+
+        {/* ══════════ CDC SYNCS (Change Data Capture stream configs) ══════════ */}
+        {activeTab === 'cdc-syncs' && supportsCdc && (
+          <CDCSyncsTab
+            credentialId={credentialIdState}
+            serviceId={integration.id}
+            onCreate={() => { setCdcLoadFileId(null); setCdcViewOpen(true); onSubViewChange?.({ label: 'New CDC sync' }); }}
+          />
         )}
 
         {/* ══════════ CONNECTION SETTINGS (v4.0: centered + real source path) ══════════ */}
@@ -1626,10 +2019,38 @@ export default function SourceDetailView({
             isSyncing={isSyncing}
             credentialId={credentialIdRef.current}
             userId={userId}
+            credentialsUnverified={!!sourceFileMetadata?.unverified}
           />
         )}
 
-        {activeTab === 'builds' && <BuildView build={build} onOpenDataset={handleOpenDataset} />}
+        {activeTab === 'builds' && (
+          <BuildView
+            build={build}
+            onOpenDataset={handleOpenDataset}
+            errorHeadline="Sync failed"
+            onExplain={async (err) => {
+              const resp = await fetch('/api/syncs/explain', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ error: err.message, code: err.code, source: integration.name }),
+              });
+              if (!resp.ok) { const e = await resp.json().catch(() => ({})); throw new Error(e?.message || 'Explain failed'); }
+              const d = await resp.json();
+              return d?.explanation || '';
+            }}
+          />
+        )}
+
+        {activeTab === 'webhooks' && (
+          <WebhooksTab
+            credentialId={credentialIdState}
+            userId={userId}
+            domains={Array.isArray((sourceConfig.credentials as any)?.domains) ? (sourceConfig.credentials as any).domains : []}
+            sourceName={sourceConfig.sourceName}
+            sourceType={integration.name}
+            onSubViewChange={onSubViewChange}
+            subView={subView}
+          />
+        )}
       </div>
     </div>
   );

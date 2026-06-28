@@ -23,6 +23,8 @@ import { renderIconByName, renderDataTypeIcon } from '@/components/workspace/tab
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import { DATASET_TYPES, getTypeLabel } from '@/lib/types/base-types';
 import { resolveAdapterType } from '@/lib/types/adapter-type-registry';
+import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 
 interface NewCDCSyncViewProps {
   userId: string;
@@ -31,8 +33,8 @@ interface NewCDCSyncViewProps {
   sourceName: string;      // connection display name → sub-header subtitle
   serviceName: string;     // service display name, e.g. 'PostgreSQL'
   loadCdcFileId?: string | null; // editing a saved sync (stub — no backend yet)
-  defaultOutputLocation?: { projectName?: string; folderName?: string; folderPath?: string };
   onTitleChange?: (label: string) => void;
+  onSaved?: () => void;          // after a successful create → redirect to the CDC syncs tab
   onBack: () => void;
 }
 
@@ -138,19 +140,29 @@ function TableSelect({ tables, value, onChange, loading }: { tables: SourceTable
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
+  const dropRef = useRef<HTMLDivElement>(null);
 
-  useLayoutEffect(() => {
-    if (!open) return;
+  const reposition = useCallback(() => {
     const r = btnRef.current?.getBoundingClientRect();
     if (r) setPos({ top: r.bottom + 4, left: r.left, width: r.width });
-  }, [open]);
+  }, []);
+
+  useLayoutEffect(() => { if (open) reposition(); }, [open, reposition]);
 
   useEffect(() => {
     if (!open) return;
-    const onDoc = (e: MouseEvent) => { if (!btnRef.current?.contains(e.target as Node)) setOpen(false); };
+    // Exclude the (portalled) list from the outside-click so picking an option
+    // reliably registers; keep it anchored to the trigger on scroll/resize.
+    const onDoc = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (btnRef.current?.contains(t) || dropRef.current?.contains(t)) return;
+      setOpen(false);
+    };
+    window.addEventListener('scroll', reposition, true);
+    window.addEventListener('resize', reposition);
     document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
-  }, [open]);
+    return () => { window.removeEventListener('scroll', reposition, true); window.removeEventListener('resize', reposition); document.removeEventListener('mousedown', onDoc); };
+  }, [open, reposition]);
 
   return (
     <>
@@ -159,13 +171,13 @@ function TableSelect({ tables, value, onChange, loading }: { tables: SourceTable
         style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, width: 320, maxWidth: '100%', height: 32, padding: '0 10px', border: '1px solid var(--ws-border)', borderRadius: 4, background: 'var(--ws-bg-elevated)', cursor: 'pointer', fontSize: 13, color: value ? 'var(--ws-text)' : 'var(--ws-text-tertiary)' }}
       >
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {renderIconByName('th', 14, value ? BLUE : 'var(--ws-text-tertiary)')}
+          {renderIconByName('th', 14, value ? '#5c7080' : 'var(--ws-text-tertiary)')}
           {value ? value.label : 'Select a table…'}
         </span>
         {renderIconByName('chevron-down', 13, '#5c7080')}
       </button>
       {open && pos && typeof document !== 'undefined' && createPortal(
-        <div style={{ position: 'fixed', top: pos.top, left: pos.left, width: Math.max(pos.width, 320), zIndex: 2000, maxHeight: 320, overflowY: 'auto', background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border)', borderRadius: 6, boxShadow: '0 8px 28px rgba(0,0,0,0.16)', padding: 4 }} role="listbox">
+        <div ref={dropRef} style={{ position: 'fixed', top: pos.top, left: pos.left, width: Math.max(pos.width, 320), zIndex: 2000, maxHeight: 320, overflowY: 'auto', background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border)', borderRadius: 6, boxShadow: '0 8px 28px rgba(0,0,0,0.16)', padding: 4 }} role="listbox">
           {loading ? (
             <div style={{ padding: '10px 12px', fontSize: 12.5, color: 'var(--ws-text-tertiary)' }}>Loading tables…</div>
           ) : tables.length === 0 ? (
@@ -177,7 +189,7 @@ function TableSelect({ tables, value, onChange, loading }: { tables: SourceTable
                 onClick={() => { onChange(t); setOpen(false); }}
                 style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 8px', border: 'none', borderRadius: 4, cursor: 'pointer', textAlign: 'left', fontSize: 12.5, color: 'var(--ws-text)', background: value?.label === t.label ? 'rgba(45,114,210,0.08)' : 'transparent' }}
               >
-                {renderIconByName('th', 13, BLUE)}
+                {renderIconByName('th', 13, '#5c7080')}
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.label}</span>
               </button>
             ))
@@ -195,6 +207,7 @@ function PrimaryKeySelect({ options, value, onChange }: { options: string[]; val
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+  const dropRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -204,9 +217,29 @@ function PrimaryKeySelect({ options, value, onChange }: { options: string[]; val
 
   useEffect(() => {
     if (!open) return;
-    const onDoc = (e: MouseEvent) => { if (!boxRef.current?.contains(e.target as Node)) setOpen(false); };
+    const onDoc = (e: MouseEvent) => {
+      const t = e.target as Node;
+      // It's a MULTI-select: clicking an option keeps the dropdown open so the
+      // user can add several columns in one pass — only a click outside both the
+      // box and the dropdown closes it.
+      if (boxRef.current?.contains(t) || dropRef.current?.contains(t)) return;
+      setOpen(false);
+    };
     document.addEventListener('mousedown', onDoc);
     return () => document.removeEventListener('mousedown', onDoc);
+  }, [open]);
+
+  // Keep the menu glued to the input while the schema body scrolls (capture
+  // catches the inner scroll container, not just the window).
+  useEffect(() => {
+    if (!open) return;
+    const reposition = () => {
+      const r = boxRef.current?.getBoundingClientRect();
+      if (r) setPos({ top: r.bottom + 4, left: r.left, width: r.width });
+    };
+    window.addEventListener('scroll', reposition, true);
+    window.addEventListener('resize', reposition);
+    return () => { window.removeEventListener('scroll', reposition, true); window.removeEventListener('resize', reposition); };
   }, [open]);
 
   const toggle = (col: string) => onChange(value.includes(col) ? value.filter((v) => v !== col) : [...value, col]);
@@ -228,7 +261,7 @@ function PrimaryKeySelect({ options, value, onChange }: { options: string[]; val
         <span style={{ flex: 1, minWidth: 40 }} />
       </div>
       {open && pos && typeof document !== 'undefined' && createPortal(
-        <div style={{ position: 'fixed', top: pos.top, left: pos.left, width: Math.max(pos.width, 240), zIndex: 2000, maxHeight: 300, overflowY: 'auto', background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border)', borderRadius: 6, boxShadow: '0 8px 28px rgba(0,0,0,0.16)', padding: 4 }} role="listbox">
+        <div ref={dropRef} style={{ position: 'fixed', top: pos.top, left: pos.left, width: Math.max(pos.width, 240), zIndex: 2000, maxHeight: 300, overflowY: 'auto', background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border)', borderRadius: 6, boxShadow: '0 8px 28px rgba(0,0,0,0.16)', padding: 4 }} role="listbox">
           {options.length === 0 ? (
             <div style={{ padding: '10px 12px', fontSize: 12.5, color: 'var(--ws-text-tertiary)' }}>No columns — pick a table first</div>
           ) : (
@@ -275,7 +308,7 @@ function Radio({ on }: { on: boolean }) {
 // COMPONENT
 // ============================================================================
 
-export default function NewCDCSyncView({ userId, serviceId, credentialId, sourceName, serviceName, loadCdcFileId, defaultOutputLocation, onTitleChange, onBack }: NewCDCSyncViewProps) {
+export default function NewCDCSyncView({ userId, serviceId, credentialId, sourceName, serviceName, loadCdcFileId, onTitleChange, onSaved, onBack }: NewCDCSyncViewProps) {
   const [tables, setTables] = useState<SourceTable[]>([]);
   const [loadingTables, setLoadingTables] = useState(false);
   const [selectedTable, setSelectedTable] = useState<SourceTable | null>(null);
@@ -289,6 +322,8 @@ export default function NewCDCSyncView({ userId, serviceId, credentialId, source
   const [throughput, setThroughput] = useState<'normal' | 'very_high'>('normal');
   const [partitions, setPartitions] = useState(2);
   const [outputName, setOutputName] = useState('');
+  const [outputLocation, setOutputLocation] = useState<LocationSelection | null>(null);
+  const [locationPickerOpen, setLocationPickerOpen] = useState(false);
 
   const tableLabel = selectedTable?.label || '';
 
@@ -361,28 +396,52 @@ export default function NewCDCSyncView({ userId, serviceId, credentialId, source
   // Validation badges (cosmetic, honest): a column with no name is "invalid".
   const editable = columns.filter((c) => !c.system);
   const invalid = editable.filter((c) => !c.name.trim()).length;
-  const valid = editable.length - invalid;
 
   const canSave = !!selectedTable && columns.length > 0 && invalid === 0;
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     if (!canSave || saving) return;
     setSaving(true);
-    // UI-first: the CDC streaming engine (replication slot + output stream +
-    // worker) is a later iteration — capture the config, no persistence yet.
-    setTimeout(() => {
+    // Persists the rich config to cdc_syncs; the streaming engine (replication
+    // slot → output stream → worker) materialises the output dataset later.
+    try {
+      const res = await fetch('/api/cdc-syncs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          credentialId,
+          service: serviceId,
+          tableSchema: selectedTable?.schema,
+          tableName: selectedTable?.name,
+          syncResourceId: selectedTable ? [selectedTable.schema, selectedTable.name].filter(Boolean).join('.') : undefined,
+          schemaColumns: columns,
+          primaryKeys: primaryKeys.filter((pk) => columns.some((c) => !c.system && c.name === pk)),
+          throughput,
+          partitions,
+          outputDatasetName: outputName.trim(),
+          outputProjectId: outputLocation?.projectId ?? null,
+          outputFolderId: outputLocation?.folderId ?? null,
+          outputFolderPath: outputLocation?.folderPath ?? null,
+        }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || `Save failed (${res.status})`);
+      }
+      toast.success('CDC sync created.');
+      onSaved?.();
+    } catch (e: any) {
+      toast.error(e?.message || 'Could not create the CDC sync.');
+    } finally {
       setSaving(false);
-      toast.success('CDC sync schema validated — streaming persistence is coming soon.');
-    }, 350);
-  }, [canSave, saving]);
+    }
+  }, [canSave, saving, credentialId, serviceId, selectedTable, columns, primaryKeys, throughput, partitions, outputName, outputLocation, onSaved]);
 
   const schemaJson = buildSchemaJson(columns);
   // Only real (non-system) columns can be primary keys; dropping/renaming a
   // column drops it from the selection automatically (validPks is derived).
   const pkOptions = columns.filter((c) => !c.system && c.name.trim()).map((c) => c.name);
   const validPks = primaryKeys.filter((pk) => pkOptions.includes(pk));
-  const outProject = defaultOutputLocation?.projectName || 'Project';
-  const outFolder = defaultOutputLocation?.folderName || defaultOutputLocation?.folderPath?.split('/').filter(Boolean).pop() || 'raw';
 
   return (
     <div className={styles.sdvContainer}>
@@ -392,7 +451,7 @@ export default function NewCDCSyncView({ userId, serviceId, credentialId, source
           {renderIconByName('arrow-left', 16, 'currentColor')}
         </button>
         <div style={{ width: 28, height: 28, borderRadius: 6, background: 'rgba(45,114,210,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-          {renderIconByName('th', 16, BLUE)}
+          {renderIconByName('comparison', 16, BLUE)}
         </div>
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
           <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -401,13 +460,6 @@ export default function NewCDCSyncView({ userId, serviceId, credentialId, source
           <span style={{ fontSize: 12, color: 'var(--ws-text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             Sync table from {sourceName}
           </span>
-        </div>
-        {/* validation status badges (cosmetic) + Help */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginRight: 6, fontSize: 12, color: 'var(--ws-text-secondary)' }}>
-          <span title="Help" style={{ display: 'inline-flex', cursor: 'help' }}>{renderIconByName('help', 15, 'var(--ws-text-tertiary)')}</span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title="Pending">{renderIconByName('refresh', 12, '#5c7080')} 0</span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#0f9960' }} title="Valid">{renderIconByName('tick', 12, '#0f9960')} {valid}</span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#c23030' }} title="Needs attention">{renderIconByName('cross', 12, '#c23030')} {invalid}</span>
         </div>
         <button className={styles.wizContinueBtn} onClick={handleSave} disabled={!canSave || saving} title={!canSave ? 'Select a table and name every column to save' : undefined} style={{ padding: '7px 16px', ...((!canSave || saving) ? { opacity: 0.5, cursor: 'not-allowed' } : {}) }}>
           {saving ? 'Saving…' : 'Save'}
@@ -440,7 +492,6 @@ export default function NewCDCSyncView({ userId, serviceId, credentialId, source
             {schemaOpen && (
               <div style={{ marginTop: 14 }}>
                 <div className={styles.sdvInfoBanner}>
-                  {renderIconByName('info-sign', 14, BLUE)}
                   <span>The initial inferred schema is a best attempt solution at mapping column types from the source system to Foundry column types. Please validate them before proceeding. You will be unable to change the schema once the stream has been created.</span>
                 </div>
 
@@ -583,35 +634,56 @@ export default function NewCDCSyncView({ userId, serviceId, credentialId, source
           {/* CARD: Output dataset name and location */}
           <div className={styles.wizCard}>
             <h4 className={styles.wizCardHeading}>Output dataset name and location</h4>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 13 }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: 160, overflow: 'hidden' }}>
-                {renderIconByName('projects', 14, '#2d72d2')}
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ws-text-secondary)' }}>{outProject}</span>
-              </span>
-              <span style={{ color: 'var(--ws-text-tertiary)' }}>›</span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: 120, overflow: 'hidden' }}>
-                {renderIconByName('folder-close', 14, '#8a9ba8')}
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ws-text-secondary)' }}>{outFolder}</span>
-              </span>
-              <span style={{ color: 'var(--ws-text-tertiary)' }}>›</span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, flex: 1, minWidth: 200, border: '1px solid var(--ws-border)', borderRadius: 4, padding: '5px 9px', background: 'var(--ws-bg-elevated)' }}>
-                {renderDatasetIcon(14)}
-                <input
-                  value={outputName}
-                  onChange={(e) => setOutputName(e.target.value)}
-                  placeholder={selectedTable ? '"schema"."table"' : 'Select a table first'}
-                  style={{ flex: 1, minWidth: 0, border: 'none', outline: 'none', background: 'transparent', color: 'var(--ws-text)', fontSize: 13, fontFamily: 'inherit' }}
-                />
-              </span>
-              <span style={{ flexShrink: 0, padding: '2px 9px', borderRadius: 3, fontSize: 12, fontWeight: 500, color: '#0f9960', background: 'rgba(15,153,96,0.1)', border: '1px solid rgba(15,153,96,0.25)' }}>New</span>
+            {/* Output dataset name */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <label className={styles.wizFieldLabel}>Output dataset name</label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, flex: 1, minWidth: 0, border: '1px solid var(--ws-border)', borderRadius: 3, padding: '9px 12px', background: 'var(--ws-bg-elevated)' }}>
+                  {renderDatasetIcon(15)}
+                  <input
+                    value={outputName}
+                    onChange={(e) => setOutputName(e.target.value)}
+                    placeholder={selectedTable ? '"schema"."table"' : 'Select a table first'}
+                    style={{ flex: 1, minWidth: 0, border: 'none', outline: 'none', background: 'transparent', color: 'var(--ws-text)', fontSize: 13, fontFamily: 'inherit' }}
+                  />
+                </span>
+                <span style={{ flexShrink: 0, padding: '4px 10px', borderRadius: 3, fontSize: 12, fontWeight: 500, color: '#0f9960', background: 'rgba(15,153,96,0.1)', border: '1px solid rgba(15,153,96,0.25)' }}>New</span>
+              </div>
             </div>
-            <span className={styles.wizFieldHint} style={{ display: 'block', marginTop: 8 }}>
-              You can manage the default output location on the <span style={{ color: BLUE, cursor: 'pointer' }}>source overview page</span>.
-            </span>
+
+            {/* Location — calca el picker de NewTableExportView */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 16 }}>
+              <label className={styles.wizFieldLabel}>Location</label>
+              {outputLocation ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', border: '1px solid var(--ws-border)', borderRadius: 3, background: 'var(--ws-bg-elevated)' }}>
+                  <span style={{ display: 'inline-flex', flexShrink: 0 }}>{renderIconByName('folder-open', 18, '#E8A838')}</span>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: 13, color: 'var(--ws-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{outputLocation.folderPath.split('/').filter(Boolean).pop() || outputLocation.projectName}</div>
+                    <div style={{ fontSize: 12, color: 'var(--ws-text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{outputLocation.folderPath}</div>
+                  </div>
+                  <button onClick={() => setLocationPickerOpen(true)} style={{ flexShrink: 0, border: '1px solid var(--ws-border)', borderRadius: 3, background: 'transparent', cursor: 'pointer', color: 'var(--ws-text-secondary)', fontSize: 12.5, fontWeight: 500, padding: '5px 12px', fontFamily: 'inherit' }}>Change</button>
+                </div>
+              ) : (
+                <button onClick={() => setLocationPickerOpen(true)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 8, width: '100%', padding: '10px 12px', border: '1px solid var(--ws-border)', borderRadius: 3, background: 'var(--ws-bg-elevated)', cursor: 'pointer', color: 'var(--ws-text)', fontSize: 13, fontWeight: 500, fontFamily: 'inherit' }}>
+                  <span style={{ display: 'inline-flex', flexShrink: 0 }}>{renderIconByName('folder-open', 15, '#E8A838')}</span>
+                  Select location
+                </button>
+              )}
+              <span style={{ fontSize: 12, lineHeight: 1.45, color: 'var(--ws-text-tertiary)' }}>Choose where this output dataset is saved in Project &amp; Files.</span>
+            </div>
           </div>
 
         </div>
       </div>
+      {locationPickerOpen && typeof document !== 'undefined' && createPortal(
+        <ProjectLocationPicker
+          userId={userId}
+          title="Select where to save the output dataset"
+          onSelect={(loc) => { setOutputLocation(loc); setLocationPickerOpen(false); }}
+          onClose={() => setLocationPickerOpen(false)}
+        />,
+        document.body,
+      )}
     </div>
   );
 }

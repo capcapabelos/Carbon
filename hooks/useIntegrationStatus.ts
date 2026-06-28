@@ -49,6 +49,7 @@ const CREDENTIAL_SERVICES = [
   'oracle', 'mysql', 'postgresql', 'supabase', 'sqlserver', 'dynamodb',
   'hubspot',
   'excel', 'azure',
+  's3', 'snowflake', 'hbase', 'kafka', 'jdbc',
 ] as const;
 
 // ============================================================================
@@ -88,6 +89,14 @@ export function useIntegrationStatus(userId: string | null | undefined) {
   const [excel, setExcel] = useState<IntegrationStatus>(createDefaultStatus());
   const [azure, setAzure] = useState<IntegrationStatus>(createDefaultStatus());
 
+  // 🆕 v6.2 sources
+  const [s3, setS3] = useState<IntegrationStatus>(createDefaultStatus());
+  const [snowflake, setSnowflake] = useState<IntegrationStatus>(createDefaultStatus());
+  const [hbase, setHbase] = useState<IntegrationStatus>(createDefaultStatus());
+  const [kafka, setKafka] = useState<IntegrationStatus>(createDefaultStatus());
+  const [jdbc, setJdbc] = useState<IntegrationStatus>(createDefaultStatus());
+  const [restapi, setRestapi] = useState<IntegrationStatus>(createDefaultStatus());
+
   const [refreshCount, setRefreshCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -107,6 +116,13 @@ export function useIntegrationStatus(userId: string | null | undefined) {
     hubspot: setHubspot,
     excel: setExcel,
     azure: setAzure,
+    // 🆕 v6.2 sources
+    s3: setS3,
+    snowflake: setSnowflake,
+    hbase: setHbase,
+    kafka: setKafka,
+    jdbc: setJdbc,
+    restapi: setRestapi,
   };
 
   const refetch = useCallback(() => {
@@ -198,7 +214,8 @@ export function useIntegrationStatus(userId: string | null | undefined) {
     };
   }, [shopify, microsoft, calendar,
       oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb,
-      hubspot, excel, azure]);
+      hubspot, excel, azure,
+      s3, snowflake, hbase, kafka, jdbc, restapi]);
 
   // Helper: isConnected
   const isConnected = useCallback((service: string): boolean => {
@@ -208,11 +225,13 @@ export function useIntegrationStatus(userId: string | null | undefined) {
       oracle, mysql, postgresql, supabase: supabaseDb, sqlserver, dynamodb,
       hubspot,
       excel, azure,
+      s3, snowflake, hbase, kafka, jdbc, restapi,
     };
     return statusMap[service]?.connected === 'connected';
   }, [shopify, microsoft, calendar,
       oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb,
-      hubspot, excel, azure]);
+      hubspot, excel, azure,
+      s3, snowflake, hbase, kafka, jdbc, restapi]);
 
   // Helper: getStatus
   const getStatus = useCallback((service: string): IntegrationStatus => {
@@ -222,11 +241,13 @@ export function useIntegrationStatus(userId: string | null | undefined) {
       oracle, mysql, postgresql, supabase: supabaseDb, sqlserver, dynamodb,
       hubspot,
       excel, azure,
+      s3, snowflake, hbase, kafka, jdbc, restapi,
     };
     return statusMap[service] || createDefaultStatus(false);
   }, [shopify, microsoft, calendar,
       oracle, mysql, postgresql, supabaseDb, sqlserver, dynamodb,
-      hubspot, excel, azure]);
+      hubspot, excel, azure,
+      s3, snowflake, hbase, kafka, jdbc, restapi]);
 
   return {
     // OAuth services
@@ -248,6 +269,14 @@ export function useIntegrationStatus(userId: string | null | undefined) {
     // Microsoft
     excel,
     azure,
+
+    // 🆕 v6.2 sources
+    s3,
+    snowflake,
+    hbase,
+    kafka,
+    jdbc,
+    restapi,
 
     // Helpers
     refetch,

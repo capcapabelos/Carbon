@@ -69,6 +69,9 @@ export { AzurePollingWorker, createAzurePollingWorker } from './azure-polling-wo
 // 🆕 v5.0: HubSpot migrated to BasePollingWorker pattern (was standalone hubspot-worker.ts)
 export { HubSpotPollingWorker, createHubSpotPollingWorker } from './hubspot-polling-worker';
 
+// 🆕 Amazon S3 (object storage — prefix→dataset)
+export { S3PollingWorker, createS3PollingWorker } from './s3-polling-worker';
+
 // ============================================================================
 // WORKER REGISTRY
 // ============================================================================
@@ -81,6 +84,7 @@ import { createDynamoDBPollingWorker } from './dynamodb-polling-worker';
 import { createExcelPollingWorker } from './excel-polling-worker';
 import { createAzurePollingWorker } from './azure-polling-worker';
 import { createHubSpotPollingWorker } from './hubspot-polling-worker';
+import { createS3PollingWorker } from './s3-polling-worker';
 
 type PollingWorkerFactory = () => IPollingWorker;
 
@@ -98,6 +102,8 @@ export const POLLING_WORKER_REGISTRY: Record<string, PollingWorkerFactory> = {
   azure: createAzurePollingWorker as PollingWorkerFactory,
   // 🆕 v5.0
   hubspot: createHubSpotPollingWorker as PollingWorkerFactory,
+  // 🆕 Amazon S3
+  s3: createS3PollingWorker as PollingWorkerFactory,
 };
 
 export type PollingWorkerType = keyof typeof POLLING_WORKER_REGISTRY;

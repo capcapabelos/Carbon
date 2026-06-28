@@ -193,6 +193,8 @@ export interface INodePropertyOptions {
 	description?: string;
 	displayOptions?: IDisplayOptions;
 	modes?: INodePropertyResourceMode[]; // 🔥 Añadido aquí
+	/** Renders the option greyed-out and unselectable (e.g. not-yet-available auth methods). */
+	disabled?: boolean;
 }
 
 export interface INodePropertyCollection {
@@ -260,6 +262,27 @@ export interface INodeProperties {
 	doNotInherit?: boolean;
 	validateType?: FieldType;
 	ignoreValidationDuringExecution?: boolean;
+	/** Optional card/section this field renders under in the connection form. */
+	section?: string;
+	/** Optional grey pill shown next to the label (e.g. a canonical secret name). */
+	tag?: string;
+	/** Field widget override: radio-card grid for options, switch for booleans. */
+	widget?: 'radioCards' | 'toggle';
+	/** Force the "Encrypted" badge even on non-password fields (Foundry parity). */
+	encrypted?: boolean;
+	/** JDBC property requirement level — drives the requirement badge in the JDBC connection form. */
+	jdbcPropertyRequirement?: 'Required' | 'Recommended' | 'Optional';
+	/**
+	 * Marks the credential as a JDBC-driver source. Attach to ONE field (the first).
+	 * Its presence switches ConnectionDetailsStep to the JDBC-properties layout.
+	 */
+	jdbcDriverDescriptor?: {
+		driverVersion: string;
+		urlPrefix: string;
+		driverClass: string;
+		helperText: string;
+		propertiesDocUrl?: string;
+	};
 }
 
 export interface IParameterDependencies {

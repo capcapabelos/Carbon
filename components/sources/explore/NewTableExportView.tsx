@@ -217,9 +217,10 @@ const EXPORT_MODES: ExportModeDef[] = [
   },
 ];
 
-// Document / key-value stores (Azure Cosmos DB, AWS DynamoDB) support only the 3
-// NON-truncating, insert-mode exports — they have no TRUNCATE, and a write is an
-// upsert by key/id. Order matches the relational catalog.
+// Non-relational destinations (Cosmos document store, DynamoDB key-value, HBase
+// wide-column, Excel file) support only the 3 NON-truncating, insert-mode
+// exports — they have no relational TRUNCATE, and a write is an upsert by
+// key/row-id or an append. Order matches the relational catalog.
 const DOC_STORE_MODE_IDS: ExportMode[] = ['full_no_truncate', 'incremental', 'incremental_fail_if_not_append'];
 
 // ============================================================================
@@ -317,17 +318,19 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
   const [dupError, setDupError] = useState<string | null>(null);
   const [dupChecking, setDupChecking] = useState(false);
   const [saving, setSaving] = useState(false);
-  // Cosmos DB / DynamoDB / Excel are non-relational destinations: only the 3
-  // non-truncating export modes apply (a write is an upsert-by-key, or an append
+  // Cosmos DB / DynamoDB / Excel / HBase are non-relational destinations: only the
+  // 3 non-truncating export modes apply (a write is an upsert-by-key, or an append
   // for Excel — none truncate), and the config card keeps the same database /
   // schema / table fields for parity with the Foundry card. Each native writer
   // uses only what it needs: Cosmos → id + partition key, DynamoDB → table +
   // region (from the credential), Excel → "{workbookId}:{worksheet}" in the
-  // table field (the Explore picker's format) + Graph auth from the credential.
+  // table field (the Explore picker's format) + Graph auth from the credential,
+  // HBase → namespace (database) + table + column families (writer pending).
   const isCosmos = serviceId === 'azure';
   const isDynamo = serviceId === 'dynamodb';
   const isExcel = serviceId === 'excel';
-  const isDocStore = isCosmos || isDynamo || isExcel;
+  const isHbase = serviceId === 'hbase';
+  const isDocStore = isCosmos || isDynamo || isExcel || isHbase;
   const [mode, setMode] = useState<ExportMode>(isDocStore ? 'incremental' : 'mirror');
   const [showMoreModes, setShowMoreModes] = useState(false);
   const [destDatabase, setDestDatabase] = useState('');

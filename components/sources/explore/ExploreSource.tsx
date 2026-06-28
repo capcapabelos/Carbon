@@ -49,6 +49,8 @@ interface ExploreSourceProps {
   isSyncing: boolean;
   credentialId?: string | null;
   userId?: string;
+  /** Source was created without valid credentials → no live preview is possible. */
+  credentialsUnverified?: boolean;
 }
 
 // ============================================================================
@@ -68,6 +70,7 @@ export default function ExploreSource({
   isSyncing,
   credentialId,
   userId,
+  credentialsUnverified = false,
 }: ExploreSourceProps) {
   const [treeFilter, setTreeFilter] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -297,14 +300,22 @@ export default function ExploreSource({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
       {/* ── Info banner ── */}
-      <div className={styles.expInfoBanner}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-          <circle cx="12" cy="12" r="10" fill="#2d72d2" opacity="0.15" />
-          <path d="M12 8v4M12 16h.01" stroke="#2d72d2" strokeWidth="2" strokeLinecap="round" />
-        </svg>
-        You are previewing resources on the remote system that have not been synced to Node yet.
-        Start by selecting resources from the resource list and then create a sync to import the data.
-      </div>
+      {credentialsUnverified ? (
+        <div className={styles.expInfoBanner} style={{ background: 'rgba(217,130,43,0.10)', borderColor: 'rgba(217,130,43,0.35)', color: '#935610' }}>
+          <span style={{ display: 'inline-flex', flexShrink: 0 }}>{renderIconByName('error', 16, '#d9822b')}</span>
+          This source was created without valid credentials, so its resources can&apos;t be previewed.
+          Add valid credentials in Connection settings to connect and load a preview.
+        </div>
+      ) : (
+        <div className={styles.expInfoBanner}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+            <circle cx="12" cy="12" r="10" fill="#2d72d2" opacity="0.15" />
+            <path d="M12 8v4M12 16h.01" stroke="#2d72d2" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+          You are previewing resources on the remote system that have not been synced to Node yet.
+          Start by selecting resources from the resource list and then create a sync to import the data.
+        </div>
+      )}
 
       {/* ── 3-panel layout ── */}
       <div className={styles.expLayout}>
@@ -352,7 +363,7 @@ export default function ExploreSource({
               <div style={{ padding: 20, textAlign: 'center', color: 'var(--ws-text-tertiary)', fontSize: 12 }}>Connecting to source…</div>
             ) : Object.keys(resourceTree).length === 0 ? (
               <div style={{ padding: 20, textAlign: 'center', color: 'var(--ws-text-tertiary)', fontSize: 12 }}>
-                {treeFilter ? 'No matching resources.' : 'No resources found.'}
+                {treeFilter ? 'No matching resources.' : credentialsUnverified ? 'No preview — credentials required.' : 'No resources found.'}
               </div>
             ) : Object.entries(resourceTree).map(([schema, items]) => {
               const isCollapsed = collapsedSchemas.has(schema);
@@ -544,6 +555,16 @@ export default function ExploreSource({
                   })}
                 </div>
               </>
+            ) : credentialsUnverified ? (
+              /* Empty state — source has no valid credentials, so no preview */
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 40, textAlign: 'center' }}>
+                <span style={{ display: 'inline-flex', marginBottom: 16, opacity: 0.9 }}>{renderIconByName('error', 56, '#d9822b')}</span>
+                <h3 style={{ fontSize: 16, fontWeight: 600, color: 'var(--ws-text)', margin: '0 0 8px' }}>No preview available</h3>
+                <p style={{ fontSize: 13, color: 'var(--ws-text-tertiary)', margin: 0, maxWidth: 420, lineHeight: 1.55 }}>
+                  This source was created without valid credentials, so Node can&apos;t connect to list or
+                  preview its resources. Add valid credentials in Connection settings to load a preview.
+                </p>
+              </div>
             ) : (
               /* Empty state */
               <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 40, textAlign: 'center' }}>

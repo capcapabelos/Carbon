@@ -56,8 +56,10 @@ import { ShopifyApi } from './shopify/ShopifyApi.credentials';
 import { ShopifyAccessTokenApi } from './shopify/ShopifyAccessTokenApi.credentials';
 import { ShopifyOAuth2Api } from './shopify/ShopifyOAuth2Api.credentials';
 
-// Kafka
+// Kafka (legacy n8n credential for the canvas node)
 import { Kafka } from './kafka/Kafka.credentials';
+// Kafka SOURCE credential (Foundry-style, independent)
+import { KafkaSource } from './kafka/KafkaSource.credentials';
 
 // Oracle
 import { OracleDBApi } from './oracle/OracleDBApi.credentials';
@@ -67,6 +69,12 @@ import { Redis } from './redis/Redis.credentials';
 
 // Postgres
 import { PostgresCredentials } from './postgres/Postgres.credentials';
+
+// Apache HBase (cdata JDBC)
+import { ApacheHBase } from './hbase/ApacheHBase.credentials';
+
+// Snowflake (data warehouse)
+import { Snowflake } from './snowflake/Snowflake.credentials';
 
 // Jira
 import { JiraSoftwareCloudApiCredentials } from './jira/JiraSoftwareCloudApi.credentials';
@@ -262,8 +270,10 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   new ShopifyAccessTokenApi(),
   new ShopifyOAuth2Api(),
   
-  // Kafka
+  // Kafka (legacy n8n — canvas node)
   new Kafka(),
+  // Kafka SOURCE (Foundry-style)
+  new KafkaSource(),
   
   // ── Databases ──
   
@@ -278,7 +288,13 @@ const ALL_CREDENTIALS: ICredentialType[] = [
   
   // 🆕 MySQL
   new MySql(),
-  
+
+  // 🆕 Apache HBase (cdata JDBC)
+  new ApacheHBase(),
+
+  // 🆕 Snowflake (data warehouse)
+  new Snowflake(),
+
   // Jira (3 tipos)
   new JiraSoftwareCloudApiCredentials(),
   new JiraSoftwareServerApiCredentials(),

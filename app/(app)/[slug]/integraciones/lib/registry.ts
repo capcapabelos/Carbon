@@ -45,6 +45,8 @@ export interface IntegrationDefinition {
   isBeta?: boolean;
   isComingSoon?: boolean;
   requiresSetup?: boolean;
+  /** Renders under the "Protocol sources" section instead of the main grid. */
+  isProtocol?: boolean;
 }
 
 // ============================================================================
@@ -183,6 +185,95 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     credentialType: 'microsoftAzureCosmosDbSharedKeyApi',
     connectPath: '/api/integrations/azure/connect',
     requiresSetup: true,
+  },
+
+  // =========================================================================
+  // 🆕 v6.2 SOURCES (4) — catálogo activo, backend pendiente de cablear
+  // =========================================================================
+
+  // OBJECT STORAGE — Amazon S3
+  {
+    id: 's3',
+    name: 'Amazon S3',
+    description: 'Lee y escribe objetos de buckets de Amazon S3 como datasets.',
+    logo: '/logos/s3.svg',
+    category: 'infrastructure',
+    type: 'polling',
+    credentialType: 's3',
+    connectPath: '/api/integrations/s3/connect',
+    requiresSetup: true,
+  },
+
+  // DATA WAREHOUSE — Snowflake
+  {
+    id: 'snowflake',
+    name: 'Snowflake',
+    description: 'Conecta tu data warehouse de Snowflake.',
+    logo: '/logos/snowflake.svg',
+    category: 'database',
+    type: 'polling',
+    credentialType: 'snowflake',
+    connectPath: '/api/integrations/snowflake/connect',
+    requiresSetup: true,
+  },
+
+  // STREAMING — Apache Kafka
+  {
+    id: 'kafka',
+    name: 'Apache Kafka',
+    description: 'Ingesta de topics de Apache Kafka como streams de datos.',
+    logo: '/logos/kafka.svg',
+    category: 'infrastructure',
+    type: 'polling',
+    credentialType: 'kafkaSource',
+    connectPath: '/api/integrations/kafka/connect',
+    requiresSetup: true,
+  },
+
+  // WIDE-COLUMN STORE — Apache HBase
+  {
+    id: 'hbase',
+    name: 'Apache HBase',
+    description: 'Conecta tablas de Apache HBase sobre Hadoop.',
+    logo: '/logos/apache-hbase.svg',
+    category: 'database',
+    type: 'polling',
+    credentialType: 'hbase',
+    connectPath: '/api/integrations/hbase/connect',
+    requiresSetup: true,
+  },
+
+  // =========================================================================
+  // 🆕 v6.2 PROTOCOL SOURCES (2) — tipos de conexión genéricos por protocolo
+  // =========================================================================
+
+  // JDBC — driver genérico (cualquier base de datos con un .jar de driver)
+  {
+    id: 'jdbc',
+    name: 'JDBC',
+    description: 'Conecta a cualquier tipo de base de datos con tu propio driver JDBC (.jar).',
+    logo: '/logos/jdbc-data-sync.svg',
+    category: 'database',
+    type: 'polling',
+    credentialType: 'jdbc',
+    connectPath: '/api/integrations/jdbc/connect',
+    queueName: 'jdbc-polling',
+    requiresSetup: true,
+    isProtocol: true,
+  },
+
+  // REST API — peticiones a endpoints REST arbitrarios
+  {
+    id: 'restapi',
+    name: 'REST API',
+    description: 'Envía peticiones a endpoints REST desde Node.',
+    logo: '/logos/restapi.svg',
+    category: 'other',
+    type: 'polling',
+    credentialType: 'restApi',
+    connectPath: '/api/integrations/restapi/connect',
+    requiresSetup: true,
+    isProtocol: true,
   },
 ];
 

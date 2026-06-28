@@ -569,6 +569,62 @@ async function previewTableInline(
         }
       }
 
+      // ================================================================
+      // APACHE HBASE — scan a bounded page via the REST gateway scanner
+      //
+      // HBase has no fixed table schema (qualifiers are per-row), so we surface
+      // the destination "columns" the export can map onto by scanning a few rows:
+      // a synthetic "rowkey" column plus every "family:qualifier" cell we see.
+      // key/column/value are base64 in the REST JSON representation.
+      // ================================================================
+      case 'hbase': {
+        const { baseUrl, headers } = hbaseRestTarget(credentials);
+        const path = tableName.includes(':')
+          ? tableName
+          : (schemaName && !['default', 'public'].includes(schemaName.toLowerCase()) ? `${schemaName}:${tableName}` : tableName);
+        let scannerUrl = '';
+        try {
+          const createRes = await fetch(`${baseUrl}/${encodeURI(path)}/scanner`, {
+            method: 'PUT',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ batch: Math.min(limit, 100) }),
+          });
+          if (createRes.status === 404) return { columns: [], rows: [], totalRows: 0, error: `HBase table "${path}" not found` };
+          if (!createRes.ok) return { columns: [], rows: [], totalRows: 0, error: `HBase REST ${createRes.status}` };
+          const loc = createRes.headers.get('Location') || createRes.headers.get('location') || '';
+          if (!loc) return { columns: [], rows: [], totalRows: 0, error: 'HBase scanner did not return a Location header' };
+          // Always go back through our own baseUrl (the Location host may be an
+          // internal/proxied region node we can't reach directly).
+          let scPath = loc;
+          try { scPath = new URL(loc).pathname; } catch { /* already a relative path */ }
+          scannerUrl = `${baseUrl}${scPath.startsWith('/') ? '' : '/'}${scPath}`;
+
+          const getRes = await fetch(scannerUrl, { headers });
+          // 204 No Content = scanner exhausted (empty table) → no rows.
+          const data = getRes.status === 204 ? {} : await getRes.json().catch(() => ({} as any));
+          const hbaseRows: any[] = Array.isArray((data as any)?.Row) ? (data as any).Row : [];
+
+          const columnSet = new Set<string>(['rowkey']);
+          const rows: Record<string, any>[] = [];
+          for (const r of hbaseRows) {
+            const obj: Record<string, any> = { rowkey: Buffer.from(String(r?.key || ''), 'base64').toString('utf8') };
+            for (const cell of (Array.isArray(r?.Cell) ? r.Cell : [])) {
+              const col = Buffer.from(String(cell?.column || ''), 'base64').toString('utf8'); // "family:qualifier"
+              if (!col) continue;
+              obj[col] = Buffer.from(String(cell?.['$'] ?? ''), 'base64').toString('utf8');
+              columnSet.add(col);
+            }
+            rows.push(obj);
+          }
+          const columns = Array.from(columnSet).map((name) => ({ name, type: 'STRING', isPrimaryKey: name === 'rowkey' }));
+          return { columns, rows: rows.map(safeRow), totalRows: rows.length };
+        } catch (err: any) {
+          return { columns: [], rows: [], totalRows: 0, error: err?.message ?? String(err) };
+        } finally {
+          if (scannerUrl) { try { await fetch(scannerUrl, { method: 'DELETE', headers }); } catch { /* best-effort cleanup */ } }
+        }
+      }
+
       default:
         return { columns: [], rows: [], totalRows: 0, error: `Preview not supported for ${service}` };
     }
@@ -637,6 +693,23 @@ function generateCosmosAuthToken(
   hmac.update(body);
   const signature = hmac.digest('base64');
   return encodeURIComponent(`type=master&ver=1.0&sig=${signature}`);
+}
+
+// ============================================================================
+// HBASE REST GATEWAY (Stargate) — base URL + auth headers from the credential
+// (mirrors the connect/test probe; reused by discovery + preview).
+// ============================================================================
+
+function hbaseRestTarget(credentials: Record<string, any>): { baseUrl: string; headers: Record<string, string> } {
+  let base = String(credentials.server || credentials.host || '').trim().replace(/\/+$/, '');
+  if (base && !/^https?:\/\//i.test(base)) base = `http://${base}`;
+  const u = new URL(base || 'http://localhost:8080');
+  if (credentials.port) u.port = String(credentials.port);
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if ((credentials.authScheme || 'Basic') === 'Basic' && credentials.user) {
+    headers.Authorization = 'Basic ' + Buffer.from(`${credentials.user}:${credentials.password || ''}`).toString('base64');
+  }
+  return { baseUrl: u.toString().replace(/\/+$/, ''), headers };
 }
 
 // ============================================================================

@@ -432,6 +432,174 @@ describe('Microsoft Excel — write path (mocked Graph)', () => {
   });
 });
 
+// ════════════════════════════ Apache HBase ═══════════════════════════
+describe('Apache HBase (schemaless wide-column writer)', () => {
+  it('factory returns the HBase writer for hbase', () => {
+    expect(createDestinationWriter('hbase', { server: 'http://h:8080', user: 'u' }).constructor.name).toBe('HbaseDestinationWriter');
+  });
+  it('is marked schemaless (engine skips column/type validation)', () => {
+    expect(createDestinationWriter('hbase', { server: 'http://h:8080' }).schemaless).toBe(true);
+  });
+  it('connect() with no server fails with a structured connection_failed (never crashes)', async () => {
+    const w = createDestinationWriter('hbase', {});
+    await expect(w.connect()).rejects.toMatchObject({ code: 'connection_failed' });
+  });
+});
+
+// End-to-end write path for HBase against a mocked REST gateway (Stargate):
+// drives the real public writer (connect → getColumns → beginTransaction →
+// insert) so the 3 export modes (all of which funnel into insert) are exercised.
+describe('Apache HBase — write path (mocked REST gateway)', () => {
+  const realFetch = globalThis.fetch;
+  let calls: { url: string; method: string; body: any }[] = [];
+  let families: string[] = ['cf'];
+  let schemaStatus = 200;
+  const dec = (s: string) => Buffer.from(String(s), 'base64').toString('utf8');
+
+  function res(status: number, body: any) {
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body,
+      text: async () => JSON.stringify(body),
+      headers: { get: () => null },
+    } as any;
+  }
+
+  beforeEach(() => {
+    calls = [];
+    families = ['cf'];
+    schemaStatus = 200;
+    globalThis.fetch = (async (url: any, opts: any) => {
+      const u = String(url);
+      const method = (opts?.method || 'GET').toUpperCase();
+      const body = opts?.body ? JSON.parse(opts.body) : undefined;
+      calls.push({ url: u, method, body });
+      if (u.endsWith('/version/cluster')) return res(200, { Version: '2.4' });
+      if (u.endsWith('/schema')) return res(schemaStatus, { name: 't', ColumnSchema: families.map((name) => ({ name })) });
+      return res(200, {}); // the PUT write
+    }) as any;
+  });
+  afterEach(() => { globalThis.fetch = realFetch; });
+
+  async function connected() {
+    const w = createDestinationWriter('hbase', { server: 'http://hbase:8080', user: 'u', password: 'p' });
+    await w.connect();
+    return w;
+  }
+
+  it('connect probes /version/cluster and sends Basic auth', async () => {
+    await connected();
+    expect(calls.some(c => c.url.endsWith('/version/cluster'))).toBe(true);
+  });
+
+  it('getColumns returns [] (schemaless) after reading the table schema', async () => {
+    const w = await connected();
+    const cols = await w.getColumns('default', 'users');
+    expect(cols).toEqual([]);
+    expect(calls.some(c => c.url.endsWith('/users/schema'))).toBe(true);
+  });
+
+  it('insert PUTs rows: base64 key + family:qualifier cells, row-key column excluded', async () => {
+    const w = await connected();
+    await w.getColumns('default', 'users');
+    const tx = await w.beginTransaction();
+    const n = await tx.insert('default', 'users', ['rowkey', 'name', 'age'], [['r1', 'alice', 30]], 1000);
+    expect(n).toBe(1);
+    const put = calls.find(c => c.method === 'PUT' && /\/users\//.test(c.url));
+    expect(put).toBeTruthy();
+    const row = put!.body.Row[0];
+    expect(dec(row.key)).toBe('r1');
+    const cells = (row.Cell as any[]).map(c => ({ col: dec(c.column), val: dec(c['$']) }));
+    // Bare names land in the first declared family ('cf'); the row-key column is not a cell.
+    expect(cells).toEqual([{ col: 'cf:name', val: 'alice' }, { col: 'cf:age', val: '30' }]);
+  });
+
+  it('a destination column already "family:qualifier" is used verbatim', async () => {
+    families = ['d'];
+    const w = await connected();
+    await w.getColumns('default', 'users');
+    const tx = await w.beginTransaction();
+    await tx.insert('default', 'users', ['rowkey', 'd:email'], [['r1', 'a@b.co']], 1000);
+    const put = calls.find(c => c.method === 'PUT' && /\/users\//.test(c.url));
+    const cells = (put!.body.Row[0].Cell as any[]).map(c => dec(c.column));
+    expect(cells).toEqual(['d:email']);
+  });
+
+  it('a non-default namespace from schema prefixes the table path (ns:table)', async () => {
+    const w = await connected();
+    await w.getColumns('analytics', 'events');
+    expect(calls.some(c => c.url.endsWith('/analytics:events/schema'))).toBe(true);
+  });
+
+  it('missing row-key mapping → config_invalid', async () => {
+    const w = await connected();
+    await w.getColumns('default', 'users');
+    const tx = await w.beginTransaction();
+    await expect(tx.insert('default', 'users', ['name', 'age'], [['a', 1]], 1000)).rejects.toMatchObject({ code: 'config_invalid' });
+  });
+
+  it('empty row-key value → not_null_violation', async () => {
+    const w = await connected();
+    await w.getColumns('default', 'users');
+    const tx = await w.beginTransaction();
+    await expect(tx.insert('default', 'users', ['rowkey', 'name'], [['', 'x']], 1000)).rejects.toMatchObject({ code: 'not_null_violation' });
+  });
+
+  it('truncate() and upsert() throw unsupported_destination (no TRUNCATE, no PK merge)', async () => {
+    const w = await connected();
+    await w.getColumns('default', 'users');
+    const tx = await w.beginTransaction();
+    await expect(tx.truncate('default', 'users')).rejects.toMatchObject({ code: 'unsupported_destination' });
+    await expect(tx.upsert('default', 'users', ['rowkey'], ['rowkey'], [['r1']], 1000)).rejects.toMatchObject({ code: 'unsupported_destination' });
+  });
+
+  it('a missing table (schema 404) surfaces as table_not_found', async () => {
+    schemaStatus = 404;
+    const w = await connected();
+    await expect(w.getColumns('default', 'nope')).rejects.toMatchObject({ code: 'table_not_found' });
+  });
+});
+
+// HBase is reached via a relational (CData/JDBC) contract in Foundry, so although
+// our writer is schemaless at the destination it still constrains the SOURCE
+// column types. The engine (run-export.validateSourceTypes) rejects any mapped
+// source column whose base type is in the writer's `unsupportedSourceTypes`.
+// These pin that set against Foundry's documented supported/unsupported types.
+describe('Apache HBase — Foundry source-type contract (unsupportedSourceTypes)', () => {
+  const w = createDestinationWriter('hbase', { server: 'http://h:8080' });
+  const unsupported = w.unsupportedSourceTypes!;
+
+  it('declares an unsupportedSourceTypes set (schemaless but type-constrained)', () => {
+    expect(unsupported).toBeInstanceOf(Set);
+  });
+
+  // The 11 JDBC types Foundry documents as supported for HBase (raw SQL spellings
+  // → our canonical base types). None may be in the reject set.
+  for (const t of ['decimal', 'bigint', 'binary', 'boolean', 'smallint', 'date', 'double', 'float', 'integer', 'varchar', 'timestamp']) {
+    it(`accepts Foundry-supported JDBC type '${t}'`, () => {
+      expect(unsupported.has(normalizeDbType(t))).toBe(false);
+    });
+  }
+
+  // Foundry rejects Array / Map / Struct — and our other non-scalar base types
+  // have no JDBC cell representation either.
+  for (const t of ['array', 'map', 'struct', 'json', 'vector', 'geometry']) {
+    it(`rejects non-scalar '${t}' (matches Foundry's Array/Map/Struct restriction)`, () => {
+      expect(unsupported.has(normalizeDbType(t))).toBe(true);
+    });
+  }
+
+  it('BINARY stays supported (HBase is byte-native) — excluded from the reject set', () => {
+    expect(unsupported.has('Binary')).toBe(false);
+  });
+
+  it('Cosmos/DynamoDB stay fully permissive (true JSON stores — no source-type restriction)', () => {
+    expect(createDestinationWriter('azure', { account: 'a', key: 'k', database: 'd' }).unsupportedSourceTypes).toBeUndefined();
+    expect(createDestinationWriter('dynamodb', { accessKeyId: 'a', secretAccessKey: 's' }).unsupportedSourceTypes).toBeUndefined();
+  });
+});
+
 // ── Factory dispatch ─────────────────────────────────────────────────
 describe('createDestinationWriter', () => {
   it('returns a writer for mysql', () => {

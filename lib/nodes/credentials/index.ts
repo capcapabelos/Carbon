@@ -197,14 +197,18 @@ export {
 // ============================================================================
 // KAFKA
 // ============================================================================
-export { 
-  Kafka, 
-  kafkaCredentials 
+export {
+  Kafka,
+  kafkaCredentials
 } from './kafka/Kafka.credentials';
-export { 
-  allKafkaCredentials, 
+export {
+  KafkaSource,
+  kafkaSourceCredentials,
+} from './kafka/KafkaSource.credentials';
+export {
+  allKafkaCredentials,
   kafkaAuthValueMap,
-  type KafkaCredentialType 
+  type KafkaCredentialType
 } from './kafka';
 
 // ============================================================================
@@ -247,6 +251,34 @@ export {
   postgresCredentialsArray,
   type PostgresCredentialType 
 } from './postgres';
+
+// ============================================================================
+// APACHE HBASE (cdata JDBC)
+// ============================================================================
+export {
+  ApacheHBase,
+  apacheHBaseCredentials,
+  HBASE_JDBC_URL_PREFIX,
+  HBASE_JDBC_DRIVER_CLASS,
+} from './hbase/ApacheHBase.credentials';
+export {
+  hbaseAllCredentials,
+  hbaseAuthValueMap,
+  type HBaseCredentialType,
+} from './hbase';
+
+// ============================================================================
+// SNOWFLAKE (data warehouse)
+// ============================================================================
+export {
+  Snowflake,
+  snowflakeCredentials,
+} from './snowflake/Snowflake.credentials';
+export {
+  snowflakeAllCredentials,
+  snowflakeAuthValueMap,
+  type SnowflakeCredentialType,
+} from './snowflake';
 
 // ============================================================================
 // JIRA

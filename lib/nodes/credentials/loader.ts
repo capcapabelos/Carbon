@@ -16,8 +16,14 @@ import { inferServiceName, inferAuthType } from './types';
 export interface CredentialField {
   name: string;
   displayName: string;
-  type: 'string' | 'password' | 'options' | 'number' | 'boolean'; 
+  type: 'string' | 'password' | 'options' | 'number' | 'boolean' | 'notice' | 'stringList';
   required: boolean;
+  /** Raw author intent (prop.required === true), undowngraded — drives the inline "(required)" error. */
+  requiredStrict?: boolean;
+  /** Field widget override: radio-card grid for options, switch for booleans. */
+  widget?: 'radioCards' | 'toggle';
+  /** Force the "Encrypted" badge on a non-password field. */
+  encrypted?: boolean;
   placeholder?: string;
   description?: string;
   helpUrl?: string;
@@ -26,11 +32,25 @@ export interface CredentialField {
     password?: boolean;
     [key: string]: any;
   };
-  options?: Array<{ name: string; value: string }>;
+  options?: Array<{ name: string; value: string; disabled?: boolean }>;
   // Campos para lógica condicional
   displayOptions?: {
     show?: Record<string, any[]>;
     hide?: Record<string, any[]>;
+  };
+  /** Optional card/section this field renders under in the connection form. */
+  section?: string;
+  /** Optional grey pill shown next to the label (e.g. a canonical secret name). */
+  tag?: string;
+  /** JDBC property requirement level — drives the requirement badge in the JDBC form. */
+  jdbcPropertyRequirement?: 'Required' | 'Recommended' | 'Optional';
+  /** Present on the marker field → switches the form to the JDBC-properties layout. */
+  jdbcDriverDescriptor?: {
+    driverVersion: string;
+    urlPrefix: string;
+    driverClass: string;
+    helperText: string;
+    propertiesDocUrl?: string;
   };
 }
 
@@ -108,12 +128,11 @@ export class CredentialLoader {
 
   register(credential: ICredentialType, sourcePath: string = 'dynamic'): void {
     const { name, authValue } = credential;
-    
-    if (this.credentials.has(name)) {
-      console.log(`[CredentialLoader] Skipping duplicate: ${name}`);
-      return;
-    }
-    
+
+    // Overwrite if the name already exists. Re-registration happens on dev HMR
+    // after editing a credential file — skipping it (the old behavior) left the
+    // stale definition cached, so edits (e.g. enabling an auth option) never
+    // took effect without a full restart. The indexing below is idempotent.
     this.credentials.set(name, {
       type: credential,
       sourcePath,
@@ -303,6 +322,8 @@ export class CredentialLoader {
         if (prop.type === 'options') fieldType = 'options';
         if (prop.type === 'boolean') fieldType = 'boolean';
         if (prop.type === 'number') fieldType = 'number';
+        if (prop.type === 'notice') fieldType = 'notice';
+        if (prop.type === 'stringList') fieldType = 'stringList';
 
         return {
           name: prop.name,
@@ -316,6 +337,13 @@ export class CredentialLoader {
           typeOptions: prop.typeOptions,
           options: prop.options,
           displayOptions: prop.displayOptions,
+          section: (prop as any).section,
+          tag: (prop as any).tag,
+          requiredStrict: prop.required === true,
+          widget: (prop as any).widget,
+          encrypted: (prop as any).encrypted,
+          jdbcPropertyRequirement: (prop as any).jdbcPropertyRequirement,
+          jdbcDriverDescriptor: (prop as any).jdbcDriverDescriptor,
         } as CredentialField;
       });
   }

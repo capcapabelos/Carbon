@@ -40,6 +40,13 @@ const CREDENTIAL_SERVICES = [
   // Microsoft Excel + Azure
   'excel',
   'azure',
+  // 🆕 v6.2 sources
+  's3',
+  'snowflake',
+  'hbase',
+  'kafka',
+  'jdbc',
+  'restapi',
 ];
 
 const ALL_SERVICES = [...OAUTH_SERVICES, ...CREDENTIAL_SERVICES];

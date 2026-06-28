@@ -126,7 +126,11 @@ const SERVICE_PREFIXES: Record<string, string> = {
     'postgres': 'postgres',
     'oracledb': 'oracle',
     'oracle': 'oracle',
+    'apachehbase': 'hbase',
+    'hbase': 'hbase',
+    'snowflake': 'snowflake',
     'redis': 'redis',
+    'kafkasource': 'kafka',
     'kafka': 'kafka',
     'woocommerce': 'woocommerce',
     'mailchimp': 'mailchimp',
@@ -196,6 +200,10 @@ export function inferAuthType(credentialName: string): string {
     if (name === 'httpdigestauth') return 'digest';
     // 🔥 v16.0: S3
     if (name === 's3') return 's3';
+    // Apache HBase (cdata JDBC)
+    if (name === 'hbase') return 'hbase';
+    // Snowflake (data warehouse)
+    if (name === 'snowflake') return 'snowflake';
     // 🔥 v16.0: AWS
     if (name === 'aws') return 'iam';
     if (name === 'awsassumerole') return 'assumeRole';

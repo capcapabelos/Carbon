@@ -5,6 +5,7 @@ import TrustpilotWidget from '@/components/landing/TrustpilotWidget'
 export default function Footer() {
   return (
     <footer
+      data-nav-light
       style={{
         backgroundColor: '#ffffff',
         padding: '4rem 2rem',
@@ -53,7 +54,7 @@ export default function Footer() {
 
       {/* Copyright */}
       <div style={{ textAlign: 'center', fontSize: '0.9rem', color: '#888' }}>
-        © {new Date().getFullYear()} Node. All rights reserved.
+        © {new Date().getFullYear()} IO. All rights reserved.
       </div>
     </footer>
   )

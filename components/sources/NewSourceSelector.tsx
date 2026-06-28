@@ -12,45 +12,53 @@ import {
   IntegrationRegistry,
   IntegrationDefinition,
 } from '@/app/(app)/[slug]/integraciones/lib/registry';
+import { sourceSupportsCdc } from '@/lib/cdc/source-profiles';
 
 // ============================================================================
 // HELPERS
 // ============================================================================
 
 function getOperationTags(integration: IntegrationDefinition): string[] {
-  const tags: string[] = [];
+  // Real per-source capabilities (mirrors what the source Overview offers):
+  //   • Batch syncs  — every source
+  //   • Table exports — every source except HubSpot (object/CRM, no JDBC writer)
+  //   • CDC syncs    — only the relational sources with a CDC engine
+  //                    (PostgreSQL / SQL Server / MySQL / Oracle)
+  //   • "Use in code" — generic protocol sources and streaming
+  const opOverrides: Record<string, string[]> = {
+    jdbc: ['Batch syncs', 'Table exports', 'Use in code'],
+    restapi: ['Webhooks', 'Use in code'],
+    kafka: ['Batch syncs', 'Use in code'],
+  };
+  if (opOverrides[integration.id]) return opOverrides[integration.id];
 
-  if (integration.category === 'database') {
-    tags.push('Batch syncs', 'Table exports');
-    if (integration.id !== 'dynamodb') tags.push('Use in code');
-  } else if (integration.category === 'communication') {
-    tags.push('Batch syncs', 'Webhooks');
-    if (integration.type === 'webhook') tags.push('Real-time');
-  } else if (integration.category === 'ecommerce') {
-    tags.push('Batch syncs', 'Table exports', 'Webhooks');
-  } else if (integration.category === 'crm') {
-    tags.push('Batch syncs', 'Table exports', 'Use in code');
-  } else if (integration.category === 'infrastructure') {
-    tags.push('Batch syncs', 'Use in code');
-  } else {
-    tags.push('Batch syncs');
-  }
-
+  const tags: string[] = ['Batch syncs'];
+  if (integration.id !== 'hubspot') tags.push('Table exports');
+  if (sourceSupportsCdc(integration.id)) tags.push('CDC syncs');
   return tags;
 }
 
-function getProtocolLabel(integration: IntegrationDefinition): string {
-  if (integration.category === 'database') {
-    const dbProtocols: Record<string, string> = {
-      oracle: 'JDBC',
-      mysql: 'JDBC',
-      postgresql: 'JDBC',
-      supabase: 'REST API',
-      sqlserver: 'JDBC',
-      dynamodb: 'AWS SDK',
-    };
-    return dbProtocols[integration.id] || 'API';
-  }
+export function getProtocolLabel(integration: IntegrationDefinition): string | null {
+  // Explicit per-source label shown in parentheses next to the name.
+  // `null` → no parenthesis at all.
+  const labels: Record<string, string | null> = {
+    oracle: null,
+    mysql: null,
+    postgresql: null,
+    sqlserver: null,
+    jdbc: null,
+    restapi: null,
+    dynamodb: 'JDBC',
+    hbase: 'JDBC',
+    excel: 'JDBC',
+    azure: 'JDBC',
+    snowflake: null,
+    s3: null,
+    kafka: null,
+    hubspot: null,
+  };
+  if (integration.id in labels) return labels[integration.id];
+
   if (['microsoft', 'calendar'].includes(integration.id)) {
     return 'OAuth 2.0';
   }
@@ -96,6 +104,61 @@ export default function NewSourceSelector({
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [filtered]);
 
+  const mainSources = useMemo(() => sorted.filter(i => !i.isProtocol), [sorted]);
+  const protocolSources = useMemo(() => sorted.filter(i => i.isProtocol), [sorted]);
+
+  const renderCard = (integration: IntegrationDefinition) => {
+    const protocol = getProtocolLabel(integration);
+    const operations = getOperationTags(integration);
+    const isComingSoon = integration.isComingSoon;
+
+    return (
+      <button
+        key={integration.id}
+        className={`${styles.sourceCard} ${isComingSoon ? styles.sourceCardDisabled : ''}`}
+        onClick={() => !isComingSoon && onSelectSource(integration)}
+        disabled={isComingSoon}
+      >
+        <div className={styles.sourceCardHeader}>
+          <div className={styles.sourceCardLogo}>
+            <Image
+              src={integration.logo}
+              alt={integration.name}
+              fill
+              style={{
+                objectFit: 'contain',
+                transform: integration.id === 'azure' ? 'scale(2.2)' : undefined,
+              }}
+            />
+          </div>
+          <div className={styles.sourceCardNameLine}>
+            <span className={styles.sourceCardName}>{integration.name}</span>
+            {!integration.isProtocol && protocol && (
+              <span className={styles.sourceCardProtocol}>({protocol})</span>
+            )}
+          </div>
+          {integration.isBeta && (
+            <span className={styles.sourceCardBadgeBeta}>BETA</span>
+          )}
+          {integration.isEnterprise && (
+            <span className={styles.sourceCardBadgeExp}>ENTERPRISE</span>
+          )}
+          {isComingSoon && (
+            <span className={styles.sourceCardBadgeExp}>PRÓXIMAMENTE</span>
+          )}
+        </div>
+        {integration.isProtocol && (
+          <p className={styles.sourceCardDesc}>{integration.description}</p>
+        )}
+        <div className={styles.sourceCardOps}>
+          {operations.map(op => (
+            <span key={op} className={styles.sourceCardOpTag}>{op}</span>
+          ))}
+        </div>
+      </button>
+    );
+  };
+
   return (
     <div className={styles.selectorContainer}>
       {/* ── BREADCRUMB HEADER (hidden when parent provides nav) ── */}
@@ -137,53 +200,21 @@ export default function NewSourceSelector({
 
         {/* ── SOURCE GRID ── */}
         <div className={styles.sourceGrid}>
-          {sorted.map(integration => {
-            const protocol = getProtocolLabel(integration);
-            const operations = getOperationTags(integration);
-            const isComingSoon = integration.isComingSoon;
-
-            return (
-              <button
-                key={integration.id}
-                className={`${styles.sourceCard} ${isComingSoon ? styles.sourceCardDisabled : ''}`}
-                onClick={() => !isComingSoon && onSelectSource(integration)}
-                disabled={isComingSoon}
-              >
-                <div className={styles.sourceCardHeader}>
-                  <div className={styles.sourceCardLogo}>
-                    <Image
-                      src={integration.logo}
-                      alt={integration.name}
-                      fill
-                      style={{
-                        objectFit: 'contain',
-                        transform: integration.id === 'azure' ? 'scale(2.2)' : undefined,
-                      }}
-                    />
-                  </div>
-                  <div className={styles.sourceCardNameLine}>
-                    <span className={styles.sourceCardName}>{integration.name}</span>
-                    <span className={styles.sourceCardProtocol}>({protocol})</span>
-                  </div>
-                  {integration.isBeta && (
-                    <span className={styles.sourceCardBadgeBeta}>BETA</span>
-                  )}
-                  {integration.isEnterprise && (
-                    <span className={styles.sourceCardBadgeExp}>ENTERPRISE</span>
-                  )}
-                  {isComingSoon && (
-                    <span className={styles.sourceCardBadgeExp}>PRÓXIMAMENTE</span>
-                  )}
-                </div>
-                <div className={styles.sourceCardOps}>
-                  {operations.map(op => (
-                    <span key={op} className={styles.sourceCardOpTag}>{op}</span>
-                  ))}
-                </div>
-              </button>
-            );
-          })}
+          {mainSources.map(renderCard)}
         </div>
+
+        {/* ── PROTOCOL SOURCES ── */}
+        {protocolSources.length > 0 && (
+          <div className={styles.protocolSection}>
+            <p className={styles.selectorSubtitle}>Protocol sources</p>
+            <p className={styles.selectorDesc}>
+              Elige entre los tipos de protocol source disponibles para soportar conexiones a otros sistemas.
+            </p>
+            <div className={styles.sourceGrid}>
+              {protocolSources.map(renderCard)}
+            </div>
+          </div>
+        )}
 
         {sorted.length === 0 && (
           <div className={styles.selectorEmpty}>

@@ -20,6 +20,7 @@ import { ArrowLeftIcon } from '@/components/sources/Icons';
 import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import type { IntegrationDefinition } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 
 import OverviewStep from './OverviewStep';
 import NameLocationStep from './NameLocationStep';
@@ -73,6 +74,11 @@ type StepId = typeof STEPS[number]['id'];
 const OAUTH_SERVICES = new Set([
   'microsoft', 'calendar', 'shopify',
 ]);
+
+// Credential services with a live test-connection endpoint
+// (POST /api/integrations/<id>/test) — these get validated on "Save and continue".
+// Covers all 8 database/credential sources.
+const TESTABLE_SERVICES = new Set(['postgresql', 'mysql', 'oracle', 'sqlserver', 'dynamodb', 'hubspot', 'excel', 'azure', 'hbase', 'snowflake', 's3', 'kafka', 'jdbc', 'restapi']);
 
 // ============================================================================
 // HELPERS
@@ -141,6 +147,17 @@ export default function SourceSetupWizard({
   // 🆕 v3: connecting state for the Explore button
   const [isConnecting, setIsConnecting] = useState(false);
 
+  // Step 3 "continue without valid credentials" confirmation popover (anchored
+  // above the Save and continue button). Lets credential services advance to
+  // the summary even when the connection can't be established — the source is
+  // then created UNVERIFIED on Explore (no live preview).
+  const [showCredWarn, setShowCredWarn] = useState(false);
+  // Live connection-test in flight (Save and continue on step 3).
+  const [testingConn, setTestingConn] = useState(false);
+  // The user acknowledged the warning popover → create the source UNVERIFIED on
+  // Explore. Reset whenever credentials change or a fresh test passes.
+  const [proceedUnverified, setProceedUnverified] = useState(false);
+
   // Restore state from sessionStorage if returning from OAuth
   React.useEffect(() => {
     if (oauthConnected || resumeStep) {
@@ -194,6 +211,74 @@ export default function SourceSetupWizard({
     if (isOAuth) {
       step3Valid = !!oauthConnected;
       step3Reason = !oauthConnected ? `Conecta ${integration.name} via OAuth` : '';
+    } else if (integration.id === 'jdbc') {
+      // Generic JDBC source has no registered credential fields — its required
+      // inputs (URL, driver class, at least one uploaded driver .jar) live
+      // directly in credentials, so validate them explicitly.
+      const url = String(credentials.url ?? '').trim();
+      const driverClass = String(credentials.driverClass ?? '').trim();
+      const driverCount = Array.isArray(credentials.jdbcDrivers) ? credentials.jdbcDrivers.length : 0;
+      const missing: string[] = [];
+      if (!url) missing.push('URL');
+      if (!driverClass) missing.push('Driver class');
+      if (driverCount === 0) missing.push('Drivers');
+      if (missing.length > 0) {
+        step3Valid = false;
+        step3Reason = `Completa: ${missing.join(', ')}`;
+      }
+    } else if (integration.id === 'restapi') {
+      // REST API source has no registered credential fields — its required
+      // inputs (≥1 domain with a base URL + each domain's auth secret) live
+      // directly in credentials, so validate them explicitly.
+      const domains: any[] = Array.isArray(credentials.domains) ? credentials.domains : [];
+      const secrets: any[] = Array.isArray(credentials.secrets) ? credentials.secrets : [];
+      const missing: string[] = [];
+      if (domains.length === 0) {
+        missing.push('al menos un dominio');
+      } else {
+        domains.forEach((d, i) => {
+          const label = String(d?.url ?? '').trim() || `dominio ${i + 1}`;
+          if (!String(d?.url ?? '').trim()) missing.push(`URL de ${label}`);
+          const auth = d?.auth || 'None';
+          if (auth === 'Basic' && !String(d?.password ?? '').trim()) missing.push(`Password de ${label}`);
+          if (auth === 'Bearer Token' && !String(d?.bearerToken ?? '').trim()) missing.push(`Bearer token de ${label}`);
+          if (auth === 'API key' && !String(d?.apiKeyValue ?? '').trim()) missing.push(`API key value de ${label}`);
+        });
+      }
+      // Secrets are optional, but each ADDED secret must be complete (name + value).
+      secrets.forEach((s, i) => {
+        const nameSet = !!String(s?.name ?? '').trim();
+        const valueSet = !!String(s?.value ?? '').trim();
+        if (!nameSet) missing.push(`nombre de secret ${i + 1}`);
+        else if (!valueSet) missing.push(`valor de "${String(s.name).trim()}"`);
+      });
+      if (missing.length > 0) {
+        step3Valid = false;
+        step3Reason = `Completa: ${missing.join(', ')}`;
+      }
+    } else if (integration.id === 's3') {
+      // S3's credential fields are all defaulted ('s3://', region) or conditional
+      // (accessKeyId/secretAccessKey behind a displayOptions.show), so the loader
+      // marks NONE of them "required" → the generic check below never fires and the
+      // step is always "valid". Worse, the default authMethod 'none' makes the live
+      // test pass unconditionally, so an empty config would silently advance instead
+      // of opening the unverified-source confirmation. Validate the real minimum
+      // explicitly: a bucket URL, plus the key pair when the access-key method is
+      // selected. Missing → the step is invalid, so "Save and continue" opens the
+      // popover immediately (no pointless live test, no stuck "Verificando" spinner).
+      const bucket = String(credentials.url ?? '')
+        .replace(/^s3a?:\/\//i, '').replace(/^\/+/, '').split('/')[0].trim();
+      const method = credentials.authMethod || 'none';
+      const missing: string[] = [];
+      if (!bucket) missing.push('URL del bucket');
+      if (method === 'accessKey') {
+        if (!String(credentials.accessKeyId ?? '').trim()) missing.push('Access key ID');
+        if (!String(credentials.secretAccessKey ?? '').trim()) missing.push('Secret access key');
+      }
+      if (missing.length > 0) {
+        step3Valid = false;
+        step3Reason = `Completa: ${missing.join(', ')}`;
+      }
     } else {
       // 🆕 v3: Use getVisibleRequiredFields which respects displayOptions.show
       const visibleRequired = getVisibleRequiredFields(integration.id, credentials);
@@ -226,6 +311,53 @@ export default function SourceSetupWizard({
     }
   }, [currentIndex]);
 
+  // Credential services on the connection step can advance even when the
+  // connection can't be established, but only after acknowledging the warning
+  // popover. Every other case advances directly (the button is disabled when
+  // that step is invalid).
+  const canBypassCreds = currentStep === 'connection' && !isOAuth;
+
+  // Effective credentials = field defaults overlaid with what the user typed.
+  // The form DISPLAYS defaults (e.g. user 'sa', database 'master') but only
+  // writes touched fields to state, so the live test + connect must re-apply
+  // the defaults to see the same values the form shows.
+  const buildEffectiveCredentials = useCallback((): Record<string, any> => {
+    const withDefaults: Record<string, any> = {};
+    for (const f of IntegrationRegistry.getCredentialFields(integration.id)) {
+      if (f.default !== undefined) withDefaults[f.name] = f.default;
+    }
+    return { ...withDefaults, ...credentials };
+  }, [integration.id, credentials]);
+
+  // Save and continue on step 3: actually VALIDATE the credentials before
+  // advancing. The completeness heuristic can't see blank-but-defaulted fields
+  // (every field here has a default, incl. an empty password) or wrong values,
+  // so we hit the live test-connection endpoint. Any failure → the popover.
+  const handleContinue = useCallback(async () => {
+    if (!canBypassCreds) { goNext(); return; }
+    if (!currentStepValid) { setShowCredWarn(true); return; }
+    if (!TESTABLE_SERVICES.has(integration.id)) { goNext(); return; }
+    setTestingConn(true);
+    try {
+      const resp = await fetch(`/api/integrations/${integration.id}/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildEffectiveCredentials()),
+      });
+      const data = await resp.json().catch(() => ({ success: false }));
+      if (resp.ok && data?.success) {
+        setProceedUnverified(false);
+        goNext();
+      } else {
+        setShowCredWarn(true);
+      }
+    } catch {
+      setShowCredWarn(true);
+    } finally {
+      setTestingConn(false);
+    }
+  }, [canBypassCreds, currentStepValid, goNext, integration.id, buildEffectiveCredentials]);
+
   const goPrev = useCallback(() => {
     if (currentIndex > 0) {
       setCurrentStep(STEPS[currentIndex - 1].id);
@@ -238,6 +370,7 @@ export default function SourceSetupWizard({
 
   const handleCredentialChange = useCallback((field: string, value: any) => {
     setCredentials(prev => ({ ...prev, [field]: value }));
+    setProceedUnverified(false); // editing credentials invalidates a prior bypass
   }, []);
 
   // ════════════════════════════════════════════════════
@@ -261,6 +394,11 @@ export default function SourceSetupWizard({
     // For credential services: POST to connect endpoint to test + encrypt + save.
     // The endpoint also creates the `source` file in project_files at the
     // location chosen in Step 2 (passed via projectId + parentFolderId).
+    // If the user reached Explore via the "continue without valid credentials"
+    // confirmation, create the source unverified instead of failing the test.
+    const allowUnverified = proceedUnverified;
+    const effectiveCredentials = buildEffectiveCredentials();
+
     setIsConnecting(true);
     try {
       const connectPath = integration.connectPath || `/api/integrations/${integration.id}/connect`;
@@ -270,12 +408,13 @@ export default function SourceSetupWizard({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId,
-          credentials,
+          credentials: effectiveCredentials,
           sourceName,
           projectId: projectLocation?.projectId || null,
           parentFolderId: projectLocation?.folderId || null,
           folderPath: projectLocation?.folderPath || null,
           projectName: projectLocation?.projectName || null,
+          allowUnverified,
         }),
       });
 
@@ -285,17 +424,19 @@ export default function SourceSetupWizard({
         throw new Error(data.error || 'Failed to connect');
       }
 
-      toast.success(`${integration.name} conectado`, {
-        description: data.discovery === 'dispatched'
-          ? 'Discovery job iniciado. Los datos se importarán automáticamente.'
-          : 'Credenciales guardadas correctamente.',
+      toast.success(data.unverified ? `${integration.name} source created` : `${integration.name} conectado`, {
+        description: data.unverified
+          ? 'Saved without valid credentials. Add them in Connection settings to preview data.'
+          : data.discovery === 'dispatched'
+            ? 'Discovery job iniciado. Los datos se importarán automáticamente.'
+            : 'Credenciales guardadas correctamente.',
         duration: 4000,
       });
 
       onComplete({
         integrationId: integration.id,
         sourceName,
-        credentials,
+        credentials: effectiveCredentials,
         projectLocation,
         credentialId: data.credentialId || null,
         sourceFileId: data.sourceFileId || null,
@@ -309,13 +450,13 @@ export default function SourceSetupWizard({
     } finally {
       setIsConnecting(false);
     }
-  }, [isOAuth, integration, sourceName, credentials, projectLocation, userId, onComplete]);
+  }, [isOAuth, integration, sourceName, credentials, projectLocation, userId, onComplete, proceedUnverified, buildEffectiveCredentials]);
 
   const getContinueLabel = () => {
     switch (currentStep) {
-      case 'name': return 'Save and continue →';
-      case 'connection': return 'Save and continue →';
-      default: return 'Continue →';
+      case 'name': return 'Save and continue';
+      case 'connection': return 'Save and continue';
+      default: return 'Continue';
     }
   };
 
@@ -342,7 +483,8 @@ export default function SourceSetupWizard({
         {/* ── LEFT SIDEBAR ── */}
         <aside className={styles.wizSidebar}>
           <button className={styles.wizSidebarBack} onClick={onBack}>
-            ← Atrás
+            {renderIconByName('arrow-left', 14, 'currentColor')}
+            Atrás
           </button>
 
           <div className={styles.wizSidebarIdentity}>
@@ -383,12 +525,26 @@ export default function SourceSetupWizard({
           </nav>
 
           <div className={styles.wizSidebarHelp}>
-            <span className={styles.wizSidebarHelpIcon}>❓</span>
+            <span className={styles.wizSidebarHelpIcon}>
+              {renderIconByName('help', 18, '#5c7080')}
+            </span>
             <div className={styles.wizSidebarHelpText}>
               <span className={styles.wizSidebarHelpTitle}>¿Necesitas ayuda?</span>
               <span className={styles.wizSidebarHelpDesc}>Consulta la documentación de Source setup</span>
             </div>
-            <button className={styles.wizSidebarHelpBtn} disabled>Abrir ↗</button>
+            <div className={styles.wizSidebarHelpActions}>
+              <button className={styles.wizSidebarHelpBtn} disabled>
+                Abrir
+                {renderIconByName('arrow-top-right', 12, 'currentColor')}
+              </button>
+              <button
+                className={styles.wizSidebarHelpAskBtn}
+                onClick={() => window.dispatchEvent(new CustomEvent('node:open-ciro'))}
+              >
+                <img src="/logos/claude.svg" alt="" width={14} height={14} />
+                Ask Claude
+              </button>
+            </div>
           </div>
         </aside>
 
@@ -428,20 +584,86 @@ export default function SourceSetupWizard({
           <div className={styles.wizBottomBar}>
             {!isFirst && (
               <button className={styles.wizBackBtn} onClick={goPrev}>
-                ← Back
+                {renderIconByName('arrow-left', 14, 'currentColor')}
+                Back
               </button>
             )}
             <div className={styles.wizBottomSpacer} />
             {!isLast && (
-              <button
-                className={styles.wizContinueBtn}
-                onClick={goNext}
-                disabled={!currentStepValid}
-                title={!currentStepValid ? currentStepReason : undefined}
-                style={!currentStepValid ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
-              >
-                {getContinueLabel()}
-              </button>
+              <div style={{ position: 'relative' }}>
+                {/* Click-catcher so an outside click dismisses the popover. */}
+                {showCredWarn && (
+                  <div
+                    onClick={() => setShowCredWarn(false)}
+                    style={{ position: 'fixed', inset: 0, zIndex: 49 }}
+                  />
+                )}
+                {showCredWarn && (
+                  <div
+                    role="dialog"
+                    style={{
+                      position: 'absolute', bottom: 'calc(100% + 12px)', right: 0, width: 372,
+                      background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border)',
+                      borderRadius: 8, boxShadow: '0 10px 30px rgba(0,0,0,0.20)', padding: '16px 18px',
+                      zIndex: 50, textAlign: 'left',
+                    }}
+                  >
+                    <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)', marginBottom: 8 }}>
+                      Are you sure you want to continue without valid credentials?
+                    </div>
+                    <p style={{ fontSize: 13, lineHeight: 1.5, color: 'var(--ws-text-secondary)', margin: '0 0 16px' }}>
+                      Valid credentials are required for Node to connect to your source. Continuing without
+                      them will create the source unverified — you won&apos;t be able to preview its data until
+                      you add them.
+                    </p>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                      <button
+                        onClick={() => setShowCredWarn(false)}
+                        style={{
+                          padding: '7px 14px', borderRadius: 4, border: '1px solid var(--ws-border)',
+                          background: 'var(--ws-bg-elevated)', color: 'var(--ws-text-secondary)',
+                          fontSize: 12.5, fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit',
+                        }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        onClick={() => { setShowCredWarn(false); setProceedUnverified(true); goNext(); }}
+                        style={{
+                          padding: '7px 14px', borderRadius: 4, border: 'none',
+                          background: '#d9822b', color: '#fff', fontSize: 12.5, fontWeight: 600,
+                          cursor: 'pointer', fontFamily: 'inherit',
+                        }}
+                      >
+                        Continue without adding
+                      </button>
+                    </div>
+                    {/* Downward pointer to the button. */}
+                    <div style={{
+                      position: 'absolute', top: '100%', right: 64, width: 0, height: 0,
+                      borderLeft: '8px solid transparent', borderRight: '8px solid transparent',
+                      borderTop: '8px solid var(--ws-bg-elevated)',
+                      filter: 'drop-shadow(0 2px 1px rgba(0,0,0,0.08))',
+                    }} />
+                  </div>
+                )}
+                <button
+                  className={styles.wizContinueBtn}
+                  onClick={handleContinue}
+                  disabled={testingConn || (!currentStepValid && !canBypassCreds)}
+                  title={!currentStepValid && !canBypassCreds ? currentStepReason : undefined}
+                  style={(testingConn || (!currentStepValid && !canBypassCreds)) ? { opacity: 0.6, cursor: testingConn ? 'wait' : 'not-allowed' } : undefined}
+                >
+                  {testingConn ? (
+                    'Verificando conexión…'
+                  ) : (
+                    <>
+                      {getContinueLabel()}
+                      {renderIconByName('arrow-right', 14, 'currentColor')}
+                    </>
+                  )}
+                </button>
+              </div>
             )}
           </div>
         </main>

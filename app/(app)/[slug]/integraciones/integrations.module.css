@@ -638,6 +638,11 @@
   color: #8a9ba8;
 }
 
+.recentTableBody {
+  max-height: 396px;
+  overflow-y: auto;
+}
+
 .recentTableRow {
   display: grid;
   grid-template-columns: 1fr 120px 130px 130px;
@@ -1508,6 +1513,21 @@
   white-space: nowrap;
 }
 
+.sourceCardDesc {
+  font-size: 12px;
+  color: #5c7080;
+  line-height: 1.45;
+  margin: 0 0 12px 0;
+}
+
+:global(.dark) .sourceCardDesc {
+  color: #8a9ba8;
+}
+
+.protocolSection {
+  margin-top: 32px;
+}
+
 .sourceCardBadgeBeta {
   font-size: 9.5px;
   font-weight: 700;
@@ -1588,7 +1608,7 @@
 /* ── Wizard Sidebar ── */
 
 .wizSidebar {
-  width: 300px;
+  width: 340px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -1799,17 +1819,23 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 14px 20px;
-  border-top: 1px solid #eff1f3;
+  padding: 14px;
+  margin: 0 16px 16px;
   margin-top: auto;
+  border: 1px solid #dce0e5;
+  border-radius: 6px;
+  background: #fff;
 }
 
 :global(.dark) .wizSidebarHelp {
-  border-top-color: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.08);
+  background: #1a1f28;
 }
 
 .wizSidebarHelpIcon {
-  font-size: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 
@@ -1835,9 +1861,20 @@
   color: #8a9ba8;
 }
 
+.wizSidebarHelpActions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .wizSidebarHelpBtn {
-  padding: 4px 10px;
-  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 4px;
   border: 1px solid #dce0e5;
   background: #fff;
   color: #5c7080;
@@ -1845,13 +1882,40 @@
   font-weight: 500;
   font-family: inherit;
   cursor: pointer;
-  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 :global(.dark) .wizSidebarHelpBtn {
   background: #1a1f28;
   border-color: rgba(255, 255, 255, 0.08);
   color: #8a9ba8;
+}
+
+.wizSidebarHelpAskBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 4px;
+  border: 1px solid #e6c9bb;
+  background: #fff;
+  color: #b4541f;
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wizSidebarHelpAskBtn img {
+  display: block;
+}
+
+:global(.dark) .wizSidebarHelpAskBtn {
+  background: #1a1f28;
+  border-color: rgba(217, 119, 87, 0.35);
+  color: #e0a385;
 }
 
 /* ── Wizard Main Content ── */
@@ -1937,6 +2001,819 @@
 
 .wizCardHeaderRow .wizCardHeading {
   margin: 0;
+}
+
+/* ── Section card header (sectioned sources: Connection settings + doc link) ── */
+
+.wizSectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.wizSectionHeader .wizCardHeading {
+  margin: 0;
+}
+
+.wizParamDocLink {
+  font-size: 13px;
+  color: #2d72d2;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.wizParamDocLink:hover {
+  text-decoration: underline;
+}
+
+:global(.dark) .wizParamDocLink {
+  color: #4c90f0;
+}
+
+/* Grey secret-name pill next to a field label */
+.wizFieldTag {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #eef1f4;
+  color: #738291;
+  font-size: 11px;
+  font-weight: 500;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: -0.01em;
+  vertical-align: middle;
+}
+
+:global(.dark) .wizFieldTag {
+  background: rgba(255, 255, 255, 0.07);
+  color: #8a9ba8;
+}
+
+/* Info notice banner (e.g. auth-method docs) */
+.wizNotice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: #eef4fc;
+  border: 1px solid #d6e4f7;
+  color: #1c2127;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+:global(.dark) .wizNotice {
+  background: rgba(45, 114, 210, 0.1);
+  border-color: rgba(76, 144, 240, 0.25);
+  color: #d4d7dc;
+}
+
+.wizNoticeLink {
+  color: #2d72d2;
+  text-decoration: underline;
+}
+
+:global(.dark) .wizNoticeLink {
+  color: #8cb8f5;
+}
+
+/* Password field wrapper + "Encrypted" badge */
+.wizInputWrap {
+  position: relative;
+  display: flex;
+}
+
+.wizEncryptedBadge {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: #eef1f4;
+  color: #5c7080;
+  font-size: 11px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.wizInvalidBadge {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: #fdecee;
+  color: #cd4246;
+  font-size: 11px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+:global(.dark) .wizInvalidBadge {
+  background: rgba(205, 66, 70, 0.18);
+  color: #e07b7e;
+}
+
+:global(.dark) .wizEncryptedBadge {
+  background: rgba(255, 255, 255, 0.08);
+  color: #8a9ba8;
+}
+
+/* ── JDBC-driver source layout (HBase via cdata) ── */
+
+.wizJdbcHelperText {
+  font-size: 11.5px;
+  color: #5c7080;
+  line-height: 1.5;
+  margin: 8px 0 18px 0;
+}
+
+:global(.dark) .wizJdbcHelperText {
+  color: #8a9ba8;
+}
+
+.wizFieldInputReadonly {
+  background: #f7f8fa;
+  color: #8a9ba8;
+  cursor: not-allowed;
+}
+
+:global(.dark) .wizFieldInputReadonly {
+  background: rgba(255, 255, 255, 0.03);
+  color: #5c7080;
+}
+
+.wizJdbcDivider {
+  height: 1px;
+  background: #dce0e5;
+  margin: 20px 0;
+  width: 100%;
+}
+
+:global(.dark) .wizJdbcDivider {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.wizJdbcPropertiesTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1c2127;
+  margin: 0 0 10px 0;
+}
+
+:global(.dark) .wizJdbcPropertiesTitle {
+  color: #f5f6f7;
+}
+
+.wizJdbcCategoryChip {
+  display: inline-block;
+}
+
+.wizJdbcPropertiesGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.wizJdbcPropertyRow {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) auto 2fr auto;
+  gap: 12px;
+  align-items: start;
+}
+
+.wizJdbcPropertyKey {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  background: #fff;
+  padding: 8px 12px;
+}
+
+:global(.dark) .wizJdbcPropertyKey {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: #1f2530;
+}
+
+.wizJdbcColon {
+  display: flex;
+  align-items: flex-start;
+  padding-top: 10px;
+  color: #a7b6c2;
+  font-size: 14px;
+  user-select: none;
+}
+
+.wizJdbcPropertyName {
+  font-size: 13px;
+  font-weight: 500;
+  color: #1c2127;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: #dce0e5;
+}
+
+:global(.dark) .wizJdbcPropertyName {
+  color: #f5f6f7;
+  text-decoration-color: rgba(255, 255, 255, 0.12);
+}
+
+.wizJdbcBadgeRequired {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: #eef4fc;
+  color: #2d72d2;
+  border: 1px solid #d6e4f7;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+:global(.dark) .wizJdbcBadgeRequired {
+  background: rgba(45, 114, 210, 0.1);
+  border-color: rgba(76, 144, 240, 0.25);
+  color: #8cb8f5;
+}
+
+.wizJdbcBadgeRecommended {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: #eff1f3;
+  color: #5c7080;
+  border: 1px solid #dce0e5;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+:global(.dark) .wizJdbcBadgeRecommended {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #8a9ba8;
+}
+
+.wizJdbcPropertyValue {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.wizFieldInputInvalid {
+  border-color: #cd4246 !important;
+}
+
+:global(.dark) .wizFieldInputInvalid {
+  border-color: #e76a6e !important;
+}
+
+.wizJdbcPropertyError {
+  font-size: 11px;
+  color: #cd4246;
+}
+
+:global(.dark) .wizJdbcPropertyError {
+  color: #e76a6e;
+}
+
+.wizJdbcRemoveBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-top: 4px;
+  border-radius: 3px;
+  border: 1px solid #dce0e5;
+  background: #fff;
+  color: #8a9ba8;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.wizJdbcRemoveBtn:hover:not(:disabled) {
+  border-color: #cd4246;
+  color: #cd4246;
+  background: rgba(205, 66, 70, 0.05);
+}
+
+.wizJdbcRemoveBtn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+:global(.dark) .wizJdbcRemoveBtn {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: #1f2530;
+  color: #5c7080;
+}
+
+.wizAddPropertyWrap {
+  position: relative;
+  display: inline-block;
+  margin-bottom: 18px;
+}
+
+.wizAddPropertyBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 14px;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  background: #fff;
+  color: #5c7080;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.wizAddMenuOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+
+.wizAddMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 41;
+  min-width: 250px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 4px 0;
+  background: #fff;
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+:global(.dark) .wizAddMenu {
+  background: #1f2530;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.wizAddMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 14px;
+  border: none;
+  background: transparent;
+  color: #1c2127;
+  font-size: 13px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wizAddMenuItem:hover {
+  background: #eef5ff;
+  color: #2d72d2;
+}
+
+:global(.dark) .wizAddMenuItem {
+  color: #d4d7dc;
+}
+
+:global(.dark) .wizAddMenuItem:hover {
+  background: rgba(45, 114, 210, 0.15);
+  color: #8cb8f5;
+}
+
+.wizAddMenuDivider {
+  height: 1px;
+  background: #dce0e5;
+  margin: 4px 0;
+}
+
+:global(.dark) .wizAddMenuDivider {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.wizAddMenuHeader {
+  padding: 6px 14px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #1c2127;
+}
+
+:global(.dark) .wizAddMenuHeader {
+  color: #f5f6f7;
+}
+
+.wizJdbcExtraRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wizJdbcExtraNameTag {
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #eef1f4;
+  color: #738291;
+  font-size: 11px;
+  font-weight: 500;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: -0.01em;
+}
+
+:global(.dark) .wizJdbcExtraNameTag {
+  background: rgba(255, 255, 255, 0.07);
+  color: #8a9ba8;
+}
+
+/* ── Required marker + inline field error ── */
+
+.wizRequiredText {
+  color: #8a9ba8;
+  font-weight: 400;
+}
+
+.wizFieldError {
+  font-size: 11px;
+  color: #cd4246;
+}
+
+:global(.dark) .wizFieldError {
+  color: #e76a6e;
+}
+
+/* ── Repeatable string list (Kafka bootstrap servers) ── */
+
+.wizStringList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.wizStringListRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wizStringListRow .wizFieldInput {
+  flex: 1;
+}
+
+.wizStringListRemove {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: #8a9ba8;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: 3px;
+}
+
+.wizStringListRemove:hover {
+  color: #cd4246;
+  background: rgba(205, 66, 70, 0.06);
+}
+
+.wizStringListAdd {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  background: #fff;
+  color: #5c7080;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.wizStringListAdd:hover {
+  border-color: #2d72d2;
+  color: #2d72d2;
+}
+
+:global(.dark) .wizStringListAdd {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: #1f2530;
+  color: #8a9ba8;
+}
+
+/* ── Auth-method radio-card grid (Kafka) ── */
+
+.wizRadioGrid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+@media (max-width: 640px) {
+  .wizRadioGrid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.wizRadioCard {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  background: #f7f8fa;
+  color: #1c2127;
+  font-size: 13px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.wizRadioCard:hover:not(:disabled) {
+  border-color: #2d72d2;
+}
+
+.wizRadioCardSelected {
+  border-color: #2d72d2;
+  background: #eef5ff;
+  color: #2d72d2;
+  box-shadow: 0 0 0 1px #2d72d2;
+}
+
+.wizRadioCardDisabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+:global(.dark) .wizRadioCard {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #d4d7dc;
+}
+
+:global(.dark) .wizRadioCardSelected {
+  background: rgba(45, 114, 210, 0.12);
+  border-color: #4c90f0;
+  color: #8cb8f5;
+  box-shadow: 0 0 0 1px #4c90f0;
+}
+
+.wizRadioDot {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid #a7b6c2;
+  box-sizing: border-box;
+  position: relative;
+}
+
+.wizRadioDotOn {
+  border-color: #2d72d2;
+}
+
+.wizRadioDotOn::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: #2d72d2;
+}
+
+:global(.dark) .wizRadioDotOn {
+  border-color: #4c90f0;
+}
+
+:global(.dark) .wizRadioDotOn::after {
+  background: #4c90f0;
+}
+
+/* ── Toggle-switch row (Kafka OAuth "Configure SSL/SASL") ── */
+
+.wizToggleCard {
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  background: #fff;
+  margin-bottom: 12px;
+}
+
+:global(.dark) .wizToggleCard {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: #1a1f28;
+}
+
+.wizToggleRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.wizToggleBody {
+  padding: 0 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wizToggle {
+  position: relative;
+  flex-shrink: 0;
+  width: 34px;
+  height: 18px;
+  border-radius: 9px;
+  border: none;
+  background: #cdd3da;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.15s ease;
+}
+
+.wizToggleOn {
+  background: #2d72d2;
+}
+
+.wizToggleKnob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s ease;
+}
+
+.wizToggleOn .wizToggleKnob {
+  transform: translateX(16px);
+}
+
+.wizToggleLabel {
+  font-size: 13px;
+  font-weight: 500;
+  color: #1c2127;
+}
+
+:global(.dark) .wizToggleLabel {
+  color: #f5f6f7;
+}
+
+.wizAddPropertyBtn:hover:not(:disabled) {
+  border-color: #2d72d2;
+  color: #2d72d2;
+  background: #eef5ff;
+}
+
+.wizAddPropertyBtn:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+:global(.dark) .wizAddPropertyBtn {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: #1f2530;
+  color: #8a9ba8;
+}
+
+.wizJdbcFooter {
+  font-size: 12px;
+  color: #8a9ba8;
+  line-height: 1.45;
+  margin: 0;
+}
+
+.wizJdbcFooter a {
+  color: #2d72d2;
+  text-decoration: underline;
+}
+
+:global(.dark) .wizJdbcFooter {
+  color: rgba(255, 255, 255, 0.35);
+}
+
+:global(.dark) .wizJdbcFooter a {
+  color: #8cb8f5;
+}
+
+/* ── Source identity (card-in-card) ── */
+
+.wizSourceCard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  background: #fbfcfd;
+  margin-bottom: 18px;
+}
+
+:global(.dark) .wizSourceCard {
+  background: rgba(255, 255, 255, 0.025);
+  border-color: rgba(255, 255, 255, 0.07);
+}
+
+.wizSourceLogo {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  background: #eff1f3;
+}
+
+:global(.dark) .wizSourceLogo {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.wizSourceInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wizSourceName {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1c2127;
+  line-height: 1.3;
+}
+
+:global(.dark) .wizSourceName {
+  color: #f5f6f7;
+}
+
+.wizSourceSubtitle {
+  font-size: 12px;
+  color: #8a9ba8;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wizDocBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 7px 12px;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  background: #fff;
+  color: #1c2127;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.wizDocBtn:hover {
+  border-color: #2d72d2;
+  color: #2d72d2;
+  box-shadow: 0 1px 4px rgba(45, 114, 210, 0.08);
+}
+
+:global(.dark) .wizDocBtn {
+  background: #1f2530;
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #d4d7dc;
+}
+
+:global(.dark) .wizDocBtn:hover {
+  border-color: #4c90f0;
+  color: #8cb8f5;
 }
 
 /* ── Wizard Fields ── */
@@ -2033,6 +2910,1595 @@
   height: 16px;
   accent-color: #2d72d2;
   cursor: pointer;
+}
+
+/* ── Generic JDBC source — Connection settings card ── */
+
+.wizJdbcConnBody {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.wizJdbcConnBody .wizFieldGroup {
+  gap: 7px;
+}
+
+.wizJdbcExampleChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 2px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  background: #f6f7f9;
+  vertical-align: middle;
+}
+
+:global(.dark) .wizJdbcExampleChip {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.wizJdbcExampleChip code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  color: #2d72d2;
+}
+
+.wizJdbcCopyBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: none;
+  background: transparent;
+  color: #8a9ba8;
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.wizJdbcCopyBtn:hover {
+  color: #2d72d2;
+  background: rgba(45, 114, 210, 0.08);
+}
+
+.wizJdbcSelect {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  padding-right: 32px;
+  cursor: pointer;
+}
+
+.wizJdbcSelectChevron {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 12px;
+  color: #5c7080;
+  pointer-events: none;
+}
+
+.wizJdbcConnError {
+  font-size: 12px;
+  color: #cd4246;
+}
+
+/* Driver-class searchable combobox */
+.wizJdbcCombo {
+  position: relative;
+}
+
+.wizJdbcComboTrigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wizJdbcComboValue {
+  color: #1c2127;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(.dark) .wizJdbcComboValue {
+  color: #d4d7dc;
+}
+
+.wizJdbcComboPlaceholder {
+  color: #a7b6c2;
+}
+
+.wizJdbcComboBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+
+.wizJdbcComboPanel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 41;
+  background: #fff;
+  border: 1px solid #d3d8de;
+  border-radius: 4px;
+  box-shadow: 0 4px 16px rgba(16, 22, 26, 0.18);
+  overflow: hidden;
+}
+
+:global(.dark) .wizJdbcComboPanel {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+.wizJdbcComboSearch {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  margin: 6px;
+  border: 1px solid #2d72d2;
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.15);
+}
+
+.wizJdbcComboSearchInput {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13px;
+  color: #1c2127;
+}
+
+.wizJdbcComboSearchInput::placeholder {
+  color: #a7b6c2;
+}
+
+:global(.dark) .wizJdbcComboSearchInput {
+  color: #d4d7dc;
+}
+
+.wizJdbcComboList {
+  max-height: 264px;
+  overflow-y: auto;
+  padding: 2px 0 4px;
+}
+
+.wizJdbcComboItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 6px 12px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+}
+
+.wizJdbcComboItem:hover,
+.wizJdbcComboItemActive {
+  background: #e8f0fc;
+}
+
+:global(.dark) .wizJdbcComboItem:hover,
+:global(.dark) .wizJdbcComboItemActive {
+  background: rgba(45, 114, 210, 0.2);
+}
+
+.wizJdbcComboItemMain {
+  color: #1c2127;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(.dark) .wizJdbcComboItemMain {
+  color: #d4d7dc;
+}
+
+.wizJdbcComboItemSub {
+  color: #8a9ba8;
+  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 50%;
+}
+
+.wizJdbcComboEmpty {
+  padding: 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: #8a9ba8;
+}
+
+/* ── REST API source — Domains + Additional secrets cards ── */
+
+.wizRestCard {
+  padding: 0;
+}
+
+.wizRestCardHeader {
+  padding: 14px 20px;
+  border-bottom: 1px solid #eff1f3;
+}
+
+:global(.dark) .wizRestCardHeader {
+  border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+
+.wizRestCardTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1c2127;
+}
+
+:global(.dark) .wizRestCardTitle {
+  color: #f5f6f7;
+}
+
+.wizRestCardDesc {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #5c7080;
+  line-height: 1.45;
+}
+
+:global(.dark) .wizRestCardDesc {
+  color: #8a9ba8;
+}
+
+.wizRestCardBody {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 36px 24px;
+}
+
+.wizRestEmptyIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 10px;
+  overflow: visible;
+}
+
+/* Profiled icon treatment — fill shapes with the card surface + a thin grey
+   outline, matching the object-type detail empty-state icons (take action,
+   link, …). Turns Blueprint's solid glyphs into elegant outlined drawings. */
+.wizRestEmptyIcon svg { overflow: visible; }
+.wizRestEmptyIcon svg path,
+.wizRestEmptyIcon svg rect,
+.wizRestEmptyIcon svg circle,
+.wizRestEmptyIcon svg polygon,
+.wizRestEmptyIcon svg polyline,
+.wizRestEmptyIcon svg line {
+  fill: #fff !important;
+  stroke: rgba(139, 139, 150, 0.7);
+  stroke-width: 0.65;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+:global(.dark) .wizRestEmptyIcon svg path,
+:global(.dark) .wizRestEmptyIcon svg rect,
+:global(.dark) .wizRestEmptyIcon svg circle,
+:global(.dark) .wizRestEmptyIcon svg polygon,
+:global(.dark) .wizRestEmptyIcon svg polyline,
+:global(.dark) .wizRestEmptyIcon svg line {
+  fill: #1a1f28 !important;
+}
+
+/* Same profiled-icon treatment, but for icons that sit INSIDE a tinted
+   capability-card box — the silhouette fills with the box surface so only the
+   thin grey outline reads (matches the key/cloud empty-state icons). */
+.wizCapIconProfiled svg { overflow: visible; }
+.wizCapIconProfiled svg path,
+.wizCapIconProfiled svg rect,
+.wizCapIconProfiled svg circle,
+.wizCapIconProfiled svg polygon,
+.wizCapIconProfiled svg polyline,
+.wizCapIconProfiled svg line {
+  fill: var(--ws-bg-subtle, #f0f2f5) !important;
+  stroke: rgba(139, 139, 150, 0.7);
+  stroke-width: 0.65;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.wizRestEmptyTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: #5c7080;
+}
+
+:global(.dark) .wizRestEmptyTitle {
+  color: #abb3bf;
+}
+
+.wizRestEmptyDesc {
+  font-size: 12.5px;
+  color: #8a9ba8;
+}
+
+.wizRestAddDomainBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 7px 14px;
+  border-radius: 3px;
+  border: 1px solid #c9d3dd;
+  background: #fff;
+  color: #2d72d2;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.wizRestAddDomainBtn:hover {
+  background: #f6f9fe;
+  border-color: #2d72d2;
+}
+
+:global(.dark) .wizRestAddDomainBtn {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #4c90f0;
+}
+
+.wizRestListBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 20px;
+}
+
+/* Collapsible "New domain" card nested inside the Domains card */
+.wizDomainCard {
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  background: #fff;
+}
+
+:global(.dark) .wizDomainCard {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: #0e1117;
+}
+
+.wizDomainHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+}
+
+.wizDomainHeaderLeft {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wizDomainHeaderRight {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.wizDomainTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1c2127;
+}
+
+:global(.dark) .wizDomainTitle {
+  color: #e5e7eb;
+}
+
+.wizDomainAuthBadge {
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: #e8f0fc;
+  color: #2d72d2;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+:global(.dark) .wizDomainAuthBadge {
+  background: rgba(45, 114, 210, 0.18);
+  color: #6aa3f0;
+}
+
+.wizDomainRemove {
+  padding: 0;
+  border: none;
+  background: none;
+  color: #cd4246;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.wizDomainRemove:hover {
+  text-decoration: underline;
+}
+
+.wizDomainCollapseBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: none;
+  background: none;
+  color: #5c7080;
+  cursor: pointer;
+}
+
+.wizDomainBody {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+  border-top: 1px solid #eff1f3;
+}
+
+:global(.dark) .wizDomainBody {
+  border-top-color: rgba(255, 255, 255, 0.06);
+}
+
+.wizDomainUrlRow {
+  display: flex;
+  gap: 8px;
+}
+
+.wizDomainSelectWrap {
+  position: relative;
+  display: flex;
+}
+
+.wizDomainSelect {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  padding-right: 28px;
+  cursor: pointer;
+}
+
+.wizDomainProtocol {
+  width: 96px;
+  flex-shrink: 0;
+  background: #f6f7f9;
+  color: #5c7080;
+}
+
+:global(.dark) .wizDomainProtocol {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.wizDomainSelectChevron {
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 11px;
+  color: #5c7080;
+  pointer-events: none;
+}
+
+.wizDomainNotice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: #f1f3f6;
+  color: #5c7080;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+:global(.dark) .wizDomainNotice {
+  background: rgba(255, 255, 255, 0.04);
+  color: #8a9ba8;
+}
+
+.wizDomainNoticeIcon {
+  flex-shrink: 0;
+  margin-top: 1px;
+  display: inline-flex;
+}
+
+.wizDomainOptional {
+  color: #8a9ba8;
+  font-weight: 400;
+}
+
+.wizDomainPortRow {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.wizDomainPortInput {
+  max-width: 170px;
+  -moz-appearance: textfield;
+}
+
+.wizDomainPortInput::-webkit-outer-spin-button,
+.wizDomainPortInput::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.wizDomainStepper {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.wizDomainStepper button {
+  flex: 1;
+  width: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: #fff;
+  color: #5c7080;
+  font-size: 9px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.wizDomainStepper button:first-child {
+  border-bottom: 1px solid #dce0e5;
+}
+
+.wizDomainStepper button:hover {
+  background: #f0f2f5;
+}
+
+:global(.dark) .wizDomainStepper {
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+:global(.dark) .wizDomainStepper button {
+  background: #1a1f28;
+  color: #8a9ba8;
+}
+
+:global(.dark) .wizDomainStepper button:first-child {
+  border-bottom-color: rgba(255, 255, 255, 0.1);
+}
+
+/* Auth-mode fields (Basic / API key) inside a domain card */
+.wizDomainSecretTag {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #eef1f4;
+  color: #5c7080;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 400;
+}
+
+:global(.dark) .wizDomainSecretTag {
+  background: rgba(255, 255, 255, 0.06);
+  color: #8a9ba8;
+}
+
+.wizDomainSecretFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.wizDomainFieldError {
+  font-size: 12px;
+  color: #cd4246;
+}
+
+.wizDomainFieldWarn {
+  font-size: 12px;
+  color: #bf7326;
+  line-height: 1.45;
+}
+
+.wizDomainHelpIcon {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 5px;
+  vertical-align: middle;
+}
+
+.wizDomainEncrypted {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: #8a9ba8;
+}
+
+.wizDomainEncryptedBadge {
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: #eef1f4;
+  color: #5c7080;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+:global(.dark) .wizDomainEncryptedBadge {
+  background: rgba(255, 255, 255, 0.06);
+  color: #8a9ba8;
+}
+
+.wizDomainInputWarn {
+  border-color: #d9a44b !important;
+}
+
+.wizDomainInputWarn:focus {
+  border-color: #bf7326 !important;
+  box-shadow: 0 0 0 2px rgba(217, 130, 43, 0.15) !important;
+}
+
+/* Additional-secrets rows: key-icon name input : grey value box + remove */
+.wizSecretRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wizSecretMain {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wizSecretKeyWrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 240px;
+  flex-shrink: 0;
+  padding: 0 10px;
+  border: 1px solid #dce0e5;
+  border-radius: 3px;
+  background: #fff;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.wizSecretKeyWrap:focus-within {
+  border-color: #2d72d2;
+  box-shadow: 0 0 0 2px rgba(45, 114, 210, 0.15);
+}
+
+.wizSecretKeyWrapInvalid,
+.wizSecretKeyWrapInvalid:focus-within {
+  border-color: #cd4246;
+  box-shadow: 0 0 0 2px rgba(205, 66, 70, 0.15);
+}
+
+:global(.dark) .wizSecretKeyWrap {
+  background: #0e1117;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.wizSecretKeyIcon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.wizSecretKeyInput {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #1c2127;
+  font-size: 13.5px;
+  font-family: inherit;
+}
+
+.wizSecretKeyInput::placeholder {
+  color: #a7b6c2;
+}
+
+:global(.dark) .wizSecretKeyInput {
+  color: #d4d7dc;
+}
+
+.wizSecretColon {
+  color: #5c7080;
+  flex-shrink: 0;
+}
+
+.wizSecretValueInput {
+  flex: 1;
+  min-width: 0;
+  background: #eef0f2;
+}
+
+:global(.dark) .wizSecretValueInput {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.wizSecretRemove {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: none;
+  background: transparent;
+  color: #cd4246;
+  cursor: pointer;
+  border-radius: 3px;
+}
+
+.wizSecretRemove:hover {
+  background: rgba(205, 66, 70, 0.08);
+}
+
+.wizSecretError {
+  font-size: 12px;
+  color: #cd4246;
+  line-height: 1.4;
+}
+
+/* Request configuration — call card + key/value rows */
+.wizCallCard {
+  border: 1px solid #dce0e5;
+  border-radius: 6px;
+  background: #fff;
+  margin-bottom: 12px;
+}
+
+:global(.dark) .wizCallCard {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: #0e1117;
+}
+
+.wizCallHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.wizCallDrag {
+  display: inline-flex;
+  color: #a7b6c2;
+  cursor: grab;
+  flex-shrink: 0;
+}
+
+.wizCallNum {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #5c7080;
+  flex-shrink: 0;
+}
+
+.wizCallMethodBadge {
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: #eef1f4;
+  color: #5c7080;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+:global(.dark) .wizCallMethodBadge {
+  background: rgba(255, 255, 255, 0.06);
+  color: #8a9ba8;
+}
+
+.wizCallUrlPreview {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  color: #5c7080;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wizCallIconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: none;
+  background: transparent;
+  color: #5c7080;
+  cursor: pointer;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.wizCallIconBtn:hover {
+  background: #f0f2f5;
+}
+
+:global(.dark) .wizCallIconBtn:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.wizCallBody {
+  padding: 0 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Call "..." options menu */
+.wizCallMenuWrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.wizCallMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 168px;
+  z-index: 41;
+  background: #fff;
+  border: 1px solid #d3d8de;
+  border-radius: 4px;
+  box-shadow: 0 4px 16px rgba(16, 22, 26, 0.18);
+  padding: 4px 0;
+}
+
+:global(.dark) .wizCallMenu {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+.wizCallMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 14px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+  color: #1c2127;
+  font-family: inherit;
+}
+
+.wizCallMenuItem:hover {
+  background: #f0f2f5;
+}
+
+:global(.dark) .wizCallMenuItem {
+  color: #d4d7dc;
+}
+
+:global(.dark) .wizCallMenuItem:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.wizCallMenuItemDanger {
+  color: #cd4246;
+}
+
+/* Calls empty state */
+.wizCallsEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 36px 24px;
+}
+
+.wizCallCurlBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: none;
+  background: none;
+  color: #2d72d2;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.wizCallCurlBtn:hover {
+  text-decoration: underline;
+}
+
+.wizCallUrlRow {
+  display: flex;
+  gap: 8px;
+}
+
+.wizCallMethodSelect {
+  width: 96px;
+  flex-shrink: 0;
+}
+
+/* Colored HTTP-method dropdown (custom — native option colors are unreliable). */
+.wizMethodWrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.wizMethodTrigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 12.5px;
+}
+
+.wizMethodMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 130px;
+  z-index: 41;
+  background: #fff;
+  border: 1px solid #d3d8de;
+  border-radius: 4px;
+  box-shadow: 0 4px 16px rgba(16, 22, 26, 0.18);
+  padding: 4px 0;
+}
+
+:global(.dark) .wizMethodMenu {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+.wizMethodItem {
+  display: block;
+  width: 100%;
+  padding: 6px 14px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+}
+
+.wizMethodItem:hover,
+.wizMethodItemActive {
+  background: #e8f0fc;
+}
+
+:global(.dark) .wizMethodItem:hover,
+:global(.dark) .wizMethodItemActive {
+  background: rgba(45, 114, 210, 0.2);
+}
+
+.wizCallBaseInput {
+  width: 220px;
+  flex-shrink: 0;
+  background: #f1f3f5;
+  color: #8a9ba8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+:global(.dark) .wizCallBaseInput {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.wizCallTabs {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  border-bottom: 1px solid #eff1f3;
+}
+
+:global(.dark) .wizCallTabs {
+  border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+
+.wizCallTab {
+  padding: 8px 0;
+  border: none;
+  background: none;
+  color: #5c7080;
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+
+.wizCallTab:hover {
+  color: #1c2127;
+}
+
+.wizCallTabActive {
+  color: #2d72d2;
+  border-bottom-color: #2d72d2;
+  font-weight: 500;
+}
+
+.wizCallTabDisabled,
+.wizCallTabDisabled:hover {
+  color: #c1c9d2;
+  cursor: not-allowed;
+}
+
+:global(.dark) .wizCallTabDisabled,
+:global(.dark) .wizCallTabDisabled:hover {
+  color: #4a5263;
+}
+
+.wizCallReadApi {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #5c7080;
+}
+
+/* Read API / Write API switch (right-aligned dropdown). */
+.wizApiTypeWrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.wizApiTypeMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 130px;
+  z-index: 41;
+  background: #fff;
+  border: 1px solid #d3d8de;
+  border-radius: 4px;
+  box-shadow: 0 4px 16px rgba(16, 22, 26, 0.18);
+  padding: 4px 0;
+}
+
+:global(.dark) .wizApiTypeMenu {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+.wizApiTypeItem {
+  display: block;
+  width: 100%;
+  padding: 7px 14px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+}
+
+.wizApiTypeItem:hover {
+  background: #e8f0fc;
+}
+
+:global(.dark) .wizApiTypeItem:hover {
+  background: rgba(45, 114, 210, 0.2);
+}
+
+.wizCallTabContent {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wizCallActions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.wizKvRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wizKvColon {
+  color: #5c7080;
+  flex-shrink: 0;
+}
+
+.wizKvArrow {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: #a7b6c2;
+}
+
+/* Execution policy — limits */
+.wizLimitHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.wizTimeLimitWrap {
+  position: relative;
+  flex: 1;
+  display: flex;
+}
+
+.wizTimeLimitInput {
+  background: #f1f3f5;
+  padding-right: 96px;
+  -moz-appearance: textfield;
+}
+
+:global(.dark) .wizTimeLimitInput {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.wizTimeLimitInput::-webkit-outer-spin-button,
+.wizTimeLimitInput::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.wizTimeLimitUnit {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 12.5px;
+  color: #5c7080;
+  pointer-events: none;
+}
+
+/* Storage & retention — per-call "record full response" row */
+.wizStorageRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid #dce0e5;
+  border-radius: 6px;
+}
+
+:global(.dark) .wizStorageRow {
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.wizCallTabBadge {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 8px;
+  background: #e1e8ed;
+  color: #5c7080;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+:global(.dark) .wizCallTabBadge {
+  background: rgba(255, 255, 255, 0.1);
+  color: #abb3bf;
+}
+
+.wizCallHint {
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: #f1f3f6;
+  color: #5c7080;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+:global(.dark) .wizCallHint {
+  background: rgba(255, 255, 255, 0.04);
+  color: #8a9ba8;
+}
+
+/* Input parameter config card + type dropdown + toggle */
+.wizParamCard {
+  border: 1px solid #dce0e5;
+  border-radius: 6px;
+  padding: 14px 16px;
+  background: #fff;
+}
+
+:global(.dark) .wizParamCard {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: #0e1117;
+}
+
+.wizParamHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.wizParamIdLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #5c7080;
+}
+
+.wizParamHelp {
+  display: inline-flex;
+  align-items: center;
+}
+
+.wizParamAddDesc {
+  border: none;
+  background: none;
+  color: #5c7080;
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.wizParamAddDesc:hover {
+  color: #2d72d2;
+  text-decoration: underline;
+}
+
+.wizParamRemove {
+  border: none;
+  background: none;
+  color: #8a9ba8;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.wizParamRemove:hover {
+  color: #cd4246;
+}
+
+.wizParamTypeWrap {
+  position: relative;
+}
+
+/* Nested type card for container types (List of / Optional of / …). */
+.wizTypeNestCard {
+  margin-top: 8px;
+  border: 1px solid #dce0e5;
+  border-radius: 6px;
+  padding: 12px;
+}
+
+:global(.dark) .wizTypeNestCard {
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.wizParamTypeTrigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  background: #f6f7f9;
+  text-align: left;
+}
+
+:global(.dark) .wizParamTypeTrigger {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.wizParamTypeIcon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.wizParamTypeMenu {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 41;
+  max-height: 264px;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid #d3d8de;
+  border-radius: 4px;
+  box-shadow: 0 4px 16px rgba(16, 22, 26, 0.18);
+  padding: 4px 0;
+}
+
+:global(.dark) .wizParamTypeMenu {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+.wizParamTypeItem {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 12px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+  color: #1c2127;
+  font-family: inherit;
+}
+
+.wizParamTypeItem:hover {
+  background: #e8f0fc;
+}
+
+/* The currently-selected type reads greyed in the list (Foundry parity). */
+.wizParamTypeItemActive {
+  color: #a7b6c2;
+}
+
+:global(.dark) .wizParamTypeItem {
+  color: #d4d7dc;
+}
+
+:global(.dark) .wizParamTypeItem:hover {
+  background: rgba(45, 114, 210, 0.2);
+}
+
+.wizToggleRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  font-size: 13px;
+  color: #1c2127;
+  cursor: pointer;
+}
+
+:global(.dark) .wizToggleRow {
+  color: #d4d7dc;
+}
+
+.wizToggle {
+  position: relative;
+  display: inline-block;
+  width: 32px;
+  height: 18px;
+  border-radius: 9px;
+  background: #c1c9d2;
+  transition: background 0.15s ease;
+  flex-shrink: 0;
+}
+
+.wizToggleOn {
+  background: #2d72d2;
+}
+
+.wizToggleKnob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s ease;
+}
+
+.wizToggleOn .wizToggleKnob {
+  transform: translateX(14px);
+}
+
+.wizSpecificValuesWrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  margin-left: 8px;
+}
+
+.wizSpecificValuesClear {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border: none;
+  background: none;
+  color: #8a9ba8;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.wizSpecificValuesClear:hover {
+  color: #cd4246;
+}
+
+.wizRestCardFooter {
+  padding: 0 20px 18px;
+}
+
+.wizRestAddSecretBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 3px;
+  border: 1px solid #c9d3dd;
+  background: #fff;
+  color: #1c2127;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.wizRestAddSecretBtn:hover {
+  background: #f6f7f9;
+}
+
+:global(.dark) .wizRestAddSecretBtn {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #d4d7dc;
+}
+
+.wizJdbcDriversRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.wizJdbcDriversRow > label {
+  width: 72px;
+  flex-shrink: 0;
+  padding-top: 60px;
+}
+
+.wizJdbcDriversCol {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wizJdbcDropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 28px 16px;
+  border: 1px solid #dce0e5;
+  border-radius: 4px;
+  background: #fff;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.wizJdbcDropzone:hover {
+  border-color: #2d72d2;
+  background: #fafbfc;
+}
+
+:global(.dark) .wizJdbcDropzone {
+  background: #0e1117;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.wizJdbcDropzoneIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border: 1px solid #dce0e5;
+  border-radius: 50%;
+  background: #f6f7f9;
+}
+
+:global(.dark) .wizJdbcDropzoneIcon {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.wizJdbcDropzoneTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1c2127;
+}
+
+:global(.dark) .wizJdbcDropzoneTitle {
+  color: #d4d7dc;
+}
+
+.wizJdbcDropzoneDesc {
+  font-size: 12px;
+  color: #8a9ba8;
+}
+
+.wizJdbcDriverPickRow {
+  display: flex;
+  gap: 8px;
+}
+
+.wizJdbcDriverPickRow .wizJdbcSelect {
+  flex: 1;
+}
+
+.wizJdbcBrowseBtn {
+  flex-shrink: 0;
+  padding: 9px 16px;
+  border-radius: 3px;
+  border: 1px solid #dce0e5;
+  background: #fff;
+  color: #1c2127;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.wizJdbcBrowseBtn:hover {
+  background: #f6f7f9;
+}
+
+:global(.dark) .wizJdbcBrowseBtn {
+  background: #1a1f28;
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #d4d7dc;
 }
 
 /* ── Location picker (mock) ── */
@@ -3244,6 +5710,9 @@
 }
 
 .wizBackBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 9px 18px;
   border: 1px solid #dce0e5;
   border-radius: 3px;
@@ -3271,6 +5740,9 @@
 }
 
 .wizContinueBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 9px 20px;
   border-radius: 3px;
   border: none;
@@ -3285,6 +5757,45 @@
 
 .wizContinueBtn:hover {
   background: #215db0;
+}
+
+/* Black hover tooltip (e.g. why the disabled Continue button is blocked).
+   Lives on a non-disabled wrapper so :hover fires even over a disabled child. */
+.wizTip {
+  position: relative;
+  display: inline-flex;
+}
+
+.wizTip[data-tip]:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  background: #1b1f23;
+  color: #e6edf3;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  padding: 7px 14px;
+  border-radius: 6px;
+  white-space: nowrap;
+  z-index: 10001;
+  pointer-events: none;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+
+/* Downward-pointing arrow: only top+sides — a transparent bottom border would
+   push the colored triangle up behind the tooltip and hide it. */
+.wizTip[data-tip]:hover::before {
+  content: '';
+  position: absolute;
+  bottom: calc(100% + 2px);
+  right: 24px;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 6px solid #1b1f23;
+  z-index: 10001;
+  pointer-events: none;
 }
 
 /* ── Responsive ── */

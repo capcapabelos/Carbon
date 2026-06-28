@@ -153,6 +153,13 @@ async function execute(exportId: string): Promise<number> {
         throw new TableExportError('table_not_found', `Destination table "${schemaName}"."${destTable}" does not exist`);
       }
       validateMappings(mappings, sourceByName, destByName);
+    } else if (writer.unsupportedSourceTypes) {
+      // Schemaless at the destination, but the target still constrains the SOURCE
+      // column types it can represent (HBase, reached through Foundry's relational
+      // CData/JDBC contract). Reject non-scalar source columns (Array/Map/Struct/…)
+      // up front so the export fails clearly, matching Foundry — rather than
+      // silently writing a stringified array into a cell.
+      validateSourceTypes(mappings, sourceByName, writer.unsupportedSourceTypes);
     }
 
     const plan = await planRead(datasetId, cfg.config, semantics);
@@ -231,6 +238,28 @@ function validateMappings(
     const destBase = normalizeDbType(dest.type);
     if (getCompatGroup(srcBase) !== getCompatGroup(destBase)) {
       throw new TableExportError('type_mismatch', `Type mismatch on "${m.dataset}" → "${m.dest}": source is ${srcBase}, destination is ${destBase}`, [m.dest]);
+    }
+  }
+}
+
+// Source-side type guard for schemaless destinations that still constrain the
+// column types they accept (e.g. HBase, reached via Foundry's CData/JDBC
+// contract). Mirrors the SOURCE half of validateMappings — confirms each mapped
+// column exists in the dataset and isn't a non-scalar type (Array/Map/Struct/…)
+// the destination can't represent — without the relational dest-column checks
+// (a schemaless writer has no fixed destination columns to compare against).
+function validateSourceTypes(
+  mappings: ColumnMapping[],
+  sourceByName: Map<string, SchemaColumn>,
+  unsupported: ReadonlySet<string>,
+): void {
+  for (const m of mappings) {
+    if (!m?.dataset || !m?.dest) continue;
+    const src = sourceByName.get(m.dataset);
+    if (!src) throw new TableExportError('config_invalid', `Mapped source column "${m.dataset}" is not in the dataset`, [m.dataset]);
+    const srcBase = normalizeDbType(src.type);
+    if (unsupported.has(srcBase)) {
+      throw new TableExportError('unsupported_type', `Column "${m.dataset}" has a type (${srcBase}) that can't be exported to this destination — Array, Map and Struct (and other non-scalar) columns aren't supported.`, [m.dataset]);
     }
   }
 }

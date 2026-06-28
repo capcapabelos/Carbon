@@ -29,6 +29,9 @@ interface BuildViewProps {
   onOpenDataset?: (datasetName: string, datasetId?: string) => void;
   /** Generate an AI explanation of the run's error. Absent → no AI affordance. */
   onExplain?: (error: { message: string; code?: string }) => Promise<string>;
+  /** Headline shown above the raw log on a failed run when the error has no
+   *  recognised code. Defaults to the table-export wording. */
+  errorHeadline?: string;
 }
 
 const STATUS_COLORS: Record<string, string> = {
@@ -120,7 +123,7 @@ function CardHead({ title, badge, right }: { title: string; badge?: number; righ
   );
 }
 
-export default function BuildView({ build, onRebuild, onOpenDataset, onExplain }: BuildViewProps) {
+export default function BuildView({ build, onRebuild, onOpenDataset, onExplain, errorHeadline = 'Export failed' }: BuildViewProps) {
   const [explanation, setExplanation] = useState<string | null>(null);
   const [explaining, setExplaining] = useState(false);
   const [explainOpen, setExplainOpen] = useState(false);
@@ -312,7 +315,7 @@ export default function BuildView({ build, onRebuild, onOpenDataset, onExplain }
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
                 <span style={{ display: 'inline-flex', flexShrink: 0 }}>{renderIconByName('error', 16, RED)}</span>
                 <span style={{ fontSize: 13.5, fontWeight: 600, color: RED }}>
-                  {(build.error?.code && CODE_TITLE[build.error.code]) || 'Export failed'}
+                  {(build.error?.code && CODE_TITLE[build.error.code]) || errorHeadline}
                 </span>
               </div>
               <div style={{

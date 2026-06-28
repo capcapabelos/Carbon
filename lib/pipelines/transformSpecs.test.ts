@@ -6,7 +6,7 @@
 // gain an optional third argument: the input dataset's columns. When
 // supplied, they catch column references whose base-type group isn't
 // in the field's `acceptsGroups`, so the user gets an inline red
-// error before Apply rather than a runtime SQL failure.
+// error before Apply rather than a runtime SQL failure...
 // ═══════════════════════════════════════════════════════════════════
 
 import { describe, expect, it } from 'vitest';

@@ -51,6 +51,26 @@ export const QUEUE_NAMES = {
   // schedule-run worker resolves the build set from lineage and dispatches to
   // existing build queues; canonical run state lives in `schedule_runs`.
   SCHEDULE_RUN: 'schedule-run',
+  // CDC sync activation — POST /api/cdc-syncs/run enqueues an activation job;
+  // the cdc-worker runs Phase A (slot/publication setup + initial snapshot) and
+  // marks the sync 'streaming'. The live WAL tail (Phase B) is owned by the CDC
+  // manager (a leader-elected persistent subscription), not this queue. Canonical
+  // run state lives in `cdc_sync_runs`.
+  CDC_SYNC: 'cdc-sync',
+  // REST API source — outbound webhook execution. POST /api/integrations/
+  // restapi/webhooks/[id]/run enqueues a run; the restapi-webhooks-worker
+  // executes the HTTP request via the restapi adapter and records the result
+  // in `restapi_webhook_executions`. (The /run route also executes synchronously
+  // for immediate UI feedback; this queue is the async/triggered path.)
+  RESTAPI_WEBHOOKS: 'restapi-webhooks',
+  // Lakehouse dual-write (Stage 0a). The iceberg-sync-poller follows the
+  // commit ledger (dataset_transactions_all) and enqueues one publish per
+  // committed dataset; the iceberg-sync-worker calls ml-runner to write the
+  // Iceberg snapshot. The publish is an idempotent OVERWRITE, so attempts>1 is
+  // safe. Canonical per-publish state lives in `iceberg_sync_log`. The queue is
+  // created locally in lib/workers/iceberg/sync-poller.ts (peer of the polling
+  // scheduler), not via a getter here.
+  ICEBERG_SYNC: 'iceberg-sync',
 } as const;
 
 export enum JobPriority { CRITICAL = 1, HIGH = 2, NORMAL = 3, LOW = 4 }
@@ -96,10 +116,21 @@ const tableExportQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES
 // targets. Time triggers self-heal on the next tick; manual re-fires via the API.
 const scheduleRunQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.SCHEDULE_RUN), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.SCHEDULE_RUN).defaultJobOptions, attempts: 1, backoff: { type: 'fixed', delay: 5000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 24 * 3600, count: 500 }, removeOnFail: { age: 7 * 24 * 3600, count: 500 } } };
 
+// CDC sync activation queue — same reasoning as table-export: a Run's canonical
+// state lives in `cdc_sync_runs.status`, so attempts:1 (a BullMQ retry would
+// re-run the snapshot). The claim (queued → snapshotting) makes a replay a no-op
+// anyway; failed activations surface a structured error and the user re-activates.
+const cdcSyncQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.CDC_SYNC), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.CDC_SYNC).defaultJobOptions, attempts: 1, backoff: { type: 'fixed', delay: 5000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 24 * 3600, count: 500 }, removeOnFail: { age: 7 * 24 * 3600, count: 500 } } };
+
+// REST API webhooks — short outbound HTTP calls. Each execution row owns its own
+// canonical state (queued→running→succeeded/failed), so attempts:2 only retries
+// transient network errors; the execution row id is the jobId (idempotent).
+const restapiWebhooksQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.RESTAPI_WEBHOOKS), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.RESTAPI_WEBHOOKS).defaultJobOptions, attempts: 2, backoff: { type: 'exponential', delay: 2000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 12 * 3600, count: 500 }, removeOnFail: { age: 7 * 24 * 3600, count: 500 } } };
+
 // QUEUE SINGLETONS
 let outlookWebhooksQueue: Queue | null = null; let persistenceQueue: Queue | null = null; let dataIngestionQueue: Queue | null = null; let workflowExecutionQueue: Queue | null = null; let profileSyncQueue: Queue | null = null; let hubspotPollingQueue: Queue | null = null;
 // let positionIngestionQueue: Queue | null = null; // no borrar
-let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null; let canvasWorkflowExecutionQueue: Queue | null = null; let graphImportQueue: Queue | null = null; let actionTypeExecutionQueue: Queue | null = null; let chainDispatchQueue: Queue | null = null; let mlTrainingQueue: Queue | null = null; let pipelineDeployQueue: Queue | null = null; let tableExportQueue: Queue | null = null; let scheduleRunQueue: Queue | null = null;
+let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null; let canvasWorkflowExecutionQueue: Queue | null = null; let graphImportQueue: Queue | null = null; let actionTypeExecutionQueue: Queue | null = null; let chainDispatchQueue: Queue | null = null; let mlTrainingQueue: Queue | null = null; let pipelineDeployQueue: Queue | null = null; let tableExportQueue: Queue | null = null; let scheduleRunQueue: Queue | null = null; let cdcSyncQueue: Queue | null = null; let restapiWebhooksQueue: Queue | null = null;
 
 // QUEUE GETTERS
 export const getProfileSyncQueue = (): Queue => { if (!profileSyncQueue) { profileSyncQueue = new Queue(QUEUE_NAMES.PROFILE_SYNC, profileSyncQueueConfig); profileSyncQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue initialized'); } return profileSyncQueue; };
@@ -125,6 +156,8 @@ export const getMLTrainingQueue = (): Queue => { if (!mlTrainingQueue) { mlTrain
 export const getPipelineDeployQueue = (): Queue => { if (!pipelineDeployQueue) { pipelineDeployQueue = new Queue(QUEUE_NAMES.PIPELINE_DEPLOY, pipelineDeployQueueConfig); pipelineDeployQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.PIPELINE_DEPLOY }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.PIPELINE_DEPLOY }, 'Queue initialized (Pipeline Deploy)'); } return pipelineDeployQueue; };
 export const getTableExportQueue = (): Queue => { if (!tableExportQueue) { tableExportQueue = new Queue(QUEUE_NAMES.TABLE_EXPORT, tableExportQueueConfig); tableExportQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.TABLE_EXPORT }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.TABLE_EXPORT }, 'Queue initialized (Table Export)'); } return tableExportQueue; };
 export const getScheduleRunQueue = (): Queue => { if (!scheduleRunQueue) { scheduleRunQueue = new Queue(QUEUE_NAMES.SCHEDULE_RUN, scheduleRunQueueConfig); scheduleRunQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.SCHEDULE_RUN }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.SCHEDULE_RUN }, 'Queue initialized (Schedule Run)'); } return scheduleRunQueue; };
+export const getCDCSyncQueue = (): Queue => { if (!cdcSyncQueue) { cdcSyncQueue = new Queue(QUEUE_NAMES.CDC_SYNC, cdcSyncQueueConfig); cdcSyncQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.CDC_SYNC }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.CDC_SYNC }, 'Queue initialized (CDC Sync)'); } return cdcSyncQueue; };
+export const getRestapiWebhooksQueue = (): Queue => { if (!restapiWebhooksQueue) { restapiWebhooksQueue = new Queue(QUEUE_NAMES.RESTAPI_WEBHOOKS, restapiWebhooksQueueConfig); restapiWebhooksQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.RESTAPI_WEBHOOKS }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.RESTAPI_WEBHOOKS }, 'Queue initialized (REST API Webhooks)'); } return restapiWebhooksQueue; };
 
 // AGGREGATE
 export const getAllQueues = (): Queue[] => [
@@ -140,6 +173,8 @@ export const getAllQueues = (): Queue[] => [
   getPipelineDeployQueue(),
   getTableExportQueue(),
   getScheduleRunQueue(),
+  getCDCSyncQueue(),
+  getRestapiWebhooksQueue(),
 ];
 
 export const closeAllQueues = async (): Promise<void> => {
@@ -152,7 +187,7 @@ export const closeAllQueues = async (): Promise<void> => {
     neo4jSyncQueue, digitalTwinQueue,
     studioDigestQueue, studioTrainingPairsQueue, studioTrainingStatusQueue,
     canvasWorkflowExecutionQueue, graphImportQueue, actionTypeExecutionQueue,
-    mlTrainingQueue, pipelineDeployQueue, tableExportQueue, scheduleRunQueue,
+    mlTrainingQueue, pipelineDeployQueue, tableExportQueue, scheduleRunQueue, cdcSyncQueue, restapiWebhooksQueue,
   ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
@@ -170,7 +205,7 @@ export const closeAllQueues = async (): Promise<void> => {
   studioDigestQueue = null; studioTrainingPairsQueue = null; studioTrainingStatusQueue = null;
   canvasWorkflowExecutionQueue = null; graphImportQueue = null;
   actionTypeExecutionQueue = null; mlTrainingQueue = null;
-  pipelineDeployQueue = null; tableExportQueue = null; scheduleRunQueue = null;
+  pipelineDeployQueue = null; tableExportQueue = null; scheduleRunQueue = null; cdcSyncQueue = null; restapiWebhooksQueue = null;
 };
 
 const getQueueMap = (): Record<string, () => Queue> => ({
@@ -194,6 +229,8 @@ const getQueueMap = (): Record<string, () => Queue> => ({
   [QUEUE_NAMES.PIPELINE_DEPLOY]: getPipelineDeployQueue,
   [QUEUE_NAMES.TABLE_EXPORT]: getTableExportQueue,
   [QUEUE_NAMES.SCHEDULE_RUN]: getScheduleRunQueue,
+  [QUEUE_NAMES.CDC_SYNC]: getCDCSyncQueue,
+  [QUEUE_NAMES.RESTAPI_WEBHOOKS]: getRestapiWebhooksQueue,
 });
 
 export const getQueueMetrics = async (queueName: string): Promise<Record<string, number>> => {

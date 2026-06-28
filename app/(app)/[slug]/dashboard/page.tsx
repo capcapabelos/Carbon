@@ -276,7 +276,7 @@ export default function WorkspaceHome() {
               <span className={s.heroTitleAccent}>, {displayName}</span>
             )}
           </h1>
-          <p className={s.heroSub}>Your workspace is up to date</p>
+          <p className={s.heroSub}></p>
 
           <SearchTrigger darkMode={darkMode} />
         </div>
