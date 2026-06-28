@@ -8,12 +8,14 @@ service holds no BASE_TYPES knowledge — it's a dumb executor.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth import require_token
+from ..lakehouse.health import check_health
 from ..lakehouse.sync_service import run_lakehouse_sync
 from ..pg import AsyncPgClient
 
@@ -80,3 +82,14 @@ async def post_lakehouse_sync(
         location=result.location,
         size_bytes=result.size_bytes,
     )
+
+
+@router.get("/lakehouse/health", dependencies=[Depends(require_token)])
+async def get_lakehouse_health() -> dict:
+    """Diagnose catalog connectivity + bucket writability without a commit.
+
+    Returns {ok, catalog:{ok,...}, storage:{ok,...}}. The catalog probe also
+    creates pyiceberg's metadata tables on first call, verifying the
+    iceberg_catalog role's CREATE privilege.
+    """
+    return await asyncio.to_thread(check_health)
