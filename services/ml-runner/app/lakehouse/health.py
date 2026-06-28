@@ -23,6 +23,17 @@ def check_health() -> dict[str, Any]:
         result["config_error"] = str(err)
         return result
 
+    # Echo the non-secret config so signature/endpoint/region mismatches are
+    # diagnosable at a glance (secret shown as length only — compare to the
+    # known-good values, e.g. access_key_id 32 chars, secret_len 64).
+    result["config_used"] = {
+        "endpoint": config["s3.endpoint"],
+        "region": config.get("s3.region", "us-east-1"),
+        "access_key_id": config["s3.access-key-id"],
+        "secret_len": len(config["s3.secret-access-key"]),
+        "warehouse": config["warehouse"],
+    }
+
     # 2. Catalog connectivity. The first catalog op creates pyiceberg's metadata
     #    tables (iceberg_tables / iceberg_namespace_properties) if missing — so
     #    this also verifies the iceberg_catalog role can CREATE in its schema.
