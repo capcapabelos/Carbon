@@ -156,7 +156,12 @@ def build_catalog(config: dict[str, str]) -> Any:
         "s3.access-key-id": config["s3.access-key-id"],
         "s3.secret-access-key": config["s3.secret-access-key"],
         "s3.region": config.get("s3.region", "us-east-1"),
-        "py-io-impl": "pyiceberg.io.fsspec.FsspecFileIO",
+        # PyArrow FileIO uses the AWS C++ SDK (NOT botocore), sidestepping the
+        # botocore>=1.36 aws-chunked checksum that Supabase's S3 gateway rejects
+        # on PutObject AND DeleteObjects ("must have required property 'Body'").
+        # Confirmed write+read+delete via the /lakehouse/health probe. pyarrow
+        # defaults to path-style for custom endpoints, which Supabase needs.
+        "py-io-impl": "pyiceberg.io.pyarrow.PyArrowFileIO",
     }
     catalog = SqlCatalog("lakehouse", **props)
     _catalog_cache[cache_key] = catalog
