@@ -45,30 +45,32 @@ def check_health() -> dict[str, Any]:
         result["catalog"] = {"ok": False, "error": f"{type(err).__name__}: {err}"}
         return result
 
-    # 3. Storage writability — write/read/delete a probe under the warehouse.
-    #    build_catalog() already patched s3fs to force path-style addressing,
-    #    so this client inherits it.
+    # 3. Storage writability — use pyiceberg's OWN FileIO (the exact path the
+    #    real /lakehouse/sync writes through), not a hand-built s3fs client. It
+    #    inherits the s3fs config build_catalog() set up (path-style + checksum)
+    #    and is the proven write path from the Phase 0 spike.
     try:
-        import s3fs
+        from pyiceberg.io import load_file_io
 
-        warehouse = config["warehouse"].rstrip("/")
-        path = warehouse[len("s3://"):] if warehouse.startswith("s3://") else warehouse
-        probe = f"{path}/_health/probe-{uuid.uuid4().hex}.txt"
-
-        fs = s3fs.S3FileSystem(
-            key=config["s3.access-key-id"],
-            secret=config["s3.secret-access-key"],
-            client_kwargs={
-                "endpoint_url": config["s3.endpoint"],
-                "region_name": config.get("s3.region", "us-east-1"),
-            },
+        io = load_file_io(
+            properties={
+                "s3.endpoint": config["s3.endpoint"],
+                "s3.access-key-id": config["s3.access-key-id"],
+                "s3.secret-access-key": config["s3.secret-access-key"],
+                "s3.region": config.get("s3.region", "us-east-1"),
+                "py-io-impl": "pyiceberg.io.fsspec.FsspecFileIO",
+            }
         )
+        warehouse = config["warehouse"].rstrip("/")
+        probe = f"{warehouse}/_health/probe-{uuid.uuid4().hex}.txt"
         payload = b"lakehouse-health"
-        with fs.open(probe, "wb") as f:
+
+        out = io.new_output(probe)
+        with out.create(overwrite=True) as f:
             f.write(payload)
-        with fs.open(probe, "rb") as f:
+        with io.new_input(probe).open() as f:
             read_back = f.read()
-        fs.rm(probe)
+        io.delete(probe)
         result["storage"] = {"ok": read_back == payload, "probe": probe}
     except Exception as err:  # noqa: BLE001 — report, don't raise
         result["storage"] = {"ok": False, "error": f"{type(err).__name__}: {err}"}
