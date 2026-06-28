@@ -140,7 +140,7 @@ export async function pollOracleOnce(args: OraclePollArgs): Promise<OraclePollRe
 
 // SCN arithmetic on decimal strings (SCNs can exceed a JS safe integer).
 function incScn(scn: string): string {
-  try { return (BigInt(scn) + 1n).toString(); } catch { return scn; }
+  try { return (BigInt(scn) + BigInt(1)).toString(); } catch { return scn; }
 }
 function cmpScn(a: string, b: string): number {
   try { const x = BigInt(a), y = BigInt(b); return x < y ? -1 : x > y ? 1 : 0; }

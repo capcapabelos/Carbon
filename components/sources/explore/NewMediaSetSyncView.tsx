@@ -35,6 +35,7 @@ interface NewMediaSetSyncViewProps {
   credentialId: string | null;
   sourceName: string;     // connection display name → header subtitle
   serviceName: string;    // service display name, e.g. 'Amazon S3'
+  loadMediaSync?: any;    // editing a saved sync (stub — no backend yet)
   onTitleChange?: (label: string) => void;
   onBack: () => void;
 }
@@ -168,7 +169,7 @@ function Select({ value, options, onChange, caret = 'down' }: {
 // COMPONENT
 // ============================================================================
 
-export default function NewMediaSetSyncView({ userId, serviceId, credentialId, sourceName, serviceName, onTitleChange, onBack }: NewMediaSetSyncViewProps) {
+export default function NewMediaSetSyncView({ userId, serviceId, credentialId, sourceName, serviceName, loadMediaSync, onTitleChange, onBack }: NewMediaSetSyncViewProps) {
   const { navigateTo, trackRecent } = useWorkspace();
   // The two rail items are scroll anchors into ONE continuous page (Sync
   // configuration sits directly below Transaction policy — not a separate view).

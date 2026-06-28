@@ -45,7 +45,7 @@ const PG_EPOCH_MS = Date.UTC(2000, 0, 1);
 function pgTimeToMs(commitTime: unknown): number {
   if (commitTime == null) return Date.now();
   const micros = typeof commitTime === 'bigint' ? commitTime : BigInt(Math.trunc(Number(commitTime) || 0));
-  return PG_EPOCH_MS + Number(micros / 1000n);
+  return PG_EPOCH_MS + Number(micros / BigInt(1000));
 }
 
 export class CdcSubscription {

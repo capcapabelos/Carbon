@@ -84,7 +84,7 @@ export function lsnToNumber(lsn: string | null | undefined): number {
   if (!lsn) return 0;
   const [hi, lo] = String(lsn).split('/');
   if (lo === undefined) return Number.parseInt(hi, 16) || 0;
-  const v = (BigInt(`0x${hi}`) << 32n) | BigInt(`0x${lo}`);
+  const v = (BigInt(`0x${hi}`) << BigInt(32)) | BigInt(`0x${lo}`);
   return Number(v);
 }
 
