@@ -19,6 +19,8 @@ import type { DestColumn } from './destination';
 import { resolveMode } from './modes';
 import type { ModeSemantics } from './modes';
 import { TableExportError, asTableExportError } from './errors';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
+import { readDatasetFromIcebergStream } from '@/lib/lakehouse/read-client';
 
 const LOG = '[TableExport]';
 
@@ -318,11 +320,41 @@ async function planRead(datasetId: string, config: any, semantics: ModeSemantics
   return { transactionIds, truncate, watermark };
 }
 
+async function loadDatasetSchema(datasetId: string): Promise<Array<{ name: string; type?: string }>> {
+  const { rows } = await workerDb.query<{ schema: Array<{ name: string; type?: string }> }>(
+    `SELECT schema FROM datasets WHERE id = $1`,
+    [datasetId],
+  );
+  return Array.isArray(rows[0]?.schema) ? rows[0].schema : [];
+}
+
 // ── Row streaming (keyset paginated over dataset_rows) ──
 
 async function* streamRows(datasetId: string, plan: ReadPlan): AsyncIterable<{ rowIndex: number; data: Record<string, any> }[]> {
   if (plan.transactionIds && plan.transactionIds.length === 0) return; // nothing new to export
   const PAGE = 2000;
+
+  // Full-snapshot reads (no transaction-ledger filter → all current rows) can
+  // come from the Iceberg lakehouse. Delta/ledger-filtered reads have no Iceberg
+  // equivalent in Stage 0a (no transaction metadata) → stay on Postgres.
+  if (plan.transactionIds === null) {
+    const source = await resolveDatasetRowSource('export.stream', datasetId);
+    if (source.source === 'iceberg') {
+      const schema = await loadDatasetSchema(datasetId);
+      let idx = 0;
+      let page: { rowIndex: number; data: Record<string, any> }[] = [];
+      for await (const row of readDatasetFromIcebergStream(datasetId, { schema })) {
+        page.push({ rowIndex: idx++, data: row as Record<string, any> });
+        if (page.length >= PAGE) {
+          yield page;
+          page = [];
+        }
+      }
+      if (page.length) yield page;
+      return;
+    }
+  }
+
   let cursor: string | number = -1;
   for (;;) {
     const params: any[] = [datasetId];

@@ -15,6 +15,8 @@ import { tmpdir } from 'os';
 import type { HydrationScope } from './query-types';
 import { isSafeColumn } from './pg-edge-resolver';
 import { buildNodeId } from './query-types';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
+import { readDatasetFromIceberg } from '@/lib/lakehouse/read-client';
 
 // ── Types ───────────────────────────────────────────────────────
 
@@ -215,12 +217,34 @@ async function hydrateEngine(userId: string): Promise<CachedEngine> {
       const propCols = def.properties.map((p) => `${ident(p.name)} STRING`).join(', ');
       await conn.query(`CREATE NODE TABLE ${lbl} (_row_id INT64, _node_id STRING${propCols ? ', ' + propCols : ''}, PRIMARY KEY(_row_id))`);
 
-      const { data: rows } = await supabaseAdmin
-        .from('dataset_rows')
-        .select('row_index, data')
-        .eq('dataset_id', def.datasetId)
-        .order('row_index', { ascending: true })
-        .limit(MAX_ROWS_PER_LABEL);
+      // Lakehouse read seam (reader 'graph.kuzu'). mode=off → Postgres, identical.
+      const nodeSource = await resolveDatasetRowSource('graph.kuzu', def.datasetId);
+      const rows = await nodeSource.run<Array<{ row_index: number; data: Record<string, unknown> }>>({
+        postgres: async () => {
+          const { data } = await supabaseAdmin
+            .from('dataset_rows')
+            .select('row_index, data')
+            .eq('dataset_id', def.datasetId)
+            .order('row_index', { ascending: true })
+            .limit(MAX_ROWS_PER_LABEL);
+          return (data ?? []) as Array<{ row_index: number; data: Record<string, unknown> }>;
+        },
+        iceberg: async () => {
+          const { data: ds } = await supabaseAdmin
+            .from('datasets')
+            .select('schema')
+            .eq('id', def.datasetId)
+            .single();
+          const schema = Array.isArray((ds as any)?.schema) ? (ds as any).schema : [];
+          // Iceberg has no row_index (Phase 4) → synthesize a stable index; kuzu
+          // only uses it as a non-critical node-id tiebreaker (buildNodeId).
+          const ice = await readDatasetFromIceberg(def.datasetId, {
+            schema,
+            limit: MAX_ROWS_PER_LABEL,
+          });
+          return ice.map((d, idx) => ({ row_index: idx, data: d as Record<string, unknown> }));
+        },
+      });
 
       const pkMap = new Map<string, number>();
       const rawMap = new Map<number, Record<string, unknown>>();
