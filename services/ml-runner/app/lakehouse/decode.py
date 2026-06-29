@@ -11,6 +11,12 @@ Lives here rather than in types.py because, unlike coerce_value (a mechanical
 Iceberg-token → value map), decoding is DOMAIN-aware: only the original BASE_TYPE
 distinguishes a real String from a flattened Object. Mirrors
 lib/types/iceberg-decode.ts.
+
+NOTE: this expects CANONICAL BASE_TYPEs in `base_type` (the names datasets.schema
+normally uses). Unlike the TS side, it does not run normalizeDbType, so a column
+typed with a raw SQL alias (e.g. 'jsonb') that resolves to a complex type would
+NOT be decoded here — it passes through as the stored string (safe, never wrong,
+just un-decoded). In-process consumers should pass canonical schema.
 """
 
 from __future__ import annotations
