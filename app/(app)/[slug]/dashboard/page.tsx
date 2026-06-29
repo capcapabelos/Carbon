@@ -235,27 +235,6 @@ function ApplicationsSidebar({ darkMode }: { darkMode: boolean }) {
   );
 }
 
-// ─── Get in touch (two CTAs) ─────────────────────────────────────
-function GetInTouchSidebar({ darkMode }: { darkMode: boolean }) {
-  return (
-    <section>
-      <div className={s.sectionHeader}>
-        <h2 className={`${s.sectionLabel} ${dm(darkMode)}`}>Get in touch</h2>
-      </div>
-      <div className={`${s.sidePanel} ${s.supportPanel} ${dm(darkMode)}`}>
-        <button type="button" className={`${s.supportBtn} ${s.supportBtnPrimary} ${dm(darkMode)}`}>
-          {renderIconByName('chat', 14, 'currentColor')}
-          Start a conversation
-        </button>
-        <button type="button" className={`${s.supportBtn} ${dm(darkMode)}`}>
-          {renderIconByName('envelope', 14, 'currentColor')}
-          Submit a ticket
-        </button>
-      </div>
-    </section>
-  );
-}
-
 // ─── Page ────────────────────────────────────────────────────────
 export default function WorkspaceHome() {
   const { darkMode } = useDarkMode();
@@ -267,7 +246,8 @@ export default function WorkspaceHome() {
     : null;
 
   return (
-    <div>
+    <div className={s.homeRoot}>
+      <div className={`${s.heroWhale} ${dm(darkMode)}`} aria-hidden="true" />
       <section className={`${s.hero} ${dm(darkMode)}`}>
         <div className={s.heroContent}>
           <h1 className={s.heroTitle}>
@@ -290,7 +270,6 @@ export default function WorkspaceHome() {
           <RecentSection darkMode={darkMode} />
           <aside className={s.rightStack}>
             <ApplicationsSidebar darkMode={darkMode} />
-            <GetInTouchSidebar darkMode={darkMode} />
           </aside>
         </div>
       </div>
