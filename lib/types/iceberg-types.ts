@@ -42,6 +42,18 @@ const BASE_TYPE_TO_ICEBERG: Record<string, IcebergType> = {
 
 const DEFAULT_ICEBERG_TYPE: IcebergType = 'string';
 
+/**
+ * The 12 complex/semantic BASE_TYPES that Stage 0a serialized to an Iceberg
+ * `string` (JSON-encoded). The read-side decoder (iceberg-decode.ts) JSON.parses
+ * exactly these on the way back; everything else is identity. Must mirror
+ * JSON_ENCODED_BASE_TYPES in services/ml-runner/app/lakehouse/decode.py.
+ */
+export const JSON_ENCODED_BASE_TYPES: ReadonlySet<string> = new Set<string>([
+  'Object', 'Map', 'Array', 'Vector', 'TimeSeries',
+  'GeoPoint', 'Geohash', 'Geometry', 'Geoshape',
+  'Attachment', 'Media', 'MediaReference',
+]);
+
 /** Iceberg type for a canonical BASE_TYPE value. Unknown → string. */
 export function icebergTypeForBaseType(baseType: string): IcebergType {
   return BASE_TYPE_TO_ICEBERG[baseType] ?? DEFAULT_ICEBERG_TYPE;

@@ -11,12 +11,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth import require_token
 from ..lakehouse.health import check_health
+from ..lakehouse.read_service import ndjson_lines, read_dataset_arrow, table_to_ipc
 from ..lakehouse.sync_service import run_lakehouse_sync
 from ..lakehouse.verify_service import verify_datasets
 from ..pg import AsyncPgClient
@@ -111,3 +114,39 @@ async def get_lakehouse_verify(request: Request, dataset_id: str | None = None) 
     namespace = os.environ.get("LAKEHOUSE_NAMESPACE", "datasets")
     ids = [dataset_id] if dataset_id else None
     return await verify_datasets(pg, namespace, ids)
+
+
+class LakehouseReadRequest(BaseModel):
+    dataset_id: str
+    namespace: str = "datasets"
+    columns: list[str] | None = None
+    limit: int | None = Field(default=None, ge=1)
+    format: Literal["ndjson", "arrow"] = "ndjson"
+
+
+@router.post("/lakehouse/read", dependencies=[Depends(require_token)])
+async def post_lakehouse_read(body: LakehouseReadRequest) -> Response:
+    """Read dataset rows from the Iceberg lakehouse (Stage 0b · P1).
+
+    Rows come back AS STORED — complex/semantic columns are JSON strings the
+    CONSUMER decodes against datasets.schema (lib/types/iceberg-decode.ts /
+    app/lakehouse/decode.py). Scan order is unspecified (Stage 0a has no
+    row_index); ordered keyset pagination is Phase 4. format=ndjson (default,
+    for Node) or arrow (Arrow IPC stream, for PyArrow consumers).
+    """
+    try:
+        table = await read_dataset_arrow(
+            body.namespace, body.dataset_id, body.columns, body.limit
+        )
+    except Exception as err:  # noqa: BLE001 — surface a clean 500 to the caller
+        logger.exception("lakehouse read failed", extra={"dataset_id": body.dataset_id})
+        raise HTTPException(
+            status_code=500, detail=f"lakehouse_read_failed: {err}"
+        ) from err
+
+    if body.format == "arrow":
+        return Response(
+            content=table_to_ipc(table),
+            media_type="application/vnd.apache.arrow.stream",
+        )
+    return StreamingResponse(ndjson_lines(table), media_type="application/x-ndjson")
