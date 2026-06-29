@@ -10,10 +10,11 @@ Why server-side: measuring at the Node read-client folds Vercel→runner WAN +
 NDJSON encode + the freshness RPC into the number — none of which is engine
 capability. The gate verdict must be the scan_ms emitted here.
 
-Cold mode evicts the in-process catalog cache so the catalog metadata + S3 client
-are first-touch. CAVEAT: this does NOT reset the OS page cache or Supabase's S3
-gateway warmth — true cold fidelity needs a fresh process/container; the caller
-must pin that before trusting the cold distribution.
+Cold mode builds a throwaway, UNCACHED catalog (first-touch metadata + S3 client)
+WITHOUT mutating the shared catalog cache, so it never evicts the catalog out from
+under concurrent production reads. CAVEAT: this does NOT reset the OS page cache or
+Supabase's S3 gateway warmth — true cold fidelity needs a fresh process/container;
+the caller must pin that before trusting the cold distribution.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from time import perf_counter
 from typing import Any
 
 from .read_service import _table_identifier
-from .writer import _catalog_cache, build_catalog, catalog_config_from_env
+from .writer import build_catalog, catalog_config_from_env
 
 
 def _selected(columns: list[str] | None) -> tuple[str, ...]:
@@ -37,11 +38,12 @@ def _bench(
     limit: int | None,
     cold: bool,
 ) -> dict[str, Any]:
-    if cold:
-        _catalog_cache.clear()  # force a fresh catalog object (first-touch metadata + S3)
-
+    # cold → a throwaway uncached catalog (first-touch metadata + S3 client) that
+    # does NOT mutate the shared cache, so concurrent production reads aren't
+    # evicted. (OS page cache / S3 gateway warmth still isn't reset — see module
+    # docstring; the caller pins true-cold fidelity with a fresh process.)
     t0 = perf_counter()
-    catalog = build_catalog(catalog_config_from_env())
+    catalog = build_catalog(catalog_config_from_env(), use_cache=not cold)
     table = catalog.load_table(_table_identifier(namespace, dataset_id))
     t1 = perf_counter()
 
@@ -51,25 +53,27 @@ def _bench(
     t2 = perf_counter()
 
     snap = table.current_snapshot()
-    # Files this scan actually reads — the baseline an index would prune against
-    # ('files-pruned-if-indexed' counterfactual). Untimed (a separate plan pass),
-    # so it never contaminates scan_ms.
+    # Total data files the snapshot plans over — the PRE-prune baseline an index
+    # would reduce ('files-pruned-if-indexed' counterfactual). plan_files() ignores
+    # the row-level `limit`, so this is the whole-snapshot count, NOT "files
+    # actually read" for a limited scan. Untimed (separate plan pass) → never
+    # contaminates scan_ms.
     try:
-        files_scanned = sum(
-            1 for _ in table.scan(selected_fields=_selected(columns), limit=limit).plan_files()
+        files_in_snapshot = sum(
+            1 for _ in table.scan(selected_fields=_selected(columns)).plan_files()
         )
     except Exception:  # noqa: BLE001
-        files_scanned = None
+        files_in_snapshot = None
 
     return {
         "dataset_id": dataset_id,
         "snapshot_id": snap.snapshot_id if snap else None,
         "cold": cold,
         "plan_ms": round((t1 - t0) * 1000, 3),
-        "scan_ms": round((t2 - t1) * 1000, 3),  # ← the gate input
+        "scan_ms": round((t2 - t1) * 1000, 3),  # the gate input
         "num_rows": arrow.num_rows,  # from the real scan, NOT the summary
         "bytes": arrow.nbytes,
-        "files_scanned": files_scanned,
+        "files_in_snapshot": files_in_snapshot,
     }
 
 

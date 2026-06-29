@@ -179,8 +179,20 @@ async function seed(out: string): Promise<void> {
 
 // ── run ──
 async function run(opts: { corpus: string; cold: boolean; iterations: number; warmup: number; patterns: Pattern[]; enforce: boolean }): Promise<void> {
+  if (!Number.isInteger(opts.iterations) || opts.iterations < 1) throw new Error('--iterations must be an integer >= 1');
+  if (!Number.isInteger(opts.warmup) || opts.warmup < 0) throw new Error('--warmup must be an integer >= 0');
   if (!fs.existsSync(opts.corpus)) throw new Error(`corpus not found: ${opts.corpus} (run 'seed' first)`);
   const corpus = JSON.parse(fs.readFileSync(opts.corpus, 'utf8')) as CorpusEntry[];
+  if (corpus.length === 0) throw new Error(`corpus is empty: ${opts.corpus} (run 'seed')`);
+
+  // point/filtered are interactive classes — judged on the COLD distribution.
+  // Without --cold they produce no verdict; refuse to --enforce a vacuous green.
+  const interactive = opts.patterns.some((p) => p === 'point' || p === 'filtered');
+  if (interactive && !opts.cold) {
+    const msg = 'point/filtered are interactive classes judged on COLD — pass --cold for a real verdict';
+    if (opts.enforce) throw new Error(`${msg}; refusing to --enforce a vacuous green`);
+    console.log(`⚠️  ${msg}. No verdict will be emitted for those patterns.`);
+  }
 
   console.log(`\n[bench] ${corpus.length} dataset(s) · patterns=${opts.patterns.join(',')} · iters=${opts.iterations} warmup=${opts.warmup} cold=${opts.cold}`);
   console.log('='.repeat(78));
@@ -188,8 +200,12 @@ async function run(opts: { corpus: string; cold: boolean; iterations: number; wa
   const failures: string[] = [];
 
   for (const c of corpus) {
+    if (c.snapshot_id == null) {
+      console.log(`\n⚠️  ${c.bucket} ${c.dataset_id.slice(0, 8)} — no pinned snapshot in corpus; SKIP (re-seed once synced)`);
+      continue;
+    }
     const live = await latestSnapshot(c.dataset_id);
-    if (c.snapshot_id != null && live !== c.snapshot_id) {
+    if (live !== c.snapshot_id) {
       console.log(`\n⚠️  ${c.bucket} ${c.dataset_id.slice(0, 8)} — snapshot drift (pinned ${c.snapshot_id} != live ${live}); SKIP (re-seed)`);
       continue;
     }
@@ -202,9 +218,13 @@ async function run(opts: { corpus: string; cold: boolean; iterations: number; wa
       const columns = pattern === 'filtered' && firstCol ? [firstCol] : undefined;
       const pgFn = pattern === 'bulk' ? () => pgBulk(c.dataset_id) : pattern === 'filtered' ? () => pgFiltered(c.dataset_id) : () => pgPoint(c.dataset_id);
 
-      const pg = await repeatWall(pgFn, opts.warmup, opts.iterations);
+      // Cold FIRST so the warm pass / PG / e2e don't pre-heat the OS/gateway cache
+      // for this dataset (the catalog rebuild can't reset those).
+      const iceCold = opts.cold
+        ? await repeatValue(() => benchServerScanMs(c.dataset_id, { columns, limit, cold: true }), 0, opts.iterations)
+        : null;
       const iceWarm = await repeatValue(() => benchServerScanMs(c.dataset_id, { columns, limit, cold: false }), opts.warmup, opts.iterations);
-      const iceCold = opts.cold ? await repeatValue(() => benchServerScanMs(c.dataset_id, { columns, limit, cold: true }), 0, opts.iterations) : null;
+      const pg = await repeatWall(pgFn, opts.warmup, opts.iterations);
       const e2e = await repeatWall(() => readDatasetFromIceberg(c.dataset_id, { schema, columns, limit: limit ?? undefined }), opts.warmup, opts.iterations);
 
       console.log(`  ${pattern.padEnd(8)} PG:      ${fmt(pg)}`);
@@ -219,12 +239,14 @@ async function run(opts: { corpus: string; cold: boolean; iterations: number; wa
       else if (pattern === 'bulk') verdict = iceWarm.p95 <= pg.p95 * THRESHOLDS.bulk.warmRatioVsPg ? 'PASS' : 'FAIL';
       console.log(`  ${' '.repeat(8)} verdict: ${verdict}`);
       if (verdict === 'FAIL') failures.push(`${c.bucket}/${pattern}`);
+      if (opts.enforce && verdict === 'n/a') failures.push(`${c.bucket}/${pattern}:no-verdict`);
     }
   }
 
   console.log('\n' + '='.repeat(78));
   console.log(`[bench] done. failures: ${failures.length ? failures.join(', ') : 'none'}`);
   console.log('NB: thresholds are placeholders — tune before relying on the verdict. Interactive classes are EXPECTED to fail cold (stay on Postgres until Carbon).');
+  console.log('NB: filtered/point are projected-limit scans (Iceberg has no predicate pushdown until Phase 4); the PG baselines do real filter/point work — not apples-to-apples.');
   if (opts.enforce && failures.length) process.exit(1);
   process.exit(0);
 }
@@ -244,8 +266,8 @@ program
     run({
       corpus: o.corpus,
       cold: !!o.cold,
-      iterations: parseInt(o.iterations, 10) || 5,
-      warmup: parseInt(o.warmup, 10) || 2,
+      iterations: parseInt(o.iterations, 10),
+      warmup: parseInt(o.warmup, 10),
       patterns: String(o.patterns).split(',').map((p) => p.trim()) as Pattern[],
       enforce: !!o.enforce,
     }),

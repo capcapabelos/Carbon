@@ -144,16 +144,21 @@ def _snapshot_total_records(snapshot: Any) -> int | None:
 _catalog_cache: dict[str, Any] = {}
 
 
-def build_catalog(config: dict[str, str]) -> Any:
-    """Build (and cache) a PyIceberg SqlCatalog from a flat config dict.
+def build_catalog(config: dict[str, str], use_cache: bool = True) -> Any:
+    """Build (and optionally cache) a PyIceberg SqlCatalog from a flat config dict.
 
     Required keys: uri, warehouse, s3.endpoint, s3.access-key-id,
     s3.secret-access-key, s3.region.
+
+    use_cache=False builds a throwaway catalog WITHOUT reading or writing the
+    shared _catalog_cache — used by the bench's cold mode so it never evicts the
+    catalog out from under concurrent production reads.
     """
     cache_key = f"{config['uri']}|{config['warehouse']}"
-    cached = _catalog_cache.get(cache_key)
-    if cached is not None:
-        return cached
+    if use_cache:
+        cached = _catalog_cache.get(cache_key)
+        if cached is not None:
+            return cached
 
     # Supabase's S3 endpoint requires PATH-style addressing. The default
     # 'auto' style puts the bucket in the hostname (lakehouse.<host>), which
@@ -197,7 +202,8 @@ def build_catalog(config: dict[str, str]) -> Any:
         "py-io-impl": "pyiceberg.io.pyarrow.PyArrowFileIO",
     }
     catalog = SqlCatalog("lakehouse", **props)
-    _catalog_cache[cache_key] = catalog
+    if use_cache:
+        _catalog_cache[cache_key] = catalog
     return catalog
 
 
