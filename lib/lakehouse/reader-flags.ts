@@ -1,0 +1,102 @@
+// lib/lakehouse/reader-flags.ts
+//
+// The Stage 0b reader registry — the per-reader migration plan from doc 02 §9,
+// expressed as code. Every reader that goes through the read-router seam
+// (resolveDatasetRowSource) must be registered here with:
+//   - defaultMode : the compile-time mode (everything starts `off` in P0;
+//                   flips happen via the lakehouse_read_flags runtime override,
+//                   or by bumping defaultMode in a later phase)
+//   - freshness   : STRICT (read-your-writes → Iceberg only when caught up) or
+//                   EVENTUAL (lag-tolerant → Iceberg whenever a snapshot exists)
+//   - difficulty  : migration difficulty (audit estimate)
+//
+// Reader IDs are stable strings; renaming one is a breaking change to any
+// lakehouse_read_flags override that targets it.
+
+export type ReadMode = 'off' | 'shadow' | 'iceberg' | 'iceberg_only';
+export type Freshness = 'STRICT' | 'EVENTUAL';
+export type Difficulty = 'trivial' | 'low' | 'medium' | 'high';
+
+export interface ReaderSpec {
+  readerId: string;
+  defaultMode: ReadMode;
+  freshness: Freshness;
+  difficulty: Difficulty;
+  description: string;
+}
+
+function spec(
+  readerId: string,
+  freshness: Freshness,
+  difficulty: Difficulty,
+  description: string,
+  defaultMode: ReadMode = 'off',
+): ReaderSpec {
+  return { readerId, defaultMode, freshness, difficulty, description };
+}
+
+/**
+ * Registry of every Stage 0b dataset-row reader. Order follows the migration
+ * sequence (doc 02 §9): EVENTUAL lag-tolerant first wave, then STRICT
+ * interactive readers (gated, expected to stay on Postgres until the Carbon
+ * cache lands in Stage 1).
+ */
+export const READER_REGISTRY: Record<string, ReaderSpec> = {
+  // ── EVENTUAL · lag-tolerant · first wave (seq 2-6) ──
+  'studio.digest': spec(
+    'studio.digest', 'EVENTUAL', 'low',
+    'AI Studio column-profiling sampler (lib/workers/studio/digest-worker.ts). Stride row_index%step sampling needs reservoir/file sampling on Iceberg.',
+  ),
+  'studio.training_pairs': spec(
+    'studio.training_pairs', 'EVENTUAL', 'low',
+    'AI Studio training-pair sampler (lib/workers/studio/training-pair-worker.ts). Background, read-only, no FK.',
+  ),
+  'sdk.rows': spec(
+    'sdk.rows', 'EVENTUAL', 'low',
+    'SDK v1 rows API JSON + NDJSON (app/api/sdk/v1/datasets/[nameOrId]/rows/route.ts). Branch-overlay reads (dataset_branch_rows) stay on PG.',
+  ),
+  'export.stream': spec(
+    'export.stream', 'EVENTUAL', 'low',
+    'Table-export worker streamRows (lib/workers/table-export/run-export.ts). Ledger/watermark planning stays on PG; delta mode blocked until Phase 4 row_index.',
+  ),
+  'graph.kuzu': spec(
+    'graph.kuzu', 'EVENTUAL', 'medium',
+    'Kuzu graph hydration (lib/graphs/kuzu-engine.ts + services/kuzu-service hydrator). Bulk node/edge load.',
+  ),
+  'dashboards.aggregate': spec(
+    'dashboards.aggregate', 'EVENTUAL', 'low',
+    'Dashboards AGGREGATE query path only (app/api/dashboards/query/route.ts). Live-SQL CTE with data->> projection is Stage 1 (JSONB-operator).',
+  ),
+  'objects.sync': spec(
+    'objects.sync', 'EVENTUAL', 'medium',
+    'Object sync / bulk-create (app/api/model/objects/sync.ts, route.ts:270). DATA-only partial: id still resolved from PG until Phase 4 adds row_index/id to Iceberg.',
+  ),
+
+  // ── STRICT · interactive · gated (seq 7) — expected to STAY on Postgres ──
+  // until the benchmark gate passes (Carbon cache, Stage 1). STRICT keeps them
+  // on PG automatically whenever Iceberg is not caught up.
+  'datasets.browse': spec(
+    'datasets.browse', 'STRICT', 'high',
+    'Core /api/datasets row fetch hub (route.ts:211-251) — DatasetTab, DataAssetView, ExploreSource. Read-your-writes, p95-sensitive.',
+  ),
+  'datasets.rows.lookup': spec(
+    'datasets.rows.lookup', 'STRICT', 'high',
+    'Single-row pre-mutate lookup (app/api/datasets/rows/route.ts). Read-your-writes; mutation itself stays on PG (write path).',
+  ),
+  'model.objects.grid': spec(
+    'model.objects.grid', 'STRICT', 'high',
+    'Object-type grid with keyset pagination (app/api/model/objects/route.ts) over objects_resolved (LEFT JOIN dataset_rows).',
+  ),
+  'graph.explorer.search': spec(
+    'graph.explorer.search', 'STRICT', 'high',
+    'Graph explorer faceted search/values (app/api/graphs/explorer/search|values/route.ts). Filtered scans on data.',
+  ),
+  'objects.links': spec(
+    'objects.links', 'STRICT', 'high',
+    'Object links/relationships endpoint (app/api/model/objects/links/route.ts) via objects_resolved. Read-your-writes for relationship navigation.',
+  ),
+};
+
+export function getReaderSpec(readerId: string): ReaderSpec | undefined {
+  return READER_REGISTRY[readerId];
+}

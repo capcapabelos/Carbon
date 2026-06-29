@@ -47,6 +47,7 @@
     "redis:clean-safe": "dotenv -e .env.local -- tsx scripts/flush-completed-jobs.ts",
     "backfill:workspaces": "dotenv -e .env.local -- tsx scripts/backfill-workspaces.ts",
     "backfill:iceberg": "dotenv -e .env.local -- tsx scripts/backfill-iceberg.ts",
+    "check:iceberg-freshness": "dotenv -e .env.local -- tsx scripts/check-iceberg-freshness.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "vitest --ui"
