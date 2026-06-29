@@ -148,6 +148,10 @@ import {
   startIcebergSyncPoller,
   closeIcebergSyncPoller,
 } from '../lib/workers/iceberg/sync-poller';
+import {
+  startCanaryScheduler,
+  stopCanaryScheduler,
+} from '../lib/workers/lakehouse/canary-scheduler';
 
 // ============================================================================
 // SCHEDULE RUN WORKER — drives schedule_runs; orchestrates build dispatch
@@ -271,6 +275,11 @@ const CONFIG = {
   // a writable LAKEHOUSE_CATALOG_URI, the LAKEHOUSE_S3_* env, and ML_RUNNER_URL.
   ENABLE_ICEBERG_SYNC: process.env.ENABLE_ICEBERG_SYNC === 'true',
   ICEBERG_SYNC_CRON: process.env.ICEBERG_SYNC_CRON || '* * * * *',
+
+  // Lakehouse parity canary (Stage 0b) — OPT-IN. Records PG↔Iceberg parity and
+  // flags wedged datasets on a schedule. Needs ML_RUNNER_URL/TOKEN + Supabase env.
+  ENABLE_LAKEHOUSE_CANARY: process.env.ENABLE_LAKEHOUSE_CANARY === 'true',
+  LAKEHOUSE_CANARY_CRON: process.env.LAKEHOUSE_CANARY_CRON || '*/15 * * * *',
 
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
@@ -526,6 +535,17 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── LAKEHOUSE PARITY CANARY (Stage 0b) ──
+    if (CONFIG.ENABLE_LAKEHOUSE_CANARY) {
+      console.log('\n🛰️ Starting Lakehouse Parity Canary...');
+      try {
+        startCanaryScheduler(CONFIG.LAKEHOUSE_CANARY_CRON);
+        workerLogger.info('Lakehouse Parity Canary started');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start Lakehouse Parity Canary');
+      }
+    }
+
     // ── SYSTEM WORKERS ──
     console.log('\n⚙️  Starting System Workers...');
     workers.push(createBusinessProfileWorker());
@@ -674,6 +694,13 @@ async function shutdown(): Promise<void> {
       await closeIcebergSyncPoller();
       if (icebergSyncWorkerInstance) { await stopIcebergSyncWorker(icebergSyncWorkerInstance); icebergSyncWorkerInstance = null; }
       workerLogger.info('Iceberg Dual-Write stopped');
+    }
+
+    // Lakehouse Parity Canary (Stage 0b)
+    if (CONFIG.ENABLE_LAKEHOUSE_CANARY) {
+      workerLogger.info('Shutting down Lakehouse Parity Canary...');
+      stopCanaryScheduler();
+      workerLogger.info('Lakehouse Parity Canary stopped');
     }
 
     // Digital Twin Worker (v8.0)

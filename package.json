@@ -49,6 +49,7 @@
     "backfill:iceberg": "dotenv -e .env.local -- tsx scripts/backfill-iceberg.ts",
     "check:iceberg-freshness": "dotenv -e .env.local -- tsx scripts/check-iceberg-freshness.ts",
     "lakehouse:canary": "dotenv -e .env.local -- tsx scripts/lakehouse-canary.ts",
+    "lakehouse:flags": "dotenv -e .env.local -- tsx scripts/lakehouse-flags.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "vitest --ui"
