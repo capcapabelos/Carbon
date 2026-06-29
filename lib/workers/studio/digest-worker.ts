@@ -22,6 +22,8 @@ import { Worker, Job, Queue } from 'bullmq';
 import { getRedisConnection, createRedisConnection } from '@/lib/queues/redis';
 import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
+import { readDatasetFromIceberg } from '@/lib/lakehouse/read-client';
 
 // ============================================================================
 // TYPES
@@ -113,7 +115,25 @@ async function digestDataset(
     sampleParams = [datasetId, step, SAMPLE_SIZE];
   }
 
-  const { rows: sampleRows } = await workerDb.query(sampleQuery, sampleParams);
+  // Route through the lakehouse read seam (Stage 0b · reader 'studio.digest').
+  // Defaults to Postgres (mode=off) → identical to before; flips to Iceberg via
+  // lakehouse_read_flags. The Iceberg path can't replicate row_index stride
+  // sampling (no row_index until Phase 4), so it takes an arbitrary limit-N
+  // sample — fine for an approximate digest. Both paths return [{ data }].
+  const source = await resolveDatasetRowSource('studio.digest', datasetId);
+  const sampleRows = await source.run<Array<{ data: Record<string, any> }>>({
+    postgres: async () => {
+      const { rows } = await workerDb.query(sampleQuery, sampleParams);
+      return rows as Array<{ data: Record<string, any> }>;
+    },
+    iceberg: async () => {
+      const ice = await readDatasetFromIceberg(datasetId, {
+        schema: Array.isArray(schema) ? schema : [],
+        limit: SAMPLE_SIZE,
+      });
+      return ice.map((r) => ({ data: r as Record<string, any> }));
+    },
+  });
 
   if (sampleRows.length === 0) return `Dataset "${datasetName}": no rows sampled`;
 

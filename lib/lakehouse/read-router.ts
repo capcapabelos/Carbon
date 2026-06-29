@@ -61,7 +61,16 @@ export interface DatasetRowSource {
   run<T>(executors: ReadExecutors<T>): Promise<T>;
 }
 
+// Flags change only by operational UPDATE, so a short TTL cache keeps the
+// per-read overhead near zero. A flip takes effect within the TTL.
+const FLAG_CACHE_TTL_MS = 10_000;
+const flagCache = new Map<string, { at: number; flags: FlagRow[] }>();
+
 async function defaultLoadFlags(readerId: string): Promise<FlagRow[]> {
+  const now = Date.now();
+  const cached = flagCache.get(readerId);
+  if (cached && now - cached.at < FLAG_CACHE_TTL_MS) return cached.flags;
+
   // Lazy import so this module is unit-testable without Supabase env vars.
   const mod = await import('@/lib/db/client');
   const supabaseAdmin = (mod as any).supabaseAdmin ?? (mod as any).default;
@@ -73,9 +82,11 @@ async function defaultLoadFlags(readerId: string): Promise<FlagRow[]> {
     console.warn(
       `[read-router] flag load failed for "${readerId}": ${error.message} — using registry default`,
     );
-    return [];
+    return cached?.flags ?? [];
   }
-  return (data ?? []) as FlagRow[];
+  const flags = (data ?? []) as FlagRow[];
+  flagCache.set(readerId, { at: now, flags });
+  return flags;
 }
 
 /** Most specific scope wins: dataset > workspace > global > registry default. */
@@ -178,17 +189,10 @@ export async function resolveDatasetRowSource(
     icebergSnapshotId,
     reason,
     async run<T>(executors: ReadExecutors<T>): Promise<T> {
-      // Shadow: Postgres stays authoritative, Iceberg is probed off the latency
-      // path (parity persistence to lakehouse_read_parity lands in P2). Only
-      // probe when there is a snapshot to compare against.
-      if (mode === 'shadow' && executors.iceberg && hasSnapshot) {
-        void Promise.resolve()
-          .then(() => executors.iceberg!(resolved))
-          .catch(() => {
-            /* shadow probe is best-effort in P0 */
-          });
-      }
-
+      // Shadow keeps Postgres authoritative (source resolves to 'postgres');
+      // parity evidence is gathered by the canary at the dataset level
+      // (scripts/lakehouse-canary.ts), not by diffing every request on the
+      // hot path.
       if (source === 'postgres') {
         return executors.postgres();
       }
