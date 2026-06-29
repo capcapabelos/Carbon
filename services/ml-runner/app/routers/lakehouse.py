@@ -18,6 +18,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth import require_token
+from ..lakehouse.bench_service import run_bench
 from ..lakehouse.health import check_health
 from ..lakehouse.read_service import ndjson_lines, read_dataset_arrow, table_to_ipc
 from ..lakehouse.sync_service import run_lakehouse_sync
@@ -150,3 +151,22 @@ async def post_lakehouse_read(body: LakehouseReadRequest) -> Response:
             media_type="application/vnd.apache.arrow.stream",
         )
     return StreamingResponse(ndjson_lines(table), media_type="application/x-ndjson")
+
+
+@router.get("/lakehouse/bench", dependencies=[Depends(require_token)])
+async def get_lakehouse_bench(
+    dataset_id: str,
+    namespace: str = "datasets",
+    columns: str | None = None,
+    limit: int | None = None,
+    mode: Literal["cold", "warm"] = "warm",
+) -> dict:
+    """SERVER-measured scan timing for the P3 latency gate (Stage 0b · P3a).
+
+    Forces a real table.scan().to_arrow() and returns plan_ms / scan_ms /
+    num_rows / bytes / files_scanned. NEVER reads the metadata-only total-records
+    path (that would false-PASS every reader). `columns` is a comma-separated
+    projection; mode=cold evicts the catalog cache first.
+    """
+    cols = [c for c in columns.split(",") if c] if columns else None
+    return await run_bench(namespace, dataset_id, cols, limit, mode == "cold")

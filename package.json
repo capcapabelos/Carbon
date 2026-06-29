@@ -50,6 +50,7 @@
     "check:iceberg-freshness": "dotenv -e .env.local -- tsx scripts/check-iceberg-freshness.ts",
     "lakehouse:canary": "dotenv -e .env.local -- tsx scripts/lakehouse-canary.ts",
     "lakehouse:flags": "dotenv -e .env.local -- tsx scripts/lakehouse-flags.ts",
+    "bench:iceberg-read": "dotenv -e .env.local -- tsx scripts/iceberg-read-bench.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "vitest --ui"
