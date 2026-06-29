@@ -244,19 +244,22 @@ export async function runIcebergSyncCycle(): Promise<{
       }
     }
 
-    // Advance only if EVERY publish enqueued. A partial failure leaves the
-    // cursor put so the next tick reprocesses the window — safe because both
-    // the log insert (ON CONFLICT DO NOTHING) and the queue add (stable jobId)
-    // are idempotent, and the publish itself is an overwrite.
-    if (stats.enqueued === stats.datasets) {
-      const last = commits[commits.length - 1];
-      await advanceCursor(last.committed_at, last.transaction_id);
-      workerLogger.info(stats, '✅ [ICEBERG] poll cycle complete');
-    } else {
+    // Always advance the cursor to the batch max — even if some enqueues
+    // failed. Holding the cursor on a permanently-failing dataset would wedge
+    // the ENTIRE pipeline (head-of-line blocking, no poison-pill path). Failed
+    // datasets leave a 'pending' iceberg_sync_log row (recovered by the Phase 4
+    // retry sweep) and self-heal on their next commit (publish is idempotent
+    // overwrite). Liveness > per-cycle guaranteed delivery.
+    const last = commits[commits.length - 1];
+    await advanceCursor(last.committed_at, last.transaction_id);
+    const failed = stats.datasets - stats.enqueued;
+    if (failed > 0) {
       workerLogger.warn(
-        { ...stats, failed: stats.datasets - stats.enqueued },
-        '⚠️ [ICEBERG] some enqueues failed — cursor held, will retry next tick',
+        { ...stats, failed },
+        '⚠️ [ICEBERG] some enqueues failed — cursor advanced; pending rows await retry',
       );
+    } else {
+      workerLogger.info(stats, '✅ [ICEBERG] poll cycle complete');
     }
   } finally {
     await releaseLock();

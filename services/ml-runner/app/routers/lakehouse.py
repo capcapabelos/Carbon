@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -17,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..auth import require_token
 from ..lakehouse.health import check_health
 from ..lakehouse.sync_service import run_lakehouse_sync
+from ..lakehouse.verify_service import verify_datasets
 from ..pg import AsyncPgClient
 
 logger = logging.getLogger(__name__)
@@ -93,3 +95,19 @@ async def get_lakehouse_health() -> dict:
     iceberg_catalog role's CREATE privilege.
     """
     return await asyncio.to_thread(check_health)
+
+
+@router.get("/lakehouse/verify", dependencies=[Depends(require_token)])
+async def get_lakehouse_verify(request: Request, dataset_id: str | None = None) -> dict:
+    """Shadow verification (Phase 3): compare each Iceberg table's row count to
+    the live Postgres count. Pass ?dataset_id=<uuid> to check one, else all
+    tables in the namespace are checked. Returns per-dataset match + a summary.
+    """
+    pg: AsyncPgClient | None = request.app.state.pg
+    if pg is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="postgres_unavailable"
+        )
+    namespace = os.environ.get("LAKEHOUSE_NAMESPACE", "datasets")
+    ids = [dataset_id] if dataset_id else None
+    return await verify_datasets(pg, namespace, ids)

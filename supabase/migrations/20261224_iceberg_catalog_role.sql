@@ -21,8 +21,9 @@
 --   ALTER ROLE iceberg_catalog WITH LOGIN PASSWORD '<strong-secret>';
 --
 -- Then point ml-runner at it (env, not git):
---   LAKEHOUSE_CATALOG_URI=postgresql://iceberg_catalog:<secret>@<host>:5432/postgres
--- (Use the DIRECT 5432 connection, not the transaction pooler.)
+--   LAKEHOUSE_CATALOG_URI=postgresql://iceberg_catalog.<project-ref>:<secret>@<region>.pooler.supabase.com:5432/postgres
+-- (Use the Supabase SESSION pooler — port 5432, user iceberg_catalog.<project-ref>.
+--  NOT the transaction pooler on 6543, which breaks SQLAlchemy prepared statements.)
 -- ─────────────────────────────────────────────────────────────────────
 --
 -- Rollback:

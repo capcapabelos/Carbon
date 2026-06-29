@@ -59,6 +59,14 @@ async function loadSchema(datasetId: string): Promise<IcebergField[]> {
   return resolveIcebergSchema(schema);
 }
 
+async function pgRowCount(datasetId: string): Promise<number> {
+  const { rows } = await workerDb.query<{ count: string }>(
+    `SELECT count(*)::bigint AS count FROM dataset_rows WHERE dataset_id = $1`,
+    [datasetId],
+  );
+  return Number(rows[0]?.count ?? 0);
+}
+
 async function callRunner(datasetId: string, fields: IcebergField[]): Promise<RunnerSyncResult> {
   const { url, token } = runnerConfig();
   const res = await fetch(`${url}/lakehouse/sync`, {
@@ -108,6 +116,24 @@ async function processJob(job: Job<IcebergSyncJobData>): Promise<void> {
     const fields = await loadSchema(datasetId);
     const result = await callRunner(datasetId, fields);
     await markSucceeded(datasetId, pgTransactionId, result);
+
+    // Drift check (rowCount): the publish overwrote the table with result.rows
+    // rows; the live Postgres count should match. Logged, NOT failed — a
+    // mismatch can be a benign race with a concurrent write, or a real cursor
+    // truncation worth investigating. The race-free hard assertion lives in
+    // ml-runner's writer (snapshot total-records == rows written).
+    try {
+      const pgRows = await pgRowCount(datasetId);
+      if (pgRows !== result.rows) {
+        workerLogger.warn(
+          { datasetId, published: result.rows, pgRows, drift: pgRows - result.rows },
+          `${LOG} row count drift after publish`,
+        );
+      }
+    } catch {
+      /* drift check is best-effort */
+    }
+
     workerLogger.info(
       { datasetId, snapshot: result.snapshot_id, rows: result.rows },
       `${LOG} published`,

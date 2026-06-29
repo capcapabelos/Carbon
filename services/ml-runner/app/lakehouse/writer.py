@@ -88,10 +88,28 @@ def write_overwrite(
         table.append(arrow_table)
 
     snapshot = table.current_snapshot()
+    written = arrow_table.num_rows
+
+    # Partial-write defense (race-free): the snapshot's own metadata — written by
+    # the SAME Iceberg commit — must report exactly the rows we built. A missing
+    # snapshot despite rows, or a definite count mismatch, fails the publish so
+    # the worker retries (overwrite is idempotent). total-records is exact for a
+    # full overwrite (Stage 0a); revisit when 0b adds merge-on-read delete files.
+    if written > 0 and snapshot is None:
+        raise ValueError(
+            f"overwrite produced no snapshot for {identifier} despite {written} rows"
+        )
+    recorded = _snapshot_total_records(snapshot)
+    if recorded is not None and recorded != written:
+        raise ValueError(
+            f"partial write for {identifier}: built {written} rows but snapshot "
+            f"{snapshot.snapshot_id} recorded {recorded}"
+        )
+
     return SyncResult(
         dataset_id=dataset_id,
         identifier=identifier,
-        rows=arrow_table.num_rows,
+        rows=written,
         snapshot_id=snapshot.snapshot_id if snapshot else None,
         location=table.location(),
         size_bytes=arrow_table.nbytes,  # in-memory size (indicative)
@@ -104,6 +122,21 @@ def _ensure_namespace(catalog: Any, namespace: str) -> None:
     except Exception as err:  # NamespaceAlreadyExistsError and friends
         if "already exists" not in str(err).lower():
             logger.debug("create_namespace non-fatal: %s", err)
+
+
+def _snapshot_total_records(snapshot: Any) -> int | None:
+    """`total-records` from a snapshot's summary, or None if absent/unparseable.
+
+    Mirrors verify_service._iceberg_count's metadata read so the inline write
+    assertion and the shadow verifier agree on what 'row count' means."""
+    if snapshot is None:
+        return None
+    props = getattr(snapshot.summary, "additional_properties", None) or {}
+    raw = props.get("total-records")
+    try:
+        return int(raw) if raw is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 # ── Catalog (cached) ──────────────────────────────────────────────────
