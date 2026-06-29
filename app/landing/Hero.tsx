@@ -56,7 +56,7 @@ export default function NewHero() {
     >
       <style dangerouslySetInnerHTML={{ __html: HERO_STYLES }} />
 
-      {/* Background video — video1 then video2 spliced one after another, looping */}
+      {/* Background video — container-yard clip → product demo (our cut), clean hard cut, looping */}
       <video
         src="/hero-sequence.mp4"
         autoPlay
@@ -71,6 +71,9 @@ export default function NewHero() {
           width: '100%',
           height: '100%',
           objectFit: 'cover',
+          // Raise the framing a touch so the tablet's top isn't clipped on
+          // wide viewports (lower % = show more of the top). Tune 25%–45%.
+          objectPosition: 'center 35%',
           zIndex: 1,
           pointerEvents: 'none',
         }}

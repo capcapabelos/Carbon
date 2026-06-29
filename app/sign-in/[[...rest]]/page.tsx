@@ -31,12 +31,26 @@ export default function SignInPage() {
       />
 
       {/* Logo */}
-      <div style={{ marginBottom: '2rem', position: 'relative', zIndex: 1, width: 48, height: 48 }}>
-        <img
-          src="/icons/node.png"
-          alt="Logo"
-          style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: '12px' }}
-        />
+      <div
+        style={{
+          marginBottom: '2rem',
+          position: 'relative',
+          zIndex: 1,
+          width: 28,
+          height: 28,
+          color: '#fff',
+        }}
+      >
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 100 100"
+          fill="currentColor"
+          aria-label="Logo"
+          role="img"
+          style={{ width: '100%', height: '100%' }}
+        >
+          <polygon points="100,0 0,100 100,100" />
+        </svg>
       </div>
 
       {/* Clerk SignIn widget */}

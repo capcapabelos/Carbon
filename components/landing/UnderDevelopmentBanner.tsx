@@ -199,14 +199,14 @@ export default function UnderDevelopmentBanner() {
       }}
     >
       <Card
-        label="Carbon"
-        description="Carbon is our proprietary runtime — the layer that makes the Karma engine run flawlessly on our platform, tuned end to end for performance and scale."
+        label="Carbon Workspace"
+        description="Carbon is our autonomous governance layer — it watches every pipeline, enforces policy in real time, and keeps enterprise data provably under control."
         image="/logos/carbon-wireframe.svg"
         crystals="carbon"
       />
       <Card
         label="Doberman"
-        description="Doberman is our autonomous governance layer — it watches every pipeline, enforces policy in real time, and keeps enterprise data provably under control."
+        description="Doberman is our proprietary runtime — the layer that makes the Karma engine run flawlessly on our platform, tuned end to end for performance and scale."
         image="/logos/truedoberman-wireframe.svg"
         crystals="doberman"
       />

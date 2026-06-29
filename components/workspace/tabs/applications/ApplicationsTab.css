@@ -41,7 +41,7 @@
   animation: appsSlideIn 0.25s cubic-bezier(0.25, 0.1, 0.25, 1);
 }
 .dark .apps-modal-container {
-  background: linear-gradient(180deg, #2a2a2c, #232325);
+  background: linear-gradient(180deg, #0b1f3d 0%, #06142a 100%);
   border: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow:
     0 24px 80px rgba(0, 0, 0, 0.55),

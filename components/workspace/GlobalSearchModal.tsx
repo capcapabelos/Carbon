@@ -101,7 +101,7 @@ const APPS: Array<{ id: string; name: string; desc: string; color: string; bpIco
 
 const T = (dark: boolean) => ({
   overlay:       dark ? 'rgba(0,0,0,0.55)'               : 'rgba(0,0,0,0.18)',
-  card:          dark ? '#1e1e20'                         : '#ffffff',
+  card:          dark ? 'linear-gradient(180deg, #0b1f3d 0%, #06142a 100%)' : '#ffffff',
   cardBorder:    dark ? 'rgba(255,255,255,0.08)'          : 'rgba(0,0,0,0.08)',
   cardShadow:    dark
     ? '0 24px 80px rgba(0,0,0,0.5), 0 0 1px rgba(255,255,255,0.1)'
@@ -311,8 +311,8 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
       position: 'fixed', inset: 0, zIndex: 9999,
       background: t.overlay,
       backdropFilter: 'blur(8px)',
-      display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
-      paddingTop: 'min(15vh, 120px)',
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      padding: 40,
       animation: 'gsmFadeIn 0.12s ease',
     }} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
       <style>{`
@@ -321,13 +321,13 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
       `}</style>
 
       <div style={{
-        width: '100%', maxWidth: 680,
+        width: '100%', maxWidth: 780,
         background: t.card,
         border: `1px solid ${t.cardBorder}`,
-        borderRadius: 14,
+        borderRadius: 4,
         boxShadow: t.cardShadow,
         display: 'flex', flexDirection: 'column',
-        maxHeight: 'min(70vh, 560px)',
+        maxHeight: 'min(62vh, 460px)',
         overflow: 'hidden',
         animation: 'gsmSlideDown 0.15s ease',
       }} onKeyDown={handleKeyDown}>

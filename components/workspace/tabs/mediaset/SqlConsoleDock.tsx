@@ -25,6 +25,10 @@ const RES_COL_W = 150;
 // matching the cell-content inspector + the rest of the dataset view.
 const HAIRLINE = 'color-mix(in srgb, var(--ws-text-tertiary) 60%, transparent)';
 const LINE = `1px solid ${HAIRLINE}`;
+// Expand/collapse easing — calqued from the cell-content inspector's slide so
+// the dock opens and closes with exactly the same motion (height + opacity).
+const PANE_EASE = 'cubic-bezier(0.25, 0.1, 0.25, 1)';
+const DOCK_BODY_H = 320;
 
 interface Column { name: string; type: string }
 interface SqlResult { columns: string[]; rows: Record<string, any>[]; time: number; error?: string }
@@ -82,6 +86,26 @@ export default function SqlConsoleDock({ datasetName, columns, userId, open, onT
       document.body.style.userSelect = prevSelect;
     };
   }, [dragging]);
+
+  // Slide animation for the dock body — mirrors the cell-content inspector
+  // exactly. `bodyMounted` keeps the editor + results mounted through the exit
+  // so the collapse animates (and so Monaco still disposes on full collapse);
+  // `bodyOpen` drives the height/opacity transition.
+  const [bodyMounted, setBodyMounted] = useState(open);
+  const [bodyOpen, setBodyOpen] = useState(open);
+  useEffect(() => {
+    if (open) {
+      setBodyMounted(true);
+      // Double rAF: paint the collapsed (height 0) state once before flipping
+      // to open, otherwise the entry transition is skipped.
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => { raf2 = requestAnimationFrame(() => setBodyOpen(true)); });
+      return () => { cancelAnimationFrame(raf1); cancelAnimationFrame(raf2); };
+    }
+    setBodyOpen(false);
+    const tm = setTimeout(() => setBodyMounted(false), 300);
+    return () => clearTimeout(tm);
+  }, [open]);
 
   // Seed (and reset) the query whenever the view's dataset changes.
   useEffect(() => {
@@ -269,8 +293,14 @@ export default function SqlConsoleDock({ datasetName, columns, userId, open, onT
         {renderIconByName(open ? 'chevron-down' : 'chevron-up', 15, 'var(--ws-text-secondary)')}
       </button>
 
-      {open && (
-        <div ref={splitRef} style={{ height: 320, display: 'flex', borderTop: LINE, minHeight: 0 }}>
+      {bodyMounted && (
+        <div style={{
+          height: bodyOpen ? DOCK_BODY_H : 0,
+          opacity: bodyOpen ? 1 : 0,
+          overflow: 'hidden',
+          transition: `height 0.3s ${PANE_EASE}, opacity 0.24s ${PANE_EASE}`,
+        }}>
+        <div ref={splitRef} style={{ height: DOCK_BODY_H, display: 'flex', borderTop: LINE, minHeight: 0 }}>
           {/* Editor */}
           <div style={{ flexBasis: `${editorPct}%`, flexGrow: 0, flexShrink: 0, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: LINE, flexShrink: 0 }}>
@@ -401,6 +431,7 @@ export default function SqlConsoleDock({ datasetName, columns, userId, open, onT
               </>
             )}
           </div>
+        </div>
         </div>
       )}
     </div>
