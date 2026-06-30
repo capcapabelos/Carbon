@@ -1,7 +1,7 @@
 -- ═══════════════════════════════════════════════════════════════════
 -- 20261225_lakehouse_read_router.sql
 --
--- Stage 0b · Phase 0 — the read-router control plane + the freshness oracle.
+-- Stage 0b · Phase 0 — the read-router control plane + the freshness oracle..
 --
 -- Stage 0b migrates dataset-row READERS off hot Postgres onto the Stage-0a
 -- Iceberg lakehouse, behind one seam (lib/lakehouse/read-router.ts) that routes
