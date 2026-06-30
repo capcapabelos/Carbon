@@ -37,10 +37,11 @@ interface DatasetMeta {
   workspaceId: string | null;
 }
 
-// The full-materialization writers that can produce a dataset. Flipping both
-// dataset-scoped covers connector full_sync and file ingest/parse; the poller
-// skip-guard fires on ANY iceberg_native dataset-scoped flag.
-const CUTOVER_WRITERS = ['sync.full', 'ingest.api'];
+// The writers that can produce a dataset. Flipping all of them dataset-scoped
+// covers connector full_sync, incremental_sync (merge-on-read by PK), and file
+// ingest/parse — so whichever path runs next writes native, never the drained
+// dataset_rows. The poller skip-guard fires on ANY iceberg_native dataset flag.
+const CUTOVER_WRITERS = ['sync.full', 'sync.incremental', 'ingest.api', 'cdc.append'];
 
 async function loadFields(datasetId: string): Promise<IcebergField[]> {
   const { data, error } = await supabaseAdmin

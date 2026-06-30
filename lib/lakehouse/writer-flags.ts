@@ -82,16 +82,16 @@ export const WRITER_REGISTRY: Record<string, WriterSpec> = {
   // path for these needs append / merge-on-read on row identity — not built yet,
   // so the ceiling pins them to PG even if a flag is set by mistake.
   'sync.incremental': spec(
-    'sync.incremental', 2, 'pg', 'high',
-    'Polling incremental_sync — DatasetWriter mode=UPSERT. Needs append/merge-on-read on row identity. Locked to PG until the source-level wave.',
+    'sync.incremental', 2, 'iceberg_native', 'high',
+    'Polling incremental_sync / incremental_poll — DatasetWriter mode=UPSERT. Iceberg merge-on-read by the dataset PRIMARY KEY (PyIceberg table.upsert(join_cols=pk)): update matched, insert new, never delete absent.',
   ),
   'sync.append': spec(
     'sync.append', 2, 'pg', 'medium',
     'Polling APPEND — DatasetWriter mode=APPEND (log/event data). Append semantics; oleada 2.',
   ),
   'cdc.append': spec(
-    'cdc.append', 2, 'pg', 'high',
-    'CDC change stream (lib/workers/cdc/sink.ts) — monotonic append. Unified at source level in oleada 2.',
+    'cdc.append', 2, 'iceberg_native', 'high',
+    'CDC change stream (lib/workers/cdc/sink.ts) — append-only changelog. Iceberg append; row_index continued from the table total (monotonic), __is_deleted/__timestamp/__lsn carried as columns.',
   ),
 };
 

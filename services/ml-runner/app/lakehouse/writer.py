@@ -204,6 +204,101 @@ def write_snapshot(
     )
 
 
+def write_append(
+    catalog: Any,  # pyiceberg.catalog.Catalog
+    namespace: str,
+    dataset_id: str,
+    arrow_table: pa.Table,
+    arrow_schema: pa.Schema,
+) -> SyncResult:
+    """Stage 0c append write: add a batch to the dataset's iceberg-native table —
+    the CDC change-stream (append-only changelog). row_index is RESTAMPED here to
+    continue from the current table total, matching the PG sink's MAX(row_index)+ord
+    so the changelog stays a monotonic, ordered stream across batches."""
+    _ensure_namespace(catalog, namespace)
+    identifier = f"{namespace}.ds_{dataset_id.replace('-', '')}"
+
+    if catalog.table_exists(identifier):
+        table = catalog.load_table(identifier)
+        if not _schema_matches(table, arrow_schema):
+            raise ValueError(
+                f"schema mismatch for append on {identifier}: a schema change must re-snapshot"
+            )
+        offset = _snapshot_total_records(table.current_snapshot()) or 0
+    else:
+        table = catalog.create_table(identifier, schema=arrow_schema)
+        offset = 0
+
+    # Continue row_index from the current total (monotonic across batches).
+    n = arrow_table.num_rows
+    idx_pos = arrow_table.schema.get_field_index("row_index")
+    if idx_pos >= 0:
+        new_idx = pa.array([offset + i for i in range(n)], type=pa.int64())
+        arrow_table = arrow_table.set_column(idx_pos, "row_index", new_idx)
+
+    table.append(arrow_table)
+    snapshot = table.current_snapshot()
+    total = _snapshot_total_records(snapshot)
+    return SyncResult(
+        dataset_id=dataset_id,
+        identifier=identifier,
+        rows=total if total is not None else (offset + n),  # table total after append
+        snapshot_id=snapshot.snapshot_id if snapshot else None,
+        location=table.location(),
+        size_bytes=arrow_table.nbytes,
+    )
+
+
+def write_upsert(
+    catalog: Any,  # pyiceberg.catalog.Catalog
+    namespace: str,
+    dataset_id: str,
+    arrow_table: pa.Table,
+    arrow_schema: pa.Schema,
+    primary_key: list[str],
+) -> SyncResult:
+    """Stage 0c incremental write: merge a delta into the dataset's iceberg-native
+    table by PRIMARY KEY — update matched rows, insert new ones, never delete
+    absent (PyIceberg merge-on-read, table.upsert(join_cols=pk)).
+
+    `arrow_table` is the DELTA (changed/new rows since the cursor), not the whole
+    dataset. On first write (no table yet) it degrades to create+append. NB: the
+    returned `rows` is the delta size, not the table total; the partial-write
+    total-records assertion (used by the overwrite path) does NOT apply to upsert.
+    """
+    if not primary_key:
+        raise ValueError("upsert requires a non-empty primary_key (the dataset has no PK)")
+    _ensure_namespace(catalog, namespace)
+    identifier = f"{namespace}.ds_{dataset_id.replace('-', '')}"
+
+    if not catalog.table_exists(identifier):
+        # Nothing to merge against yet — the delta IS the initial content.
+        table = catalog.create_table(identifier, schema=arrow_schema)
+        table.append(arrow_table)
+    else:
+        table = catalog.load_table(identifier)
+        if not _schema_matches(table, arrow_schema):
+            raise ValueError(
+                f"schema mismatch for upsert on {identifier}: a schema change must "
+                f"re-snapshot (replace), not upsert"
+            )
+        table.upsert(arrow_table, join_cols=list(primary_key))
+
+    snapshot = table.current_snapshot()
+    # Report the TABLE TOTAL after the merge (so datasets.row_count is correct),
+    # not the delta size. total-records is exact for upsert's copy-on-write commit;
+    # fall back to the delta count only if the metadata is somehow absent.
+    total = _snapshot_total_records(snapshot)
+    return SyncResult(
+        dataset_id=dataset_id,
+        identifier=identifier,
+        rows=total if total is not None else arrow_table.num_rows,
+        snapshot_id=snapshot.snapshot_id if snapshot else None,
+        location=table.location(),
+        size_bytes=arrow_table.nbytes,
+    )
+
+
 def _ensure_namespace(catalog: Any, namespace: str) -> None:
     try:
         catalog.create_namespace(namespace)

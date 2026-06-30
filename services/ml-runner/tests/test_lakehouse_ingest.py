@@ -74,9 +74,82 @@ async def test_ingest_stamps_row_index_and_coerces(monkeypatch):
     assert captured["dataset_id"] == "d-1"
 
 
-async def test_ingest_rejects_non_replace_mode():
+async def test_ingest_rejects_unknown_mode():
     fields = [{"name": "id", "type": "long", "nullable": True}]
-    with pytest.raises(ValueError, match="replace only"):
+    with pytest.raises(ValueError, match="unsupported write_mode"):
         await ingest_service.run_lakehouse_ingest(
-            "datasets", "d-1", fields, _aiter([]), "append"
+            "datasets", "d-1", fields, _aiter([]), "bogus"
         )
+
+
+async def test_ingest_upsert_requires_primary_key():
+    fields = [{"name": "id", "type": "long", "nullable": True}]
+    with pytest.raises(ValueError, match="requires primary_key"):
+        await ingest_service.run_lakehouse_ingest(
+            "datasets", "d-1", fields, _aiter([]), "upsert", None
+        )
+
+
+async def test_ingest_upsert_routes_to_write_upsert_with_pk(monkeypatch):
+    captured: dict = {}
+
+    def fake_write_upsert(catalog, namespace, dataset_id, arrow_table, arrow_schema, primary_key):
+        captured["pk"] = primary_key
+        captured["table"] = arrow_table
+        return SyncResult(
+            dataset_id=dataset_id,
+            identifier=f"{namespace}.ds_x",
+            rows=arrow_table.num_rows,
+            snapshot_id=2,
+            location="s3://x",
+            size_bytes=arrow_table.nbytes,
+        )
+
+    monkeypatch.setattr(ingest_service, "build_catalog", lambda *a, **k: object())
+    monkeypatch.setattr(ingest_service, "catalog_config_from_env", lambda: {})
+    monkeypatch.setattr(ingest_service, "write_upsert", fake_write_upsert)
+
+    fields = [
+        {"name": "id", "type": "long", "nullable": False},
+        {"name": "name", "type": "string", "nullable": True},
+    ]
+    rows = [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]
+    await ingest_service.run_lakehouse_ingest(
+        "datasets", "d-1", fields, _aiter(rows), "upsert", ["id"]
+    )
+
+    assert captured["pk"] == ["id"]
+    # row_index is still carried in the merged table (non-canonical for PK datasets).
+    assert captured["table"].column_names[0] == "row_index"
+    assert captured["table"].column("id").to_pylist() == [1, 2]
+
+
+async def test_ingest_append_routes_to_write_append(monkeypatch):
+    captured: dict = {}
+
+    def fake_write_append(catalog, namespace, dataset_id, arrow_table, arrow_schema):
+        captured["table"] = arrow_table
+        return SyncResult(
+            dataset_id=dataset_id,
+            identifier=f"{namespace}.ds_x",
+            rows=arrow_table.num_rows,
+            snapshot_id=3,
+            location="s3://x",
+            size_bytes=arrow_table.nbytes,
+        )
+
+    monkeypatch.setattr(ingest_service, "build_catalog", lambda *a, **k: object())
+    monkeypatch.setattr(ingest_service, "catalog_config_from_env", lambda: {})
+    monkeypatch.setattr(ingest_service, "write_append", fake_write_append)
+
+    fields = [
+        {"name": "op", "type": "string", "nullable": True},
+        {"name": "__is_deleted", "type": "boolean", "nullable": True},
+    ]
+    rows = [{"op": "ins", "__is_deleted": False}, {"op": "del", "__is_deleted": True}]
+    await ingest_service.run_lakehouse_ingest(
+        "datasets", "d-1", fields, _aiter(rows), "append"
+    )
+
+    assert captured["table"].num_rows == 2
+    assert captured["table"].column("__is_deleted").to_pylist() == [False, True]

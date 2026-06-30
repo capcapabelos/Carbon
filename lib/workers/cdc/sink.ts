@@ -9,6 +9,8 @@
 import { randomUUID } from 'node:crypto';
 import { workerDb } from '@/lib/db/worker-pool';
 import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
+import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
+import { writeIcebergNativeSnapshot } from '@/lib/lakehouse/iceberg-native-write';
 import { CdcSyncError } from './errors';
 import type { DatasetSchemaCol } from './schema';
 
@@ -89,6 +91,32 @@ export async function ensureCdcOutputDataset(sync: CdcSyncRow, datasetSchema: Da
  *  step fails mid-flush. Returns the count written. */
 export async function writeChangeBatch(datasetId: string, rows: Record<string, unknown>[]): Promise<number> {
   if (rows.length === 0) return 0;
+
+  // ── Stage 0c write seam (doc 04) — cdc.append surface ──
+  // For an iceberg_native CDC dataset, append the change batch straight to the
+  // lakehouse (monotonic row_index continued server-side); dataset_rows is NOT
+  // written. Defaults to pg → existing path below, unchanged.
+  const sink = await resolveDatasetRowSink('cdc.append', datasetId);
+  if (sink.sink === 'iceberg') {
+    const { rows: dsr } = await workerDb.query<{ schema: any[]; workspace_id: string | null }>(
+      `SELECT schema, workspace_id FROM datasets WHERE id = $1`,
+      [datasetId],
+    );
+    const columns = Array.isArray(dsr[0]?.schema) ? dsr[0].schema : [];
+    async function* iter(): AsyncIterable<Record<string, unknown>> {
+      for (const r of rows) yield r;
+    }
+    await writeIcebergNativeSnapshot({
+      datasetId,
+      workspaceId: dsr[0]?.workspace_id ?? null,
+      columns,
+      rows: iter(),
+      writeMode: 'append',
+      metadata: { sink_caller: 'cdc' },
+    });
+    return rows.length;
+  }
+
   const transactionId = randomUUID();
   await workerDb.withClient(async (client) => {
     await client.query('BEGIN');

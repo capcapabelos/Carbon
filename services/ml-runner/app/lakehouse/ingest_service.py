@@ -27,7 +27,9 @@ from .writer import (
     build_catalog,
     catalog_config_from_env,
     native_fields,
+    write_append,
     write_snapshot,
+    write_upsert,
 )
 
 
@@ -37,15 +39,21 @@ async def run_lakehouse_ingest(
     fields: list[dict[str, Any]],
     rows: AsyncIterator[dict[str, Any]],
     write_mode: str = "replace",
+    primary_key: list[str] | None = None,
 ) -> SyncResult:
     """Ingest streamed rows into the dataset's iceberg-native table.
 
     `fields` is the resolved BUSINESS schema ([{name, type(iceberg), nullable}]);
-    row_index is added here. `write_mode` is 'replace' (full snapshot) — the only
-    mode oleada 1 supports; anything else is rejected by the caller.
+    row_index is added here (stream ordinal).
+      - write_mode 'replace' → full overwrite snapshot (full_sync).
+      - write_mode 'upsert'  → merge the delta by `primary_key` (incremental_sync):
+        update matched rows, insert new, never delete absent. row_index here is
+        non-canonical for these datasets — the PK is the identity.
     """
-    if write_mode != "replace":
-        raise ValueError(f"unsupported write_mode {write_mode!r} (oleada 1 = replace only)")
+    if write_mode not in ("replace", "upsert", "append"):
+        raise ValueError(f"unsupported write_mode {write_mode!r} (replace | upsert | append)")
+    if write_mode == "upsert" and not primary_key:
+        raise ValueError("write_mode=upsert requires primary_key")
 
     all_fields = native_fields(fields)
     arrow_schema = arrow_schema_from_fields(all_fields)
@@ -61,6 +69,12 @@ async def run_lakehouse_ingest(
     def _write() -> SyncResult:
         catalog = build_catalog(catalog_config_from_env())
         table = build_arrow_table(buffers, all_fields, arrow_schema)
+        if write_mode == "upsert":
+            return write_upsert(
+                catalog, namespace, dataset_id, table, arrow_schema, list(primary_key or [])
+            )
+        if write_mode == "append":
+            return write_append(catalog, namespace, dataset_id, table, arrow_schema)
         return write_snapshot(catalog, namespace, dataset_id, table, arrow_schema)
 
     # PyIceberg + S3 writes are blocking — keep them off the event loop.

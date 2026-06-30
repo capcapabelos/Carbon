@@ -26,8 +26,11 @@ export interface IcebergIngestResult {
 
 export interface IcebergIngestOptions {
   namespace?: string;
-  /** Only 'replace' (full snapshot) is supported in oleada 1. */
-  writeMode?: 'replace';
+  /** 'replace' = full overwrite snapshot (full_sync); 'upsert' = merge the delta
+   *  by primaryKey (incremental_sync); 'append' = append a batch (CDC changelog). */
+  writeMode?: 'replace' | 'upsert' | 'append';
+  /** Required for 'upsert': the dataset's primary-key column name(s) (join cols). */
+  primaryKey?: string[];
   signal?: AbortSignal;
 }
 
@@ -81,6 +84,7 @@ export async function ingestDatasetToIceberg(
     namespace: opts.namespace ?? process.env.LAKEHOUSE_NAMESPACE ?? 'datasets',
     schema: fields,
     write_mode: opts.writeMode ?? 'replace',
+    primary_key: opts.primaryKey ?? null,
   };
 
   const res = await fetch(`${url}/lakehouse/ingest`, {

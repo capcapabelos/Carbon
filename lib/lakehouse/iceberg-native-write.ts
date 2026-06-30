@@ -44,6 +44,10 @@ export interface NativeWriteOptions {
   columns: NativeWriteColumns[];
   /** The rows to write (the JSONB `data` payloads). row_index is stamped server-side. */
   rows: AsyncIterable<Record<string, unknown>>;
+  /** 'replace' = full overwrite snapshot (full_sync); 'upsert' = merge the delta by
+   *  the dataset PRIMARY KEY (incremental_sync); 'append' = append a batch (CDC
+   *  changelog). Defaults to 'replace'. */
+  writeMode?: 'replace' | 'upsert' | 'append';
   namespace?: string;
   metadata?: Record<string, unknown>;
 }
@@ -52,16 +56,24 @@ export async function writeIcebergNativeSnapshot(
   opts: NativeWriteOptions,
 ): Promise<NativeWriteResult> {
   const { datasetId, workspaceId, columns, rows } = opts;
+  const writeMode = opts.writeMode ?? 'replace';
   const fields = resolveIcebergSchema(columns);
+  const primaryKey = columns.filter((c) => c.isPrimaryKey).map((c) => c.name);
+  if (writeMode === 'upsert' && primaryKey.length === 0) {
+    throw new Error(
+      `[iceberg-native] upsert (incremental) needs a primary key, but dataset ${datasetId} has none in its schema`,
+    );
+  }
 
-  // 1. Open the ledger transaction (control plane stays in Postgres).
+  // 1. Open the ledger transaction (control plane stays in Postgres). upsert and
+  //    append are incremental changes (APPEND-class); a replace is a full SNAPSHOT.
   const { data: txn, error: txnErr } = await supabaseAdmin
     .from('dataset_transactions')
     .insert({
       dataset_id: datasetId,
-      type: 'SNAPSHOT',
+      type: writeMode === 'replace' ? 'SNAPSHOT' : 'APPEND',
       status: 'open',
-      metadata: { ...(opts.metadata ?? {}), sink: 'iceberg_native', write_mode: 'replace' },
+      metadata: { ...(opts.metadata ?? {}), sink: 'iceberg_native', write_mode: writeMode },
     })
     .select('id')
     .single();
@@ -74,7 +86,8 @@ export async function writeIcebergNativeSnapshot(
     // 2. Stream the rows straight to the lakehouse — dataset_rows is NOT touched.
     const result = await ingestDatasetToIceberg(datasetId, fields, rows, {
       namespace: opts.namespace,
-      writeMode: 'replace',
+      writeMode,
+      primaryKey,
     });
 
     const now = new Date().toISOString();

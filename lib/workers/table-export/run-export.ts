@@ -164,7 +164,13 @@ async function execute(exportId: string): Promise<number> {
       validateSourceTypes(mappings, sourceByName, writer.unsupportedSourceTypes);
     }
 
-    const plan = await planRead(datasetId, cfg.config, semantics);
+    // Stage 0c egress: source the dataset from Iceberg when export.stream resolves
+    // there (an iceberg_native dataset — its dataset_rows is drained). The read
+    // path is centralized in streamRows, so EVERY destination type — present and
+    // future — inherits Iceberg sourcing for free; this decision is destination-
+    // agnostic.
+    const rowSource = await resolveDatasetRowSource('export.stream', datasetId);
+    const plan = await planRead(datasetId, cfg.config, semantics, rowSource.source === 'iceberg');
 
     const batchSize = cfg.batching_enabled && cfg.batch_size ? cfg.batch_size : 1000;
     const destCols = mappings.map(m => m.dest);
@@ -268,7 +274,7 @@ function validateSourceTypes(
 
 // ── Read planning (snapshot vs delta, truncation, fail-if-not-append) ──
 
-async function planRead(datasetId: string, config: any, semantics: ModeSemantics): Promise<ReadPlan> {
+async function planRead(datasetId: string, config: any, semantics: ModeSemantics, icebergSource: boolean): Promise<ReadPlan> {
   const wm: Watermark | null = config?.export_watermark?.lastCommittedAt
     ? { lastCommittedAt: config.export_watermark.lastCommittedAt, lastId: config.export_watermark.lastId ?? '' }
     : null;
@@ -295,6 +301,22 @@ async function planRead(datasetId: string, config: any, semantics: ModeSemantics
   const latest = txns.length ? txns[txns.length - 1] : null;
   const boundary = newTxns.length ? newTxns[newTxns.length - 1] : latest;
   const watermark: Watermark | null = boundary ? { lastCommittedAt: boundary.committed_at, lastId: boundary.id } : null;
+
+  // Stage 0c: an iceberg-native dataset holds its current snapshot in the lakehouse
+  // (full_sync overwrite) and a drained dataset_rows — so read the FULL snapshot.
+  // Per-transaction delta has no Stage-0a Iceberg equivalent (oleada-2 row_index
+  // delta). transactionIds=null routes streamRows into the Iceberg full-read branch.
+  if (icebergSource) {
+    const willTruncate = semantics.truncation === 'always' || semantics.truncation === 'on_snapshot';
+    if (!willTruncate && semantics.writeMode === 'insert') {
+      throw new TableExportError(
+        'not_supported',
+        'This append-without-truncate export mode does not apply to an iceberg-native source ' +
+          '(a full snapshot) — re-inserting would duplicate rows. Use mirror, full-truncate, or merge.',
+      );
+    }
+    return { transactionIds: null, truncate: willTruncate, watermark };
+  }
 
   const isAppend = (t: string) => t.includes('append');
   // Fail-safe: unknown/empty types count as "not append" (could be a snapshot).

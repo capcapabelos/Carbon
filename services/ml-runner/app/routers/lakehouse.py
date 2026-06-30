@@ -138,6 +138,7 @@ async def post_lakehouse_ingest(request: Request) -> dict:
         raise HTTPException(status_code=400, detail="meta requires dataset_id + schema")
     namespace = meta.get("namespace", "datasets")
     write_mode = meta.get("write_mode", "replace")
+    primary_key = meta.get("primary_key") or None
 
     async def _rows() -> AsyncIterator[dict]:
         async for line in line_iter:
@@ -145,7 +146,9 @@ async def post_lakehouse_ingest(request: Request) -> dict:
                 yield json.loads(line)
 
     try:
-        result = await run_lakehouse_ingest(namespace, dataset_id, fields, _rows(), write_mode)
+        result = await run_lakehouse_ingest(
+            namespace, dataset_id, fields, _rows(), write_mode, primary_key
+        )
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err)) from err
     except RuntimeError as err:

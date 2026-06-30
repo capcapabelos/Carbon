@@ -860,7 +860,7 @@ export class DatasetWriter {
         workspaceId: sinkWorkspaceId,
       });
       if (sink.sink === 'iceberg') {
-        return this.writeDatasetIcebergNative(datasetName, dataset, columns, batches, sink, metadata);
+        return this.writeDatasetIcebergNative(datasetName, dataset, columns, batches, mode, sink, metadata);
       }
 
       const backend = getBackend(dataset.storageBackend);
@@ -973,9 +973,19 @@ export class DatasetWriter {
     dataset: DatasetMeta,
     columns: ColumnSchema[],
     batches: AsyncIterable<Record<string, any>[]>,
+    mode: WriteMode,
     sink: DatasetRowSink,
     metadata?: Record<string, any>,
   ): Promise<WriteResult | null> {
+    // REPLACE (full_sync) → overwrite snapshot; UPSERT (incremental) → PK merge.
+    // APPEND isn't wired to iceberg yet (sync.append stays maxMode pg).
+    if (mode === 'APPEND') {
+      throw new Error(
+        `[DatasetWriter] APPEND mode is not supported on an iceberg_native sink yet (dataset ${dataset.id})`,
+      );
+    }
+    const writeMode = mode === 'UPSERT' ? 'upsert' : 'replace';
+
     // Flatten the batch iterable into the per-row stream the ingest client wants.
     async function* flatten(): AsyncIterable<Record<string, unknown>> {
       for await (const batch of batches) {
@@ -989,6 +999,7 @@ export class DatasetWriter {
         workspaceId: this.workspaceId,
         columns,
         rows: flatten(),
+        writeMode,
         metadata: { ...(metadata ?? {}), service: this.serviceType, writer: sink.writerId },
       });
 
