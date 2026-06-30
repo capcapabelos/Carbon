@@ -42,6 +42,7 @@ def main() -> None:
     # after the env is staged for the flip.
     base = catalog_config_from_env()
     base["type"] = "sql"
+    base["uri"] = os.environ["LAKEHOUSE_CATALOG_URI"]
     source = build_catalog(base, use_cache=False)
 
     # Target = the Lakekeeper REST catalog over the SAME warehouse, with the same

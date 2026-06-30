@@ -14,6 +14,7 @@ signing path.
 from __future__ import annotations
 
 import asyncio
+import os
 from typing import Any
 
 from .writer import build_catalog, catalog_config_from_env
@@ -26,8 +27,11 @@ def _register(
     dry_run: bool,
 ) -> dict[str, Any]:
     # Source = the current SqlCatalog (Postgres-backed metadata, pointing at R2).
+    # Force type+uri to SQL/Postgres so this works even when the runtime env is
+    # already staged for REST (LAKEHOUSE_CATALOG_TYPE=rest).
     base = catalog_config_from_env()
     base["type"] = "sql"
+    base["uri"] = os.environ["LAKEHOUSE_CATALOG_URI"]
     source = build_catalog(base, use_cache=False)
 
     # Target = the Lakekeeper REST catalog. warehouse = the catalog NAME, not a path.

@@ -269,8 +269,13 @@ def catalog_config_from_env() -> dict[str, str]:
         "s3.region": os.environ.get("LAKEHOUSE_S3_REGION", "us-east-1"),
     }
     if catalog_type == "rest":
-        # For REST, 'warehouse' is the catalog warehouse NAME (e.g. 'lakehouse'),
-        # not the s3:// path the SqlCatalog uses.
+        # For REST, the URI is the Lakekeeper /catalog endpoint (NOT the Postgres
+        # DSN that LAKEHOUSE_CATALOG_URI carries for the SqlCatalog), and
+        # 'warehouse' is the catalog warehouse NAME (e.g. 'lakehouse').
+        rest_uri = os.environ.get("LAKEHOUSE_REST_URI")
+        if not rest_uri:
+            raise RuntimeError("LAKEHOUSE_CATALOG_TYPE=rest but LAKEHOUSE_REST_URI is not set")
+        config["uri"] = rest_uri
         rest_wh = os.environ.get("LAKEHOUSE_REST_WAREHOUSE")
         if rest_wh:
             config["warehouse"] = rest_wh
