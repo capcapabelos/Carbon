@@ -23,6 +23,8 @@ import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
 import { ensurePrimaryKey, carryOverPrimaryKey } from '@/lib/schema/detectPrimaryKey';
+import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
+import { writeIcebergNativeSnapshot } from '@/lib/lakehouse/iceberg-native-write';
 
 export async function POST(request: NextRequest) {
   try {
@@ -153,6 +155,45 @@ async function handleUpsertRows(body: any): Promise<NextResponse> {
     }
 
     dataset = newDs;
+  }
+
+  // ── Stage 0c write seam (doc 04 §3) — ingest.api surface ──
+  // Resolve per-dataset whether this SNAPSHOT lands in Postgres (today) or as an
+  // Iceberg snapshot. Defaults to `pg`, so this is a no-op until a dataset (or
+  // ingest.api globally) is flipped via lakehouse_write_flags. iceberg_native is
+  // wired in P2 (/lakehouse/ingest); until then it errors loudly rather than
+  // silently writing dataset_rows.
+  const sink = await resolveDatasetRowSink('ingest.api', dataset.id, {
+    workspaceId: workspaceId ?? null,
+  });
+  if (sink.sink === 'iceberg') {
+    const cols =
+      Array.isArray(dataset.schema) && dataset.schema.length ? dataset.schema : schema || [];
+    async function* rowIter(): AsyncIterable<Record<string, unknown>> {
+      for (const r of rows) yield typeof r === 'string' ? JSON.parse(r) : r;
+    }
+    try {
+      const res = await writeIcebergNativeSnapshot({
+        datasetId: dataset.id,
+        workspaceId: workspaceId ?? null,
+        columns: cols,
+        rows: rowIter(),
+        metadata: { service, source: 'ingest_api' },
+      });
+      return NextResponse.json({
+        success: true,
+        datasetId: dataset.id,
+        transactionId: res.transactionId,
+        rowsWritten: res.rows,
+        snapshot_id: res.snapshotId,
+        sink: 'iceberg_native',
+      });
+    } catch (err: any) {
+      return NextResponse.json(
+        { error: `iceberg_native ingest failed: ${err.message}` },
+        { status: 500 },
+      );
+    }
   }
 
   // 2. Delete old rows (SNAPSHOT replaces all data)

@@ -116,6 +116,94 @@ def write_overwrite(
     )
 
 
+# ── Iceberg-native snapshot (Stage 0c) ────────────────────────────────
+
+# The identity column the iceberg-native writer carries (Stage 0c P2, doc 04 §1):
+# the Stage-0a mirror DROPPED row_index, but a native write owns the table, so it
+# stamps row_index = stream ordinal. This is what unlocks keyset parity / P4 for
+# synced datasets — for free, at write time.
+ROW_INDEX_FIELD: dict[str, Any] = {"name": "row_index", "type": "long", "nullable": False}
+
+
+def native_fields(fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Prepend the row_index identity column to the resolved business fields."""
+    return [ROW_INDEX_FIELD, *fields]
+
+
+def _schema_matches(table: Any, arrow_schema: pa.Schema) -> bool:
+    """True iff the existing Iceberg table's columns match the target schema by
+    name and order. A Stage-0a mirror (business columns only) will NOT match the
+    native schema (which leads with row_index) → triggers a recreate."""
+    try:
+        existing = list(table.schema().column_names)
+    except Exception:  # noqa: BLE001 — any read failure → treat as mismatch
+        return False
+    return existing == list(arrow_schema.names)
+
+
+def write_snapshot(
+    catalog: Any,  # pyiceberg.catalog.Catalog
+    namespace: str,
+    dataset_id: str,
+    arrow_table: pa.Table,
+    arrow_schema: pa.Schema,
+) -> SyncResult:
+    """Stage 0c iceberg-native write: publish `arrow_table` as one snapshot that
+    fully replaces the table's contents.
+
+    Unlike write_overwrite (the Stage-0a mirror, business schema only), the table
+    carries a row_index identity column. If an existing table (e.g. a Stage-0a
+    mirror) has a DIFFERENT schema, it is dropped and recreated to the native
+    schema — the data is fully replaced anyway, so only mirror snapshot history is
+    lost (irrelevant for a dataset being cut over to iceberg_native).
+    """
+    _ensure_namespace(catalog, namespace)
+    identifier = f"{namespace}.ds_{dataset_id.replace('-', '')}"
+
+    recreated = False
+    if catalog.table_exists(identifier):
+        table = catalog.load_table(identifier)
+        if not _schema_matches(table, arrow_schema):
+            catalog.drop_table(identifier)
+            table = catalog.create_table(identifier, schema=arrow_schema)
+            recreated = True
+    else:
+        table = catalog.create_table(identifier, schema=arrow_schema)
+        recreated = True
+
+    # A just-created table is empty → append; an existing matching table → overwrite
+    # (atomic replace). Both produce exactly one new snapshot.
+    if recreated:
+        table.append(arrow_table)
+    else:
+        table.overwrite(arrow_table)
+
+    snapshot = table.current_snapshot()
+    written = arrow_table.num_rows
+
+    # Same race-free partial-write defense as write_overwrite: the snapshot's own
+    # metadata must report exactly the rows we built.
+    if written > 0 and snapshot is None:
+        raise ValueError(
+            f"native write produced no snapshot for {identifier} despite {written} rows"
+        )
+    recorded = _snapshot_total_records(snapshot)
+    if recorded is not None and recorded != written:
+        raise ValueError(
+            f"partial native write for {identifier}: built {written} rows but snapshot "
+            f"{snapshot.snapshot_id} recorded {recorded}"
+        )
+
+    return SyncResult(
+        dataset_id=dataset_id,
+        identifier=identifier,
+        rows=written,
+        snapshot_id=snapshot.snapshot_id if snapshot else None,
+        location=table.location(),
+        size_bytes=arrow_table.nbytes,
+    )
+
+
 def _ensure_namespace(catalog: Any, namespace: str) -> None:
     try:
         catalog.create_namespace(namespace)

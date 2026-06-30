@@ -64,6 +64,9 @@ import {
 } from '@/lib/datasets/orphan-rebirth';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
 import { ensurePrimaryKey, carryOverPrimaryKey } from '@/lib/schema/detectPrimaryKey';
+import { resolveDatasetRowSink, type DatasetRowSink } from '@/lib/lakehouse/write-router';
+import { writerIdForWriteMode } from '@/lib/lakehouse/writer-flags';
+import { writeIcebergNativeSnapshot } from '@/lib/lakehouse/iceberg-native-write';
 
 // ============================================================================
 // TYPES
@@ -840,6 +843,26 @@ export class DatasetWriter {
       const contentType = (metadata?.content_type as 'table' | 'page' | 'file') || 'table';
       const dataset = await this.findOrCreateDataset(datasetName, columns, displayName, contentType, foreignKeys);
       const isNew = !this.datasetCache.has(datasetName) || dataset.storageBackend === 'postgres';
+
+      // ── Stage 0c write seam (doc 04 §3) ──
+      // Resolve, per dataset, whether this write lands in Postgres (today) or as
+      // a snapshot straight to the Iceberg lakehouse. Defaults to `pg`, so this
+      // is a no-op for every dataset until one is flipped via lakehouse_write_flags.
+      // workspaceId only sharpens workspace-scoped flag overrides; resolve still
+      // works (global/dataset scope) if it can't be determined.
+      let sinkWorkspaceId: string | null = null;
+      try {
+        sinkWorkspaceId = await this.ensureWorkspaceId();
+      } catch {
+        /* metadata-only: leave null, flag still resolves at global/dataset scope */
+      }
+      const sink = await resolveDatasetRowSink(writerIdForWriteMode(mode), dataset.id, {
+        workspaceId: sinkWorkspaceId,
+      });
+      if (sink.sink === 'iceberg') {
+        return this.writeDatasetIcebergNative(datasetName, dataset, columns, batches, sink, metadata);
+      }
+
       const backend = getBackend(dataset.storageBackend);
 
       // ── Open transaction ──
@@ -931,6 +954,67 @@ export class DatasetWriter {
           .update({ status: 'error', sync_error: err.message?.substring(0, 500) })
           .eq('id', cached.id).then(() => {});
       }
+      return null;
+    }
+  }
+
+  // ============================================================================
+  // writeDatasetIcebergNative — Stage 0c iceberg_native sink (P2)
+  //
+  // The dataset's write-flag resolved to iceberg_native: stream a full snapshot
+  // straight to the lakehouse (ml-runner POST /lakehouse/ingest, row_index stamped
+  // server-side), keeping only the ledger txn + sync log + dataset metadata in
+  // Postgres. dataset_rows is NOT written. No PG fallback — a native write that
+  // fails surfaces as an errored dataset (split-brain avoidance).
+  // ============================================================================
+
+  private async writeDatasetIcebergNative(
+    datasetName: string,
+    dataset: DatasetMeta,
+    columns: ColumnSchema[],
+    batches: AsyncIterable<Record<string, any>[]>,
+    sink: DatasetRowSink,
+    metadata?: Record<string, any>,
+  ): Promise<WriteResult | null> {
+    // Flatten the batch iterable into the per-row stream the ingest client wants.
+    async function* flatten(): AsyncIterable<Record<string, unknown>> {
+      for await (const batch of batches) {
+        for (const row of batch) yield row;
+      }
+    }
+
+    try {
+      const res = await writeIcebergNativeSnapshot({
+        datasetId: dataset.id,
+        workspaceId: this.workspaceId,
+        columns,
+        rows: flatten(),
+        metadata: { ...(metadata ?? {}), service: this.serviceType, writer: sink.writerId },
+      });
+
+      workerLogger.info(
+        { datasetName, datasetId: dataset.id, rows: res.rows, snapshot: res.snapshotId },
+        `✅ [DatasetWriter] iceberg_native: ${datasetName} (${res.rows} rows → snapshot ${res.snapshotId})`,
+      );
+      this.datasetCache.set(datasetName, dataset);
+
+      return {
+        datasetId: dataset.id,
+        transactionId: res.transactionId,
+        rowsWritten: res.rows,
+        sizeBytes: res.sizeBytes,
+        isNew: false,
+      };
+    } catch (err: any) {
+      workerLogger.error(
+        { datasetName, datasetId: dataset.id, error: err?.message },
+        `❌ [DatasetWriter] iceberg_native write failed`,
+      );
+      await supabaseAdmin
+        .from('datasets')
+        .update({ status: 'error', sync_error: err?.message?.substring(0, 500) })
+        .eq('id', dataset.id)
+        .then(() => {});
       return null;
     }
   }

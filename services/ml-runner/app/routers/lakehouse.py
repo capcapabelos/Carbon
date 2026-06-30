@@ -9,8 +9,10 @@ service holds no BASE_TYPES knowledge — it's a dumb executor.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+from collections.abc import AsyncIterator
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -19,7 +21,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth import require_token
 from ..lakehouse.bench_service import run_bench
+from ..lakehouse.checksum_service import compute_checksum
 from ..lakehouse.health import check_health
+from ..lakehouse.ingest_service import run_lakehouse_ingest
 from ..lakehouse.register_service import register_all
 from ..lakehouse.read_service import ndjson_lines, read_dataset_arrow, table_to_ipc
 from ..lakehouse.sync_service import run_lakehouse_sync
@@ -91,6 +95,75 @@ async def post_lakehouse_sync(
     )
 
 
+async def _aiter_ndjson(byte_stream: AsyncIterator[bytes]) -> AsyncIterator[str]:
+    """Yield complete NDJSON lines from a chunked byte stream (lines may straddle
+    chunk boundaries). Trailing bytes without a newline are yielded last."""
+    buf = b""
+    async for chunk in byte_stream:
+        buf += chunk
+        while True:
+            nl = buf.find(b"\n")
+            if nl < 0:
+                break
+            line = buf[:nl]
+            buf = buf[nl + 1:]
+            yield line.decode("utf-8")
+    if buf.strip():
+        yield buf.decode("utf-8")
+
+
+@router.post("/lakehouse/ingest", dependencies=[Depends(require_token)])
+async def post_lakehouse_ingest(request: Request) -> dict:
+    """Write a dataset snapshot straight to the lakehouse (Stage 0c · P2a) — the
+    iceberg-native path, Postgres out of the loop.
+
+    Body is NDJSON: the FIRST line is meta
+    {dataset_id, namespace?, schema:[{name,type,nullable}], write_mode?}, and every
+    following line is one row (the JSONB `data` payload). row_index is stamped
+    server-side = stream ordinal. Returns {identifier, rows, snapshot_id, ...}.
+    """
+    line_iter = _aiter_ndjson(request.stream())
+    try:
+        first = await line_iter.__anext__()
+    except StopAsyncIteration:
+        raise HTTPException(status_code=400, detail="empty body (expected NDJSON meta line)")
+    try:
+        meta = json.loads(first)
+    except json.JSONDecodeError as err:
+        raise HTTPException(status_code=400, detail=f"bad meta line: {err}") from err
+
+    dataset_id = meta.get("dataset_id")
+    fields = meta.get("schema")
+    if not dataset_id or not fields:
+        raise HTTPException(status_code=400, detail="meta requires dataset_id + schema")
+    namespace = meta.get("namespace", "datasets")
+    write_mode = meta.get("write_mode", "replace")
+
+    async def _rows() -> AsyncIterator[dict]:
+        async for line in line_iter:
+            if line.strip():
+                yield json.loads(line)
+
+    try:
+        result = await run_lakehouse_ingest(namespace, dataset_id, fields, _rows(), write_mode)
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err)) from err
+    except RuntimeError as err:
+        logger.error("lakehouse ingest config error: %s", err)
+        raise HTTPException(status_code=500, detail=str(err)) from err
+    except Exception as err:  # noqa: BLE001 — surface a clean 500 to the caller
+        logger.exception("lakehouse ingest failed", extra={"dataset_id": dataset_id})
+        raise HTTPException(status_code=500, detail=f"lakehouse_ingest_failed: {err}") from err
+
+    return {
+        "identifier": result.identifier,
+        "rows": result.rows,
+        "snapshot_id": result.snapshot_id,
+        "location": result.location,
+        "size_bytes": result.size_bytes,
+    }
+
+
 @router.get("/lakehouse/health", dependencies=[Depends(require_token)])
 async def get_lakehouse_health() -> dict:
     """Diagnose catalog connectivity + bucket writability without a commit.
@@ -152,6 +225,38 @@ async def post_lakehouse_read(body: LakehouseReadRequest) -> Response:
             media_type="application/vnd.apache.arrow.stream",
         )
     return StreamingResponse(ndjson_lines(table), media_type="application/x-ndjson")
+
+
+class LakehouseChecksumRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    dataset_id: str
+    namespace: str = "datasets"
+    columns: list[LakehouseField] = Field(alias="schema", min_length=1)
+
+
+@router.post("/lakehouse/checksum", dependencies=[Depends(require_token)])
+async def post_lakehouse_checksum(
+    body: LakehouseChecksumRequest, request: Request
+) -> dict:
+    """Content checksum parity (Stage 0c · P2d) — the cutover gate. Compares the
+    PG vs Iceberg business-column content via an order-independent digest, both
+    sides computed here in Python (identical canonicalization by construction).
+    Returns {pg_digest, iceberg_digest, pg_rows, iceberg_rows, match}.
+    """
+    pg: AsyncPgClient | None = request.app.state.pg
+    if pg is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="postgres_unavailable"
+        )
+    fields = [c.model_dump() for c in body.columns]
+    try:
+        return await compute_checksum(pg, body.namespace, body.dataset_id, fields)
+    except Exception as err:  # noqa: BLE001 — surface a clean 500 to the caller
+        logger.exception("lakehouse checksum failed", extra={"dataset_id": body.dataset_id})
+        raise HTTPException(
+            status_code=500, detail=f"lakehouse_checksum_failed: {err}"
+        ) from err
 
 
 @router.get("/lakehouse/bench", dependencies=[Depends(require_token)])

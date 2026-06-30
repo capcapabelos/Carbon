@@ -156,6 +156,15 @@ async function fetchCommittedSince(cursor: Cursor, limit: number): Promise<Ledge
               OR (dt.committed_at = $1::timestamptz AND dt.transaction_id > $2::uuid)
             )
         AND d.status = 'active'
+        -- Stage 0c skip-guard: a dataset cut over to iceberg_native writes its
+        -- snapshot directly and has an EMPTY dataset_rows. The async mirror must
+        -- NOT touch it — re-mirroring would overwrite the snapshot with 0 rows.
+        -- (Uses lakehouse_write_flags_dataset_mode_idx; see 20261226.)
+        AND NOT EXISTS (
+              SELECT 1 FROM lakehouse_write_flags wf
+               WHERE wf.scope_dataset_id = dt.dataset_id
+                 AND wf.mode = 'iceberg_native'
+            )
       ORDER BY dt.committed_at ASC, dt.transaction_id ASC
       LIMIT $4`,
     [cursor.lastCommittedAt, cursor.lastTransactionId, String(SAFETY_LAG_MS), limit],

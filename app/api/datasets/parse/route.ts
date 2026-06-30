@@ -27,6 +27,8 @@ import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
 import { ensurePrimaryKey } from '@/lib/schema/detectPrimaryKey';
+import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
+import { writeIcebergNativeSnapshot } from '@/lib/lakehouse/iceberg-native-write';
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
 
@@ -402,6 +404,48 @@ export async function POST(request: NextRequest) {
       origin: 'parse',
       createdBy: userId,
     });
+
+    // ── Stage 0c write seam (doc 04 §3) — ingest.api surface ──
+    // Resolve whether these rows land in Postgres (today) or as an Iceberg
+    // snapshot. Defaults to `pg`, so this is a no-op until ingest.api (or this
+    // freshly-created dataset) is flipped via lakehouse_write_flags. The iceberg
+    // body lands in P2 (/lakehouse/ingest); until then abort the open txn and
+    // error loudly rather than silently writing dataset_rows.
+    const sink = await resolveDatasetRowSink('ingest.api', dataset.id, {
+      workspaceId: workspaceId ?? null,
+    });
+    if (sink.sink === 'iceberg') {
+      // The pre-created txn (step 6) is unused on the native path — the
+      // orchestrator opens its own committed txn. Abort it for a clean ledger.
+      await supabaseAdmin
+        .from('dataset_transactions')
+        .update({ status: 'aborted' })
+        .eq('id', txn.id);
+      async function* rowIter(): AsyncIterable<Record<string, unknown>> {
+        for (const r of rows) yield r as Record<string, unknown>;
+      }
+      try {
+        const res = await writeIcebergNativeSnapshot({
+          datasetId: dataset.id,
+          workspaceId: workspaceId ?? null,
+          columns: schema,
+          rows: rowIter(),
+          metadata: { source: 'file_upload', file_name: fileName },
+        });
+        return NextResponse.json({
+          dataset,
+          rowCount: res.rows,
+          columnCount: schema.length,
+          transactionId: res.transactionId,
+          sink: 'iceberg_native',
+        });
+      } catch (err: any) {
+        return NextResponse.json(
+          { error: `iceberg_native parse failed: ${err.message}` },
+          { status: 500 },
+        );
+      }
+    }
 
     // ── 9. Insert rows in batches ──
     let insertedRows = 0;
