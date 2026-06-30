@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..auth import require_token
 from ..lakehouse.bench_service import run_bench
 from ..lakehouse.health import check_health
+from ..lakehouse.register_service import register_all
 from ..lakehouse.read_service import ndjson_lines, read_dataset_arrow, table_to_ipc
 from ..lakehouse.sync_service import run_lakehouse_sync
 from ..lakehouse.verify_service import verify_datasets
@@ -170,3 +171,18 @@ async def get_lakehouse_bench(
     """
     cols = [c for c in columns.split(",") if c] if columns else None
     return await run_bench(namespace, dataset_id, cols, limit, mode == "cold")
+
+
+@router.post("/lakehouse/register", dependencies=[Depends(require_token)])
+async def post_lakehouse_register(dry_run: bool = False) -> dict:
+    """Adopt the existing SqlCatalog tables into the Lakekeeper REST catalog
+    (Stage 0b · P3 · A3) via Iceberg register-table, then SOAK-read one table
+    through REST. Needs LAKEHOUSE_REST_URI (+ optional LAKEHOUSE_REST_WAREHOUSE,
+    LAKEHOUSE_CATALOG_TOKEN) in the env. Pass ?dry_run=true to preview.
+    """
+    rest_uri = os.environ.get("LAKEHOUSE_REST_URI")
+    if not rest_uri:
+        raise HTTPException(status_code=400, detail="LAKEHOUSE_REST_URI not set")
+    namespace = os.environ.get("LAKEHOUSE_NAMESPACE", "datasets")
+    rest_warehouse = os.environ.get("LAKEHOUSE_REST_WAREHOUSE")
+    return await register_all(namespace, rest_uri, rest_warehouse, dry_run)

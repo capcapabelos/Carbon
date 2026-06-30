@@ -49,6 +49,9 @@ def main() -> None:
     rest_cfg = dict(base)
     rest_cfg["type"] = "rest"
     rest_cfg["uri"] = rest_uri
+    rest_wh = os.environ.get("LAKEHOUSE_REST_WAREHOUSE")
+    if rest_wh:
+        rest_cfg["warehouse"] = rest_wh  # REST warehouse = catalog name, not s3 path
     for env_key, prop in (
         ("LAKEHOUSE_CATALOG_TOKEN", "token"),
         ("LAKEHOUSE_CATALOG_CREDENTIAL", "credential"),

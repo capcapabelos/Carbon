@@ -269,6 +269,11 @@ def catalog_config_from_env() -> dict[str, str]:
         "s3.region": os.environ.get("LAKEHOUSE_S3_REGION", "us-east-1"),
     }
     if catalog_type == "rest":
+        # For REST, 'warehouse' is the catalog warehouse NAME (e.g. 'lakehouse'),
+        # not the s3:// path the SqlCatalog uses.
+        rest_wh = os.environ.get("LAKEHOUSE_REST_WAREHOUSE")
+        if rest_wh:
+            config["warehouse"] = rest_wh
         for env_key, prop in (
             ("LAKEHOUSE_CATALOG_TOKEN", "token"),
             ("LAKEHOUSE_CATALOG_CREDENTIAL", "credential"),
