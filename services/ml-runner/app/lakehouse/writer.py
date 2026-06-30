@@ -145,16 +145,20 @@ _catalog_cache: dict[str, Any] = {}
 
 
 def build_catalog(config: dict[str, str], use_cache: bool = True) -> Any:
-    """Build (and optionally cache) a PyIceberg SqlCatalog from a flat config dict.
+    """Build (and optionally cache) a PyIceberg catalog from a flat config dict.
 
-    Required keys: uri, warehouse, s3.endpoint, s3.access-key-id,
-    s3.secret-access-key, s3.region.
+    config['type'] selects the catalog: 'sql' (default) → SqlCatalog over the
+    iceberg_catalog Postgres role; 'rest' → a Lakekeeper Iceberg REST catalog (the
+    Karma-facing control plane, P3 metadata-only cut). Required keys: uri,
+    warehouse, s3.endpoint, s3.access-key-id, s3.secret-access-key, s3.region; for
+    'rest' optionally token / credential / oauth2-server-uri / scope.
 
     use_cache=False builds a throwaway catalog WITHOUT reading or writing the
     shared _catalog_cache — used by the bench's cold mode so it never evicts the
     catalog out from under concurrent production reads.
     """
-    cache_key = f"{config['uri']}|{config['warehouse']}"
+    catalog_type = config.get("type", "sql")
+    cache_key = f"{catalog_type}|{config['uri']}|{config['warehouse']}"
     if use_cache:
         cached = _catalog_cache.get(cache_key)
         if cached is not None:
@@ -185,23 +189,46 @@ def build_catalog(config: dict[str, str], use_cache: bool = True) -> Any:
         s3fs.S3FileSystem.__init__ = _init
         s3fs.S3FileSystem._lakehouse_pathstyle = True
 
-    from pyiceberg.catalog.sql import SqlCatalog
-
-    props = {
-        "uri": config["uri"],
-        "warehouse": config["warehouse"],
+    # Client-managed S3 FileIO (PyArrow). PyArrow FileIO uses the AWS C++ SDK (NOT
+    # botocore), sidestepping the botocore>=1.36 aws-chunked checksum Supabase's S3
+    # gateway rejects on PutObject AND DeleteObjects; it defaults to path-style for
+    # custom endpoints, which Supabase needs. Kept CLIENT-side even under REST: the
+    # P3 first cut is METADATA-ONLY REST (Lakekeeper governs the catalog, FileIO
+    # stays self-managed PyArrow) — Lakekeeper's access-delegation modes are both
+    # blocked against Supabase (vended-creds need an STS Supabase lacks;
+    # remote-signing is FsspecFileIO-only → re-enters the botocore bug). See
+    # C:\\Karma\\docs\\03-stage-0b-p3-rest-catalog-and-bench.md.
+    s3_props = {
         "s3.endpoint": config["s3.endpoint"],
         "s3.access-key-id": config["s3.access-key-id"],
         "s3.secret-access-key": config["s3.secret-access-key"],
         "s3.region": config.get("s3.region", "us-east-1"),
-        # PyArrow FileIO uses the AWS C++ SDK (NOT botocore), sidestepping the
-        # botocore>=1.36 aws-chunked checksum that Supabase's S3 gateway rejects
-        # on PutObject AND DeleteObjects ("must have required property 'Body'").
-        # Confirmed write+read+delete via the /lakehouse/health probe. pyarrow
-        # defaults to path-style for custom endpoints, which Supabase needs.
         "py-io-impl": "pyiceberg.io.pyarrow.PyArrowFileIO",
     }
-    catalog = SqlCatalog("lakehouse", **props)
+
+    catalog: Any
+    if catalog_type == "rest":
+        # Lakekeeper Iceberg REST catalog. config['uri'] is the HTTPS Lakekeeper
+        # /catalog endpoint (NOT a Postgres DSN). Pin path-style explicitly —
+        # PyArrow ignores the s3fs monkeypatch above.
+        from pyiceberg.catalog.rest import RestCatalog
+
+        props = {
+            "uri": config["uri"],
+            "warehouse": config["warehouse"],
+            "s3.force-virtual-addressing": "false",
+            **s3_props,
+        }
+        for cfg_key in ("token", "credential", "oauth2-server-uri", "scope"):
+            if config.get(cfg_key):
+                props[cfg_key] = config[cfg_key]
+        catalog = RestCatalog("lakehouse", **props)
+    else:
+        # SqlCatalog: config['uri'] is the writable iceberg_catalog Postgres DSN.
+        from pyiceberg.catalog.sql import SqlCatalog
+
+        props = {"uri": config["uri"], "warehouse": config["warehouse"], **s3_props}
+        catalog = SqlCatalog("lakehouse", **props)
     if use_cache:
         _catalog_cache[cache_key] = catalog
     return catalog
@@ -210,11 +237,15 @@ def build_catalog(config: dict[str, str], use_cache: bool = True) -> Any:
 def catalog_config_from_env() -> dict[str, str]:
     """Read the lakehouse catalog + S3 config from the service environment.
 
-    Same keys as the Phase 0 .env.lakehouse, now provided to the ml-runner
-    service. LAKEHOUSE_CATALOG_URI must point at a WRITABLE store (a Postgres
-    DSN for prod; the read-only ml_runner_reader role cannot own the catalog
-    tables).
+    LAKEHOUSE_CATALOG_TYPE selects the catalog ('sql' default | 'rest'):
+      - sql:  LAKEHOUSE_CATALOG_URI = the writable iceberg_catalog Postgres DSN
+              (session pooler; the read-only ml_runner_reader can't own the tables).
+      - rest: LAKEHOUSE_CATALOG_URI = the HTTPS Lakekeeper /catalog endpoint, plus
+              optional LAKEHOUSE_CATALOG_TOKEN / _CREDENTIAL / _OAUTH2_SERVER_URI /
+              _SCOPE for auth. The S3_* vars stay required — the P3 first cut is
+              METADATA-ONLY REST, so FileIO is still client-configured PyArrow.
     """
+    catalog_type = os.environ.get("LAKEHOUSE_CATALOG_TYPE", "sql").lower()
     missing = [
         k
         for k in (
@@ -228,7 +259,8 @@ def catalog_config_from_env() -> dict[str, str]:
     ]
     if missing:
         raise RuntimeError(f"lakehouse config missing env: {', '.join(missing)}")
-    return {
+    config: dict[str, str] = {
+        "type": catalog_type,
         "uri": os.environ["LAKEHOUSE_CATALOG_URI"],
         "warehouse": os.environ["LAKEHOUSE_WAREHOUSE"],
         "s3.endpoint": os.environ["LAKEHOUSE_S3_ENDPOINT"],
@@ -236,3 +268,14 @@ def catalog_config_from_env() -> dict[str, str]:
         "s3.secret-access-key": os.environ["LAKEHOUSE_S3_SECRET_ACCESS_KEY"],
         "s3.region": os.environ.get("LAKEHOUSE_S3_REGION", "us-east-1"),
     }
+    if catalog_type == "rest":
+        for env_key, prop in (
+            ("LAKEHOUSE_CATALOG_TOKEN", "token"),
+            ("LAKEHOUSE_CATALOG_CREDENTIAL", "credential"),
+            ("LAKEHOUSE_CATALOG_OAUTH2_SERVER_URI", "oauth2-server-uri"),
+            ("LAKEHOUSE_CATALOG_SCOPE", "scope"),
+        ):
+            val = os.environ.get(env_key)
+            if val:
+                config[prop] = val
+    return config
