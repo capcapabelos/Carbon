@@ -31,6 +31,7 @@ from uuid import UUID
 
 from .read_service import _json_default, _read_arrow
 from .types import coerce_value
+from .writer import arrow_schema_from_fields, build_arrow_table
 
 _MOD = 1 << 64
 
@@ -74,16 +75,32 @@ def _iceberg_digest(namespace: str, dataset_id: str, cols: list[str]) -> tuple[i
     return digest_rows(_iter(), cols)
 
 
-async def _pg_digest(pg: Any, ds_uuid: UUID, fields: list[dict[str, Any]]) -> tuple[int, int]:
+def _digest_buffers(buffers: dict[str, list[Any]], fields: list[dict[str, Any]]) -> tuple[int, int]:
+    """Route the coerced PG buffers through the SAME Arrow pipeline the writer uses
+    (build_arrow_table → to_pylist), so the PG digest reflects the identical
+    storage normalization Iceberg applied — float32 precision, decimal scale,
+    timestamp truncation. Otherwise a lossy/normalizing type mapping would make a
+    faithful write look like a mismatch."""
     cols = [f["name"] for f in fields]
-    total = 0
-    count = 0
+    arrow_schema = arrow_schema_from_fields(fields)
+    table = build_arrow_table(buffers, fields, arrow_schema)
+
+    def _iter() -> Iterable[dict[str, Any]]:
+        for batch in table.to_batches():
+            yield from batch.to_pylist()
+
+    return digest_rows(_iter(), cols)
+
+
+async def _pg_digest(pg: Any, ds_uuid: UUID, fields: list[dict[str, Any]]) -> tuple[int, int]:
+    # Collect coerced columns (async cursor), then build + digest off the event loop
+    # (PyArrow is blocking) — mirrors the writer's own buffer→Arrow path exactly.
+    buffers: dict[str, list[Any]] = {f["name"]: [] for f in fields}
     async for row in pg.open_dataset_cursor(ds_uuid):
         data = row.get("data") or {}
-        coerced = {f["name"]: coerce_value(data.get(f["name"]), f["type"]) for f in fields}
-        total = (total + _row_hash(coerced, cols)) % _MOD
-        count += 1
-    return total, count
+        for f in fields:
+            buffers[f["name"]].append(coerce_value(data.get(f["name"]), f["type"]))
+    return await asyncio.to_thread(_digest_buffers, buffers, fields)
 
 
 async def compute_checksum(
