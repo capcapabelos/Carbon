@@ -24,6 +24,7 @@ import supabaseAdmin from '@/lib/db/client';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { generatePrimaryKey } from '@/lib/utils/primary-key';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 
 // ============================================================================
 // GET
@@ -267,11 +268,14 @@ async function handleBulkCreate(body: any, userId: string, workspaceId: string) 
   // Read rows WITH their IDs so we can create references (new paradigm).
   // dataset_rows is scoped via its parent dataset — RLS on datasets +
   // dataset_rows policy handles tenant isolation.
-  const { data: rows, error: rowsErr } = await supabaseRLS
-    .from('dataset_rows').select('id, data')
-    .eq('dataset_id', resolvedDatasetId)
-    .order('created_at', { ascending: true })
-    .limit(1000);
+  const __src = await resolveDatasetRowSource('model.objects.grid', resolvedDatasetId, { workspaceId });
+  const { data: rows, error: rowsErr } = await __src.run({
+    postgres: () => supabaseRLS
+      .from('dataset_rows').select('id, data')
+      .eq('dataset_id', resolvedDatasetId)
+      .order('created_at', { ascending: true })
+      .limit(1000),
+  });
 
   if (rowsErr) {
     console.error('[Objects API] Bulk read error:', rowsErr);

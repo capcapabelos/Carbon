@@ -7,10 +7,11 @@ IPC (for Python consumers). Like the writer, this stays a DUMB executor: complex
 CONSUMER decodes them against datasets.schema (lib/types/iceberg-decode.ts in
 Node, app/lakehouse/decode.py in Python), the BASE_TYPE source of truth.
 
-Ordering note: Stage 0a discards row_index, so Iceberg scan order is NOT
-guaranteed. P1 supports full-scan + column projection + a best-effort limit;
-ordered keyset pagination + predicate pushdown are later phases (Phase 4
-row_index / Stage 1 compute).
+Fase 2 (WS3): the table now carries reserved identity columns (__row_index,
+__row_id), so this endpoint gains predicate pushdown (row_filter), ordering by
+__row_index, and keyset pagination (after_row_index). Ordering/keyset require the
+identity columns — a table not yet backfilled (no __row_index) is rejected loudly
+so the Node capability gate (WS4) keeps such datasets on Postgres.
 """
 
 from __future__ import annotations
@@ -27,9 +28,61 @@ import pyarrow as pa
 
 from .writer import build_catalog, catalog_config_from_env
 
+ROW_INDEX_COL = "__row_index"
+ROW_ID_COL = "__row_id"
+
 
 def _table_identifier(namespace: str, dataset_id: str) -> str:
     return f"{namespace}.ds_{dataset_id.replace('-', '')}"
+
+
+def _predicate(p: dict[str, Any]) -> Any:
+    """One {column, op, value} filter spec → a PyIceberg expression.
+
+    PyIceberg is imported lazily (matching writer.build_catalog) so this module
+    loads in environments without the lakehouse deps."""
+    from pyiceberg import expressions as E
+
+    col = p["column"]
+    op = p["op"]
+    val = p.get("value")
+    if op == "eq":
+        return E.EqualTo(col, val)
+    if op == "ne":
+        return E.NotEqualTo(col, val)
+    if op == "gt":
+        return E.GreaterThan(col, val)
+    if op == "gte":
+        return E.GreaterThanOrEqual(col, val)
+    if op == "lt":
+        return E.LessThan(col, val)
+    if op == "lte":
+        return E.LessThanOrEqual(col, val)
+    if op == "in":
+        return E.In(col, list(val or []))
+    if op == "is_null":
+        return E.IsNull(col)
+    if op == "not_null":
+        return E.NotNull(col)
+    if op == "starts_with":
+        return E.StartsWith(col, val)
+    raise ValueError(f"unsupported filter op: {op!r}")
+
+
+def build_row_filter(
+    filters: list[dict[str, Any]] | None,
+    after_row_index: int | None,
+) -> Any:
+    """Compose the AND of all predicate specs + the keyset cursor (if any) into a
+    single PyIceberg row_filter. Empty → AlwaysTrue (full scan)."""
+    from pyiceberg import expressions as E
+
+    expr: Any = E.AlwaysTrue()
+    for p in filters or []:
+        expr = E.And(expr, _predicate(p))
+    if after_row_index is not None:
+        expr = E.And(expr, E.GreaterThan(ROW_INDEX_COL, after_row_index))
+    return expr
 
 
 def _read_arrow(
@@ -37,14 +90,51 @@ def _read_arrow(
     dataset_id: str,
     columns: list[str] | None,
     limit: int | None,
+    filters: list[dict[str, Any]] | None = None,
+    after_row_index: int | None = None,
+    order_by_row_index: bool = False,
 ) -> pa.Table:
     catalog = build_catalog(catalog_config_from_env())
-    table = catalog.load_table(_table_identifier(namespace, dataset_id))
-    scan = table.scan(
-        selected_fields=tuple(columns) if columns else ("*",),
-        limit=limit,
-    )
-    return scan.to_arrow()
+    identifier = _table_identifier(namespace, dataset_id)
+    table = catalog.load_table(identifier)
+
+    have_identity = ROW_INDEX_COL in set(table.schema().column_names)
+    keyset = after_row_index is not None
+    ordered = order_by_row_index or keyset
+    if ordered and not have_identity:
+        raise ValueError(
+            f"{identifier} has no {ROW_INDEX_COL} (not Fase-2 backfilled) — "
+            "ordered/keyset reads require the identity columns"
+        )
+
+    # When specific columns are projected, always carry the identity columns too
+    # (cheap, two columns): the consumer needs __row_index for the keyset cursor
+    # and may want __row_id; read-client strips them unless includeIdentity.
+    selected: tuple[str, ...] = ("*",)
+    if columns:
+        cols = list(columns)
+        if have_identity:
+            for c in (ROW_INDEX_COL, ROW_ID_COL):
+                if c not in cols:
+                    cols.append(c)
+        selected = tuple(cols)
+
+    row_filter = build_row_filter(filters, after_row_index)
+
+    if ordered:
+        # Sort+head AFTER the (file-pruned) scan: the scan `limit` caps the
+        # UNORDERED scan, so it can't be used with ordering. Pruning on
+        # __row_index (writes land in order → file min/max stats) keeps the scan
+        # bounded despite no pushdown LIMIT.
+        arrow = table.scan(selected_fields=selected, row_filter=row_filter).to_arrow()
+        arrow = arrow.sort_by([(ROW_INDEX_COL, "ascending")])
+        if limit is not None:
+            arrow = arrow.slice(0, limit)
+        return arrow
+
+    return table.scan(
+        selected_fields=selected, row_filter=row_filter, limit=limit
+    ).to_arrow()
 
 
 async def read_dataset_arrow(
@@ -52,9 +142,21 @@ async def read_dataset_arrow(
     dataset_id: str,
     columns: list[str] | None = None,
     limit: int | None = None,
+    filters: list[dict[str, Any]] | None = None,
+    after_row_index: int | None = None,
+    order_by_row_index: bool = False,
 ) -> pa.Table:
     """Read the Iceberg table off the event loop (PyIceberg + S3 are blocking)."""
-    return await asyncio.to_thread(_read_arrow, namespace, dataset_id, columns, limit)
+    return await asyncio.to_thread(
+        _read_arrow,
+        namespace,
+        dataset_id,
+        columns,
+        limit,
+        filters,
+        after_row_index,
+        order_by_row_index,
+    )
 
 
 def _json_default(o: Any) -> Any:

@@ -77,9 +77,11 @@ class AsyncPgClient:
     ) -> AsyncIterator[dict]:
         """Server-side cursor over ``dataset_rows`` for one dataset.
 
-        Yields rows shaped as ``{"row_index": int, "data": dict}`` in
-        ``row_index`` order. The connection and transaction stay open
-        for the duration of iteration — callers must consume promptly.
+        Yields rows shaped as ``{"id": UUID, "row_index": int, "data": dict}``
+        in ``row_index`` order — ``id`` + ``row_index`` are the row identity the
+        Fase-2 mirror carries into the Iceberg ``__row_id`` / ``__row_index``
+        columns. The connection and transaction stay open for the duration of
+        iteration — callers must consume promptly.
 
         Memory footprint: ``itersize`` rows held in client buffer; the
         rest stay on the server.
@@ -95,7 +97,7 @@ class AsyncPgClient:
                 ) as cur:
                     cur.itersize = batch_size
                     await cur.execute(
-                        "SELECT row_index, data FROM public.dataset_rows "
+                        "SELECT id, row_index, data FROM public.dataset_rows "
                         "WHERE dataset_id = %s ORDER BY row_index",
                         (dataset_id,),
                     )

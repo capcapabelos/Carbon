@@ -75,3 +75,34 @@ export async function icebergFreshness(datasetId: string): Promise<IcebergFreshn
     committedAt: row.committed_at ?? null,
   };
 }
+
+/**
+ * Stage 1 · Fase 2 (WS4) capability gate: does the dataset's LATEST succeeded
+ * Iceberg snapshot carry the reserved identity columns (__row_index / __row_id)?
+ *
+ * Identity-needing readers (keyset pagination, id resolution — objects.sync and
+ * the STRICT interactive readers) must consult this before serving from Iceberg:
+ * an identity-less (pre-Fase-2, not-yet-backfilled) table cannot answer ordered /
+ * keyset / id reads, so those readers stay on Postgres until the dataset is
+ * re-snapshotted with identity (scripts/backfill-iceberg.ts --identity).
+ *
+ * Fails SAFE: any error → false (→ Postgres), like the freshness oracle.
+ */
+export async function icebergIdentityReady(datasetId: string): Promise<boolean> {
+  try {
+    const mod = await import('@/lib/db/client');
+    const supabaseAdmin = (mod as any).supabaseAdmin ?? (mod as any).default;
+    const { data, error } = await supabaseAdmin
+      .from('iceberg_sync_log')
+      .select('has_identity')
+      .eq('dataset_id', datasetId)
+      .eq('status', 'succeeded')
+      .order('finished_at', { ascending: false, nullsFirst: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) return false;
+    return data?.has_identity === true;
+  } catch {
+    return false;
+  }
+}

@@ -357,7 +357,17 @@ async function handleWriteRows(body: any): Promise<NextResponse> {
     data: typeof row === 'string' ? JSON.parse(row) : row,
   }));
 
-  const { error } = await supabaseAdmin.from('dataset_rows').insert(batch);
+  // ── Stage 1 Fase 0 write seam — ingest.stream surface ──
+  // The streaming open/write/commit protocol appends batches into an open txn.
+  // Route through the seam so it is flippable; maxMode='pg' (writer-flags.ts)
+  // keeps it on Postgres, so sink.run() always takes the postgres() branch.
+  const sink = await resolveDatasetRowSink('ingest.stream', datasetId);
+  const error = await sink.run<{ message: string } | null>({
+    postgres: async () => {
+      const { error } = await supabaseAdmin.from('dataset_rows').insert(batch);
+      return error;
+    },
+  });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
   return NextResponse.json({ inserted: batch.length });

@@ -22,6 +22,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
+import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 
 export async function PUT(request: NextRequest) {
   try {
@@ -51,11 +53,20 @@ export async function PUT(request: NextRequest) {
     }
 
     // Update the row
-    const { error: updateErr } = await supabaseAdmin
-      .from('dataset_rows')
-      .update({ data })
-      .eq('dataset_id', datasetId)
-      .eq('row_index', rowIndex);
+    // ── Stage 1 Fase 0 write seam — row.edit surface ──
+    // Point mutation routed through the seam (flippable); maxMode='pg' keeps it on
+    // Postgres, so sink.run() always takes the postgres() branch today.
+    const sink = await resolveDatasetRowSink('row.edit', datasetId, { workspaceId });
+    const updateErr = await sink.run<{ message: string } | null>({
+      postgres: async () => {
+        const { error } = await supabaseAdmin
+          .from('dataset_rows')
+          .update({ data })
+          .eq('dataset_id', datasetId)
+          .eq('row_index', rowIndex);
+        return error;
+      },
+    });
 
     if (updateErr) {
       return NextResponse.json(
@@ -66,12 +77,15 @@ export async function PUT(request: NextRequest) {
 
     // Propagate to model ontology: find objects linked to this row and sync to Neo4j
     // 1. Get the dataset_rows.id for this row
-    const { data: rowRecord } = await supabaseAdmin
-      .from('dataset_rows')
-      .select('id')
-      .eq('dataset_id', datasetId)
-      .eq('row_index', rowIndex)
-      .single();
+    const __lookupSrc = await resolveDatasetRowSource('datasets.rows.lookup', datasetId, { workspaceId });
+    const { data: rowRecord } = await __lookupSrc.run({
+      postgres: () => supabaseAdmin
+        .from('dataset_rows')
+        .select('id')
+        .eq('dataset_id', datasetId)
+        .eq('row_index', rowIndex)
+        .single(),
+    });
 
     if (rowRecord) {
       // 2. Find objects linked via dataset_row_id
@@ -127,12 +141,15 @@ export async function DELETE(request: NextRequest) {
     }
 
     // Find the dataset_row to get its id (needed to find linked objects)
-    const { data: rowRecord } = await supabaseAdmin
-      .from('dataset_rows')
-      .select('id')
-      .eq('dataset_id', datasetId)
-      .eq('row_index', rowIndex)
-      .single();
+    const __lookupSrc = await resolveDatasetRowSource('datasets.rows.lookup', datasetId, { workspaceId });
+    const { data: rowRecord } = await __lookupSrc.run({
+      postgres: () => supabaseAdmin
+        .from('dataset_rows')
+        .select('id')
+        .eq('dataset_id', datasetId)
+        .eq('row_index', rowIndex)
+        .single(),
+    });
 
     // Archive any objects linked to this row
     const linkedTypeIds: string[] = [];
@@ -172,11 +189,18 @@ export async function DELETE(request: NextRequest) {
     }
 
     // Delete the dataset row
-    const { error: deleteErr } = await supabaseAdmin
-      .from('dataset_rows')
-      .delete()
-      .eq('dataset_id', datasetId)
-      .eq('row_index', rowIndex);
+    // ── Stage 1 Fase 0 write seam — row.edit surface ──
+    const delSink = await resolveDatasetRowSink('row.edit', datasetId, { workspaceId });
+    const deleteErr = await delSink.run<{ message: string } | null>({
+      postgres: async () => {
+        const { error } = await supabaseAdmin
+          .from('dataset_rows')
+          .delete()
+          .eq('dataset_id', datasetId)
+          .eq('row_index', rowIndex);
+        return error;
+      },
+    });
 
     if (deleteErr) {
       return NextResponse.json(

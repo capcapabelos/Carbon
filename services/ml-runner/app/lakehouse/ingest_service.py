@@ -16,11 +16,13 @@ is a documented follow-on optimization, not a correctness change.
 from __future__ import annotations
 
 import asyncio
+import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
 from .types import coerce_value
 from .writer import (
+    ROW_ID_NAMESPACE,
     SyncResult,
     arrow_schema_from_fields,
     build_arrow_table,
@@ -59,9 +61,24 @@ async def run_lakehouse_ingest(
     arrow_schema = arrow_schema_from_fields(all_fields)
     buffers: dict[str, list[Any]] = {f["name"]: [] for f in all_fields}
 
+    # __row_id is the stable per-row identity. For an upsert (keyed) dataset it is
+    # DETERMINISTIC from the PK — uuid5(ns, "<dataset_id>:<pk values>") — so a row's
+    # id survives across merges (matched rows keep their id). For replace/append
+    # (PK-less or changelog) a fresh uuid4 per row is correct: a full snapshot
+    # replaces identity wholesale (mirrors PG REPLACE re-minting ids), and each CDC
+    # event is a distinct append.
+    keyed = write_mode == "upsert" and bool(primary_key)
+
+    def _row_id(row: dict[str, Any]) -> str:
+        if keyed:
+            pk_repr = ":".join(str(row.get(c)) for c in (primary_key or []))
+            return str(uuid.uuid5(ROW_ID_NAMESPACE, f"{dataset_id}:{pk_repr}"))
+        return str(uuid.uuid4())
+
     idx = 0
     async for row in rows:
-        buffers["row_index"].append(idx)
+        buffers["__row_index"].append(idx)
+        buffers["__row_id"].append(_row_id(row))
         for f in fields:
             buffers[f["name"]].append(coerce_value(row.get(f["name"]), f["type"]))
         idx += 1

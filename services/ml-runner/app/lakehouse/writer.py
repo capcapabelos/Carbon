@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
@@ -118,16 +119,25 @@ def write_overwrite(
 
 # ── Iceberg-native snapshot (Stage 0c) ────────────────────────────────
 
-# The identity column the iceberg-native writer carries (Stage 0c P2, doc 04 §1):
-# the Stage-0a mirror DROPPED row_index, but a native write owns the table, so it
-# stamps row_index = stream ordinal. This is what unlocks keyset parity / P4 for
-# synced datasets — for free, at write time.
-ROW_INDEX_FIELD: dict[str, Any] = {"name": "row_index", "type": "long", "nullable": False}
+# ── Stage 1 · Fase 2 keystone — reserved row-identity columns ──
+# Every Fase-2 Iceberg table LEADS with two reserved identity columns (both the
+# iceberg-native writes AND the Stage-0a mirror, which used to drop identity):
+#   __row_index — monotonic long; the ordering + keyset-pagination cursor.
+#   __row_id    — stable per-logical-row id: dataset_rows.id for mirrored datasets,
+#                 a server-minted uuid for iceberg-native ones.
+# MUST mirror IDENTITY_FIELDS / RESERVED_* in lib/types/iceberg-types.ts.
+ROW_INDEX_FIELD: dict[str, Any] = {"name": "__row_index", "type": "long", "nullable": False}
+ROW_ID_FIELD: dict[str, Any] = {"name": "__row_id", "type": "string", "nullable": False}
+IDENTITY_FIELDS: list[dict[str, Any]] = [ROW_INDEX_FIELD, ROW_ID_FIELD]
+
+# Fixed namespace for deterministic __row_id = uuid5(ns, "<dataset_id>:<pk>") on
+# keyed (upsert) iceberg-native datasets, so a row's id is stable across merges.
+ROW_ID_NAMESPACE: uuid.UUID = uuid.UUID("d8f3a2b1-4e5c-4a6d-9b8e-0c1d2e3f4a5b")
 
 
 def native_fields(fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Prepend the row_index identity column to the resolved business fields."""
-    return [ROW_INDEX_FIELD, *fields]
+    """Prepend the reserved identity columns to the resolved business fields."""
+    return [*IDENTITY_FIELDS, *fields]
 
 
 def _schema_matches(table: Any, arrow_schema: pa.Schema) -> bool:
@@ -229,12 +239,12 @@ def write_append(
         table = catalog.create_table(identifier, schema=arrow_schema)
         offset = 0
 
-    # Continue row_index from the current total (monotonic across batches).
+    # Continue __row_index from the current total (monotonic across batches).
     n = arrow_table.num_rows
-    idx_pos = arrow_table.schema.get_field_index("row_index")
+    idx_pos = arrow_table.schema.get_field_index("__row_index")
     if idx_pos >= 0:
         new_idx = pa.array([offset + i for i in range(n)], type=pa.int64())
-        arrow_table = arrow_table.set_column(idx_pos, "row_index", new_idx)
+        arrow_table = arrow_table.set_column(idx_pos, "__row_index", new_idx)
 
     table.append(arrow_table)
     snapshot = table.current_snapshot()

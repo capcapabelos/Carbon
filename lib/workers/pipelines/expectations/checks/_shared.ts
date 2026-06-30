@@ -7,6 +7,7 @@
 
 import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
 import type { ExpectationContext } from '../types';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 
 /** Picked columns that don't exist in the produced output schema — a
  *  config error surfaced as a failure so the user re-points the pick. */
@@ -41,7 +42,10 @@ export async function countByColumnPredicate(
   const sql =
     `SELECT ${selects.join(', ')}, COUNT(*)::int AS total\n` +
     `FROM dataset_rows WHERE dataset_id = $1`;
-  const rows = await ctx.query<Record<string, number>>(sql, [ctx.datasetId]);
+  const __src = await resolveDatasetRowSource('pipeline.expectations', ctx.datasetId, { workspaceId: null });
+  const rows = await __src.run({
+    postgres: () => ctx.query<Record<string, number>>(sql, [ctx.datasetId]),
+  });
   const row = rows[0] ?? {};
   const offenders = columns
     .map((name, i) => ({ name, count: row[`hit_${i}`] ?? 0 }))

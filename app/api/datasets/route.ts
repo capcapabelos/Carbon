@@ -40,6 +40,7 @@ import {
   isIntermediateService,
   KEEP_NON_INTERMEDIATE_DATASETS_OR,
 } from '@/lib/datasets/intermediate';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 
 // ============================================================================
 // CONFIG
@@ -225,11 +226,15 @@ async function handleGET(request: NextRequest) {
         query = query.filter('data::text', 'ilike', `%${escaped}%`);
       }
 
+      const __src = await resolveDatasetRowSource('datasets.browse', datasetId, { workspaceId });
+
       if (afterIndex !== null) {
         // Cursor-based — O(1) per page, safe for million-row datasets.
-        const { data: rowData, error: rowErr } = await query
-          .gt('row_index', afterIndex)
-          .limit(pageSize + 1);
+        const { data: rowData, error: rowErr } = await __src.run({
+          postgres: () => query
+            .gt('row_index', afterIndex)
+            .limit(pageSize + 1),
+        });
 
         if (!rowErr && rowData) {
           hasMore = rowData.length > pageSize;
@@ -238,8 +243,10 @@ async function handleGET(request: NextRequest) {
       } else {
         // Offset-based (backward compatible — used only on first page or
         // when no cursor is supplied by the caller).
-        const { data: rowData, error: rowErr } = await query
-          .range(page * pageSize, (page + 1) * pageSize - 1);
+        const { data: rowData, error: rowErr } = await __src.run({
+          postgres: () => query
+            .range(page * pageSize, (page + 1) * pageSize - 1),
+        });
 
         if (!rowErr) rows = rowData || [];
         // When filtering, totalRows (cached on dataset) no longer reflects

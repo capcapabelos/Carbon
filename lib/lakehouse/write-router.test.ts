@@ -100,9 +100,11 @@ describe('resolveDatasetRowSink', () => {
     expect(pgCalled).toBe(false);
   });
 
-  it('oleada-2 writer is CLAMPED to pg even when flagged iceberg_native', async () => {
+  it('a pg-ceiling writer is CLAMPED to pg even when flagged iceberg_native', async () => {
+    // sync.append (oleada-2 APPEND log/event data) keeps maxMode='pg' — no
+    // iceberg path built for it — so a flag is clamped down to the ceiling.
     const sink = await resolveDatasetRowSink(
-      'sync.incremental',
+      'sync.append',
       DS,
       {},
       deps([global('iceberg_native')]),
@@ -114,15 +116,19 @@ describe('resolveDatasetRowSink', () => {
     expect(sink.reason).toMatch(/clamped iceberg_native→pg/);
   });
 
-  it('cdc.append is locked to pg', async () => {
+  it('cdc.append resolves iceberg_native when flagged (oleada-2 ceiling)', async () => {
+    // The "Stage 0c oleada 2" commit built the iceberg append path for CDC
+    // (writer.write_append), raising cdc.append's ceiling to iceberg_native — so a
+    // flag is honoured, not clamped.
     const sink = await resolveDatasetRowSink(
       'cdc.append',
       DS,
       {},
       deps([global('iceberg_native')]),
     );
-    expect(sink.mode).toBe('pg');
-    expect(sink.clamped).toBe(true);
+    expect(sink.mode).toBe('iceberg_native');
+    expect(sink.sink).toBe('iceberg');
+    expect(sink.clamped).toBe(false);
   });
 
   it('dual resolves to a postgres sink (P1 — synchronous dual is P3)', async () => {

@@ -16,6 +16,7 @@ import Papa from 'papaparse';
 import supabaseAdmin from '@/lib/db/client';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 
 export const runtime = 'nodejs';
 
@@ -71,7 +72,8 @@ export async function GET(
     .order('row_index', { ascending: true });
   if (latestTx) rowsQuery = rowsQuery.eq('transaction_id', latestTx.id);
 
-  const { data: rows, error: rowsErr } = await rowsQuery;
+  const __src = await resolveDatasetRowSource('datasets.export.legacy', datasetId, { workspaceId: null });
+  const { data: rows, error: rowsErr } = await __src.run({ postgres: () => rowsQuery });
   if (rowsErr) {
     return NextResponse.json({ error: 'rows_read_failed', message: rowsErr.message }, { status: 500 });
   }

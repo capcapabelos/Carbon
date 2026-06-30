@@ -31,6 +31,7 @@ import {
 import type { ReadMode } from '@/lib/pipelines/readMode';
 import { watermarkLowerBound, windowAllowsDelta } from '@/lib/pipelines/incremental';
 import { resolveStrategy } from './dataset-write-strategies';
+import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 import type { WriteResult } from './dataset-write-strategies/types';
 import { validatePkColumns } from './dataset-write-strategies/pk-validation';
 import { assertWorkspaceMatch } from './workspace-guards';
@@ -308,16 +309,28 @@ export async function materialiseDatasetOutput(
 
   const strategy = resolveStrategy(effectiveWriteMode);
   const t0 = performance.now();
-  const writeResult = await strategy.apply({
-    client,
-    targetDatasetId: producedDatasetId,
-    sourceDatasetId: output.sourceDatasetId,
-    primaryKeys,
-    transactionId,
-    upstreamSchema,
-    outputSchema,
-    output,
-    sourceDelta,
+  // ── Stage 1 Fase 0 write seam — pipeline.output surface ──
+  // Route the strategy's dataset_rows write through resolveDatasetRowSink so the
+  // pipeline output is seam-covered + flippable. maxMode='pg' (writer-flags.ts)
+  // keeps this on Postgres: the iceberg-native pipeline lands in Fase 4, where the
+  // source CTE (sourceCte.ts) ALSO moves to Iceberg — flipping only the output
+  // here would split-brain — so sink.run() always takes postgres() today.
+  const sink = await resolveDatasetRowSink('pipeline.output', producedDatasetId, {
+    workspaceId,
+  });
+  const writeResult = await sink.run({
+    postgres: () =>
+      strategy.apply({
+        client,
+        targetDatasetId: producedDatasetId,
+        sourceDatasetId: output.sourceDatasetId,
+        primaryKeys,
+        transactionId,
+        upstreamSchema,
+        outputSchema,
+        output,
+        sourceDelta,
+      }),
   });
   const durationMs = Math.round(performance.now() - t0);
 

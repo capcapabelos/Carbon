@@ -16,16 +16,6 @@ import s from './page.module.css';
 const dm = (dark: boolean) => (dark ? s.dark : s.light);
 
 // ─── helpers ─────────────────────────────────────────────────────
-function useGreeting() {
-  return useMemo(() => {
-    const h = new Date().getHours();
-    if (h < 6)  return 'Working late';
-    if (h < 12) return 'Good morning';
-    if (h < 18) return 'Good afternoon';
-    return 'Good evening';
-  }, []);
-}
-
 function agoShort(ts: number) {
   const d = Date.now() - ts;
   if (d < 60_000)     return 'just now';
@@ -239,7 +229,6 @@ function ApplicationsSidebar({ darkMode }: { darkMode: boolean }) {
 export default function WorkspaceHome() {
   const { darkMode } = useDarkMode();
   const { user, isLoaded } = useUser();
-  const greeting = useGreeting();
 
   const displayName = isLoaded
     ? (user?.firstName || user?.primaryEmailAddress?.emailAddress.split('@')[0] || null)
@@ -251,7 +240,7 @@ export default function WorkspaceHome() {
       <section className={`${s.hero} ${dm(darkMode)}`}>
         <div className={s.heroContent}>
           <h1 className={s.heroTitle}>
-            {greeting}
+            Welcome to Carbon
             {displayName && (
               <span className={s.heroTitleAccent}>, {displayName}</span>
             )}

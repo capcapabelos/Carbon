@@ -113,6 +113,8 @@ export async function writeIcebergNativeSnapshot(
       iceberg_snapshot_id: result.snapshot_id,
       rows: result.rows,
       size_bytes: result.size_bytes,
+      // Fase 2: native writes always carry the __row_index/__row_id identity cols.
+      has_identity: true,
       started_at: now,
       finished_at: now,
     });

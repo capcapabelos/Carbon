@@ -13,7 +13,7 @@ import json
 import logging
 import os
 from collections.abc import AsyncIterator
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import Response, StreamingResponse
@@ -194,12 +194,26 @@ async def get_lakehouse_verify(request: Request, dataset_id: str | None = None) 
     return await verify_datasets(pg, namespace, ids)
 
 
+class LakehouseFilterPredicate(BaseModel):
+    """One pushed-down predicate. `value` is unused for is_null/not_null."""
+
+    column: str
+    op: Literal[
+        "eq", "ne", "gt", "gte", "lt", "lte", "in", "is_null", "not_null", "starts_with"
+    ]
+    value: Any = None
+
+
 class LakehouseReadRequest(BaseModel):
     dataset_id: str
     namespace: str = "datasets"
     columns: list[str] | None = None
     limit: int | None = Field(default=None, ge=1)
     format: Literal["ndjson", "arrow"] = "ndjson"
+    # Fase 2 WS3 — predicate pushdown + keyset pagination over __row_index.
+    filters: list[LakehouseFilterPredicate] | None = None
+    after_row_index: int | None = None
+    order_by_row_index: bool = False
 
 
 @router.post("/lakehouse/read", dependencies=[Depends(require_token)])
@@ -208,13 +222,20 @@ async def post_lakehouse_read(body: LakehouseReadRequest) -> Response:
 
     Rows come back AS STORED — complex/semantic columns are JSON strings the
     CONSUMER decodes against datasets.schema (lib/types/iceberg-decode.ts /
-    app/lakehouse/decode.py). Scan order is unspecified (Stage 0a has no
-    row_index); ordered keyset pagination is Phase 4. format=ndjson (default,
-    for Node) or arrow (Arrow IPC stream, for PyArrow consumers).
+    app/lakehouse/decode.py). Fase 2 (WS3): optional predicate pushdown (filters),
+    ordering + keyset pagination over __row_index (after_row_index / order_by_row_index)
+    — these require an identity-backfilled table. format=ndjson (default, for Node)
+    or arrow (Arrow IPC stream, for PyArrow consumers).
     """
     try:
         table = await read_dataset_arrow(
-            body.namespace, body.dataset_id, body.columns, body.limit
+            body.namespace,
+            body.dataset_id,
+            body.columns,
+            body.limit,
+            [f.model_dump() for f in body.filters] if body.filters else None,
+            body.after_row_index,
+            body.order_by_row_index,
         )
     except Exception as err:  # noqa: BLE001 — surface a clean 500 to the caller
         logger.exception("lakehouse read failed", extra={"dataset_id": body.dataset_id})

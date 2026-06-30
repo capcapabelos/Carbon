@@ -95,7 +95,8 @@ async function markSucceeded(datasetId: string, txnId: string, r: RunnerSyncResu
   await workerDb.query(
     `UPDATE iceberg_sync_log
         SET status = 'succeeded', finished_at = now(), error = NULL,
-            iceberg_table = $3, iceberg_snapshot_id = $4, rows = $5, size_bytes = $6
+            iceberg_table = $3, iceberg_snapshot_id = $4, rows = $5, size_bytes = $6,
+            has_identity = true
       WHERE dataset_id = $1 AND pg_transaction_id = $2`,
     [datasetId, txnId, r.identifier, r.snapshot_id, r.rows, r.size_bytes ?? null],
   );

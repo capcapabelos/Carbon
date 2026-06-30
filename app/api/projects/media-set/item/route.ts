@@ -13,6 +13,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 
 const BUCKET = 'project-files';
 const SIGNED_URL_TTL_SECONDS = 300;
@@ -42,13 +43,17 @@ export async function GET(request: NextRequest) {
     }
 
     // Resolve the manifest row carrying this media item, then its storage path.
-    const { data: row } = await supabaseAdmin
-      .from('dataset_rows')
-      .select('data')
-      .eq('dataset_id', datasetId)
-      .eq('data->>media_item_rid', rid)
-      .limit(1)
-      .maybeSingle<{ data: Record<string, any> }>();
+    const __src = await resolveDatasetRowSource('mediaset.item', datasetId, { workspaceId: ctx.workspaceId });
+    const { data: row } = await __src.run({
+      postgres: () =>
+        supabaseAdmin
+          .from('dataset_rows')
+          .select('data')
+          .eq('dataset_id', datasetId)
+          .eq('data->>media_item_rid', rid)
+          .limit(1)
+          .maybeSingle<{ data: Record<string, any> }>(),
+    });
     if (!row) {
       return NextResponse.json({ error: 'item_not_found' }, { status: 404 });
     }

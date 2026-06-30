@@ -12,6 +12,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 const DEFAULT_LIMIT = 15;
@@ -144,12 +145,17 @@ export async function GET(req: NextRequest) {
   for (const nl of nodeLabelMap.values()) {
     const totalRows = rowCountMap.get(nl.datasetId) ?? 0;
 
-    const { data: rows } = await supabaseRLS
-      .from('dataset_rows')
-      .select('row_index, data')
-      .eq('dataset_id', nl.datasetId)
-      .order('row_index', { ascending: true })
-      .limit(limit);
+    const __srcNodes = await resolveDatasetRowSource('graph.explorer.data', nl.datasetId, {
+      workspaceId,
+    });
+    const { data: rows } = await __srcNodes.run({
+      postgres: () => supabaseRLS
+        .from('dataset_rows')
+        .select('row_index, data')
+        .eq('dataset_id', nl.datasetId)
+        .order('row_index', { ascending: true })
+        .limit(limit),
+    });
 
     if (!rows || rows.length === 0) {
       labelSummaries.push({ label: nl.label, count: 0, totalRows, datasetId: nl.datasetId });
@@ -202,11 +208,16 @@ export async function GET(req: NextRequest) {
     if (el.datasetId && el.fromColumn && el.toColumn) {
       // ── Join table: edge has its own dataset ──
       // Each row contains fromColumn → source PK, toColumn → target PK
-      const { data: edgeRows } = await supabaseRLS
-        .from('dataset_rows')
-        .select('data')
-        .eq('dataset_id', el.datasetId)
-        .limit(limit * 3);
+      const __srcEdges = await resolveDatasetRowSource('graph.explorer.data', el.datasetId, {
+        workspaceId,
+      });
+      const { data: edgeRows } = await __srcEdges.run({
+        postgres: () => supabaseRLS
+          .from('dataset_rows')
+          .select('data')
+          .eq('dataset_id', el.datasetId)
+          .limit(limit * 3),
+      });
 
       if (edgeRows) {
         for (const er of edgeRows) {

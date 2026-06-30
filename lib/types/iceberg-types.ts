@@ -89,3 +89,30 @@ export function resolveIcebergSchema(
     nullable: c.nullable !== false,
   }));
 }
+
+// ── Stage 1 · Fase 2 keystone — reserved row-identity columns ──
+//
+// Every Fase-2 Iceberg table LEADS with two reserved identity columns, namespaced
+// with `__` so they never collide with a business column (the CDC path already
+// uses __is_deleted / __timestamp / __lsn). They are NOT part of datasets.schema:
+//   __row_index — monotonic long; the ordering + keyset-pagination cursor.
+//   __row_id    — stable per-logical-row id: the Postgres dataset_rows.id for
+//                 mirrored datasets, or a server-minted uuid for iceberg-native.
+// MUST mirror IDENTITY_FIELDS in services/ml-runner/app/lakehouse/writer.py.
+export const RESERVED_ROW_INDEX = '__row_index';
+export const RESERVED_ROW_ID = '__row_id';
+
+export const RESERVED_IDENTITY_NAMES: ReadonlySet<string> = new Set<string>([
+  RESERVED_ROW_INDEX,
+  RESERVED_ROW_ID,
+]);
+
+export const IDENTITY_ICEBERG_FIELDS: IcebergField[] = [
+  { name: RESERVED_ROW_INDEX, type: 'long', nullable: false },
+  { name: RESERVED_ROW_ID, type: 'string', nullable: false },
+];
+
+/** Prepend the reserved identity columns to a resolved business schema. */
+export function withIdentityFields(fields: IcebergField[]): IcebergField[] {
+  return [...IDENTITY_ICEBERG_FIELDS, ...fields];
+}

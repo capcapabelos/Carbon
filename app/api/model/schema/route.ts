@@ -33,6 +33,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 
 // ─────────────────────────────────────────────────────────────────
 // Types
@@ -296,24 +297,30 @@ async function fetchSampleRows(datasetId: string): Promise<{ data: any }[] | nul
     .limit(1)
     .maybeSingle();
 
+  const __src = await resolveDatasetRowSource('model.schema.infer', datasetId, { workspaceId: null });
+
   // Try with transaction
   if (latestTx) {
-    const { data: rows } = await supabaseAdmin
-      .from('dataset_rows')
-      .select('data')
-      .eq('dataset_id', datasetId)
-      .eq('transaction_id', latestTx.id)
-      .limit(25);
+    const { data: rows } = await __src.run({
+      postgres: () => supabaseAdmin
+        .from('dataset_rows')
+        .select('data')
+        .eq('dataset_id', datasetId)
+        .eq('transaction_id', latestTx.id)
+        .limit(25),
+    });
 
     if (rows && rows.length > 0) return rows;
   }
 
   // Try without transaction filter
-  const { data: rows } = await supabaseAdmin
-    .from('dataset_rows')
-    .select('data')
-    .eq('dataset_id', datasetId)
-    .limit(25);
+  const { data: rows } = await __src.run({
+    postgres: () => supabaseAdmin
+      .from('dataset_rows')
+      .select('data')
+      .eq('dataset_id', datasetId)
+      .limit(25),
+  });
 
   return rows && rows.length > 0 ? rows : null;
 }
@@ -384,10 +391,13 @@ async function buildResponse(
 
   // Get total row count
   let rowCount = sampleRows.length;
-  const countRes = await supabaseAdmin
-    .from('dataset_rows')
-    .select('id', { count: 'exact', head: true })
-    .eq('dataset_id', resolvedDatasetId);
+  const __src = await resolveDatasetRowSource('model.schema.infer', resolvedDatasetId, { workspaceId: null });
+  const countRes = await __src.run({
+    postgres: () => supabaseAdmin
+      .from('dataset_rows')
+      .select('id', { count: 'exact', head: true })
+      .eq('dataset_id', resolvedDatasetId),
+  });
 
   if (countRes.count != null) rowCount = countRes.count;
 
@@ -403,22 +413,26 @@ async function buildResponse(
     if (pagination) {
       const { page, pageSize } = pagination;
       // Fetch pageSize + 1 to detect hasMore without an extra count query
-      const { data: pageRows } = await supabaseAdmin
-        .from('dataset_rows')
-        .select('data')
-        .eq('dataset_id', resolvedDatasetId)
-        .order('row_index', { ascending: true })
-        .range(page * pageSize, (page + 1) * pageSize);
+      const { data: pageRows } = await __src.run({
+        postgres: () => supabaseAdmin
+          .from('dataset_rows')
+          .select('data')
+          .eq('dataset_id', resolvedDatasetId)
+          .order('row_index', { ascending: true })
+          .range(page * pageSize, (page + 1) * pageSize),
+      });
       const sliced = (pageRows || []).slice(0, pageSize);
       rows = sliced.map(r => r.data || {});
       hasMore = (pageRows || []).length > pageSize;
     } else {
-      const { data: allRows } = await supabaseAdmin
-        .from('dataset_rows')
-        .select('data')
-        .eq('dataset_id', resolvedDatasetId)
-        .order('created_at', { ascending: true })
-        .limit(500); // Safety cap (legacy back-compat)
+      const { data: allRows } = await __src.run({
+        postgres: () => supabaseAdmin
+          .from('dataset_rows')
+          .select('data')
+          .eq('dataset_id', resolvedDatasetId)
+          .order('created_at', { ascending: true })
+          .limit(500), // Safety cap (legacy back-compat)
+      });
 
       if (allRows && allRows.length > 0) {
         rows = allRows.map(r => r.data || {});

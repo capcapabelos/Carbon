@@ -40,6 +40,7 @@ import { createHash } from 'node:crypto';
 import supabaseAdmin from '@/lib/db/client';
 import { authenticateSdkRequest } from '@/lib/sdk/auth';
 import { sdkError } from '@/lib/sdk/error';
+import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 import {
   HEADER_IDEMPOTENCY_KEY,
   isValidIdempotencyKey,
@@ -286,14 +287,23 @@ export const POST = withSdkInstrumentation(
     // file's append is traceable in audit queries (group by it).
     const txnId = crypto.randomUUID();
 
-    const { error: insErr } = await supabaseAdmin
-      .from('dataset_rows')
-      .insert({
-        dataset_id: ds.id,
-        transaction_id: txnId,
-        row_index: nextIndex,
-        data: manifestPayload,
-      });
+    // ── Stage 1 Fase 0 write seam — dataset.manifest surface ──
+    const manifestSink = await resolveDatasetRowSink('dataset.manifest', ds.id, {
+      workspaceId: ds.workspaceId,
+    });
+    const insErr = await manifestSink.run<{ message: string } | null>({
+      postgres: async () => {
+        const { error } = await supabaseAdmin
+          .from('dataset_rows')
+          .insert({
+            dataset_id: ds.id,
+            transaction_id: txnId,
+            row_index: nextIndex,
+            data: manifestPayload,
+          });
+        return error;
+      },
+    });
     if (insErr) {
       // Roll back the storage upload so we don't leave bytes without
       // a manifest entry.

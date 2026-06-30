@@ -7,6 +7,7 @@
 
 import type { ExpectationContext, ExpectationOutcome } from '../types';
 import type { DataExpectation } from '@/lib/pipelines/dataExpectations';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 
 export async function checkRowCount(
   expectation: Extract<DataExpectation, { type: 'row_count' }>,
@@ -25,10 +26,14 @@ export async function checkRowCount(
     return { ...base, status: 'skipped', reason: 'No row-count bounds set' };
   }
 
-  const rows = await ctx.query<{ n: number }>(
-    `SELECT COUNT(*)::int AS n FROM dataset_rows WHERE dataset_id = $1`,
-    [ctx.datasetId],
-  );
+  const __src = await resolveDatasetRowSource('pipeline.expectations', ctx.datasetId, { workspaceId: null });
+  const rows = await __src.run({
+    postgres: () =>
+      ctx.query<{ n: number }>(
+        `SELECT COUNT(*)::int AS n FROM dataset_rows WHERE dataset_id = $1`,
+        [ctx.datasetId],
+      ),
+  });
   const n = rows[0]?.n ?? 0;
   const metrics = { rowCount: n };
 

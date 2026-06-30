@@ -24,6 +24,7 @@ import { Worker, Job, Queue } from 'bullmq';
 import { getRedisConnection, createRedisConnection } from '@/lib/queues/redis';
 import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
+import { readDatasetFromIceberg } from '@/lib/lakehouse/read-client';
 
 // ── Module imports (the 7 specialized files) ──
 import { profileSchema, type SchemaProfile } from './schema-profiler';
@@ -33,6 +34,7 @@ import { expandPairs, type GeneratedPair, type DifficultyLevel } from './pair-ex
 import { judgePairs, type JudgeScores } from './quality-judge';
 import { deduplicateAndBalance } from './dedup-balancer';
 import { adaptPurpose, type FullPurpose, type PipelineConfig } from './purpose-adapter';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 
 // ============================================================================
 // TYPES
@@ -132,10 +134,11 @@ async function sampleDatasetRows(
   userId: string, datasetId: string, maxSample: number,
 ): Promise<{ rows: Array<{ rowIndex: number; data: Record<string, any> }>; totalCount: number }> {
   const { rows: [meta] } = await workerDb.query(
-    `SELECT row_count FROM datasets WHERE id = $1 AND created_by = $2`, [datasetId, userId],
+    `SELECT row_count, schema FROM datasets WHERE id = $1 AND created_by = $2`, [datasetId, userId],
   );
   const total = meta?.row_count || 0;
   if (total === 0) return { rows: [], totalCount: 0 };
+  const schema = Array.isArray(meta?.schema) ? meta.schema : [];
 
   const sampleSize = Math.min(maxSample, total);
   let query: string;
@@ -153,7 +156,20 @@ async function sampleDatasetRows(
     params = [datasetId, offset, step, sampleSize];
   }
 
-  const { rows } = await workerDb.query(query, params);
+  // Route through the lakehouse read seam (Stage 0b · reader 'studio.training_pairs').
+  // Defaults to Postgres (mode=off) → identical to before; flips to Iceberg via
+  // lakehouse_read_flags. Like studio.digest, the Iceberg path can't replicate the
+  // row_index stride/modulo sampling (no row_index until Phase 4), so it takes an
+  // arbitrary limit-N sample — fine for an approximate training-pair sampler. The
+  // synthetic row_index is the scan position; it is not consumed downstream.
+  const __src = await resolveDatasetRowSource('studio.training_pairs', datasetId, { workspaceId: null });
+  const { rows } = await __src.run<{ rows: Array<{ row_index: number; data: Record<string, any> }> }>({
+    postgres: () => workerDb.query(query, params),
+    iceberg: async () => {
+      const ice = await readDatasetFromIceberg(datasetId, { schema, limit: sampleSize });
+      return { rows: ice.map((r, i) => ({ row_index: i, data: r as Record<string, any> })) };
+    },
+  });
   return {
     rows: rows.map((r: any) => ({ rowIndex: r.row_index, data: r.data })),
     totalCount: total,

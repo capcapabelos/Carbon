@@ -28,6 +28,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
+import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 import {
   getNotebookById,
   notebookErrorResponse,
@@ -274,14 +275,25 @@ export async function POST(
       uploaded_at: uploadedAt,
     };
 
-    const { error: rowErr } = await supabaseAdmin
-      .from('dataset_rows')
-      .insert({
-        dataset_id: dataset.id,
-        transaction_id: txn.id,
-        row_index: 0,
-        data: manifestRow,
-      });
+    // ── Stage 1 Fase 0 write seam — dataset.manifest surface ──
+    // One manifest row per file; routed through the seam (flippable). maxMode='pg'
+    // keeps it on Postgres, so sink.run() always takes the postgres() branch.
+    const manifestSink = await resolveDatasetRowSink('dataset.manifest', dataset.id, {
+      workspaceId: notebook.workspaceId,
+    });
+    const rowErr = await manifestSink.run<{ message: string } | null>({
+      postgres: async () => {
+        const { error } = await supabaseAdmin
+          .from('dataset_rows')
+          .insert({
+            dataset_id: dataset.id,
+            transaction_id: txn.id,
+            row_index: 0,
+            data: manifestRow,
+          });
+        return error;
+      },
+    });
 
     if (rowErr) {
       await supabaseAdmin.from('dataset_transactions').delete().eq('id', txn.id);

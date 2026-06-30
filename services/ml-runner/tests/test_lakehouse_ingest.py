@@ -64,9 +64,13 @@ async def test_ingest_stamps_row_index_and_coerces(monkeypatch):
 
     t = captured["table"]
     assert t.num_rows == 3
-    # row_index leads the schema and is the stream ordinal.
-    assert t.column_names[0] == "row_index"
-    assert t.column("row_index").to_pylist() == [0, 1, 2]
+    # __row_index + __row_id lead the schema (Fase 2 identity columns).
+    assert t.column_names[:2] == ["__row_index", "__row_id"]
+    assert t.column("__row_index").to_pylist() == [0, 1, 2]
+    # replace → a fresh uuid per row (non-null, distinct).
+    rids = t.column("__row_id").to_pylist()
+    assert all(isinstance(r, str) and r for r in rids)
+    assert len(set(rids)) == 3
     # business cells are coerced into the Iceberg type (permissive → null).
     assert t.column("id").to_pylist() == [10, 7, None]
     assert t.column("name").to_pylist() == ["a", None, "c"]
@@ -119,9 +123,14 @@ async def test_ingest_upsert_routes_to_write_upsert_with_pk(monkeypatch):
     )
 
     assert captured["pk"] == ["id"]
-    # row_index is still carried in the merged table (non-canonical for PK datasets).
-    assert captured["table"].column_names[0] == "row_index"
+    # __row_index/__row_id still lead the merged table (row_index non-canonical for
+    # PK datasets; __row_id is DETERMINISTIC from the PK so it survives merges).
+    assert captured["table"].column_names[:2] == ["__row_index", "__row_id"]
     assert captured["table"].column("id").to_pylist() == [1, 2]
+    import uuid as _uuid
+    from app.lakehouse.writer import ROW_ID_NAMESPACE
+    expected = [str(_uuid.uuid5(ROW_ID_NAMESPACE, f"d-1:{i}")) for i in (1, 2)]
+    assert captured["table"].column("__row_id").to_pylist() == expected
 
 
 async def test_ingest_append_routes_to_write_append(monkeypatch):

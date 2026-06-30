@@ -93,6 +93,35 @@ export const WRITER_REGISTRY: Record<string, WriterSpec> = {
     'cdc.append', 2, 'iceberg_native', 'high',
     'CDC change stream (lib/workers/cdc/sink.ts) — append-only changelog. Iceberg append; row_index continued from the table total (monotonic), __is_deleted/__timestamp/__lsn carried as columns.',
   ),
+
+  // ── Stage 1 · Fase 0 · seam-completeness · LOCKED to Postgres (maxMode pg) ──
+  // These were the dataset_rows write LEAKS that bypassed the seam entirely.
+  // Fase 0 routes each through resolveDatasetRowSink so the write side is 100%
+  // seam-covered and flippable, with NO behaviour change: maxMode 'pg' clamps any
+  // flag, so sink.run() always takes the postgres() branch today. Each grows an
+  // iceberg executor in a later wave (pipeline.output + manual.table land with the
+  // native pipeline compute in Fase 4 — see C3 split-brain note; the row-identity
+  // ones follow the Phase-4 row_index/id work).
+  'pipeline.output': spec(
+    'pipeline.output', 2, 'pg', 'high',
+    'Pipeline dataset-output materialiser (lib/workers/pipelines/dataset-output-materialiser.ts) — write-strategies DELETE/INSERT/MERGE into dataset_rows. iceberg-native requires the source CTE (lib/pipelines/sourceCte.ts) to read Iceberg too, else split-brain; ships with Fase 4 native compute.',
+  ),
+  'manual.table': spec(
+    'manual.table', 2, 'pg', 'medium',
+    'Manual-table apply (app/api/pipelines/[id]/manual-table/route.ts) — hand-authored rows, DELETE+INSERT replace. Maps 1:1 onto write_overwrite once native.',
+  ),
+  'ingest.stream': spec(
+    'ingest.stream', 2, 'pg', 'medium',
+    'Streaming transaction write_rows (app/api/datasets/ingest/route.ts handleWriteRows) — open/write/commit batches into an open txn. Needs a streaming iceberg append path; kept independent from ingest.api one-shot so each flips alone.',
+  ),
+  'row.edit': spec(
+    'row.edit', 2, 'pg', 'medium',
+    'Single-row UI edit/delete (app/api/datasets/rows/route.ts PUT/DELETE). Point mutations; iceberg needs merge-on-read by row id (Phase-4 row_index/id).',
+  ),
+  'dataset.manifest': spec(
+    'dataset.manifest', 2, 'pg', 'low',
+    'File-backed / media dataset manifest rows (notebooks + sdk/v1 files upload). One manifest row per file; iceberg append once native.',
+  ),
 };
 
 export function getWriterSpec(writerId: string): WriterSpec | undefined {

@@ -2,8 +2,8 @@ import { chromium } from 'playwright'
 import { writeFileSync } from 'fs'
 
 const URL = process.env.SHOT_URL || 'http://localhost:3000/landing/monitor-preview?key=1'
-const OUT_PNG = process.env.SHOT_OUT || 'C:/storelyAI/public/renders/monitor-frame.png'
-const OUT_JSON = 'C:/storelyAI/public/renders/monitor-frame.json'
+const OUT_PNG = process.env.SHOT_OUT || 'C:/Carbon/public/renders/monitor-frame.png'
+const OUT_JSON = 'C:/Carbon/public/renders/monitor-frame.json'
 const PREVIEW = 'C:/Users/PC/AppData/Local/Temp/claude/C--Karma/b6d3a993-2db6-49e2-a7ac-e81dac2c0c7f/scratchpad/shot.png'
 
 const browser = await chromium.launch({

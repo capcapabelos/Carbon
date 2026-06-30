@@ -48,6 +48,7 @@
     "backfill:workspaces": "dotenv -e .env.local -- tsx scripts/backfill-workspaces.ts",
     "backfill:iceberg": "dotenv -e .env.local -- tsx scripts/backfill-iceberg.ts",
     "check:iceberg-freshness": "dotenv -e .env.local -- tsx scripts/check-iceberg-freshness.ts",
+    "check:dataset-rows-seam": "tsx scripts/check-dataset-rows-seam.ts",
     "lakehouse:canary": "dotenv -e .env.local -- tsx scripts/lakehouse-canary.ts",
     "lakehouse:flags": "dotenv -e .env.local -- tsx scripts/lakehouse-flags.ts",
     "lakehouse:write-flags": "dotenv -e .env.local -- tsx scripts/lakehouse-write-flags.ts",

@@ -24,6 +24,7 @@ import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
 import { pkSelectList, pkIdentList } from '../../dataset-write-strategies/projection-sql';
 import type { ExpectationContext, ExpectationOutcome } from '../types';
 import type { DataExpectation } from '@/lib/pipelines/dataExpectations';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 
 interface CountRow {
   total_rows: number;
@@ -89,7 +90,10 @@ export async function checkPrimaryKey(
     `  (SELECT COUNT(*)::int FROM __dups) AS dup_groups,\n` +
     `  (SELECT COALESCE(SUM(c - 1), 0)::int FROM __dups) AS dup_excess`;
 
-  const rows = await ctx.query<CountRow>(sql, [ctx.datasetId]);
+  const __src = await resolveDatasetRowSource('pipeline.expectations', ctx.datasetId, { workspaceId: null });
+  const rows = await __src.run({
+    postgres: () => ctx.query<CountRow>(sql, [ctx.datasetId]),
+  });
   const row = rows[0] ?? { total_rows: 0, null_rows: 0, dup_groups: 0, dup_excess: 0 };
 
   const metrics = {

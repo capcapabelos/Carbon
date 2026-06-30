@@ -11,6 +11,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission, requireDataset } from '@/lib/graphs/auth';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 
@@ -50,7 +51,12 @@ export async function GET(req: NextRequest) {
     query = query.ilike(`data->>` + column, `%${q.trim()}%`);
   }
 
-  const { data: rows, error } = await query;
+  const __src = await resolveDatasetRowSource('graph.explorer.values', datasetId, {
+    workspaceId: ctx.workspaceId,
+  });
+  const { data: rows, error } = await __src.run({
+    postgres: () => query,
+  });
 
   if (error || !rows) {
     return NextResponse.json({ values: [] }, { headers: NO_CACHE });

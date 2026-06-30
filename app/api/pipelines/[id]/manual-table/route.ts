@@ -21,6 +21,7 @@ import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { getRuntimePool } from '@/lib/pipelines/runtime';
 import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
+import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 
 interface PipelineRow {
   id: string;
@@ -112,6 +113,13 @@ export async function POST(
 
     const transactionId = randomUUID();
     const rowCount = rows.length;
+    // ── Stage 1 Fase 0 write seam — manual.table surface ──
+    // Hand-authored rows are a DELETE+INSERT replace; route both through the seam
+    // so this write is flippable. maxMode='pg' (writer-flags.ts) keeps it on
+    // Postgres today, so sink.run() always takes the postgres() branch.
+    const sink = await resolveDatasetRowSink('manual.table', producedDatasetId, {
+      workspaceId: ctx.workspaceId,
+    });
     const pool = getRuntimePool();
     const client = await pool.connect();
     try {
@@ -136,10 +144,13 @@ export async function POST(
           `UPDATE project_files SET name = $1 WHERE id = $2`,
           [name, existing.rows[0].file_id],
         );
-        await client.query(
-          `DELETE FROM dataset_rows WHERE dataset_id = $1`,
-          [producedDatasetId],
-        );
+        await sink.run({
+          postgres: () =>
+            client.query(
+              `DELETE FROM dataset_rows WHERE dataset_id = $1`,
+              [producedDatasetId],
+            ),
+        });
       } else {
         created = true;
         await createDatasetArtifact(client, {
@@ -159,12 +170,15 @@ export async function POST(
 
       // Insert the authored rows in one shot (row_index = array position).
       if (rowCount > 0) {
-        await client.query(
-          `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)
+        await sink.run({
+          postgres: () =>
+            client.query(
+              `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)
            SELECT $1::uuid, $2::uuid, (ord - 1)::int, elem
              FROM jsonb_array_elements($3::jsonb) WITH ORDINALITY AS t(elem, ord)`,
-          [producedDatasetId, transactionId, JSON.stringify(rows)],
-        );
+              [producedDatasetId, transactionId, JSON.stringify(rows)],
+            ),
+        });
       }
 
       // Register a committed SNAPSHOT so the rows carry real provenance and

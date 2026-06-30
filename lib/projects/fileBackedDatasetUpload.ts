@@ -31,6 +31,7 @@ import { requirePermission } from '@/lib/graphs/auth';
 import { MEDIA_SET_SCHEMA } from '@/lib/pipelines/mediaSetSchema';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
 import { allowedExtsFor, extOf } from '@/lib/media/mediaTypes';
+import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 
 export type FileBackedKind = 'media_set' | 'unstructured_dataset';
 
@@ -252,14 +253,23 @@ export async function handleFileBackedDatasetUpload(
       );
     }
 
-    const { error: rowsErr } = await supabaseAdmin
-      .from('dataset_rows')
-      .insert(manifestRows.map((r) => ({
-        dataset_id: datasetId,
-        transaction_id: txn.id,
-        row_index: r.row_index,
-        data: r.data,
-      })));
+    // ── Stage 1 Fase 0 write seam — dataset.manifest surface ──
+    const manifestSink = await resolveDatasetRowSink('dataset.manifest', datasetId, {
+      workspaceId,
+    });
+    const rowsErr = await manifestSink.run<{ message: string } | null>({
+      postgres: async () => {
+        const { error } = await supabaseAdmin
+          .from('dataset_rows')
+          .insert(manifestRows.map((r) => ({
+            dataset_id: datasetId,
+            transaction_id: txn.id,
+            row_index: r.row_index,
+            data: r.data,
+          })));
+        return error;
+      },
+    });
 
     if (rowsErr) {
       await swallow(supabaseAdmin.from('dataset_transactions').delete().eq('id', txn.id));
@@ -636,14 +646,27 @@ export async function handleFileBackedDatasetAppend(request: NextRequest): Promi
       return NextResponse.json({ error: 'transaction_open_failed', message: txnErr?.message }, { status: 500 });
     }
 
+    // ── Stage 1 Fase 0 write seam — dataset.manifest surface (import) ──
+    const importSink = await resolveDatasetRowSink('dataset.manifest', datasetId, {
+      workspaceId,
+    });
+
     // A full replace clears the old rows first (the new ones start at index 0).
     if (importType === 'snapshot' && supersededRows.length) {
-      await swallow(supabaseAdmin.from('dataset_rows').delete().eq('dataset_id', datasetId));
+      await importSink.run({
+        postgres: () =>
+          swallow(supabaseAdmin.from('dataset_rows').delete().eq('dataset_id', datasetId)),
+      });
     }
 
-    const { error: rowsErr } = await supabaseAdmin
-      .from('dataset_rows')
-      .insert(manifestRows.map((r) => ({ dataset_id: datasetId, transaction_id: txn.id, row_index: r.row_index, data: r.data })));
+    const rowsErr = await importSink.run<{ message: string } | null>({
+      postgres: async () => {
+        const { error } = await supabaseAdmin
+          .from('dataset_rows')
+          .insert(manifestRows.map((r) => ({ dataset_id: datasetId, transaction_id: txn.id, row_index: r.row_index, data: r.data })));
+        return error;
+      },
+    });
     if (rowsErr) {
       await swallow(supabaseAdmin.from('dataset_transactions').delete().eq('id', txn.id));
       await supabaseAdmin.storage.from(BUCKET).remove(uploadedPaths).catch(() => {});
@@ -653,10 +676,13 @@ export async function handleFileBackedDatasetAppend(request: NextRequest): Promi
     // An update drops the overridden rows now that their replacements are in
     // (the new rows sit past the old max index, so there is no collision).
     if (importType === 'update' && supersededRows.length) {
-      await swallow(
-        supabaseAdmin.from('dataset_rows').delete().eq('dataset_id', datasetId)
-          .in('row_index', supersededRows.map((r) => r.row_index)),
-      );
+      await importSink.run({
+        postgres: () =>
+          swallow(
+            supabaseAdmin.from('dataset_rows').delete().eq('dataset_id', datasetId)
+              .in('row_index', supersededRows.map((r) => r.row_index)),
+          ),
+      });
     }
 
     // Drop the storage blobs the import superseded.

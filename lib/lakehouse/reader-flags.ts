@@ -95,6 +95,40 @@ export const READER_REGISTRY: Record<string, ReaderSpec> = {
     'objects.links', 'STRICT', 'high',
     'Object links/relationships endpoint (app/api/model/objects/links/route.ts) via objects_resolved. Read-your-writes for relationship navigation.',
   ),
+
+  // ── Stage 1 · Fase 0b · readers wired at mode=off (previously unregistered) ──
+  // Direct dataset_rows reads found in the Fase 0 audit that had no registry
+  // entry. Wired through resolveDatasetRowSource at mode=off (no behaviour
+  // change) so they are enumerated + flippable; each drops off the CI ratchet
+  // allowlist once wired.
+  'graph.explorer.values': spec(
+    'graph.explorer.values', 'STRICT', 'high',
+    'Graph explorer distinct column values (app/api/graphs/explorer/values/route.ts). Filtered scan on data.',
+  ),
+  'graph.explorer.data': spec(
+    'graph.explorer.data', 'STRICT', 'high',
+    'Graph explorer node data load (app/api/graphs/explorer/data/route.ts). Filtered scan on data.',
+  ),
+  'model.schema.infer': spec(
+    'model.schema.infer', 'EVENTUAL', 'low',
+    'Schema inference + column sampling (app/api/model/schema/route.ts). Background, read-only.',
+  ),
+  'sdk.files.list': spec(
+    'sdk.files.list', 'EVENTUAL', 'low',
+    'SDK v1 file-backed dataset manifest list (app/api/sdk/v1/datasets/[nameOrId]/files/route.ts).',
+  ),
+  'mediaset.item': spec(
+    'mediaset.item', 'EVENTUAL', 'low',
+    'Media-set item read (app/api/projects/media-set/item/route.ts).',
+  ),
+  'pipeline.expectations': spec(
+    'pipeline.expectations', 'EVENTUAL', 'medium',
+    'Pipeline data-quality expectation checks (lib/workers/pipelines/expectations/checks/*). Background validation during deploy.',
+  ),
+  'datasets.export.legacy': spec(
+    'datasets.export.legacy', 'EVENTUAL', 'low',
+    'Legacy dataset export endpoint (app/api/datasets/[id]/export/route.ts). Superseded by table-export, kept for back-compat.',
+  ),
 };
 
 export function getReaderSpec(readerId: string): ReaderSpec | undefined {

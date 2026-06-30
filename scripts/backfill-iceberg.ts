@@ -50,14 +50,20 @@ interface Candidate {
   workspace_id: string | null;
   latest_txn: string | null;
   already_synced: boolean;
+  identity_ready: boolean;
 }
 
 function parseArgs(argv: string[]) {
   const missingOnly = argv.includes('--missing-only');
   const dryRun = argv.includes('--dry-run');
+  // Fase 2 (WS4): re-snapshot datasets whose latest succeeded snapshot LACKS the
+  // identity columns, so the mirror (which now carries identity) backfills them.
+  // Unlike --missing-only, this FORCES a re-publish of already-synced-but-
+  // identity-less datasets (resets their log row to 'pending').
+  const identity = argv.includes('--identity');
   const i = argv.indexOf('--limit');
   const parsed = i >= 0 ? parseInt(argv[i + 1] ?? '', 10) : NaN;
-  return { missingOnly, dryRun, limit: Number.isFinite(parsed) ? parsed : null };
+  return { missingOnly, identity, dryRun, limit: Number.isFinite(parsed) ? parsed : null };
 }
 
 async function fetchCandidates(): Promise<Candidate[]> {
@@ -70,7 +76,14 @@ async function fetchCandidates(): Promise<Candidate[]> {
                WHERE l.dataset_id = d.id
                  AND l.status = 'succeeded'
                  AND (latest.txn IS NULL OR l.pg_transaction_id = latest.txn)
-            ) AS already_synced
+            ) AS already_synced,
+            EXISTS (
+              SELECT 1 FROM iceberg_sync_log l
+               WHERE l.dataset_id = d.id
+                 AND l.status = 'succeeded'
+                 AND l.has_identity = true
+                 AND (latest.txn IS NULL OR l.pg_transaction_id = latest.txn)
+            ) AS identity_ready
        FROM datasets d
        LEFT JOIN LATERAL (
              SELECT t.transaction_id AS txn
@@ -99,12 +112,20 @@ async function main() {
   );
 
   const all = await fetchCandidates();
-  const eligible = missingOnly ? all.filter((c) => !c.already_synced) : all;
+  const eligible = identity
+    ? all.filter((c) => !c.identity_ready)
+    : missingOnly
+      ? all.filter((c) => !c.already_synced)
+      : all;
   const candidates = limit !== null ? eligible.slice(0, limit) : eligible;
 
   console.log(
     `[iceberg-backfill] ${all.length} active dataset(s); ${candidates.length} to enqueue` +
-      (missingOnly ? ` (${all.length - eligible.length} already synced, skipped)` : ''),
+      (identity
+        ? ` (--identity: ${all.length - eligible.length} already identity-ready, skipped)`
+        : missingOnly
+          ? ` (${all.length - eligible.length} already synced, skipped)`
+          : ''),
   );
 
   if (dryRun) {
@@ -134,18 +155,32 @@ async function main() {
     const { txn, synthetic: isSynthetic } = txnFor(c);
     if (isSynthetic) synthetic++;
     try {
-      await workerDb.query(
-        `INSERT INTO iceberg_sync_log (dataset_id, pg_transaction_id, workspace_id, status)
-         VALUES ($1, $2, $3, 'pending')
-         ON CONFLICT (dataset_id, pg_transaction_id)
-           WHERE pg_transaction_id IS NOT NULL
-           DO NOTHING`,
-        [c.dataset_id, txn, c.workspace_id],
-      );
+      if (identity) {
+        // Force a re-publish: a succeeded-but-identity-less row already exists at
+        // this txn, so reset it to 'pending' (the mirror now writes identity). A
+        // distinct jobId avoids dedup against the prior completed publish.
+        await workerDb.query(
+          `INSERT INTO iceberg_sync_log (dataset_id, pg_transaction_id, workspace_id, status, has_identity)
+           VALUES ($1, $2, $3, 'pending', false)
+           ON CONFLICT (dataset_id, pg_transaction_id)
+             WHERE pg_transaction_id IS NOT NULL
+             DO UPDATE SET status = 'pending', has_identity = false, finished_at = NULL, error = NULL`,
+          [c.dataset_id, txn, c.workspace_id],
+        );
+      } else {
+        await workerDb.query(
+          `INSERT INTO iceberg_sync_log (dataset_id, pg_transaction_id, workspace_id, status)
+           VALUES ($1, $2, $3, 'pending')
+           ON CONFLICT (dataset_id, pg_transaction_id)
+             WHERE pg_transaction_id IS NOT NULL
+             DO NOTHING`,
+          [c.dataset_id, txn, c.workspace_id],
+        );
+      }
       await queue.add(
         'publish',
         { datasetId: c.dataset_id, workspaceId: c.workspace_id, pgTransactionId: txn },
-        { jobId: `iceberg-${c.dataset_id}-${txn}` },
+        { jobId: `iceberg-${c.dataset_id}-${txn}${identity ? '-identity' : ''}` },
       );
       enqueued++;
     } catch (err: any) {

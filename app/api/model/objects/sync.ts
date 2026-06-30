@@ -17,6 +17,7 @@
 //
 
 import { createClient } from '@supabase/supabase-js';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -97,14 +98,18 @@ export async function syncDatasetToObjects(params: {
     let cursor = -1;
     let totalProcessed = 0;
 
+    const __src = await resolveDatasetRowSource('objects.sync', datasetId, { workspaceId });
+
     while (true) {
-      const { data: batch, error: batchErr } = await supabaseAdmin
-        .from('dataset_rows')
-        .select('id, row_index, data')
-        .eq('dataset_id', datasetId)
-        .gt('row_index', cursor)
-        .order('row_index', { ascending: true })
-        .limit(BATCH_SIZE);
+      const { data: batch, error: batchErr } = await __src.run({
+        postgres: () => supabaseAdmin
+          .from('dataset_rows')
+          .select('id, row_index, data')
+          .eq('dataset_id', datasetId)
+          .gt('row_index', cursor)
+          .order('row_index', { ascending: true })
+          .limit(BATCH_SIZE),
+      });
 
       if (batchErr) {
         result.errors.push(`Failed to read rows after row_index ${cursor}: ${batchErr.message}`);

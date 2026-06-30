@@ -40,6 +40,7 @@ import {
   SOURCE_ROW_KEY,
 } from '@/lib/ml/inference/predictionOutput';
 import { createDatasetArtifact } from './dataset-output-materialiser';
+import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 
 interface SchemaColumn {
   name: string;
@@ -175,6 +176,13 @@ export async function materialiseModelOutput(args: MaterialiseModelArgs): Promis
     versionId: resolved.versionId, outputSchema,
   });
 
+  // ── Stage 1 Fase 0 write seam — pipeline.output surface (model node) ──
+  // The model output is a dataset_rows write; route it through the seam so it is
+  // flippable. maxMode='pg' (writer-flags.ts) keeps it on Postgres today.
+  const sink = await resolveDatasetRowSink('pipeline.output', producedDatasetId, {
+    workspaceId,
+  });
+
   // ── 5. Windowed predict + write ──────────────────────────────────
   // __source__ projects the upstream columns the input mapping references;
   // SOURCE_ROW_KEY is excluded from the raw projection (it's aliased from
@@ -230,12 +238,15 @@ export async function materialiseModelOutput(args: MaterialiseModelArgs): Promis
     const predRows = extractOutputRows(response, outputColumns);
     const dataBatch = predRows.map((pr, i) => ({ __k: srcKeys[i], __d: pr }));
 
-    await client.query(
-      `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)\n` +
-      `   SELECT $1, $2, (elem->>'__k')::int, elem->'__d'\n` +
-      `     FROM jsonb_array_elements($3::jsonb) AS t(elem)`,
-      [producedDatasetId, transactionId, JSON.stringify(dataBatch)],
-    );
+    await sink.run({
+      postgres: () =>
+        client.query(
+          `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)\n` +
+          `   SELECT $1, $2, (elem->>'__k')::int, elem->'__d'\n` +
+          `     FROM jsonb_array_elements($3::jsonb) AS t(elem)`,
+          [producedDatasetId, transactionId, JSON.stringify(dataBatch)],
+        ),
+    });
 
     written += rows.length;
     nextStart = srcKeys[srcKeys.length - 1] + 1;
@@ -285,7 +296,14 @@ async function ensureProducedDataset(args: EnsureArgs): Promise<string> {
       [modelNode.producedDatasetId, workspaceId],
     );
     if (exists.rows[0]) {
-      await client.query(`DELETE FROM dataset_rows WHERE dataset_id = $1`, [modelNode.producedDatasetId]);
+      // ── Stage 1 Fase 0 write seam — pipeline.output (truncate-on-reuse) ──
+      const reuseSink = await resolveDatasetRowSink('pipeline.output', modelNode.producedDatasetId, {
+        workspaceId,
+      });
+      await reuseSink.run({
+        postgres: () =>
+          client.query(`DELETE FROM dataset_rows WHERE dataset_id = $1`, [modelNode.producedDatasetId]),
+      });
       return modelNode.producedDatasetId;
     }
   }

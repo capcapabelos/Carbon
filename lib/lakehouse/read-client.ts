@@ -7,6 +7,17 @@
 // PyIceberg through ml-runner, exactly as the Stage 0a sync-worker does for writes.
 
 import { decodeIcebergRow, type SchemaColumn } from '@/lib/types/iceberg-decode';
+import { RESERVED_IDENTITY_NAMES, RESERVED_ROW_INDEX } from '@/lib/types/iceberg-types';
+
+/** Pushed-down predicate ops (Fase 2 WS3). `value` is unused for is_null/not_null. */
+export type FilterOp =
+  | 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'is_null' | 'not_null' | 'starts_with';
+
+export interface IcebergFilter {
+  column: string;
+  op: FilterOp;
+  value?: unknown;
+}
 
 export interface IcebergReadOptions {
   /** datasets.schema (the BASE_TYPE SSOT), required to decode complex columns. */
@@ -17,7 +28,34 @@ export interface IcebergReadOptions {
   /** Best-effort row cap. NB: Stage 0a has no row_index, so order is unspecified
    *  and this is NOT pagination — ordered keyset reads land in Phase 4. */
   limit?: number;
+  /** Keep the reserved identity columns (__row_index / __row_id) on each row.
+   *  Defaults to false: identity is stripped so a business-row consumer (e.g. the
+   *  column-profiling samplers) never sees the reserved columns as data. Keyset /
+   *  id-resolving readers (Fase 2 WS3) opt in. */
+  includeIdentity?: boolean;
+  /** Predicate pushdown (Fase 2 WS3): each is pushed to the Iceberg row_filter,
+   *  ANDed together. Structured column predicates only — no full-row text search. */
+  filters?: IcebergFilter[];
+  /** Keyset cursor: return only rows with __row_index > afterRowIndex, ordered
+   *  ascending. Requires an identity-backfilled table. */
+  afterRowIndex?: number;
+  /** Force ordering by __row_index (implied by afterRowIndex). */
+  orderByRowIndex?: boolean;
   signal?: AbortSignal;
+}
+
+/** Decode a raw Iceberg row against the schema and (unless opted in) drop the
+ *  reserved identity columns so they don't leak into business `data`. */
+function projectRow(
+  raw: Record<string, unknown>,
+  schema: SchemaColumn[],
+  includeIdentity: boolean | undefined,
+): Record<string, unknown> {
+  const row = decodeIcebergRow(raw, schema);
+  if (!includeIdentity) {
+    for (const k of RESERVED_IDENTITY_NAMES) delete row[k];
+  }
+  return row;
 }
 
 function runnerConfig(): { url: string; token: string } {
@@ -49,6 +87,9 @@ async function requestRead(datasetId: string, opts: IcebergReadOptions): Promise
       columns: opts.columns ?? null,
       limit: opts.limit ?? null,
       format: 'ndjson',
+      filters: opts.filters ?? null,
+      after_row_index: opts.afterRowIndex ?? null,
+      order_by_row_index: opts.orderByRowIndex ?? false,
     }),
     signal: opts.signal,
   });
@@ -71,7 +112,7 @@ export async function* readDatasetFromIcebergStream(
   const res = await requestRead(datasetId, opts);
   if (!res.body) {
     // No web stream (unexpected) → fall back to buffered parse.
-    for (const r of parseNdjson(await res.text())) yield decodeIcebergRow(r, opts.schema);
+    for (const r of parseNdjson(await res.text())) yield projectRow(r, opts.schema, opts.includeIdentity);
     return;
   }
   const reader = res.body.getReader();
@@ -86,11 +127,11 @@ export async function* readDatasetFromIcebergStream(
       while ((nl = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, nl).trim();
         buf = buf.slice(nl + 1);
-        if (line) yield decodeIcebergRow(JSON.parse(line), opts.schema);
+        if (line) yield projectRow(JSON.parse(line), opts.schema, opts.includeIdentity);
       }
     }
     const tail = (buf + decoder.decode()).trim();
-    if (tail) yield decodeIcebergRow(JSON.parse(tail), opts.schema);
+    if (tail) yield projectRow(JSON.parse(tail), opts.schema, opts.includeIdentity);
   } finally {
     reader.releaseLock();
   }
@@ -108,4 +149,41 @@ export async function readDatasetFromIceberg(
   const out: Record<string, unknown>[] = [];
   for await (const row of readDatasetFromIcebergStream(datasetId, opts)) out.push(row);
   return out;
+}
+
+export interface IcebergPage {
+  rows: Record<string, unknown>[];
+  /** __row_index of the last row — pass back as `afterRowIndex` for the next page.
+   *  null when the page is empty (no more rows). */
+  nextCursor: number | null;
+}
+
+/**
+ * Read ONE keyset page ordered by __row_index, returning the rows + the cursor
+ * for the next page. Reads with identity internally to derive the cursor, then
+ * strips it unless the caller asked to keep it (includeIdentity). Pass the
+ * returned `nextCursor` as `afterRowIndex` to fetch the next page; stop when it
+ * is null or the row count is below `limit`.
+ */
+export async function readDatasetPage(
+  datasetId: string,
+  opts: IcebergReadOptions,
+): Promise<IcebergPage> {
+  const raw: Record<string, unknown>[] = [];
+  for await (const row of readDatasetFromIcebergStream(datasetId, {
+    ...opts,
+    orderByRowIndex: true,
+    includeIdentity: true,
+  })) {
+    raw.push(row);
+  }
+  const nextCursor =
+    raw.length > 0 ? Number(raw[raw.length - 1][RESERVED_ROW_INDEX]) : null;
+  if (opts.includeIdentity) return { rows: raw, nextCursor };
+  const rows = raw.map((r) => {
+    const c = { ...r };
+    for (const k of RESERVED_IDENTITY_NAMES) delete c[k];
+    return c;
+  });
+  return { rows, nextCursor };
 }

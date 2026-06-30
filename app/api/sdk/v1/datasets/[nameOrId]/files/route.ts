@@ -23,6 +23,7 @@ import { sdkError } from '@/lib/sdk/error';
 import { withSdkInstrumentation, setSdkRequestScope } from '@/lib/sdk/instrumentation';
 import { resolveDatasetForKernel } from '@/lib/sdk/resolveDatasetForKernel';
 import type { DatasetFileEntry, DatasetFilesResponse } from '@/lib/sdk/types';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 
 const STORAGE_BUCKET = 'dataset-files';
 const SIGNED_URL_TTL_SEC = 600; // 10 minutes
@@ -75,11 +76,15 @@ export const GET = withSdkInstrumentation(
     );
   }
 
-  const { data: rows, error: rowsErr } = await supabaseAdmin
-    .from('dataset_rows')
-    .select('row_index, data')
-    .eq('dataset_id', ds.id)
-    .order('row_index', { ascending: true });
+  const __src = await resolveDatasetRowSource('sdk.files.list', ds.id, { workspaceId: auth.claims.ws });
+  const { data: rows, error: rowsErr } = await __src.run({
+    postgres: () =>
+      supabaseAdmin
+        .from('dataset_rows')
+        .select('row_index, data')
+        .eq('dataset_id', ds.id)
+        .order('row_index', { ascending: true }),
+  });
 
   if (rowsErr) {
     return sdkError(

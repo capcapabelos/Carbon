@@ -33,6 +33,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 
 // ============================================================================
 // CONFIG
@@ -560,7 +561,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: buildError, executionTimeMs: Date.now() - start }, { status: 400 });
     }
 
-    const { rows, error: execError } = await executeSql(sql, params);
+    const __src = await resolveDatasetRowSource('dashboards.aggregate', dataset.id, { workspaceId: null });
+    const { rows, error: execError } = await __src.run({ postgres: () => executeSql(sql, params) });
     const execTime = Date.now() - start;
 
     if (execError) {
