@@ -22,6 +22,7 @@ import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
+from concurrent.futures import Executor
 from datetime import datetime, timezone
 from typing import Any
 
@@ -34,6 +35,7 @@ from .writer import (
     build_arrow_table,
     build_catalog,
     catalog_config_from_env,
+    catalog_lock,
     commit_add_files,
     native_fields,
     native_table_identifier,
@@ -65,15 +67,17 @@ def _flush_upsert(
     """Merge the chunk into the table by primary key. Blocking → run via
     asyncio.to_thread. Returns the chunk's in-memory bytes."""
     arrow_chunk = build_arrow_table(buffers, all_fields, arrow_schema)
-    table.upsert(arrow_chunk, join_cols=list(primary_key))
+    with catalog_lock:  # G1 — the upsert commit drives the shared catalog session
+        table.upsert(arrow_chunk, join_cols=list(primary_key))
     return arrow_chunk.nbytes
 
 
 def _upsert_result(catalog: Any, identifier: str, dataset_id: str, size_bytes: int) -> SyncResult:
     """Build the SyncResult for a chunked upsert by reading the table total after the
     last merge (mirrors write_upsert reporting the table total, not the delta)."""
-    table = catalog.load_table(identifier)
-    snapshot = table.current_snapshot()
+    with catalog_lock:  # G1 — load_table hits the shared catalog session
+        table = catalog.load_table(identifier)
+        snapshot = table.current_snapshot()
     total = _snapshot_total_records(snapshot)
     return SyncResult(
         dataset_id=dataset_id,
@@ -92,6 +96,7 @@ async def run_lakehouse_ingest(
     rows: AsyncIterator[dict[str, Any]],
     write_mode: str = "replace",
     primary_key: list[str] | None = None,
+    executor: Executor | None = None,
 ) -> SyncResult:
     """Ingest streamed rows into the dataset's iceberg-native table, chunk by chunk.
 
@@ -100,11 +105,21 @@ async def run_lakehouse_ingest(
       - replace → full overwrite: fresh table + add_files (one snapshot).
       - append  → add_files onto the existing table; __row_index continues monotonic.
       - upsert  → merge each chunk by `primary_key`; row_index non-canonical (PK is id).
+
+    `executor` is the dedicated ingest ThreadPoolExecutor (G2 admission control) the
+    blocking catalog / S3 work runs on. None → asyncio's default executor (tests,
+    and any caller that doesn't wire the pool).
     """
     if write_mode not in ("replace", "upsert", "append"):
         raise ValueError(f"unsupported write_mode {write_mode!r} (replace | upsert | append)")
     if write_mode == "upsert" and not primary_key:
         raise ValueError("write_mode=upsert requires primary_key")
+
+    loop = asyncio.get_running_loop()
+
+    async def _offload(func, *args):  # noqa: ANN001, ANN202 — thin run_in_executor wrapper
+        """Run a blocking call on the dedicated ingest executor (or the default one)."""
+        return await loop.run_in_executor(executor, func, *args)
 
     all_fields = native_fields(fields)
     arrow_schema = arrow_schema_from_fields(all_fields)
@@ -128,9 +143,9 @@ async def run_lakehouse_ingest(
         return {f["name"]: [] for f in all_fields}
 
     # Resolve the target table + starting __row_index (blocking catalog work → thread).
-    catalog = await asyncio.to_thread(lambda: build_catalog(catalog_config_from_env()))
+    catalog = await _offload(lambda: build_catalog(catalog_config_from_env()))
     identifier = native_table_identifier(namespace, dataset_id)
-    table, start_offset = await asyncio.to_thread(
+    table, start_offset = await _offload(
         open_or_create_native_table, catalog, namespace, dataset_id, arrow_schema, write_mode
     )
 
@@ -153,11 +168,11 @@ async def run_lakehouse_ingest(
 
         if chunk_count >= CHUNK_ROWS:
             if write_mode == "upsert":
-                total_bytes += await asyncio.to_thread(
+                total_bytes += await _offload(
                     _flush_upsert, table, buffers, all_fields, arrow_schema, primary_key or []
                 )
             else:
-                path, nbytes = await asyncio.to_thread(
+                path, nbytes = await _offload(
                     _flush_parquet, table, buffers, all_fields, arrow_schema
                 )
                 paths.append(path)
@@ -168,11 +183,11 @@ async def run_lakehouse_ingest(
     # Flush the final partial chunk.
     if chunk_count > 0:
         if write_mode == "upsert":
-            total_bytes += await asyncio.to_thread(
+            total_bytes += await _offload(
                 _flush_upsert, table, buffers, all_fields, arrow_schema, primary_key or []
             )
         else:
-            path, nbytes = await asyncio.to_thread(
+            path, nbytes = await _offload(
                 _flush_parquet, table, buffers, all_fields, arrow_schema
             )
             paths.append(path)
@@ -180,9 +195,9 @@ async def run_lakehouse_ingest(
 
     # Commit.
     if write_mode == "upsert":
-        return await asyncio.to_thread(_upsert_result, catalog, identifier, dataset_id, total_bytes)
+        return await _offload(_upsert_result, catalog, identifier, dataset_id, total_bytes)
 
     expected_total = start_offset + total
-    return await asyncio.to_thread(
+    return await _offload(
         commit_add_files, table, paths, dataset_id, identifier, expected_total, total_bytes
     )

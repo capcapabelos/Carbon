@@ -37,6 +37,8 @@ def test_write_properties_bound_file_and_rowgroup_size():
     # sane, non-zero defaults (256 MiB file / 128 MiB row group unless overridden).
     assert writer.TARGET_FILE_SIZE_BYTES > 0
     assert writer.ROW_GROUP_SIZE_BYTES > 0
+    # G4 — commit-conflict retry is declared on the table (≥1 retry).
+    assert int(props["commit.retry.num-retries"]) >= 1
 
 
 def test_row_index_sort_order_targets_field_one():

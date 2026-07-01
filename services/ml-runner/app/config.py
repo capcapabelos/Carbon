@@ -33,6 +33,17 @@ class Settings(BaseSettings):
     port: int = 8000
     max_concurrent_jobs: int = 4
     materialize_batch_size: int = 10_000
+
+    # ── Lakehouse ingest admission control (Fase 4 · G2) ────────
+    # Bounds CONCURRENT /lakehouse/ingest requests, and is the max_workers of
+    # the dedicated ingest ThreadPoolExecutor. Each in-flight ingest holds ONE
+    # chunk buffer in RAM (LAKEHOUSE_INGEST_CHUNK_ROWS rows), so peak ingest RAM
+    # ≈ max_concurrent_ingest × chunk. The worker fan-in can burst to ~135
+    # concurrent posts, so THIS is the real backpressure — keep it ≈ vCPUs.
+    max_concurrent_ingest: int = 8
+    # How long a /lakehouse/ingest request waits for a slot before returning 503
+    # (the Node worker / BullMQ then retries with backoff).
+    ingest_acquire_timeout_s: float = 30.0
     log_level: str = "INFO"
     sentry_dsn: str | None = None
     temp_dir: str = "/tmp"

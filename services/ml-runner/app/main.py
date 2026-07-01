@@ -10,6 +10,7 @@ M4      — AliasResolver + CacheInvalidator wired; /predict/alias route live.
 
 import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
@@ -86,6 +87,26 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
 
     app.state.pg = pg_client
+
+    # ── Lakehouse ingest admission control (Fase 4 · G2) ──
+    # A dedicated ThreadPoolExecutor isolates the blocking chunk-flush / catalog
+    # work of /lakehouse/ingest from the default executor shared by reads,
+    # checksums and health. The semaphore bounds concurrent ingests → bounds peak
+    # RAM (one chunk buffer per in-flight ingest). Both are per-process; if the
+    # service is ever scaled to replicas the bound is per-replica.
+    ingest_executor = ThreadPoolExecutor(
+        max_workers=settings.max_concurrent_ingest,
+        thread_name_prefix="lakehouse-ingest",
+    )
+    app.state.ingest_executor = ingest_executor
+    app.state.ingest_semaphore = asyncio.Semaphore(settings.max_concurrent_ingest)
+    logger.info(
+        "lakehouse ingest admission ready",
+        extra={
+            "max_concurrent_ingest": settings.max_concurrent_ingest,
+            "acquire_timeout_s": settings.ingest_acquire_timeout_s,
+        },
+    )
 
     # ── JobRegistry + storage uploader (PR4.2.5) ──
     # Tests override .storage_uploader to inject a fake; production uses
@@ -357,6 +378,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 logger.info("llm redis closed")
             except Exception as err:  # noqa: BLE001
                 logger.warning("llm redis close failed", extra={"err": str(err)})
+
+        # 4. Drain the lakehouse ingest executor (waits for in-flight chunk
+        #    flushes so we don't orphan a half-written snapshot on shutdown).
+        try:
+            ingest_executor.shutdown(wait=True)
+            logger.info("lakehouse ingest executor drained")
+        except Exception as err:  # noqa: BLE001
+            logger.warning("ingest executor shutdown failed", extra={"err": str(err)})
 
         logger.info("ml-runner shutting down")
 

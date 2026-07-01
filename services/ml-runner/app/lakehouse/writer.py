@@ -9,8 +9,10 @@ app/lakehouse/sync_service.py (service) so these stay sync and unit-testable.
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
+import threading
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -21,6 +23,30 @@ import pyarrow.parquet as pq
 from .types import arrow_type_for_iceberg, coerce_value
 
 logger = logging.getLogger(__name__)
+
+
+# ── G1 — shared-catalog serialization ─────────────────────────────────
+# The cached catalog (build_catalog) wraps ONE SQLAlchemy session for the SqlCatalog
+# path, which pyiceberg 0.8/0.9 does NOT make thread-safe. Concurrent /lakehouse/ingest
+# requests drive the SAME cached catalog from many executor threads, so every
+# catalog/table METADATA op (create/drop/load/table_exists, add_files, upsert, append,
+# overwrite, commit) is serialized through this lock. Data-plane Parquet writes
+# (write_parquet_chunk → S3, PyArrow C++ SDK, already thread-safe) stay OUTSIDE it, so
+# chunk flushes remain parallel — only the short metadata commits serialize. RLock =
+# reentrant. Per-process, matching the single shared cache; a RestCatalog cutover
+# (stateless HTTP, server-side commit serialization) removes the need for it.
+catalog_lock = threading.RLock()
+
+
+def _serialized(fn):  # noqa: ANN001, ANN202 — generic metadata-op decorator
+    """Serialize a catalog/table metadata function through catalog_lock (G1)."""
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with catalog_lock:
+            return fn(*args, **kwargs)
+
+    return wrapper
 
 
 @dataclass(frozen=True)
@@ -71,6 +97,7 @@ def build_arrow_table(
 # ── Iceberg overwrite ─────────────────────────────────────────────────
 
 
+@_serialized
 def write_overwrite(
     catalog: Any,  # pyiceberg.catalog.Catalog
     namespace: str,
@@ -167,6 +194,16 @@ ROW_GROUP_SIZE_BYTES = int(
 TABLE_WRITE_PROPERTIES: dict[str, str] = {
     "write.target-file-size-bytes": str(TARGET_FILE_SIZE_BYTES),
     "write.parquet.row-group-size-bytes": str(ROW_GROUP_SIZE_BYTES),
+    # G4 — commit-conflict retry. On an optimistic-concurrency conflict pyiceberg
+    # retries ONLY the metadata commit (not the data write), driven by these table
+    # properties. Declared explicitly (pyiceberg's default is num-retries=4) so it's
+    # visible + tunable. A MANUAL retry loop is deliberately avoided — it can apply
+    # changes partially (apache/iceberg#9227); the property-driven retry is the safe
+    # path. Belt-and-braces behind G1/G3, which already serialize commits in-process;
+    # this covers the multi-replica future and the RestCatalog cutover.
+    "commit.retry.num-retries": "4",
+    "commit.retry.min-wait-ms": "100",
+    "commit.retry.max-wait-ms": "10000",
 }
 
 
@@ -205,6 +242,7 @@ def _schema_matches(table: Any, arrow_schema: pa.Schema) -> bool:
     return existing == list(arrow_schema.names)
 
 
+@_serialized
 def write_snapshot(
     catalog: Any,  # pyiceberg.catalog.Catalog
     namespace: str,
@@ -268,6 +306,7 @@ def write_snapshot(
     )
 
 
+@_serialized
 def write_append(
     catalog: Any,  # pyiceberg.catalog.Catalog
     namespace: str,
@@ -313,6 +352,7 @@ def write_append(
     )
 
 
+@_serialized
 def write_upsert(
     catalog: Any,  # pyiceberg.catalog.Catalog
     namespace: str,
@@ -380,6 +420,7 @@ def native_table_identifier(namespace: str, dataset_id: str) -> str:
     return f"{namespace}.ds_{dataset_id.replace('-', '')}"
 
 
+@_serialized
 def open_or_create_native_table(
     catalog: Any, namespace: str, dataset_id: str, arrow_schema: pa.Schema, write_mode: str
 ) -> tuple[Any, int]:
@@ -431,6 +472,7 @@ def write_parquet_chunk(table: Any, arrow_chunk: pa.Table) -> tuple[str, int]:
     return path, arrow_chunk.nbytes
 
 
+@_serialized
 def commit_add_files(
     table: Any,
     paths: list[str],
@@ -503,6 +545,7 @@ def _snapshot_total_records(snapshot: Any) -> int | None:
 _catalog_cache: dict[str, Any] = {}
 
 
+@_serialized
 def build_catalog(config: dict[str, str], use_cache: bool = True) -> Any:
     """Build (and optionally cache) a PyIceberg catalog from a flat config dict.
 

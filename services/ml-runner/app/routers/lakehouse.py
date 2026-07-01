@@ -12,7 +12,9 @@ import asyncio
 import json
 import logging
 import os
+import weakref
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -20,6 +22,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth import require_token
+from ..config import get_settings
 from ..lakehouse.bench_service import run_bench
 from ..lakehouse.checksum_service import compute_checksum
 from ..lakehouse.health import check_health
@@ -33,6 +36,57 @@ from ..pg import AsyncPgClient
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+# G3 — per-dataset ingest serialization. Two concurrent ingests to the SAME dataset
+# (e.g. a manual "Run now" full_sync overlapping a scheduled incremental) would race:
+# `replace` does drop+recreate, so an interleaving can drop the table another ingest is
+# mid-committing to. G1's catalog lock keeps each metadata op session-safe but does NOT
+# make a whole ingest atomic — so we hold ONE async lock per dataset_id across the
+# entire ingest (open → chunk flush → commit). WeakValueDictionary: an entry lives only
+# while some request holds the lock, so idle datasets don't accumulate. Distinct-dataset
+# ingests never contend here — the common case is lock-free.
+_dataset_ingest_locks: "weakref.WeakValueDictionary[str, asyncio.Lock]" = (
+    weakref.WeakValueDictionary()
+)
+
+
+@asynccontextmanager
+async def _dataset_ingest_lock(dataset_id: str) -> AsyncIterator[None]:
+    """Serialize concurrent ingests targeting the same dataset (G3)."""
+    lock = _dataset_ingest_locks.get(dataset_id)
+    if lock is None:
+        # No await between get and set → atomic in the single-threaded event loop, so
+        # two requests for a new dataset_id can't create competing locks.
+        lock = asyncio.Lock()
+        _dataset_ingest_locks[dataset_id] = lock
+    async with lock:
+        yield
+
+
+@asynccontextmanager
+async def _ingest_admission(request: Request) -> AsyncIterator[None]:
+    """G2 admission control for /lakehouse/ingest: acquire one slot of the process
+    ingest semaphore (bounding concurrent ingests → peak RAM) or return 503 after
+    ``ingest_acquire_timeout_s`` so the Node worker retries with backoff. A no-op when
+    the semaphore isn't wired (e.g. tests that don't run the lifespan)."""
+    semaphore = getattr(request.app.state, "ingest_semaphore", None)
+    if semaphore is None:
+        yield
+        return
+    try:
+        await asyncio.wait_for(
+            semaphore.acquire(), timeout=get_settings().ingest_acquire_timeout_s
+        )
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=503,
+            detail="ingest_admission_timeout: too many concurrent ingests, retry with backoff",
+        )
+    try:
+        yield
+    finally:
+        semaphore.release()
 
 
 class LakehouseField(BaseModel):
@@ -145,18 +199,23 @@ async def post_lakehouse_ingest(request: Request) -> dict:
             if line.strip():
                 yield json.loads(line)
 
-    try:
-        result = await run_lakehouse_ingest(
-            namespace, dataset_id, fields, _rows(), write_mode, primary_key
-        )
-    except ValueError as err:
-        raise HTTPException(status_code=400, detail=str(err)) from err
-    except RuntimeError as err:
-        logger.error("lakehouse ingest config error: %s", err)
-        raise HTTPException(status_code=500, detail=str(err)) from err
-    except Exception as err:  # noqa: BLE001 — surface a clean 500 to the caller
-        logger.exception("lakehouse ingest failed", extra={"dataset_id": dataset_id})
-        raise HTTPException(status_code=500, detail=f"lakehouse_ingest_failed: {err}") from err
+    # G3 (serialize same-dataset ingests) OUTER of G2 (bound concurrency + peak RAM) so
+    # a same-dataset waiter blocks WITHOUT holding an admission slot. Blocking chunk
+    # work runs on the dedicated ingest executor.
+    executor = getattr(request.app.state, "ingest_executor", None)
+    async with _dataset_ingest_lock(dataset_id), _ingest_admission(request):
+        try:
+            result = await run_lakehouse_ingest(
+                namespace, dataset_id, fields, _rows(), write_mode, primary_key, executor=executor
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err)) from err
+        except RuntimeError as err:
+            logger.error("lakehouse ingest config error: %s", err)
+            raise HTTPException(status_code=500, detail=str(err)) from err
+        except Exception as err:  # noqa: BLE001 — surface a clean 500 to the caller
+            logger.exception("lakehouse ingest failed", extra={"dataset_id": dataset_id})
+            raise HTTPException(status_code=500, detail=f"lakehouse_ingest_failed: {err}") from err
 
     return {
         "identifier": result.identifier,
