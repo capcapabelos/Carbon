@@ -106,9 +106,9 @@ function txnFor(c: Candidate): { txn: string; synthetic: boolean } {
 }
 
 async function main() {
-  const { missingOnly, dryRun, limit } = parseArgs(process.argv.slice(2));
+  const { missingOnly, identity, dryRun, limit } = parseArgs(process.argv.slice(2));
   console.log(
-    `[iceberg-backfill] start (missingOnly=${missingOnly} dryRun=${dryRun} limit=${limit ?? '∞'})`,
+    `[iceberg-backfill] start (identity=${identity} missingOnly=${missingOnly} dryRun=${dryRun} limit=${limit ?? '∞'})`,
   );
 
   const all = await fetchCandidates();

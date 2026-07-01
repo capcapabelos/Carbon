@@ -342,8 +342,11 @@ async function handleBulkCreate(body: any, userId: string, workspaceId: string) 
         user_id: userId, // legacy
         name: finalName.substring(0, 200), primary_key: primaryKey.substring(0, 200),
         dataset_row_id: row.id, // Reference to the source row
-        properties: {}, // Empty — resolved view merges dataset_row.data
+        properties: {}, // Empty — resolved view merges base_properties
         property_overrides: {}, // No overrides yet
+        // Fase 3 · Track A — denormalise the synced row data so objects_resolved
+        // + the auto-link trigger resolve it WITHOUT joining dataset_rows.
+        base_properties: data,
         source_dataset_ids: [resolvedDatasetId],
         confidence: 1.0, status: 'active',
         created_by: createdBy || 'manual-bulk',
