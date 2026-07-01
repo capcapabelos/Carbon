@@ -13,6 +13,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
+import { readDatasetPage, readDatasetFromIceberg } from '@/lib/lakehouse/read-client';
+import { RESERVED_ROW_INDEX, RESERVED_ROW_ID, RESERVED_CREATED_AT } from '@/lib/types/iceberg-types';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 const DEFAULT_LIMIT = 15;
@@ -148,13 +150,37 @@ export async function GET(req: NextRequest) {
     const __srcNodes = await resolveDatasetRowSource('graph.explorer.data', nl.datasetId, {
       workspaceId,
     });
-    const { data: rows } = await __srcNodes.run({
+    const { data: rows } = await __srcNodes.run<{
+      data: Array<{ row_index: number; data: Record<string, unknown> }> | null;
+      error: { message: string } | null;
+    }>({
       postgres: () => supabaseRLS
         .from('dataset_rows')
         .select('row_index, data')
         .eq('dataset_id', nl.datasetId)
         .order('row_index', { ascending: true })
         .limit(limit),
+      // Fase 4 Iceberg executor (dormant at mode=off). Bounded ordered scan →
+      // keyset from start. Graph keys/properties are scalar, so no decode needed.
+      iceberg: async () => {
+        const res = await readDatasetPage(nl.datasetId, {
+          schema: [],
+          afterRowIndex: -1,
+          limit,
+          includeIdentity: true,
+        });
+        return {
+          data: res.rows.map((r) => {
+            const d: Record<string, unknown> = { ...r };
+            const row_index = Number(d[RESERVED_ROW_INDEX]);
+            delete d[RESERVED_ROW_INDEX];
+            delete d[RESERVED_ROW_ID];
+            delete d[RESERVED_CREATED_AT];
+            return { row_index, data: d };
+          }),
+          error: null,
+        };
+      },
     });
 
     if (!rows || rows.length === 0) {
@@ -211,12 +237,21 @@ export async function GET(req: NextRequest) {
       const __srcEdges = await resolveDatasetRowSource('graph.explorer.data', el.datasetId, {
         workspaceId,
       });
-      const { data: edgeRows } = await __srcEdges.run({
+      const { data: edgeRows } = await __srcEdges.run<{
+        data: Array<{ data: Record<string, unknown> }> | null;
+        error: { message: string } | null;
+      }>({
         postgres: () => supabaseRLS
           .from('dataset_rows')
           .select('data')
           .eq('dataset_id', el.datasetId)
           .limit(limit * 3),
+        // Fase 4 Iceberg executor (dormant). Unordered bounded scan; edge FK
+        // columns are scalar → identity stripped by default, no decode needed.
+        iceberg: async () => {
+          const rows = await readDatasetFromIceberg(el.datasetId, { schema: [], limit: limit * 3 });
+          return { data: rows.map((r) => ({ data: r })), error: null };
+        },
       });
 
       if (edgeRows) {

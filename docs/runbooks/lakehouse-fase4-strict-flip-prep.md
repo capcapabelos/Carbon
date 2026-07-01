@@ -21,6 +21,17 @@ router's PG fallback cover an identity-less table.
 Single row id by `__row_index` (`app/api/datasets/rows/route.ts` `icebergRowIdLookup`).
 Only needs the read-your-writes gate (Fase 4 writes) before flipping.
 
+### `datasets.browse` — EXECUTOR BUILT (dormant); needs read-your-writes gate to flip
+`__created_at` landed (Fase 4 W1), so the Iceberg executor is built
+(`app/api/datasets/route.ts`): cursor + offset via keyset on `__row_index`, mapping
+`__row_index`→row_index and `__created_at`→created_at. The substring `filter`
+(`data::text ILIKE`) can't push down, so **filtered** browse stays on Postgres (the
+iceberg executor is only offered when there is no filter). Offset over Iceberg is a
+keyset from `page*pageSize-1` (exact for dense row_index, approximate if sparse).
+Only the read-your-writes gate (writes on Iceberg) remains before flipping.
+
+<details><summary>original blockers (now resolved)</summary>
+
 ### `datasets.browse` — needs 2 things before an executor is faithful
 `app/api/datasets/route.ts` selects `row_index, data, created_at` with cursor +
 offset + an optional `data::text ILIKE '%q%'` substring filter.
@@ -32,14 +43,15 @@ offset + an optional `data::text ILIKE '%q%'` substring filter.
    keyset/offset path), or app-side filter over the page, or Stage-1 compute.
 Keyset (`readDatasetPage`) + offset (`order + slice`) map cleanly once (1) is
 resolved.
+</details>
 
-### `graph.explorer.search` / `values` / `data` — mostly needs Stage-1 compute
-`app/api/graphs/explorer/*`. `search`/`values` are FACETED (distinct values +
-counts) — aggregations, not row reads → not served by the read endpoint (returns
-rows). `data` (node rows) is a filtered scan that CAN map to WS3 structured
-predicates IF the filters are column op/value (equality/range); full-text facets
-cannot. Plan: `data` gets an executor with `filters`; `search`/`values` wait for
-Stage-1 compute (or a dedicated distinct-values/agg endpoint on ml-runner).
+### `graph.explorer.data` — EXECUTOR BUILT (dormant); `search`/`values` need Stage-1
+`app/api/graphs/explorer/data/route.ts`: node + edge reads are bounded ordered
+scans (no complex filters) → Iceberg executors built (nodes via `readDatasetPage`,
+edges via `readDatasetFromIceberg`; scalar graph keys, no decode needed). Only the
+read-your-writes gate remains. `search`/`values` are FACETED (distinct values +
+counts = aggregations, not row reads) → wait for Stage-1 compute (a distinct-
+values/agg endpoint on ml-runner, or Karma).
 
 ### `model.objects.grid` / `objects.links` — DONE via Track A (no Iceberg read)
 They read `objects_resolved`, which no longer joins `dataset_rows` (base_properties
