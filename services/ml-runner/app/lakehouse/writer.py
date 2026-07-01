@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pyarrow as pa
+import pyarrow.parquet as pq
 
 from .types import arrow_type_for_iceberg, coerce_value
 
@@ -144,6 +145,55 @@ def native_fields(fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [*IDENTITY_FIELDS, *fields]
 
 
+# ── Karma-friendly table layout (Fase 4 · step 1) ─────────────────────
+# Every native/mirror table LEADS with __row_index (native_fields). We create tables
+# with an explicit layout so any engine reading them (Karma) can trust file pruning:
+#   • SortOrder ASC on __row_index — the writer already emits it monotonically (stream
+#     ordinal on ingest / continuation on append), so the declaration is TRUTHFUL. It
+#     turns the "writes land in __row_index order" contract that the keyset read path
+#     silently relies on (read_service prunes by per-file __row_index min/max) into a
+#     DECLARED table property. NB: pyiceberg 0.8/0.9 does NOT re-sort on write — this is
+#     advisory metadata, not an enforced sort; our data is pre-ordered by construction.
+#   • Bounded target-file-size + parquet row-group-size so a cold scan reads a small,
+#     prunable set of files. The chunked add_files writer (step 2+) aligns its chunk
+#     boundaries to target-file-size. Env-overridable for tuning.
+TARGET_FILE_SIZE_BYTES = int(
+    os.environ.get("LAKEHOUSE_TARGET_FILE_SIZE_BYTES", str(256 * 1024 * 1024))
+)
+ROW_GROUP_SIZE_BYTES = int(
+    os.environ.get("LAKEHOUSE_ROW_GROUP_SIZE_BYTES", str(128 * 1024 * 1024))
+)
+
+TABLE_WRITE_PROPERTIES: dict[str, str] = {
+    "write.target-file-size-bytes": str(TARGET_FILE_SIZE_BYTES),
+    "write.parquet.row-group-size-bytes": str(ROW_GROUP_SIZE_BYTES),
+}
+
+
+def _row_index_sort_order() -> Any:
+    """SortOrder ascending on __row_index. It is ALWAYS the first column
+    (native_fields prepends IDENTITY_FIELDS), so a freshly-created table assigns it
+    Iceberg field-id 1 — the source_id this sort field references. pyiceberg is
+    imported lazily so the module stays importable without it (mirrors build_catalog)."""
+    from pyiceberg.table.sorting import SortField, SortOrder
+    from pyiceberg.transforms import IdentityTransform
+
+    return SortOrder(SortField(source_id=1, transform=IdentityTransform()))
+
+
+def _create_native_table(catalog: Any, identifier: str, arrow_schema: pa.Schema) -> Any:
+    """Create an identity-bearing Iceberg table with the Karma-friendly layout
+    (SortOrder on __row_index + bounded file / row-group size). The single chokepoint
+    for native/mirror table creation, so the layout cannot drift between the snapshot,
+    append and upsert paths."""
+    return catalog.create_table(
+        identifier,
+        schema=arrow_schema,
+        sort_order=_row_index_sort_order(),
+        properties=TABLE_WRITE_PROPERTIES,
+    )
+
+
 def _schema_matches(table: Any, arrow_schema: pa.Schema) -> bool:
     """True iff the existing Iceberg table's columns match the target schema by
     name and order. A Stage-0a mirror (business columns only) will NOT match the
@@ -179,10 +229,10 @@ def write_snapshot(
         table = catalog.load_table(identifier)
         if not _schema_matches(table, arrow_schema):
             catalog.drop_table(identifier)
-            table = catalog.create_table(identifier, schema=arrow_schema)
+            table = _create_native_table(catalog, identifier, arrow_schema)
             recreated = True
     else:
-        table = catalog.create_table(identifier, schema=arrow_schema)
+        table = _create_native_table(catalog, identifier, arrow_schema)
         recreated = True
 
     # A just-created table is empty → append; an existing matching table → overwrite
@@ -240,7 +290,7 @@ def write_append(
             )
         offset = _snapshot_total_records(table.current_snapshot()) or 0
     else:
-        table = catalog.create_table(identifier, schema=arrow_schema)
+        table = _create_native_table(catalog, identifier, arrow_schema)
         offset = 0
 
     # Continue __row_index from the current total (monotonic across batches).
@@ -287,7 +337,7 @@ def write_upsert(
 
     if not catalog.table_exists(identifier):
         # Nothing to merge against yet — the delta IS the initial content.
-        table = catalog.create_table(identifier, schema=arrow_schema)
+        table = _create_native_table(catalog, identifier, arrow_schema)
         table.append(arrow_table)
     else:
         table = catalog.load_table(identifier)
@@ -310,6 +360,118 @@ def write_upsert(
         snapshot_id=snapshot.snapshot_id if snapshot else None,
         location=table.location(),
         size_bytes=arrow_table.nbytes,
+    )
+
+
+# ── Chunked native ingest (Stage 0c · Fase 4 · step 2) ────────────────
+# The RAM-bounded write path for MASSIVE (billion-row) ingestion. Unlike the
+# single-shot write_snapshot/append/upsert above (which the PG-bound mirror still
+# uses, and which materialize the whole dataset as one Arrow table), these stream:
+# the orchestrator (ingest_service.run_lakehouse_ingest) flushes each row chunk to
+# its OWN Parquet file on S3 — RAM bounded by chunk, not by dataset — then registers
+# all chunk files in ONE Iceberg snapshot via table.add_files. Files carry a
+# contiguous __row_index range each (assigned by the orchestrator), so per-file
+# min/max stats keep the keyset read path's pruning intact.
+
+
+def native_table_identifier(namespace: str, dataset_id: str) -> str:
+    """The catalog identifier for a dataset's native table — the single formula the
+    single-shot writers inline. Extracted so the chunked path can't drift from it."""
+    return f"{namespace}.ds_{dataset_id.replace('-', '')}"
+
+
+def open_or_create_native_table(
+    catalog: Any, namespace: str, dataset_id: str, arrow_schema: pa.Schema, write_mode: str
+) -> tuple[Any, int]:
+    """Resolve the target table for a chunked write and the starting __row_index.
+
+      - replace → drop any existing table and CREATE FRESH (full-overwrite semantics;
+        the add_files commit is then the fresh table's single snapshot). offset 0.
+      - append  → load the existing table (or create if absent); __row_index continues
+        from the current table total so it stays monotonic across writes.
+      - upsert  → load the existing table (or create if absent); __row_index is
+        non-canonical for keyed datasets (the PK is identity), so offset 0.
+
+    A schema mismatch on append/upsert raises (a schema change must re-snapshot via a
+    replace), mirroring the single-shot writers.
+    """
+    _ensure_namespace(catalog, namespace)
+    identifier = native_table_identifier(namespace, dataset_id)
+
+    if write_mode == "replace":
+        if catalog.table_exists(identifier):
+            catalog.drop_table(identifier)
+        return _create_native_table(catalog, identifier, arrow_schema), 0
+
+    if not catalog.table_exists(identifier):
+        return _create_native_table(catalog, identifier, arrow_schema), 0
+
+    table = catalog.load_table(identifier)
+    if not _schema_matches(table, arrow_schema):
+        raise ValueError(
+            f"schema mismatch for {write_mode} on {identifier}: a schema change must "
+            f"re-snapshot (replace), not {write_mode}"
+        )
+    if write_mode == "append":
+        offset = _snapshot_total_records(table.current_snapshot()) or 0
+        return table, offset
+    return table, 0  # upsert
+
+
+def write_parquet_chunk(table: Any, arrow_chunk: pa.Table) -> tuple[str, int]:
+    """Write ONE chunk as a Parquet data file under the table's own data location,
+    using the table's FileIO (so it reuses the catalog's S3 config — path-style +
+    the checksum workaround). Returns (path, in_memory_bytes). The file is NOT yet
+    part of the table; the caller registers it via commit_add_files.
+    """
+    path = f"{table.location().rstrip('/')}/data/{uuid.uuid4().hex}.parquet"
+    out = table.io.new_output(path)
+    with out.create(overwrite=True) as stream:
+        pq.write_table(arrow_chunk, stream)
+    return path, arrow_chunk.nbytes
+
+
+def commit_add_files(
+    table: Any,
+    paths: list[str],
+    dataset_id: str,
+    identifier: str,
+    expected_total: int,
+    size_bytes: int,
+) -> SyncResult:
+    """Register all chunk Parquet files in ONE snapshot (table.add_files).
+
+    NB (CI-validation item): the chunk files are written with plain PyArrow, so they
+    carry NO Iceberg field-ids — add_files maps them to the table schema BY NAME via
+    the table's name mapping. Column names match by construction (same arrow_schema
+    used to create the table and to write the chunks).
+
+    Partial-write defense: the snapshot's own total-records must equal expected_total
+    (rows we streamed, offset-adjusted by the caller). A mismatch fails the publish so
+    the caller retries — the native sink is fail-loud (no PG fallback).
+    """
+    if paths:
+        table.add_files(file_paths=paths)
+
+    snapshot = table.current_snapshot()
+    if expected_total > 0 and snapshot is None:
+        raise ValueError(
+            f"add_files produced no snapshot for {identifier} despite {expected_total} rows"
+        )
+    recorded = _snapshot_total_records(snapshot)
+    if recorded is not None and recorded != expected_total:
+        raise ValueError(
+            f"partial add_files for {identifier}: expected {expected_total} rows but "
+            f"snapshot {snapshot.snapshot_id} recorded {recorded}"
+        )
+
+    return SyncResult(
+        dataset_id=dataset_id,
+        identifier=identifier,
+        rows=recorded if recorded is not None else expected_total,
+        snapshot_id=snapshot.snapshot_id if snapshot else None,
+        location=table.location(),
+        size_bytes=size_bytes,
     )
 
 

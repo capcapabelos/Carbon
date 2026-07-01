@@ -1,21 +1,25 @@
-"""Async orchestration for POST /lakehouse/ingest (Stage 0c · P2a).
+"""Async orchestration for POST /lakehouse/ingest (Stage 0c · P2a; chunked in Fase 4).
 
 The iceberg-native write path. Unlike sync_service (which READS dataset_rows and
-mirrors), this receives the rows IN THE REQUEST and writes them straight to the
-lakehouse as one snapshot — Postgres is out of the loop. The rows arrive as an
-async iterator of the JSONB `data` payloads (the endpoint parses the NDJSON
-stream); we stamp row_index = stream ordinal, coerce each cell into the resolved
-Iceberg type, and run the (blocking) PyIceberg write off the event loop.
+mirrors), this receives the rows IN THE REQUEST (async NDJSON stream) and writes them
+straight to the lakehouse — Postgres is out of the loop.
 
-Memory note: cells are buffered column-wise before the write (same as the Stage-0a
-mirror). That bounds RAM by the dataset, not by Postgres' 10M ceiling — fine for
-oleada 1. A chunked multi-file commit (RAM bound by chunk, for billions of rows)
-is a documented follow-on optimization, not a correctness change.
+Fase 4 — RAM bound by CHUNK, not by the dataset (billion-row safe). Rows are stamped
+(__row_index = monotonic stream ordinal, __row_id, __created_at), coerced into the
+resolved Iceberg types, and buffered up to LAKEHOUSE_INGEST_CHUNK_ROWS. Each full chunk
+is flushed to its OWN Parquet data file on S3 (the blocking PyIceberg/S3 work runs off
+the event loop). Then:
+  - replace / append → all chunk files are registered in ONE snapshot (table.add_files);
+    each file holds a contiguous __row_index range, so keyset read pruning stays intact.
+  - upsert           → each chunk is merged by primary key (add_files cannot merge);
+    RAM still bounded by chunk, at the cost of one snapshot per chunk.
+No full-dataset buffer is ever held.
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone
@@ -25,15 +29,60 @@ from .types import coerce_value
 from .writer import (
     ROW_ID_NAMESPACE,
     SyncResult,
+    _snapshot_total_records,
     arrow_schema_from_fields,
     build_arrow_table,
     build_catalog,
     catalog_config_from_env,
+    commit_add_files,
     native_fields,
-    write_append,
-    write_snapshot,
-    write_upsert,
+    native_table_identifier,
+    open_or_create_native_table,
+    write_parquet_chunk,
 )
+
+# Rows per chunk = rows per Parquet data file. The RAM ceiling of the write path
+# (one chunk buffered at a time) and the primary file-size lever. Env-tunable.
+CHUNK_ROWS = int(os.environ.get("LAKEHOUSE_INGEST_CHUNK_ROWS", "250000"))
+
+
+def _flush_parquet(
+    table: Any, buffers: dict[str, list[Any]], all_fields: list[dict[str, Any]], arrow_schema: Any
+) -> tuple[str, int]:
+    """Build the chunk's Arrow table and write it as one Parquet file. Blocking →
+    run via asyncio.to_thread. Returns (path, in_memory_bytes)."""
+    arrow_chunk = build_arrow_table(buffers, all_fields, arrow_schema)
+    return write_parquet_chunk(table, arrow_chunk)
+
+
+def _flush_upsert(
+    table: Any,
+    buffers: dict[str, list[Any]],
+    all_fields: list[dict[str, Any]],
+    arrow_schema: Any,
+    primary_key: list[str],
+) -> int:
+    """Merge the chunk into the table by primary key. Blocking → run via
+    asyncio.to_thread. Returns the chunk's in-memory bytes."""
+    arrow_chunk = build_arrow_table(buffers, all_fields, arrow_schema)
+    table.upsert(arrow_chunk, join_cols=list(primary_key))
+    return arrow_chunk.nbytes
+
+
+def _upsert_result(catalog: Any, identifier: str, dataset_id: str, size_bytes: int) -> SyncResult:
+    """Build the SyncResult for a chunked upsert by reading the table total after the
+    last merge (mirrors write_upsert reporting the table total, not the delta)."""
+    table = catalog.load_table(identifier)
+    snapshot = table.current_snapshot()
+    total = _snapshot_total_records(snapshot)
+    return SyncResult(
+        dataset_id=dataset_id,
+        identifier=identifier,
+        rows=total if total is not None else 0,
+        snapshot_id=snapshot.snapshot_id if snapshot else None,
+        location=table.location(),
+        size_bytes=size_bytes,
+    )
 
 
 async def run_lakehouse_ingest(
@@ -44,14 +93,13 @@ async def run_lakehouse_ingest(
     write_mode: str = "replace",
     primary_key: list[str] | None = None,
 ) -> SyncResult:
-    """Ingest streamed rows into the dataset's iceberg-native table.
+    """Ingest streamed rows into the dataset's iceberg-native table, chunk by chunk.
 
-    `fields` is the resolved BUSINESS schema ([{name, type(iceberg), nullable}]);
-    row_index is added here (stream ordinal).
-      - write_mode 'replace' → full overwrite snapshot (full_sync).
-      - write_mode 'upsert'  → merge the delta by `primary_key` (incremental_sync):
-        update matched rows, insert new, never delete absent. row_index here is
-        non-canonical for these datasets — the PK is the identity.
+    `fields` is the resolved BUSINESS schema ([{name, type(iceberg), nullable}]); the
+    reserved identity columns are prepended here (native_fields) and stamped per row.
+      - replace → full overwrite: fresh table + add_files (one snapshot).
+      - append  → add_files onto the existing table; __row_index continues monotonic.
+      - upsert  → merge each chunk by `primary_key`; row_index non-canonical (PK is id).
     """
     if write_mode not in ("replace", "upsert", "append"):
         raise ValueError(f"unsupported write_mode {write_mode!r} (replace | upsert | append)")
@@ -60,14 +108,10 @@ async def run_lakehouse_ingest(
 
     all_fields = native_fields(fields)
     arrow_schema = arrow_schema_from_fields(all_fields)
-    buffers: dict[str, list[Any]] = {f["name"]: [] for f in all_fields}
 
-    # __row_id is the stable per-row identity. For an upsert (keyed) dataset it is
-    # DETERMINISTIC from the PK — uuid5(ns, "<dataset_id>:<pk values>") — so a row's
-    # id survives across merges (matched rows keep their id). For replace/append
-    # (PK-less or changelog) a fresh uuid4 per row is correct: a full snapshot
-    # replaces identity wholesale (mirrors PG REPLACE re-minting ids), and each CDC
-    # event is a distinct append.
+    # __row_id is the stable per-row identity. Keyed (upsert) → DETERMINISTIC
+    # uuid5(ns, "<dataset_id>:<pk>") so a row's id survives merges; replace/append →
+    # uuid4 per row (a full snapshot re-mints identity; each append event is distinct).
     keyed = write_mode == "upsert" and bool(primary_key)
 
     def _row_id(row: dict[str, Any]) -> str:
@@ -76,11 +120,27 @@ async def run_lakehouse_ingest(
             return str(uuid.uuid5(ROW_ID_NAMESPACE, f"{dataset_id}:{pk_repr}"))
         return str(uuid.uuid4())
 
-    # Native rows have no source creation time — stamp ingest time (one value for
-    # the whole batch, since they are created together).
+    # Native rows have no source creation time — stamp ingest time (one value for the
+    # whole request, since the rows are created together).
     now_iso = datetime.now(timezone.utc).isoformat()
 
-    idx = 0
+    def _empty_buffers() -> dict[str, list[Any]]:
+        return {f["name"]: [] for f in all_fields}
+
+    # Resolve the target table + starting __row_index (blocking catalog work → thread).
+    catalog = await asyncio.to_thread(lambda: build_catalog(catalog_config_from_env()))
+    identifier = native_table_identifier(namespace, dataset_id)
+    table, start_offset = await asyncio.to_thread(
+        open_or_create_native_table, catalog, namespace, dataset_id, arrow_schema, write_mode
+    )
+
+    buffers = _empty_buffers()
+    idx = start_offset
+    chunk_count = 0
+    total = 0
+    total_bytes = 0
+    paths: list[str] = []
+
     async for row in rows:
         buffers["__row_index"].append(idx)
         buffers["__row_id"].append(_row_id(row))
@@ -88,17 +148,41 @@ async def run_lakehouse_ingest(
         for f in fields:
             buffers[f["name"]].append(coerce_value(row.get(f["name"]), f["type"]))
         idx += 1
+        chunk_count += 1
+        total += 1
 
-    def _write() -> SyncResult:
-        catalog = build_catalog(catalog_config_from_env())
-        table = build_arrow_table(buffers, all_fields, arrow_schema)
+        if chunk_count >= CHUNK_ROWS:
+            if write_mode == "upsert":
+                total_bytes += await asyncio.to_thread(
+                    _flush_upsert, table, buffers, all_fields, arrow_schema, primary_key or []
+                )
+            else:
+                path, nbytes = await asyncio.to_thread(
+                    _flush_parquet, table, buffers, all_fields, arrow_schema
+                )
+                paths.append(path)
+                total_bytes += nbytes
+            buffers = _empty_buffers()
+            chunk_count = 0
+
+    # Flush the final partial chunk.
+    if chunk_count > 0:
         if write_mode == "upsert":
-            return write_upsert(
-                catalog, namespace, dataset_id, table, arrow_schema, list(primary_key or [])
+            total_bytes += await asyncio.to_thread(
+                _flush_upsert, table, buffers, all_fields, arrow_schema, primary_key or []
             )
-        if write_mode == "append":
-            return write_append(catalog, namespace, dataset_id, table, arrow_schema)
-        return write_snapshot(catalog, namespace, dataset_id, table, arrow_schema)
+        else:
+            path, nbytes = await asyncio.to_thread(
+                _flush_parquet, table, buffers, all_fields, arrow_schema
+            )
+            paths.append(path)
+            total_bytes += nbytes
 
-    # PyIceberg + S3 writes are blocking — keep them off the event loop.
-    return await asyncio.to_thread(_write)
+    # Commit.
+    if write_mode == "upsert":
+        return await asyncio.to_thread(_upsert_result, catalog, identifier, dataset_id, total_bytes)
+
+    expected_total = start_offset + total
+    return await asyncio.to_thread(
+        commit_add_files, table, paths, dataset_id, identifier, expected_total, total_bytes
+    )
