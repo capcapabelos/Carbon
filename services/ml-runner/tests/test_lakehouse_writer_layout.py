@@ -41,34 +41,37 @@ def test_write_properties_bound_file_and_rowgroup_size():
     assert int(props["commit.retry.num-retries"]) >= 1
 
 
-def test_row_index_sort_order_targets_field_one():
-    """__row_index is column 0 → Iceberg field-id 1 on a fresh table."""
-    so = writer._row_index_sort_order()
-    assert len(so.fields) == 1
-    assert so.fields[0].source_id == 1
+def test_create_native_table_applies_layout(tmp_path):
+    """REAL create against a scratch SqlCatalog (sqlite + file:// warehouse) — the mock
+    version hid a bug where passing sort_order to create_table with a pyarrow schema
+    raises "Could not find in old schema" on pyiceberg 0.11.1. This exercises the actual
+    create + update_sort_order path."""
+    from pyiceberg.catalog.sql import SqlCatalog
 
-
-def test_create_native_table_applies_layout():
-    captured: dict = {}
-
-    class FakeCatalog:
-        def create_table(self, identifier, schema, sort_order, properties):
-            captured["identifier"] = identifier
-            captured["schema"] = schema
-            captured["sort_order"] = sort_order
-            captured["properties"] = properties
-            return "TABLE"
+    catalog = SqlCatalog(
+        "test",
+        uri=f"sqlite:///{tmp_path}/catalog.db",
+        warehouse=f"file://{tmp_path}/wh",
+    )
+    catalog.create_namespace("ns")
 
     # __row_index leads, as native_fields guarantees for every native/mirror write.
     schema = pa.schema(
         [
             ("__row_index", pa.int64()),
             ("__row_id", pa.string()),
+            ("__created_at", pa.timestamp("us", tz="UTC")),
             ("id", pa.int64()),
         ]
     )
-    out = writer._create_native_table(FakeCatalog(), "datasets.ds_x", schema)
+    table = writer._create_native_table(catalog, "ns.ds_x", schema)
 
-    assert out == "TABLE"
-    assert captured["properties"] == writer.TABLE_WRITE_PROPERTIES
-    assert captured["sort_order"].fields[0].source_id == 1
+    # Write properties (file/row-group size + commit-retry) landed at create time.
+    for key, value in writer.TABLE_WRITE_PROPERTIES.items():
+        assert table.properties.get(key) == value
+
+    # SortOrder ASC on __row_index, resolved by name to the real field id.
+    sort_order = table.sort_order()
+    assert len(sort_order.fields) == 1
+    row_index_id = table.schema().find_field("__row_index").field_id
+    assert sort_order.fields[0].source_id == row_index_id

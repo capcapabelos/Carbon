@@ -207,28 +207,27 @@ TABLE_WRITE_PROPERTIES: dict[str, str] = {
 }
 
 
-def _row_index_sort_order() -> Any:
-    """SortOrder ascending on __row_index. It is ALWAYS the first column
-    (native_fields prepends IDENTITY_FIELDS), so a freshly-created table assigns it
-    Iceberg field-id 1 — the source_id this sort field references. pyiceberg is
-    imported lazily so the module stays importable without it (mirrors build_catalog)."""
-    from pyiceberg.table.sorting import SortField, SortOrder
+def _create_native_table(catalog: Any, identifier: str, arrow_schema: pa.Schema) -> Any:
+    """Create an identity-bearing Iceberg table with the Karma-friendly layout: the
+    write properties (bounded file / row-group size + commit-retry) at create time, then
+    a declared SortOrder ASC on __row_index. The single chokepoint for native/mirror
+    table creation, so the layout cannot drift between the snapshot / append / upsert
+    paths.
+
+    The sort order is applied AFTER create via update_sort_order (by column NAME), NOT
+    passed to create_table: with a pyarrow schema, passing sort_order raises
+    "Could not find in old schema" because the sort field's source_id is resolved
+    against the pre-fresh-id-assignment schema (verified against pyiceberg 0.11.1). By
+    name, pyiceberg resolves the field id itself. pyiceberg is imported lazily so the
+    module stays importable without it (mirrors build_catalog)."""
     from pyiceberg.transforms import IdentityTransform
 
-    return SortOrder(SortField(source_id=1, transform=IdentityTransform()))
-
-
-def _create_native_table(catalog: Any, identifier: str, arrow_schema: pa.Schema) -> Any:
-    """Create an identity-bearing Iceberg table with the Karma-friendly layout
-    (SortOrder on __row_index + bounded file / row-group size). The single chokepoint
-    for native/mirror table creation, so the layout cannot drift between the snapshot,
-    append and upsert paths."""
-    return catalog.create_table(
-        identifier,
-        schema=arrow_schema,
-        sort_order=_row_index_sort_order(),
-        properties=TABLE_WRITE_PROPERTIES,
+    table = catalog.create_table(
+        identifier, schema=arrow_schema, properties=TABLE_WRITE_PROPERTIES
     )
+    with table.update_sort_order() as update:
+        update.asc(ROW_INDEX_FIELD["name"], IdentityTransform())
+    return table
 
 
 def _schema_matches(table: Any, arrow_schema: pa.Schema) -> bool:
