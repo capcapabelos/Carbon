@@ -128,7 +128,11 @@ def write_overwrite(
 # MUST mirror IDENTITY_FIELDS / RESERVED_* in lib/types/iceberg-types.ts.
 ROW_INDEX_FIELD: dict[str, Any] = {"name": "__row_index", "type": "long", "nullable": False}
 ROW_ID_FIELD: dict[str, Any] = {"name": "__row_id", "type": "string", "nullable": False}
-IDENTITY_FIELDS: list[dict[str, Any]] = [ROW_INDEX_FIELD, ROW_ID_FIELD]
+# __created_at — reserved row metadata (source row creation time); lets interactive
+# readers surface per-row created_at without Postgres. nullable (native ingest stamps
+# ingest time; the mirror carries dataset_rows.created_at).
+CREATED_AT_FIELD: dict[str, Any] = {"name": "__created_at", "type": "timestamptz", "nullable": True}
+IDENTITY_FIELDS: list[dict[str, Any]] = [ROW_INDEX_FIELD, ROW_ID_FIELD, CREATED_AT_FIELD]
 
 # Fixed namespace for deterministic __row_id = uuid5(ns, "<dataset_id>:<pk>") on
 # keyed (upsert) iceberg-native datasets, so a row's id is stable across merges.

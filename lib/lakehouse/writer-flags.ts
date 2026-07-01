@@ -86,8 +86,8 @@ export const WRITER_REGISTRY: Record<string, WriterSpec> = {
     'Polling incremental_sync / incremental_poll — DatasetWriter mode=UPSERT. Iceberg merge-on-read by the dataset PRIMARY KEY (PyIceberg table.upsert(join_cols=pk)): update matched, insert new, never delete absent.',
   ),
   'sync.append': spec(
-    'sync.append', 2, 'pg', 'medium',
-    'Polling APPEND — DatasetWriter mode=APPEND (log/event data). Append semantics; oleada 2.',
+    'sync.append', 2, 'iceberg_native', 'medium',
+    'Polling APPEND — DatasetWriter mode=APPEND (log/event data). Fase 4: iceberg write_append (writeDatasetIcebergNative maps APPEND→append); maxMode raised so it can flip.',
   ),
   'cdc.append': spec(
     'cdc.append', 2, 'iceberg_native', 'high',

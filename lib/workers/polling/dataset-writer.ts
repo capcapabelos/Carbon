@@ -977,14 +977,9 @@ export class DatasetWriter {
     sink: DatasetRowSink,
     metadata?: Record<string, any>,
   ): Promise<WriteResult | null> {
-    // REPLACE (full_sync) → overwrite snapshot; UPSERT (incremental) → PK merge.
-    // APPEND isn't wired to iceberg yet (sync.append stays maxMode pg).
-    if (mode === 'APPEND') {
-      throw new Error(
-        `[DatasetWriter] APPEND mode is not supported on an iceberg_native sink yet (dataset ${dataset.id})`,
-      );
-    }
-    const writeMode = mode === 'UPSERT' ? 'upsert' : 'replace';
+    // REPLACE (full_sync) → overwrite snapshot; UPSERT (incremental) → PK merge;
+    // APPEND (sync.append, log/event data) → append batch (write_append).
+    const writeMode = mode === 'UPSERT' ? 'upsert' : mode === 'APPEND' ? 'append' : 'replace';
 
     // Flatten the batch iterable into the per-row stream the ingest client wants.
     async function* flatten(): AsyncIterable<Record<string, unknown>> {

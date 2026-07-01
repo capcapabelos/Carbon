@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import AsyncIterator
+from datetime import datetime, timezone
 from typing import Any
 
 from .types import coerce_value
@@ -75,10 +76,15 @@ async def run_lakehouse_ingest(
             return str(uuid.uuid5(ROW_ID_NAMESPACE, f"{dataset_id}:{pk_repr}"))
         return str(uuid.uuid4())
 
+    # Native rows have no source creation time — stamp ingest time (one value for
+    # the whole batch, since they are created together).
+    now_iso = datetime.now(timezone.utc).isoformat()
+
     idx = 0
     async for row in rows:
         buffers["__row_index"].append(idx)
         buffers["__row_id"].append(_row_id(row))
+        buffers["__created_at"].append(coerce_value(now_iso, "timestamptz"))
         for f in fields:
             buffers[f["name"]].append(coerce_value(row.get(f["name"]), f["type"]))
         idx += 1

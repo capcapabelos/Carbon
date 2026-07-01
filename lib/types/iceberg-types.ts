@@ -101,15 +101,21 @@ export function resolveIcebergSchema(
 // MUST mirror IDENTITY_FIELDS in services/ml-runner/app/lakehouse/writer.py.
 export const RESERVED_ROW_INDEX = '__row_index';
 export const RESERVED_ROW_ID = '__row_id';
+// __created_at — reserved row metadata (the source row's creation time), carried
+// so interactive readers (datasets.browse) can surface per-row created_at without
+// joining Postgres. Reserved (stripped from business rows), like the identity cols.
+export const RESERVED_CREATED_AT = '__created_at';
 
 export const RESERVED_IDENTITY_NAMES: ReadonlySet<string> = new Set<string>([
   RESERVED_ROW_INDEX,
   RESERVED_ROW_ID,
+  RESERVED_CREATED_AT,
 ]);
 
 export const IDENTITY_ICEBERG_FIELDS: IcebergField[] = [
   { name: RESERVED_ROW_INDEX, type: 'long', nullable: false },
   { name: RESERVED_ROW_ID, type: 'string', nullable: false },
+  { name: RESERVED_CREATED_AT, type: 'timestamptz', nullable: true },
 ];
 
 /** Prepend the reserved identity columns to a resolved business schema. */

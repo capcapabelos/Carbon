@@ -41,6 +41,7 @@ async def run_lakehouse_sync(
         data = row.get("data") or {}
         buffers["__row_index"].append(int(row["row_index"]))
         buffers["__row_id"].append(str(row["id"]))
+        buffers["__created_at"].append(coerce_value(row.get("created_at"), "timestamptz"))
         for f in fields:
             buffers[f["name"]].append(coerce_value(data.get(f["name"]), f["type"]))
 
