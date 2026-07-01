@@ -19,6 +19,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 import { readDatasetPage } from '@/lib/lakehouse/read-client';
+import { icebergIdentityReady } from '@/lib/lakehouse/freshness';
 import { RESERVED_ROW_INDEX, RESERVED_ROW_ID } from '@/lib/types/iceberg-types';
 
 const supabaseAdmin = createClient(
@@ -115,6 +116,33 @@ export async function syncDatasetToObjects(params: {
       error: { message: string } | null;
     };
 
+    // Fase 3 — objects.sync now defaults to Iceberg (EVENTUAL). Gate the Iceberg
+    // path on identity readiness: the {id, row_index, data} shape needs the
+    // reserved __row_id/__row_index columns, so only offer the executor once the
+    // dataset is identity-backfilled — otherwise read from Postgres (no wasted
+    // round-trip; the read-router keeps PG as the safety net regardless).
+    const identityReady = await icebergIdentityReady(datasetId);
+
+    // Keyset page over the Iceberg table, mapped to the SAME shape as the PG read.
+    // References `cursor` by closure, so it advances with each iteration.
+    const readIcebergPage = async (): Promise<SyncBatch> => {
+      const page = await readDatasetPage(datasetId, {
+        schema: datasetSchema,
+        afterRowIndex: cursor,
+        limit: BATCH_SIZE,
+        includeIdentity: true,
+      });
+      const rows = page.rows.map((r) => {
+        const data: Record<string, unknown> = { ...r };
+        const row_index = Number(data[RESERVED_ROW_INDEX]);
+        const id = String(data[RESERVED_ROW_ID]);
+        delete data[RESERVED_ROW_INDEX];
+        delete data[RESERVED_ROW_ID];
+        return { id, row_index, data };
+      });
+      return { data: rows, error: null };
+    };
+
     while (true) {
       const { data: batch, error: batchErr } = await __src.run<SyncBatch>({
         postgres: () => supabaseAdmin
@@ -124,27 +152,7 @@ export async function syncDatasetToObjects(params: {
           .gt('row_index', cursor)
           .order('row_index', { ascending: true })
           .limit(BATCH_SIZE),
-        // Fase 2 WS6 — keyset page over the Iceberg table, returning the SAME
-        // {id, row_index, data} shape. id/row_index come from the reserved
-        // identity columns (__row_id/__row_index); the table must be identity-
-        // backfilled, else the read endpoint errors and the router falls back to PG.
-        iceberg: async () => {
-          const page = await readDatasetPage(datasetId, {
-            schema: datasetSchema,
-            afterRowIndex: cursor,
-            limit: BATCH_SIZE,
-            includeIdentity: true,
-          });
-          const rows = page.rows.map((r) => {
-            const data: Record<string, unknown> = { ...r };
-            const row_index = Number(data[RESERVED_ROW_INDEX]);
-            const id = String(data[RESERVED_ROW_ID]);
-            delete data[RESERVED_ROW_INDEX];
-            delete data[RESERVED_ROW_ID];
-            return { id, row_index, data };
-          });
-          return { data: rows, error: null };
-        },
+        iceberg: identityReady ? readIcebergPage : undefined,
       });
 
       if (batchErr) {

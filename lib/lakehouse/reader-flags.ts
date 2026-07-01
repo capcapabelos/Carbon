@@ -69,7 +69,8 @@ export const READER_REGISTRY: Record<string, ReaderSpec> = {
   ),
   'objects.sync': spec(
     'objects.sync', 'EVENTUAL', 'medium',
-    'Object sync / bulk-create (app/api/model/objects/sync.ts, route.ts:270). DATA-only partial: id still resolved from PG until Phase 4 adds row_index/id to Iceberg.',
+    'Object sync / bulk-create (app/api/model/objects/sync.ts). Fase 3: FLIPPED to iceberg — WS6 executor resolves id/row_index from the reserved __row_id/__row_index columns; the executor is gated on icebergIdentityReady (identity-backfilled datasets serve Iceberg, others stay PG), and EVENTUAL freshness + PG fallback keep it safe.',
+    'iceberg',
   ),
 
   // ── STRICT · interactive · gated (seq 7) — expected to STAY on Postgres ──

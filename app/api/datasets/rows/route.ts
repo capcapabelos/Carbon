@@ -24,6 +24,26 @@ import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
+import { readDatasetFromIceberg } from '@/lib/lakehouse/read-client';
+import { RESERVED_ROW_INDEX, RESERVED_ROW_ID } from '@/lib/types/iceberg-types';
+
+/** Fase 3 foundation (dormant until the datasets.rows.lookup reader flips in
+ *  Fase 4): resolve a single row's id from Iceberg by __row_index. Passed to the
+ *  read seam UNCONDITIONALLY — it only runs when the reader is flipped, so there
+ *  is no hot-path overhead while mode=off. Returns the PG-shaped { data, error }. */
+async function icebergRowIdLookup(
+  datasetId: string,
+  rowIndex: number,
+): Promise<{ data: { id: string } | null; error: { message: string } | null }> {
+  const rows = await readDatasetFromIceberg(datasetId, {
+    schema: [],
+    filters: [{ column: RESERVED_ROW_INDEX, op: 'eq', value: rowIndex }],
+    includeIdentity: true,
+    limit: 1,
+  });
+  const r = rows[0];
+  return { data: r ? { id: String(r[RESERVED_ROW_ID]) } : null, error: null };
+}
 
 export async function PUT(request: NextRequest) {
   try {
@@ -78,13 +98,14 @@ export async function PUT(request: NextRequest) {
     // Propagate to model ontology: find objects linked to this row and sync to Neo4j
     // 1. Get the dataset_rows.id for this row
     const __lookupSrc = await resolveDatasetRowSource('datasets.rows.lookup', datasetId, { workspaceId });
-    const { data: rowRecord } = await __lookupSrc.run({
+    const { data: rowRecord } = await __lookupSrc.run<{ data: { id: string } | null; error: { message: string } | null }>({
       postgres: () => supabaseAdmin
         .from('dataset_rows')
         .select('id')
         .eq('dataset_id', datasetId)
         .eq('row_index', rowIndex)
         .single(),
+      iceberg: () => icebergRowIdLookup(datasetId, rowIndex),
     });
 
     if (rowRecord) {
@@ -142,13 +163,14 @@ export async function DELETE(request: NextRequest) {
 
     // Find the dataset_row to get its id (needed to find linked objects)
     const __lookupSrc = await resolveDatasetRowSource('datasets.rows.lookup', datasetId, { workspaceId });
-    const { data: rowRecord } = await __lookupSrc.run({
+    const { data: rowRecord } = await __lookupSrc.run<{ data: { id: string } | null; error: { message: string } | null }>({
       postgres: () => supabaseAdmin
         .from('dataset_rows')
         .select('id')
         .eq('dataset_id', datasetId)
         .eq('row_index', rowIndex)
         .single(),
+      iceberg: () => icebergRowIdLookup(datasetId, rowIndex),
     });
 
     // Archive any objects linked to this row
