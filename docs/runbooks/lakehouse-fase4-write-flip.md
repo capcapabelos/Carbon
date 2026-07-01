@@ -77,6 +77,32 @@ dotenv -e .env.local -- tsx scripts/lakehouse-ingest-bench.ts run --jobs 16 --sa
 Gate: **non-503 `error` must be 0.** 503s are healthy backpressure (raise
 `max_concurrent_ingest` or accept Node/BullMQ retries). Purge the `bench` namespace after.
 
+### 2b. Candidate selection (F3) — exclude pipeline-input datasets
+A native-write dataset's `dataset_rows` goes empty, but the pipeline source CTE
+(`lib/pipelines/sourceCte.ts`) reads `FROM dataset_rows WHERE dataset_id = $1`. So a
+dataset that feeds any pipeline as INPUT is a **HARD BLOCKER** — it must NOT be
+write-flipped until `sourceCte` reads Iceberg (C3 / native compute). This read-only
+query classifies identity-ready datasets as **SAFE** vs **BLOCKED**:
+```sql
+with latest as (
+  select distinct on (dataset_id) dataset_id, status, has_identity
+  from iceberg_sync_log order by dataset_id, finished_at desc nulls last),
+pin as (   -- datasets referenced as a pipeline INPUT (a `dataset` spec node)
+  select distinct (node->'data'->>'datasetId')::uuid as dataset_id
+  from pipelines, jsonb_array_elements(spec->'nodes') node
+  where node->>'type' = 'dataset'
+    and (node->'data'->>'datasetId') ~ '^[0-9a-fA-F-]{36}$')
+select case when p.dataset_id is not null then 'BLOCKED (pipeline input)' else 'SAFE' end as verdict,
+       d.name, d.row_count, d.id
+from latest l
+join datasets d on d.id = l.dataset_id
+left join pin p on p.dataset_id = l.dataset_id
+where l.status = 'succeeded' and l.has_identity
+order by verdict, d.row_count desc nulls last;
+```
+Only flip writers for **SAFE** datasets. BLOCKED ones wait for the pipeline-CTE
+migration to Iceberg (Fase 4 native compute).
+
 ### 3. Flip ONE dataset, sync, verify parity
 ```bash
 npm run lakehouse:write-flags -- set sync.full iceberg_native --dataset <uuid> --note "fase4 canary"
