@@ -860,7 +860,7 @@ export class DatasetWriter {
         workspaceId: sinkWorkspaceId,
       });
       if (sink.sink === 'iceberg') {
-        return this.writeDatasetIcebergNative(datasetName, dataset, columns, batches, mode, sink, metadata);
+        return this.writeDatasetIcebergNative(datasetName, dataset, columns, batches, mode, sink, metadata, foreignKeys);
       }
 
       const backend = getBackend(dataset.storageBackend);
@@ -976,6 +976,7 @@ export class DatasetWriter {
     mode: WriteMode,
     sink: DatasetRowSink,
     metadata?: Record<string, any>,
+    foreignKeys?: DatasetForeignKey[],
   ): Promise<WriteResult | null> {
     // REPLACE (full_sync) → overwrite snapshot; UPSERT (incremental) → PK merge;
     // APPEND (sync.append, log/event data) → append batch (write_append).
@@ -995,6 +996,7 @@ export class DatasetWriter {
         columns,
         rows: flatten(),
         writeMode,
+        foreignKeys: foreignKeys as unknown as Array<Record<string, unknown>> | undefined,
         metadata: { ...(metadata ?? {}), service: this.serviceType, writer: sink.writerId },
       });
 

@@ -20,6 +20,8 @@
 
 import supabaseAdmin from '@/lib/db/client';
 import { resolveIcebergSchema } from '@/lib/types/iceberg-types';
+import { carryOverPrimaryKey, ensurePrimaryKey } from '@/lib/schema/detectPrimaryKey';
+import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
 import { ingestDatasetToIceberg } from './ingest-client';
 
 export interface NativeWriteColumns {
@@ -50,6 +52,10 @@ export interface NativeWriteOptions {
   writeMode?: 'replace' | 'upsert' | 'append';
   namespace?: string;
   metadata?: Record<string, unknown>;
+  /** Foreign-key metadata to refresh on `datasets.foreign_keys`. Same contract as
+   *  DatasetWriter.updateDatasetStats: undefined → leave unchanged, [] → clear,
+   *  [...] → overwrite. Opaque JSON here (persisted as-is). */
+  foreignKeys?: Array<Record<string, unknown>>;
 }
 
 export async function writeIcebergNativeSnapshot(
@@ -119,20 +125,49 @@ export async function writeIcebergNativeSnapshot(
       finished_at: now,
     });
 
-    // 5. Update dataset stats. Columns already carry the PK by this point (full
-    //    discovery / ensurePrimaryKey upstream), so we persist them as-is.
-    await supabaseAdmin
-      .from('datasets')
-      .update({
-        row_count: result.rows,
-        size_bytes: result.size_bytes,
-        column_count: columns.length,
-        schema: columns,
-        last_sync_at: now,
-        status: 'active',
-        sync_error: null,
-      })
-      .eq('id', datasetId);
+    // 5. Update dataset stats — mirrors DatasetWriter.updateDatasetStats so the native
+    //    path preserves the SAME control-plane side effects as the PG path: PK
+    //    reconciliation, foreign_keys refresh, and schema versioning. (Keep in sync
+    //    with dataset-writer.ts:updateDatasetStats.)
+    //
+    //    PK invariant: the row-inference sync paths (incremental_poll, schemaless
+    //    initial_load) build columns via inferType() with NO isPrimaryKey; persisting
+    //    them raw would wipe a PK the dataset already established at full discovery.
+    //    Prefer the already-persisted PK (carryOver), else the heuristic (ensure).
+    //    No-op for discovery-backed writes (columns already carry isPrimaryKey).
+    let schemaCols: NativeWriteColumns[] = columns;
+    if (!schemaCols.some((c) => c.isPrimaryKey === true)) {
+      const existing = await readPersistedSchema(datasetId);
+      schemaCols = ensurePrimaryKey(carryOverPrimaryKey(schemaCols, existing));
+    }
+
+    const updatePayload: Record<string, unknown> = {
+      row_count: result.rows,
+      size_bytes: result.size_bytes,
+      column_count: schemaCols.length,
+      schema: schemaCols,
+      last_sync_at: now,
+      status: 'active',
+      sync_error: null,
+    };
+    // foreign_keys: undefined → omit (preserve prior); [] → clear; [...] → overwrite.
+    if (opts.foreignKeys !== undefined) {
+      updatePayload.foreign_keys = opts.foreignKeys;
+    }
+    await supabaseAdmin.from('datasets').update(updatePayload).eq('id', datasetId);
+
+    // Schema versioning (Phase 2) — best-effort; the schema is already persisted, so a
+    // failed version emit doesn't roll back the write (the RPC short-circuits when the
+    // columns equal the current head, so a stable sync is a single jsonb-equality check).
+    if (workspaceId) {
+      await recordSchemaVersion({
+        datasetId,
+        workspaceId,
+        columns: schemaCols as unknown as Array<Record<string, unknown>>,
+        origin: 'sync',
+        createdBy: null,
+      });
+    }
 
     return {
       transactionId: txnId,
@@ -149,4 +184,18 @@ export async function writeIcebergNativeSnapshot(
       .then(() => {}, () => {}); // fire-and-forget — don't mask the original error
     throw err;
   }
+}
+
+/** Read a dataset's currently-persisted schema, for PK reconciliation on the
+ *  row-inference sync paths. Mirrors DatasetWriter.readPersistedSchema — returns null
+ *  on miss/error so the caller cleanly falls back to the heuristic. Only hit when the
+ *  incoming columns lack a PK, so it's off the discovery-backed hot path. */
+async function readPersistedSchema(datasetId: string): Promise<NativeWriteColumns[] | null> {
+  const { data, error } = await supabaseAdmin
+    .from('datasets')
+    .select('schema')
+    .eq('id', datasetId)
+    .maybeSingle();
+  if (error || !data?.schema || !Array.isArray(data.schema)) return null;
+  return data.schema as NativeWriteColumns[];
 }
