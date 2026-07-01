@@ -107,20 +107,20 @@ export const WRITER_REGISTRY: Record<string, WriterSpec> = {
     'Pipeline dataset-output materialiser (lib/workers/pipelines/dataset-output-materialiser.ts) — write-strategies DELETE/INSERT/MERGE into dataset_rows. iceberg-native requires the source CTE (lib/pipelines/sourceCte.ts) to read Iceberg too, else split-brain; ships with Fase 4 native compute.',
   ),
   'manual.table': spec(
-    'manual.table', 2, 'pg', 'medium',
-    'Manual-table apply (app/api/pipelines/[id]/manual-table/route.ts) — hand-authored rows, DELETE+INSERT replace. Maps 1:1 onto write_overwrite once native.',
+    'manual.table', 2, 'iceberg_native', 'medium',
+    'Manual-table apply (app/api/pipelines/[id]/manual-table/route.ts) — hand-authored rows. Fase 4: iceberg replace snapshot after the artifact/metadata txn commits (writeIcebergNativeSnapshot writeMode=replace). maxMode raised so it can flip.',
   ),
   'ingest.stream': spec(
     'ingest.stream', 2, 'pg', 'medium',
-    'Streaming transaction write_rows (app/api/datasets/ingest/route.ts handleWriteRows) — open/write/commit batches into an open txn. Needs a streaming iceberg append path; kept independent from ingest.api one-shot so each flips alone.',
+    'Streaming transaction write_rows (app/api/datasets/ingest/route.ts handleWriteRows). Fase 4 DEFERRED: the open/write/commit protocol maps awkwardly to Iceberg (append-per-batch → snapshot proliferation; commit/abort do not map). Needs a staging-append design (buffer batches → one snapshot on commit) or Karma. Stays pg.',
   ),
   'row.edit': spec(
     'row.edit', 2, 'pg', 'medium',
-    'Single-row UI edit/delete (app/api/datasets/rows/route.ts PUT/DELETE). Point mutations; iceberg needs merge-on-read by row id (Phase-4 row_index/id).',
+    'Single-row UI edit/delete (app/api/datasets/rows/route.ts PUT/DELETE). Fase 4 DEFERRED → Karma: UPDATE maps to write_upsert by __row_id, but point DELETE has NO Iceberg primitive in writer.py (needs table.delete(filter) / merge-on-read delete). Mutations are Karma domain. Stays pg.',
   ),
   'dataset.manifest': spec(
     'dataset.manifest', 2, 'pg', 'low',
-    'File-backed / media dataset manifest rows (notebooks + sdk/v1 files upload). One manifest row per file; iceberg append once native.',
+    'File-backed / media dataset manifest rows (notebooks + sdk/v1 files upload + fileBackedDatasetUpload). Fase 4 DECISION: STAYS PG — manifests are control-plane file pointers, not tabular data; they do not belong in Iceberg.',
   ),
 };
 

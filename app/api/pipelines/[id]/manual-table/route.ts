@@ -22,6 +22,7 @@ import { requirePermission } from '@/lib/graphs/auth';
 import { getRuntimePool } from '@/lib/pipelines/runtime';
 import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
+import { writeIcebergNativeSnapshot } from '@/lib/lakehouse/iceberg-native-write';
 
 interface PipelineRow {
   id: string;
@@ -113,10 +114,11 @@ export async function POST(
 
     const transactionId = randomUUID();
     const rowCount = rows.length;
-    // ── Stage 1 Fase 0 write seam — manual.table surface ──
-    // Hand-authored rows are a DELETE+INSERT replace; route both through the seam
-    // so this write is flippable. maxMode='pg' (writer-flags.ts) keeps it on
-    // Postgres today, so sink.run() always takes the postgres() branch.
+    // ── Stage 1 Fase 4 write seam — manual.table surface ──
+    // Hand-authored rows are a REPLACE. PG path: DELETE+INSERT in the txn.
+    // Iceberg path (flippable via writer-flags): keep artifact/metadata in the PG
+    // txn, then write one replace snapshot to the lakehouse AFTER commit (so
+    // writeIcebergNativeSnapshot's separate connection sees the committed dataset).
     const sink = await resolveDatasetRowSink('manual.table', producedDatasetId, {
       workspaceId: ctx.workspaceId,
     });
@@ -144,13 +146,13 @@ export async function POST(
           `UPDATE project_files SET name = $1 WHERE id = $2`,
           [name, existing.rows[0].file_id],
         );
-        await sink.run({
-          postgres: () =>
-            client.query(
-              `DELETE FROM dataset_rows WHERE dataset_id = $1`,
-              [producedDatasetId],
-            ),
-        });
+        if (sink.sink === 'postgres') {
+          await client.query(
+            `DELETE FROM dataset_rows WHERE dataset_id = $1`,
+            [producedDatasetId],
+          );
+        }
+        // iceberg: the replace snapshot (after commit) clears prior rows.
       } else {
         created = true;
         await createDatasetArtifact(client, {
@@ -169,16 +171,14 @@ export async function POST(
       }
 
       // Insert the authored rows in one shot (row_index = array position).
-      if (rowCount > 0) {
-        await sink.run({
-          postgres: () =>
-            client.query(
-              `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)
+      // Iceberg path writes the rows after COMMIT (below), not here.
+      if (rowCount > 0 && sink.sink === 'postgres') {
+        await client.query(
+          `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)
            SELECT $1::uuid, $2::uuid, (ord - 1)::int, elem
              FROM jsonb_array_elements($3::jsonb) WITH ORDINALITY AS t(elem, ord)`,
-              [producedDatasetId, transactionId, JSON.stringify(rows)],
-            ),
-        });
+          [producedDatasetId, transactionId, JSON.stringify(rows)],
+        );
       }
 
       // Register a committed SNAPSHOT so the rows carry real provenance and
@@ -191,15 +191,35 @@ export async function POST(
       );
 
       // Bring the dataset to the "fresh + active" state ingest uses, so the
-      // Datasets tab treats it like any other first-class dataset.
-      await client.query(
-        `UPDATE datasets
-            SET row_count = $1, status = 'active', sync_error = NULL, last_sync_at = now()
-          WHERE id = $2 AND workspace_id = $3`,
-        [rowCount, producedDatasetId, ctx.workspaceId],
-      );
+      // Datasets tab treats it like any other first-class dataset. On the iceberg
+      // path, writeIcebergNativeSnapshot (below) owns row_count/status/ledger.
+      if (sink.sink === 'postgres') {
+        await client.query(
+          `UPDATE datasets
+              SET row_count = $1, status = 'active', sync_error = NULL, last_sync_at = now()
+            WHERE id = $2 AND workspace_id = $3`,
+          [rowCount, producedDatasetId, ctx.workspaceId],
+        );
+      }
 
       await client.query('COMMIT');
+
+      // ── Iceberg-native replace (after the artifact/metadata txn committed) ──
+      if (sink.sink === 'iceberg') {
+        const authored = rows;
+        async function* rowIter(): AsyncIterable<Record<string, unknown>> {
+          for (const r of authored) yield r as Record<string, unknown>;
+        }
+        await writeIcebergNativeSnapshot({
+          datasetId: producedDatasetId,
+          workspaceId: ctx.workspaceId,
+          columns: schema,
+          rows: rowIter(),
+          writeMode: 'replace',
+          metadata: { service: 'manual', manual: true, manual_node_id: manualNodeId },
+        });
+      }
+
       return NextResponse.json({ producedDatasetId, created, rowCount });
     } catch (err: any) {
       await client.query('ROLLBACK').catch(() => { /* best-effort */ });
