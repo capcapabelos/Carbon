@@ -54,6 +54,7 @@
     "lakehouse:write-flags": "dotenv -e .env.local -- tsx scripts/lakehouse-write-flags.ts",
     "lakehouse:cutover": "dotenv -e .env.local -- tsx scripts/lakehouse-cutover.ts",
     "bench:iceberg-read": "dotenv -e .env.local -- tsx scripts/iceberg-read-bench.ts",
+    "bench:lakehouse-ingest": "dotenv -e .env.local -- tsx scripts/lakehouse-ingest-bench.ts run",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "vitest --ui"

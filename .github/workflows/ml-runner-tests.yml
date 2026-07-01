@@ -1,0 +1,49 @@
+# CI — ml-runner (Python 3.12) test suite.
+#
+# Runs the ml-runner pytest suite on Python 3.12 with the FULL runtime deps
+# (pyiceberg, pyarrow, …) installed — mirroring services/ml-runner/Dockerfile. This is
+# what validates the Fase 4 lakehouse work that CANNOT run on the maintainer's local
+# Python 3.14 (no pyiceberg wheels): the pyiceberg-gated tests (writer layout /
+# add_files path, read translator) run for REAL here instead of skipping.
+#
+# NB: requires GitHub Actions to be enabled on the repo. First run confirms the deps
+# resolve on the GH runner (they resolve in the Docker build, which uses the same
+# python:3.12-slim + requirements.txt + these system libs).
+name: ml-runner tests
+
+on:
+  push:
+    paths:
+      - 'services/ml-runner/**'
+      - '.github/workflows/ml-runner-tests.yml'
+  pull_request:
+    paths:
+      - 'services/ml-runner/**'
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/ml-runner
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: services/ml-runner/requirements-dev.txt
+
+      # Match the runtime image's native deps (Dockerfile): OpenMP + C++ runtimes
+      # that LightGBM / XGBoost / CatBoost link against.
+      - name: Install system libs
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgomp1 libstdc++6 libgcc-s1
+
+      - name: Install Python deps
+        run: pip install -r requirements-dev.txt
+
+      - name: Run tests
+        # conftest.py sets a default ML_RUNNER_TOKEN before app.config loads, so no
+        # secrets are needed for the unit suite (no live PG / S3 / catalog).
+        run: pytest -q
