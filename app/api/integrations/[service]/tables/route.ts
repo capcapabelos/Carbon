@@ -55,21 +55,10 @@ import { supabaseRLS as supabaseAdmin, withRLSContext } from '@/lib/db/supabase-
  */
 const TABLES_SAFETY_LIMIT = parseInt(process.env.TABLES_SAFETY_LIMIT || '500', 10);
 
-/**
- * Default row limit per table when the user doesn't configure one.
- * Aligned with base-polling-worker v8.0 LIMITS.DEFAULT_ROWS_PER_TABLE (Capa 1).
- * The worker's MAX_ROWS_PER_TABLE acts as the absolute ceiling.
- */
-const DEFAULT_ROWS_PER_TABLE = 10_000;
-
-/**
- * Maximum row limit a user can configure per table via the API.
- * Aligned with base-polling-worker v8.0 LIMITS.MAX_ROWS_PER_TABLE (Capa 1).
- * Postgres + jsonb scales comfortably to ~10M rows per dataset with our
- * unique composite index. Beyond that, users should rely on incremental
- * sync runs that pick up where the previous one left off.
- */
-const MAX_ROWS_PER_TABLE = 10_000_000;
+// Fase 4 — NO per-table row cap. Rows stream to R2 via the chunked writer (RAM
+// bound by chunk), so a full-table sync is safe at any size. A user MAY still set
+// an explicit `rowLimit` per table to bound a sync; the worker honors it. When
+// unset, the worker syncs the FULL table (LIMITS.DEFAULT_ROWS_PER_TABLE = uncapped).
 
 // ============================================================================
 // DECRYPTION (unchanged)
@@ -846,13 +835,15 @@ async function handlePUT(
     .single();
   if (!credential) return NextResponse.json({ error: 'Credential not found' }, { status: 404 });
 
-  // Build sync config — each table gets its own row limit
+  // Build sync config — Fase 4: no server-imposed row cap. Honor an explicit
+  // user rowLimit (opt-in bound); otherwise omit it so the worker syncs the FULL
+  // table (uncapped default).
   const finalSyncConfig: Record<string, any> = {};
   for (const table of selectedTables) {
-    const userRowLimit = syncConfig?.[table]?.rowLimit || DEFAULT_ROWS_PER_TABLE;
+    const userRowLimit = syncConfig?.[table]?.rowLimit;
     finalSyncConfig[table] = {
       enabled: true,
-      rowLimit: Math.min(userRowLimit, MAX_ROWS_PER_TABLE),
+      ...(typeof userRowLimit === 'number' && userRowLimit > 0 ? { rowLimit: userRowLimit } : {}),
       includeAggregations: syncConfig?.[table]?.includeAggregations ?? true,
       includeSampleRows: syncConfig?.[table]?.includeSampleRows ?? true,
     };

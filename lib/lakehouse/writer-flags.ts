@@ -69,7 +69,8 @@ export const WRITER_REGISTRY: Record<string, WriterSpec> = {
   // ── Oleada 1 · full materialization · eligible for iceberg_native ──
   'sync.full': spec(
     'sync.full', 1, 'iceberg_native', 'medium',
-    'Polling full_sync — DatasetWriter.writeDatasetStreaming mode=REPLACE (lib/workers/polling/dataset-writer.ts). Full snapshot; maps 1:1 onto write_overwrite(). Carries row_index into the Iceberg schema.',
+    'Polling full_sync — DatasetWriter.writeDatasetStreaming mode=REPLACE (lib/workers/polling/dataset-writer.ts). Full snapshot; maps 1:1 onto write_overwrite(). Carries row_index into the Iceberg schema. Fase 4: defaultMode=iceberg_native — R2 is the compile-time default (no runtime global flag needed); a dataset stays on PG only via a dataset-scoped `pg` pin (pipeline inputs).',
+    'iceberg_native',
   ),
   'ingest.api': spec(
     'ingest.api', 1, 'iceberg_native', 'medium',
@@ -83,15 +84,18 @@ export const WRITER_REGISTRY: Record<string, WriterSpec> = {
   // so the ceiling pins them to PG even if a flag is set by mistake.
   'sync.incremental': spec(
     'sync.incremental', 2, 'iceberg_native', 'high',
-    'Polling incremental_sync / incremental_poll — DatasetWriter mode=UPSERT. Iceberg merge-on-read by the dataset PRIMARY KEY (PyIceberg table.upsert(join_cols=pk)): update matched, insert new, never delete absent.',
+    'Polling incremental_sync / incremental_poll — DatasetWriter mode=UPSERT. Iceberg merge-on-read by the dataset PRIMARY KEY (PyIceberg table.upsert(join_cols=pk)): update matched, insert new, never delete absent. Fase 4: defaultMode=iceberg_native (R2 by default).',
+    'iceberg_native',
   ),
   'sync.append': spec(
     'sync.append', 2, 'iceberg_native', 'medium',
-    'Polling APPEND — DatasetWriter mode=APPEND (log/event data). Fase 4: iceberg write_append (writeDatasetIcebergNative maps APPEND→append); maxMode raised so it can flip.',
+    'Polling APPEND — DatasetWriter mode=APPEND (log/event data). Fase 4: iceberg write_append (writeDatasetIcebergNative maps APPEND→append); defaultMode=iceberg_native (R2 by default).',
+    'iceberg_native',
   ),
   'cdc.append': spec(
     'cdc.append', 2, 'iceberg_native', 'high',
-    'CDC change stream (lib/workers/cdc/sink.ts) — append-only changelog. Iceberg append; row_index continued from the table total (monotonic), __is_deleted/__timestamp/__lsn carried as columns.',
+    'CDC change stream (lib/workers/cdc/sink.ts) — append-only changelog. Iceberg append; row_index continued from the table total (monotonic), __is_deleted/__timestamp/__lsn carried as columns. Fase 4: defaultMode=iceberg_native (R2 by default).',
+    'iceberg_native',
   ),
 
   // ── Stage 1 · Fase 0 · seam-completeness · LOCKED to Postgres (maxMode pg) ──

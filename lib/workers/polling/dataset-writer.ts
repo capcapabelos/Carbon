@@ -859,9 +859,26 @@ export class DatasetWriter {
       const sink = await resolveDatasetRowSink(writerIdForWriteMode(mode), dataset.id, {
         workspaceId: sinkWorkspaceId,
       });
+      // Reveal the routing decision on EVERY sync write — this is the line that tells
+      // you, per dataset, whether the worker is writing R2 or Postgres and WHY.
+      workerLogger.info(
+        {
+          datasetName, datasetId: dataset.id, writer: sink.writerId,
+          sink: sink.sink, mode: sink.mode, requestedMode: sink.requestedMode, reason: sink.reason,
+        },
+        `🧭 [DatasetWriter] sink=${sink.sink.toUpperCase()} for ${datasetName} (writer=${sink.writerId}, mode=${sink.mode}, ${sink.reason})`,
+      );
       if (sink.sink === 'iceberg') {
         return this.writeDatasetIcebergNative(datasetName, dataset, columns, batches, mode, sink, metadata, foreignKeys);
       }
+      // PG path: expected ONLY for dataset-scoped `pg` pins (pipeline inputs, deferred
+      // to Karma). A normal sync landing here means the flip didn't reach this worker
+      // (stale process / flag-load failure) — surface it loudly instead of silently
+      // writing dataset_rows.
+      workerLogger.warn(
+        { datasetName, datasetId: dataset.id, writer: sink.writerId, mode: sink.mode, reason: sink.reason },
+        `🐘 [DatasetWriter] PG path for ${datasetName} (writer=${sink.writerId}, mode=${sink.mode}) — dataset_rows WILL be written. Expected only for a pipeline-input pin; otherwise the R2 flip is NOT active on this worker (restart it / check lakehouse_write_flags).`,
+      );
 
       const backend = getBackend(dataset.storageBackend);
 
@@ -1001,8 +1018,12 @@ export class DatasetWriter {
       });
 
       workerLogger.info(
-        { datasetName, datasetId: dataset.id, rows: res.rows, snapshot: res.snapshotId },
-        `✅ [DatasetWriter] iceberg_native: ${datasetName} (${res.rows} rows → snapshot ${res.snapshotId})`,
+        {
+          datasetName, datasetId: dataset.id, rows: res.rows,
+          snapshot: res.snapshotId, identifier: res.identifier, sizeBytes: res.sizeBytes,
+        },
+        `✅ [DatasetWriter] iceberg_native → R2: ${datasetName} — ${res.rows} rows → snapshot ${res.snapshotId} ` +
+          `(${res.identifier}, ${res.sizeBytes} bytes). dataset_rows SKIPPED; Postgres holds metadata only (ledger + sync_log + stats).`,
       );
       this.datasetCache.set(datasetName, dataset);
 

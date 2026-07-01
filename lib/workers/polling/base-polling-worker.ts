@@ -81,18 +81,16 @@ import crypto from 'crypto';
 const LIMITS = {
   /**
    * Default rows per table when sync_config doesn't specify.
-   * 10K is the operational sweet spot: enough headroom for most ops tables,
-   * not so large that the first sync blocks the user for minutes.
+   *
+   * Fase 4 — UNCAPPED. The old 10K default (and the 10M hard cap) protected the
+   * Postgres `dataset_rows` path, where a large sync would OOM / bloat jsonb. That
+   * path is no longer the default for sync writers: the fetch is streamed
+   * batch-by-batch (RAM ≈ one batch) and the sink is the chunked add_files writer
+   * (RAM bound by chunk, straight to R2, NO row ceiling). So a full_sync now pulls
+   * the ENTIRE table by default. A caller who still wants a bounded sync sets
+   * `syncConfig[table].rowLimit` explicitly — there is no server-imposed maximum.
    */
-  DEFAULT_ROWS_PER_TABLE: 10_000,
-
-  /**
-   * Absolute max rows per table per single run — safety valve.
-   * 10M is the practical ceiling for postgres+jsonb without partitioning.
-   * Beyond 10M users should rely on incremental_sync runs that pick up where
-   * the previous left off (lastValue cursor in sync metadata).
-   */
-  MAX_ROWS_PER_TABLE: 10_000_000,
+  DEFAULT_ROWS_PER_TABLE: Number.MAX_SAFE_INTEGER,
 
   /** Batch size for streaming fetch → write cycles. RAM ≈ 1MB per batch. */
   FETCH_BATCH_SIZE: 500,
@@ -101,7 +99,7 @@ const LIMITS = {
    * How far back to look for "recent" rows (days). Used as the DEFAULT for
    * full_sync when the source table has a timestamp column. Per-sync override
    * via `syncFile.metadata.freshnessWindowDays` (0/null = no filter, fetch
-   * the entire history up to MAX_ROWS_PER_TABLE).
+   * the entire history — now truly unbounded, no row cap).
    */
   DATA_FRESHNESS_DAYS: 90,
 
@@ -946,13 +944,13 @@ export abstract class BasePollingWorker {
 
   /**
    * Resolves the row limit for a specific table.
-   * Priority: sync_config[table].rowLimit → LIMITS.DEFAULT_ROWS_PER_TABLE
-   * Capped at LIMITS.MAX_ROWS_PER_TABLE as safety valve.
+   * Priority: sync_config[table].rowLimit (explicit opt-in cap) → uncapped
+   * (LIMITS.DEFAULT_ROWS_PER_TABLE = full table). Fase 4: NO server-imposed
+   * maximum — the streaming fetch + chunked R2 writer make full-table syncs safe.
    */
   private getTableRowLimit(tableName: string, syncConfig: Record<string, any>): number {
     const configured = syncConfig?.[tableName]?.rowLimit;
-    const limit = configured || LIMITS.DEFAULT_ROWS_PER_TABLE;
-    return Math.min(limit, LIMITS.MAX_ROWS_PER_TABLE);
+    return configured && configured > 0 ? configured : LIMITS.DEFAULT_ROWS_PER_TABLE;
   }
 
   // ============================================================================
@@ -1125,7 +1123,7 @@ export abstract class BasePollingWorker {
     // Capa 1.B — `freshnessWindowDays` is now configurable per sync.
     // Default behavior unchanged (90 days). Users with historical datasets
     // set `metadata.freshnessWindowDays = 0` (or null) to fetch the entire
-    // history of timestamped tables, up to MAX_ROWS_PER_TABLE.
+    // history of timestamped tables (Fase 4: no row cap — the full history).
     //
     // Sub-fase A.3: clamp to ≥ 0. A negative value would compute a future
     // anchor date and `WHERE timestamp >= future_date` would return zero
@@ -1240,10 +1238,11 @@ export abstract class BasePollingWorker {
         const resumedFromCheckpoint = checkpoint != null && checkpoint.last_value != null;
         const previousRowsProcessed = (checkpoint?.rows_processed as number) || 0;
 
+        const rowLimitLabel = rowLimit >= Number.MAX_SAFE_INTEGER ? 'uncapped' : String(rowLimit);
         workerLogger.info(
           {
             tableName: tableInfo.tableName,
-            rowLimit,
+            rowLimit: rowLimitLabel,
             strategy: resolved.strategy,
             cursorColumn: resolved.cursorColumn,
             reason: resolved.reason,
@@ -1253,7 +1252,7 @@ export abstract class BasePollingWorker {
           },
           resumedFromCheckpoint
             ? `🔁 [${this.serviceType}] Resuming ${tableInfo.tableName} from cursor (${previousRowsProcessed} rows already processed)`
-            : `📊 [${this.serviceType}] Syncing ${tableInfo.tableName} (limit: ${rowLimit}, strategy: ${resolved.strategy})...`
+            : `📊 [${this.serviceType}] Syncing ${tableInfo.tableName} (limit: ${rowLimitLabel}, strategy: ${resolved.strategy})...`
         );
 
         const schema = this.columnsToSchema(tableInfo.columns);
