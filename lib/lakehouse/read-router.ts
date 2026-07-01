@@ -39,8 +39,13 @@ export interface RouterDeps {
 }
 
 export interface ReadExecutors<T> {
-  /** The existing Postgres read (untouched). Always required — it is the fallback. */
-  postgres: () => Promise<T>;
+  /**
+   * The existing Postgres read (untouched). Always required — it is the
+   * fallback. Typed as `PromiseLike<T>` (not `Promise<T>`) so callers can
+   * pass a Supabase query builder directly — `PostgrestBuilder` is thenable
+   * but isn't a native `Promise` (no `catch`/`finally`/`Symbol.toStringTag`).
+   */
+  postgres: () => PromiseLike<T>;
   /** The Iceberg read (proxy to ml-runner POST /lakehouse/read). Optional in P0. */
   iceberg?: (src: DatasetRowSource) => Promise<T>;
 }

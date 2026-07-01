@@ -310,7 +310,7 @@ async function planRead(datasetId: string, config: any, semantics: ModeSemantics
     const willTruncate = semantics.truncation === 'always' || semantics.truncation === 'on_snapshot';
     if (!willTruncate && semantics.writeMode === 'insert') {
       throw new TableExportError(
-        'not_supported',
+        'config_invalid',
         'This append-without-truncate export mode does not apply to an iceberg-native source ' +
           '(a full snapshot) — re-inserting would duplicate rows. Use mirror, full-truncate, or merge.',
       );

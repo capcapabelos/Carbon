@@ -234,7 +234,8 @@ export async function GET(req: NextRequest) {
     if (el.datasetId && el.fromColumn && el.toColumn) {
       // ── Join table: edge has its own dataset ──
       // Each row contains fromColumn → source PK, toColumn → target PK
-      const __srcEdges = await resolveDatasetRowSource('graph.explorer.data', el.datasetId, {
+      const edgeDatasetId = el.datasetId;
+      const __srcEdges = await resolveDatasetRowSource('graph.explorer.data', edgeDatasetId, {
         workspaceId,
       });
       const { data: edgeRows } = await __srcEdges.run<{
@@ -244,12 +245,12 @@ export async function GET(req: NextRequest) {
         postgres: () => supabaseRLS
           .from('dataset_rows')
           .select('data')
-          .eq('dataset_id', el.datasetId)
+          .eq('dataset_id', edgeDatasetId)
           .limit(limit * 3),
         // Fase 4 Iceberg executor (dormant). Unordered bounded scan; edge FK
         // columns are scalar → identity stripped by default, no decode needed.
         iceberg: async () => {
-          const rows = await readDatasetFromIceberg(el.datasetId, { schema: [], limit: limit * 3 });
+          const rows = await readDatasetFromIceberg(edgeDatasetId, { schema: [], limit: limit * 3 });
           return { data: rows.map((r) => ({ data: r })), error: null };
         },
       });
