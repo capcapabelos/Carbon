@@ -343,7 +343,7 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
             ref={inputRef}
             value={query}
             onChange={e => setQuery(e.target.value)}
-            placeholder="Search apps, objects, files, page content…"
+            placeholder="Search anything…"
             spellCheck={false}
             style={{
               flex: 1, background: 'transparent', border: 'none', outline: 'none',

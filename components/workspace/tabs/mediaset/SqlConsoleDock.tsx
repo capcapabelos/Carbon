@@ -271,7 +271,7 @@ export default function SqlConsoleDock({ datasetName, columns, userId, open, onT
   };
 
   return (
-    <div style={{ flexShrink: 0, borderTop: LINE, background: 'var(--ws-bg-elevated)', display: 'flex', flexDirection: 'column' }}>
+    <div style={{ flexShrink: 0, borderTop: LINE, background: 'var(--ws-bg)', display: 'flex', flexDirection: 'column' }}>
       {/* Elegant thin scrollbar (both axes) for the results pane — the global
           rule only sizes the vertical bar, leaving a chunky default horizontal one. */}
       <style>{`
@@ -286,7 +286,7 @@ export default function SqlConsoleDock({ datasetName, columns, userId, open, onT
       <button
         type="button"
         onClick={onToggle}
-        style={{ height: 44, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 9, padding: '0 16px 0 20px', border: 'none', background: 'var(--ws-bg-subtle)', cursor: 'pointer', width: '100%', textAlign: 'left', fontFamily: 'inherit' }}
+        style={{ height: 44, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 9, padding: '0 16px 0 20px', border: 'none', background: 'var(--ws-bg)', cursor: 'pointer', width: '100%', textAlign: 'left', fontFamily: 'inherit' }}
       >
         {renderIconByName('console', 15, 'var(--ws-text-secondary)')}
         <span style={{ flex: 1, fontSize: 13.5, fontWeight: 600, color: 'var(--ws-text)' }}>SQL console</span>

@@ -28,7 +28,12 @@ from ..lakehouse.checksum_service import compute_checksum
 from ..lakehouse.health import check_health
 from ..lakehouse.ingest_service import run_lakehouse_ingest
 from ..lakehouse.register_service import register_all
-from ..lakehouse.read_service import ndjson_lines, read_dataset_arrow, table_to_ipc
+from ..lakehouse.read_service import (
+    aggregate_distinct_values,
+    ndjson_lines,
+    read_dataset_arrow,
+    table_to_ipc,
+)
 from ..lakehouse.sync_service import run_lakehouse_sync
 from ..lakehouse.verify_service import verify_datasets
 from ..pg import AsyncPgClient
@@ -258,7 +263,8 @@ class LakehouseFilterPredicate(BaseModel):
 
     column: str
     op: Literal[
-        "eq", "ne", "gt", "gte", "lt", "lte", "in", "is_null", "not_null", "starts_with"
+        "eq", "ne", "gt", "gte", "lt", "lte", "in", "is_null", "not_null",
+        "starts_with", "contains",
     ]
     value: Any = None
 
@@ -308,6 +314,38 @@ async def post_lakehouse_read(body: LakehouseReadRequest) -> Response:
             media_type="application/vnd.apache.arrow.stream",
         )
     return StreamingResponse(ndjson_lines(table), media_type="application/x-ndjson")
+
+
+class LakehouseAggregateRequest(BaseModel):
+    dataset_id: str
+    namespace: str = "datasets"
+    column: str
+    # Case-insensitive substring narrow (the typed `q` in the faceted UI). None =
+    # all distinct values.
+    contains: str | None = None
+    limit: int | None = Field(default=None, ge=1)
+
+
+@router.post("/lakehouse/aggregate", dependencies=[Depends(require_token)])
+async def post_lakehouse_aggregate(body: LakehouseAggregateRequest) -> dict:
+    """Faceted distinct-values aggregation (Fase 4) — the Iceberg executor behind
+    graph.explorer.values. Returns {values: [{value, count}]} for one column, top
+    `limit` by count desc, optionally narrowed by a case-insensitive substring.
+    Counts are GLOBAL (not a 500-row sample like the PG path). See
+    read_service.aggregate_distinct_values for the scan/scale caveats.
+    """
+    try:
+        values = await aggregate_distinct_values(
+            body.namespace, body.dataset_id, body.column, body.contains, body.limit
+        )
+    except Exception as err:  # noqa: BLE001 — surface a clean 500 to the caller
+        logger.exception(
+            "lakehouse aggregate failed", extra={"dataset_id": body.dataset_id}
+        )
+        raise HTTPException(
+            status_code=500, detail=f"lakehouse_aggregate_failed: {err}"
+        ) from err
+    return {"values": values}
 
 
 class LakehouseChecksumRequest(BaseModel):

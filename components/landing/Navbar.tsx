@@ -197,14 +197,10 @@ body[data-theme='dark'] {
   }
   .nb-nav { display: none !important; }
   .nb-toggle { display: flex !important; }
-  .nb-brand-logo { font-size: 1.3rem !important; }
-  .nb-brand-icon { width: 32px !important; height: 32px !important; }
 }
 @media (max-width: 400px) {
   .nb-container { padding: 6px 6px !important; }
   .nb-panel { left: 6px !important; right: 6px !important; top: 80px !important; }
-  .nb-brand-icon { width: 28px !important; height: 28px !important; }
-  .nb-brand-logo { font-size: 1.15rem !important; }
 }
 
 /* === Focus === */
@@ -354,7 +350,7 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
             onClick={() => setMenuOpen(false)}
             aria-label="IO"
             style={{
-              display: 'flex', alignItems: 'center', gap: 4,
+              display: 'flex', alignItems: 'center', gap: '0.25rem',
               textDecoration: 'none', transition: 'opacity 0.2s',
             }}
           >
@@ -363,7 +359,7 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
               viewBox="0 0 100 100"
               aria-hidden="true"
               style={{
-                width: 18, height: 18, flexShrink: 0,
+                width: '1.125rem', height: '1.125rem', flexShrink: 0,
                 color: 'var(--nb-mark-color)',
                 opacity: 'var(--nb-mark-opacity)',
               }}

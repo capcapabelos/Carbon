@@ -1,6 +1,7 @@
 // lib/lakehouse/read-client.test.ts
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
+  aggregateDistinctValues,
   parseNdjson,
   readDatasetFromIceberg,
   readDatasetFromIcebergStream,
@@ -57,5 +58,58 @@ describe('readDatasetFromIceberg (streaming + decode)', () => {
   it('throws on a non-2xx response so read-router can fall back to Postgres', async () => {
     global.fetch = vi.fn(async () => new Response('boom', { status: 500 })) as any;
     await expect(readDatasetFromIceberg('ds', { schema: [] })).rejects.toThrow(/lakehouse\/read 500/);
+  });
+});
+
+describe('aggregateDistinctValues', () => {
+  const realFetch = global.fetch;
+  beforeEach(() => {
+    process.env.ML_RUNNER_URL = 'http://ml-runner.test';
+    process.env.ML_RUNNER_TOKEN = 'test-token';
+  });
+  afterEach(() => {
+    global.fetch = realFetch;
+    vi.restoreAllMocks();
+  });
+
+  it('posts column/contains/limit and returns the values array', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ values: [{ value: 'a', count: 3 }, { value: 'b', count: 1 }] }), {
+        status: 200,
+      }),
+    );
+    global.fetch = fetchMock as any;
+
+    const values = await aggregateDistinctValues('ds', { column: 'city', contains: 'a', limit: 20 });
+    expect(values).toEqual([{ value: 'a', count: 3 }, { value: 'b', count: 1 }]);
+
+    const call = fetchMock.mock.calls[0] as unknown as [string, { body: string }];
+    expect(String(call[0])).toBe('http://ml-runner.test/lakehouse/aggregate');
+    const body = JSON.parse(call[1].body);
+    expect(body).toMatchObject({ dataset_id: 'ds', column: 'city', contains: 'a', limit: 20 });
+  });
+
+  it('sends null contains/limit when omitted', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ values: [] }), { status: 200 }));
+    global.fetch = fetchMock as any;
+
+    const values = await aggregateDistinctValues('ds', { column: 'city' });
+    expect(values).toEqual([]);
+    const call = fetchMock.mock.calls[0] as unknown as [string, { body: string }];
+    const body = JSON.parse(call[1].body);
+    expect(body.contains).toBeNull();
+    expect(body.limit).toBeNull();
+  });
+
+  it('defaults to [] when the response omits values', async () => {
+    global.fetch = vi.fn(async () => new Response(JSON.stringify({}), { status: 200 })) as any;
+    expect(await aggregateDistinctValues('ds', { column: 'c' })).toEqual([]);
+  });
+
+  it('throws on a non-2xx response so read-router can fall back to Postgres', async () => {
+    global.fetch = vi.fn(async () => new Response('boom', { status: 500 })) as any;
+    await expect(aggregateDistinctValues('ds', { column: 'c' })).rejects.toThrow(
+      /lakehouse\/aggregate 500/,
+    );
   });
 });

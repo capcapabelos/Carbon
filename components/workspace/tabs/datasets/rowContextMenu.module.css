@@ -4,7 +4,7 @@
 
 .menu {
   min-width: 180px; padding: 4px;
-  background: var(--ws-bg-elevated, #fff);
+  background: var(--ws-bg, #0d1120);
   border: 1px solid var(--ws-border-subtle, #e5e5e5);
   border-radius: 4px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);
@@ -33,7 +33,7 @@
 .submenu {
   display: none; position: absolute;
   left: 100%; top: -4px; min-width: 150px; padding: 4px;
-  background: var(--ws-bg-elevated, #fff);
+  background: var(--ws-bg, #0d1120);
   border: 1px solid var(--ws-border-subtle, #e5e5e5);
   border-radius: 4px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);

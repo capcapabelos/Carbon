@@ -114,6 +114,11 @@ const STATIC_TOKENS: Record<string, string> = {
 const LIGHT_TOKENS: Record<string, string> = {
   '--ws-bg':              '#f3f3f5',
   '--ws-bg-elevated':     '#ffffff',
+  // ─── CANON — platform surface pattern (see DARK_TOKENS for the contract) ───
+  // Light analog mirrors dark: chrome = card colour, canvas = home background.
+  '--ws-canvas':          '#f3f3f5',
+  '--ws-canvas-stripe':   '#ededf0',
+  '--ws-chrome':          '#ffffff',
   '--ws-bg-subtle':       'rgba(0,0,0,0.025)',
   '--ws-bg-hover':        'rgba(0,0,0,0.04)',
   '--ws-surface':         'rgba(255,255,255,0.55)',
@@ -142,8 +147,19 @@ const LIGHT_TOKENS: Record<string, string> = {
 };
 
 const DARK_TOKENS: Record<string, string> = {
-  '--ws-bg':              '#28282a',
-  '--ws-bg-elevated':     '#323234',
+  '--ws-bg':              '#0d1120',
+  '--ws-bg-elevated':     '#252d38',
+  // ─── CANON — platform surface pattern (propagate across detail views) ──────
+  // Two roles, painted the same way in every view. To apply the pattern you
+  // only decide "is this chrome or content?" — nothing else:
+  //   --ws-canvas        → content plane: data cells + the scrollable data
+  //                        surface behind them. (navy — the home background)
+  //   --ws-chrome        → nav chrome: app top bar, side panels, grid header
+  //                        row + row-number gutter. (slate — the card colour)
+  //   --ws-canvas-stripe → zebra tone for odd data rows over the canvas.
+  '--ws-canvas':          '#0d1120',
+  '--ws-canvas-stripe':   '#12182a',
+  '--ws-chrome':          '#252d38',
   '--ws-bg-subtle':       'rgba(255,255,255,0.035)',
   '--ws-bg-hover':        'rgba(255,255,255,0.06)',
   '--ws-surface':         'rgba(255,255,255,0.025)',
@@ -160,14 +176,14 @@ const DARK_TOKENS: Record<string, string> = {
   '--ws-shadow':          'rgba(0,0,0,0.25)',
   '--ws-shadow-heavy':    'rgba(0,0,0,0.45)',
   '--ws-overlay':         'rgba(0,0,0,0.55)',
-  '--ws-tab-bg':          'rgba(40,40,42,0.98)',
+  '--ws-tab-bg':          'rgba(13,17,32,0.98)',
   '--ws-tab-active':      'rgba(255,255,255,0.06)',
   '--ws-tab-hover':       'rgba(255,255,255,0.03)',
-  '--ws-panel-bg':        'rgba(44,44,46,0.98)',
-  '--ws-panel-bg-end':    'rgba(38,38,40,0.99)',
+  '--ws-panel-bg':        'rgba(22,28,48,0.98)',
+  '--ws-panel-bg-end':    'rgba(13,17,32,0.99)',
   '--ws-input-bg':        'rgba(255,255,255,0.045)',
   '--ws-input-border':    'rgba(255,255,255,0.07)',
-  '--ws-ctx-bg':          'rgba(50,50,52,0.98)',
+  '--ws-ctx-bg':          'rgba(28,34,56,0.98)',
   '--ws-ctx-border':      'rgba(255,255,255,0.08)',
 };
 
@@ -204,7 +220,7 @@ export function DarkModeProvider({ children }: { children: React.ReactNode }) {
       applyTokens(STATIC_TOKENS);
       applyTokens(darkMode ? DARK_TOKENS : LIGHT_TOKENS);
       // Base body styles
-      document.body.style.backgroundColor = darkMode ? '#28282a' : '#f3f3f5';
+      document.body.style.backgroundColor = darkMode ? '#0d1120' : '#f3f3f5';
       document.body.style.color = darkMode ? '#f5f5f7' : '#1d1d1f';
       localStorage.setItem('darkMode', String(darkMode));
     }

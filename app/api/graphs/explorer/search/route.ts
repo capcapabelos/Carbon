@@ -12,6 +12,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission, requireDataset } from '@/lib/graphs/auth';
 import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
+import { readDatasetPage } from '@/lib/lakehouse/read-client';
+import { RESERVED_ROW_INDEX, RESERVED_ROW_ID, RESERVED_CREATED_AT } from '@/lib/types/iceberg-types';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 
@@ -57,8 +59,41 @@ export async function GET(req: NextRequest) {
   const __src = await resolveDatasetRowSource('graph.explorer.search', datasetId, {
     workspaceId: ctx.workspaceId,
   });
-  const { data: rows, error } = await __src.run({
-    postgres: () => query,
+  const { data: rows, error } = await __src.run<{
+    data: Array<{ row_index: number; data: Record<string, unknown> }> | null;
+    error: { message: string } | null;
+  }>({
+    postgres: async () => {
+      const { data, error: pgErr } = await query;
+      return { data, error: pgErr };
+    },
+    // Fase 4 Iceberg executor (dormant at mode=off). Keyset scan ordered by
+    // __row_index from the start, with the column substring pushed as a `contains`
+    // filter (refined post-scan on ml-runner — no ILIKE pushdown). Graph
+    // keys/properties are scalar, so no decode needed (schema: []).
+    iceberg: async () => {
+      const res = await readDatasetPage(datasetId, {
+        schema: [],
+        afterRowIndex: -1,
+        limit,
+        includeIdentity: true,
+        filters:
+          column && searchValue
+            ? [{ column, op: 'contains', value: searchValue }]
+            : undefined,
+      });
+      return {
+        data: res.rows.map((r) => {
+          const d: Record<string, unknown> = { ...r };
+          const row_index = Number(d[RESERVED_ROW_INDEX]);
+          delete d[RESERVED_ROW_INDEX];
+          delete d[RESERVED_ROW_ID];
+          delete d[RESERVED_CREATED_AT];
+          return { row_index, data: d };
+        }),
+        error: null,
+      };
+    },
   });
 
   if (error || !rows) {

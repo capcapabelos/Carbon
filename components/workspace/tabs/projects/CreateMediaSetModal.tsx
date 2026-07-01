@@ -67,7 +67,7 @@ function formatOption(fmt: string): string {
 // ============================================================================
 
 const S = {
-  overlay: { position: 'fixed', inset: 0, background: 'rgba(17,20,24,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 } as React.CSSProperties,
+  overlay: { position: 'fixed', inset: 0, background: 'var(--ws-overlay)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 } as React.CSSProperties,
   card: { width: 820, maxWidth: 'calc(100vw - 32px)', height: 520, maxHeight: 'calc(100vh - 32px)', background: 'var(--ws-bg-elevated)', border: '1px solid var(--ws-border)', borderRadius: 4, boxShadow: '0 12px 40px rgba(0,0,0,.28)', display: 'flex', flexDirection: 'column', fontFamily: 'inherit', overflow: 'hidden' } as React.CSSProperties,
 
   header: { display: 'flex', alignItems: 'center', gap: 9, padding: '12px 16px', borderBottom: '1px solid var(--ws-border-subtle)', flexShrink: 0 } as React.CSSProperties,

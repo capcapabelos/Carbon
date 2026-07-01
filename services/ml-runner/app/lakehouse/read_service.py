@@ -25,6 +25,7 @@ from decimal import Decimal
 from typing import Any
 
 import pyarrow as pa
+import pyarrow.compute as pc
 
 from .writer import build_catalog, catalog_config_from_env
 
@@ -85,6 +86,35 @@ def build_row_filter(
     return expr
 
 
+def _split_contains(
+    filters: list[dict[str, Any]] | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Partition filters into (pushable, contains). `contains` (case-insensitive
+    substring, the graph-explorer ILIKE '%v%' semantics) has NO Iceberg predicate,
+    so it is refined post-scan in PyArrow rather than pushed to the row_filter.
+    Everything else maps to a real PyIceberg expression via ``_predicate``."""
+    pushable: list[dict[str, Any]] = []
+    contains: list[dict[str, Any]] = []
+    for f in filters or []:
+        (contains if f.get("op") == "contains" else pushable).append(f)
+    return pushable, contains
+
+
+def _apply_contains(arrow: pa.Table, contains: list[dict[str, Any]]) -> pa.Table:
+    """Post-scan substring refinement (case-insensitive) for `contains` filters.
+    No pushdown exists → we scan (file-pruned by any pushable predicates) and mask
+    in memory, mirroring Postgres ``data->>col ILIKE '%v%'``. Non-string columns are
+    cast to string first so a numeric/temporal column still matches by its text form.
+    A null value is a no-op (matches everything, like an empty filter)."""
+    for f in contains:
+        val = f.get("value")
+        if val is None:
+            continue
+        col = pc.cast(arrow.column(f["column"]), pa.string())
+        arrow = arrow.filter(pc.match_substring(col, str(val), ignore_case=True))
+    return arrow
+
+
 def _read_arrow(
     namespace: str,
     dataset_id: str,
@@ -107,6 +137,11 @@ def _read_arrow(
             "ordered/keyset reads require the identity columns"
         )
 
+    # `contains` predicates have no pushdown → refine post-scan. Split them out so
+    # build_row_filter only sees pushable ops, and make sure the refined columns
+    # survive projection.
+    pushable, contains = _split_contains(filters)
+
     # When specific columns are projected, always carry the identity columns too
     # (cheap, two columns): the consumer needs __row_index for the keyset cursor
     # and may want __row_id; read-client strips them unless includeIdentity.
@@ -117,9 +152,13 @@ def _read_arrow(
             for c in (ROW_INDEX_COL, ROW_ID_COL):
                 if c not in cols:
                     cols.append(c)
+        for f in contains:  # keep post-scan-filtered columns in the projection
+            if f["column"] not in cols:
+                cols.append(f["column"])
         selected = tuple(cols)
 
-    row_filter = build_row_filter(filters, after_row_index)
+    row_filter = build_row_filter(pushable, after_row_index)
+    has_contains = bool(contains)
 
     if ordered:
         # Sort+head AFTER the (file-pruned) scan: the scan `limit` caps the
@@ -127,14 +166,24 @@ def _read_arrow(
         # __row_index (writes land in order → file min/max stats) keeps the scan
         # bounded despite no pushdown LIMIT.
         arrow = table.scan(selected_fields=selected, row_filter=row_filter).to_arrow()
+        arrow = _apply_contains(arrow, contains)
         arrow = arrow.sort_by([(ROW_INDEX_COL, "ascending")])
         if limit is not None:
             arrow = arrow.slice(0, limit)
         return arrow
 
-    return table.scan(
-        selected_fields=selected, row_filter=row_filter, limit=limit
+    # Unordered: a scan `limit` can only be pushed when nothing is refined
+    # post-scan — otherwise it would cap rows BEFORE the substring filter and
+    # under-return. With `contains`, scan unbounded (still predicate/file-pruned),
+    # refine, then head.
+    scan_limit = None if has_contains else limit
+    arrow = table.scan(
+        selected_fields=selected, row_filter=row_filter, limit=scan_limit
     ).to_arrow()
+    arrow = _apply_contains(arrow, contains)
+    if has_contains and limit is not None:
+        arrow = arrow.slice(0, limit)
+    return arrow
 
 
 async def read_dataset_arrow(
@@ -156,6 +205,66 @@ async def read_dataset_arrow(
         filters,
         after_row_index,
         order_by_row_index,
+    )
+
+
+def _aggregate_distinct_values(
+    namespace: str,
+    dataset_id: str,
+    column: str,
+    contains: str | None,
+    limit: int | None,
+) -> list[dict[str, Any]]:
+    """Distinct values + occurrence counts for ONE column — the Stage-1 faceted
+    aggregation behind graph.explorer.values (the "pick a value" UI).
+
+    Projects a SINGLE column (columnar → cheap even on wide tables), optionally
+    narrows by a case-insensitive substring (the typed `q`), counts with PyArrow,
+    drops nulls, and returns the top `limit` values by count desc (value asc for a
+    stable tie-break). Unlike the Postgres path — which samples 500 rows then counts
+    within the sample — this counts GLOBALLY, so faceted counts are accurate; there
+    is no substring index yet, so a `contains` narrow still scans the whole column
+    (Karma territory). Raises on a missing column → the Node router falls back to PG.
+    """
+    catalog = build_catalog(catalog_config_from_env())
+    identifier = _table_identifier(namespace, dataset_id)
+    table = catalog.load_table(identifier)
+
+    if column not in set(table.schema().column_names):
+        raise ValueError(f"{identifier} has no column {column!r}")
+
+    arrow = table.scan(selected_fields=(column,)).to_arrow()
+    col: Any = arrow.column(column)
+    if contains:
+        as_str = pc.cast(col, pa.string())
+        col = col.filter(pc.match_substring(as_str, contains, ignore_case=True))
+
+    counts = pc.value_counts(col)  # StructArray<values: T, counts: int64>
+    values_arr = counts.field("values")
+    counts_arr = counts.field("counts")
+
+    out: list[dict[str, Any]] = []
+    for i in range(len(counts)):
+        v = values_arr[i].as_py()
+        if v is None:  # match the PG path, which skips null column values
+            continue
+        out.append({"value": str(v), "count": int(counts_arr[i].as_py())})
+
+    out.sort(key=lambda r: (-r["count"], r["value"]))
+    return out[:limit] if limit is not None else out
+
+
+async def aggregate_distinct_values(
+    namespace: str,
+    dataset_id: str,
+    column: str,
+    contains: str | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    """Run the distinct-values aggregation off the event loop (PyIceberg + S3 are
+    blocking), mirroring read_dataset_arrow."""
+    return await asyncio.to_thread(
+        _aggregate_distinct_values, namespace, dataset_id, column, contains, limit
     )
 
 

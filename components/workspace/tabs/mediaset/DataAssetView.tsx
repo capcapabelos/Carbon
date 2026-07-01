@@ -1178,7 +1178,9 @@ function gridPal(dark: boolean) {
   // (.trStripe). Dark gets a hair-lighter near-black so rows read apart; light
   // stays uniform cream (stripe === cell) — same as the Datasets tab in light.
   return dark
-    ? { header: '#1c1c1c', rownum: '#171717', canvas: '#171717', cell: '#171717', stripe: '#1a1a1a', line: HAIRLINE }
+    // Canon (context/DarkModeContext.tsx): cells ride the navy content plane,
+    // header + row-number gutter are slate chrome, odd rows a hair-lighter navy.
+    ? { header: 'var(--ws-chrome)', rownum: 'var(--ws-chrome)', canvas: 'var(--ws-canvas)', cell: 'var(--ws-canvas)', stripe: 'var(--ws-canvas-stripe)', line: HAIRLINE }
     : { header: '#f6f8fa', rownum: '#f6f8fa', canvas: '#f1ece3', cell: '#faf8f3', stripe: '#faf8f3', line: HAIRLINE };
 }
 

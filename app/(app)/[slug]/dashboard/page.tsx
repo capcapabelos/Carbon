@@ -9,7 +9,6 @@ import {
   RecentItemIcon,
   type RecentItem,
 } from '@/components/workspace/WorkspaceShell';
-import { Search } from 'lucide-react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import s from './page.module.css';
 
@@ -45,29 +44,6 @@ function groupRecents(items: RecentItem[]) {
     { label: 'Earlier this week', items: week },
     { label: 'Earlier',           items: earlier },
   ].filter(g => g.items.length > 0);
-}
-
-// ─── Search trigger ──────────────────────────────────────────────
-function SearchTrigger({ darkMode }: { darkMode: boolean }) {
-  const ws = useWorkspace();
-  const open = () => ws.openGlobalSearch();
-  return (
-    <div className={s.searchWrap}>
-      <div
-        className={`${s.searchBar} ${dm(darkMode)}`}
-        onClick={open}
-        role="button"
-        tabIndex={0}
-        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } }}
-        style={{ cursor: 'pointer' }}
-      >
-        <Search size={17} className={`${s.searchIcon} ${dm(darkMode)}`} />
-        <span className={`${s.searchInput} ${dm(darkMode)}`} style={{ opacity: 0.5, flex: 1, textAlign: 'left' }}>
-          Search anything in your workspace, or ask a question…
-        </span>
-      </div>
-    </div>
-  );
 }
 
 // ─── Learning path ───────────────────────────────────────────────
@@ -246,8 +222,6 @@ export default function WorkspaceHome() {
             )}
           </h1>
           <p className={s.heroSub}></p>
-
-          <SearchTrigger darkMode={darkMode} />
         </div>
       </section>
 

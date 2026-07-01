@@ -18,7 +18,7 @@ import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objec
 import MediaSetConfigView from './MediaSetConfigView';
 
 const overlay: React.CSSProperties = {
-  position: 'fixed', inset: 0, background: 'rgba(17,20,24,.45)',
+  position: 'fixed', inset: 0, background: 'var(--ws-overlay)',
   display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000,
 };
 const card: React.CSSProperties = {

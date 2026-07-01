@@ -1,4 +1,8 @@
 /* components/workspace/tabs/projects/CellInspector.module.css */
+/* Tokenized to the platform surface canon (context/DarkModeContext.tsx): the
+   inspector is a right-side nav pane → chrome (var(--ws-bg-elevated)); the
+   value read-outs ride the content plane → canvas (var(--ws-bg)). Both flip
+   by [data-theme] automatically, so light mode is preserved and dark works. */
 
 .ciPanel {
   width: 340px;
@@ -7,8 +11,8 @@
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  border-left: 1px solid #dce0e5;
-  background: #fff;
+  border-left: 1px solid var(--ws-border);
+  background: var(--ws-bg-elevated);
   overflow: hidden;
   animation: ciSlideIn 0.15s ease-out;
 }
@@ -25,7 +29,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 10px 14px;
-  border-bottom: 1px solid #e1e5ea;
+  border-bottom: 1px solid var(--ws-border);
   gap: 8px;
   flex-shrink: 0;
 }
@@ -33,7 +37,7 @@
 .ciTitle {
   font-size: 13px;
   font-weight: 700;
-  color: #1c2127;
+  color: var(--ws-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -56,7 +60,7 @@
 
 .ciWrapLabel {
   font-size: 11px;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -67,7 +71,7 @@
   height: 16px;
   border-radius: 8px;
   border: none;
-  background: #d8dde4;
+  background: var(--ws-input-bg);
   cursor: pointer;
   transition: background 0.15s;
   padding: 0;
@@ -96,7 +100,7 @@
 .ciCloseBtn {
   border: none;
   background: none;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   font-size: 16px;
   cursor: pointer;
   padding: 2px 4px;
@@ -105,8 +109,8 @@
 }
 
 .ciCloseBtn:hover {
-  background: #f0f0f3;
-  color: #1c2127;
+  background: var(--ws-bg-hover);
+  color: var(--ws-text);
 }
 
 /* ── Search ── */
@@ -116,7 +120,7 @@
   align-items: center;
   gap: 6px;
   padding: 6px 14px;
-  border-bottom: 1px solid #eff1f3;
+  border-bottom: 1px solid var(--ws-border-subtle);
   flex-shrink: 0;
 }
 
@@ -127,17 +131,17 @@
   background: none;
   font-family: inherit;
   font-size: 12px;
-  color: #1c2127;
+  color: var(--ws-text);
 }
 
 .ciSearchInput::placeholder {
-  color: #c5cbd3;
+  color: var(--ws-text-quaternary);
 }
 
 .ciSearchClear {
   border: none;
   background: none;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   font-size: 12px;
   cursor: pointer;
   padding: 0 2px;
@@ -167,18 +171,18 @@
 .ciCellColName {
   font-size: 12px;
   font-weight: 600;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
 }
 
 .ciCellValue {
   margin: 0;
   padding: 10px 12px;
-  background: #f7f8fa;
-  border: 1px solid #eff1f3;
+  background: var(--ws-bg);
+  border: 1px solid var(--ws-border-subtle);
   border-radius: 4px;
   font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
   font-size: 12px;
-  color: #1c2127;
+  color: var(--ws-text);
   line-height: 1.6;
   overflow-x: auto;
   white-space: pre;
@@ -192,12 +196,12 @@
 }
 
 .ciField {
-  border-bottom: 1px solid #eff1f3;
+  border-bottom: 1px solid var(--ws-border-subtle);
   padding: 10px 14px;
 }
 
 .ciField:hover {
-  background: #fafbfc;
+  background: var(--ws-bg-hover);
 }
 
 .ciFieldHeader {
@@ -210,7 +214,7 @@
 .ciFieldName {
   font-size: 12px;
   font-weight: 600;
-  color: #1c2127;
+  color: var(--ws-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -219,8 +223,8 @@
 .ciFieldType {
   font-size: 10px;
   font-weight: 500;
-  color: #8a9ba8;
-  background: #f0f0f3;
+  color: var(--ws-text-tertiary);
+  background: var(--ws-bg-subtle);
   padding: 1px 5px;
   border-radius: 3px;
   flex-shrink: 0;
@@ -231,7 +235,7 @@
   padding: 4px 0;
   font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
   font-size: 12px;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   line-height: 1.5;
   overflow-x: auto;
   white-space: pre;
@@ -250,7 +254,7 @@
 .ciCopyBtn {
   border: none;
   background: none;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   font-size: 11px;
   font-family: inherit;
   cursor: pointer;
@@ -265,7 +269,7 @@
 }
 
 .ciCopyBtn:hover {
-  background: #eef5ff;
+  background: var(--ws-bg-hover);
   color: #2d72d2;
 }
 
@@ -274,14 +278,14 @@
 .ciEmpty {
   padding: 40px 14px;
   text-align: center;
-  color: #8a9ba8;
+  color: var(--ws-text-tertiary);
   font-size: 13px;
 }
 
 /* ── Footer ── */
 
 .ciFooter {
-  border-top: 1px solid #e1e5ea;
+  border-top: 1px solid var(--ws-border);
   padding: 8px 14px;
   flex-shrink: 0;
 }
@@ -289,19 +293,19 @@
 .ciFooterBtn {
   width: 100%;
   padding: 7px 12px;
-  border: 1px solid #d8dde4;
+  border: 1px solid var(--ws-border);
   border-radius: 4px;
-  background: #fff;
+  background: var(--ws-bg-elevated);
   font-family: inherit;
   font-size: 12px;
   font-weight: 500;
-  color: #5c7080;
+  color: var(--ws-text-secondary);
   cursor: pointer;
   transition: all 0.1s;
 }
 
 .ciFooterBtn:hover {
-  background: #f0f5ff;
+  background: var(--ws-bg-hover);
   color: #2d72d2;
   border-color: #2d72d2;
 }
@@ -313,10 +317,10 @@
 }
 
 .ciContent::-webkit-scrollbar-thumb {
-  background: #d8dde4;
+  background: var(--ws-border-strong);
   border-radius: 3px;
 }
 
 .ciContent::-webkit-scrollbar-thumb:hover {
-  background: #8a9ba8;
+  background: var(--ws-text-tertiary);
 }

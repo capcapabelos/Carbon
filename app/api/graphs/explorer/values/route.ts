@@ -12,6 +12,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission, requireDataset } from '@/lib/graphs/auth';
 import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
+import { aggregateDistinctValues, type DistinctValue } from '@/lib/lakehouse/read-client';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 
@@ -54,35 +55,52 @@ export async function GET(req: NextRequest) {
   const __src = await resolveDatasetRowSource('graph.explorer.values', datasetId, {
     workspaceId: ctx.workspaceId,
   });
-  const { data: rows, error } = await __src.run({
-    postgres: () => query,
+  // run() returns the FINAL distinct-values array for both paths so the two sinks
+  // stay shape-compatible: PG samples 500 rows + counts in JS; Iceberg counts
+  // globally on ml-runner (Fase 4 executor, dormant at mode=off).
+  const { values, error } = await __src.run<{
+    values: DistinctValue[] | null;
+    error: { message: string } | null;
+  }>({
+    postgres: async () => {
+      const { data: rows, error: pgErr } = await query;
+      if (pgErr || !rows) return { values: null, error: pgErr ?? null };
+
+      const seen = new Set<string>();
+      const out: DistinctValue[] = [];
+      for (const row of rows) {
+        const data = (row.data ?? {}) as Record<string, unknown>;
+        const raw = data[column];
+        if (raw == null) continue;
+        const str = String(raw);
+        if (seen.has(str)) {
+          const existing = out.find((v) => v.value === str);
+          if (existing) existing.count++;
+          continue;
+        }
+        seen.add(str);
+        out.push({ value: str, count: 1 });
+        if (out.length >= limit) break;
+      }
+      out.sort((a, b) => b.count - a.count);
+      return { values: out, error: null };
+    },
+    // Fase 4 Iceberg executor (dormant at mode=off). Global distinct-values +
+    // counts for `column`, narrowed by the typed `q` (case-insensitive substring),
+    // top `limit` by count desc.
+    iceberg: async () => {
+      const values = await aggregateDistinctValues(datasetId, {
+        column,
+        contains: q.trim() || undefined,
+        limit,
+      });
+      return { values, error: null };
+    },
   });
 
-  if (error || !rows) {
+  if (error || !values) {
     return NextResponse.json({ values: [] }, { headers: NO_CACHE });
   }
-
-  // Extract distinct values
-  const seen = new Set<string>();
-  const values: Array<{ value: string; count: number }> = [];
-
-  for (const row of rows) {
-    const data = (row.data ?? {}) as Record<string, unknown>;
-    const raw = data[column];
-    if (raw == null) continue;
-    const str = String(raw);
-    if (seen.has(str)) {
-      const existing = values.find((v) => v.value === str);
-      if (existing) existing.count++;
-      continue;
-    }
-    seen.add(str);
-    values.push({ value: str, count: 1 });
-    if (values.length >= limit) break;
-  }
-
-  // Sort by count desc (most frequent first)
-  values.sort((a, b) => b.count - a.count);
 
   return NextResponse.json({ values }, { headers: NO_CACHE });
 }

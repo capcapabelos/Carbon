@@ -9,9 +9,12 @@
 import { decodeIcebergRow, type SchemaColumn } from '@/lib/types/iceberg-decode';
 import { RESERVED_IDENTITY_NAMES, RESERVED_ROW_INDEX } from '@/lib/types/iceberg-types';
 
-/** Pushed-down predicate ops (Fase 2 WS3). `value` is unused for is_null/not_null. */
+/** Predicate ops (Fase 2 WS3). `value` is unused for is_null/not_null. Most push
+ *  down to the Iceberg row_filter; `contains` (case-insensitive substring, Fase 4)
+ *  has no pushdown and is refined post-scan in ml-runner. */
 export type FilterOp =
-  | 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'is_null' | 'not_null' | 'starts_with';
+  | 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'is_null' | 'not_null'
+  | 'starts_with' | 'contains';
 
 export interface IcebergFilter {
   column: string;
@@ -186,4 +189,52 @@ export async function readDatasetPage(
     return c;
   });
   return { rows, nextCursor };
+}
+
+/** One distinct value of a column + its occurrence count. */
+export interface DistinctValue {
+  value: string;
+  count: number;
+}
+
+export interface AggregateOptions {
+  /** The column to aggregate distinct values over. */
+  column: string;
+  /** Case-insensitive substring narrow (the typed `q`). Omit for all values. */
+  contains?: string;
+  /** Top-N by count desc (value asc tie-break). Omit for all distinct values. */
+  limit?: number;
+  namespace?: string;
+  signal?: AbortSignal;
+}
+
+/**
+ * Faceted distinct-values aggregation over Iceberg (Fase 4) — the executor behind
+ * graph.explorer.values. Proxies to ml-runner POST /lakehouse/aggregate, which
+ * counts GLOBALLY (not a 500-row sample like the PG path). Throws on a non-2xx so
+ * read-router falls back to Postgres.
+ */
+export async function aggregateDistinctValues(
+  datasetId: string,
+  opts: AggregateOptions,
+): Promise<DistinctValue[]> {
+  const { url, token } = runnerConfig();
+  const res = await fetch(`${url}/lakehouse/aggregate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({
+      dataset_id: datasetId,
+      namespace: opts.namespace ?? process.env.LAKEHOUSE_NAMESPACE ?? 'datasets',
+      column: opts.column,
+      contains: opts.contains ?? null,
+      limit: opts.limit ?? null,
+    }),
+    signal: opts.signal,
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`ml-runner /lakehouse/aggregate ${res.status}: ${body.slice(0, 300)}`);
+  }
+  const json = (await res.json()) as { values?: DistinctValue[] };
+  return json.values ?? [];
 }
