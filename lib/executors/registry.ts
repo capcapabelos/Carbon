@@ -85,6 +85,8 @@ import { postgresExecutor } from './services/postgres.executor';
 import { oracleSqlExecutor } from './services/oracleSql.executor';
 import { redisExecutor } from './services/redis.executor';
 import { supabaseExecutor } from './services/supabase.executor';
+// Dataspaces (Gaia-X / IDSA sobre EDC)
+import { edcExecutor } from './services/edc.executor';
 import { mongodbExecutor } from './services/mongodb.executor';
 
 // Email / Marketing
@@ -282,6 +284,11 @@ const executorMap = new Map<string, ServiceExecutor>([
   ['redis', redisExecutor],
   ['supabase', supabaseExecutor],
   ['mongodb', mongodbExecutor],
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // DATASPACES (Gaia-X / IDSA sobre EDC) — Fase 3
+  // ═══════════════════════════════════════════════════════════════════════════
+  ['edc', edcExecutor],
   ['mongo', mongodbExecutor],                                 // alias
 
   // ═══════════════════════════════════════════════════════════════════════════

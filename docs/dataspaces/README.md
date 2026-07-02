@@ -72,7 +72,7 @@ Detalle completo → **[edc-connector-research.md](edc-connector-research.md)**.
 | **0 — Recopilación** | Estándares, fit con Carbon, arquitectura, foso. | [edc-connector-research.md](edc-connector-research.md) | ✅ |
 | **1 — PoC local aislado** | 2 conectores EDC locales; ciclo catálogo→negociación→transferencia. Entender la Management API. | [approach](fase-1-poc-approach.md) · [**hallazgos**](fase-1-findings.md) · arnés en [`services/edc-service/poc/`](../../services/edc-service/poc/) | ✅ |
 | **2 — Data plane sobre R2** | Data plane S3 validado: transfer S3→S3 (MinIO) **y money shot contra R2 real** ✅. (Recaptura v4 se hace en Fase 3.) | [approach](fase-2-approach.md) · [**hallazgos**](fase-2-findings.md) · launcher propio en [`services/edc-service/`](../../services/edc-service/) | ✅ |
-| **3 — Cliente + executor en Node** | `edc-client.ts` + `edc.executor.ts` (nº88) + rutas `app/api/dataspaces/*` + worker. Carbon maneja el conector desde Node. | [**approach**](fase-3-approach.md) · integración nativa (auditada) | ▶️ |
+| **3 — Cliente + executor en Node** | `edc-client.ts` + `edc.executor.ts` (nº88) + rutas `app/api/dataspaces/*` + `edc-sync-worker`. Carbon maneja el conector desde Node. | [approach](fase-3-approach.md) · [iteración](fase-3-iteration-roadmap.md) · [**hallazgos**](fase-3-findings.md) | ✅ |
 | **4 — Consumir → lakehouse** | `edc-sync-worker` que aterriza transferencias como snapshot Iceberg vía `withNativeControlPlane()`. | Worker BullMQ | ⬜ |
 | **5 — Publicar datasets como assets** | Estrategia A (copia S3/R2) → Estrategia B (**zero-copy** vía Lakekeeper, DataSource Iceberg custom). Asset + Contract Def + ODRL. Carbon como *provider*. | DataSource Iceberg | ⬜ |
 | **6 — Identidad de dataspace** | IdentityHub / DID + VC **llave en mano**; Gaia-X Trust Framework. | Identidad turnkey | ⬜ |
@@ -88,7 +88,8 @@ Detalle completo → **[edc-connector-research.md](edc-connector-research.md)**.
 - **Fase 1 ✅ (2026-07-02):** ciclo DSP completo entre 2 conectores con dato real transferido ([hallazgos](fase-1-findings.md)).
 - **Fase 2 ✅ (2026-07-02):** launcher propio ([`services/edc-service/`](../../services/edc-service/)) + data plane S3. Transfer **S3→S3 (MinIO)** y **money shot contra R2 real** — EDC escribió en el bucket del lakehouse bajo contrato, verificado y limpiado ([hallazgos](fase-2-findings.md)). **Riesgo técnico #1 retirado.** EDC `0.17.0`.
   - Hallazgo para Fase 4: el sink S3 de EDC ignora el prefijo del `keyName` (escribe el basename en la raíz); controlar la clave/prefijo de destino queda para Fase 4.
-- **Fase 3 ▶️ (en curso):** **Paso 0 ✅** — Management API protegida con **api-key** (`x-api-key`) y superficie recapturada a **v4** (`/management/v4/`, confirmado; el ciclo sigue verde con auth). [hallazgos](fase-3-findings.md). Siguiente: `lib/dataspaces/edc-client.ts` (contra v4) → executor `edc` → rutas `app/api/dataspaces/*` → worker.
+- **Fase 3 ✅ (2026-07-02):** Carbon maneja el conector desde Node. Paso 0 (api-key + v4), Paso 1 (`edc-client.ts` v4), Iter 1 (executor `edc` nº88 + credencial partner), Iter 2 (migración `dataspace_*` RLS + rutas `app/api/dataspaces/*`), Iter 3 (`edc-sync-worker`), Iter 4 (**E2E de cola BullMQ real** — enqueue → COMPLETED autónomo). Verificado en vivo contra el conector + Supabase real. Deltas v4: `@type` obligatorio, JSON-LD limpio, `TransferRequest`+`dataDestination`. Pendiente menor: smoke HTTP-en-app (server Clerk). [hallazgos](fase-3-findings.md).
+- **Siguiente: Fase 4** — enganchar el hook `COMPLETED` del worker a `withNativeControlPlane()` → snapshot Iceberg del dato consumido.
 
 ---
 
@@ -103,7 +104,8 @@ Detalle completo → **[edc-connector-research.md](edc-connector-research.md)**.
 | [fase-2-approach.md](fase-2-approach.md) | Approach de la Fase 2: data plane S3 → R2, launcher propio, recaptura v4. |
 | [fase-2-findings.md](fase-2-findings.md) | Hallazgos de la Fase 2 (✅): transfer S3→S3 (MinIO) + money shot R2 real. |
 | [fase-3-approach.md](fase-3-approach.md) | Approach de la Fase 3 (▶️): integración Node del conector, calzada a los patrones auditados del stack. |
-| [fase-3-findings.md](fase-3-findings.md) | Hallazgos Fase 3: Paso 0 ✅ (api-key auth + superficie v4 en `/management/v4/`). |
+| [fase-3-findings.md](fase-3-findings.md) | Hallazgos Fase 3: Paso 0 ✅ (api-key + v4), Paso 1 ✅ (client validado + deltas v4). |
+| [fase-3-iteration-roadmap.md](fase-3-iteration-roadmap.md) | Roadmap de iteración del resto de Fase 3 (executor+credencial → estado+rutas → worker → E2E). |
 | [`services/edc-service/`](../../services/edc-service/) | **Launcher propio** (base + data plane S3) + compose con MinIO + `run-cycle-s3.sh`. |
 | [`services/edc-service/poc/`](../../services/edc-service/poc/) | Arnés de Fase 1: 2 conectores EDC en Docker + ciclo DSP HTTP. |
 

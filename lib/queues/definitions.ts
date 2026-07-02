@@ -71,6 +71,11 @@ export const QUEUE_NAMES = {
   // created locally in lib/workers/iceberg/sync-poller.ts (peer of the polling
   // scheduler), not via a getter here.
   ICEBERG_SYNC: 'iceberg-sync',
+  // Dataspaces (Fase 3) — el edc-sync-worker avanza la máquina de estados de
+  // dataspace_transfers (negociación → agreement → transfer → COMPLETED)
+  // consultando la Management API del conector. La cola se crea localmente en
+  // lib/workers/edc/sync-worker.ts (peer del worker), no vía getter aquí.
+  DATASPACE_SYNC: 'dataspace-sync',
 } as const;
 
 export enum JobPriority { CRITICAL = 1, HIGH = 2, NORMAL = 3, LOW = 4 }

@@ -213,6 +213,14 @@ hubspottrigger: {
     alternativeTypes: ['aws', 'awsAssumeRole'],
   },
 
+  // ── EDC / Dataspaces ── credencial de PARTNER (counterparty):
+  //   credentials_data = { counterPartyId, counterPartyAddress, protocol? }
+  //   El endpoint de NUESTRO conector va por env (EDC_MANAGEMENT_URL/_API_KEY).
+  edc: {
+    serviceType: 'edc',
+    credentialType: 'edcPartner',
+  },
+
   // =========================================================================
   // DATABASES
   // =========================================================================

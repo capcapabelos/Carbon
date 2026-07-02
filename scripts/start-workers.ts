@@ -154,6 +154,14 @@ import {
 } from '../lib/workers/lakehouse/canary-scheduler';
 
 // ============================================================================
+// DATASPACE SYNC (Fase 3) — avanza dataspace_transfers vía la Management API EDC
+// ============================================================================
+import {
+  startEdcSyncWorker,
+  stopEdcSyncWorker,
+} from '../lib/workers/edc/sync-worker';
+
+// ============================================================================
 // SCHEDULE RUN WORKER — drives schedule_runs; orchestrates build dispatch
 // ============================================================================
 import {
@@ -276,6 +284,10 @@ const CONFIG = {
   ENABLE_ICEBERG_SYNC: process.env.ENABLE_ICEBERG_SYNC === 'true',
   ICEBERG_SYNC_CRON: process.env.ICEBERG_SYNC_CRON || '* * * * *',
 
+  // Dataspace sync (Fase 3) — OPT-IN. Avanza dataspace_transfers vía EDC.
+  // Requiere EDC_MANAGEMENT_URL/_API_KEY + la migración 20261230.
+  ENABLE_DATASPACE_SYNC: process.env.ENABLE_DATASPACE_SYNC === 'true',
+
   // Lakehouse parity canary (Stage 0b) — OPT-IN. Records PG↔Iceberg parity and
   // flags wedged datasets on a schedule. Needs ML_RUNNER_URL/TOKEN + Supabase env.
   ENABLE_LAKEHOUSE_CANARY: process.env.ENABLE_LAKEHOUSE_CANARY === 'true',
@@ -310,6 +322,7 @@ let tableExportWorkerInstance: Worker | null = null;
 let scheduleRunWorkerInstance: Worker | null = null;
 let cdcSyncWorkerInstance: Worker | null = null;
 let icebergSyncWorkerInstance: Worker | null = null;
+let edcSyncWorkerInstance: Worker | null = null;
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
 
@@ -535,6 +548,17 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── DATASPACE SYNC (Fase 3) ──
+    if (CONFIG.ENABLE_DATASPACE_SYNC) {
+      console.log('\n🛰️ Starting Dataspace Sync Worker...');
+      try {
+        edcSyncWorkerInstance = startEdcSyncWorker();
+        workerLogger.info('Dataspace Sync Worker started (EDC transfer state machine)');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start Dataspace Sync Worker');
+      }
+    }
+
     // ── LAKEHOUSE PARITY CANARY (Stage 0b) ──
     if (CONFIG.ENABLE_LAKEHOUSE_CANARY) {
       console.log('\n🛰️ Starting Lakehouse Parity Canary...');
@@ -694,6 +718,14 @@ async function shutdown(): Promise<void> {
       await closeIcebergSyncPoller();
       if (icebergSyncWorkerInstance) { await stopIcebergSyncWorker(icebergSyncWorkerInstance); icebergSyncWorkerInstance = null; }
       workerLogger.info('Iceberg Dual-Write stopped');
+    }
+
+    // Dataspace Sync (Fase 3)
+    if (edcSyncWorkerInstance) {
+      workerLogger.info('Shutting down Dataspace Sync Worker...');
+      await stopEdcSyncWorker(edcSyncWorkerInstance);
+      edcSyncWorkerInstance = null;
+      workerLogger.info('Dataspace Sync Worker stopped');
     }
 
     // Lakehouse Parity Canary (Stage 0b)
