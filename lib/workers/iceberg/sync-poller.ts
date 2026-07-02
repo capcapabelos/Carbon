@@ -129,6 +129,11 @@ interface LedgerCommit {
   dataset_id: string;
   workspace_id: string | null;
   committed_at: string;
+  /** True when the txn was written iceberg-native (its snapshot is already in R2).
+   *  Such txns are carried through so the cursor advances past them, but never
+   *  enqueued — mirroring one would read the empty dataset_rows and overwrite the
+   *  R2 snapshot with 0 rows. */
+  is_native: boolean;
 }
 
 /**
@@ -145,7 +150,20 @@ interface LedgerCommit {
  */
 async function fetchCommittedSince(cursor: Cursor, limit: number): Promise<LedgerCommit[]> {
   const { rows } = await workerDb.query<LedgerCommit>(
-    `SELECT dt.transaction_id, dt.dataset_id, d.workspace_id, dt.committed_at
+    `SELECT dt.transaction_id, dt.dataset_id, d.workspace_id, dt.committed_at,
+            -- Stage 0c skip signal: an iceberg-native write stamps sink='iceberg_native'
+            -- on its dataset_transactions row (atomic with the commit) and has ALREADY
+            -- written its snapshot to R2, leaving dataset_rows EMPTY. The mirror must
+            -- never re-publish such a txn — reading the empty dataset_rows would
+            -- overwrite the R2 snapshot with 0 rows. We SELECT the flag (not filter on
+            -- it) so these txns still advance the cursor; runIcebergSyncCycle drops them
+            -- before enqueue. sink lives on dataset_transactions only; sdk / pipeline
+            -- txns never match (always PG) → is_native=false.
+            EXISTS (
+              SELECT 1 FROM dataset_transactions ndt
+               WHERE ndt.id = dt.transaction_id
+                 AND ndt.metadata->>'sink' = 'iceberg_native'
+            ) AS is_native
        FROM dataset_transactions_all dt
        JOIN datasets d ON d.id = dt.dataset_id
       WHERE dt.status = 'committed'
@@ -156,15 +174,6 @@ async function fetchCommittedSince(cursor: Cursor, limit: number): Promise<Ledge
               OR (dt.committed_at = $1::timestamptz AND dt.transaction_id > $2::uuid)
             )
         AND d.status = 'active'
-        -- Stage 0c skip-guard: a dataset cut over to iceberg_native writes its
-        -- snapshot directly and has an EMPTY dataset_rows. The async mirror must
-        -- NOT touch it — re-mirroring would overwrite the snapshot with 0 rows.
-        -- (Uses lakehouse_write_flags_dataset_mode_idx; see 20261226.)
-        AND NOT EXISTS (
-              SELECT 1 FROM lakehouse_write_flags wf
-               WHERE wf.scope_dataset_id = dt.dataset_id
-                 AND wf.mode = 'iceberg_native'
-            )
       ORDER BY dt.committed_at ASC, dt.transaction_id ASC
       LIMIT $4`,
     [cursor.lastCommittedAt, cursor.lastTransactionId, String(SAFETY_LAG_MS), limit],
@@ -238,8 +247,17 @@ export async function runIcebergSyncCycle(): Promise<{
       return stats;
     }
 
-    const deduped = dedupeByDataset(commits);
+    // Drop iceberg-native txns: their snapshot is already in R2 (the writer wrote it
+    // and stamped the txn). They remain in `commits` so the cursor advances past them
+    // below — critical now that native is the default and most txns are native, or the
+    // cursor would stall and rescan an ever-growing window.
+    const publishable = commits.filter((c) => !c.is_native);
+    const nativeSkipped = commits.length - publishable.length;
+    const deduped = dedupeByDataset(publishable);
     stats.datasets = deduped.length;
+    if (nativeSkipped > 0) {
+      workerLogger.debug({ nativeSkipped }, '⏭️ [ICEBERG] skipped iceberg-native txns (already in R2)');
+    }
 
     for (const c of deduped) {
       try {
