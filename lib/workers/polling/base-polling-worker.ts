@@ -60,6 +60,14 @@ import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
 import { normalizeDbType } from '@/lib/types/base-types';
 import { ensurePrimaryKey } from '@/lib/schema/detectPrimaryKey';
+import { PartitionPlan } from '@/lib/workers/polling/partition-plan';
+import { writeIcebergNativeFanout } from '@/lib/lakehouse/iceberg-native-write';
+import {
+  insertPartitionPlan,
+  markPartitionsCommitted,
+  markPartitionStaged,
+  markRunFailed,
+} from '@/lib/lakehouse/sync-partition-manifest';
 import crypto from 'crypto';
 
 // ============================================================================
@@ -122,6 +130,18 @@ const LIMITS = {
 
   /** Sample rows for schema inference when columns are unknown. */
   SAMPLE_ROWS: 5,
+
+  /**
+   * Fase 5 · F2b — minimum estimated rows before a full_sync tries the parallel FAN-OUT
+   * (partition the table into N PK ranges + stage them concurrently). Below this the
+   * sequential single stream is simpler and the fan-out's plan/init overhead isn't worth
+   * it. Env-tunable via `SYNC_FANOUT_MIN_ROWS`. Only applies to iceberg_native,
+   * range-partitionable tables; everything else stays sequential regardless.
+   */
+  FANOUT_MIN_ROWS: (() => {
+    const raw = parseInt(process.env.SYNC_FANOUT_MIN_ROWS || '', 10);
+    return Number.isFinite(raw) && raw > 0 ? raw : 1_000_000;
+  })(),
 };
 
 const ADAPTIVE = {
@@ -267,6 +287,15 @@ export interface StreamRowsConfig {
   /** Target rows per yielded batch (last batch may be smaller). */
   batchSize: number;
   customQuery?: string;
+  /**
+   * Fase 5 — fan-out partition bounds over the cursor column: the half-open interval
+   * [partitionLo, partitionHi). When set, streamRows reads ONLY rows in this range so N
+   * workers can read disjoint slices of one table in parallel. `null` on either side =
+   * unbounded on that side (the first/last partition). Adapters that don't implement
+   * range reads ignore these and stream the whole table (no regression).
+   */
+  partitionLo?: string | number | null;
+  partitionHi?: string | number | null;
 }
 
 export interface ConnectionCredentials {
@@ -543,6 +572,24 @@ export abstract class BaseDatabaseAdapter {
     return { strategy: 'full_scan', reason: 'fallback' };
   }
 
+  /**
+   * Fase 5 — fan-out. Split a table into up to `targetPartitions` disjoint ranges over a
+   * numeric cursor (the PK) so a single full_sync can be read + staged by N workers in
+   * parallel (the Snowflake/Spark "partitioned read" pattern). Each partition carries a
+   * reserved __row_index base so the coordinated add_files keeps per-file ranges disjoint.
+   *
+   * Returns `null` when the source can't be range-partitioned — no numeric PK, too few
+   * rows, or the adapter hasn't implemented it — and the caller falls back to the
+   * sequential single-stream path. DEFAULT: null, so un-migrated adapters (cloud/file/API,
+   * and DB adapters not yet extended) keep working unchanged. Relational adapters override
+   * this; file/blob adapters will partition by object instead (a later phase).
+   */
+  async planPartitions(
+    _table: TableSchema, _targetPartitions: number,
+  ): Promise<PartitionPlan | null> {
+    return null;
+  }
+
   async hasChangesSince(
     _tableName: string, _schema?: string, _timestampColumn?: string, _lastSync?: string
   ): Promise<boolean> {
@@ -780,6 +827,19 @@ export abstract class BasePollingWorker {
       if (Number.isFinite(parsed) && parsed >= 1) return parsed;
     }
     return 5;
+  }
+
+  /**
+   * Fase 5 · F2b — how many partitions a large table's full_sync fans out into (= the
+   * number of concurrent stage POSTs to the ml-runner). Default 8 ≈ the ml-runner's
+   * max_concurrent_ingest, so a single big sync saturates the ingest admission pool
+   * without starving other datasets. Set to 1 (or `SYNC_FANOUT_PARTITIONS=1`) to disable
+   * the fan-out entirely and keep the sequential path.
+   */
+  get fanoutPartitions(): number {
+    const raw = parseInt(process.env.SYNC_FANOUT_PARTITIONS || '', 10);
+    if (Number.isFinite(raw) && raw >= 1) return raw;
+    return 8;
   }
 
   constructor() {
@@ -1273,6 +1333,119 @@ export abstract class BasePollingWorker {
         );
 
         const schema = this.columnsToSchema(tableInfo.columns);
+
+        // ══════════════════════════════════════════════════════════════════
+        // Fase 5 · F2b — FAN-OUT fast path
+        //
+        // For a LARGE table that writes iceberg_native, split it into N PK ranges and
+        // stage them to R2 in PARALLEL (init once → N concurrent stage POSTs → ONE
+        // add_files snapshot) — this is what turns a 500M-row full_sync from one
+        // sequential stream into an N-way parallel load. Falls through to the sequential
+        // stream below when: fan-out disabled (SYNC_FANOUT_PARTITIONS=1), table too small
+        // (< FANOUT_MIN_ROWS), resuming a prior sequential checkpoint, the dataset writes
+        // Postgres (pipeline-input pin), or the source can't be range-partitioned
+        // (planPartitions → null, e.g. no numeric PK).
+        // ══════════════════════════════════════════════════════════════════
+        const fanoutN = this.fanoutPartitions;
+        if (
+          fanoutN > 1 &&
+          tableInfo.estimatedRows >= LIMITS.FANOUT_MIN_ROWS &&
+          !resumedFromCheckpoint
+        ) {
+          const resolved = await writer.resolveDatasetSink(
+            tableInfo.tableName,
+            schema,
+            'REPLACE',
+            tableInfo.foreignKeys,
+          );
+          if (resolved && resolved.sink.sink === 'iceberg') {
+            const plan = await this.adapter.planPartitions(tableInfo, fanoutN);
+            if (plan) {
+              const syncRunId = crypto.randomUUID();
+              const manifestCtx = {
+                syncRunId,
+                datasetId: resolved.datasetId,
+                workspaceId: resolved.workspaceId,
+                writeMode: 'replace' as const,
+              };
+              workerLogger.info(
+                {
+                  tableName: tableInfo.tableName,
+                  datasetId: resolved.datasetId,
+                  partitions: plan.partitions.length,
+                  concurrency: fanoutN,
+                  syncRunId,
+                },
+                `🪂 [${this.serviceType}] FAN-OUT ${tableInfo.tableName}: ${plan.partitions.length} partitions → R2 (parallel stage → one snapshot)`,
+              );
+              try {
+                const res = await writeIcebergNativeFanout({
+                  datasetId: resolved.datasetId,
+                  workspaceId: resolved.workspaceId,
+                  columns: schema,
+                  foreignKeys: tableInfo.foreignKeys as unknown as
+                    | Array<Record<string, unknown>>
+                    | undefined,
+                  source: this.adapter,
+                  plan,
+                  tableName: tableInfo.tableName,
+                  tableSchema: tableInfo.schema,
+                  batchSize: LIMITS.FETCH_BATCH_SIZE,
+                  concurrency: fanoutN,
+                  writeMode: 'replace',
+                  metadata: {
+                    job_type: 'full_sync',
+                    service: this.serviceType,
+                    sync_run_id: syncRunId,
+                    fanout_partitions: plan.partitions.length,
+                  },
+                  onInit: (init) => insertPartitionPlan(manifestCtx, plan, init.startOffset),
+                  onPartitionStaged: (o) => markPartitionStaged(syncRunId, o),
+                });
+                await markPartitionsCommitted(syncRunId);
+
+                const durationMs = Date.now() - tableStartedAt;
+                workerLogger.info(
+                  {
+                    tableName: tableInfo.tableName,
+                    datasetId: resolved.datasetId,
+                    rows: res.rows,
+                    snapshot: res.snapshotId,
+                    partitions: plan.partitions.length,
+                    durationMs,
+                  },
+                  `✅ [${this.serviceType}] FAN-OUT ${tableInfo.tableName} → ${res.rows} rows via ${plan.partitions.length} partitions → snapshot ${res.snapshotId} (${durationMs}ms). dataset_rows SKIPPED; Postgres holds metadata only.`,
+                );
+                progress.completed++;
+                await job.updateProgress(
+                  Math.floor((progress.completed / tablesToSync.length) * 100),
+                );
+                return {
+                  tableName: tableInfo.tableName,
+                  rowsIngested: res.rows,
+                  durationMs,
+                };
+              } catch (fanoutErr: any) {
+                // Fan-out aborted after per-partition retries. Flag the run's partitions
+                // 'failed' (staged Parquet → orphan-GC candidates) and rethrow so
+                // processWithConcurrency counts this table as failed. NO partial snapshot
+                // was committed; a re-run starts fresh (init=replace) → correct, not
+                // corrupt. writeIcebergNativeFanout already marked the dataset errored.
+                await markRunFailed(syncRunId, fanoutErr?.message);
+                workerLogger.error(
+                  {
+                    tableName: tableInfo.tableName,
+                    datasetId: resolved.datasetId,
+                    syncRunId,
+                    error: fanoutErr?.message,
+                  },
+                  `❌ [${this.serviceType}] FAN-OUT ${tableInfo.tableName} aborted — run marked failed, NO partial snapshot (a re-run starts fresh).`,
+                );
+                throw fanoutErr;
+              }
+            }
+          }
+        }
 
         // ── v7.0: Streaming fetch → streaming write ──
         // Camino Z + Capa 2 + Sub-fase B:

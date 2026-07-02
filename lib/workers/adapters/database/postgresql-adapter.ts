@@ -83,6 +83,10 @@ import {
   RowBatch,
   StreamRowsConfig,
 } from '@/lib/workers/polling/base-polling-worker';
+import {
+  PartitionPlan,
+  planNumericPartitions,
+} from '@/lib/workers/polling/partition-plan';
 import { workerLogger } from '@/lib/logger';
 import QueryStream from 'pg-query-stream';
 
@@ -589,6 +593,65 @@ export class PostgreSQLAdapter extends BaseDatabaseAdapter {
   }
 
   // ──────────────────────────────────────────────────────────────────────────
+  // FASE 5 — FAN-OUT partition planning
+  // ──────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Split a table into disjoint numeric-PK ranges for the parallel fan-out full_sync.
+   * Reads min/max of the PK (an index-only aggregate, cheap even on huge tables) and
+   * hands them to the pure `planNumericPartitions`. Each partition is later read via
+   * `streamRows` with `partitionLo`/`partitionHi` set.
+   *
+   * Deliberately partitions on the numeric PK even when the table also has a timestamp
+   * column (integer ranges split cleanly + cover the whole table; timestamp partitioning
+   * is a follow-up). No numeric PK, too few rows, or a failed min/max → null → the caller
+   * streams the table sequentially (no regression).
+   */
+  async planPartitions(
+    table: TableSchema,
+    targetPartitions: number,
+  ): Promise<PartitionPlan | null> {
+    this.assertConnected();
+    if (targetPartitions <= 1) return null;
+    if (!table.hasSequenceColumn || !table.suggestedSequenceColumn) return null;
+
+    const col = table.suggestedSequenceColumn;
+    const schema = table.schema || this.targetSchema;
+    const qt = `"${schema}"."${table.tableName}"`;
+
+    let lo: number;
+    let hi: number;
+    try {
+      const r = await this.pool.query(
+        `SELECT min("${col}") AS lo, max("${col}") AS hi FROM ${qt}`,
+      );
+      lo = Number(r.rows[0]?.lo);
+      hi = Number(r.rows[0]?.hi);
+    } catch (err: any) {
+      workerLogger.warn(
+        { table: table.tableName, column: col, error: err.message },
+        `⚠️ [PostgreSQL] planPartitions min/max failed — falling back to sequential`,
+      );
+      return null;
+    }
+
+    const partitions = planNumericPartitions(col, lo, hi, targetPartitions);
+    if (!partitions) return null;
+
+    workerLogger.info(
+      {
+        table: table.tableName,
+        column: col,
+        min: lo,
+        max: hi,
+        partitions: partitions.length,
+      },
+      `🪓 [PostgreSQL] planPartitions ${table.tableName}: ${partitions.length} ranges over ${col} [${lo}, ${hi}]`,
+    );
+    return { cursorColumn: col, strategy: 'sequence', partitions };
+  }
+
+  // ──────────────────────────────────────────────────────────────────────────
   // CAPA 2 — NATIVE STREAMING via pg-query-stream (server-side cursor)
   // ──────────────────────────────────────────────────────────────────────────
 
@@ -686,22 +749,33 @@ export class PostgreSQLAdapter extends BaseDatabaseAdapter {
             throw new Error('sequenceColumn required for sequence strategy');
           }
           cursorColumn = config.sequenceColumn;
-          if (config.lastValue) {
-            query = `
-              SELECT * FROM "${schema}"."${config.tableName}"
-              WHERE "${cursorColumn}" > $1
-              ORDER BY "${cursorColumn}" ASC
-              LIMIT $2
-            `;
-            params = [config.lastValue, maxRows];
-          } else {
-            query = `
-              SELECT * FROM "${schema}"."${config.tableName}"
-              ORDER BY "${cursorColumn}" ASC
-              LIMIT $1
-            `;
-            params = [maxRows];
+          // Dynamic predicates so one builder covers BOTH the sequential read and the
+          // Fase-5 fan-out slice [partitionLo, partitionHi). Equivalent to the old
+          // if/else when no partition bounds are set:
+          //   • low bound: resume cursor (> lastValue) wins; else partition low (>=).
+          //   • high bound: partition upper (exclusive), only on a fan-out slice.
+          const preds: string[] = [];
+          const ps: any[] = [];
+          if (config.lastValue != null) {
+            preds.push(`"${cursorColumn}" > $${ps.length + 1}`);
+            ps.push(config.lastValue);
+          } else if (config.partitionLo != null) {
+            preds.push(`"${cursorColumn}" >= $${ps.length + 1}`);
+            ps.push(config.partitionLo);
           }
+          if (config.partitionHi != null) {
+            preds.push(`"${cursorColumn}" < $${ps.length + 1}`);
+            ps.push(config.partitionHi);
+          }
+          const where = preds.length ? `WHERE ${preds.join(' AND ')}` : '';
+          query = `
+            SELECT * FROM "${schema}"."${config.tableName}"
+            ${where}
+            ORDER BY "${cursorColumn}" ASC
+            LIMIT $${ps.length + 1}
+          `;
+          ps.push(maxRows);
+          params = ps;
           break;
         }
 

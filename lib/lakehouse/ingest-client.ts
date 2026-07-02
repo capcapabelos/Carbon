@@ -7,7 +7,11 @@
 // like the read path and the Stage 0a sync-worker.
 //
 // The body is a streamed ReadableStream so a multi-million-row sync never holds the
-// whole dataset in Node's memory (the bound is one row at a time on this side).
+// whole dataset in Node's memory (the bound is one row at a time on this side). The
+// long-lived transport (undici Agent with disabled timeouts) lives in runner-fetch.ts,
+// shared with the fan-out client.
+
+import { buildNdjsonBody, longLivedFetch, runnerConfig } from './runner-fetch';
 
 export interface IcebergIngestField {
   name: string;
@@ -34,77 +38,9 @@ export interface IcebergIngestOptions {
   signal?: AbortSignal;
 }
 
-function runnerConfig(): { url: string; token: string } {
-  const url = process.env.ML_RUNNER_URL;
-  const token = process.env.ML_RUNNER_TOKEN;
-  if (!url) throw new Error('ML_RUNNER_URL not set — cannot reach the lakehouse writer');
-  if (!token) throw new Error('ML_RUNNER_TOKEN not set');
-  return { url: url.endsWith('/') ? url.slice(0, -1) : url, token };
-}
-
-function intEnv(name: string, fallback: number): number {
-  const raw = parseInt(process.env[name] || '', 10);
-  return Number.isFinite(raw) && raw >= 0 ? raw : fallback;
-}
-
-// ── Long-ingest transport (Fase 4) ─────────────────────────────────────────
-// A 500M-row full_sync streams one HTTP request body for a long time, and the
-// ml-runner only sends its JSON response AFTER the final add_files commit. Node's
-// global fetch (undici) defaults headersTimeout/bodyTimeout to 300s, so a large
-// ingest gets aborted with UND_ERR_HEADERS_TIMEOUT / UND_ERR_BODY_TIMEOUT well
-// before it finishes. We resolve undici's OWN fetch + Agent (the same undici
-// instance — passing a dispatcher built from a *different* undici copy to Node's
-// bundled fetch is not reliable) and disable those timeouts (0 = off). The
-// per-connection connectTimeout stays finite so a dead host still fails fast.
-//
-// If undici can't be imported (unexpected on Node 18+), we fall back to the global
-// fetch with default timeouts — correct for small ingests, and better than failing
-// to send at all. Set LAKEHOUSE_INGEST_HEADERS_TIMEOUT_MS / _BODY_TIMEOUT_MS to a
-// positive value to re-impose a ceiling.
-type IngestTransport = { fetchImpl: typeof fetch; dispatcher?: unknown };
-let _transport: IngestTransport | undefined;
-
-async function ingestTransport(): Promise<IngestTransport> {
-  if (_transport !== undefined) return _transport;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const undici: any = await import('undici');
-    const dispatcher = new undici.Agent({
-      headersTimeout: intEnv('LAKEHOUSE_INGEST_HEADERS_TIMEOUT_MS', 0),
-      bodyTimeout: intEnv('LAKEHOUSE_INGEST_BODY_TIMEOUT_MS', 0),
-      connect: { timeout: intEnv('LAKEHOUSE_INGEST_CONNECT_TIMEOUT_MS', 30_000) },
-    });
-    _transport = { fetchImpl: undici.fetch as typeof fetch, dispatcher };
-  } catch {
-    _transport = { fetchImpl: fetch };
-  }
-  return _transport;
-}
-
-/**
- * Build the NDJSON request body: the first line is the meta envelope
- * {dataset_id, namespace, schema, write_mode}, then one JSON row per line.
- * Streamed so the dataset is never fully realized in memory on this side.
- */
-export function buildIngestBody(
-  meta: Record<string, unknown>,
-  rows: AsyncIterable<Record<string, unknown>>,
-): ReadableStream<Uint8Array> {
-  const enc = new TextEncoder();
-  return new ReadableStream<Uint8Array>({
-    async start(controller) {
-      try {
-        controller.enqueue(enc.encode(JSON.stringify(meta) + '\n'));
-        for await (const row of rows) {
-          controller.enqueue(enc.encode(JSON.stringify(row) + '\n'));
-        }
-        controller.close();
-      } catch (err) {
-        controller.error(err);
-      }
-    },
-  });
-}
+/** @deprecated use `buildNdjsonBody` from runner-fetch. Kept as a named re-export for
+ *  backward compatibility with any importer of the old symbol. */
+export const buildIngestBody = buildNdjsonBody;
 
 /**
  * Write a dataset snapshot straight to the Iceberg lakehouse. Throws on a non-2xx
@@ -126,18 +62,14 @@ export async function ingestDatasetToIceberg(
     primary_key: opts.primaryKey ?? null,
   };
 
-  const { fetchImpl, dispatcher } = await ingestTransport();
-  const res = await fetchImpl(`${url}/lakehouse/ingest`, {
+  const res = await longLivedFetch(`${url}/lakehouse/ingest`, {
     method: 'POST',
     headers: { 'content-type': 'application/x-ndjson', authorization: `Bearer ${token}` },
-    body: buildIngestBody(meta, rows),
+    body: buildNdjsonBody(meta, rows),
     signal: opts.signal,
     // Streaming request bodies require half-duplex; not yet in the DOM RequestInit type.
     duplex: 'half',
-    // undici Agent with disabled headers/body timeouts (long-ingest transport).
-    // Absent when we fell back to the global fetch — the cast tolerates both.
-    ...(dispatcher ? { dispatcher } : {}),
-  } as RequestInit & { duplex: 'half'; dispatcher?: unknown });
+  });
 
   if (!res.ok) {
     const body = await res.text().catch(() => '');

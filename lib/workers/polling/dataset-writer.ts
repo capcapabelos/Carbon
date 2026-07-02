@@ -1049,6 +1049,37 @@ export class DatasetWriter {
   }
 
   // ============================================================================
+  // FAN-OUT SUPPORT (Fase 5 · F2b)
+  // ============================================================================
+
+  /**
+   * Resolve a table's dataset + workspace + write-sink UP FRONT, before any stream is
+   * built, so the caller (handleFullSync) can decide whether this table writes
+   * iceberg_native (→ partitionable fan-out) or Postgres (→ sequential single stream).
+   * Reuses findOrCreateDataset (the prewarm cache already holds the row) +
+   * resolveDatasetRowSink exactly as writeDatasetStreaming does internally. Returns null
+   * when there's no output folder. Called only for large fan-out CANDIDATE tables, so the
+   * extra flag read stays off the small-table hot path.
+   */
+  async resolveDatasetSink(
+    datasetName: string,
+    columns: ColumnSchema[],
+    mode: WriteMode,
+    foreignKeys?: DatasetForeignKey[],
+  ): Promise<{ datasetId: string; workspaceId: string | null; sink: DatasetRowSink } | null> {
+    if (!this.hasOutputFolder) return null;
+    const dataset = await this.findOrCreateDataset(datasetName, columns, undefined, 'table', foreignKeys);
+    let workspaceId: string | null = null;
+    try {
+      workspaceId = await this.ensureWorkspaceId();
+    } catch {
+      /* metadata-only: leave null, the flag still resolves at global/dataset scope */
+    }
+    const sink = await resolveDatasetRowSink(writerIdForWriteMode(mode), dataset.id, { workspaceId });
+    return { datasetId: dataset.id, workspaceId, sink };
+  }
+
+  // ============================================================================
   // TRANSACTION MANAGEMENT
   //
   // Uses supabaseAdmin (PostgREST) — transactions are lightweight metadata ops.

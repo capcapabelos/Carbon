@@ -26,7 +26,12 @@ from ..config import get_settings
 from ..lakehouse.bench_service import run_bench
 from ..lakehouse.checksum_service import compute_checksum
 from ..lakehouse.health import check_health
-from ..lakehouse.ingest_service import run_lakehouse_ingest
+from ..lakehouse.ingest_service import (
+    commit_lakehouse_files,
+    init_native_table,
+    run_lakehouse_ingest,
+    stage_lakehouse_parquet,
+)
 from ..lakehouse.register_service import register_all
 from ..lakehouse.read_service import (
     aggregate_distinct_values,
@@ -229,6 +234,153 @@ async def post_lakehouse_ingest(request: Request) -> dict:
         "location": result.location,
         "size_bytes": result.size_bytes,
     }
+
+
+# ── Fan-out endpoints (Fase 5) ──────────────────────────────────────────────
+#
+# A single logical full_sync is parallelized across N partition workers:
+#   1. /lakehouse/table/init — the coordinator creates the fresh table ONCE.
+#   2. /lakehouse/stage       — N workers stream their partition's rows to Parquet on R2
+#      concurrently, each with a RESERVED __row_index base (no commit).
+#   3. /lakehouse/commit      — the coordinator registers EVERY file in one add_files
+#      snapshot.
+# Cross-request atomicity (one flow per dataset, abort/retry, orphan GC) is the
+# coordinator's job (Node side, later phase) — these endpoints are the executors.
+
+
+class LakehouseInitRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    dataset_id: str
+    namespace: str = "datasets"
+    columns: list[LakehouseField] = Field(alias="schema", min_length=1)
+    write_mode: Literal["replace", "append"] = "replace"
+
+
+class LakehouseInitResponse(BaseModel):
+    identifier: str
+    location: str
+    start_offset: int
+
+
+class LakehouseCommitRequest(BaseModel):
+    dataset_id: str
+    namespace: str = "datasets"
+    paths: list[str]
+    # Expected table total-records AFTER this commit (start offset + all staged rows).
+    expected_total: int
+    size_bytes: int = 0
+
+
+@router.post(
+    "/lakehouse/table/init",
+    dependencies=[Depends(require_token)],
+    response_model=LakehouseInitResponse,
+)
+async def post_lakehouse_table_init(
+    body: LakehouseInitRequest, request: Request
+) -> LakehouseInitResponse:
+    """Create the iceberg-native table ONCE before fanning out. replace = drop+create
+    fresh; append = load existing. Returns the table location + base __row_index. The
+    coordinator MUST call this exactly once before any /lakehouse/stage."""
+    executor = getattr(request.app.state, "ingest_executor", None)
+    fields = [c.model_dump() for c in body.columns]
+    try:
+        res = await init_native_table(
+            body.namespace, body.dataset_id, fields, body.write_mode, executor=executor
+        )
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err)) from err
+    except Exception as err:  # noqa: BLE001 — clean 500 to the caller
+        logger.exception("lakehouse table init failed", extra={"dataset_id": body.dataset_id})
+        raise HTTPException(status_code=500, detail=f"lakehouse_init_failed: {err}") from err
+    return LakehouseInitResponse(
+        identifier=res.identifier, location=res.location, start_offset=res.start_offset
+    )
+
+
+@router.post("/lakehouse/stage", dependencies=[Depends(require_token)])
+async def post_lakehouse_stage(request: Request) -> dict:
+    """Stage ONE partition's rows as Parquet files on R2 — NO commit. Body is NDJSON:
+    the FIRST line is meta {dataset_id, namespace?, schema, row_index_base?}, then one
+    row per line. Returns {paths, rows, size_bytes, row_index_start, row_index_end}.
+
+    Goes through G2 admission (bounds peak RAM) but deliberately NOT the per-dataset G3
+    lock that /lakehouse/ingest holds: N partitions of the SAME dataset must stage
+    CONCURRENTLY (that is the fan-out). Safe because init already created the table and
+    stage mutates no catalog metadata (it only PUTs uniquely-named data files)."""
+    line_iter = _aiter_ndjson(request.stream())
+    try:
+        first = await line_iter.__anext__()
+    except StopAsyncIteration:
+        raise HTTPException(status_code=400, detail="empty body (expected NDJSON meta line)")
+    try:
+        meta = json.loads(first)
+    except json.JSONDecodeError as err:
+        raise HTTPException(status_code=400, detail=f"bad meta line: {err}") from err
+
+    dataset_id = meta.get("dataset_id")
+    fields = meta.get("schema")
+    if not dataset_id or not fields:
+        raise HTTPException(status_code=400, detail="meta requires dataset_id + schema")
+    namespace = meta.get("namespace", "datasets")
+    row_index_base = int(meta.get("row_index_base", 0))
+
+    async def _rows() -> AsyncIterator[dict]:
+        async for line in line_iter:
+            if line.strip():
+                yield json.loads(line)
+
+    executor = getattr(request.app.state, "ingest_executor", None)
+    async with _ingest_admission(request):
+        try:
+            res = await stage_lakehouse_parquet(
+                namespace, dataset_id, fields, _rows(),
+                row_index_base=row_index_base, executor=executor,
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err)) from err
+        except Exception as err:  # noqa: BLE001 — clean 500 to the caller
+            logger.exception("lakehouse stage failed", extra={"dataset_id": dataset_id})
+            raise HTTPException(status_code=500, detail=f"lakehouse_stage_failed: {err}") from err
+
+    return {
+        "paths": res.paths,
+        "rows": res.rows,
+        "size_bytes": res.size_bytes,
+        "row_index_start": res.row_index_start,
+        "row_index_end": res.row_index_end,
+    }
+
+
+@router.post(
+    "/lakehouse/commit",
+    dependencies=[Depends(require_token)],
+    response_model=LakehouseSyncResponse,
+)
+async def post_lakehouse_commit(
+    body: LakehouseCommitRequest, request: Request
+) -> LakehouseSyncResponse:
+    """Register every partition's staged Parquet paths in ONE add_files snapshot. Fails
+    loud (500) on a partial-write mismatch (snapshot total-records != expected_total)."""
+    executor = getattr(request.app.state, "ingest_executor", None)
+    try:
+        res = await commit_lakehouse_files(
+            body.namespace, body.dataset_id, body.paths,
+            body.expected_total, body.size_bytes, executor=executor,
+        )
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err)) from err
+    except Exception as err:  # noqa: BLE001 — clean 500 to the caller
+        logger.exception("lakehouse commit failed", extra={"dataset_id": body.dataset_id})
+        raise HTTPException(status_code=500, detail=f"lakehouse_commit_failed: {err}") from err
+    return LakehouseSyncResponse(
+        identifier=res.identifier,
+        rows=res.rows,
+        snapshot_id=res.snapshot_id,
+        location=res.location,
+        size_bytes=res.size_bytes,
+    )
 
 
 @router.get("/lakehouse/health", dependencies=[Depends(require_token)])

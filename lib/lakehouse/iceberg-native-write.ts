@@ -1,27 +1,37 @@
 // lib/lakehouse/iceberg-native-write.ts
 //
-// Stage 0c · P2 — the iceberg-native write orchestration shared by all three
-// oleada-1 sinks (DatasetWriter full_sync, ingest API, parse). It writes a
-// dataset snapshot straight to the lakehouse and keeps ONLY the control plane in
-// Postgres — dataset_rows is never touched:
+// Stage 0c · P2 — the iceberg-native write orchestration shared by all the oleada-1
+// sinks (DatasetWriter full_sync, ingest API, parse). It writes a dataset snapshot
+// straight to the lakehouse and keeps ONLY the control plane in Postgres — dataset_rows
+// is never touched:
 //
-//   1. open a dataset_transactions ledger row (so the freshness oracle + canary
-//      see a committed txn for this dataset)
-//   2. stream the rows to ml-runner POST /lakehouse/ingest (the snapshot)
+//   1. open a dataset_transactions ledger row (so the freshness oracle + canary see a
+//      committed txn for this dataset)
+//   2. write the snapshot (DATA plane) — either the single streamed POST
+//      (ingestDatasetToIceberg) or, for a large table, the parallel FAN-OUT
+//      (runPartitionedSync: init once → N staged partitions → one add_files commit)
 //   3. commit the ledger txn
-//   4. record the snapshot in iceberg_sync_log as 'succeeded' — this is what makes
-//      the Stage 0b read-seam oracle report the dataset caught-up, reusing all of
-//      0b's machinery with zero new freshness code
-//   5. update datasets stats (row_count, schema, size) — no dataset_rows write
+//   4. record the snapshot in iceberg_sync_log as 'succeeded' — this is what makes the
+//      Stage 0b read-seam oracle report the dataset caught-up
+//   5. update datasets stats (row_count, schema, size, FKs, schema version) — no
+//      dataset_rows write
 //
-// The async poller MUST skip iceberg_native datasets (write-router doc 04 §3,
-// enforced in sync-poller.ts), otherwise it would re-mirror this committed txn by
-// reading the now-empty dataset_rows and overwrite the snapshot with zero rows.
+// Fase 5 — the control plane (steps 1, 3, 4, 5) is factored into `withNativeControlPlane`
+// so the single-POST path and the fan-out path share it EXACTLY; only the step-2 data
+// plane differs. The async poller MUST skip iceberg_native datasets (enforced in
+// sync-poller.ts) or it would re-mirror this committed txn and overwrite the snapshot.
 
 import supabaseAdmin from '@/lib/db/client';
 import { resolveIcebergSchema } from '@/lib/types/iceberg-types';
 import { carryOverPrimaryKey, ensurePrimaryKey } from '@/lib/schema/detectPrimaryKey';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
+import {
+  runPartitionedSync,
+  type FanoutHooks,
+  type PartitionStreamSource,
+} from '@/lib/workers/polling/fanout-orchestrator';
+import type { PartitionPlan } from '@/lib/workers/polling/partition-plan';
+import type { IcebergIngestField } from './ingest-client';
 import { ingestDatasetToIceberg } from './ingest-client';
 
 export interface NativeWriteColumns {
@@ -39,29 +49,64 @@ export interface NativeWriteResult {
   identifier: string;
 }
 
-export interface NativeWriteOptions {
+/** The control-plane inputs shared by every native write (single-POST or fan-out). */
+export interface NativeControlPlaneOptions {
   datasetId: string;
   workspaceId: string | null;
   /** The dataset's column schema (BASE types); resolved to Iceberg types here. */
   columns: NativeWriteColumns[];
-  /** The rows to write (the JSONB `data` payloads). row_index is stamped server-side. */
-  rows: AsyncIterable<Record<string, unknown>>;
-  /** 'replace' = full overwrite snapshot (full_sync); 'upsert' = merge the delta by
-   *  the dataset PRIMARY KEY (incremental_sync); 'append' = append a batch (CDC
-   *  changelog). Defaults to 'replace'. */
+  /** 'replace' = full overwrite snapshot; 'upsert' = merge by PK; 'append' = append. */
   writeMode?: 'replace' | 'upsert' | 'append';
   namespace?: string;
   metadata?: Record<string, unknown>;
-  /** Foreign-key metadata to refresh on `datasets.foreign_keys`. Same contract as
-   *  DatasetWriter.updateDatasetStats: undefined → leave unchanged, [] → clear,
-   *  [...] → overwrite. Opaque JSON here (persisted as-is). */
+  /** Foreign-key metadata to refresh on `datasets.foreign_keys`. undefined → leave
+   *  unchanged, [] → clear, [...] → overwrite. Opaque JSON (persisted as-is). */
   foreignKeys?: Array<Record<string, unknown>>;
 }
 
-export async function writeIcebergNativeSnapshot(
-  opts: NativeWriteOptions,
+export interface NativeWriteOptions extends NativeControlPlaneOptions {
+  /** The rows to write (the JSONB `data` payloads). row_index is stamped server-side. */
+  rows: AsyncIterable<Record<string, unknown>>;
+}
+
+export interface NativeFanoutOptions extends NativeControlPlaneOptions {
+  /** Fan-out is a full snapshot (replace) or an append — never upsert. */
+  writeMode?: 'replace' | 'append';
+  /** The streaming source (the DB adapter) read partition-by-partition. */
+  source: PartitionStreamSource;
+  /** The partition plan (from adapter.planPartitions). */
+  plan: PartitionPlan;
+  tableName: string;
+  tableSchema?: string;
+  /** Rows per source-cursor batch. */
+  batchSize: number;
+  /** Max partitions staged concurrently (→ concurrent POSTs to the ml-runner). */
+  concurrency: number;
+  /** Manifest side-channel hooks (persist plan on init, mark staged per partition). */
+  onInit?: FanoutHooks['onInit'];
+  onPartitionStaged?: FanoutHooks['onPartitionStaged'];
+}
+
+/** What the data-plane step reports back to the control plane. */
+interface NativeIngestOutcome {
+  rows: number;
+  snapshotId: number | null;
+  sizeBytes: number;
+  identifier: string;
+}
+
+/**
+ * Run the native write control plane around a pluggable data-plane `ingest` step:
+ * open the ledger → ingest → commit the ledger + iceberg_sync_log + dataset stats +
+ * schema version. On any error the ledger txn is aborted and the error rethrown
+ * (fail-loud; no Postgres fallback — split-brain avoidance). Keep the stats block in
+ * sync with dataset-writer.ts:updateDatasetStats.
+ */
+async function withNativeControlPlane(
+  opts: NativeControlPlaneOptions,
+  ingest: (fields: IcebergIngestField[], primaryKey: string[]) => Promise<NativeIngestOutcome>,
 ): Promise<NativeWriteResult> {
-  const { datasetId, workspaceId, columns, rows } = opts;
+  const { datasetId, workspaceId, columns } = opts;
   const writeMode = opts.writeMode ?? 'replace';
   const fields = resolveIcebergSchema(columns);
   const primaryKey = columns.filter((c) => c.isPrimaryKey).map((c) => c.name);
@@ -71,8 +116,8 @@ export async function writeIcebergNativeSnapshot(
     );
   }
 
-  // 1. Open the ledger transaction (control plane stays in Postgres). upsert and
-  //    append are incremental changes (APPEND-class); a replace is a full SNAPSHOT.
+  // 1. Open the ledger transaction (control plane stays in Postgres). upsert and append
+  //    are incremental changes (APPEND-class); a replace is a full SNAPSHOT.
   const { data: txn, error: txnErr } = await supabaseAdmin
     .from('dataset_transactions')
     .insert({
@@ -89,12 +134,8 @@ export async function writeIcebergNativeSnapshot(
   const txnId = txn.id as string;
 
   try {
-    // 2. Stream the rows straight to the lakehouse — dataset_rows is NOT touched.
-    const result = await ingestDatasetToIceberg(datasetId, fields, rows, {
-      namespace: opts.namespace,
-      writeMode,
-      primaryKey,
-    });
+    // 2. DATA plane — write the snapshot. dataset_rows is NOT touched.
+    const result = await ingest(fields, primaryKey);
 
     const now = new Date().toISOString();
 
@@ -104,7 +145,7 @@ export async function writeIcebergNativeSnapshot(
       .update({
         status: 'committed',
         row_count: result.rows,
-        size_bytes: result.size_bytes,
+        size_bytes: result.sizeBytes,
         committed_at: now,
       })
       .eq('id', txnId);
@@ -116,9 +157,9 @@ export async function writeIcebergNativeSnapshot(
       workspace_id: workspaceId,
       status: 'succeeded',
       iceberg_table: result.identifier,
-      iceberg_snapshot_id: result.snapshot_id,
+      iceberg_snapshot_id: result.snapshotId,
       rows: result.rows,
-      size_bytes: result.size_bytes,
+      size_bytes: result.sizeBytes,
       // Fase 2: native writes always carry the __row_index/__row_id identity cols.
       has_identity: true,
       started_at: now,
@@ -127,14 +168,12 @@ export async function writeIcebergNativeSnapshot(
 
     // 5. Update dataset stats — mirrors DatasetWriter.updateDatasetStats so the native
     //    path preserves the SAME control-plane side effects as the PG path: PK
-    //    reconciliation, foreign_keys refresh, and schema versioning. (Keep in sync
-    //    with dataset-writer.ts:updateDatasetStats.)
+    //    reconciliation, foreign_keys refresh, and schema versioning.
     //
     //    PK invariant: the row-inference sync paths (incremental_poll, schemaless
     //    initial_load) build columns via inferType() with NO isPrimaryKey; persisting
     //    them raw would wipe a PK the dataset already established at full discovery.
     //    Prefer the already-persisted PK (carryOver), else the heuristic (ensure).
-    //    No-op for discovery-backed writes (columns already carry isPrimaryKey).
     let schemaCols: NativeWriteColumns[] = columns;
     if (!schemaCols.some((c) => c.isPrimaryKey === true)) {
       const existing = await readPersistedSchema(datasetId);
@@ -143,7 +182,7 @@ export async function writeIcebergNativeSnapshot(
 
     const updatePayload: Record<string, unknown> = {
       row_count: result.rows,
-      size_bytes: result.size_bytes,
+      size_bytes: result.sizeBytes,
       column_count: schemaCols.length,
       schema: schemaCols,
       last_sync_at: now,
@@ -172,8 +211,8 @@ export async function writeIcebergNativeSnapshot(
     return {
       transactionId: txnId,
       rows: result.rows,
-      snapshotId: result.snapshot_id,
-      sizeBytes: result.size_bytes,
+      snapshotId: result.snapshotId,
+      sizeBytes: result.sizeBytes,
       identifier: result.identifier,
     };
   } catch (err: any) {
@@ -182,6 +221,72 @@ export async function writeIcebergNativeSnapshot(
       .update({ status: 'aborted' })
       .eq('id', txnId)
       .then(() => {}, () => {}); // fire-and-forget — don't mask the original error
+    throw err;
+  }
+}
+
+/**
+ * Single-POST native write: stream the whole dataset to the lakehouse in one request.
+ * The workhorse for small/medium datasets and the non-partitionable sources.
+ */
+export async function writeIcebergNativeSnapshot(
+  opts: NativeWriteOptions,
+): Promise<NativeWriteResult> {
+  return withNativeControlPlane(opts, (fields, primaryKey) =>
+    ingestDatasetToIceberg(opts.datasetId, fields, opts.rows, {
+      namespace: opts.namespace,
+      writeMode: opts.writeMode ?? 'replace',
+      primaryKey,
+    }).then((r) => ({
+      rows: r.rows,
+      snapshotId: r.snapshot_id,
+      sizeBytes: r.size_bytes,
+      identifier: r.identifier,
+    })),
+  );
+}
+
+/**
+ * Fan-out native write (Fase 5): read the table's PK ranges in parallel, stage each
+ * partition's Parquet to R2, and register them all in ONE snapshot. Same control plane
+ * as the single-POST path — only the data-plane step differs. writeMode is replace
+ * (full_sync) or append.
+ */
+export async function writeIcebergNativeFanout(
+  opts: NativeFanoutOptions,
+): Promise<NativeWriteResult> {
+  try {
+    return await withNativeControlPlane(opts, async (fields) => {
+      const res = await runPartitionedSync(
+        opts.source,
+        {
+          datasetId: opts.datasetId,
+          namespace: opts.namespace,
+          fields,
+          plan: opts.plan,
+          tableName: opts.tableName,
+          tableSchema: opts.tableSchema,
+          writeMode: opts.writeMode ?? 'replace',
+          batchSize: opts.batchSize,
+          concurrency: opts.concurrency,
+        },
+        { onInit: opts.onInit, onPartitionStaged: opts.onPartitionStaged },
+      );
+      return {
+        rows: res.totalRows,
+        snapshotId: res.commit.snapshotId,
+        sizeBytes: res.totalBytes,
+        identifier: res.commit.identifier,
+      };
+    });
+  } catch (err: any) {
+    // Mark the dataset errored (parity with the sequential native path). The ledger txn
+    // is already aborted inside withNativeControlPlane; no partial snapshot was committed.
+    await supabaseAdmin
+      .from('datasets')
+      .update({ status: 'error', sync_error: err?.message?.substring(0, 500) })
+      .eq('id', opts.datasetId)
+      .then(() => {}, () => {});
     throw err;
   }
 }

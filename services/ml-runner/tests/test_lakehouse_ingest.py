@@ -228,3 +228,116 @@ async def test_ingest_upsert_requires_primary_key():
         await ingest_service.run_lakehouse_ingest(
             "datasets", "d-1", fields, _aiter([]), "upsert", None
         )
+
+
+# ── Fase 5 — fan-out primitives (init / stage / commit) ─────────────────────
+
+
+async def test_fanout_init_stage_commit_single_snapshot(monkeypatch):
+    # The fan-out flow: create the table ONCE (init), then stage two partitions with
+    # DISJOINT reserved __row_index bases (in prod these run concurrently on N workers),
+    # then register EVERY partition's files in ONE add_files snapshot. Validates that
+    # __row_index never overlaps across partitions and that there is exactly one commit.
+    monkeypatch.setattr(ingest_service, "CHUNK_ROWS", 2)
+    _mock_catalog(monkeypatch)
+
+    class FakeTable:
+        def location(self):
+            return "s3://wh/datasets/ds_d1"
+
+    fake_table = FakeTable()
+    chunks: list = []
+    committed: dict = {}
+
+    def fake_open(catalog, namespace, dataset_id, arrow_schema, write_mode):
+        assert write_mode == "replace"
+        return fake_table, 0
+
+    def fake_write_parquet(table, arrow_chunk):
+        assert table is fake_table
+        chunks.append(arrow_chunk)
+        return (f"s3://wh/datasets/ds_d1/data/{len(chunks)}.parquet", arrow_chunk.nbytes)
+
+    def fake_commit(table, paths, dataset_id, identifier, expected_total, size_bytes):
+        committed.update(
+            paths=list(paths), expected_total=expected_total, identifier=identifier
+        )
+        return SyncResult(
+            dataset_id=dataset_id,
+            identifier=identifier,
+            rows=expected_total,
+            snapshot_id=7,
+            location="s3://wh/datasets/ds_d1",
+            size_bytes=size_bytes,
+        )
+
+    monkeypatch.setattr(ingest_service, "open_or_create_native_table", fake_open)
+    monkeypatch.setattr(
+        ingest_service, "_load_existing_table", lambda catalog, identifier: fake_table
+    )
+    monkeypatch.setattr(ingest_service, "write_parquet_chunk", fake_write_parquet)
+    monkeypatch.setattr(ingest_service, "commit_add_files", fake_commit)
+
+    fields = [{"name": "id", "type": "long", "nullable": True}]
+
+    # 1) init once — fresh replace table, base offset 0, location handed back.
+    init = await ingest_service.init_native_table("datasets", "d-1", fields, "replace")
+    assert init.identifier == "datasets.ds_d1"
+    assert init.location == "s3://wh/datasets/ds_d1"
+    assert init.start_offset == 0
+
+    # 2) two partitions stage with DISJOINT bases (0 and 1_000_000).
+    p0 = await ingest_service.stage_lakehouse_parquet(
+        "datasets", "d-1", fields, _aiter([{"id": "0"}, {"id": "1"}]), row_index_base=0
+    )
+    p1 = await ingest_service.stage_lakehouse_parquet(
+        "datasets",
+        "d-1",
+        fields,
+        _aiter([{"id": "2"}, {"id": "3"}, {"id": "4"}]),
+        row_index_base=1_000_000,
+    )
+
+    assert p0.rows == 2 and (p0.row_index_start, p0.row_index_end) == (0, 2)
+    assert p1.rows == 3 and (p1.row_index_start, p1.row_index_end) == (1_000_000, 1_000_003)
+    # chunk-of-2 → partition0 (2 rows) = 1 file, partition1 (3 rows) = 2 files.
+    assert len(p0.paths) == 1 and len(p1.paths) == 2
+
+    # __row_index is stamped from each partition's base and NEVER overlaps across them —
+    # every data file keeps a disjoint, monotonic footer range → keyset pruning intact.
+    all_idx = sorted(v for c in chunks for v in c.column("__row_index").to_pylist())
+    assert all_idx == [0, 1, 1_000_000, 1_000_001, 1_000_002]
+
+    # 3) commit every partition's files in ONE snapshot.
+    all_paths = p0.paths + p1.paths
+    result = await ingest_service.commit_lakehouse_files(
+        "datasets",
+        "d-1",
+        all_paths,
+        expected_total=p0.rows + p1.rows,
+        size_bytes=p0.size_bytes + p1.size_bytes,
+    )
+    assert committed["paths"] == all_paths
+    assert committed["expected_total"] == 5
+    assert committed["identifier"] == "datasets.ds_d1"
+    assert result.rows == 5 and result.snapshot_id == 7
+
+
+async def test_fanout_stage_requires_existing_table(monkeypatch):
+    # stage/commit must fail LOUD if init never ran (table missing) — no silent table
+    # creation on the fan-out path, or concurrent partitions would race to create it.
+    class FakeCatalog:
+        def table_exists(self, identifier):
+            return False
+
+        def load_table(self, identifier):  # pragma: no cover — must not be reached
+            raise AssertionError("should not load a missing table")
+
+    monkeypatch.setattr(ingest_service, "build_catalog", lambda *a, **k: FakeCatalog())
+    monkeypatch.setattr(ingest_service, "catalog_config_from_env", lambda: {})
+
+    fields = [{"name": "id", "type": "long", "nullable": True}]
+    with pytest.raises(ValueError, match="does not exist"):
+        await ingest_service.stage_lakehouse_parquet(
+            "datasets", "d-1", fields, _aiter([{"id": "0"}]), row_index_base=0
+        )

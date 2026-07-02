@@ -42,8 +42,11 @@ describe('resolveDatasetRowSink', () => {
     ).rejects.toThrow(/unknown writerId/);
   });
 
-  it('default (no flags) → pg / postgres sink', async () => {
-    const sink = await resolveDatasetRowSink('sync.full', DS, {}, deps([]));
+  it('default (no flags) on a pg-default writer → pg / postgres sink', async () => {
+    // ingest.stream stays pg (defaultMode + maxMode 'pg'); with no flag it resolves to
+    // the compile-time pg default. (sync.full's default was bumped to iceberg_native in
+    // the Fase-4 "R2 by default" change — covered by the explicit-flag test below.)
+    const sink = await resolveDatasetRowSink('ingest.stream', DS, {}, deps([]));
     expect(sink.mode).toBe('pg');
     expect(sink.sink).toBe('postgres');
     expect(sink.reason).toBe('mode=pg');
@@ -101,10 +104,12 @@ describe('resolveDatasetRowSink', () => {
   });
 
   it('a pg-ceiling writer is CLAMPED to pg even when flagged iceberg_native', async () => {
-    // sync.append (oleada-2 APPEND log/event data) keeps maxMode='pg' — no
-    // iceberg path built for it — so a flag is clamped down to the ceiling.
+    // ingest.stream keeps maxMode='pg' (its open/write/commit protocol has no clean
+    // Iceberg mapping — deferred to Karma), so an iceberg_native flag is clamped down to
+    // the ceiling. (sync.append's ceiling was raised to iceberg_native, so it no longer
+    // clamps — see the cdc.append test below for a raised-ceiling writer.)
     const sink = await resolveDatasetRowSink(
-      'sync.append',
+      'ingest.stream',
       DS,
       {},
       deps([global('iceberg_native')]),
