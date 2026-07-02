@@ -92,8 +92,25 @@ const LIMITS = {
    */
   DEFAULT_ROWS_PER_TABLE: Number.MAX_SAFE_INTEGER,
 
-  /** Batch size for streaming fetch → write cycles. RAM ≈ 1MB per batch. */
-  FETCH_BATCH_SIZE: 500,
+  /**
+   * Rows per streaming-fetch batch. This value is BOTH the source-cursor FETCH
+   * size (the postgres native `streamRows` override passes it to pg-query-stream
+   * as batchSize + highWaterMark → rows pulled per server round-trip) AND the
+   * granularity at which batches are handed to the writer. RAM on this side is
+   * ≈ 2 × batchSize rows (cursor buffer + our accumulator), independent of the
+   * table's total row count.
+   *
+   * Fase 4 — raised 500 → 5000 and made env-tunable (`SYNC_FETCH_BATCH_SIZE`).
+   * The cursor is server-side so each FETCH is cheap (no re-parse/re-plan), but a
+   * 500M-row full_sync at 500/batch is 1,000,000 round-trips whose latency
+   * dominates; at 5000 it's 100,000 (10× fewer). Push higher (10000–20000) for a
+   * fat pipe / narrow rows; lower it for very wide rows to cap RAM. Adapters
+   * without a native streamRows override loop fetchRows() at this size too.
+   */
+  FETCH_BATCH_SIZE: (() => {
+    const raw = parseInt(process.env.SYNC_FETCH_BATCH_SIZE || '', 10);
+    return Number.isFinite(raw) && raw > 0 ? raw : 5000;
+  })(),
 
   /**
    * How far back to look for "recent" rows (days). Used as the DEFAULT for
@@ -1265,6 +1282,23 @@ export abstract class BasePollingWorker {
         //   • Checkpoint hook persists progress every CHECKPOINT_BATCHES batches
         const startsWithFreshnessAnchor =
           resolved.strategy === 'timestamp' && freshnessDateStr !== null && !resumedFromCheckpoint;
+        // Fase 4 footgun guard: a full_sync on a TIMESTAMP-strategy table is
+        // anchored to the freshness window (default 90d), so it fetches ONLY the
+        // last N days — NOT the full history. For a one-shot historical backfill
+        // (e.g. the 500M-row push) this silently drops everything older. Make it
+        // loud so an operator sees the truncation and sets freshnessWindowDays=0.
+        if (startsWithFreshnessAnchor) {
+          workerLogger.warn(
+            {
+              tableName: tableInfo.tableName,
+              strategy: resolved.strategy,
+              cursorColumn: resolved.cursorColumn,
+              freshnessWindowDays,
+              anchorDate: freshnessDateStr,
+            },
+            `⏳ [${this.serviceType}] full_sync of ${tableInfo.tableName} is TIMESTAMP-anchored to the last ${freshnessWindowDays}d (>= ${freshnessDateStr}) — rows OLDER than that are NOT fetched. For a full-history sync set the sync file's metadata.freshnessWindowDays=0.`,
+          );
+        }
         const initialCursor = resumedFromCheckpoint
           ? (checkpoint!.last_value as string | number)
           : (startsWithFreshnessAnchor ? freshnessDateStr : null);

@@ -36,10 +36,13 @@ class Settings(BaseSettings):
 
     # ── Lakehouse ingest admission control (Fase 4 · G2) ────────
     # Bounds CONCURRENT /lakehouse/ingest requests, and is the max_workers of
-    # the dedicated ingest ThreadPoolExecutor. Each in-flight ingest holds ONE
-    # chunk buffer in RAM (LAKEHOUSE_INGEST_CHUNK_ROWS rows), so peak ingest RAM
-    # ≈ max_concurrent_ingest × chunk. The worker fan-in can burst to ~135
-    # concurrent posts, so THIS is the real backpressure — keep it ≈ vCPUs.
+    # the dedicated ingest ThreadPoolExecutor. Each in-flight ingest holds
+    # (LAKEHOUSE_INGEST_INFLIGHT_FLUSHES + 1) chunk buffers in RAM (default 1
+    # chunk of LAKEHOUSE_INGEST_CHUNK_ROWS rows), so peak ingest RAM
+    # ≈ max_concurrent_ingest × (inflight_flushes + 1) × chunk. The worker fan-in
+    # can burst to ~135 concurrent posts, so THIS is the real backpressure — keep
+    # it ≈ vCPUs. NOTE: this bound is PER PROCESS; with UVICORN_WORKERS=N (or N
+    # Railway replicas) multiply by N for the box-level peak.
     max_concurrent_ingest: int = 8
     # How long a /lakehouse/ingest request waits for a slot before returning 503
     # (the Node worker / BullMQ then retries with backoff).

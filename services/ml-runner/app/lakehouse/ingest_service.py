@@ -45,7 +45,22 @@ from .writer import (
 
 # Rows per chunk = rows per Parquet data file. The RAM ceiling of the write path
 # (one chunk buffered at a time) and the primary file-size lever. Env-tunable.
+# For the add_files path this is also the file-size dial: size it so one chunk is
+# ~128–256MB of Parquet given your row width (250k rows of a narrow table lands in
+# that band; raise it for wide tables to avoid thousands of tiny files per snapshot).
 CHUNK_ROWS = int(os.environ.get("LAKEHOUSE_INGEST_CHUNK_ROWS", "250000"))
+
+# Fase 4 — read/flush pipelining. How many chunk flushes (Arrow build + Parquet
+# encode + S3 PUT) may run CONCURRENTLY with continued NDJSON reading, on the
+# replace/append (add_files) path. 0 (default) = sequential: reading pauses while
+# each chunk flushes — behavior-preserving, RAM ≈ ONE chunk per ingest. 1 = overlap
+# reading the next chunk with flushing the current one, which keeps the source→R2
+# pipe busy end-to-end and roughly doubles single-sync throughput, at the cost of
+# holding (INFLIGHT_FLUSHES + 1) chunks in RAM per ingest. Upsert stays strictly
+# sequential (each chunk merge is its own catalog commit). Peak ingest RAM per
+# process ≈ max_concurrent_ingest × (INFLIGHT_FLUSHES + 1) × chunk — if you raise
+# BOTH this and CHUNK_ROWS for a big push, lower max_concurrent_ingest to compensate.
+INFLIGHT_FLUSHES = int(os.environ.get("LAKEHOUSE_INGEST_INFLIGHT_FLUSHES", "0"))
 
 
 def _flush_parquet(
@@ -155,6 +170,30 @@ async def run_lakehouse_ingest(
     total = 0
     total_bytes = 0
     paths: list[str] = []
+    # In-flight Parquet flush tasks (replace/append path only), FIFO. Draining in
+    # scheduling order keeps `paths` in chunk order — tidy, though add_files prunes
+    # on each file's own __row_index footer stats regardless of registration order.
+    pending: list[asyncio.Future] = []
+
+    async def _drain_until(max_pending: int) -> None:
+        """Await the oldest in-flight flushes until at most `max_pending` remain."""
+        nonlocal total_bytes
+        while len(pending) > max_pending:
+            path, nbytes = await pending.pop(0)
+            paths.append(path)
+            total_bytes += nbytes
+
+    async def _schedule_parquet_flush(chunk_buffers: dict[str, list[Any]]) -> None:
+        """Start a Parquet flush for one full chunk, then bound the in-flight count.
+        build_arrow_table copies the values out, so the handed-off dict is never
+        shared once the caller reallocates its buffers. With INFLIGHT_FLUSHES=0 this
+        awaits immediately → sequential, identical to the pre-Fase-4 behavior."""
+        pending.append(
+            asyncio.ensure_future(
+                _offload(_flush_parquet, table, chunk_buffers, all_fields, arrow_schema)
+            )
+        )
+        await _drain_until(INFLIGHT_FLUSHES)
 
     async for row in rows:
         buffers["__row_index"].append(idx)
@@ -172,11 +211,9 @@ async def run_lakehouse_ingest(
                     _flush_upsert, table, buffers, all_fields, arrow_schema, primary_key or []
                 )
             else:
-                path, nbytes = await _offload(
-                    _flush_parquet, table, buffers, all_fields, arrow_schema
-                )
-                paths.append(path)
-                total_bytes += nbytes
+                # Hand this chunk off to a flush and immediately start a fresh buffer
+                # so reading the next chunk can overlap the flush (INFLIGHT_FLUSHES>0).
+                await _schedule_parquet_flush(buffers)
             buffers = _empty_buffers()
             chunk_count = 0
 
@@ -187,11 +224,10 @@ async def run_lakehouse_ingest(
                 _flush_upsert, table, buffers, all_fields, arrow_schema, primary_key or []
             )
         else:
-            path, nbytes = await _offload(
-                _flush_parquet, table, buffers, all_fields, arrow_schema
-            )
-            paths.append(path)
-            total_bytes += nbytes
+            await _schedule_parquet_flush(buffers)
+
+    # Drain any still-in-flight flushes before committing (paths must be complete).
+    await _drain_until(0)
 
     # Commit.
     if write_mode == "upsert":

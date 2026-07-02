@@ -43,4 +43,17 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
     CMD curl -fsS http://localhost:${PORT}/health || exit 1
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Fase 4 — ingest scaling. Default UVICORN_WORKERS=1 preserves the single-process
+# behavior; set it to N (≈ vCPUs) on Railway to run N worker processes and lift the
+# throughput ceiling for concurrent ingests across the 14 sources. Multi-process is
+# now safe because Lakekeeper (REST catalog) serializes commits server-side, so the
+# in-process G1 catalog lock is no longer the multi-replica blocker.
+#
+# IMPORTANT: the ingest admission bound (max_concurrent_ingest × chunk × in-flight
+# flushes) is PER PROCESS, so peak ingest RAM scales with workers — size the box for
+# UVICORN_WORKERS × that per-process bound. Horizontal Railway replicas are an
+# equivalent alternative and don't need this flag.
+#
+# exec + shell form so ${UVICORN_WORKERS}/${PORT} expand AND uvicorn replaces the
+# shell as PID 1 (receives SIGTERM → drains the ingest executor on shutdown).
+CMD ["/bin/sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers ${UVICORN_WORKERS:-1} --timeout-keep-alive ${UVICORN_TIMEOUT_KEEP_ALIVE:-75}"]

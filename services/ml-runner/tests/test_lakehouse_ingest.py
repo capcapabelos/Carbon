@@ -108,6 +108,32 @@ async def test_ingest_replace_chunks_and_stamps_contiguous_row_index(monkeypatch
     assert opened["write_mode"] == "replace"
 
 
+async def test_ingest_replace_pipelined_flushes_preserve_all_rows(monkeypatch):
+    # Fase 4 — with INFLIGHT_FLUSHES>0 chunk flushes overlap continued reading, so
+    # their EXECUTION order is nondeterministic. The contract that must still hold:
+    # every chunk is written exactly once, __row_index stays complete & contiguous
+    # across all files, and the single commit reports the full streamed total.
+    monkeypatch.setattr(ingest_service, "CHUNK_ROWS", 2)
+    monkeypatch.setattr(ingest_service, "INFLIGHT_FLUSHES", 2)
+    _mock_catalog(monkeypatch)
+    chunks, committed, opened = _capture_addfiles_path(monkeypatch)
+
+    fields = [{"name": "id", "type": "long", "nullable": True}]
+    rows = [{"id": str(i)} for i in range(5)]  # 5 rows / chunk-of-2 → 3 files (2,2,1)
+    result = await ingest_service.run_lakehouse_ingest(
+        "datasets", "d-1", fields, _aiter(rows), "replace"
+    )
+
+    # Order-robust: the UNION of every file's __row_index is 0..4 with no gaps/dupes.
+    all_idx = sorted(v for c in chunks for v in c.column("__row_index").to_pylist())
+    assert all_idx == [0, 1, 2, 3, 4]
+    assert sorted(c.num_rows for c in chunks) == [1, 2, 2]
+    assert len(committed["paths"]) == 3
+    assert committed["expected_total"] == 5
+    assert result.rows == 5
+    assert opened["write_mode"] == "replace"
+
+
 async def test_ingest_append_continues_row_index_from_offset(monkeypatch):
     monkeypatch.setattr(ingest_service, "CHUNK_ROWS", 10)
     _mock_catalog(monkeypatch)
