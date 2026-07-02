@@ -84,7 +84,7 @@ export default function PipelinesTab({ deepState }: Props) {
   const [createLocation, setCreateLocation] = useState<
     { projectId: string; folderId: string | null; folderName: string | null } | null
   >(null);
-  // Set by the Data Connection "Subir datos estáticos" hand-off: once the new
+  // Set by the Data Gateway "Subir datos estáticos" hand-off: once the new
   // pipeline opens its empty canvas, pop the Upload-files modal on top of it.
   const [uploadAfterCreate, setUploadAfterCreate] = useState(false);
   const [manualAfterCreate, setManualAfterCreate] = useState(false);
@@ -289,7 +289,7 @@ export default function PipelinesTab({ deepState }: Props) {
     if (createConsumedRef.current === key) return;
     createConsumedRef.current = key;
     // When an origin project is supplied (Project & Files +New) seed the
-    // destination; without one (e.g. Data Connection's upload-static card)
+    // destination; without one (e.g. Data Gateway's upload-static card)
     // leave it null so CreatePipelineView falls back to the favorite location.
     setCreateLocation(
       deepState.locationProjectId
@@ -346,7 +346,7 @@ export default function PipelinesTab({ deepState }: Props) {
       key: `pipeline:${row.id}`,
       iconType: 'pipeline',
       label: row.name,
-      path: `Pipeline Builder > ${row.name}`,
+      path: `Data Pipeline > ${row.name}`,
       color: PIPELINE_COLOR,
       nav: { viewType: 'pipelines', viewLabel: row.name, deepState: { view: 'editor', pipelineId: row.id } },
     });

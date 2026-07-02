@@ -1,6 +1,6 @@
 // components/workspace/tabs/integrationsNav.ts
 // ═══════════════════════════════════════════════════════════════════
-// Session-persisted deep-link state for the Integrations (Data Connection)
+// Session-persisted deep-link state for the Integrations (Data Gateway)
 // tab. Extracted from IntegrationsTab so surfaces that navigate INTO it —
 // the WorkspaceShell recents replay, the openProjectFile dispatcher — can
 // prime the deep-link WITHOUT importing the heavy, code-split IntegrationsTab

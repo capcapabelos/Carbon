@@ -119,7 +119,7 @@ async function execute(exportId: string): Promise<number> {
   const sourceByName = new Map(sourceSchema.map(c => [c.name, c] as const));
 
   // Credential — the source connection's credential is a WORKSPACE resource
-  // (configured once on the Data Connection), not the export creator's personal
+  // (configured once on the Data Gateway), not the export creator's personal
   // secret. Resolve it by id within the export's workspace, NOT by created_by:
   // a schedule run, a teammate's export, or a credential set up under a different
   // identity must still use the same already-configured source credential. This

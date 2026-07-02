@@ -168,7 +168,7 @@ export default function NewSourceSelector({
             <ArrowLeftIcon size={16} />
           </button>
           <div className={styles.selectorBreadcrumb}>
-            <span className={styles.selectorBreadcrumbParent}>Data Connection</span>
+            <span className={styles.selectorBreadcrumbParent}>Data Gateway</span>
             <span className={styles.selectorBreadcrumbSep}>›</span>
             <span className={styles.selectorBreadcrumbCurrent}>New Source</span>
           </div>

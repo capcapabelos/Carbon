@@ -2,7 +2,7 @@
    MLModelWizard — ML-specific bits.
    Shell (container, sidebar, main, bottom bar, base cards, fields)
    reused from app/(app)/[slug]/integraciones/integrations.module.css
-   for visual parity with the Data Connection wizard paradigm.
+   for visual parity with the Data Gateway wizard paradigm.
    ═══════════════════════════════════════════════════════════════════ */
 
 /* ─── Problem type row ─── */

@@ -385,7 +385,7 @@ export default function WebhookSetupWizard({ credentialId, domains, sourceName, 
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 24, padding: '20px' }}>
                     <p style={{ flex: 1, fontSize: 13, color: 'var(--ws-text-secondary)', lineHeight: 1.6, margin: 0 }}>
-                      Each Webhook must be associated with a single Source in Data Connection. The Source stores details and
+                      Each Webhook must be associated with a single Source in Data Gateway. The Source stores details and
                       credentials necessary for connecting to the external system. Depending on the type of Source the Webhook
                       is associated with, certain Task types are available for use. For example, when using the REST Source,
                       you can flexibly configure an HTTP call that should be made to an external service.

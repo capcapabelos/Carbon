@@ -4,7 +4,7 @@
 // ═══════════════════════════════════════════════════════════════════
 //
 // Top-level grid of every graph the user owns (project_files rows of
-// type='graph'). Each card is a flat preview card (Data Connection
+// type='graph'). Each card is a flat preview card (Data Gateway
 // visual paradigm) that opens the graph editor on click. The "New
 // graph" button pops the CreateGraphModal which persists the row
 // before opening it.

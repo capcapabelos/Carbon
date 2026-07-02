@@ -73,32 +73,32 @@ export function openProjectFile(file: OpenableFile, deps: OpenProjectFileDeps): 
   };
 
   switch (file.type) {
-    // ── Source → Data Connection (credential detail) ──
+    // ── Source → Data Gateway (credential detail) ──
     case 'source': {
       const credentialId = file.source_id || meta.credentialId;
       const service = meta.service;
       if (!credentialId || !service) return fail('Source is missing its credential or service reference.');
       prepareIntegrationsDeepLink({ activeView: 'source-detail', integrationId: String(service), credentialId: String(credentialId) });
-      navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Connection' });
+      navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Gateway' });
       track('source', 'integrations');
       return 'opened';
     }
 
-    // ── Table export → Data Connection (its destination source) ──
+    // ── Table export → Data Gateway (its destination source) ──
     // The export writes a platform dataset OUT to this source; opening it
-    // lands the user on the owning source's detail in Data Connection.
+    // lands the user on the owning source's detail in Data Gateway.
     case 'table_export': {
       const credentialId = meta.credentialId || file.source_id;
       const service = meta.service;
       if (!credentialId || !service) return fail('Export is missing its source reference.');
       const exportDeepState = { activeView: 'source-detail', integrationId: String(service), credentialId: String(credentialId), openExportFileId: file.id };
       prepareIntegrationsDeepLink(exportDeepState);
-      navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Connection', deepState: exportDeepState });
+      navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Gateway', deepState: exportDeepState });
       track('table_export', 'integrations', exportDeepState);
       return 'opened';
     }
 
-    // ── Sync → Data Connection ▸ Edit syncs, focused on this sync ──
+    // ── Sync → Data Gateway ▸ Edit syncs, focused on this sync ──
     case 'sync': {
       if (meta.orphaned) return 'unsupported'; // read-only orphan, nothing to open
       const credentialId = meta.credentialId || file.source_id;
@@ -113,7 +113,7 @@ export function openProjectFile(file: OpenableFile, deps: OpenProjectFileDeps): 
         detailTab: 'edit-syncs',
         focusSyncId: file.id,
       });
-      navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Connection' });
+      navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Gateway' });
       track('sync', 'integrations');
       return 'opened';
     }

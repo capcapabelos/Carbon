@@ -65,7 +65,7 @@ Backend services live under [`services/`](./services): `kuzu-service` (graph eng
 Everything revolves around your data. Each app operates on the same governed layer, so what you connect once is usable everywhere.
 
 ### 🔌 Connect
-- **Data Connection** — connect to databases, warehouses and SaaS sources with live, scheduled sync.
+- **Data Gateway** — connect to databases, warehouses and SaaS sources with live, scheduled sync.
 - **Workflow Builder** — orchestrate automation visually across a broad catalog of action nodes.
 
 ### 🧬 Model
@@ -73,7 +73,7 @@ Everything revolves around your data. Each app operates on the same governed lay
 - **Object Explorer** — search and browse objects across every type from one surface.
 
 ### ⚙️ Transform
-- **Pipeline Builder** — build batch and streaming pipelines on Spark, DataFusion or external compute.
+- **Data Pipeline** — build batch and streaming pipelines on Spark, DataFusion or external compute.
 - **Dataset** — a unified studio to browse, inspect, filter and iterate on tabular data.
 - **Jupyter** — governed notebooks for analytics, ML and ETL, with a native dataset SDK.
 

@@ -535,7 +535,7 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
   ];
 
   // "Actions" top-bar dropdown — operate on this dataset. Each entry replicates
-  // the Pipeline builder's dataset artifact ▸ Actions business logic 1:1
+  // the Data Pipeline's dataset artifact ▸ Actions business logic 1:1
   // (shared analyzeInJupyter / downloadDatasetCsv helpers + the same seed/deep
   // links the canvas uses) so a dataset behaves identically from either surface.
   const actionItems: PipelineContextMenuItem[] = [

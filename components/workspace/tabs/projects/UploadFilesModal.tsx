@@ -5,7 +5,7 @@
 // Two modes:
 //   · default (Project & Files) — picking files hands them straight to
 //     `onFiles`; the parent uploads them to the current folder.
-//   · `staged` (Pipeline Builder) — picked files are held in the modal so the
+//   · `staged` (Data Pipeline) — picked files are held in the modal so the
 //     user can review the list and pick a destination kind (media set /
 //     unstructured dataset) before confirming with Next. Used where the upload
 //     lives inside the pipeline artifact rather than the project filesystem.
@@ -102,11 +102,11 @@ export default function UploadFilesModal({
 }: {
   onCancel: () => void;
   onFiles: (files: FileList | File[]) => void;
-  /** Pipeline Builder flow: hold picked files for review + a destination-kind
+  /** Data Pipeline flow: hold picked files for review + a destination-kind
    *  step, confirmed with Next. Default (Project & Files) hands files off on
    *  pick. */
   staged?: boolean;
-  /** Pipeline Builder flow: called when the user confirms the upload. `kind`
+  /** Data Pipeline flow: called when the user confirms the upload. `kind`
    *  discriminates the artifact spawned — a media set (with its schema summary)
    *  or an unstructured dataset (schema parsed from the file, or "No schema"). */
   onStagedUpload?: (payload: { files: File[]; kind: DatasetKind; schemaLabel?: string; multimodal?: boolean }) => void;

@@ -28,7 +28,7 @@ import type { BuildInfo } from './BuildView';
 import { buildArtifactRid } from '@/lib/projects/artifactRid';
 
 // A single row in a schedule card's "⋯" actions menu — visual parity with the
-// Pipeline Builder's artifact context menu (pipelineNodeContextMenu.module.css
+// Data Pipeline's artifact context menu (pipelineNodeContextMenu.module.css
 // `.item`), translated to inline styles. icon-color-picker icon + label; `danger`
 // tints it red (delete). Hover lifts the background and turns the icon primary.
 function ScheduleActionItem({ icon, label, danger, onClick }: { icon: string; label: string; danger?: boolean; onClick: () => void }) {
@@ -397,7 +397,7 @@ export default function NewTableExportView({ userId, serviceId, credentialId, so
       key: `table_export:${exportFileId}`,
       iconType: 'table_export',
       label: exportName.trim() || 'Table export',
-      path: `Data Connection · ${sourceName}`,
+      path: `Data Gateway · ${sourceName}`,
       // deepState carries the export deep-link so clicking the recent re-opens the
       // export's detail view (IntegrationsTab consumes it), like the P&F item does.
       nav: { viewType: 'integrations', viewLabel: exportName.trim() || 'Table export', deepState: { activeView: 'source-detail', integrationId: serviceId, credentialId, openExportFileId: exportFileId } },

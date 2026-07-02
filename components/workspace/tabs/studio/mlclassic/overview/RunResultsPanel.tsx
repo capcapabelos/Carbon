@@ -340,7 +340,7 @@ function BatchInferencePanel({ runId, modelId }: BatchInferencePanelProps) {
       {/* Subtab strip */}
       <div style={{ display: 'flex', gap: 0, borderBottom: '1px solid var(--ws-border-light)' }}>
         <BatchSubtabButton active={tab === 'pipeline'} onClick={() => setTab('pipeline')}>
-          Pipeline builder
+          Data Pipeline
         </BatchSubtabButton>
         <BatchSubtabButton active={tab === 'python'} onClick={() => setTab('python')}>
           Python transforms
@@ -359,7 +359,7 @@ function BatchInferencePanel({ runId, modelId }: BatchInferencePanelProps) {
           </span>
         ) : <PythonIcon />}
         <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ws-text)', marginTop: 4 }}>
-          {tab === 'pipeline' ? 'Run this model in pipeline builder' : 'Run this model in Python transforms'}
+          {tab === 'pipeline' ? 'Run this model in Data Pipeline' : 'Run this model in Python transforms'}
         </div>
         <div style={{ fontSize: 12.5, color: 'var(--ws-text-secondary)', maxWidth: 580, lineHeight: 1.5 }}>
           {tab === 'pipeline'

@@ -41,7 +41,7 @@
 //   - Canvas overflow:hidden for twin view (same as graph)
 //
 //  v6.4 changes:
-//   - Data Connection added to sidebar with database icon
+//   - Data Gateway added to sidebar with database icon
 //   - Settings replaced with "Ask Ciro" + placeholder icon
 //   - AI Assistant panel removed (Ask Ciro is now the AI entry point)
 //   - Node graph icon → custom SVG (concentric circles)
@@ -381,7 +381,7 @@ const VIEW_ICONS: Record<TabType, any> = {
 const VIEW_LABELS: Record<TabType, string> = {
   home: 'Home', object: 'Object', explorer: 'Explorer', graph: 'Canvas',
   analysis: 'Analysis', workflows: 'Workflow Builder',
-  integrations: 'Data Connection', 'ai-studio': 'AI Studio',
+  integrations: 'Data Gateway', 'ai-studio': 'AI Studio',
   settings: 'Settings', files: 'Files', model: 'Ontology Manager',
   twin: 'Graph Designer',
   studio: 'Training Studio',
@@ -391,7 +391,7 @@ const VIEW_LABELS: Record<TabType, string> = {
   datasets: 'Dataset',
   organization: 'Organization',
   jupyter: 'Jupyter',
-  pipelines: 'Pipeline Builder',
+  pipelines: 'Data Pipeline',
   map: 'Map',
   'object-explorer': 'Object Explorer',
   'media-set': 'Media set',
@@ -1071,12 +1071,12 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     { id: 'twin', name: 'Graph Designer', description: 'Build navigable graphs over your data — explore, model and investigate connections.', category: 'Analytics & Operations', icon: <BpIcon name="graph" size={18} color="#2d72d2" />, color: '#2d72d2', viewType: 'twin' },
     { id: 'canvas', name: 'Workflow Builder', description: 'Design and orchestrate automated workflows with a visual editor.', category: 'Application Development', icon: <BpIcon name="flow-branch" size={18} color={C.workflows} />, color: C.workflows, viewType: 'workflows' },
     { id: 'dashboards', name: 'Dashboard', description: 'Visualize, analyze, and build interactive dashboards from object and time series data.', category: 'Analytics & Operations', icon: <BpIcon name="timeline-area-chart" size={18} color={C.dashboards} />, color: C.dashboards, viewType: 'dashboards' },
-    { id: 'data-connection', name: 'Data Connection', description: 'Connect to external data sources and configure live sync integrations.', category: 'Data Integration', icon: <BpIcon name="database" size={18} color={C.integrations} />, color: C.integrations, viewType: 'integrations' },
+    { id: 'data-connection', name: 'Data Gateway', description: 'Connect to external data sources and configure live sync integrations.', category: 'Data Integration', icon: <BpIcon name="database" size={18} color={C.integrations} />, color: C.integrations, viewType: 'integrations' },
     { id: 'training-studio', name: 'Training Studio', description: 'Train, fine-tune, and evaluate machine learning models.', category: 'Models', icon: <BpIcon name="predictive-analysis" size={18} color={C.studio} />, color: C.studio, viewType: 'studio' },
     { id: 'pages', name: 'Notepad', description: 'Create rich-text documents, embed charts and data widgets, and generate templated reports.', category: 'Analytics & Operations', icon: <BpIcon name="page-layout" size={18} color={C.pages} />, color: C.pages, viewType: 'pages' },
     { id: 'datasets-studio', name: 'Dataset', description: 'Browse, inspect, filter, and iterate on all your datasets from a unified data studio.', category: 'Data Integration', icon: <BpIcon name="th" size={18} color={C.datasets} />, color: C.datasets, viewType: 'datasets' },
     { id: 'jupyter', name: 'Jupyter', description: 'Notebooks, code and data work — analytics, ML, ETL and reports under one governed roof.', category: 'Analytics & Operations', icon: <img src="/logos/jupyter.svg" alt="" width={22} height={22} style={{ display: 'block' }} />, color: C.jupyter, viewType: 'jupyter' },
-    { id: 'pipelines', name: 'Pipeline Builder', description: 'Build batch and streaming data pipelines on Spark, DataFusion or external compute.', category: 'Data Integration', icon: <BpIcon name="flow-branch" size={18} color={C.pipelines} />, color: C.pipelines, viewType: 'pipelines' },
+    { id: 'pipelines', name: 'Data Pipeline', description: 'Build batch and streaming data pipelines on Spark, DataFusion or external compute.', category: 'Data Integration', icon: <BpIcon name="flow-branch" size={18} color={C.pipelines} />, color: C.pipelines, viewType: 'pipelines' },
     { id: 'map', name: 'Map', description: 'Analyze geospatial and geotemporal data on an interactive map — explore your objects and datasets across space and time.', category: 'Analytics & Operations', icon: <BpIcon name="path-search" size={18} color={C.map} />, color: C.map, viewType: 'map' },
   ], []);
 
@@ -1090,7 +1090,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get('oauth_callback')) {
-        restored = { id: 'integrations', type: 'integrations', label: 'Data Connection', closeable: true };
+        restored = { id: 'integrations', type: 'integrations', label: 'Data Gateway', closeable: true };
       }
       hasOpenLink = !!params.get('open');
     } catch {}
@@ -1248,7 +1248,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     });
   }, [navigateTo, trackRecent]);
   const openWorkflows    = useCallback(() => navigateTo({ id: 'workflows', type: 'workflows', label: 'Workflow Builder' }), [navigateTo]);
-  const openIntegrations = useCallback(() => navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Connection' }), [navigateTo]);
+  const openIntegrations = useCallback(() => navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Gateway' }), [navigateTo]);
   const openFiles        = useCallback(() => navigateTo({ id: 'files', type: 'files', label: 'Files' }), [navigateTo]);
   const openModel        = useCallback(() => navigateTo({ id: 'model', type: 'model', label: 'Ontology Manager' }), [navigateTo]);
   const openTwin         = useCallback(() => navigateTo({ id: 'twin', type: 'twin', label: 'Graph Designer' }), [navigateTo]);
@@ -1259,7 +1259,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openPages        = useCallback(() => navigateTo({ id: 'pages', type: 'pages', label: 'Notepad' }), [navigateTo]);
   const openDatasets     = useCallback(() => navigateTo({ id: 'datasets', type: 'datasets', label: 'Dataset' }), [navigateTo]);
   const openOrganization = useCallback(() => navigateTo({ id: 'organization', type: 'organization', label: 'Organization' }), [navigateTo]);
-  const openPipelines    = useCallback(() => navigateTo({ id: 'pipelines', type: 'pipelines', label: 'Pipeline Builder' }), [navigateTo]);
+  const openPipelines    = useCallback(() => navigateTo({ id: 'pipelines', type: 'pipelines', label: 'Data Pipeline' }), [navigateTo]);
   const openMap          = useCallback(() => navigateTo({ id: 'map', type: 'map', label: 'Map' }), [navigateTo]);
   const openObjectExplorer = useCallback(() => navigateTo({ id: 'object-explorer', type: 'object-explorer', label: 'Object Explorer' }), [navigateTo]);
   const openHome = useCallback(() => {

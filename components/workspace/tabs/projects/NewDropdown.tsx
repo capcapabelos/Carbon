@@ -113,7 +113,7 @@ const ITEMS: DropdownItem[] = [
     action: 'media_set',
   },
   {
-    id: 'pipeline', icon: 'pipeline', name: 'Pipeline builder',
+    id: 'pipeline', icon: 'pipeline', name: 'Data Pipeline',
     desc: 'Build a visual pipeline to transform, join, and combine datasets.',
     category: ['all', 'data', 'app'],
     action: 'pipeline',

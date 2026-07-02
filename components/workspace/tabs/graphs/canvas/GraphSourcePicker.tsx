@@ -123,7 +123,7 @@ export default function GraphSourcePicker({
       out.push({
         key: `${integration.id}-${status.credentialId || 'default'}`,
         integrationId: integration.id,
-        name: `Data Connection — ${integration.name}`,
+        name: `Data Gateway — ${integration.name}`,
         logo: integration.logo,
         protocol: PROTOCOL_LABELS[integration.id] || integration.name,
         credentialId: status.credentialId,
@@ -195,7 +195,7 @@ export default function GraphSourcePicker({
 
   // Orphan detection: there is a persisted credential_id, sources have
   // finished loading, and none of them match. The bound source has
-  // been disconnected from Data Connection — surface a hint instead
+  // been disconnected from Data Gateway — surface a hint instead
   // of leaving the picker silently empty.
   const orphanedPersistence =
     !!persistedCredentialId &&
@@ -375,7 +375,7 @@ export default function GraphSourcePicker({
 
       {!isLoading && sources.length === 0 && (
         <p className={styles.pickerHint}>
-          Connect a source from Data Connection to see it listed here.
+          Connect a source from Data Gateway to see it listed here.
         </p>
       )}
 

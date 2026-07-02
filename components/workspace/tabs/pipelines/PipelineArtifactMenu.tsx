@@ -68,7 +68,7 @@ const DATASET_MENU: PipelineContextMenuItem[] = [
 ];
 
 const SOURCE_MENU: PipelineContextMenuItem[] = [
-  { id: 'open-source', label: 'Open source in Data Connection', iconName: 'database' },
+  { id: 'open-source', label: 'Open source in Data Gateway', iconName: 'database' },
   { id: 'rename', label: 'Rename', iconName: RENAME_ICON, submenu: true, disabled: true },
   divider('s1'),
   ...clipboard(false),

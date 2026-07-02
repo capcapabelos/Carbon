@@ -1,5 +1,5 @@
 // components/sources/ConnectionOverview.tsx
-// Landing page for Data Connection — Palantir Node style
+// Landing page for Data Gateway — Palantir Node style
 // Setup cards (Connect external, Upload static, Generate) + recent connections table
 
 'use client';
@@ -40,11 +40,11 @@ interface ConnectionOverviewProps {
   onNewSource: () => void;
   onSelectSource: (source: ConnectedSource) => void;
   onToggleFavorite?: (sourceId: string) => void;
-  /** Upload-static card → opens Pipeline Builder on its create flow. Only
+  /** Upload-static card → opens Data Pipeline on its create flow. Only
    *  wired when rendered inside the workspace shell (the standalone route has
    *  no Pipelines tab to navigate to), so the card stays locked without it. */
   onUploadStatic?: () => void;
-  /** Generate-test-data card → opens Pipeline Builder's create flow then the
+  /** Generate-test-data card → opens Data Pipeline's create flow then the
    *  Enter-data-manually editor. Shell-only, like onUploadStatic. */
   onGenerateTestData?: () => void;
 }
@@ -96,7 +96,7 @@ export default function ConnectionOverview({
     <div className={styles.overviewContainer}>
       {/* ── HEADER ── */}
       <div className={styles.overviewHeader}>
-        <h2 className={styles.overviewTitle}>Data Connection</h2>
+        <h2 className={styles.overviewTitle}>Data Gateway</h2>
         <p className={styles.overviewSubtitle}>
           Sincroniza y gestiona flujos de datos entre la plataforma y tus sistemas externos.
         </p>

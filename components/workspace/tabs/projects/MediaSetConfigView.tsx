@@ -1,5 +1,5 @@
 // components/workspace/tabs/projects/MediaSetConfigView.tsx
-// Step 2 of the Pipeline Builder media-set upload flow ("Configure upload…").
+// Step 2 of the Data Pipeline media-set upload flow ("Configure upload…").
 // The Schema selector offers at most two choices:
 //   · the file as-is — its detected media type (Image/Document/Audio/Video),
 //     which carries Format constraints (primary + additional input formats);

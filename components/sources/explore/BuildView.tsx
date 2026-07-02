@@ -1,5 +1,5 @@
 // components/sources/explore/BuildView.tsx
-// Builds tab — a centered plane of sober, flat cards (Data Connection paradigm):
+// Builds tab — a centered plane of sober, flat cards (Data Gateway paradigm):
 //   Build summary · Jobs · Logs (only on a failed run, at the bottom where logs
 //   belong — never a banner popping in at the top).
 // Palantir Node style.

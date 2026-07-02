@@ -1162,7 +1162,7 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
           integrationId: credServiceType,
           credentialId: credentialId,
         });
-        navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Connection' });
+        navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Gateway' });
       }
     : null;
   const openInModelManager = linkTypeId
@@ -1706,7 +1706,7 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
             </div>
           )}
 
-          {/* CTA: deep-link into the source-detail view of Data Connection */}
+          {/* CTA: deep-link into the source-detail view of Data Gateway */}
           {openInDataConnection && (
             <div style={{ marginTop: 10 }}>
               <button
@@ -1718,7 +1718,7 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8">
                   <path d="M10 3h3v3M13 3l-6 6M11 9v3.5a.5.5 0 01-.5.5H3.5a.5.5 0 01-.5-.5V5.5a.5.5 0 01.5-.5H7" />
                 </svg>
-                Open in Data Connection
+                Open in Data Gateway
               </button>
             </div>
           )}

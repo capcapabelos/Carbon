@@ -1,4 +1,4 @@
-// Builds the clipboard payload for the pipeline builder's artifact
+// Builds the clipboard payload for the Data Pipeline's artifact
 // "Copy" action. The envelope mirrors Foundry's `builder-copy-v2`
 // shape so a copied artifact carries its full metadata (not just an
 // id) and can be reconstructed by a future "Paste".

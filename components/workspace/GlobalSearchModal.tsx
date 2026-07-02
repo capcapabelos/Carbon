@@ -89,7 +89,7 @@ const APPS: Array<{ id: string; name: string; desc: string; color: string; bpIco
   { id: 'twin',         name: 'Graph Designer',    desc: 'Build navigable graphs over your data — explore, model and investigate connections.', color: '#2d72d2', bpIcon: 'graph',         navType: 'twin' },
   { id: 'canvas',       name: 'Workflow Builder',          desc: 'Design and orchestrate automated workflows with a visual editor.',               color: '#F59E0B', bpIcon: 'flow-branch',   navType: 'workflows' },
   { id: 'dashboards',   name: 'Dashboard',      desc: 'Visualize, analyze, and build interactive dashboards from object and time series data.', color: '#7c3aed', bpIcon: 'timeline-area-chart', navType: 'dashboards' },
-  { id: 'integrations', name: 'Data Connection', desc: 'Connect to external data sources and configure live sync integrations.',          color: '#2D8659', bpIcon: 'database',      navType: 'integrations' },
+  { id: 'integrations', name: 'Data Gateway', desc: 'Connect to external data sources and configure live sync integrations.',          color: '#2D8659', bpIcon: 'database',      navType: 'integrations' },
   { id: 'studio',       name: 'Training Studio', desc: 'Train, fine-tune, and evaluate machine learning models.',                        color: '#8B5CF6', bpIcon: 'layers',        navType: 'studio' },
   { id: 'pages',        name: 'Notepad',        desc: 'Create rich-text documents, embed charts and data widgets, and generate reports.', color: '#2d72d2', bpIcon: 'page-layout',     navType: 'pages' },
   { id: 'datasets',     name: 'Dataset',        desc: 'Browse, inspect, filter, and iterate on all your datasets.',                     color: '#2D8659', bpIcon: 'th',            navType: 'datasets' },

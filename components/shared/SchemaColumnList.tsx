@@ -2,7 +2,7 @@
 //
 // Canonical schema/column visual, extracted verbatim from the dataset
 // detail view's "Columns" sidebar (DataAssetView) so every surface that
-// shows a dataset's columns — the detail sidebar, the Data Connection
+// shows a dataset's columns — the detail sidebar, the Data Gateway
 // pre-sync preview, the post-build Actions detail view — renders the same
 // card treatment: hairline-bordered elevated card, base-type icon + name
 // row, lowercase type row with the gold PK key. One source of truth; the

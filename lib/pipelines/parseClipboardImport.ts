@@ -1,4 +1,4 @@
-// Parser + validator for the pipeline builder's "Paste" flyout. Accepts
+// Parser + validator for the Data Pipeline's "Paste" flyout. Accepts
 // either a `builder-copy-v2` envelope (from "Copy") or one-or-more
 // dataset RIDs (`ri.node.main.dataset.<uuid>`), and resolves them to a
 // list of dataset references the canvas can import.

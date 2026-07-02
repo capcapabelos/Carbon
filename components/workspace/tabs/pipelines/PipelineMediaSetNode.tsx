@@ -1,7 +1,7 @@
 'use client';
 
 // components/workspace/tabs/pipelines/PipelineMediaSetNode.tsx
-// Canvas artifact for an uploaded media set (the Data Connection "Subir datos
+// Canvas artifact for an uploaded media set (the Data Gateway "Subir datos
 // estáticos" flow). A leaf input — emits edges, receives none — so it mirrors
 // the dataset node's shape (ArtifactCard + a right source handle) plus a
 // media-set corner badge and a Snapshot/Incremental read-mode selector that

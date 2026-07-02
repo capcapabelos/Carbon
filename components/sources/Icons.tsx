@@ -1,5 +1,5 @@
 // components/sources/Icons.tsx
-// Shared icon components for the Data Connection / Sources module
+// Shared icon components for the Data Gateway / Sources module
 
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 

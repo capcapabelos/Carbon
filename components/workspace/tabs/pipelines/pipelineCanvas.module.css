@@ -1,5 +1,5 @@
 /* components/workspace/tabs/pipelines/pipelineCanvas.module.css */
-/* Pipeline Builder canvas — Foundry-style editor shell over ReactFlow.
+/* Data Pipeline canvas — Foundry-style editor shell over ReactFlow.
  * Surfaces, borders and text use the workspace `--ws-*` tokens so the
  * whole canvas flips with DarkModeContext. Brand colours (Pipelines blue,
  * status pills, save state pills) stay hardcoded — they're semantic. */

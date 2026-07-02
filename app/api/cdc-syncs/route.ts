@@ -1,6 +1,6 @@
 // app/api/cdc-syncs/route.ts
 // ═══════════════════════════════════════════════════════════════════
-// CDC syncs — Change Data Capture stream config for a Data Connection
+// CDC syncs — Change Data Capture stream config for a Data Gateway
 // source. Source-scoped (keyed on credential_id), holds the rich config
 // (stream schema, primary keys, throughput/partitions, output dataset +
 // location). The streaming engine (replication slot → output stream →

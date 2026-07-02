@@ -1,7 +1,7 @@
 // components/workspace/tabs/projects/FileContextMenu.tsx
 /**
  * Right-click context menu for project files. Renders through the SAME
- * component as the Pipeline Builder node menu (PipelineNodeContextMenu)
+ * component as the Data Pipeline node menu (PipelineNodeContextMenu)
  * so the chrome — corners, spacing, hover, submenu flyouts — is identical,
  * and every icon comes from the shared IconColorPicker (renderIconByName).
  *

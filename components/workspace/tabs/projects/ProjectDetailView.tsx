@@ -622,11 +622,11 @@ export default function ProjectDetailView({
     if (action.type === 'media_set') { setShowNewDropdown(false); setMediaSetWizardOpen(true); return; }
 
     // Data source isn't folder-scoped (a connection doesn't live in a project
-    // folder) — open the Data Connection app straight on its new-source selector.
+    // folder) — open the Data Gateway app straight on its new-source selector.
     if (action.type === 'source') {
       setShowNewDropdown(false);
       prepareIntegrationsDeepLink({ activeView: 'new-source' });
-      ws.navigateTo({ type: 'integrations', label: 'Data Connection' } as any);
+      ws.navigateTo({ type: 'integrations', label: 'Data Gateway' } as any);
       return;
     }
 
@@ -637,7 +637,7 @@ export default function ProjectDetailView({
       notebook:         { type: 'jupyter',    label: 'Jupyter',          create: 'notebook' },
       page:             { type: 'pages',      label: 'Notepad',          create: 'page' },
       dataset:          { type: 'datasets',   label: 'Dataset',          create: 'dataset' },
-      pipeline:         { type: 'pipelines',  label: 'Pipeline Builder', create: 'pipeline' },
+      pipeline:         { type: 'pipelines',  label: 'Data Pipeline', create: 'pipeline' },
       lineage:          { type: 'graph',      label: 'Canvas',           create: 'lineage' },
       graph:            { type: 'twin',       label: 'Graph Designer',   create: 'graph' },
       map:              { type: 'map',        label: 'Map',              create: 'map' },

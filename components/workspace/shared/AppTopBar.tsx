@@ -30,7 +30,7 @@ interface AppTopBarProps {
   onIconClick?: () => void;
   /** Drop the bottom border — for when a sub-row sits directly below in the same chrome. */
   flush?: boolean;
-  /** Use the crisp `--ws-text-tertiary` hairline (the Pipeline Builder look)
+  /** Use the crisp `--ws-text-tertiary` hairline (the Data Pipeline look)
    *  instead of the soft default bottom border. */
   strongBorder?: boolean;
   /** Stack `content` as rows; the icon block spans the full (multi-row) height. */

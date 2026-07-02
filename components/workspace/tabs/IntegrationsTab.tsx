@@ -24,7 +24,7 @@ export default function IntegrationsTab() {
   const { navigateTo, currentView } = useWorkspace();
 
   // "Subir datos estáticos" overview card. Mirrors the Training Studio
-  // "Create a pipeline" hand-off — minus the model: jump to Pipeline Builder
+  // "Create a pipeline" hand-off — minus the model: jump to Data Pipeline
   // and pop its create flow (the uniform `create` deepState contract that
   // +New uses). No origin project/folder, so the create view falls back to
   // the favorite location. `uploadStatic` rides along so the freshly-created
@@ -32,7 +32,7 @@ export default function IntegrationsTab() {
   const handleUploadStatic = useCallback(() => {
     navigateTo({
       type: 'pipelines',
-      label: 'Pipeline Builder',
+      label: 'Data Pipeline',
       deepState: { create: 'pipeline', uploadStatic: true },
     });
   }, [navigateTo]);
@@ -43,7 +43,7 @@ export default function IntegrationsTab() {
   const handleGenerateTestData = useCallback(() => {
     navigateTo({
       type: 'pipelines',
-      label: 'Pipeline Builder',
+      label: 'Data Pipeline',
       deepState: { create: 'pipeline', enterDataManually: true },
     });
   }, [navigateTo]);

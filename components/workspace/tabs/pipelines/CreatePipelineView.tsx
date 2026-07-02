@@ -100,7 +100,7 @@ export default function CreatePipelineView({ onBack, onCreate, creating, createL
 
   return (
     <div className={styles.appFrame}>
-      <AppTopBar icon="flow-branch" iconColor="#3b82f6" title="Pipeline Builder" shadedIcon />
+      <AppTopBar icon="flow-branch" iconColor="#3b82f6" title="Data Pipeline" shadedIcon />
       <div className={styles.shell}>
       <div className={styles.formInner}>
         <header className={styles.formHeader}>

@@ -50,7 +50,7 @@ const WEBGL_THRESHOLD = 300;
 /* ═══════════════════════════════════════════════════════════════
    Node-style toolbar title — icon in a red-tinted box,
    "Twin" label sits outside as plain toolbar text.
-   Mirrors Palantir's Data Connection / Vertex toolbar pattern.
+   Mirrors Palantir's Data Gateway / Vertex toolbar pattern.
    ═══════════════════════════════════════════════════════════════ */
 
 /** Wrapper: icon-box + label side by side */

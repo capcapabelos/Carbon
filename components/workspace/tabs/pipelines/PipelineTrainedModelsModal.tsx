@@ -142,13 +142,13 @@ export default function PipelineTrainedModelsModal({
           </div>
 
           <p className={styles.subtitle}>
-            Trained models can be used in Pipeline Builder to perform inference and transform data.
+            Trained models can be used in Data Pipeline to perform inference and transform data.
           </p>
 
           <div className={styles.banner}>
             <span className={styles.bannerIcon}>{renderIconByName('info-sign', 16, '#3b82f6')}</span>
             <span className={styles.bannerText}>
-              Models auto-upgrade to the latest version on the current Pipeline Builder branch or
+              Models auto-upgrade to the latest version on the current Data Pipeline branch or
               configured fallback branches. <a className={styles.bannerLink} href="#" onClick={(e) => e.preventDefault()}>Learn more.</a>
             </span>
           </div>

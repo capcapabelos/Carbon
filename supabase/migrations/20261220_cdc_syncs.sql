@@ -3,7 +3,7 @@
 --
 -- CDC syncs — Change Data Capture streams from a connected relational
 -- source into an output dataset. A CDC sync is configured per source
--- (the "CDC syncs" tab of a Data Connection source) and captures one
+-- (the "CDC syncs" tab of a Data Gateway source) and captures one
 -- table's changes into a streaming output dataset.
 --
 -- Unlike `table_export`, a CDC sync is NOT itself a project_files

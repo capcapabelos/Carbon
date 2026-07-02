@@ -1234,7 +1234,7 @@ export default function SourceDetailView({
       {!hideHeader && (
         <div className={styles.sdvTopBar}>
           <div className={styles.sdvBreadcrumb}>
-            <button className={styles.sdvBreadcrumbLink} onClick={onBack}>Data Connection</button>
+            <button className={styles.sdvBreadcrumbLink} onClick={onBack}>Data Gateway</button>
             <span className={styles.sdvBreadcrumbSep}>›</span>
             <div className={styles.sdvBreadcrumbCurrent}>
               <div className={styles.sdvSourceLogo}>
@@ -1766,7 +1766,7 @@ export default function SourceDetailView({
                       <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--ws-text)' }}>Media set syncs</span>
                     </div>
                     <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)', margin: 0, lineHeight: 1.55 }}>
-                      Media imports are created to handle large-scale, unstructured data such as audio, images, and PDFs. Data Connection supports media synchronization from sources like Azure Blob Filesystem (ABFS), Amazon S3, and external transforms.
+                      Media imports are created to handle large-scale, unstructured data such as audio, images, and PDFs. Data Gateway supports media synchronization from sources like Azure Blob Filesystem (ABFS), Amazon S3, and external transforms.
                     </p>
                   </div>
                   <button className={styles.newSourceBtn} style={{ flexShrink: 0, fontSize: 12, padding: '5px 12px' }}

@@ -199,7 +199,7 @@ export default function CreatePipelineDialog({
       navigateTo({
         id: 'pipelines',
         type: 'pipelines',
-        label: 'Pipeline Builder',
+        label: 'Data Pipeline',
         deepState: {
           view: 'editor',
           pipelineId: newPipelineId,

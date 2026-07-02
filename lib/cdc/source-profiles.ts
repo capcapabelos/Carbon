@@ -1,5 +1,5 @@
 // lib/cdc/source-profiles.ts
-// SSOT for the CDC syncs capability per Data Connection source. CDC is modelled
+// SSOT for the CDC syncs capability per Data Gateway source. CDC is modelled
 // per relational source: PostgreSQL via logical replication (replication slot +
 // publication), SQL Server via Change Data Capture (capture jobs + change
 // tables), Oracle via LogMiner (mining redo/archive logs + supplemental

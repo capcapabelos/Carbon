@@ -49,7 +49,7 @@ interface IntegracionesClientProps {
   /** Deep-link: open this table export's detail view (its project_files id). */
   initialOpenExportFileId?: string | null;
   onViewChange?: (view: string, integrationId?: string | null, credentialId?: string | null) => void;
-  /** "Subir datos estáticos" overview card → open Pipeline Builder's create
+  /** "Subir datos estáticos" overview card → open Data Pipeline's create
    *  flow. Provided by IntegrationsTab (inside the workspace shell); omitted on
    *  the standalone route, where the card stays locked. */
   onUploadStatic?: () => void;
@@ -59,7 +59,7 @@ interface IntegracionesClientProps {
 }
 
 const MAIN_TABS: { id: ActiveView; label: string }[] = [
-  { id: 'overview', label: 'Data Connection' },
+  { id: 'overview', label: 'Data Gateway' },
   { id: 'sources', label: 'Sources' },
 ];
 
@@ -101,7 +101,7 @@ export default function IntegracionesClient({
     if (canRestoreDeep && initialIntegrationId) {
       const integration = IntegrationRegistry.getAll().find(i => i.id === initialIntegrationId);
       if (integration) {
-        return { integrationId: initialIntegrationId, sourceName: `Data Connection — ${integration.name}`, credentials: {} };
+        return { integrationId: initialIntegrationId, sourceName: `Data Gateway — ${integration.name}`, credentials: {} };
       }
     }
     return null;
@@ -224,7 +224,7 @@ export default function IntegracionesClient({
         rows.push({
           id: `${integration.id}-${credId || 'default'}`,
           integrationId: integration.id,
-          name: `Data Connection — ${integration.name}`,
+          name: `Data Gateway — ${integration.name}`,
           logo: integration.logo,
           type: protoLabel ? `${integration.name} (${protoLabel})` : integration.name,
           syncCount: credId ? (syncCounts[credId] || 0) : 0,
@@ -495,16 +495,16 @@ export default function IntegracionesClient({
   const navSegments: { label: string; logo?: string; onClick?: () => void }[] = [];
 
   if (activeView === 'overview' || activeView === 'sources') {
-    navSegments.push({ label: 'Data Connection' });
+    navSegments.push({ label: 'Data Gateway' });
   } else if (activeView === 'new-source') {
-    navSegments.push({ label: 'Data Connection', onClick: () => setActiveView('overview') });
+    navSegments.push({ label: 'Data Gateway', onClick: () => setActiveView('overview') });
     navSegments.push({ label: 'New Source' });
   } else if (activeView === 'setup-source' && selectedIntegration) {
-    navSegments.push({ label: 'Data Connection', onClick: () => setActiveView('overview') });
+    navSegments.push({ label: 'Data Gateway', onClick: () => setActiveView('overview') });
     navSegments.push({ label: 'New Source', onClick: handleBackFromSetup });
     navSegments.push({ label: selectedIntegration.name, logo: selectedIntegration.logo });
   } else if (activeView === 'source-detail' && selectedIntegration) {
-    navSegments.push({ label: 'Data Connection', onClick: handleBackFromDetail });
+    navSegments.push({ label: 'Data Gateway', onClick: handleBackFromDetail });
     navSegments.push({
       label: sourceConfig?.sourceName || selectedIntegration.name,
       logo: selectedIntegration.logo,

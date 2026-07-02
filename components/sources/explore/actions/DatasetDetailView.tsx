@@ -535,7 +535,7 @@ export default function DatasetDetailView({
                         <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#2d72d2" strokeWidth="1.5" style={{ verticalAlign: -1 }}>
                           <circle cx="8" cy="8" r="5" /><path d="M8 4v4l3 1" />
                         </svg>
-                        {' '}Data connection
+                        {' '}Data Gateway
                       </span>
                     </div>
                     <div className={styles.dsSidebarSection}>
@@ -551,7 +551,7 @@ export default function DatasetDetailView({
                         <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#2d72d2" strokeWidth="1.5" style={{ verticalAlign: -1 }}>
                           <circle cx="8" cy="8" r="5" /><path d="M8 4v4l3 1" />
                         </svg>
-                        {' '}Data Connection — {dataset.service.toUpperCase()} ({sourceName})
+                        {' '}Data Gateway — {dataset.service.toUpperCase()} ({sourceName})
                       </span>
                     </div>
                   </>
@@ -859,7 +859,7 @@ export default function DatasetDetailView({
                             Explore lineage
                           </button>
                         </div>
-                        <span style={{ fontSize: 13, color: 'var(--ws-text-secondary)' }}>Data Connection — {dataset.service.toUpperCase()}</span>
+                        <span style={{ fontSize: 13, color: 'var(--ws-text-secondary)' }}>Data Gateway — {dataset.service.toUpperCase()}</span>
                       </div>
                       <div>
                         <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ws-text)' }}>Outputs</span>
@@ -919,7 +919,7 @@ export default function DatasetDetailView({
                     </span>
                   </div>
                   <p style={{ fontSize: 13, color: 'var(--ws-text-secondary)' }}>
-                    This dataset is synced via Data Connection ({dataset.service}).
+                    This dataset is synced via Data Gateway ({dataset.service}).
                     Schedule configuration is managed in the source&apos;s Edit Syncs tab.
                   </p>
                 </div>

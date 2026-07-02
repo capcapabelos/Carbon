@@ -148,7 +148,7 @@ export const READ_MODE_CATALOG: ReadModeCatalogEntry[] = [
       {
         title: 'You do not need to reference the previous output.',
         detail:
-          'Pipeline Builder currently supports add and current read modes. Some output write modes support common use cases with the previous read mode.',
+          'Data Pipeline currently supports add and current read modes. Some output write modes support common use cases with the previous read mode.',
       },
       {
         title: 'The input is large and new data is often added.',
