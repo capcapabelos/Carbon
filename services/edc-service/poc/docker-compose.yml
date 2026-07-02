@@ -1,0 +1,35 @@
+name: edc-poc
+
+# Dos participantes EDC en una red compartida. Se hablan por nombre de servicio
+# (provider / consumer) vía el Dataspace Protocol; nosotros los manejamos desde
+# el host por la Management API (puertos publicados).
+
+services:
+  provider:
+    build: .
+    image: edc-poc:latest
+    container_name: edc-poc-provider
+    command: ["java", "-Dedc.fs.config=/app/config/provider.properties", "-jar", "/app/proxy-connector.jar"]
+    volumes:
+      - ./config:/app/config:ro
+    ports:
+      - "19193:19193"   # Management API
+      - "19291:19291"   # Public data plane (destino del pull del consumer)
+      - "19194:19194"   # DSP (debug)
+    networks: [edc]
+
+  consumer:
+    image: edc-poc:latest
+    container_name: edc-poc-consumer
+    depends_on: [provider]
+    command: ["java", "-Dedc.fs.config=/app/config/consumer.properties", "-jar", "/app/base-connector.jar"]
+    volumes:
+      - ./config:/app/config:ro
+    ports:
+      - "29193:29193"   # Management API
+      - "29194:29194"   # DSP (debug)
+    networks: [edc]
+
+networks:
+  edc:
+    driver: bridge

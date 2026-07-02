@@ -1,0 +1,17 @@
+{
+  "@context": { "@vocab": "https://w3id.org/edc/v0.0.1/ns/" },
+  "@id": "parquet-asset",
+  "properties": {
+    "name": "sample parquet (S3)",
+    "contenttype": "application/octet-stream"
+  },
+  "dataAddress": {
+    "type": "AmazonS3",
+    "region": "us-east-1",
+    "bucketName": "provider-src",
+    "keyName": "sample.parquet",
+    "endpointOverride": "http://minio:9000",
+    "accessKeyId": "minioadmin",
+    "secretAccessKey": "minioadmin"
+  }
+}

@@ -1,0 +1,10 @@
+# salidas del ciclo (respuestas capturadas)
+out/
+poc/out/
+
+# credenciales R2 reales — NUNCA al repo
+.env
+.env.*
+config/*.r2.properties
+requests/*-r2.json
+requests/*-r2.tpl.json

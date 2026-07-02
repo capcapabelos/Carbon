@@ -1,0 +1,18 @@
+{
+  "@context": { "@vocab": "https://w3id.org/edc/v0.0.1/ns/" },
+  "@type": "TransferRequestDto",
+  "connectorId": "provider",
+  "counterPartyAddress": "http://provider:19194/protocol/2025-1",
+  "contractId": "__AGREEMENT_ID__",
+  "protocol": "dataspace-protocol-http:2025-1",
+  "transferType": "AmazonS3-PUSH",
+  "dataDestination": {
+    "type": "AmazonS3",
+    "region": "us-east-1",
+    "bucketName": "consumer-inbox",
+    "keyName": "sample.parquet",
+    "endpointOverride": "http://minio:9000",
+    "accessKeyId": "minioadmin",
+    "secretAccessKey": "minioadmin"
+  }
+}

@@ -1,0 +1,58 @@
+name: edc-s3
+
+# Fase 2 — dos conectores EDC (con data plane S3) + MinIO como stand-in de R2.
+# provider empuja (AmazonS3-PUSH) un objeto de provider-src → consumer-inbox.
+
+services:
+  minio:
+    image: minio/minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # consola web
+    networks: [edc]
+
+  createbuckets:
+    image: minio/mc
+    depends_on: [minio]
+    networks: [edc]
+    entrypoint: >
+      /bin/sh -c "
+      until mc alias set local http://minio:9000 minioadmin minioadmin; do echo waiting-minio; sleep 1; done;
+      mc mb -p local/provider-src local/consumer-inbox;
+      printf 'PAR1-carbon-dataspace-demo-object' > /tmp/sample.parquet;
+      mc cp /tmp/sample.parquet local/provider-src/sample.parquet;
+      echo '--- provider-src ---'; mc ls -r local/provider-src;
+      "
+
+  provider:
+    build: .
+    image: edc-s3:latest
+    container_name: edc-s3-provider
+    command: ["java", "-Dedc.fs.config=/app/config/provider.properties", "-jar", "/app/connector.jar"]
+    volumes:
+      - ./config:/app/config:ro
+    depends_on: [createbuckets]
+    ports:
+      - "19193:19193"
+      - "19194:19194"
+    networks: [edc]
+
+  consumer:
+    image: edc-s3:latest
+    container_name: edc-s3-consumer
+    command: ["java", "-Dedc.fs.config=/app/config/consumer.properties", "-jar", "/app/connector.jar"]
+    volumes:
+      - ./config:/app/config:ro
+    depends_on: [provider]
+    ports:
+      - "29193:29193"
+      - "29194:29194"
+    networks: [edc]
+
+networks:
+  edc:
+    driver: bridge
