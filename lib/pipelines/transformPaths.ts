@@ -32,6 +32,7 @@ import {
   buildNamedSourceCTE,
   combineSourceWithChain,
 } from './sourceCte';
+import { resolvePipelineSource } from './source-resolver';
 import type { ReadMode } from './readMode';
 import { planArtifactBuild, watermarkLowerBound, windowAllowsDelta } from './incremental';
 import type { WidgetState } from './transformSpecs';
@@ -326,9 +327,12 @@ export async function applyTransformPath(
         // full scan for snapshot. On append, row_index continues from the
         // current max so new keys never collide with the existing rows
         // (the scalar subquery is an InitPlan — evaluated once).
+        // LINCHPIN: fuente por la facade — snapshot resuelve PG (no-op) / hydrate
+        // nativo; el camino delta se queda en PG (ventana del ledger PG).
+        const { sourceTable } = await resolvePipelineSource(client, tp.source_dataset_id, workspaceId, { hasDelta: isDelta });
         const sourceCte = isDelta
-          ? buildSourceCTE(inputSchema, { lowParam: '$4', highParam: '$5' })
-          : buildSourceCTE(inputSchema);
+          ? buildSourceCTE(inputSchema, { lowParam: '$4', highParam: '$5' }, { sourceTable })
+          : buildSourceCTE(inputSchema, undefined, { sourceTable });
         const { ctes, finalSelect } = combineSourceWithChain(sourceCte, compiled.sql);
         const rowIndexBase = isDelta
           ? `(SELECT COALESCE(MAX(row_index), -1) + 1 FROM dataset_rows WHERE dataset_id = $2)`
@@ -726,9 +730,13 @@ export async function applyJoinPath(
 
         // Materialise. See Transform path for the transaction_id
         // rationale — same pattern (generated per apply, no FK).
+        // LINCHPIN: ambas fuentes por la facade — cada una PG no-op / hydrate nativo,
+        // independientes (una puede ser temp y la otra dataset_rows).
         const txnId = randomUUID();
-        const leftCte  = buildNamedSourceCTE(JOIN_LEFT_CTE,  leftSchema,  1);
-        const rightCte = buildNamedSourceCTE(JOIN_RIGHT_CTE, rightSchema, 2);
+        const { sourceTable: leftTable } = await resolvePipelineSource(client, tp.source_dataset_id, workspaceId);
+        const { sourceTable: rightTable } = await resolvePipelineSource(client, tp.source_dataset_right, workspaceId);
+        const leftCte  = buildNamedSourceCTE(JOIN_LEFT_CTE,  leftSchema,  1, undefined, { sourceTable: leftTable });
+        const rightCte = buildNamedSourceCTE(JOIN_RIGHT_CTE, rightSchema, 2, undefined, { sourceTable: rightTable });
         const fullSql =
           `WITH ${leftCte},\n${rightCte}\n` +
           `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)\n` +
@@ -1265,7 +1273,9 @@ export async function applySplitPath(
           // branches because they're the SAME apply operation (one
           // partition split into two outputs).
           const txnId = randomUUID();
-          const sourceCte = buildSourceCTE(sourceSchema);
+          // LINCHPIN: fuente por la facade — PG no-op / hydrate nativo (misma tx).
+          const { sourceTable } = await resolvePipelineSource(client, sourceDatasetId, workspaceId);
+          const sourceCte = buildSourceCTE(sourceSchema, undefined, { sourceTable });
           const fullSql =
             `WITH ${sourceCte},\n` +
             `  matched_ins AS (\n` +

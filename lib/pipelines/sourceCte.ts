@@ -18,6 +18,17 @@ export interface SourceCteDelta {
   highParam: string;
 }
 
+/** Opciones de rutado de la fuente. `sourceTable` es la tabla de la que lee el CTE:
+ *  'dataset_rows' (PG, por defecto) o una TEMP table hidratada desde el data space
+ *  cuando el source es Iceberg-nativo. La resuelve `source-resolver.ts` vía la facade
+ *  `loadItemForConsumption`; el CTE es IDÉNTICO salvo el nombre de la tabla — la temp
+ *  lleva la misma forma (dataset_id, row_index, data) así que el `WHERE dataset_id`
+ *  y las proyecciones `data->>col` corren sin cambio. Así el linchpin (el único read
+ *  hardcodeado de `dataset_rows`) pasa a ser el branch-PG de una lectura rutada. */
+export interface SourceCteOptions {
+  sourceTable?: string;
+}
+
 // BASE_TYPES.value → Postgres SQL type the JSONB cast produces.
 export const SQL_CAST: Record<string, string> = {
   // String-ish (Identity types compatGroup='string')
@@ -56,7 +67,8 @@ export function projectionForColumn(col: SchemaColumn): string {
  * the given dataset back into a typed-column shape.
  *
  * The returned `sql` is the CTE body only (e.g. `__source__ AS (
- * SELECT ... FROM dataset_rows WHERE dataset_id = $1 )`). The caller
+ * SELECT ... FROM <source> WHERE dataset_id = $1 )`, where `<source>` is
+ * dataset_rows by default or a facade-hydrated temp). The caller
  * is responsible for splicing it into the surrounding `WITH …`
  * clause and binding `$1` (the dataset id) to the query.
  *
@@ -64,8 +76,12 @@ export function projectionForColumn(col: SchemaColumn): string {
  * case — preserved so existing callers (and tests) don't need to pass
  * the CTE name / param index explicitly.
  */
-export function buildSourceCTE(schema: SchemaColumn[], delta?: SourceCteDelta): string {
-  return buildNamedSourceCTE('__source__', schema, 1, delta);
+export function buildSourceCTE(
+  schema: SchemaColumn[],
+  delta?: SourceCteDelta,
+  opts?: SourceCteOptions,
+): string {
+  return buildNamedSourceCTE('__source__', schema, 1, delta, opts);
 }
 
 /**
@@ -83,6 +99,7 @@ export function buildNamedSourceCTE(
   schema: SchemaColumn[],
   paramIndex: number,
   delta?: SourceCteDelta,
+  opts?: SourceCteOptions,
 ): string {
   if (schema.length === 0) {
     throw new Error('Cannot project a dataset with empty schema');
@@ -95,10 +112,15 @@ export function buildNamedSourceCTE(
   const where = delta
     ? `WHERE dataset_id = $${paramIndex}\n    AND ${deltaPredicate(`$${paramIndex}`, delta.lowParam, delta.highParam)}`
     : `WHERE dataset_id = $${paramIndex}`;
+  // Tabla resuelta por la facade (source-resolver): 'dataset_rows' (PG, no-op) o una
+  // temp hidratada con la misma forma para un source Iceberg-nativo. `cteName` y
+  // `sourceTable` son de confianza (constantes del runtime / nombre generado), nunca
+  // input de usuario.
+  const sourceTable = opts?.sourceTable ?? 'dataset_rows';
   return (
     `${cteName} AS (\n` +
     `  SELECT\n    ${projections}\n` +
-    `  FROM dataset_rows\n` +
+    `  FROM ${sourceTable}\n` +
     `  ${where}\n` +
     `)`
   );
@@ -108,8 +130,7 @@ export function buildNamedSourceCTE(
  * Compose the leading `__source__` CTE with the compiled chain SQL
  * from `compileStack`. Returns the full CTE body string starting
  * with `__source__ AS (...)`. The outer caller picks the suffix
- * (INSERT INTO dataset_rows... for materialize, SELECT ... LIMIT
- * for preview).
+ * (the materialize INSERT, or a `SELECT ... LIMIT` for preview).
  */
 export function combineSourceWithChain(
   sourceCteSql: string,

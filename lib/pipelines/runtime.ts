@@ -20,6 +20,7 @@ import { Pool } from 'pg';
 import { randomUUID } from 'node:crypto';
 import { compileStack, type SchemaColumn } from './sqlCompiler';
 import { buildSourceCTE, combineSourceWithChain } from './sourceCte';
+import { resolvePipelineSource } from './source-resolver';
 import { probeCapabilities, type RuntimeCapabilities } from './capabilities';
 import type { ProblemReport } from './problems';
 import type { WidgetState } from './transformSpecs';
@@ -396,7 +397,11 @@ export async function runTransformStack(input: RunInput): Promise<RunResult> {
     //    `__source__` CTE projects the input JSONB back into typed
     //    columns; the compiled chain runs against it; the final
     //    INSERT writes its rows into dataset_rows under `newDatasetId`.
-    const sourceCte = buildSourceCTE(inputSchema);
+    //    LINCHPIN: la fuente se resuelve por la facade (source-resolver) — hoy PG
+    //    no-op (mode=off); un source Iceberg-nativo se hidrata en una temp (misma
+    //    tx) y el CTE lee de ella sin cambio. El INSERT de salida sigue en PG (paso 6).
+    const { sourceTable } = await resolvePipelineSource(client, inputDatasetId, workspaceId);
+    const sourceCte = buildSourceCTE(inputSchema, undefined, { sourceTable });
     const { ctes, finalSelect } = combineSourceWithChain(sourceCte, compiled.sql);
 
     // Per-run "write batch" identifier. `dataset_rows.transaction_id`

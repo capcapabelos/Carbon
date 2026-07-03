@@ -85,6 +85,10 @@ export const READER_REGISTRY: Record<string, ReaderSpec> = {
     'datasets.browse', 'STRICT', 'high',
     'Core /api/datasets row fetch hub — DatasetTab, DataAssetView, ExploreSource. Migrado a la facade loadItemForConsumption (unfiltered browse, keyset ambos modos); el filtro substring data::text ILIKE no es expresable en la contract y se queda en el seam→PG. Read-your-writes, p95-sensitive.',
   ),
+  'pipeline.source': spec(
+    'pipeline.source', 'STRICT', 'high',
+    'Pipeline compute SOURCE read — el input del WITH...INSERT de un pipeline (lib/pipelines/sourceCte.ts vía lib/pipelines/source-resolver.ts). STRICT: un pipeline necesita datos completos read-your-writes (un snapshot Iceberg rezagado se saltaría escrituras recientes). Hoy mode=off -> PG (branch dataset_rows); cuando el source es Iceberg-nativo, el resolver lo hidrata en una temp table con la forma de dataset_rows para que el SQL compilado corra idéntico. Cierra el linchpin (el último read hardcodeado del pipeline).',
+  ),
   'datasets.rows.lookup': spec(
     'datasets.rows.lookup', 'STRICT', 'high',
     'Single-row pre-mutate lookup (app/api/datasets/rows/route.ts). Read-your-writes; mutation itself stays on PG (write path).',

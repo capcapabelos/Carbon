@@ -27,7 +27,7 @@
 | `sdk.rows` | **SDK v1 rows API** + **notebooks** (Jupyter `read_table`) | ✅ **FACADE** | Migrado 2026-07-03. Los notebooks NO tienen reader propio → leen por este puerto (la capa Jupyter es solo binding). JSON→`read({offset,limit})`, NDJSON→`stream()`. **Cerró un bypass RAW-PG oculto** (`.from(sourceTable)` con nombre en variable → evadía el ratchet). El overlay de branch lo resuelve el ROUTER vía el **contrato v1.1** (`ItemRef.branchId` → `dataset_branch_rows`, plano PG), no una isla. |
 | `sdk.files.list` | SDK v1 file manifest | ⚪ **N/A (control-plane)** | Lee el manifiesto de un dataset `content_type=file` (nombres + signed-URLs), no filas tabulares → nunca va a Iceberg, PG por diseño (como el writer `dataset.manifest`). |
 | `mediaset.item` · `model.schema.infer` · `pipeline.expectations` | varios | 🔴 NO-EXEC | registrados sin executor → PG. |
-| — (sourceCte) | **Pipelines compute** (input) | ⛔ **RAW-PG (LINCHPIN)** | `lib/pipelines/sourceCte.ts:101` hardcodea `FROM dataset_rows`, **esquia el seam**. Bloqueo duro (Opción A hydrate-to-temp / B Karma). |
+| `pipeline.source` (sourceCte) | **Pipelines compute** (input) | ✅ **FACADE (read)** | **LINCHPIN CERRADO** 2026-07-03. `sourceCte.ts` ya no hardcodea `FROM dataset_rows` — la fuente se resuelve por la facade (`source-resolver.ts` → `loadItemForConsumption`) en los 4 call-sites (transform/join/split/runtime). Hoy PG no-op (mode=off); un source Iceberg-nativo se **hidrata a una temp** (misma tx, Opción A) y el SQL corre idéntico. Karma (Opción B) confirmado diferido. Salió del ratchet (22→21). **El WRITE del pipeline (INSERT de salida) sigue PG → paso 6.** |
 | — (objects_resolved) | **Objects grid** | ⛔ RAW-PG (vista) | lee la vista PG `objects_resolved` (Track A base_properties). |
 | — | **ML training** | ↪️ externo | ml-runner Python resuelve su tier (snapshot ref). |
 
@@ -55,8 +55,9 @@
 - **WRITERS → esperan el PASO 6** = unificar el PG-write en la facade `write()` (hoy lanza en PG-sink, `item-consumption.ts`). Hasta entonces, los writers ya-nativos (sync/cdc/EDC) son enchufes a nivel seam; los rezagados (pipeline.output, transform-paths, manual, ingest.stream, row.edit) siguen PG.
 
 ## Blockers de fondo (no por-puerto)
-- **`sourceCte` (linchpin):** rutar por la facade (resuelve PG=no-op hoy) para quitar el único bypass hardcodeado antes de que `pipeline.output` flipee → sin split-brain.
-- **transform-paths:** cerrar la fuga de `INSERT INTO dataset_rows` directo (rutar por el write-seam).
+- ~~**`sourceCte` (linchpin):**~~ ✅ **CERRADO** (2026-07-03) — la fuente del pipeline se resuelve por la facade (`source-resolver.ts`, no-op PG hoy + hydrate-to-temp para nativos). El único `FROM dataset_rows` hardcodeado ya no existe. Queda el WRITE (abajo) = paso 6.
+- **paso 6 — pipeline WRITE (era "fix read desbloquea write", refinado):** el pipeline es UNA sentencia atómica `WITH…INSERT INTO dataset_rows`; el read ya es facade-routed, pero el **output INSERT** (materialiser `pipeline.output` maxMode=pg + la fuga directa de transform-paths transform/join/split) sigue PG. Dirigirlo al data space = construir la estrategia de write nativo (compute PG → `facade.write()`/ml-runner → Iceberg), rompiendo la sentencia atómica. **No necesita Karma** (ml-runner ya escribe Iceberg); Karma lo subsume después. Investigar el espectro de Fase 2.
+- **transform-paths:** cerrar la fuga de `INSERT INTO dataset_rows` directo (rutar por el write-seam) — parte del paso 6 arriba.
 - **Fase D (gobernanza):** propagar `mergeUpstreamProvenance` en los chokepoints de creación (`createDatasetArtifact` + transform-paths + model-node) — el helper ya existe en `item-consumption.ts`.
 
 ---

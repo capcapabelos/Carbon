@@ -56,10 +56,13 @@ const ALLOWLIST = new Set<string>([
   // ── External service (own package; cannot import the @/lib seam) ──
   'services/kuzu-service/src/hydrator.ts',
 
-  // ── PG-native constructs (Fase 4 — source CTE, SQL compilers, graph SQL) ──
-  // The pipeline source CTE (C3): reads FROM dataset_rows and is executed in PG.
-  // Moves to Iceberg-native compute together with pipeline.output (split-brain).
-  'lib/pipelines/sourceCte.ts',
+  // ── PG-native constructs (Fase 4 — SQL compilers, graph SQL) ──
+  // LINCHPIN CERRADO: the pipeline source READ is now facade-routed
+  // (lib/pipelines/source-resolver.ts → loadItemForConsumption); sourceCte.ts just
+  // emits the PG-branch default table name and dropped off this allowlist. What
+  // remains in runtime.ts / transformPaths.ts is the pipeline WRITE (INSERT/DELETE
+  // + output row_index/count reads) — the materialise, which moves to Iceberg-native
+  // with pipeline.output (paso 6 / Fase 4).
   'lib/pipelines/runtime.ts',
   'lib/pipelines/transformPaths.ts',
   'lib/pipelines/compilers/arrayPredicate/parser.ts',
