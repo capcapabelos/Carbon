@@ -33,6 +33,7 @@ import {
   combineSourceWithChain,
 } from './sourceCte';
 import { resolvePipelineSource } from './source-resolver';
+import { mergeUpstreamProvenance } from '@/lib/lakehouse/item-consumption';
 import type { ReadMode } from './readMode';
 import { planArtifactBuild, watermarkLowerBound, windowAllowsDelta } from './incremental';
 import type { WidgetState } from './transformSpecs';
@@ -479,6 +480,9 @@ async function createTransformOutputDataset(
   const sourceParent = sourceFileRes.rows[0]?.parent_id ?? null;
   const outputName = tp.name;
 
+  // Fase D — la procedencia del source se propaga al output derivado (no se evapora).
+  const provenance = await mergeUpstreamProvenance([{ datasetId: tp.source_dataset_id }]);
+
   const newFileRes = await client.query<{ id: string }>(
     `INSERT INTO project_files
        (project_id, workspace_id, created_by, parent_id, name, type, source_id, metadata)
@@ -495,6 +499,7 @@ async function createTransformOutputDataset(
         service: 'transform_path',
         transform_path_id: tp.id,
         source_dataset_id: tp.source_dataset_id,
+        ...(provenance ? { provenance } : {}),
       }),
     ],
   );
@@ -875,6 +880,13 @@ async function createJoinOutputDataset(
   const sourceParent = sourceFileRes.rows[0]?.parent_id ?? null;
   const outputName = tp.name;
 
+  // Fase D — un join deriva de DOS sources; su procedencia es la UNIÓN de ambas
+  // (counterparty/edc/upstream de cualquiera de los lados se propaga al output).
+  const provenance = await mergeUpstreamProvenance([
+    { datasetId: tp.source_dataset_id },
+    ...(tp.source_dataset_right ? [{ datasetId: tp.source_dataset_right }] : []),
+  ]);
+
   const newFileRes = await client.query<{ id: string }>(
     `INSERT INTO project_files
        (project_id, workspace_id, created_by, parent_id, name, type, source_id, metadata)
@@ -893,6 +905,7 @@ async function createJoinOutputDataset(
         source_dataset_id: tp.source_dataset_id,
         source_dataset_right: tp.source_dataset_right,
         join_type: spec.joinType,
+        ...(provenance ? { provenance } : {}),
       }),
     ],
   );

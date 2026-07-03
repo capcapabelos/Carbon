@@ -39,10 +39,10 @@
 | `cdc.append` | **CDC syncs** (4 conectores) | 🟢 SEAM (iceberg_native default) | Ya enchufado (`cdc/sink.ts`). Append-only. Facade `.write()` espera **paso 6**. |
 | (native) | **EDC landing** | 🟢 nativo | `writeIcebergNativeFromParquet` siempre R2. |
 | (facade native) | **Facade `write()` (rows/parquet)** | ✅ FACADE (solo iceberg) | Verificado E2E. PG-sink **LANZA** (frontera del paso 6). |
-| `pipeline.output` | Pipeline / model outputs | 🔴 RAW-PG | maxMode=pg (diferido). Necesita **paso 6** + fix sourceCte. |
-| — (transform-paths) | transform/join/split outputs | ⛔ RAW-PG (bypass seam) | `INSERT INTO dataset_rows` directo — **fuga de seam a cerrar**. |
-| `manual.table` | Tabla manual | 🟡 mixto (flippable) | maxMode=iceberg_native, default pg. |
-| `ingest.stream` · `row.edit` | streaming / edición punto | 🔴 RAW-PG (diferido) | sin primitiva Iceberg (open/commit, point-DELETE) → Karma. |
+| `pipeline.output` | Pipeline / model outputs | 🔴 RAW-PG | maxMode=pg. Input ya facade-routed (linchpin); falta el **write nativo** (Fase 2d) — gated en `objects_resolved` (2c). Approach: [paso6-write-approach.md](paso6-write-approach.md). |
+| — (transform-paths) | transform/join/split outputs | ⛔ RAW-PG (bypass seam) | `INSERT INTO dataset_rows` directo — parte de Fase 2d. La procedencia SÍ se propaga (Fase D). |
+| `manual.table` | Tabla manual | ✅ **nativo (default)** | Paso 6 · 2a (2026-07-03): `defaultMode=iceberg_native`. La ruta escribe `writeIcebergNativeSnapshot(replace)`. Hereda el gate system-wide `objects_resolved` (2c); reversible + pinnable. |
+| `ingest.stream` · `row.edit` | streaming / edición punto | 🔴 RAW-PG (diferido → Karma) | sin primitiva Iceberg (streaming open/commit, point-DELETE) → 2e/Karma. Clamp PG. |
 | `dataset.manifest` | **Media sets** (manifiesto) | ⚪ N/A (PG por diseño) | file-backed; los manifiestos son control-plane, NO van a Iceberg. |
 
 ---
@@ -52,13 +52,13 @@
 - **READERS → migran LIMPIO** a `loadItemForConsumption(...).read()/.stream()` (la facade tiene lectura completa con fallback PG). Orden sugerido: ~~`datasets.browse`~~ ✅ → ~~`graph.explorer.*`~~ ✅ → ~~notebooks/SDK (`sdk.rows`)~~ ✅ → ~~`objects.sync`~~ ✅ → `graph.kuzu` / `dashboards.aggregate` / `datasets.rows.lookup` + dar executor a los `NO-EXEC` (`mediaset.item`, `model.schema.infer`, `pipeline.expectations`) (**SIGUIENTE**). Cada migración es reversible (canary-gated).
   - **El contrato es v1 y se ENRIQUECE por demanda** (no se fuerza a los building blocks por un router rígido). Extensiones ya en la piedra: (a) pushdown de substring por columna en el fallback PG (`data->>col ILIKE`, antes JS) → readers interactivos filtrados sin regresión; (b) **v1.1** `ItemRef.branchId` (overlay Lazy-COW `dataset_branch_rows`, plano PG, herencia transparente) + `PageQuery.offset` (paginación posicional, nativa en PG / emulada en Iceberg) + descriptor auto-descrito (`rowCount`/`currentTransactionId`/`branchId`) — habilitó `sdk.rows` sin islas; (c) **gate de identidad en el router**: `includeIdentity` sobre un Iceberg no identity-ready cae a PG (que sí lleva `id`/`row_index`) — habilitó `objects.sync` moviendo el gate del puerto a la piedra.
   - **Enriquecimientos PENDIENTES identificados** (para migrar el resto sin islas): `sample({stride|reservoir})` — muestreo representativo (studio.digest/training_pairs, model.schema.infer); `count(filters?)` — conteo (model.schema.infer). El muestreo por stride (`row_index % n`) es nativo en PG; en Iceberg necesita soporte de ml-runner (modulo filter) → decisión de diseño abierta.
-- **WRITERS → esperan el PASO 6** = unificar el PG-write en la facade `write()` (hoy lanza en PG-sink, `item-consumption.ts`). Hasta entonces, los writers ya-nativos (sync/cdc/EDC) son enchufes a nivel seam; los rezagados (pipeline.output, transform-paths, manual, ingest.stream, row.edit) siguen PG.
+- **WRITERS → PASO 6** = encaminar la escritura al tridente. **Approach fundado: [paso6-write-approach.md](paso6-write-approach.md)** (stack de 3 tiers · el reframe "la escritura no adelanta a la lectura" · secuenciación). Estado: Tier-1 (sync/cdc/EDC/ingest.api) nativo · **`manual.table` nativo** (2a ✅) · **Fase D** propagada (2b ✅) · `pipeline.output` gated en `objects_resolved` (2c→2d) · `ingest.stream`/`row.edit` diferidos a Karma (2e).
 
 ## Blockers de fondo (no por-puerto)
 - ~~**`sourceCte` (linchpin):**~~ ✅ **CERRADO** (2026-07-03) — la fuente del pipeline se resuelve por la facade (`source-resolver.ts`, no-op PG hoy + hydrate-to-temp para nativos). El único `FROM dataset_rows` hardcodeado ya no existe. Queda el WRITE (abajo) = paso 6.
 - **paso 6 — pipeline WRITE (era "fix read desbloquea write", refinado):** el pipeline es UNA sentencia atómica `WITH…INSERT INTO dataset_rows`; el read ya es facade-routed, pero el **output INSERT** (materialiser `pipeline.output` maxMode=pg + la fuga directa de transform-paths transform/join/split) sigue PG. Dirigirlo al data space = construir la estrategia de write nativo (compute PG → `facade.write()`/ml-runner → Iceberg), rompiendo la sentencia atómica. **No necesita Karma** (ml-runner ya escribe Iceberg); Karma lo subsume después. Investigar el espectro de Fase 2.
 - **transform-paths:** cerrar la fuga de `INSERT INTO dataset_rows` directo (rutar por el write-seam) — parte del paso 6 arriba.
-- **Fase D (gobernanza):** propagar `mergeUpstreamProvenance` en los chokepoints de creación (`createDatasetArtifact` + transform-paths + model-node) — el helper ya existe en `item-consumption.ts`.
+- ~~**Fase D (gobernanza):**~~ ✅ **CABLEADA** (2026-07-03) — `mergeUpstreamProvenance` propagado en los chokepoints de derivación (`createOutputDataset` del pipeline output + `createTransformOutputDataset` + `createJoinOutputDataset`). El output hereda la procedencia del/los source(s) (counterparty/edc/upstream). Pendiente menor: split branches + object-type + model-node (mismo patrón).
 
 ---
 

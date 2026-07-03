@@ -112,7 +112,8 @@ export const WRITER_REGISTRY: Record<string, WriterSpec> = {
   ),
   'manual.table': spec(
     'manual.table', 2, 'iceberg_native', 'medium',
-    'Manual-table apply (app/api/pipelines/[id]/manual-table/route.ts) — hand-authored rows. Fase 4: iceberg replace snapshot after the artifact/metadata txn commits (writeIcebergNativeSnapshot writeMode=replace). maxMode raised so it can flip.',
+    'Manual-table apply (app/api/pipelines/[id]/manual-table/route.ts) — hand-authored rows. La ruta ya escribe nativo en sink iceberg: replace snapshot tras commitear la txn de artefacto/metadata (writeIcebergNativeSnapshot writeMode=replace). Paso 6 (2026-07-03): defaultMode=iceberg_native — R2 por defecto. Su consumidor primario (pipelines vía el source-resolver del linchpin) ya maneja el source nativo (hydrate). Hereda el gate system-wide de objects_resolved/dashboards (2c), común a todo dataset nativo (p.ej. sync.full); reversible + pinnable por dataset vía lakehouse_write_flags.',
+    'iceberg_native',
   ),
   'ingest.stream': spec(
     'ingest.stream', 2, 'pg', 'medium',

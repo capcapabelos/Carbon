@@ -32,6 +32,7 @@ import type { ReadMode } from '@/lib/pipelines/readMode';
 import { watermarkLowerBound, windowAllowsDelta } from '@/lib/pipelines/incremental';
 import { resolveStrategy } from './dataset-write-strategies';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
+import { mergeUpstreamProvenance } from '@/lib/lakehouse/item-consumption';
 import type { WriteResult } from './dataset-write-strategies/types';
 import { validatePkColumns } from './dataset-write-strategies/pk-validation';
 import { assertWorkspaceMatch } from './workspace-guards';
@@ -655,6 +656,11 @@ async function createOutputDataset(
     pipelineProjectId,
   });
 
+  // Fase D — propaga la gobernanza AGUAS ARRIBA: el output hereda la procedencia del
+  // source (counterparty / edc_transfer_id / upstream lineage) en vez de guardar solo
+  // el id del padre inmediato → la gobernanza NO se evapora en la derivación.
+  const provenance = await mergeUpstreamProvenance([{ datasetId: source.id }]);
+
   const { datasetId } = await createDatasetArtifact(client, {
     workspaceId,
     projectId,
@@ -666,6 +672,7 @@ async function createOutputDataset(
       service: 'pipeline_output',
       pipeline_output_id: output.outputId,
       source_dataset_id: source.id,
+      ...(provenance ? { provenance } : {}),
     },
     schema: outputSchema,
   });
