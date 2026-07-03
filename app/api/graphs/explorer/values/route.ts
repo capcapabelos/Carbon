@@ -9,10 +9,8 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission, requireDataset } from '@/lib/graphs/auth';
-import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
-import { aggregateDistinctValues, type DistinctValue } from '@/lib/lakehouse/read-client';
+import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 
@@ -34,73 +32,25 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ values: [] }, { headers: NO_CACHE });
   }
 
-  // Critical: validate dataset ownership — this endpoint reads
-  // dataset_rows without any other guard.
+  // Critical: validate dataset ownership — the facade reads the dataset via
+  // service-role, so this is the only access guard on a client-supplied id.
   const owned = await requireDataset(ctx.userId, datasetId);
   if (!owned.ok) return owned.response;
 
-  // Fetch a sample of rows and extract distinct values for this column
-  let query = supabaseRLS
-    .from('dataset_rows')
-    .select('data')
-    .eq('dataset_id', datasetId)
-    .order('row_index', { ascending: true })
-    .limit(500);
-
-  // If user is typing a filter, narrow the scan
-  if (q.trim()) {
-    query = query.ilike(`data->>` + column, `%${q.trim()}%`);
-  }
-
-  const __src = await resolveDatasetRowSource('graph.explorer.values', datasetId, {
-    workspaceId: ctx.workspaceId,
-  });
-  // run() returns the FINAL distinct-values array for both paths so the two sinks
-  // stay shape-compatible: PG samples 500 rows + counts in JS; Iceberg counts
-  // globally on ml-runner (Fase 4 executor, dormant at mode=off).
-  const { values, error } = await __src.run<{
-    values: DistinctValue[] | null;
-    error: { message: string } | null;
-  }>({
-    postgres: async () => {
-      const { data: rows, error: pgErr } = await query;
-      if (pgErr || !rows) return { values: null, error: pgErr ?? null };
-
-      const seen = new Set<string>();
-      const out: DistinctValue[] = [];
-      for (const row of rows) {
-        const data = (row.data ?? {}) as Record<string, unknown>;
-        const raw = data[column];
-        if (raw == null) continue;
-        const str = String(raw);
-        if (seen.has(str)) {
-          const existing = out.find((v) => v.value === str);
-          if (existing) existing.count++;
-          continue;
-        }
-        seen.add(str);
-        out.push({ value: str, count: 1 });
-        if (out.length >= limit) break;
-      }
-      out.sort((a, b) => b.count - a.count);
-      return { values: out, error: null };
-    },
-    // Fase 4 Iceberg executor (dormant at mode=off). Global distinct-values +
-    // counts for `column`, narrowed by the typed `q` (case-insensitive substring),
-    // top `limit` by count desc.
-    iceberg: async () => {
-      const values = await aggregateDistinctValues(datasetId, {
-        column,
-        contains: q.trim() || undefined,
-        limit,
-      });
-      return { values, error: null };
-    },
-  });
-
-  if (error || !values) {
+  // Distinct-values vía la facade (enchufe del Data Space): agregación faceted de
+  // UNA columna, narrowed por el `q` tecleado (substring case-insensitive, empujado
+  // a PG como `data->>col ILIKE` en el fallback y al aggregate de ml-runner en
+  // Iceberg), top `limit` por count desc. Unifica PG↔Iceberg en una sola forma.
+  try {
+    const handle = await loadItemForConsumption(
+      { datasetId },
+      'read',
+      { readerId: 'graph.explorer.values', workspaceId: ctx.workspaceId },
+      { workspaceId: ctx.workspaceId },
+    );
+    const values = await handle.aggregate({ column, contains: q.trim() || undefined, limit });
+    return NextResponse.json({ values }, { headers: NO_CACHE });
+  } catch {
     return NextResponse.json({ values: [] }, { headers: NO_CACHE });
   }
-
-  return NextResponse.json({ values }, { headers: NO_CACHE });
 }

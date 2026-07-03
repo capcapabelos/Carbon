@@ -83,7 +83,7 @@ export const READER_REGISTRY: Record<string, ReaderSpec> = {
   // on PG automatically whenever Iceberg is not caught up.
   'datasets.browse': spec(
     'datasets.browse', 'STRICT', 'high',
-    'Core /api/datasets row fetch hub (route.ts:211-251) — DatasetTab, DataAssetView, ExploreSource. Read-your-writes, p95-sensitive.',
+    'Core /api/datasets row fetch hub — DatasetTab, DataAssetView, ExploreSource. Migrado a la facade loadItemForConsumption (unfiltered browse, keyset ambos modos); el filtro substring data::text ILIKE no es expresable en la contract y se queda en el seam→PG. Read-your-writes, p95-sensitive.',
   ),
   'datasets.rows.lookup': spec(
     'datasets.rows.lookup', 'STRICT', 'high',
@@ -95,7 +95,7 @@ export const READER_REGISTRY: Record<string, ReaderSpec> = {
   ),
   'graph.explorer.search': spec(
     'graph.explorer.search', 'STRICT', 'high',
-    'Graph explorer faceted search/values (app/api/graphs/explorer/search|values/route.ts). Filtered scans on data.',
+    'Graph explorer faceted search (app/api/graphs/explorer/search/route.ts). Migrado a la facade loadItemForConsumption → read({filters:[contains]}); el substring por columna hace pushdown a data->>col ILIKE en el fallback PG.',
   ),
   'objects.links': spec(
     'objects.links', 'STRICT', 'high',
@@ -109,11 +109,11 @@ export const READER_REGISTRY: Record<string, ReaderSpec> = {
   // allowlist once wired.
   'graph.explorer.values': spec(
     'graph.explorer.values', 'STRICT', 'high',
-    'Graph explorer distinct column values (app/api/graphs/explorer/values/route.ts). Filtered scan on data.',
+    'Graph explorer distinct column values (app/api/graphs/explorer/values/route.ts). Migrado a la facade loadItemForConsumption → aggregate({contains}); el narrowing tecleado hace pushdown a data->>col ILIKE en el fallback PG.',
   ),
   'graph.explorer.data': spec(
     'graph.explorer.data', 'STRICT', 'high',
-    'Graph explorer node data load (app/api/graphs/explorer/data/route.ts). Filtered scan on data.',
+    'Graph explorer node+edge data load (app/api/graphs/explorer/data/route.ts). Migrado a la facade loadItemForConsumption → read() (muestreo keyset de nodos + scan acotado de aristas). Ruta ya no toca dataset_rows.',
   ),
   'model.schema.infer': spec(
     'model.schema.infer', 'EVENTUAL', 'low',

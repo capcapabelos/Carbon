@@ -19,6 +19,7 @@ import type { DestColumn } from './destination';
 import { resolveMode } from './modes';
 import type { ModeSemantics } from './modes';
 import { TableExportError, asTableExportError } from './errors';
+import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
 
 const LOG = '[TableExport]';

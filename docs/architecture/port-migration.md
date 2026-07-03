@@ -15,11 +15,11 @@
 | `dataspace.preview` | **Interfaz Data Space** (`components/workspace/tabs/dataspace`) | ✅ **FACADE** | `item`/`sample` routes → `loadItemForConsumption`. Nuevo (2026-07-03). |
 | `export.stream` | **Table export** (snapshot read) | ✅ **FACADE** | Migrado 2026-07-03 (`run-export.ts` streamRows). Delta/ledger sigue RAW-PG (sin equivalente en contract). |
 | `objects.sync` | Object sync / bulk-create | 🟢 SEAM (iceberg, activo) | Ya sirve Iceberg (gated identityReady). Candidato a facade. |
-| `datasets.browse` | **DatasetTab / DataAssetView / ExploreSource** (hub de lectura) | 🟡 DORMANT (STRICT) | **PRÓXIMO objetivo** — el hub del workspace. Migrar a `loadItemForConsumption(...).read()`. |
+| `datasets.browse` | **DatasetTab / DataAssetView / ExploreSource** (hub de lectura) | ✅ **FACADE** | Migrado 2026-07-03 (`app/api/datasets/route.ts` includeRows). Browse sin filtro → `loadItemForConsumption(...).read()` (keyset en ambos modos cursor/offset, PG↔Iceberg unificado; `__created_at` añadido al fallback PG de la facade para paridad con Iceberg). El filtro substring (`data::text ILIKE`) NO tiene equivalente en la contract → se queda en el seam→PG (isla RAW-PG catalogada, como el delta de export.stream). STRICT: hoy resuelve PG salvo flip + caught-up. |
 | `datasets.rows.lookup` | Lookup de fila por id | 🟡 DORMANT (STRICT) | Executor `icebergRowIdLookup` listo. |
-| `graph.explorer.data` | Graph explorer (nodos/edges) | 🟡 DORMANT (STRICT) | keyset + readDatasetPage. |
-| `graph.explorer.search` | Graph explorer (faceted search) | 🟡 DORMANT (STRICT) | contains post-scan. |
-| `graph.explorer.values` | Graph explorer (distinct values) | 🟡 DORMANT (STRICT) | `aggregate` executor. |
+| `graph.explorer.data` | Graph explorer (nodos/edges) | ✅ **FACADE** | Migrado 2026-07-03. Muestreo de nodos (`read` keyset) + aristas (`read` acotado) → `loadItemForConsumption`. Sin filtro → sin delta. Ruta ya no toca `dataset_rows` (consumidor puro). |
+| `graph.explorer.search` | Graph explorer (faceted search) | ✅ **FACADE** | Migrado 2026-07-03 → `read({ filters:[contains] })`. El substring por columna gana **pushdown a PG** (`data->>col ILIKE`) en el fallback de la facade → sin regresión de latencia; en Iceberg va al row_filter. |
+| `graph.explorer.values` | Graph explorer (distinct values) | ✅ **FACADE** | Migrado 2026-07-03 → `aggregate({ contains })`. El `q` tecleado con pushdown a PG; el lado PG converge a la semántica top-N-by-count de Iceberg (antes muestreo de 500). |
 | `graph.kuzu` | Kuzu graph hydration | 🟡 DORMANT (EVENTUAL) | bulk node/edge load. |
 | `dashboards.aggregate` | Dashboards (AGGREGATE path) | 🟡 DORMANT (EVENTUAL) | solo path agg. |
 | `studio.digest` / `studio.training_pairs` | AI Studio samplers | 🟢 SEAM (EVENTUAL) | flip-ready. |
@@ -48,7 +48,7 @@
 
 ## Los dos tracks
 
-- **READERS → migran LIMPIO** a `loadItemForConsumption(...).read()/.stream()` (la facade tiene lectura completa con fallback PG). Orden sugerido: `datasets.browse` (hub del workspace) → `graph.explorer.*` → notebooks/SDK → dar executor a los `NO-EXEC`. Cada migración es reversible (canary-gated).
+- **READERS → migran LIMPIO** a `loadItemForConsumption(...).read()/.stream()` (la facade tiene lectura completa con fallback PG). Orden sugerido: ~~`datasets.browse` (hub del workspace)~~ ✅ → ~~`graph.explorer.*`~~ ✅ → notebooks/SDK (**SIGUIENTE**) → dar executor a los `NO-EXEC`. Cada migración es reversible (canary-gated). Mejora habilitante: el fallback PG de la facade ahora empuja los substrings por columna (`contains`/`starts_with`) a `data->>col ILIKE` (antes JS) → los lectores interactivos filtrados migran sin regresión de latencia.
 - **WRITERS → esperan el PASO 6** = unificar el PG-write en la facade `write()` (hoy lanza en PG-sink, `item-consumption.ts`). Hasta entonces, los writers ya-nativos (sync/cdc/EDC) son enchufes a nivel seam; los rezagados (pipeline.output, transform-paths, manual, ingest.stream, row.edit) siguen PG.
 
 ## Blockers de fondo (no por-puerto)

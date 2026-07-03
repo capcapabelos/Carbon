@@ -4,15 +4,14 @@
  *   ?datasetId=...&column=...&value=...&label=...
  *   &idColumns=[...]&properties=[...]&limit=20
  *
- * Faceted search: queries dataset_rows for a specific column value
- * in a specific dataset. Returns nodes with display text.
+ * Faceted search: reads a dataset (via the loadItemForConsumption facade)
+ * for a specific column value in a specific dataset. Returns nodes with
+ * display text.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission, requireDataset } from '@/lib/graphs/auth';
-import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
-import { readDatasetPage } from '@/lib/lakehouse/read-client';
+import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
 import { RESERVED_ROW_INDEX, RESERVED_ROW_ID, RESERVED_CREATED_AT } from '@/lib/types/iceberg-types';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
@@ -38,65 +37,39 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ results: [] }, { headers: NO_CACHE });
   }
 
-  // Critical: this route reads dataset_rows. Without validating dataset
-  // ownership any authenticated user could read any other user's data
-  // by guessing the datasetId.
+  // Critical: the facade reads the dataset via service-role, so ownership
+  // must be validated here — otherwise any authenticated user could read any
+  // other user's data by guessing the datasetId.
   const owned = await requireDataset(ctx.userId, datasetId);
   if (!owned.ok) return owned.response;
 
-  // Query dataset_rows — optionally filtered by column ILIKE
-  let query = supabaseRLS
-    .from('dataset_rows')
-    .select('row_index, data')
-    .eq('dataset_id', datasetId)
-    .order('row_index', { ascending: true })
-    .limit(limit);
-
-  if (column && searchValue) {
-    query = query.ilike(`data->>` + column, `%${searchValue}%`);
-  }
-
-  const __src = await resolveDatasetRowSource('graph.explorer.search', datasetId, {
-    workspaceId: ctx.workspaceId,
-  });
-  const { data: rows, error } = await __src.run<{
-    data: Array<{ row_index: number; data: Record<string, unknown> }> | null;
-    error: { message: string } | null;
-  }>({
-    postgres: async () => {
-      const { data, error: pgErr } = await query;
-      return { data, error: pgErr };
-    },
-    // Fase 4 Iceberg executor (dormant at mode=off). Keyset scan ordered by
-    // __row_index from the start, with the column substring pushed as a `contains`
-    // filter (refined post-scan on ml-runner — no ILIKE pushdown). Graph
-    // keys/properties are scalar, so no decode needed (schema: []).
-    iceberg: async () => {
-      const res = await readDatasetPage(datasetId, {
-        schema: [],
-        afterRowIndex: -1,
-        limit,
-        includeIdentity: true,
-        filters:
-          column && searchValue
-            ? [{ column, op: 'contains', value: searchValue }]
-            : undefined,
-      });
-      return {
-        data: res.rows.map((r) => {
-          const d: Record<string, unknown> = { ...r };
-          const row_index = Number(d[RESERVED_ROW_INDEX]);
-          delete d[RESERVED_ROW_INDEX];
-          delete d[RESERVED_ROW_ID];
-          delete d[RESERVED_CREATED_AT];
-          return { row_index, data: d };
-        }),
-        error: null,
-      };
-    },
-  });
-
-  if (error || !rows) {
+  // Faceted search vía la facade (enchufe del Data Space): keyset ordenado por
+  // __row_index desde el inicio, con el substring por columna empujado como filtro
+  // `contains` — pushdown a PG (`data->>col ILIKE`) en el fallback y al row_filter en
+  // Iceberg. Las claves/propiedades de grafo son escalares → sin decode.
+  let rows: Array<{ row_index: number; data: Record<string, unknown> }>;
+  try {
+    const handle = await loadItemForConsumption(
+      { datasetId },
+      'read',
+      { readerId: 'graph.explorer.search', workspaceId: ctx.workspaceId },
+      { workspaceId: ctx.workspaceId },
+    );
+    const page = await handle.read({
+      afterRowIndex: -1,
+      limit,
+      includeIdentity: true,
+      filters: column && searchValue ? [{ column, op: 'contains', value: searchValue }] : undefined,
+    });
+    rows = page.rows.map((r) => {
+      const d: Record<string, unknown> = { ...r };
+      const row_index = Number(d[RESERVED_ROW_INDEX]);
+      delete d[RESERVED_ROW_INDEX];
+      delete d[RESERVED_ROW_ID];
+      delete d[RESERVED_CREATED_AT];
+      return { row_index, data: d };
+    });
+  } catch {
     return NextResponse.json({ results: [] }, { headers: NO_CACHE });
   }
 

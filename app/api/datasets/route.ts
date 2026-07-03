@@ -41,7 +41,7 @@ import {
   KEEP_NON_INTERMEDIATE_DATASETS_OR,
 } from '@/lib/datasets/intermediate';
 import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
-import { readDatasetPage } from '@/lib/lakehouse/read-client';
+import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
 import { RESERVED_ROW_INDEX, RESERVED_ROW_ID, RESERVED_CREATED_AT } from '@/lib/types/iceberg-types';
 
 // ============================================================================
@@ -214,30 +214,12 @@ async function handleGET(request: NextRequest) {
     if (includeRows) {
       totalRows = dataset.row_count || 0;
 
-      // Build the base query once and apply pagination + optional filter.
-      let query = supabaseAdmin
-        .from('dataset_rows')
-        .select('row_index, data, created_at')
-        .eq('dataset_id', datasetId)
-        .order('row_index', { ascending: true });
-
-      if (filter) {
-        // Substring match on the JSONB serialised as text. Sanitise %/_ so
-        // user input cannot accidentally turn into a wildcard expression.
-        const escaped = filter.replace(/[%_]/g, '\\$&');
-        query = query.filter('data::text', 'ilike', `%${escaped}%`);
-      }
-
-      const __src = await resolveDatasetRowSource('datasets.browse', datasetId, { workspaceId });
-
-      // Fase 4 Iceberg executor (dormant at mode=off; flips once writes are
-      // Iceberg-native). Maps reserved cols back to the PG browse shape
-      // {row_index, data, created_at}. The substring `filter` cannot push down to
-      // Iceberg (no full-row data::text), so filtered browse stays on Postgres:
-      // the iceberg executor is only offered when there is no filter.
-      const dsSchema = Array.isArray(dataset.schema) ? dataset.schema : [];
+      // Reshapes the facade's flat identity-bearing rows (business columns +
+      // reserved __row_index/__row_id/__created_at) back to the browse response
+      // shape {row_index, data, created_at}. Also used to shape the seam's Iceberg
+      // executor output on the filtered path (there is none today, but the map is
+      // source-agnostic).
       type BrowseRow = { row_index: number; data: Record<string, unknown>; created_at: unknown };
-      type BrowseRead = { data: BrowseRow[] | null; error: { message: string } | null };
       const mapBrowseRow = (r: Record<string, unknown>): BrowseRow => {
         const data: Record<string, unknown> = { ...r };
         const row_index = Number(data[RESERVED_ROW_INDEX]);
@@ -248,53 +230,78 @@ async function handleGET(request: NextRequest) {
         return { row_index, data, created_at };
       };
 
-      if (afterIndex !== null) {
-        // Cursor-based — O(1) per page, safe for million-row datasets.
-        const { data: rowData, error: rowErr } = await __src.run<BrowseRead>({
-          postgres: () => query
-            .gt('row_index', afterIndex)
-            .limit(pageSize + 1),
-          iceberg: filter ? undefined : async () => {
-            const res = await readDatasetPage(datasetId, {
-              schema: dsSchema,
-              afterRowIndex: afterIndex,
-              limit: pageSize + 1,
-              includeIdentity: true,
-            });
-            return { data: res.rows.map(mapBrowseRow), error: null };
-          },
-        });
+      if (filter) {
+        // ── Filtered browse — a full-row substring over the JSONB (data::text
+        // ILIKE). This is a Postgres-only capability with NO lakehouse equivalent
+        // (the facade / read-client only push structured column predicates, never
+        // full-row text search), so filtered browse stays on the seam, resolved to
+        // Postgres. Sanitise %/_ so user input can't become a wildcard expression.
+        const escaped = filter.replace(/[%_]/g, '\\$&');
+        const query = supabaseAdmin
+          .from('dataset_rows')
+          .select('row_index, data, created_at')
+          .eq('dataset_id', datasetId)
+          .order('row_index', { ascending: true })
+          .filter('data::text', 'ilike', `%${escaped}%`);
 
-        if (!rowErr && rowData) {
-          hasMore = rowData.length > pageSize;
-          rows = rowData.slice(0, pageSize);
+        // Keep the access routed + flippable through the read seam (no iceberg
+        // executor → always PG, correct here since Iceberg can't serve the
+        // substring; also keeps this file seam-aware for the CI ratchet).
+        const __src = await resolveDatasetRowSource('datasets.browse', datasetId, { workspaceId });
+        type FilteredRead = { data: BrowseRow[] | null; error: { message: string } | null };
+
+        if (afterIndex !== null) {
+          const { data: rowData, error: rowErr } = await __src.run<FilteredRead>({
+            postgres: () => query.gt('row_index', afterIndex).limit(pageSize + 1),
+          });
+          if (!rowErr && rowData) {
+            hasMore = rowData.length > pageSize;
+            rows = rowData.slice(0, pageSize);
+          }
+        } else {
+          const { data: rowData, error: rowErr } = await __src.run<FilteredRead>({
+            postgres: () => query.range(page * pageSize, (page + 1) * pageSize - 1),
+          });
+          if (!rowErr) rows = rowData || [];
+          // With a filter, totalRows (cached on the dataset) no longer reflects
+          // the visible set → "more if we got a full page".
+          hasMore = rows.length === pageSize;
         }
       } else {
-        // Offset-based (backward compatible — used only on first page or
-        // when no cursor is supplied by the caller).
-        const { data: rowData, error: rowErr } = await __src.run<BrowseRead>({
-          postgres: () => query
-            .range(page * pageSize, (page + 1) * pageSize - 1),
-          // Offset over Iceberg maps to a keyset from (page*pageSize - 1):
-          // exact for dense row_index (snapshots), approximate if sparse
-          // (upsert/append gaps). Acceptable for browse; keyset is preferred.
-          iceberg: filter ? undefined : async () => {
-            const res = await readDatasetPage(datasetId, {
-              schema: dsSchema,
-              afterRowIndex: page * pageSize - 1,
-              limit: pageSize,
-              includeIdentity: true,
-            });
-            return { data: res.rows.map(mapBrowseRow), error: null };
-          },
-        });
+        // ── Unfiltered browse — enchufe del Data Space vía la facade. UNA sola
+        // llamada resuelve identidad + puntero + modo + frescura + fallback PG; el
+        // handle.read() sirve Iceberg (tabla nativa / al día) o cae a Postgres, sin
+        // que la ruta orqueste el seam a mano. Keyset por __row_index para AMBOS
+        // modos (cursor y offset), unificando PG↔Iceberg: el offset se mapea a un
+        // keyset desde page*pageSize-1 (exacto con row_index denso; la aproximación
+        // ya aceptada del browse cuando hay huecos, antes solo en la ruta Iceberg).
+        const handle = await loadItemForConsumption(
+          { datasetId },
+          'read',
+          { readerId: 'datasets.browse', workspaceId },
+          { workspaceId },
+        );
 
-        if (!rowErr) rows = rowData || [];
-        // When filtering, totalRows (cached on dataset) no longer reflects
-        // the visible set — fall back to "more if we got a full page".
-        hasMore = filter
-          ? rows.length === pageSize
-          : rows.length === pageSize && (page + 1) * pageSize < totalRows;
+        if (afterIndex !== null) {
+          // Cursor-based — O(1) per page; over-fetch by 1 to detect hasMore.
+          const pageResult = await handle.read({
+            afterRowIndex: afterIndex,
+            limit: pageSize + 1,
+            includeIdentity: true,
+          });
+          const shaped = pageResult.rows.map(mapBrowseRow);
+          hasMore = shaped.length > pageSize;
+          rows = shaped.slice(0, pageSize);
+        } else {
+          // Offset-based (first page, or a caller that supplies no cursor).
+          const pageResult = await handle.read({
+            afterRowIndex: page * pageSize - 1,
+            limit: pageSize,
+            includeIdentity: true,
+          });
+          rows = pageResult.rows.map(mapBrowseRow);
+          hasMore = rows.length === pageSize && (page + 1) * pageSize < totalRows;
+        }
       }
     }
 

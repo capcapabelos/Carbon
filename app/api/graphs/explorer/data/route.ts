@@ -2,9 +2,9 @@
 /**
  * GET /api/graphs/explorer/data?limit=...
  *
- * Loads real data nodes from dataset_rows + resolved edges.
- * Conservative approach: loads a sample per label, resolves edges,
- * then strips orphan nodes (nodes with zero connections).
+ * Loads real data nodes (sampled via the loadItemForConsumption facade) +
+ * resolved edges. Conservative approach: loads a sample per label, resolves
+ * edges, then strips orphan nodes (nodes with zero connections).
  *
  * Returns: { nodes, edges, labels }
  */
@@ -12,8 +12,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
-import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
-import { readDatasetPage, readDatasetFromIceberg } from '@/lib/lakehouse/read-client';
+import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
 import { RESERVED_ROW_INDEX, RESERVED_ROW_ID, RESERVED_CREATED_AT } from '@/lib/types/iceberg-types';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
@@ -147,40 +146,23 @@ export async function GET(req: NextRequest) {
   for (const nl of nodeLabelMap.values()) {
     const totalRows = rowCountMap.get(nl.datasetId) ?? 0;
 
-    const __srcNodes = await resolveDatasetRowSource('graph.explorer.data', nl.datasetId, {
-      workspaceId,
-    });
-    const { data: rows } = await __srcNodes.run<{
-      data: Array<{ row_index: number; data: Record<string, unknown> }> | null;
-      error: { message: string } | null;
-    }>({
-      postgres: () => supabaseRLS
-        .from('dataset_rows')
-        .select('row_index, data')
-        .eq('dataset_id', nl.datasetId)
-        .order('row_index', { ascending: true })
-        .limit(limit),
-      // Fase 4 Iceberg executor (dormant at mode=off). Bounded ordered scan →
-      // keyset from start. Graph keys/properties are scalar, so no decode needed.
-      iceberg: async () => {
-        const res = await readDatasetPage(nl.datasetId, {
-          schema: [],
-          afterRowIndex: -1,
-          limit,
-          includeIdentity: true,
-        });
-        return {
-          data: res.rows.map((r) => {
-            const d: Record<string, unknown> = { ...r };
-            const row_index = Number(d[RESERVED_ROW_INDEX]);
-            delete d[RESERVED_ROW_INDEX];
-            delete d[RESERVED_ROW_ID];
-            delete d[RESERVED_CREATED_AT];
-            return { row_index, data: d };
-          }),
-          error: null,
-        };
-      },
+    // Muestreo acotado de nodos vía la facade (enchufe del Data Space): keyset
+    // ordenado desde el inicio, Iceberg (tabla nativa/al día) o fallback PG. Las
+    // claves/propiedades de grafo son escalares → sin decode (identidad retirada
+    // salvo __row_index, que se mapea a row_index).
+    const nodeHandle = await loadItemForConsumption(
+      { datasetId: nl.datasetId },
+      'read',
+      { readerId: 'graph.explorer.data', workspaceId },
+      { workspaceId },
+    );
+    const rows = (await nodeHandle.read({ afterRowIndex: -1, limit, includeIdentity: true })).rows.map((r) => {
+      const d: Record<string, unknown> = { ...r };
+      const row_index = Number(d[RESERVED_ROW_INDEX]);
+      delete d[RESERVED_ROW_INDEX];
+      delete d[RESERVED_ROW_ID];
+      delete d[RESERVED_CREATED_AT];
+      return { row_index, data: d };
     });
 
     if (!rows || rows.length === 0) {
@@ -235,25 +217,15 @@ export async function GET(req: NextRequest) {
       // ── Join table: edge has its own dataset ──
       // Each row contains fromColumn → source PK, toColumn → target PK
       const edgeDatasetId = el.datasetId;
-      const __srcEdges = await resolveDatasetRowSource('graph.explorer.data', edgeDatasetId, {
-        workspaceId,
-      });
-      const { data: edgeRows } = await __srcEdges.run<{
-        data: Array<{ data: Record<string, unknown> }> | null;
-        error: { message: string } | null;
-      }>({
-        postgres: () => supabaseRLS
-          .from('dataset_rows')
-          .select('data')
-          .eq('dataset_id', edgeDatasetId)
-          .limit(limit * 3),
-        // Fase 4 Iceberg executor (dormant). Unordered bounded scan; edge FK
-        // columns are scalar → identity stripped by default, no decode needed.
-        iceberg: async () => {
-          const rows = await readDatasetFromIceberg(edgeDatasetId, { schema: [], limit: limit * 3 });
-          return { data: rows.map((r) => ({ data: r })), error: null };
-        },
-      });
+      // Muestreo acotado de aristas vía la facade. Las columnas FK son escalares →
+      // sin includeIdentity (identidad retirada), la fila ES el `data`.
+      const edgeHandle = await loadItemForConsumption(
+        { datasetId: edgeDatasetId },
+        'read',
+        { readerId: 'graph.explorer.data', workspaceId },
+        { workspaceId },
+      );
+      const edgeRows = (await edgeHandle.read({ limit: limit * 3 })).rows.map((r) => ({ data: r }));
 
       if (edgeRows) {
         for (const er of edgeRows) {

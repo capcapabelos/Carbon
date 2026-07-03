@@ -18,7 +18,9 @@
 // ALCANCE de este paso (Fase 2, "amplitud completa" del composer):
 //   ✅ Lectura completa (read / stream / aggregate / schemaOnly): Iceberg vía
 //      read-client, con fallback PG genérico (dataset_rows) — proyección, keyset,
-//      límite y filtros (pushdown en Iceberg; en JS en el fallback).
+//      límite y filtros (pushdown en Iceberg; en el fallback los substrings por
+//      columna `contains`/`starts_with` se empujan a PG como `data->>col ILIKE` —
+//      para lectores interactivos filtrados sin escanear el cap; el resto en JS).
 //   ✅ Escritura NATIVA (rows → snapshot, parquet → from-parquet) + PROPAGACIÓN de
 //      gobernanza desde `sourceRefs` al metadata del ledger.
 //   ✅ Hidratación de gobernanza (read-side) desde project_files.metadata + service.
@@ -67,8 +69,9 @@ import type {
   CommitResult,
 } from './consumption-contract';
 
-/** Cap de seguridad para el fallback PG cuando hay filtros/aggregate (sin pushdown,
- *  se filtra/cuenta en JS). Evita un fetch ilimitado de dataset_rows. */
+/** Cap de seguridad del fallback PG cuando queda un post-filtro/aggregate en JS (los
+ *  substrings por columna se empujan a PG; el resto se filtra/cuenta en JS acotado a
+ *  este cap). Evita un fetch ilimitado de dataset_rows. */
 const PG_FALLBACK_CAP = 100_000;
 /** Tamaño de página del stream PG (keyset por row_index → memory-bounded). */
 const PG_STREAM_PAGE = 1_000;
@@ -209,10 +212,11 @@ function freshnessVerdict(
 // ── Fallback PG genérico (dataset_rows) ─────────────────────────────────────────
 const IDENTITY_ROW_INDEX = '__row_index';
 const IDENTITY_ROW_ID = '__row_id';
+const IDENTITY_CREATED_AT = '__created_at';
 
 /** Da forma a una fila PG (data + identidad) según proyección / includeIdentity. */
 function shapePgRow(
-  raw: { id: string; row_index: number; data: Record<string, unknown> },
+  raw: { id: string; row_index: number; data: Record<string, unknown>; created_at?: unknown },
   columns: string[] | undefined,
   includeIdentity: boolean | undefined,
 ): Row {
@@ -225,6 +229,11 @@ function shapePgRow(
   if (includeIdentity) {
     row[IDENTITY_ROW_INDEX] = raw.row_index;
     row[IDENTITY_ROW_ID] = String(raw.id);
+    // __created_at se acarrea junto a la identidad para que los lectores
+    // interactivos (datasets.browse) surfaceen el created_at por fila también
+    // desde el fallback PG, en paridad con la ruta Iceberg (RESERVED_CREATED_AT).
+    // Solo se añade bajo includeIdentity → nunca contamina una fila de negocio.
+    row[IDENTITY_CREATED_AT] = raw.created_at ?? null;
   }
   return row;
 }
@@ -247,22 +256,46 @@ function matchFilter(data: Record<string, unknown>, f: IcebergFilter): boolean {
   }
 }
 
+/** Escapa los comodines de ilike (%/_) para que un substring `contains`/`starts_with`
+ *  empujado a PG matchee LITERAL — misma semántica que matchFilter (.includes). */
+function escapeIlike(v: unknown): string {
+  return String(v).replace(/[%_]/g, '\\$&');
+}
+
+/** ¿Es un predicado de substring por columna empujable a PG como `data->>col ILIKE`?
+ *  Solo estos ops se empujan (semántica de texto limpia); el resto filtra en JS. */
+function isSubstringPushdown(f: IcebergFilter): boolean {
+  return f.op === 'contains' || f.op === 'starts_with';
+}
+
 async function pgReadPage(datasetId: string, q: PageQuery): Promise<Page> {
-  const hasFilters = !!q.filters?.length;
+  const filters = q.filters ?? [];
+  // Los substrings por columna (contains/starts_with) SÍ se empujan a PG como
+  // `data->>col ILIKE` — así un lector interactivo (graph.explorer.search) escanea
+  // solo las filas que matchean en vez del cap entero. El resto de ops filtra en JS
+  // (memory-bounded por el cap). Con solo predicados empujados el límite es exacto.
+  const pushable = filters.filter(isSubstringPushdown);
+  const jsFilters = filters.filter((f) => !isSubstringPushdown(f));
+  const canPushLimit = jsFilters.length === 0;
+
   let query = supabaseAdmin
     .from('dataset_rows')
-    .select('id, row_index, data')
+    .select('id, row_index, data, created_at')
     .eq('dataset_id', datasetId)
     .order('row_index', { ascending: true });
   if (q.afterRowIndex != null) query = query.gt('row_index', q.afterRowIndex);
-  // Con filtros no se puede empujar el límite (under-return) → cap de seguridad + filtra en JS.
-  query = query.limit(hasFilters ? PG_FALLBACK_CAP : (q.limit ?? PG_FALLBACK_CAP));
+  for (const f of pushable) {
+    const esc = escapeIlike(f.value);
+    query = query.ilike(`data->>${f.column}`, f.op === 'starts_with' ? `${esc}%` : `%${esc}%`);
+  }
+  // Con un post-filtro en JS no se puede empujar el límite (under-return) → cap + slice.
+  query = query.limit(canPushLimit ? (q.limit ?? PG_FALLBACK_CAP) : PG_FALLBACK_CAP);
 
   const { data, error } = await query;
   if (error) throw new Error(`[item-consumption] pg read ${datasetId}: ${error.message}`);
-  let raw = (data ?? []) as Array<{ id: string; row_index: number; data: Record<string, unknown> }>;
-  if (hasFilters) {
-    raw = raw.filter((r) => q.filters!.every((f) => matchFilter(r.data ?? {}, f)));
+  let raw = (data ?? []) as Array<{ id: string; row_index: number; data: Record<string, unknown>; created_at?: unknown }>;
+  if (jsFilters.length) {
+    raw = raw.filter((r) => jsFilters.every((f) => matchFilter(r.data ?? {}, f)));
     if (q.limit) raw = raw.slice(0, q.limit);
   }
   const rows = raw.map((r) => shapePgRow(r, q.columns, q.includeIdentity));
@@ -288,11 +321,15 @@ async function* pgReadStream(datasetId: string, q: StreamQuery): AsyncGenerator<
 }
 
 async function pgAggregate(datasetId: string, a: AggQuery): Promise<AggResult> {
-  const { data, error } = await supabaseAdmin
+  let query = supabaseAdmin
     .from('dataset_rows')
     .select('data')
-    .eq('dataset_id', datasetId)
-    .limit(PG_FALLBACK_CAP);
+    .eq('dataset_id', datasetId);
+  // El narrowing tecleado (`contains`) se empuja a PG como `data->>col ILIKE` para
+  // que un typeahead (graph.explorer.values) escanee solo filas que matchean, no el
+  // cap entero. El guard JS de abajo queda redundante pero inocuo (misma semántica).
+  if (a.contains) query = query.ilike(`data->>${a.column}`, `%${escapeIlike(a.contains)}%`);
+  const { data, error } = await query.limit(PG_FALLBACK_CAP);
   if (error) throw new Error(`[item-consumption] pg aggregate ${datasetId}: ${error.message}`);
   const counts = new Map<string, number>();
   for (const r of (data ?? []) as Array<{ data: Record<string, unknown> }>) {
