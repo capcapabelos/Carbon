@@ -66,7 +66,7 @@ export async function landConsumedTransfer(row: ConsumedTransferRow): Promise<st
       workspaceId: row.workspace_id,
       projectId,
       createdBy: row.created_by ?? 'edc-sync-worker',
-      parentId: projectId,
+      parentId: null, // raíz del proyecto (parent_id → project_files.id o null)
       name: `EDC: ${row.asset_id ?? row.edc_transfer_id ?? 'dataset'}`,
       service: 'edc_consumer',
       schema: columns as any,

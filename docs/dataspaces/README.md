@@ -73,7 +73,7 @@ Detalle completo → **[edc-connector-research.md](edc-connector-research.md)**.
 | **1 — PoC local aislado** | 2 conectores EDC locales; ciclo catálogo→negociación→transferencia. Entender la Management API. | [approach](fase-1-poc-approach.md) · [**hallazgos**](fase-1-findings.md) · arnés en [`services/edc-service/poc/`](../../services/edc-service/poc/) | ✅ |
 | **2 — Data plane sobre R2** | Data plane S3 validado: transfer S3→S3 (MinIO) **y money shot contra R2 real** ✅. (Recaptura v4 se hace en Fase 3.) | [approach](fase-2-approach.md) · [**hallazgos**](fase-2-findings.md) · launcher propio en [`services/edc-service/`](../../services/edc-service/) | ✅ |
 | **3 — Cliente + executor en Node** | `edc-client.ts` + `edc.executor.ts` (nº88) + rutas `app/api/dataspaces/*` + `edc-sync-worker`. Carbon maneja el conector desde Node. | [approach](fase-3-approach.md) · [iteración](fase-3-iteration-roadmap.md) · [**hallazgos**](fase-3-findings.md) | ✅ |
-| **4 — Consumir → lakehouse** | El hook `COMPLETED` del worker aterriza el Parquet consumido como **dataset Iceberg gobernado** (reescritura nativa con identidad, reusando `withNativeControlPlane`). | [**approach**](fase-4-approach.md) · audit hecho | ▶️ |
+| **4 — Consumir → lakehouse** | El worker aterriza el Parquet consumido como **dataset Iceberg gobernado + legible** (fuente Parquet server-side, hermana de `/sync`; reúso puro). Landing verificado en vivo; auto-chain con 1 edge (transfer R2→R2). | [approach](fase-4-approach.md) · [**hallazgos**](fase-4-findings.md) | 🟢 núcleo ✓ |
 | **5 — Publicar datasets como assets** | Estrategia A (copia S3/R2) → Estrategia B (**zero-copy** vía Lakekeeper, DataSource Iceberg custom). Asset + Contract Def + ODRL. Carbon como *provider*. | DataSource Iceberg | ⬜ |
 | **6 — Identidad de dataspace** | IdentityHub / DID + VC **llave en mano**; Gaia-X Trust Framework. | Identidad turnkey | ⬜ |
 | **7 — UI + governance** | Pestaña "Dataspaces": catálogo, editor de políticas en lenguaje llano, panel de negociaciones/transferencias, lineaje inter-org. | Módulo de workspace | ⬜ |
@@ -89,7 +89,9 @@ Detalle completo → **[edc-connector-research.md](edc-connector-research.md)**.
 - **Fase 2 ✅ (2026-07-02):** launcher propio ([`services/edc-service/`](../../services/edc-service/)) + data plane S3. Transfer **S3→S3 (MinIO)** y **money shot contra R2 real** — EDC escribió en el bucket del lakehouse bajo contrato, verificado y limpiado ([hallazgos](fase-2-findings.md)). **Riesgo técnico #1 retirado.** EDC `0.17.0`.
   - Hallazgo para Fase 4: el sink S3 de EDC ignora el prefijo del `keyName` (escribe el basename en la raíz); controlar la clave/prefijo de destino queda para Fase 4.
 - **Fase 3 ✅ (2026-07-02):** Carbon maneja el conector desde Node. Paso 0 (api-key + v4), Paso 1 (`edc-client.ts` v4), Iter 1 (executor `edc` nº88 + credencial partner), Iter 2 (migración `dataspace_*` RLS + rutas `app/api/dataspaces/*`), Iter 3 (`edc-sync-worker`), Iter 4 (**E2E de cola BullMQ real** — enqueue → COMPLETED autónomo). Verificado en vivo contra el conector + Supabase real. Deltas v4: `@type` obligatorio, JSON-LD limpio, `TransferRequest`+`dataDestination`. Pendiente menor: smoke HTTP-en-app (server Clerk). [hallazgos](fase-3-findings.md).
-- **Siguiente: Fase 4** — enganchar el hook `COMPLETED` del worker a `withNativeControlPlane()` → snapshot Iceberg del dato consumido.
+- **Fase 4 🟢 núcleo (2026-07-03):** el Parquet consumido se vuelve un **dataset Iceberg gobernado y legible** — verificado E2E en vivo (Parquet R2 → `datasets`+`project_files` → read-router devuelve las filas con identidad). Fuente Parquet server-side en ml-runner (hermana de `/sync`, reúsa `run_lakehouse_ingest`); Node reúsa `writeIcebergNativeFromParquet` + `createDatasetArtifact`. [hallazgos](fase-4-findings.md).
+  - Pendiente: el transfer EDC con **source en R2** no completó (provider leyendo R2 — edge); `consume` no autofija el destino R2 todavía.
+- **Siguiente:** rematar el auto-chain (transfer→land) + arrancar **Fase 5** (publicar / zero-copy Lakekeeper).
 
 ---
 
@@ -106,7 +108,8 @@ Detalle completo → **[edc-connector-research.md](edc-connector-research.md)**.
 | [fase-3-approach.md](fase-3-approach.md) | Approach de la Fase 3 (▶️): integración Node del conector, calzada a los patrones auditados del stack. |
 | [fase-3-findings.md](fase-3-findings.md) | Hallazgos Fase 3: Paso 0 ✅ (api-key + v4), Paso 1 ✅ (client validado + deltas v4). |
 | [fase-3-iteration-roadmap.md](fase-3-iteration-roadmap.md) | Roadmap de iteración del resto de Fase 3 (executor+credencial → estado+rutas → worker → E2E). |
-| [fase-4-approach.md](fase-4-approach.md) | Approach Fase 4 (▶️): aterrizar el Parquet consumido como dataset Iceberg gobernado. Audit del camino de landing incluido. |
+| [fase-4-approach.md](fase-4-approach.md) | Approach Fase 4: aterrizar el Parquet consumido como dataset Iceberg gobernado. Audit del camino de landing incluido. |
+| [fase-4-findings.md](fase-4-findings.md) | Hallazgos Fase 4 + **health del stack**: landing E2E ✓ (dataset legible), auto-chain con 1 edge, known issues. |
 | [`services/edc-service/`](../../services/edc-service/) | **Launcher propio** (base + data plane S3) + compose con MinIO + `run-cycle-s3.sh`. |
 | [`services/edc-service/poc/`](../../services/edc-service/poc/) | Arnés de Fase 1: 2 conectores EDC en Docker + ciclo DSP HTTP. |
 
