@@ -59,6 +59,11 @@ export const READER_REGISTRY: Record<string, ReaderSpec> = {
     'export.stream', 'EVENTUAL', 'low',
     'Table-export worker streamRows (lib/workers/table-export/run-export.ts). Ledger/watermark planning stays on PG; delta mode blocked until Phase 4 row_index.',
   ),
+  'dataspace.preview': spec(
+    'dataspace.preview', 'EVENTUAL', 'low',
+    'Data Space catalog interface preview (components/workspace/tabs/dataspace) via loadItemForConsumption. Read-only governed preview of any table; EVENTUAL + PG fallback. Defaults to iceberg so native tables (no dataset_rows) render their sample.',
+    'iceberg',
+  ),
   'graph.kuzu': spec(
     'graph.kuzu', 'EVENTUAL', 'medium',
     'Kuzu graph hydration (lib/graphs/kuzu-engine.ts + services/kuzu-service hydrator). Bulk node/edge load.',

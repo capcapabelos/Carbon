@@ -1,0 +1,432 @@
+'use client';
+// ============================================================================
+// Data Space — la interfaz Unity-Catalog-style sobre el TRIDENTE del cliente.
+//   Árbol (izq)  = punteros de Lakekeeper (proyectos → datasets + shares EDC)
+//   Detalle (der)= metadata/gobernanza de PG + sample data (bytes R2/Iceberg)
+// Consume la facade vía /api/dataspace/* → es el PRIMER puerto real del router.
+// ============================================================================
+import React, { useEffect, useMemo, useState } from 'react';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+
+const ACCENT = '#0891b2';
+
+// ── Tipos (espejo de las rutas) ──────────────────────────────────────────────
+interface DsItem {
+  id: string; name: string; display_name?: string; service?: string; status?: string;
+  row_count?: number; column_count?: number; size_bytes?: number; project_id?: string;
+  file_id?: string; updated_at?: string;
+}
+interface CatalogProject { id: string; name: string; datasets: DsItem[] }
+interface Share { id: string; counterparty?: string; asset_id?: string; state?: string; target_dataset_id?: string | null; created_at?: string }
+interface Catalog { projects: CatalogProject[]; orphans: DsItem[]; shares: Share[] }
+interface SchemaCol { name: string; type?: string; nullable?: boolean; isPrimaryKey?: boolean }
+interface Descriptor {
+  datasetId: string; name?: string; kind?: string; namespace: string; schema: SchemaCol[];
+  freshness: { source: string; policy: string; caughtUp: boolean; hasSnapshot: boolean; identityReady: boolean; snapshotId: number | null; reason: string };
+  governance: { service?: string; tags?: string[]; classification?: string; provenance?: any; schemaVersionId?: string };
+}
+interface Txn { id: string; type: string; status: string; row_count?: number; size_bytes?: number; created_at?: string; committed_at?: string }
+
+const TABS = ['Overview', 'Sample Data', 'Permissions', 'Details', 'History', 'Lineage', 'Insights', 'Quality'] as const;
+type Tab = typeof TABS[number];
+
+function Bp({ name, size = 16, color = 'currentColor' }: { name: string; size?: number; color?: string }) {
+  return renderIconByName(name, size, color) ?? <span style={{ width: size, height: size, display: 'inline-block' }} />;
+}
+const fmtNum = (n?: number) => (n == null ? '—' : n.toLocaleString('en-US'));
+const fmtBytes = (n?: number) => {
+  if (n == null) return '—';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+};
+const fmtDate = (s?: string | null) => (s ? new Date(s).toLocaleString() : '—');
+const sourceLabel = (src?: string) => (src === 'iceberg' ? 'Iceberg · Lakekeeper → R2' : src === 'postgres' ? 'Postgres' : '—');
+
+export default function DataSpaceTab({ deepState }: { deepState?: Record<string, any> }) {
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [selected, setSelected] = useState<DsItem | null>(null);
+  const [tab, setTab] = useState<Tab>('Overview');
+  const [descriptor, setDescriptor] = useState<Descriptor | null>(null);
+  const [history, setHistory] = useState<Txn[]>([]);
+  const [sample, setSample] = useState<{ rows: any[]; source: string; schema: SchemaCol[] } | null>(null);
+  const [sampleLoading, setSampleLoading] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [openShares, setOpenShares] = useState(true);
+  const [openOrg, setOpenOrg] = useState(true);
+  const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    fetch('/api/dataspace/catalog').then((r) => r.json()).then((c: Catalog) => {
+      setCatalog(c);
+      // Auto-expand the first project.
+      if (c.projects?.length) setExpanded(new Set([c.projects[0].id]));
+      if (deepState?.selectedItemId) {
+        const all = [...(c.projects || []).flatMap((p) => p.datasets), ...(c.orphans || [])];
+        const hit = all.find((d) => d.id === deepState.selectedItemId);
+        if (hit) setSelected(hit);
+      }
+    }).catch(() => setCatalog({ projects: [], orphans: [], shares: [] }));
+  }, []); // eslint-disable-line
+
+  // Al seleccionar → descriptor + historial (facade schemaOnly + ledger).
+  useEffect(() => {
+    if (!selected) return;
+    setDescriptor(null); setHistory([]); setSample(null); setTab('Overview');
+    fetch(`/api/dataspace/item?datasetId=${selected.id}`)
+      .then((r) => r.json())
+      .then((d) => { setDescriptor(d.descriptor ?? null); setHistory(d.history ?? []); })
+      .catch(() => {});
+  }, [selected?.id]); // eslint-disable-line
+
+  // Sample data perezoso (facade read → R2/Iceberg).
+  useEffect(() => {
+    if (tab !== 'Sample Data' || !selected || sample) return;
+    setSampleLoading(true);
+    fetch(`/api/dataspace/item/sample?datasetId=${selected.id}&limit=50`)
+      .then((r) => r.json())
+      .then((s) => setSample({ rows: s.rows ?? [], source: s.source ?? '', schema: s.schema ?? [] }))
+      .catch(() => setSample({ rows: [], source: '', schema: [] }))
+      .finally(() => setSampleLoading(false));
+  }, [tab, selected?.id]); // eslint-disable-line
+
+  const toggle = (id: string) => setExpanded((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const q = search.trim().toLowerCase();
+  const matchDs = (d: DsItem) => !q || (d.display_name || d.name).toLowerCase().includes(q);
+
+  return (
+    <div style={S.root}>
+      <style>{DS_CSS}</style>
+      <div style={S.container}>
+        {/* ── ÁRBOL DEL CATÁLOGO ── */}
+        <aside style={S.sidebar}>
+          <div style={S.sideHead}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Bp name="git-branch" size={16} color={ACCENT} />
+              <span style={S.sideTitle}>Data Space</span>
+            </div>
+            <span style={S.badge}>Governed</span>
+          </div>
+          <div style={S.searchWrap}>
+            <Bp name="search" size={13} color="var(--ws-text-tertiary, #8b949e)" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search tables…" style={S.search} />
+          </div>
+          <div style={S.tree}>
+            {/* My organization */}
+            <button className="ds-node" style={S.section} onClick={() => setOpenOrg((v) => !v)}>
+              <Bp name={openOrg ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
+              <Bp name="office" size={14} color="var(--ws-text-secondary,#c9d1d9)" />
+              <span>My organization</span>
+            </button>
+            {openOrg && (catalog?.projects || []).map((p) => (
+              <div key={p.id}>
+                <button className="ds-node" style={{ ...S.node, paddingLeft: 24 }} onClick={() => toggle(p.id)}>
+                  <Bp name={expanded.has(p.id) ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
+                  <Bp name="folder-close" size={14} color="#E8A838" />
+                  <span style={S.nodeLabel}>{p.name}</span>
+                  <span style={S.count}>{p.datasets.filter(matchDs).length}</span>
+                </button>
+                {expanded.has(p.id) && p.datasets.filter(matchDs).map((d) => (
+                  <button key={d.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 46, ...(selected?.id === d.id ? S.leafActive : {}) }} onClick={() => setSelected(d)}>
+                    <Bp name="th" size={14} color={selected?.id === d.id ? ACCENT : 'var(--ws-text-tertiary,#8b949e)'} />
+                    <span style={S.nodeLabel}>{d.display_name || d.name}</span>
+                  </button>
+                ))}
+              </div>
+            ))}
+            {openOrg && !!(catalog?.orphans?.length) && (
+              <div>
+                <button className="ds-node" style={{ ...S.node, paddingLeft: 24 }} onClick={() => toggle('__orphans')}>
+                  <Bp name={expanded.has('__orphans') ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
+                  <Bp name="folder-close" size={14} color="var(--ws-text-tertiary,#8b949e)" />
+                  <span style={S.nodeLabel}>Ungrouped</span>
+                  <span style={S.count}>{catalog!.orphans.filter(matchDs).length}</span>
+                </button>
+                {expanded.has('__orphans') && catalog!.orphans.filter(matchDs).map((d) => (
+                  <button key={d.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 46, ...(selected?.id === d.id ? S.leafActive : {}) }} onClick={() => setSelected(d)}>
+                    <Bp name="th" size={14} color={selected?.id === d.id ? ACCENT : 'var(--ws-text-tertiary,#8b949e)'} />
+                    <span style={S.nodeLabel}>{d.display_name || d.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Shares received (EDC) */}
+            <button className="ds-node" style={{ ...S.section, marginTop: 6 }} onClick={() => setOpenShares((v) => !v)}>
+              <Bp name={openShares ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
+              <Bp name="import" size={14} color={ACCENT} />
+              <span>Shares received</span>
+              <span style={S.count}>{catalog?.shares?.length ?? 0}</span>
+            </button>
+            {openShares && (catalog?.shares || []).map((s) => (
+              <button key={s.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 24 }}
+                onClick={() => { const t = s.target_dataset_id; if (t) { const all = [...(catalog?.projects || []).flatMap((p) => p.datasets), ...(catalog?.orphans || [])]; setSelected(all.find((d) => d.id === t) || { id: t, name: s.asset_id || 'shared' }); } }}
+                title={s.counterparty || ''}>
+                <Bp name="th" size={14} color="var(--ws-text-tertiary,#8b949e)" />
+                <span style={S.nodeLabel}>{s.asset_id || s.id.slice(0, 8)}</span>
+                <span style={{ ...S.stateDot, background: s.state === 'COMPLETED' || s.state === 'LANDED' ? '#3fb950' : '#d29922' }} />
+              </button>
+            ))}
+            {openShares && !(catalog?.shares?.length) && (
+              <div style={S.emptyHint}>Sin assets consumidos todavía</div>
+            )}
+          </div>
+        </aside>
+
+        {/* ── DETALLE DEL ITEM ── */}
+        <main style={S.main}>
+          {!selected ? (
+            <div style={S.emptyMain}>
+              <Bp name="git-branch" size={40} color="var(--ws-text-tertiary,#8b949e)" />
+              <div style={{ fontSize: 15, fontWeight: 600, marginTop: 14 }}>La fuente de verdad del lago de datos</div>
+              <div style={{ fontSize: 12.5, color: 'var(--ws-text-tertiary,#8b949e)', marginTop: 6, maxWidth: 420, textAlign: 'center' }}>
+                Selecciona una tabla del catálogo. Cada building block lee de aquí y escupe aquí — mismo lenguaje, mismo data space.
+              </div>
+            </div>
+          ) : (
+            <ItemDetail selected={selected} descriptor={descriptor} history={history} sample={sample} sampleLoading={sampleLoading} tab={tab} setTab={setTab} />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+// ── Vista detalle ────────────────────────────────────────────────────────────
+function ItemDetail({ selected, descriptor, history, sample, sampleLoading, tab, setTab }: {
+  selected: DsItem; descriptor: Descriptor | null; history: Txn[];
+  sample: { rows: any[]; source: string; schema: SchemaCol[] } | null; sampleLoading: boolean;
+  tab: Tab; setTab: (t: Tab) => void;
+}) {
+  const gov = descriptor?.governance;
+  const prov = gov?.provenance;
+  const counterparty = prov?.counterparty;
+  const schema = descriptor?.schema ?? [];
+
+  return (
+    <div style={S.detail}>
+      {/* Header + tabs */}
+      <div style={S.detailHead}>
+        <div style={S.breadcrumb}>Catalog Explorer&nbsp;›&nbsp;{descriptor?.namespace || 'datasets'}&nbsp;›&nbsp;<span style={{ color: 'var(--ws-text,#f5f5f7)' }}>{selected.display_name || selected.name}</span></div>
+        <div style={S.titleRow}>
+          <Bp name="th" size={22} color={ACCENT} />
+          <h1 style={S.title}>{selected.display_name || selected.name}</h1>
+          {counterparty && <span style={S.contractPill} title={`Importado bajo contrato de ${counterparty}`}><Bp name="lock" size={11} color="#3fb950" />&nbsp;Bajo contrato</span>}
+        </div>
+        <div style={S.tabs}>
+          {TABS.map((t) => (
+            <button key={t} onClick={() => setTab(t)} className="ds-tab" style={{ ...S.tab, ...(tab === t ? S.tabActive : {}) }}>{t}</button>
+          ))}
+        </div>
+      </div>
+
+      {/* Body: content + about rail */}
+      <div style={S.detailBody}>
+        <div style={S.content}>
+          {tab === 'Overview' && (
+            <>
+              <div style={S.sectionLabel}>Description</div>
+              <p style={S.desc}>
+                Tabla <b>{selected.display_name || selected.name}</b> en el namespace <code style={S.code}>{descriptor?.namespace || 'datasets'}</code>.
+                {' '}Servida desde <b>{sourceLabel(descriptor?.freshness.source)}</b>. {fmtNum(selected.row_count)} filas · {selected.column_count ?? schema.length} columnas.
+                {counterparty && <> Importada bajo contrato de <b>{counterparty}</b> (gobernanza adherida al item).</>}
+              </p>
+              <div style={{ ...S.sectionLabel, marginTop: 18 }}>Schema</div>
+              <SchemaTable schema={schema} />
+            </>
+          )}
+          {tab === 'Sample Data' && (
+            <SampleTable schema={sample?.schema ?? schema} rows={sample?.rows ?? []} source={sample?.source} loading={sampleLoading} />
+          )}
+          {tab === 'Details' && descriptor && (
+            <div style={S.kvGrid}>
+              <KV k="Namespace" v={descriptor.namespace} mono />
+              <KV k="Table (Lakekeeper)" v={`${descriptor.namespace}.ds_${descriptor.datasetId.replace(/-/g, '')}`} mono />
+              <KV k="Dataset ID" v={descriptor.datasetId} mono />
+              <KV k="Data source" v={sourceLabel(descriptor.freshness.source)} />
+              <KV k="Snapshot ID" v={descriptor.freshness.snapshotId != null ? String(descriptor.freshness.snapshotId) : '—'} mono />
+              <KV k="Freshness" v={`${descriptor.freshness.policy} · ${descriptor.freshness.caughtUp ? 'caught-up' : 'lagging'} · ${descriptor.freshness.reason}`} />
+              <KV k="Identity ready" v={descriptor.freshness.identityReady ? 'yes (__row_index/__row_id)' : 'no'} />
+              <KV k="Rows" v={fmtNum(selected.row_count)} />
+              <KV k="Size" v={fmtBytes(selected.size_bytes)} />
+              <KV k="Updated" v={fmtDate(selected.updated_at)} />
+            </div>
+          )}
+          {tab === 'History' && (
+            <div style={S.histList}>
+              {history.length === 0 && <div style={S.emptyHint}>Sin transacciones en el ledger.</div>}
+              {history.map((h) => (
+                <div key={h.id} style={S.histRow}>
+                  <span style={{ ...S.stateDot, background: h.status === 'committed' ? '#3fb950' : h.status === 'aborted' ? '#f85149' : '#d29922' }} />
+                  <span style={S.histType}>{h.type}</span>
+                  <span style={S.histMeta}>{fmtNum(h.row_count)} filas</span>
+                  <span style={S.histMeta}>{fmtBytes(h.size_bytes)}</span>
+                  <span style={{ ...S.histMeta, marginLeft: 'auto' }}>{fmtDate(h.committed_at || h.created_at)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {tab === 'Lineage' && (
+            <div style={S.stub}>
+              <Bp name="graph" size={28} color="var(--ws-text-tertiary,#8b949e)" />
+              <div style={{ marginTop: 10, fontSize: 13 }}>El linaje inter-item vive en Canvas.</div>
+              <div style={{ fontSize: 12, color: 'var(--ws-text-tertiary,#8b949e)', marginTop: 4 }}>Próximo: grafo embebido partner → dataset → object types → modelos.</div>
+            </div>
+          )}
+          {(tab === 'Permissions' || tab === 'Insights' || tab === 'Quality') && (
+            <div style={S.stub}>
+              <Bp name={tab === 'Permissions' ? 'shield' : tab === 'Quality' ? 'endorsed' : 'chart'} size={28} color="var(--ws-text-tertiary,#8b949e)" />
+              <div style={{ marginTop: 10, fontSize: 13 }}>{tab}</div>
+              <div style={{ fontSize: 12, color: 'var(--ws-text-tertiary,#8b949e)', marginTop: 4 }}>Coming soon</div>
+            </div>
+          )}
+        </div>
+
+        {/* About rail */}
+        <aside style={S.about}>
+          <div style={S.aboutTitle}>About this table</div>
+          <AboutRow k="State" v={<span style={{ display: 'flex', alignItems: 'center', gap: 5 }}><span style={{ ...S.stateDot, background: (selected.status === 'active') ? '#3fb950' : '#d29922' }} />{selected.status || 'active'}</span>} />
+          <AboutRow k="Type" v={descriptor?.kind || 'dataset'} />
+          <AboutRow k="Data source" v={sourceLabel(descriptor?.freshness.source)} />
+          <AboutRow k="Service" v={gov?.service || selected.service || '—'} />
+          {gov?.schemaVersionId && <AboutRow k="Schema ver." v={gov.schemaVersionId.slice(0, 8)} />}
+          <div style={{ ...S.aboutTitle, marginTop: 16 }}>Governance</div>
+          {counterparty ? (
+            <div style={S.govBadge}><Bp name="lock" size={12} color="#3fb950" /><span>Importado bajo contrato de <b>{counterparty}</b></span></div>
+          ) : (
+            <div style={S.aboutVal}>Interno (sin contrato de frontera)</div>
+          )}
+          {prov?.edcTransferId && <AboutRow k="Transfer" v={String(prov.edcTransferId).slice(0, 14)} />}
+          <div style={{ ...S.aboutTitle, marginTop: 16 }}>Tags</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {(gov?.tags?.length ? gov.tags : []).map((t) => <span key={t} style={S.tag}>{t}</span>)}
+            {!gov?.tags?.length && <span style={S.aboutVal}>—</span>}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function SchemaTable({ schema }: { schema: SchemaCol[] }) {
+  if (!schema.length) return <div style={S.emptyHint}>Cargando schema…</div>;
+  return (
+    <div style={S.tableWrap}>
+      <table style={S.table}>
+        <thead><tr><th style={S.th}>Column</th><th style={S.th}>Type</th><th style={S.th}>Key</th><th style={S.th}>Nullable</th></tr></thead>
+        <tbody>
+          {schema.map((c) => (
+            <tr key={c.name} className="ds-tr">
+              <td style={{ ...S.td, fontWeight: 500 }}>{c.name}</td>
+              <td style={{ ...S.td, color: 'var(--ws-text-secondary,#c9d1d9)' }}>{c.type || 'string'}</td>
+              <td style={S.td}>{c.isPrimaryKey ? <span style={S.pk}>PK</span> : ''}</td>
+              <td style={{ ...S.td, color: 'var(--ws-text-tertiary,#8b949e)' }}>{c.nullable === false ? 'not null' : 'nullable'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function SampleTable({ schema, rows, source, loading }: { schema: SchemaCol[]; rows: any[]; source?: string; loading: boolean }) {
+  const cols = schema.length ? schema.map((c) => c.name) : (rows[0] ? Object.keys(rows[0]) : []);
+  return (
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+        <span style={S.sectionLabel}>Sample data</span>
+        {source && <span style={S.srcBadge}>{sourceLabel(source)}</span>}
+      </div>
+      {loading ? <div style={S.emptyHint}>Cargando sample desde el lago…</div>
+        : !rows.length ? <div style={S.emptyHint}>Sin filas para previsualizar.</div>
+        : (
+          <div style={S.tableWrap}>
+            <table style={S.table}>
+              <thead><tr>{cols.map((c) => <th key={c} style={S.th}>{c}</th>)}</tr></thead>
+              <tbody>
+                {rows.map((r, i) => (
+                  <tr key={i} className="ds-tr">
+                    {cols.map((c) => <td key={c} style={{ ...S.td, color: 'var(--ws-text-secondary,#c9d1d9)' }}>{fmtCell(r[c])}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+    </>
+  );
+}
+function fmtCell(v: any) { if (v == null) return '—'; if (typeof v === 'object') return JSON.stringify(v); return String(v); }
+
+function KV({ k, v, mono }: { k: string; v: string; mono?: boolean }) {
+  return <div style={S.kv}><div style={S.kvK}>{k}</div><div style={{ ...S.kvV, ...(mono ? { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 11.5 } : {}) }}>{v}</div></div>;
+}
+function AboutRow({ k, v }: { k: string; v: React.ReactNode }) {
+  return <div style={S.aboutRow}><span style={S.aboutK}>{k}</span><span style={S.aboutV}>{v}</span></div>;
+}
+
+// ── Estilos (tokens --ws-*) ──────────────────────────────────────────────────
+const S: Record<string, React.CSSProperties> = {
+  root: { height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--ws-canvas, #0d1120)', color: 'var(--ws-text, #f5f5f7)', overflow: 'hidden', fontSize: 13 },
+  container: { display: 'flex', flex: 1, minHeight: 0 },
+  sidebar: { width: 300, flexShrink: 0, background: 'var(--ws-chrome, #252d38)', borderRight: '1px solid var(--ws-border-strong, rgba(255,255,255,0.08))', display: 'flex', flexDirection: 'column', minHeight: 0 },
+  sideHead: { padding: '14px 14px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 },
+  sideTitle: { fontSize: 13, fontWeight: 700, letterSpacing: '-0.01em' },
+  badge: { fontSize: 9.5, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: ACCENT, border: `1px solid ${ACCENT}55`, borderRadius: 5, padding: '2px 6px' },
+  searchWrap: { margin: '0 12px 8px', display: 'flex', alignItems: 'center', gap: 7, background: 'var(--ws-bg, rgba(0,0,0,0.2))', border: '1px solid var(--ws-border, rgba(255,255,255,0.06))', borderRadius: 8, padding: '6px 9px', flexShrink: 0 },
+  search: { flex: 1, background: 'transparent', border: 'none', outline: 'none', color: 'inherit', fontSize: 12 },
+  tree: { flex: 1, overflowY: 'auto', padding: '4px 6px 12px' },
+  section: { display: 'flex', alignItems: 'center', gap: 7, width: '100%', background: 'transparent', border: 'none', color: 'var(--ws-text, #f5f5f7)', fontSize: 12, fontWeight: 700, padding: '7px 8px', cursor: 'pointer', textAlign: 'left', letterSpacing: '-0.01em' },
+  node: { display: 'flex', alignItems: 'center', gap: 7, width: '100%', background: 'transparent', border: 'none', color: 'var(--ws-text-secondary, #c9d1d9)', fontSize: 12.5, padding: '5px 8px', cursor: 'pointer', textAlign: 'left', borderRadius: 6 },
+  leaf: { display: 'flex', alignItems: 'center', gap: 7, width: '100%', background: 'transparent', border: 'none', color: 'var(--ws-text-secondary, #c9d1d9)', fontSize: 12.5, padding: '5px 8px', cursor: 'pointer', textAlign: 'left', borderRadius: 6 },
+  leafActive: { background: `${ACCENT}22`, color: 'var(--ws-text, #f5f5f7)', fontWeight: 600 },
+  nodeLabel: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 },
+  count: { fontSize: 10.5, color: 'var(--ws-text-tertiary, #8b949e)', fontWeight: 600 },
+  stateDot: { width: 7, height: 7, borderRadius: '50%', flexShrink: 0 },
+  emptyHint: { fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)', padding: '10px 14px' },
+  main: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', background: 'var(--ws-canvas, #0d1120)' },
+  emptyMain: { flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' },
+  detail: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' },
+  detailHead: { padding: '16px 24px 0', borderBottom: '1px solid var(--ws-border, rgba(255,255,255,0.06))', flexShrink: 0 },
+  breadcrumb: { fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)' },
+  titleRow: { display: 'flex', alignItems: 'center', gap: 10, marginTop: 8 },
+  title: { fontSize: 20, fontWeight: 700, margin: 0, letterSpacing: '-0.02em' },
+  contractPill: { display: 'inline-flex', alignItems: 'center', fontSize: 10.5, fontWeight: 600, color: '#3fb950', border: '1px solid #3fb95055', borderRadius: 6, padding: '2px 7px' },
+  tabs: { display: 'flex', gap: 2, marginTop: 14 },
+  tab: { background: 'transparent', border: 'none', borderBottom: '2px solid transparent', color: 'var(--ws-text-tertiary, #8b949e)', fontSize: 12.5, fontWeight: 500, padding: '7px 11px', cursor: 'pointer' },
+  tabActive: { color: 'var(--ws-text, #f5f5f7)', borderBottom: `2px solid ${ACCENT}` },
+  detailBody: { flex: 1, minHeight: 0, display: 'flex' },
+  content: { flex: 1, minWidth: 0, overflow: 'auto', padding: '18px 24px' },
+  sectionLabel: { fontSize: 12, fontWeight: 700, color: 'var(--ws-text, #f5f5f7)', letterSpacing: '-0.01em' },
+  desc: { fontSize: 13, lineHeight: 1.6, color: 'var(--ws-text-secondary, #c9d1d9)', margin: '8px 0 0', maxWidth: 720 },
+  code: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 11.5, background: 'var(--ws-bg, rgba(0,0,0,0.2))', padding: '1px 5px', borderRadius: 4 },
+  tableWrap: { marginTop: 10, border: '1px solid var(--ws-border, rgba(255,255,255,0.06))', borderRadius: 8, overflow: 'auto', maxHeight: '100%' },
+  table: { width: '100%', borderCollapse: 'collapse', fontSize: 12.5 },
+  th: { textAlign: 'left', padding: '9px 12px', fontSize: 11, fontWeight: 600, color: 'var(--ws-text-tertiary, #8b949e)', borderBottom: '1px solid var(--ws-border, rgba(255,255,255,0.06))', background: 'var(--ws-chrome, #252d38)', position: 'sticky', top: 0, whiteSpace: 'nowrap' },
+  td: { padding: '8px 12px', borderBottom: '1px solid var(--ws-border, rgba(255,255,255,0.04))', whiteSpace: 'nowrap' },
+  pk: { fontSize: 9.5, fontWeight: 700, color: ACCENT, border: `1px solid ${ACCENT}55`, borderRadius: 4, padding: '1px 4px' },
+  srcBadge: { fontSize: 10.5, fontWeight: 600, color: ACCENT, background: `${ACCENT}18`, borderRadius: 5, padding: '2px 7px' },
+  kvGrid: { display: 'grid', gridTemplateColumns: '1fr', gap: 0, maxWidth: 640 },
+  kv: { display: 'flex', padding: '9px 0', borderBottom: '1px solid var(--ws-border, rgba(255,255,255,0.05))' },
+  kvK: { width: 170, flexShrink: 0, fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)' },
+  kvV: { fontSize: 12.5, color: 'var(--ws-text, #f5f5f7)', wordBreak: 'break-all' },
+  histList: { display: 'flex', flexDirection: 'column', gap: 2, maxWidth: 720 },
+  histRow: { display: 'flex', alignItems: 'center', gap: 12, padding: '9px 12px', borderRadius: 7, border: '1px solid var(--ws-border, rgba(255,255,255,0.05))' },
+  histType: { fontSize: 12, fontWeight: 600, width: 96 },
+  histMeta: { fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)' },
+  stub: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '60px 0', textAlign: 'center' },
+  about: { width: 260, flexShrink: 0, borderLeft: '1px solid var(--ws-border, rgba(255,255,255,0.06))', padding: '18px 18px', overflow: 'auto' },
+  aboutTitle: { fontSize: 12, fontWeight: 700, marginBottom: 8 },
+  aboutRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', gap: 10 },
+  aboutK: { fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)' },
+  aboutV: { fontSize: 11.5, color: 'var(--ws-text, #f5f5f7)', textAlign: 'right', wordBreak: 'break-word' },
+  aboutVal: { fontSize: 11.5, color: 'var(--ws-text-secondary, #c9d1d9)' },
+  govBadge: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--ws-text-secondary, #c9d1d9)', background: '#3fb95012', border: '1px solid #3fb95033', borderRadius: 7, padding: '8px 10px', lineHeight: 1.4 },
+  tag: { fontSize: 10.5, color: 'var(--ws-text-secondary, #c9d1d9)', background: 'var(--ws-bg, rgba(0,0,0,0.2))', border: '1px solid var(--ws-border, rgba(255,255,255,0.06))', borderRadius: 5, padding: '2px 7px' },
+};
+
+const DS_CSS = `
+.ds-node:hover { background: rgba(255,255,255,0.06) !important; }
+.ds-tab:hover { color: var(--ws-text, #f5f5f7) !important; }
+.ds-tr:hover td { background: rgba(255,255,255,0.03); }
+`;

@@ -19,8 +19,7 @@ import type { DestColumn } from './destination';
 import { resolveMode } from './modes';
 import type { ModeSemantics } from './modes';
 import { TableExportError, asTableExportError } from './errors';
-import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
-import { readDatasetFromIcebergStream } from '@/lib/lakehouse/read-client';
+import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
 
 const LOG = '[TableExport]';
 
@@ -360,21 +359,25 @@ async function* streamRows(datasetId: string, plan: ReadPlan): AsyncIterable<{ r
   // come from the Iceberg lakehouse. Delta/ledger-filtered reads have no Iceberg
   // equivalent in Stage 0a (no transaction metadata) → stay on Postgres.
   if (plan.transactionIds === null) {
-    const source = await resolveDatasetRowSource('export.stream', datasetId);
-    if (source.source === 'iceberg') {
-      const schema = await loadDatasetSchema(datasetId);
-      let idx = 0;
-      let page: { rowIndex: number; data: Record<string, any> }[] = [];
-      for await (const row of readDatasetFromIcebergStream(datasetId, { schema })) {
-        page.push({ rowIndex: idx++, data: row as Record<string, any> });
-        if (page.length >= PAGE) {
-          yield page;
-          page = [];
-        }
-      }
-      if (page.length) yield page;
-      return;
+    // Snapshot read → enchufe del DATA SPACE vía la facade `loadItemForConsumption`:
+    // una sola llamada unifica el camino Iceberg y el fallback Postgres (el seam
+    // `export.stream` + el gate de frescura viven dentro del handle). El camino
+    // delta/ledger-filtrado de abajo no tiene equivalente en la contract todavía
+    // (Stage 0a no tiene metadata de txn) → sigue en raw-PG.
+    const handle = await loadItemForConsumption({ datasetId }, 'stream', { readerId: 'export.stream' });
+    let idx = 0;
+    let page: { rowIndex: number; data: Record<string, any> }[] = [];
+    for await (const row of handle.stream({ includeIdentity: true })) {
+      const r = row as Record<string, any>;
+      const rowIndex = typeof r.__row_index === 'number' ? r.__row_index : idx;
+      idx++;
+      const data = { ...r };
+      delete data.__row_index; delete data.__row_id; delete data.__created_at;
+      page.push({ rowIndex, data });
+      if (page.length >= PAGE) { yield page; page = []; }
     }
+    if (page.length) yield page;
+    return;
   }
 
   let cursor: string | number = -1;

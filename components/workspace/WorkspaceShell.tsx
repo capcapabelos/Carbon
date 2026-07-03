@@ -80,7 +80,7 @@ import {
   FolderOpen, Cuboid, Clock, Database,
   PanelLeftClose, PanelLeftOpen, Star,
 } from 'lucide-react';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
 import { prepareIntegrationsDeepLink } from '@/components/workspace/tabs/integrationsNav';
 import { renderDatasetIcon, DATASET_COLOR } from '@/lib/icons/dataset';
@@ -107,6 +107,7 @@ const ObjectExplorerTab = dynamic(() => import('./tabs/objectexplorer/ObjectExpl
 const DataAssetView     = dynamic(() => import('./tabs/mediaset/DataAssetView'),       { loading: () => <ViewLoader />, ssr: false });
 const OrganizationTab   = dynamic(() => import('./tabs/organization/OrganizationTab'), { loading: () => <ViewLoader />, ssr: false });
 const CiroPanel         = dynamic(() => import('./tabs/ciro/CiroPanel'),              { ssr: false });
+const DataSpaceTab      = dynamic(() => import('./tabs/dataspace/DataSpaceTab'),       { loading: () => <ViewLoader />, ssr: false });
 
 import GlobalSearchModal from './GlobalSearchModal';
 import ApplicationsModal, { type AppDefinition } from './tabs/applications/ApplicationsTab';
@@ -118,6 +119,7 @@ export type { AppDefinition };
 // ============================================================================
 
 const APP_VIEW_MAP: Record<string, TabType> = {
+  'data-space': 'data-space',
   'model-manager': 'model',
   'node-graph': 'graph',
   'twin': 'twin',
@@ -198,7 +200,8 @@ export type TabType =
   | 'analysis' | 'workflows' | 'integrations' | 'ai-studio'
   | 'settings' | 'files' | 'model' | 'twin' | 'studio' | 'dashboards'
   | 'sql-editor' | 'pages' | 'datasets' | 'organization' | 'jupyter'
-  | 'pipelines' | 'map' | 'object-explorer' | 'media-set';
+  | 'pipelines' | 'map' | 'object-explorer' | 'media-set'
+  | 'data-space';
 
 export interface WorkspaceTab {
   id: string;
@@ -359,6 +362,7 @@ const C: Record<string, string> = {
   pipelines: '#3b82f6',
   map: '#15803d',
   'object-explorer': '#6366f1',
+  'data-space': '#0891b2',
 };
 
 const VIEW_ICONS: Record<TabType, any> = {
@@ -376,6 +380,7 @@ const VIEW_ICONS: Record<TabType, any> = {
   map: Network,
   'object-explorer': Search,
   'media-set': Layers,
+  'data-space': Network,
 };
 
 const VIEW_LABELS: Record<TabType, string> = {
@@ -395,6 +400,7 @@ const VIEW_LABELS: Record<TabType, string> = {
   map: 'Map',
   'object-explorer': 'Object Explorer',
   'media-set': 'Media set',
+  'data-space': 'Data Space',
 };
 
 // ============================================================================
@@ -718,7 +724,7 @@ function ToolRail({
   onOpenGraph, onOpenWorkflows, onOpenIntegrations,
   onOpenTwin, onOpenStudio, onOpenDashboards,
   onOpenPages, onOpenDatasets, onOpenOrganization, onOpenJupyter,
-  onOpenPipelines, onOpenMap, onOpenObjectExplorer,
+  onOpenPipelines, onOpenMap, onOpenObjectExplorer, onOpenDataSpace,
   onToggleRecents, onOpenGlobalSearch, onOpenAskCiro,
   onOpenAppsModal, onOpenApp,
   onToggleFavorite,
@@ -743,6 +749,7 @@ function ToolRail({
   onOpenPipelines: () => void;
   onOpenMap: () => void;
   onOpenObjectExplorer: () => void;
+  onOpenDataSpace: () => void;
   onToggleRecents: () => void;
   onOpenGlobalSearch: () => void;
   onOpenAskCiro: () => void;
@@ -762,6 +769,7 @@ function ToolRail({
 
   // Map app id → open handler
   const appOpeners: Record<string, () => void> = {
+    'data-space': onOpenDataSpace,
     'model-manager': onOpenModel,
     'node-graph': onOpenGraph,
     'twin': onOpenTwin,
@@ -779,6 +787,7 @@ function ToolRail({
 
   // Map app id → viewType for active detection
   const appViewTypes: Record<string, TabType> = {
+    'data-space': 'data-space',
     'model-manager': 'model',
     'node-graph': 'graph',
     'twin': 'twin',
@@ -809,6 +818,7 @@ function ToolRail({
 
   // Determine which apps to show in sidebar: in session set OR currently active
   const visibleApps = appDefinitions.filter(app => {
+    if (app.id === 'data-space') return false; // fixed rail item above the grid button
     const inSession = sessionVisibleIds.has(app.id);
     const isActive = currentView.type === appViewTypes[app.id];
     return inSession || isActive;
@@ -816,6 +826,7 @@ function ToolRail({
 
   // Map app id → icon component
   const appIcons: Record<string, React.ReactNode> = {
+    'data-space': <BpIcon name="git-repo" size={18} color={C['data-space']} />,
     'model-manager': <BpIcon name="cube" size={18} color={C.model} shaded />,
     'node-graph': <CanvasIcon size={18} />,
     'twin': <BpIcon name="graph" size={18} color="#2d72d2" />,
@@ -868,6 +879,8 @@ function ToolRail({
         <Label text="Files" />
         <Btn label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} noActiveBg customIcon={<BpIcon name="folder-open" size={18} color={currentView.type === 'files' ? C.files : undefined} />} />
         <Btn label="Recents" active={showRecents} color={C.recents} onClick={onToggleRecents} customIcon={<BpIcon name="history" size={18} />} />
+        {/* ── Fixed: Data Space (the source of truth over the data lake) ── */}
+        <Btn label="Data Space" active={currentView.type === 'data-space'} color={C['data-space']} onClick={onOpenDataSpace} customIcon={<BpIcon name="git-repo" size={18} color={currentView.type === 'data-space' ? C['data-space'] : undefined} />} />
         {/* ── Applications button (3×3 grid icon) ── */}
         <Btn label="Applications" active={false} color="#8E8E93" onClick={onOpenAppsModal} customIcon={<BpIcon name="layout-grid" size={18} />} />
         <Div />
@@ -1078,6 +1091,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     { id: 'jupyter', name: 'Jupyter', description: 'Notebooks, code and data work — analytics, ML, ETL and reports under one governed roof.', category: 'Analytics & Operations', icon: <img src="/logos/jupyter.svg" alt="" width={22} height={22} style={{ display: 'block' }} />, color: C.jupyter, viewType: 'jupyter' },
     { id: 'pipelines', name: 'Data Pipeline', description: 'Build batch and streaming data pipelines on Spark, DataFusion or external compute.', category: 'Data Integration', icon: <BpIcon name="flow-branch" size={18} color={C.pipelines} />, color: C.pipelines, viewType: 'pipelines' },
     { id: 'map', name: 'Map', description: 'Analyze geospatial and geotemporal data on an interactive map — explore your objects and datasets across space and time.', category: 'Analytics & Operations', icon: <BpIcon name="path-search" size={18} color={C.map} />, color: C.map, viewType: 'map' },
+    { id: 'data-space', name: 'Data Space', description: 'The single source of truth over your data lake — browse every table, its schema, sample data, lineage and governance. Every building block reads from and writes to here.', category: 'Data Integration', icon: <BpIcon name="git-repo" size={18} color={C['data-space']} />, color: C['data-space'], viewType: 'data-space' },
   ], []);
 
   // handleOpenApp defined after navigateTo
@@ -1262,6 +1276,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openPipelines    = useCallback(() => navigateTo({ id: 'pipelines', type: 'pipelines', label: 'Data Pipeline' }), [navigateTo]);
   const openMap          = useCallback(() => navigateTo({ id: 'map', type: 'map', label: 'Map' }), [navigateTo]);
   const openObjectExplorer = useCallback(() => navigateTo({ id: 'object-explorer', type: 'object-explorer', label: 'Object Explorer' }), [navigateTo]);
+  const openDataSpace      = useCallback(() => navigateTo({ id: 'data-space', type: 'data-space', label: 'Data Space' }), [navigateTo]);
   const openHome = useCallback(() => {
   setCurrentView({ ...HOME_VIEW });
   setActivePanel(null);
@@ -1333,9 +1348,9 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     <WorkspaceContext.Provider value={value}>
       <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}@keyframes wsRecentsIn{from{opacity:0;transform:translateX(-6px) scale(0.97)}to{opacity:1;transform:translateX(0) scale(1)}}`}</style>
       <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
-        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onOpenJupyter={openJupyter} onOpenPipelines={openPipelines} onOpenMap={openMap} onOpenObjectExplorer={openObjectExplorer} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
+        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onOpenJupyter={openJupyter} onOpenPipelines={openPipelines} onOpenMap={openMap} onOpenObjectExplorer={openObjectExplorer} onOpenDataSpace={openDataSpace} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
         <div style={{ marginLeft: railW, flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? panelW : 0 }}>
-          <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets' || currentView.type === 'map' || currentView.type === 'object-explorer' || currentView.type === 'media-set') ? 'hidden' : 'auto', position: 'relative' }}>
+          <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets' || currentView.type === 'map' || currentView.type === 'object-explorer' || currentView.type === 'media-set' || currentView.type === 'data-space') ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
             {currentView.type === 'object'       && <ObjectTab tab={currentView} />}
             {currentView.type === 'explorer'     && <ExplorerTab tab={currentView} />}
@@ -1357,6 +1372,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'map'          && <MapTab deepState={currentView.deepState} />}
             {currentView.type === 'object-explorer' && <ObjectExplorerTab deepState={currentView.deepState} />}
             {currentView.type === 'media-set'    && <DataAssetView deepState={currentView.deepState} />}
+            {currentView.type === 'data-space'   && <DataSpaceTab deepState={currentView.deepState} />}
             {currentView.type === 'ai-studio' && (
               <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, opacity: 0.45 }}>
                 <div style={{ width: 56, height: 56, borderRadius: 18, background: `${C['ai-studio']}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Brain size={28} style={{ color: C['ai-studio'] }} /></div>
