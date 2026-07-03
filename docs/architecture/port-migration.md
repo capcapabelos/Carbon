@@ -24,8 +24,9 @@
 | `dashboards.aggregate` | Dashboards (AGGREGATE path) | 🟡 DORMANT (EVENTUAL) | solo path agg. |
 | `studio.digest` / `studio.training_pairs` | AI Studio samplers | 🟢 SEAM (EVENTUAL) | flip-ready. |
 | `datasets.export.legacy` | CSV export legacy | 🟡 DORMANT (EVENTUAL) | |
-| `sdk.rows` | SDK v1 rows API | 🔴 NO-EXEC | seam llamado, sin executor → PG. |
-| `sdk.files.list` · `mediaset.item` · `model.schema.infer` · `pipeline.expectations` | varios | 🔴 NO-EXEC | registrados sin executor → PG. |
+| `sdk.rows` | **SDK v1 rows API** + **notebooks** (Jupyter `read_table`) | ✅ **FACADE** | Migrado 2026-07-03. Los notebooks NO tienen reader propio → leen por este puerto (la capa Jupyter es solo binding). JSON→`read({offset,limit})`, NDJSON→`stream()`. **Cerró un bypass RAW-PG oculto** (`.from(sourceTable)` con nombre en variable → evadía el ratchet). El overlay de branch lo resuelve el ROUTER vía el **contrato v1.1** (`ItemRef.branchId` → `dataset_branch_rows`, plano PG), no una isla. |
+| `sdk.files.list` | SDK v1 file manifest | ⚪ **N/A (control-plane)** | Lee el manifiesto de un dataset `content_type=file` (nombres + signed-URLs), no filas tabulares → nunca va a Iceberg, PG por diseño (como el writer `dataset.manifest`). |
+| `mediaset.item` · `model.schema.infer` · `pipeline.expectations` | varios | 🔴 NO-EXEC | registrados sin executor → PG. |
 | — (sourceCte) | **Pipelines compute** (input) | ⛔ **RAW-PG (LINCHPIN)** | `lib/pipelines/sourceCte.ts:101` hardcodea `FROM dataset_rows`, **esquia el seam**. Bloqueo duro (Opción A hydrate-to-temp / B Karma). |
 | — (objects_resolved) | **Objects grid** | ⛔ RAW-PG (vista) | lee la vista PG `objects_resolved` (Track A base_properties). |
 | — | **ML training** | ↪️ externo | ml-runner Python resuelve su tier (snapshot ref). |
@@ -48,7 +49,8 @@
 
 ## Los dos tracks
 
-- **READERS → migran LIMPIO** a `loadItemForConsumption(...).read()/.stream()` (la facade tiene lectura completa con fallback PG). Orden sugerido: ~~`datasets.browse` (hub del workspace)~~ ✅ → ~~`graph.explorer.*`~~ ✅ → notebooks/SDK (**SIGUIENTE**) → dar executor a los `NO-EXEC`. Cada migración es reversible (canary-gated). Mejora habilitante: el fallback PG de la facade ahora empuja los substrings por columna (`contains`/`starts_with`) a `data->>col ILIKE` (antes JS) → los lectores interactivos filtrados migran sin regresión de latencia.
+- **READERS → migran LIMPIO** a `loadItemForConsumption(...).read()/.stream()` (la facade tiene lectura completa con fallback PG). Orden sugerido: ~~`datasets.browse`~~ ✅ → ~~`graph.explorer.*`~~ ✅ → ~~notebooks/SDK (`sdk.rows`)~~ ✅ → dar executor a los `NO-EXEC` restantes (`mediaset.item`, `model.schema.infer`, `pipeline.expectations`) / flip de los DORMANT (`datasets.rows.lookup`, `graph.kuzu`, `dashboards.aggregate`) (**SIGUIENTE**). Cada migración es reversible (canary-gated).
+  - **El contrato es v1 y se ENRIQUECE por demanda** (no se fuerza a los building blocks por un router rígido). Extensiones ya en la piedra: (a) pushdown de substring por columna en el fallback PG (`data->>col ILIKE`, antes JS) → readers interactivos filtrados sin regresión; (b) **v1.1** `ItemRef.branchId` (overlay Lazy-COW `dataset_branch_rows`, plano PG, herencia transparente) + `PageQuery.offset` (paginación posicional, nativa en PG / emulada en Iceberg) + descriptor auto-descrito (`rowCount`/`currentTransactionId`/`branchId`) — habilitó `sdk.rows` sin islas.
 - **WRITERS → esperan el PASO 6** = unificar el PG-write en la facade `write()` (hoy lanza en PG-sink, `item-consumption.ts`). Hasta entonces, los writers ya-nativos (sync/cdc/EDC) son enchufes a nivel seam; los rezagados (pipeline.output, transform-paths, manual, ingest.stream, row.edit) siguen PG.
 
 ## Blockers de fondo (no por-puerto)

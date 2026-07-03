@@ -77,6 +77,18 @@ async function main() {
     const alice = agg.find((v) => v.value === 'alice');
     assert(alice?.count === 2, `aggregate: alice x2 (fue ${alice?.count})`);
 
+    // v1.1 — paginación posicional (offset). Las filas se escribieron en orden
+    // id=1(alice), 2(bob), 3(alice) → row_index 0,1,2. offset=1 salta la 1ª → bob.
+    // Sobre Iceberg ejerce la EMULACIÓN de offset (leer offset+limit + descartar prefijo).
+    const off = await rHandle.read({ offset: 1, limit: 1 });
+    console.log('  read({offset:1,limit:1}):', JSON.stringify(off.rows));
+    assert(off.rows.length === 1, `offset paginó a 1 fila (fueron ${off.rows.length})`);
+    assert(off.rows[0]?.name === 'bob', `offset=1 saltó la 1ª fila → bob (fue ${off.rows[0]?.name})`);
+    // rowCount + branchId auto-descritos en el handle (v1.1). El valor exacto del
+    // stat depende del write control-plane; aquí basta con que el campo esté cableado.
+    console.log('  descriptor.rowCount:', rHandle.rowCount, '· branchId:', rHandle.branchId);
+    assert(rHandle.branchId === null, `sin branch → descriptor.branchId null (fue ${rHandle.branchId})`);
+
     const desc = rHandle.schemaOnly();
     assert(desc.schema.length === 3 && desc.schema.find((c) => c.name === 'id')?.isPrimaryKey === true, 'schemaOnly() con PK intrínseca');
 

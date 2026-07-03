@@ -53,7 +53,7 @@ export const READER_REGISTRY: Record<string, ReaderSpec> = {
   ),
   'sdk.rows': spec(
     'sdk.rows', 'EVENTUAL', 'low',
-    'SDK v1 rows API JSON + NDJSON (app/api/sdk/v1/datasets/[nameOrId]/rows/route.ts). Branch-overlay reads (dataset_branch_rows) stay on PG.',
+    'SDK v1 rows API JSON + NDJSON (app/api/sdk/v1/datasets/[nameOrId]/rows/route.ts) — TAMBIÉN el path de lectura de notebooks (node.transforms.Dataset.read_table). Migrado a la facade loadItemForConsumption: JSON→read({offset,limit}) posicional, NDJSON→stream() keyset; el overlay de branch (dataset_branch_rows) lo resuelve el router vía ItemRef.branchId (plano PG).',
   ),
   'export.stream': spec(
     'export.stream', 'EVENTUAL', 'low',
@@ -121,7 +121,7 @@ export const READER_REGISTRY: Record<string, ReaderSpec> = {
   ),
   'sdk.files.list': spec(
     'sdk.files.list', 'EVENTUAL', 'low',
-    'SDK v1 file-backed dataset manifest list (app/api/sdk/v1/datasets/[nameOrId]/files/route.ts).',
+    'SDK v1 file-backed dataset manifest list (app/api/sdk/v1/datasets/[nameOrId]/files/route.ts). N/A (control-plane): lee el MANIFIESTO de un dataset content_type=file (nombres + signed-URLs), no filas tabulares — nunca va a Iceberg, se queda en PG por diseño (como el writer dataset.manifest). Registrado por completitud del seam.',
   ),
   'mediaset.item': spec(
     'mediaset.item', 'EVENTUAL', 'low',

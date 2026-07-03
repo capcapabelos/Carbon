@@ -58,10 +58,16 @@ export interface ItemSchemaColumn {
 
 // ── Identidad LÓGICA del item (nunca un path físico) ───────────────────────────
 /** Referencia a un item por identidad lógica. El router posee la resolución
- *  identidad → `namespace.ds_{id}` → metadata.json → bytes. */
+ *  identidad → `namespace.ds_{id}` → metadata.json → bytes.
+ *
+ *  `branchId` (v1.1) direcciona una VERSIÓN del item — una branch (Lazy-COW). Es
+ *  identidad lógica, no un path: el equivalente a `table@branch` de Iceberg/Nessie.
+ *  El router resuelve el overlay: si la branch tiene override committed para este
+ *  dataset lee su capa (`dataset_branch_rows`, plano PG); si no, hereda la base
+ *  (resolución normal Iceberg/PG). Ausente/undefined = branch por defecto (base). */
 export type ItemRef =
-  | { datasetId: string; namespace?: string }
-  | { workspaceId: string; nameOrId: string; namespace?: string };
+  | { datasetId: string; namespace?: string; branchId?: string }
+  | { workspaceId: string; nameOrId: string; namespace?: string; branchId?: string };
 
 // ── Quién consume (para gate de política/modo/frescura) ────────────────────────
 /** Los registries de reader (reader-flags) y writer (writer-flags) son namespaces
@@ -148,6 +154,16 @@ export interface DatasetDescriptor {
   namespace: string;
   /** datasets.schema (SSOT), incl. isPrimaryKey. El puerto nunca re-deriva schema. */
   schema: ItemSchemaColumn[];
+  /** Nº de filas del item para ESTE acceso (v1.1): datasets.row_count en la base, o
+   *  el conteo del overlay cuando se resuelve una branch. El puerto no lo re-cuenta. */
+  rowCount?: number;
+  /** Transacción committed a la que apunta este acceso (v1.1): datasets.current_
+   *  transaction_id en la base, o la última committed del overlay en una branch.
+   *  null si el item nunca se escribió. */
+  currentTransactionId?: string | null;
+  /** Branch resuelta para este acceso (v1.1): el id si se direccionó una branch (con
+   *  overlay o heredando base), null/undefined = base/por-defecto. Auto-descripción. */
+  branchId?: string | null;
   /** Veredicto de consistencia explícito para este acceso. */
   freshness: FreshnessVerdict;
   /** Gobernanza/procedencia hidratada de project_files.metadata (propagada). */
@@ -170,8 +186,15 @@ export interface PageQuery {
   columns?: string[];
   /** Pushdown de predicados (ANDed). Solo predicados de columna estructurados. */
   filters?: IcebergFilter[];
-  /** Cursor keyset: solo filas con __row_index > afterRowIndex, ascendente. */
+  /** Cursor keyset: solo filas con __row_index > afterRowIndex, ascendente.
+   *  La forma de paginación PREFERIDA (O(log n), estable ante escrituras). */
   afterRowIndex?: number;
+  /** Paginación POSICIONAL (v1.1): saltar las primeras `offset` filas en orden de
+   *  __row_index. Forma alternativa al keyset para consumidores con contrato de
+   *  offset (p.ej. la SDK v1 externa). Nativa en PG (`.range`); en Iceberg se emula
+   *  (leer offset+limit y descartar el prefijo) → el keyset sigue siendo preferido
+   *  para lecturas profundas. Precedencia: si se da `offset`, gana sobre keyset. */
+  offset?: number;
   /** Forzar orden por __row_index (implícito con afterRowIndex). */
   orderByRowIndex?: boolean;
   /** Cap de filas (best-effort / tamaño de página). */

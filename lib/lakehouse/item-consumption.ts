@@ -25,12 +25,18 @@
 //      gobernanza desde `sourceRefs` al metadata del ledger.
 //   ✅ Hidratación de gobernanza (read-side) desde project_files.metadata + service.
 //   ✅ Slot de credencial 'proxied' (vending real = último paso, no cambia contrato).
+//   ✅ v1.1 — BRANCHES (Lazy-COW): `ItemRef.branchId` resuelve el overlay de una
+//      branch (dataset_branch_rows, plano PG; las branches no viven en Iceberg) con
+//      herencia transparente de la base; + PAGINACIÓN POSICIONAL (`PageQuery.offset`,
+//      nativa en PG vía `.range`, emulada en Iceberg); + descriptor auto-descrito con
+//      rowCount / currentTransactionId / branchId. Enriquece el contrato sin islas.
 //   ⛔ Escritura vía PG-sink (writers rezagados: pipeline.output/transforms/manual/
 //      ingest.stream/row.edit): frontera explícita del Paso 6 — NO se reimplementa
 //      DatasetWriter aquí; write() lanza un error guía si el sink resuelve a postgres.
 //
-// NB: este módulo se construye "inert-but-ready" — NINGÚN puerto está cableado a él
-// todavía. La migración puerto-a-puerto (validada por canary) es un paso posterior.
+// NB: puertos ya cableados: datasets.browse, graph.explorer.*, export.stream,
+// dataspace.preview, sdk.rows (= notebooks). La migración puerto-a-puerto (validada
+// por canary) continúa.
 // ============================================================================
 
 import supabaseAdmin from '@/lib/db/client';
@@ -88,6 +94,8 @@ interface ResolvedItem {
   schema: ItemSchemaColumn[];   // datasets.schema (SSOT)
   metadata: Record<string, unknown>; // project_files.metadata (carrier de gobernanza)
   namespace: string;
+  rowCount: number | null;             // datasets.row_count
+  currentTransactionId: string | null; // datasets.current_transaction_id
 }
 
 async function resolveIdentity(ref: ItemRef, opts?: LoadOpts): Promise<ResolvedItem> {
@@ -110,10 +118,10 @@ async function resolveIdentity(ref: ItemRef, opts?: LoadOpts): Promise<ResolvedI
     datasetId = data.id as string;
   }
 
-  // datasets (schema/service/workspace/name/file_id) + project_files (metadata/type).
+  // datasets (schema/service/workspace/name/file_id + stat/puntero) + project_files.
   const { data: ds, error: dsErr } = await supabaseAdmin
     .from('datasets')
-    .select('id, workspace_id, name, service, schema, file_id')
+    .select('id, workspace_id, name, service, schema, file_id, row_count, current_transaction_id')
     .eq('id', datasetId)
     .maybeSingle();
   if (dsErr) throw new Error(`[item-consumption] dataset ${datasetId}: ${dsErr.message}`);
@@ -142,6 +150,80 @@ async function resolveIdentity(ref: ItemRef, opts?: LoadOpts): Promise<ResolvedI
     schema: (Array.isArray(ds.schema) ? ds.schema : []) as ItemSchemaColumn[],
     metadata,
     namespace,
+    rowCount: typeof ds.row_count === 'number' ? (ds.row_count as number) : null,
+    currentTransactionId: (ds.current_transaction_id as string) ?? null,
+  };
+}
+
+// ── Branches (v1.1): resolución del overlay Lazy-COW ────────────────────────────
+// Una branch no-default puede tener un OVERRIDE committed para un dataset: sus filas
+// viven en `dataset_branch_rows` (plano PG, NO en Iceberg). El router lo resuelve —
+// ningún puerto conoce `dataset_branch_rows` ni el modelo de branches.
+
+/** Lanzada cuando se direcciona una branch que no se puede leer (archivada/inactiva).
+ *  El puerto de transporte (p.ej. la ruta SDK) la mapea a su error de dominio. */
+export class BranchNotReadableError extends Error {
+  readonly code = 'BRANCH_NOT_READABLE';
+  constructor(public readonly branchId: string, public readonly state: string) {
+    super(`[item-consumption] branch ${branchId} está '${state}' — no se puede leer de una branch inactiva`);
+    this.name = 'BranchNotReadableError';
+  }
+}
+
+interface BranchOverlay {
+  /** Overlay activo → leer `dataset_branch_rows` (PG). false = heredar la base. */
+  active: boolean;
+  branchId: string;
+  /** Última txn committed del overlay (para el descriptor). */
+  currentTransactionId: string | null;
+  /** Conteo de filas del overlay (para el descriptor). */
+  rowCount: number | null;
+}
+
+/**
+ * Resuelve el overlay de una branch para un dataset. Valida que la branch sea legible
+ * (activa) — lanza `BranchNotReadableError` si no. Devuelve `active:false` para la
+ * branch por defecto o cuando no hay override committed (herencia transparente de la
+ * base). Espeja la lógica que la ruta SDK tenía inline, ahora en el router.
+ */
+async function resolveBranchOverlay(datasetId: string, branchId: string): Promise<BranchOverlay> {
+  const inactive: BranchOverlay = { active: false, branchId, currentTransactionId: null, rowCount: null };
+
+  const { data: branchRow } = await supabaseAdmin
+    .from('workspace_branches')
+    .select('is_default, state')
+    .eq('id', branchId)
+    .maybeSingle();
+
+  // Branch desconocida → tratar como base (no bloquear; el puerto ya validó identidad).
+  if (!branchRow) return inactive;
+  if (branchRow.state !== 'active') throw new BranchNotReadableError(branchId, String(branchRow.state));
+  if (branchRow.is_default !== false) return inactive; // branch por defecto = base
+
+  // ¿Override committed para este dataset en esta branch? Un overlay vacío (0 filas)
+  // committed también es un override válido (p.ej. el usuario vació el dataset aquí),
+  // por eso miramos la txn committed, no el conteo de filas.
+  const { data: latestTxns } = await supabaseAdmin
+    .from('sdk_dataset_transactions')
+    .select('id')
+    .eq('branch_id', branchId)
+    .eq('dataset_id', datasetId)
+    .eq('status', 'committed')
+    .order('committed_at', { ascending: false })
+    .limit(1);
+  if (!latestTxns || latestTxns.length === 0) return inactive;
+
+  const { count } = await supabaseAdmin
+    .from('dataset_branch_rows')
+    .select('*', { count: 'exact', head: true })
+    .eq('branch_id', branchId)
+    .eq('dataset_id', datasetId);
+
+  return {
+    active: true,
+    branchId,
+    currentTransactionId: (latestTxns[0].id as string) ?? null,
+    rowCount: count ?? 0,
   };
 }
 
@@ -268,7 +350,19 @@ function isSubstringPushdown(f: IcebergFilter): boolean {
   return f.op === 'contains' || f.op === 'starts_with';
 }
 
-async function pgReadPage(datasetId: string, q: PageQuery): Promise<Page> {
+// Fuente PG resuelta: la tabla base, o el overlay de una branch (`dataset_branch_rows`
+// filtrado por branch_id). Ningún puerto la ve — la construye el router.
+interface PgSource { table: 'dataset_rows' | 'dataset_branch_rows'; branchId?: string }
+const BASE_PG: PgSource = { table: 'dataset_rows' };
+
+/** Query builder base sobre la fuente PG resuelta (tabla + filtro de dataset [+ branch]). */
+function pgFrom(src: PgSource, datasetId: string, columns: string) {
+  let q = supabaseAdmin.from(src.table).select(columns).eq('dataset_id', datasetId);
+  if (src.branchId) q = q.eq('branch_id', src.branchId);
+  return q;
+}
+
+async function pgReadPage(datasetId: string, q: PageQuery, src: PgSource = BASE_PG): Promise<Page> {
   const filters = q.filters ?? [];
   // Los substrings por columna (contains/starts_with) SÍ se empujan a PG como
   // `data->>col ILIKE` — así un lector interactivo (graph.explorer.search) escanea
@@ -276,34 +370,39 @@ async function pgReadPage(datasetId: string, q: PageQuery): Promise<Page> {
   // (memory-bounded por el cap). Con solo predicados empujados el límite es exacto.
   const pushable = filters.filter(isSubstringPushdown);
   const jsFilters = filters.filter((f) => !isSubstringPushdown(f));
+  const usingOffset = q.offset != null;
   const canPushLimit = jsFilters.length === 0;
 
-  let query = supabaseAdmin
-    .from('dataset_rows')
-    .select('id, row_index, data, created_at')
-    .eq('dataset_id', datasetId)
+  let query = pgFrom(src, datasetId, 'id, row_index, data, created_at')
     .order('row_index', { ascending: true });
-  if (q.afterRowIndex != null) query = query.gt('row_index', q.afterRowIndex);
+  // Paginación posicional (offset) o keyset (afterRowIndex) — el offset tiene precedencia.
+  if (!usingOffset && q.afterRowIndex != null) query = query.gt('row_index', q.afterRowIndex);
   for (const f of pushable) {
     const esc = escapeIlike(f.value);
     query = query.ilike(`data->>${f.column}`, f.op === 'starts_with' ? `${esc}%` : `%${esc}%`);
   }
-  // Con un post-filtro en JS no se puede empujar el límite (under-return) → cap + slice.
-  query = query.limit(canPushLimit ? (q.limit ?? PG_FALLBACK_CAP) : PG_FALLBACK_CAP);
+  if (usingOffset) {
+    // `.range` = offset+limit posicional (nativo en PG). El `limit` es exacto.
+    const from = Math.max(0, q.offset!);
+    query = query.range(from, from + (q.limit ?? PG_FALLBACK_CAP) - 1);
+  } else {
+    // Con un post-filtro en JS no se puede empujar el límite (under-return) → cap + slice.
+    query = query.limit(canPushLimit ? (q.limit ?? PG_FALLBACK_CAP) : PG_FALLBACK_CAP);
+  }
 
   const { data, error } = await query;
   if (error) throw new Error(`[item-consumption] pg read ${datasetId}: ${error.message}`);
-  let raw = (data ?? []) as Array<{ id: string; row_index: number; data: Record<string, unknown>; created_at?: unknown }>;
+  let raw = (data ?? []) as unknown as Array<{ id: string; row_index: number; data: Record<string, unknown>; created_at?: unknown }>;
   if (jsFilters.length) {
     raw = raw.filter((r) => jsFilters.every((f) => matchFilter(r.data ?? {}, f)));
-    if (q.limit) raw = raw.slice(0, q.limit);
+    if (!usingOffset && q.limit) raw = raw.slice(0, q.limit);
   }
   const rows = raw.map((r) => shapePgRow(r, q.columns, q.includeIdentity));
   const nextCursor = raw.length ? Number(raw[raw.length - 1].row_index) : null;
   return { rows, nextCursor };
 }
 
-async function* pgReadStream(datasetId: string, q: StreamQuery): AsyncGenerator<Row> {
+async function* pgReadStream(datasetId: string, q: StreamQuery, src: PgSource = BASE_PG): AsyncGenerator<Row> {
   let cursor: number | undefined;
   for (;;) {
     const page = await pgReadPage(datasetId, {
@@ -313,18 +412,15 @@ async function* pgReadStream(datasetId: string, q: StreamQuery): AsyncGenerator<
       afterRowIndex: cursor,
       limit: PG_STREAM_PAGE,
       orderByRowIndex: true,
-    });
+    }, src);
     for (const row of page.rows) yield row;
     if (page.nextCursor == null || page.rows.length < PG_STREAM_PAGE) break;
     cursor = page.nextCursor;
   }
 }
 
-async function pgAggregate(datasetId: string, a: AggQuery): Promise<AggResult> {
-  let query = supabaseAdmin
-    .from('dataset_rows')
-    .select('data')
-    .eq('dataset_id', datasetId);
+async function pgAggregate(datasetId: string, a: AggQuery, src: PgSource = BASE_PG): Promise<AggResult> {
+  let query = pgFrom(src, datasetId, 'data');
   // El narrowing tecleado (`contains`) se empuja a PG como `data->>col ILIKE` para
   // que un typeahead (graph.explorer.values) escanee solo filas que matchean, no el
   // cap entero. El guard JS de abajo queda redundante pero inocuo (misma semántica).
@@ -332,7 +428,7 @@ async function pgAggregate(datasetId: string, a: AggQuery): Promise<AggResult> {
   const { data, error } = await query.limit(PG_FALLBACK_CAP);
   if (error) throw new Error(`[item-consumption] pg aggregate ${datasetId}: ${error.message}`);
   const counts = new Map<string, number>();
-  for (const r of (data ?? []) as Array<{ data: Record<string, unknown> }>) {
+  for (const r of (data ?? []) as unknown as Array<{ data: Record<string, unknown> }>) {
     const v = r.data?.[a.column];
     if (v == null) continue;
     const s = String(v);
@@ -351,19 +447,34 @@ async function buildHandle(
   opts: LoadOpts | undefined,
   principal: Principal,
   intent: Intent,
+  overlay: BranchOverlay | null,
+  branchId: string | undefined,
 ): Promise<DatasetHandle> {
   const { datasetId, namespace, schema } = item;
   const workspaceId = opts?.workspaceId ?? item.workspaceId;
   const readerId = principal.readerId ?? principal.portId;
   const writerId = principal.writerId ?? principal.portId;
 
-  // Resuelve la fuente de LECTURA (y el veredicto de frescura) solo para intenciones
-  // de lectura — los ids de reader/writer son namespaces disjuntos. Una intención
-  // 'write' no requiere reader id; sus métodos de lectura lanzan si se invocan.
+  // Branch con OVERRIDE committed → el acceso resuelve al overlay PG (dataset_branch_
+  // rows); las branches NO viven en Iceberg. Sin override (o branch por defecto) →
+  // resolución normal de la base (Iceberg/PG por frescura) = herencia transparente.
+  const branchSrc: PgSource | null = overlay?.active
+    ? { table: 'dataset_branch_rows', branchId: overlay.branchId }
+    : null;
+
+  // Resuelve la fuente de LECTURA (y el veredicto de frescura). El overlay de branch
+  // es siempre PG (short-circuita el seam). Para la base, resuelve el seam solo en
+  // intenciones de lectura — los ids de reader/writer son namespaces disjuntos.
   const wantRead = intent === 'read' || intent === 'stream';
   let src: Awaited<ReturnType<typeof resolveDatasetRowSource>> | null = null;
   let freshness: FreshnessVerdict;
-  if (wantRead) {
+  if (branchSrc) {
+    freshness = {
+      source: 'postgres', policy: opts?.freshness ?? 'STRICT',
+      caughtUp: false, hasSnapshot: false, identityReady: false, snapshotId: null,
+      reason: `branch overlay ${overlay!.branchId} (dataset_branch_rows)`,
+    };
+  } else if (wantRead) {
     if (!readerId) throw new Error(`[item-consumption] intent '${intent}' requiere principal.readerId o portId`);
     src = await resolveDatasetRowSource(readerId, datasetId, { workspaceId, freshness: opts?.freshness });
     const identityReady = src.source === 'iceberg' ? await icebergIdentityReady(datasetId) : false;
@@ -383,6 +494,10 @@ async function buildHandle(
     kind: item.kind ?? undefined,
     namespace,
     schema,
+    // Stat/puntero para ESTE acceso: del overlay si hay branch, si no de la base.
+    rowCount: (branchSrc ? overlay!.rowCount : item.rowCount) ?? undefined,
+    currentTransactionId: branchSrc ? overlay!.currentTransactionId : item.currentTransactionId,
+    branchId: branchId ?? null,
     freshness,
     governance: hydrateGovernance(item.service, item.metadata),
     credential: { kind: 'proxied' }, // vending real = último paso; el slot ya existe
@@ -397,24 +512,34 @@ async function buildHandle(
     ...descriptor,
 
     read(q: PageQuery = {}): Promise<Page> {
+      if (branchSrc) return pgReadPage(datasetId, q, branchSrc);
       return readSource().run<Page>({
         postgres: () => pgReadPage(datasetId, q),
-        iceberg: () =>
-          readDatasetPage(datasetId, {
-            schema,
-            namespace,
-            columns: q.columns,
-            filters: q.filters as IcebergFilter[] | undefined,
-            afterRowIndex: q.afterRowIndex,
-            orderByRowIndex: q.orderByRowIndex,
-            limit: q.limit,
-            includeIdentity: q.includeIdentity,
-            signal: q.signal,
-          }),
+        iceberg: async () => {
+          const filters = q.filters as IcebergFilter[] | undefined;
+          if (q.offset != null) {
+            // Iceberg no tiene offset nativo (ml-runner es keyset) → se emula: leer
+            // offset+limit desde el inicio y descartar el prefijo. Correcto en cualquier
+            // distribución, O(offset) → para lecturas profundas usar stream() (keyset).
+            const want = q.limit != null ? q.offset + q.limit : undefined;
+            const full = await readDatasetPage(datasetId, {
+              schema, namespace, columns: q.columns, filters,
+              afterRowIndex: -1, orderByRowIndex: true, limit: want,
+              includeIdentity: q.includeIdentity, signal: q.signal,
+            });
+            return { rows: full.rows.slice(q.offset), nextCursor: full.nextCursor };
+          }
+          return readDatasetPage(datasetId, {
+            schema, namespace, columns: q.columns, filters,
+            afterRowIndex: q.afterRowIndex, orderByRowIndex: q.orderByRowIndex,
+            limit: q.limit, includeIdentity: q.includeIdentity, signal: q.signal,
+          });
+        },
       });
     },
 
     stream(q: StreamQuery = {}): AsyncIterable<Row> {
+      if (branchSrc) return pgReadStream(datasetId, q, branchSrc);
       // El stream elige la fuente resuelta sin pasar por run() (que es Promise-based).
       if (readSource().source === 'iceberg') {
         return readDatasetFromIcebergStream(datasetId, {
@@ -430,6 +555,7 @@ async function buildHandle(
     },
 
     aggregate(a: AggQuery): Promise<AggResult> {
+      if (branchSrc) return pgAggregate(datasetId, a, branchSrc);
       return readSource().run<AggResult>({
         postgres: () => pgAggregate(datasetId, a),
         iceberg: () =>
@@ -513,5 +639,10 @@ export async function loadItemForConsumption(
   opts?: LoadOpts,
 ): Promise<DatasetHandle> {
   const item = await resolveIdentity(ref, opts);
-  return buildHandle(item, opts, principal, intent);
+  // Overlay de branch solo para lecturas (las escrituras de branch son otra frontera).
+  const overlay =
+    ref.branchId && (intent === 'read' || intent === 'stream')
+      ? await resolveBranchOverlay(item.datasetId, ref.branchId)
+      : null;
+  return buildHandle(item, opts, principal, intent, overlay, ref.branchId);
 }
