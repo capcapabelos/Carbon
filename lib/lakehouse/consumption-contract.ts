@@ -1,0 +1,275 @@
+// lib/lakehouse/consumption-contract.ts
+// ============================================================================
+// 🪨 LA PIEDRA — el contrato de consumo del dataspace (la fuente de verdad).
+// ============================================================================
+//
+// El lenguaje COMÚN con el que cada building block / recurso de Carbon (pipelines,
+// notebooks, ontología, training studio, apps, dashboards, graph, exports, queries,
+// SDK, agentes) habla con el "tridente":
+//
+//     R2 (bytes Parquet)  +  Lakekeeper (punteros Iceberg)  +  Postgres (metadata + gobernanza)
+//
+// Un consumidor ("puerto") pide un item por su IDENTIDAD LÓGICA y recibe un
+// `DatasetHandle`: un descriptor AUTO-DESCRITO (schema, PK, identidad, frescura,
+// gobernanza, slot de credencial) + métodos YA ENLAZADOS a la fuente/sink/snapshot
+// resueltos. Nunca vuelve a orquestar a mano schema-fetch + puntero + frescura +
+// seam + decode; nunca ve un path de R2 ni una llave; nunca lleva lógica de datos
+// propia.
+//
+// ESTE FICHERO ES SOLO TIPOS — cero runtime. Todo lo demás (la facade
+// `loadItemForConsumption`, el veneer de servicio, el credential vending) DERIVA de
+// este contrato. Diseño: docs/architecture/dataspace-router.md · fases:
+// docs/architecture/source-of-truth.md.
+//
+// Principio: REÚSA, no reinventa. Los tipos aquí componen estructuralmente con el
+// substrato ya verificado (read-router / write-router / read-client / freshness /
+// iceberg-native-write) — se re-exportan sus vocabularios para que el puerto tenga
+// un ÚNICO punto de import.
+// ============================================================================
+
+// ── Vocabularios reusados del substrato (re-export para import único) ──────────
+export type { FilterOp, IcebergFilter, DistinctValue } from './read-client';
+export type { Freshness } from './reader-flags';
+
+import type { IcebergFilter, DistinctValue } from './read-client';
+import type { Freshness } from './reader-flags';
+
+// ── Fila / valor ──────────────────────────────────────────────────────────────
+/** Una fila de negocio (identidad reservada __row_index/__row_id ya estampada por
+ *  el escritor y, salvo `includeIdentity`, retirada en la lectura). */
+export type Row = Record<string, unknown>;
+
+/** Modo de escritura (alineado con lib/lakehouse/iceberg-native-write). */
+export type WriteMode = 'replace' | 'upsert' | 'append';
+
+/** Intención declarada por el puerto — el catálogo/router actúa como el único
+ *  Policy Decision + Enforcement Point sobre (identity, intent, principal). */
+export type Intent = 'read' | 'write' | 'stream';
+
+// ── Schema del item (SSOT = datasets.schema; compatible con NativeWriteColumns /
+//    DatasetColumn por tipado estructural) ─────────────────────────────────────
+export interface ItemSchemaColumn {
+  name: string;
+  /** BASE_TYPE canónico o tipo SQL crudo (normalizeDbType resuelve ambos). */
+  type?: string;
+  nullable?: boolean;
+  isPrimaryKey?: boolean;
+}
+
+// ── Identidad LÓGICA del item (nunca un path físico) ───────────────────────────
+/** Referencia a un item por identidad lógica. El router posee la resolución
+ *  identidad → `namespace.ds_{id}` → metadata.json → bytes. */
+export type ItemRef =
+  | { datasetId: string; namespace?: string }
+  | { workspaceId: string; nameOrId: string; namespace?: string };
+
+// ── Quién consume (para gate de política/modo/frescura) ────────────────────────
+/** Los registries de reader (reader-flags) y writer (writer-flags) son namespaces
+ *  DISJUNTOS. Un puerto de solo-lectura da `readerId` (o `portId`); uno de
+ *  solo-escritura da `writerId` (o `portId`); uno read+write da ambos. `portId` es
+ *  la conveniencia cuando el mismo id sirve para su intención. */
+export interface Principal {
+  /** Id por defecto para reader y writer cuando el puerto usa el mismo. */
+  portId?: string;
+  /** Id del reader (reader-flags) — resuelve la fuente de lectura. Default: portId. */
+  readerId?: string;
+  /** Id del writer (writer-flags) — resuelve el sink. Default: portId. */
+  writerId?: string;
+  workspaceId?: string | null;
+  userId?: string | null;
+  /** Propósito de acceso (para gobernanza purpose-based / auditoría). */
+  purpose?: string;
+}
+
+// ── Contrato de consistencia EXPLÍCITO (espejo de DatasetRowSource) ────────────
+export interface FreshnessVerdict {
+  /** La fuente resuelta para ESTE acceso tras el gate de modo + frescura. */
+  source: 'postgres' | 'iceberg';
+  /** STRICT (read-your-writes) o EVENTUAL (lag-tolerant). */
+  policy: Freshness;
+  /** Un snapshot succeeded cubre la última txn committed → STRICT puede servir Iceberg. */
+  caughtUp: boolean;
+  /** Existe algún snapshot succeeded → EVENTUAL puede servir Iceberg. */
+  hasSnapshot: boolean;
+  /** ¿La tabla lleva __row_index/__row_id? (gate para keyset/id). */
+  identityReady: boolean;
+  snapshotId: number | null;
+  /** Por qué se resolvió así (observabilidad/canary). */
+  reason: string;
+}
+
+// ── Procedencia + gobernanza adherida al item (carrier = project_files.metadata) ─
+/** Procedencia del item. Los campos gobernados conocidos tienen slot explícito;
+ *  el resto es libre (project_files.metadata es JSONB). Se PROPAGA en derivación:
+ *  un output hereda la unión de la procedencia de sus `sourceRefs`. */
+export interface ProvenanceBlock {
+  /** Origen ('edc_consumer', 'pipeline_output', 'model_predictions', 'sync', …). */
+  origin?: string;
+  /** Ids de los datasets fuente inmediatos de una derivación. */
+  sourceDatasetIds?: string[];
+  // ── frontera del dataspace (cuando el item entró vía conector EDC) ──
+  counterparty?: string;
+  edcTransferId?: string;
+  agreementId?: string;
+  /** Cualquier otra clave que el carrier ya lleve. */
+  [k: string]: unknown;
+}
+
+export interface GovernanceBlock {
+  /** datasets.service — discriminador de tipo/origen del item. */
+  service?: string;
+  tags?: string[];
+  classification?: string;
+  provenance?: ProvenanceBlock;
+  /** Id de versión de schema (dataset_schema_versions), para reproducibilidad. */
+  schemaVersionId?: string;
+}
+
+// ── Credencial (vending-ready; hoy 'proxied', mañana 'vended' por Lakekeeper) ───
+/** Slot de credencial reservado desde el día 1. Hoy los puertos internos usan un
+ *  handle 'proxied' (ninguna llave se filtra). Cuando Lakekeeper venda tokens R2
+ *  cortos path-scoped, los puertos externos/SDK reciben {snapshot, credencial}
+ *  por el MISMO contrato — sin cambiar nada más. */
+export interface CredentialSlot {
+  kind: 'proxied' | 'vended';
+  token?: string;
+  expiresAt?: string;
+  scopePath?: string;
+}
+
+// ── Descriptor: el item auto-descrito (sin tocar bytes) ────────────────────────
+export interface DatasetDescriptor {
+  datasetId: string;
+  workspaceId?: string | null;
+  name?: string;
+  /** 'dataset' | 'media_set' | 'unstructured_dataset' | … (project_files.type). */
+  kind?: string;
+  /** Namespace del catálogo (Lakekeeper). Resuelto por el router. */
+  namespace: string;
+  /** datasets.schema (SSOT), incl. isPrimaryKey. El puerto nunca re-deriva schema. */
+  schema: ItemSchemaColumn[];
+  /** Veredicto de consistencia explícito para este acceso. */
+  freshness: FreshnessVerdict;
+  /** Gobernanza/procedencia hidratada de project_files.metadata (propagada). */
+  governance: GovernanceBlock;
+  /** Slot opcional; vacío hasta que aterrice el vending de Lakekeeper. */
+  credential?: CredentialSlot;
+}
+
+// ── Formas de lectura/escritura (una sola forma para TODOS los puertos) ─────────
+/** Una página keyset ordenada por __row_index (espejo de IcebergPage). */
+export interface Page {
+  rows: Row[];
+  /** __row_index de la última fila; pasar como `afterRowIndex` para la siguiente.
+   *  null cuando la página está vacía (no hay más filas). */
+  nextCursor: number | null;
+}
+
+export interface PageQuery {
+  /** Proyectar un subconjunto de columnas (defecto: todas). */
+  columns?: string[];
+  /** Pushdown de predicados (ANDed). Solo predicados de columna estructurados. */
+  filters?: IcebergFilter[];
+  /** Cursor keyset: solo filas con __row_index > afterRowIndex, ascendente. */
+  afterRowIndex?: number;
+  /** Forzar orden por __row_index (implícito con afterRowIndex). */
+  orderByRowIndex?: boolean;
+  /** Cap de filas (best-effort / tamaño de página). */
+  limit?: number;
+  /** Conservar las columnas de identidad reservadas en cada fila (defecto: false). */
+  includeIdentity?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface StreamQuery {
+  columns?: string[];
+  filters?: IcebergFilter[];
+  includeIdentity?: boolean;
+  signal?: AbortSignal;
+}
+
+/** Agregación faceted de valores distintos de UNA columna (espejo de AggregateOptions). */
+export interface AggQuery {
+  column: string;
+  /** Narrow substring case-insensitive (la `q` tecleada). */
+  contains?: string;
+  /** Top-N por count desc (value asc como desempate). */
+  limit?: number;
+  signal?: AbortSignal;
+}
+export type AggResult = DistinctValue[];
+
+/** Petición de escritura. `sourceRefs` es la clave de la PROPAGACIÓN de gobernanza:
+ *  la facade mergea la procedencia de esos items fuente en el output derivado. */
+export type WriteRequest =
+  | {
+      kind: 'rows';
+      columns: ItemSchemaColumn[];
+      rows: AsyncIterable<Row>;
+      writeMode?: WriteMode;
+      /** FK opaco (JSON) — undefined preserva, [] limpia, [...] sobrescribe. */
+      foreignKeys?: Array<Record<string, unknown>>;
+      /** Metadata/gobernanza a estampar (además de la propagada de sourceRefs). */
+      metadata?: Record<string, unknown>;
+      /** Items fuente de una derivación → su gobernanza se propaga al output. */
+      sourceRefs?: ItemRef[];
+    }
+  | {
+      kind: 'parquet';
+      columns: ItemSchemaColumn[];
+      /** Path R2 de un Parquet ya materializado (p.ej. un objeto consumido por EDC). */
+      sourcePath: string;
+      writeMode?: 'replace' | 'append';
+      metadata?: Record<string, unknown>;
+      sourceRefs?: ItemRef[];
+    };
+
+export interface CommitResult {
+  sink: 'postgres' | 'iceberg';
+  rows: number;
+  transactionId?: string;
+  snapshotId?: number | null;
+  sizeBytes?: number;
+  identifier?: string;
+}
+
+// ── EL HANDLE: descriptor + métodos ya enlazados (la única puerta) ─────────────
+export interface DatasetHandle extends DatasetDescriptor {
+  /** Lectura keyset/paginada (wraps readDatasetPage). */
+  read(q?: PageQuery): Promise<Page>;
+  /** Lectura streaming memory-bounded (wraps readDatasetFromIcebergStream). */
+  stream(q?: StreamQuery): AsyncIterable<Row>;
+  /** Valores distintos faceted (wraps /lakehouse/aggregate). */
+  aggregate(a: AggQuery): Promise<AggResult>;
+  /** Escritura gobernada por el control plane (resolveDatasetRowSink →
+   *  withNativeControlPlane); fail-loud, sin fallback PG (anti-split-brain). */
+  write(w: WriteRequest): Promise<CommitResult>;
+  /** El descriptor sin tocar bytes (para puertos schema_only / freshness). */
+  schemaOnly(): DatasetDescriptor;
+}
+
+// ── Opciones de carga + la firma de la entrada (impl = Paso 2, otra derivación) ─
+export interface LoadOpts {
+  /** Override de la política de frescura del registry para esta llamada (raro). */
+  freshness?: Freshness;
+  /** Modo de escritura por defecto para write() sin writeMode. */
+  writeMode?: WriteMode;
+  /** Namespace del catálogo (defecto: env LAKEHOUSE_NAMESPACE / 'datasets'). */
+  namespace?: string;
+  /** Scope de workspace para resolver flags (overrides workspace-scoped). */
+  workspaceId?: string | null;
+  signal?: AbortSignal;
+}
+
+/**
+ * LA ENTRADA — la única puerta. Resuelve identidad + puntero + modo + frescura +
+ * gobernanza desde el tridente y devuelve un handle listo para consumir. La
+ * IMPLEMENTACIÓN (composer puro sobre los seams existentes) es el Paso 2; este
+ * fichero solo fija su FIRMA para que todo lo demás derive de ella.
+ */
+export type LoadItemForConsumption = (
+  ref: ItemRef,
+  intent: Intent,
+  principal: Principal,
+  opts?: LoadOpts,
+) => Promise<DatasetHandle>;
