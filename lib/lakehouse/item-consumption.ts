@@ -467,6 +467,7 @@ async function buildHandle(
   // intenciones de lectura — los ids de reader/writer son namespaces disjuntos.
   const wantRead = intent === 'read' || intent === 'stream';
   let src: Awaited<ReturnType<typeof resolveDatasetRowSource>> | null = null;
+  let identityReady = false; // ¿la tabla Iceberg lleva __row_id/__row_index? (gate para includeIdentity)
   let freshness: FreshnessVerdict;
   if (branchSrc) {
     freshness = {
@@ -477,7 +478,7 @@ async function buildHandle(
   } else if (wantRead) {
     if (!readerId) throw new Error(`[item-consumption] intent '${intent}' requiere principal.readerId o portId`);
     src = await resolveDatasetRowSource(readerId, datasetId, { workspaceId, freshness: opts?.freshness });
-    const identityReady = src.source === 'iceberg' ? await icebergIdentityReady(datasetId) : false;
+    identityReady = src.source === 'iceberg' ? await icebergIdentityReady(datasetId) : false;
     freshness = freshnessVerdict(src, identityReady);
   } else {
     freshness = {
@@ -513,7 +514,12 @@ async function buildHandle(
 
     read(q: PageQuery = {}): Promise<Page> {
       if (branchSrc) return pgReadPage(datasetId, q, branchSrc);
-      return readSource().run<Page>({
+      const s = readSource();
+      // includeIdentity sobre un Iceberg SIN identidad backfilled → PG (que sí lleva
+      // id/row_index). Así `includeIdentity` es honesto y el gate de identidad vive
+      // en el ROUTER, no en cada puerto (antes lo hacía objects.sync a mano).
+      if (s.source === 'iceberg' && q.includeIdentity && !identityReady) return pgReadPage(datasetId, q);
+      return s.run<Page>({
         postgres: () => pgReadPage(datasetId, q),
         iceberg: async () => {
           const filters = q.filters as IcebergFilter[] | undefined;
@@ -541,7 +547,10 @@ async function buildHandle(
     stream(q: StreamQuery = {}): AsyncIterable<Row> {
       if (branchSrc) return pgReadStream(datasetId, q, branchSrc);
       // El stream elige la fuente resuelta sin pasar por run() (que es Promise-based).
-      if (readSource().source === 'iceberg') {
+      // Mismo gate de identidad que read(): includeIdentity sin identidad → PG.
+      const s = readSource();
+      const identityGap = q.includeIdentity && !identityReady;
+      if (s.source === 'iceberg' && !identityGap) {
         return readDatasetFromIcebergStream(datasetId, {
           schema,
           namespace,

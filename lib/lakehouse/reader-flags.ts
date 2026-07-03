@@ -74,7 +74,7 @@ export const READER_REGISTRY: Record<string, ReaderSpec> = {
   ),
   'objects.sync': spec(
     'objects.sync', 'EVENTUAL', 'medium',
-    'Object sync / bulk-create (app/api/model/objects/sync.ts). Fase 3: FLIPPED to iceberg — WS6 executor resolves id/row_index from the reserved __row_id/__row_index columns; the executor is gated on icebergIdentityReady (identity-backfilled datasets serve Iceberg, others stay PG), and EVENTUAL freshness + PG fallback keep it safe.',
+    'Object sync / bulk-create (app/api/model/objects/sync.ts). Migrado a la facade loadItemForConsumption → read({afterRowIndex,limit,includeIdentity}) keyset. El gate de identidad (Iceberg identity-backfilled sirve Iceberg con __row_id/__row_index; el resto PG) ahora lo posee el ROUTER (includeIdentity sobre Iceberg no-ready → PG), no el puerto. EVENTUAL + fallback PG lo mantienen seguro.',
     'iceberg',
   ),
 
