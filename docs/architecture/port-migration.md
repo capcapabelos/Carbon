@@ -20,15 +20,15 @@
 | `graph.explorer.data` | Graph explorer (nodos/edges) | ✅ **FACADE** | Migrado 2026-07-03. Muestreo de nodos (`read` keyset) + aristas (`read` acotado) → `loadItemForConsumption`. Sin filtro → sin delta. Ruta ya no toca `dataset_rows` (consumidor puro). |
 | `graph.explorer.search` | Graph explorer (faceted search) | ✅ **FACADE** | Migrado 2026-07-03 → `read({ filters:[contains] })`. El substring por columna gana **pushdown a PG** (`data->>col ILIKE`) en el fallback de la facade → sin regresión de latencia; en Iceberg va al row_filter. |
 | `graph.explorer.values` | Graph explorer (distinct values) | ✅ **FACADE** | Migrado 2026-07-03 → `aggregate({ contains })`. El `q` tecleado con pushdown a PG; el lado PG converge a la semántica top-N-by-count de Iceberg (antes muestreo de 500). |
-| `graph.kuzu` | Kuzu graph hydration | 🟡 DORMANT (EVENTUAL) | bulk node/edge load. |
-| `dashboards.aggregate` | Dashboards (AGGREGATE path) | 🟡 DORMANT (EVENTUAL) | solo path agg. |
+| `graph.kuzu` | Kuzu graph hydration | 🟠 **2c (gate inerte)** | `kuzu-engine.ts` LLAMA al seam pero el SQL lee `dataset_rows` crudo ignorando el `source` resuelto → rompe con output nativo. Fix: rama iceberg vía facade / hydrate-to-temp. |
+| `dashboards.aggregate` | Dashboards (AGGREGATE path) | 🟠 **2c (gate inerte + multi-CTE raw)** | REFERENCE: seam + CTE `FROM dataset_rows` (gate inerte). QUERY multi-dataset: CTE raw sin seam. Ambos rompen con output nativo. Fix: hydrate-to-temp / `aggregate()`. |
 | `studio.digest` / `studio.training_pairs` | AI Studio samplers | 🟢 SEAM (EVENTUAL) | flip-ready. |
 | `datasets.export.legacy` | CSV export legacy | 🟡 DORMANT (EVENTUAL) | |
 | `sdk.rows` | **SDK v1 rows API** + **notebooks** (Jupyter `read_table`) | ✅ **FACADE** | Migrado 2026-07-03. Los notebooks NO tienen reader propio → leen por este puerto (la capa Jupyter es solo binding). JSON→`read({offset,limit})`, NDJSON→`stream()`. **Cerró un bypass RAW-PG oculto** (`.from(sourceTable)` con nombre en variable → evadía el ratchet). El overlay de branch lo resuelve el ROUTER vía el **contrato v1.1** (`ItemRef.branchId` → `dataset_branch_rows`, plano PG), no una isla. |
 | `sdk.files.list` | SDK v1 file manifest | ⚪ **N/A (control-plane)** | Lee el manifiesto de un dataset `content_type=file` (nombres + signed-URLs), no filas tabulares → nunca va a Iceberg, PG por diseño (como el writer `dataset.manifest`). |
 | `mediaset.item` · `model.schema.infer` · `pipeline.expectations` | varios | 🔴 NO-EXEC | registrados sin executor → PG. |
 | `pipeline.source` (sourceCte) | **Pipelines compute** (input) | ✅ **FACADE (read)** | **LINCHPIN CERRADO** 2026-07-03. `sourceCte.ts` ya no hardcodea `FROM dataset_rows` — la fuente se resuelve por la facade (`source-resolver.ts` → `loadItemForConsumption`) en los 4 call-sites (transform/join/split/runtime). Hoy PG no-op (mode=off); un source Iceberg-nativo se **hidrata a una temp** (misma tx, Opción A) y el SQL corre idéntico. Karma (Opción B) confirmado diferido. Salió del ratchet (22→21). **El WRITE del pipeline (INSERT de salida) sigue PG → paso 6.** |
-| — (objects_resolved) | **Objects grid** | ⛔ RAW-PG (vista) | lee la vista PG `objects_resolved` (Track A base_properties). |
+| `model.objects.grid` (objects_resolved) | **Objects grid** | ✅ **DESACOPLADO (seguro)** | La vista `objects_resolved` **ya NO hace `LEFT JOIN dataset_rows`** (mig. 20261228) — lee `objects.base_properties` denormalizado (Track A de objects.sync). SEGURO para datasets nativos sin migración (base_properties vive en PG). Ya NO es el coupling #1. |
 | — | **ML training** | ↪️ externo | ml-runner Python resuelve su tier (snapshot ref). |
 
 ## Escritura (writers)

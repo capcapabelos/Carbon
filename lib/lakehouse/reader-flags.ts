@@ -95,7 +95,7 @@ export const READER_REGISTRY: Record<string, ReaderSpec> = {
   ),
   'model.objects.grid': spec(
     'model.objects.grid', 'STRICT', 'high',
-    'Object-type grid with keyset pagination (app/api/model/objects/route.ts) over objects_resolved (LEFT JOIN dataset_rows).',
+    'Object-type grid con keyset pagination (app/api/model/objects/route.ts) sobre la vista objects_resolved. DESACOPLADO de dataset_rows: desde la mig. 20261228 la vista lee objects.base_properties (denormalizado, Track A de objects.sync), NO hace ya LEFT JOIN dataset_rows → SEGURO para datasets nativos sin migración (base_properties vive en PG). El seam solo se usa en el path de bulk-create.',
   ),
   'graph.explorer.search': spec(
     'graph.explorer.search', 'STRICT', 'high',

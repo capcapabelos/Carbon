@@ -49,14 +49,18 @@ Igual que el linchpin READ tuvo que rutarse antes de que el pipeline pudiera fli
 
 | # | Coupling | Severidad | Qué es |
 |---|---|---|---|
-| 1 | **`objects_resolved` / objects grid** (`model.objects.grid`) | 🔴 **CRÍTICO** | vista PG `LEFT JOIN dataset_rows` (Track A base_properties). Output nativo → grid vacío. **Es un reader PENDIENTE (RAW-PG vista).** |
-| 2 | **ledger de delta** (`pipeline_build_transactions`) | 🟠 ALTO | downstream delta off un ledger PG; mixed-mode (output nativo / downstream PG) → pérdida silenciosa. Necesita pairing all-or-nothing por capa. |
-| 3 | downstream pipelines leyendo el output | 🟠 ALTO | el linchpin ya lo maneja (hydrate); native→native es un perf cliff (hydrate cada build) → sourceCte native-to-native (Fase 4) |
-| 4-8 | dashboards / exports / SQL-editor / ML / graph / SDK / monitoring | 🟡🟢 | el read-router cubre la mayoría; auditar `FROM dataset_rows` hardcodeado |
+**AUDITADO (2026-07-03, 3 agentes) — los 3 couplings "de miedo" ya estaban resueltos por trabajo previo:**
 
-> **El insight que ordena Paso 6: las escrituras están bloqueadas por terminar las lecturas.** El coupling #1 (`objects_resolved`) es un reader pendiente → el gate real de los writes **vuelve al terreno de readers**.
+| # | Coupling | Estado real (auditado) |
+|---|---|---|
+| 1 | **`objects_resolved` / objects grid** | ✅ **RESUELTO** — la vista ya NO hace `LEFT JOIN dataset_rows`; lee `objects.base_properties` denormalizado (Track A de objects.sync, mig. `20261228`). Seguro para datasets nativos, sin migración. |
+| 2 | **ledger de delta** (`pipeline_build_transactions`) | ✅ **RESUELTO** — storage-agnostic (solo metadata txn/committed_at). El downstream delta corre en cualquier substrato. |
+| 3 | **downstream pipelines** leyendo el output | ✅ **RESUELTO** — el linchpin (`source-resolver`) hidrata un source nativo. (native→native es un perf cliff, optimización de Fase 4, no bloqueo.) |
+| 4 | **readers analytics** (dashboards · graph.kuzu · sql-editor · export-legacy · schema-infer) | 🟠 **EL 2c REAL** — "gate inerte": llaman al seam pero **hardcodean `FROM dataset_rows`** ignorando el `source` resuelto → rompen en silencio con output nativo. |
 
-Nota: el coupling es **system-wide** (afecta a todo dataset nativo, incluidos los Tier-1 ya-nativos como `sync.full`), no es específico de ningún writer. El fix (2c) beneficia a todos.
+> **Reorientación:** el gate más temido (objects grid) **ya era seguro**. El 2c real es un **puñado de readers analytics con UN patrón de fix compartido** — el `hydrate-to-temp` del linchpin generaliza a los CTE-readers (dashboards multi-CTE, sql-editor, kuzu). Prioridad: dashboards + kuzu (alta) → sql-editor (media, allowlisted) → export-legacy / schema-infer (baja).
+
+> ⚠️ **NO flipear `pipeline.output` antes de migrar los readers analytics** — "seam-wired" ≠ "source-respecting" (el gate inerte). El sweep sistemático sobre-estimó la cobertura por conflar ambos.
 
 ---
 
@@ -64,7 +68,7 @@ Nota: el coupling es **system-wide** (afecta a todo dataset nativo, incluidos lo
 
 - **2a — Quick win: `manual.table` → nativo** ✅ (2026-07-03). Flip `defaultMode pg→iceberg_native`. La ruta ya escribía nativo en sink iceberg (`writeIcebergNativeSnapshot` replace post-commit); su consumidor primario (pipelines vía el source-resolver del linchpin) maneja el source nativo. Reversible + pinnable por dataset.
 - **2b — Fase D (gobernanza), paralelo, barato** ✅ (2026-07-03). `mergeUpstreamProvenance` cableado en los chokepoints de derivación (`createOutputDataset` del pipeline output + `createTransformOutputDataset` + `createJoinOutputDataset`) → el output hereda la procedencia del source (counterparty/edc/upstream lineage) en vez de solo `source_dataset_id`. La gobernanza deja de evaporarse en la derivación.
-- **2c — El GATE real (vuelve a readers):** migrar los lectores de outputs a la facade — **crítico `objects_resolved`/`model.objects.grid`** (la vista RAW-PG) + auditar dashboards/exports/SQL-editor por `FROM dataset_rows` hardcodeado. Prerequisito de cualquier output nativo por defecto.
+- **2c — El GATE real (readers analytics, auditado):** los couplings de miedo (objects_resolved, ledger, downstream) ya están resueltos. Queda migrar los **readers analytics con "gate inerte"**: `dashboards.aggregate` (REFERENCE + QUERY multi-CTE) + `graph.kuzu` (alta) → `sql-editor` (media) → `datasets.export.legacy` / `model.schema.infer` (baja). **Patrón único:** extraer el `hydrate-to-temp` del linchpin (`source-resolver.ts`) a un helper compartido para CTE-readers. Prerequisito de flipear `pipeline.output`.
 - **2d — `pipeline.output` nativo (el proyecto grande, tras 2c):** re-arquitectura escalonada compute (PG) → `facade.write({replace})` → ml-runner → Iceberg. **Replace-first** (ml-runner posee row_index; transform/join/split/pure-replace mapean limpio; diferir append + merge-preservante). Requiere: write-intent ledger (atomicidad: compute+write dejan de ser una tx), lectura del target por la facade en los merges, delta ledger storage-aware, pairing all-or-nothing por capa. Canary por dataset.
 - **2e — Diferido a Karma:** `ingest.stream` (staging-append: buffer batches → un snapshot en commit) · `row.edit` (point-DELETE: sin primitiva Iceberg → merge-on-read delete / mutations-as-log). Clamp PG, documentado. **No** forzar Iceberg.
 
