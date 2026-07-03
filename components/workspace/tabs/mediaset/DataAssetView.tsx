@@ -687,7 +687,7 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, background: 'var(--ws-bg-elevated)', color: 'var(--ws-text)' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, minWidth: 0, overflowX: 'hidden', background: 'var(--ws-bg-elevated)', color: 'var(--ws-text)' }}>
       <AppTopBar
         icon={cfg.icon}
         iconColor={cfg.color}
@@ -755,7 +755,7 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
         }
       />
 
-      <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+      <div style={{ display: 'flex', flex: 1, minHeight: 0, minWidth: 0 }}>
         {/* LEFT — About */}
         <aside style={{ width: 400, flexShrink: 0, borderRight: LINE, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
           <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
