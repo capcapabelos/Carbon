@@ -8,15 +8,87 @@
 
 import { Database, Connection, type QueryResult, type NodeValue, type RelValue } from 'kuzu';
 import supabaseAdmin from '@/lib/db/client';
-import { workerDb } from '@/lib/db/worker-pool';
 import { mkdirSync, writeFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import type { HydrationScope } from './query-types';
 import { isSafeColumn } from './pg-edge-resolver';
 import { buildNodeId } from './query-types';
-import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
-import { readDatasetFromIceberg } from '@/lib/lakehouse/read-client';
+import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
+import type { IcebergFilter } from '@/lib/lakehouse/read-client';
+import { RESERVED_ROW_INDEX, RESERVED_ROW_ID, RESERVED_CREATED_AT } from '@/lib/types/iceberg-types';
+
+// ── Lectura por la facade (reader 'graph.kuzu') — enchufe del Data Space. Lee hasta
+//    `limit` filas (bounded) con identidad → {row_index, data}. Sirve Iceberg (nativo)
+//    o PG por frescura, así los outputs nativos ya NO leen un dataset_rows vacío. ──
+async function kuzuFacadeRead(
+  datasetId: string,
+  limit: number,
+  filters?: IcebergFilter[],
+): Promise<Array<{ row_index: number; data: Record<string, unknown> }>> {
+  const handle = await loadItemForConsumption(
+    { datasetId },
+    'read',
+    { readerId: 'graph.kuzu', workspaceId: null },
+    { workspaceId: null },
+  );
+  const page = await handle.read({ limit, filters, includeIdentity: true });
+  return page.rows.map((r) => {
+    const d: Record<string, unknown> = { ...r };
+    const ri = d[RESERVED_ROW_INDEX];
+    const row_index = typeof ri === 'number' ? ri : Number(ri) || 0;
+    delete d[RESERVED_ROW_INDEX];
+    delete d[RESERVED_ROW_ID];
+    delete d[RESERVED_CREATED_AT];
+    return { row_index, data: d };
+  });
+}
+
+/** Mapea los IR filters del scope a filtros estructurados de la facade (pushdown a
+ *  PG/Iceberg). El `regex` no tiene equivalente → post-filtro JS sobre el resultado
+ *  acotado. `isSafeColumn` sigue guardando el nombre de columna. */
+function irToFacadeFilters(
+  irFilters: Array<{ column: string; operator: string; value?: unknown }>,
+): { filters: IcebergFilter[]; jsPost: Array<(d: Record<string, unknown>) => boolean> } {
+  const filters: IcebergFilter[] = [];
+  const jsPost: Array<(d: Record<string, unknown>) => boolean> = [];
+  for (const f of irFilters) {
+    if (!isSafeColumn(f.column)) continue;
+    const c = f.column;
+    switch (f.operator) {
+      case 'eq': filters.push({ column: c, op: 'eq', value: f.value ?? '' }); break;
+      case 'neq': filters.push({ column: c, op: 'ne', value: f.value ?? '' }); break;
+      case 'gt': filters.push({ column: c, op: 'gt', value: f.value ?? '' }); break;
+      case 'lt': filters.push({ column: c, op: 'lt', value: f.value ?? '' }); break;
+      case 'gte': filters.push({ column: c, op: 'gte', value: f.value ?? '' }); break;
+      case 'lte': filters.push({ column: c, op: 'lte', value: f.value ?? '' }); break;
+      case 'contains': filters.push({ column: c, op: 'contains', value: f.value ?? '' }); break;
+      case 'null': filters.push({ column: c, op: 'is_null' }); break;
+      case 'not_null': filters.push({ column: c, op: 'not_null' }); break;
+      case 'in': {
+        const vals = Array.isArray(f.value) ? f.value : String(f.value ?? '').split(',').map((v) => v.trim()).filter(Boolean);
+        if (vals.length) filters.push({ column: c, op: 'in', value: vals });
+        break;
+      }
+      case 'between': {
+        const parts = Array.isArray(f.value) ? f.value : String(f.value ?? '').split(',');
+        if (parts.length === 2) {
+          filters.push({ column: c, op: 'gte', value: String(parts[0]).trim() });
+          filters.push({ column: c, op: 'lte', value: String(parts[1]).trim() });
+        }
+        break;
+      }
+      case 'regex': {
+        try {
+          const re = new RegExp(String(f.value ?? ''));
+          jsPost.push((d) => re.test(String(d[c] ?? '')));
+        } catch { /* regex inválido → ignora el filtro */ }
+        break;
+      }
+    }
+  }
+  return { filters, jsPost };
+}
 
 // ── Types ───────────────────────────────────────────────────────
 
@@ -217,34 +289,10 @@ async function hydrateEngine(userId: string): Promise<CachedEngine> {
       const propCols = def.properties.map((p) => `${ident(p.name)} STRING`).join(', ');
       await conn.query(`CREATE NODE TABLE ${lbl} (_row_id INT64, _node_id STRING${propCols ? ', ' + propCols : ''}, PRIMARY KEY(_row_id))`);
 
-      // Lakehouse read seam (reader 'graph.kuzu'). mode=off → Postgres, identical.
-      const nodeSource = await resolveDatasetRowSource('graph.kuzu', def.datasetId);
-      const rows = await nodeSource.run<Array<{ row_index: number; data: Record<string, unknown> }>>({
-        postgres: async () => {
-          const { data } = await supabaseAdmin
-            .from('dataset_rows')
-            .select('row_index, data')
-            .eq('dataset_id', def.datasetId)
-            .order('row_index', { ascending: true })
-            .limit(MAX_ROWS_PER_LABEL);
-          return (data ?? []) as Array<{ row_index: number; data: Record<string, unknown> }>;
-        },
-        iceberg: async () => {
-          const { data: ds } = await supabaseAdmin
-            .from('datasets')
-            .select('schema')
-            .eq('id', def.datasetId)
-            .single();
-          const schema = Array.isArray((ds as any)?.schema) ? (ds as any).schema : [];
-          // Iceberg has no row_index (Phase 4) → synthesize a stable index; kuzu
-          // only uses it as a non-critical node-id tiebreaker (buildNodeId).
-          const ice = await readDatasetFromIceberg(def.datasetId, {
-            schema,
-            limit: MAX_ROWS_PER_LABEL,
-          });
-          return ice.map((d, idx) => ({ row_index: idx, data: d as Record<string, unknown> }));
-        },
-      });
+      // Enchufe del Data Space: lee por la facade — sirve Iceberg nativo o PG por
+      // frescura, con __row_index real (includeIdentity). Un output nativo ya no
+      // hidrata vacío.
+      const rows = await kuzuFacadeRead(def.datasetId, MAX_ROWS_PER_LABEL);
 
       const pkMap = new Map<string, number>();
       const rawMap = new Map<number, Record<string, unknown>>();
@@ -317,9 +365,8 @@ async function hydrateEngine(userId: string): Promise<CachedEngine> {
       const edgePairs: [number, number][] = [];
 
       if (el.datasetId && el.fromColumn && el.toColumn) {
-        const { data: edgeRows } = await supabaseAdmin
-          .from('dataset_rows').select('data').eq('dataset_id', el.datasetId).limit(MAX_ROWS_PER_LABEL * 3);
-        for (const er of edgeRows ?? []) {
+        const edgeRows = await kuzuFacadeRead(el.datasetId, MAX_ROWS_PER_LABEL * 3);
+        for (const er of edgeRows) {
           const d = (er.data ?? {}) as Record<string, unknown>;
           const s = srcPk.get(String(d[el.fromColumn!] ?? ''));
           const t = tgtPk.get(String(d[el.toColumn!] ?? ''));
@@ -453,72 +500,22 @@ export async function kuzuGuidedQuery(
       const propCols = ns.properties.map((p) => `${ident(p.name)} STRING`).join(', ');
       await conn.query(`CREATE NODE TABLE ${lbl} (_row_id INT64, _node_id STRING${propCols ? ', ' + propCols : ''}, PRIMARY KEY(_row_id))`);
 
-      let rows: Array<{ row_index: number; data: Record<string, unknown> }>;
-
-      // Use parameterized SQL with workerDb when IR filters available
+      // Enchufe del Data Space: UNA sola lectura por la facade. Los IR filters se
+      // mapean a filtros estructurados (pushdown a PG/Iceberg); el `regex` se aplica
+      // como post-filtro JS sobre el resultado acotado. El filtro legacy → contains.
+      let facadeFilters: IcebergFilter[] = [];
+      let jsPost: Array<(d: Record<string, unknown>) => boolean> = [];
       if (ns.irFilters && ns.irFilters.length > 0) {
-        let sql = `SELECT row_index, data FROM dataset_rows WHERE dataset_id = $1`;
-        const params: unknown[] = [ns.datasetId];
-
-        for (const f of ns.irFilters) {
-          if (!isSafeColumn(f.column)) continue;
-          const col = `data->>'${f.column}'`;
-          const pi = () => `$${params.length + 1}`;
-
-          switch (f.operator) {
-            case 'eq':      params.push(f.value ?? ''); sql += ` AND ${col} = ${pi()}`; break;
-            case 'neq':     params.push(f.value ?? ''); sql += ` AND ${col} != ${pi()}`; break;
-            case 'gt':      params.push(f.value ?? ''); sql += ` AND ${col} > ${pi()}`; break;
-            case 'lt':      params.push(f.value ?? ''); sql += ` AND ${col} < ${pi()}`; break;
-            case 'gte':     params.push(f.value ?? ''); sql += ` AND ${col} >= ${pi()}`; break;
-            case 'lte':     params.push(f.value ?? ''); sql += ` AND ${col} <= ${pi()}`; break;
-            case 'contains': params.push(f.value ?? ''); sql += ` AND ${col} ILIKE '%' || ${pi()} || '%'`; break;
-            case 'regex':   params.push(f.value ?? ''); sql += ` AND ${col} ~ ${pi()}`; break;
-            case 'null':    sql += ` AND ${col} IS NULL`; break;
-            case 'not_null': sql += ` AND ${col} IS NOT NULL`; break;
-            case 'between': {
-              const parts = Array.isArray(f.value) ? f.value : String(f.value ?? '').split(',');
-              if (parts.length === 2) {
-                params.push(parts[0].trim()); sql += ` AND ${col} >= ${pi()}`;
-                params.push(parts[1].trim()); sql += ` AND ${col} <= ${pi()}`;
-              }
-              break;
-            }
-            case 'in': {
-              const vals = Array.isArray(f.value) ? f.value : String(f.value ?? '').split(',').map(v => v.trim()).filter(Boolean);
-              if (vals.length > 0) { params.push(vals); sql += ` AND ${col} = ANY(${pi()}::text[])`; }
-              break;
-            }
-          }
-        }
-
-        sql += ` ORDER BY row_index LIMIT ${MAX_ROWS_PER_LABEL}`;
-        const result = await workerDb.query<{ row_index: number; data: Record<string, unknown> }>(sql, params);
-        rows = result.rows;
+        ({ filters: facadeFilters, jsPost } = irToFacadeFilters(ns.irFilters));
       } else if (ns.filter && /^[a-zA-Z0-9_ .\-]+$/.test(ns.filter.column)) {
-        // Legacy single filter via Supabase client
-        const { data } = await supabaseAdmin
-          .from('dataset_rows')
-          .select('row_index, data')
-          .eq('dataset_id', ns.datasetId)
-          .order('row_index', { ascending: true })
-          .limit(MAX_ROWS_PER_LABEL);
-        
-        // Client-side filter as safety net
-        rows = (data ?? []).filter(row => {
-          const val = String((row.data as any)?.[ns.filter!.column] ?? '').toLowerCase();
-          return val.includes(ns.filter!.value.toLowerCase());
-        }) as any;
-      } else {
-        // No filter — load up to cap
-        const { data } = await supabaseAdmin
-          .from('dataset_rows')
-          .select('row_index, data')
-          .eq('dataset_id', ns.datasetId)
-          .order('row_index', { ascending: true })
-          .limit(MAX_ROWS_PER_LABEL);
-        rows = (data ?? []) as any;
+        facadeFilters = [{ column: ns.filter.column, op: 'contains', value: ns.filter.value }];
       }
+      let rows = await kuzuFacadeRead(
+        ns.datasetId,
+        MAX_ROWS_PER_LABEL,
+        facadeFilters.length ? facadeFilters : undefined,
+      );
+      if (jsPost.length) rows = rows.filter((r) => jsPost.every((fn) => fn(r.data)));
 
       const pkMap = new Map<string, number>();
       const rawMap = new Map<number, Record<string, unknown>>();
@@ -580,9 +577,8 @@ export async function kuzuGuidedQuery(
       const edgePairs: [number, number][] = [];
 
       if (es.datasetId && es.fromColumn && es.toColumn) {
-        const { data: edgeRows } = await supabaseAdmin
-          .from('dataset_rows').select('data').eq('dataset_id', es.datasetId).limit(MAX_ROWS_PER_LABEL * 3);
-        for (const er of edgeRows ?? []) {
+        const edgeRows = await kuzuFacadeRead(es.datasetId, MAX_ROWS_PER_LABEL * 3);
+        for (const er of edgeRows) {
           const d = (er.data ?? {}) as Record<string, unknown>;
           const s = srcPk.get(String(d[es.fromColumn!] ?? ''));
           const t = tgtPk.get(String(d[es.toColumn!] ?? ''));

@@ -34,6 +34,7 @@ import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
 import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
+import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
 
 // ============================================================================
 // CONFIG
@@ -510,6 +511,38 @@ async function executeSql(sql: string, params: any[]): Promise<{ rows: any[]; er
   }
 }
 
+/**
+ * REFERENCE path para un dataset NATIVO (Iceberg). La CTE `FROM dataset_rows` leería
+ * VACÍO (el `dataset_rows` está drenado), así que leemos las filas por la facade
+ * (memory-bounded vía stream) y agregamos EN MEMORIA con la MISMA lógica que el path
+ * QUERY (`aggregateInMemory`) — cierra el "gate inerte" para outputs nativos. Cap
+ * defensivo (como el fallback PG de la facade); datasets nativos enormes truncan el
+ * agregado — la agregación pushdown a Iceberg es un enriquecimiento posterior del
+ * contrato.
+ */
+const FACADE_AGG_CAP = 100_000;
+async function aggregateReferenceViaFacade(
+  dataset: DatasetSchema,
+  req: QueryRequest,
+): Promise<{ rows: any[]; error?: string }> {
+  try {
+    const handle = await loadItemForConsumption(
+      { datasetId: dataset.id },
+      'read',
+      { readerId: 'dashboards.aggregate', workspaceId: null },
+      { workspaceId: null },
+    );
+    const collected: Record<string, any>[] = [];
+    for await (const row of handle.stream()) {
+      collected.push(row as Record<string, any>);
+      if (collected.length >= FACADE_AGG_CAP) break;
+    }
+    return { rows: aggregateInMemory(collected, req) };
+  } catch (err: any) {
+    return { rows: [], error: err?.message ?? 'facade read failed' };
+  }
+}
+
 // ============================================================================
 // POST HANDLER
 // ============================================================================
@@ -562,7 +595,12 @@ export async function POST(request: NextRequest) {
     }
 
     const __src = await resolveDatasetRowSource('dashboards.aggregate', dataset.id, { workspaceId: null });
-    const { rows, error: execError } = await __src.run({ postgres: () => executeSql(sql, params) });
+    // Gate inerte CERRADO: si el dataset resolvió a Iceberg (nativo), la CTE
+    // `FROM dataset_rows` leería vacío → se lee por la facade y se agrega en memoria;
+    // si PG (mode=off hoy), el path SQL de siempre (no-op).
+    const { rows, error: execError } = __src.source === 'iceberg'
+      ? await aggregateReferenceViaFacade(dataset, body)
+      : await __src.run({ postgres: () => executeSql(sql, params) });
     const execTime = Date.now() - start;
 
     if (execError) {
