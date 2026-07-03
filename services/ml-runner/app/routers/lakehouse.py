@@ -26,6 +26,7 @@ from ..config import get_settings
 from ..lakehouse.bench_service import run_bench
 from ..lakehouse.checksum_service import compute_checksum
 from ..lakehouse.health import check_health
+from ..lakehouse.parquet_source import iceberg_fields, inspect_parquet, rows_from_parquet
 from ..lakehouse.ingest_service import (
     commit_lakehouse_files,
     init_native_table,
@@ -226,6 +227,61 @@ async def post_lakehouse_ingest(request: Request) -> dict:
         except Exception as err:  # noqa: BLE001 — surface a clean 500 to the caller
             logger.exception("lakehouse ingest failed", extra={"dataset_id": dataset_id})
             raise HTTPException(status_code=500, detail=f"lakehouse_ingest_failed: {err}") from err
+
+    return {
+        "identifier": result.identifier,
+        "rows": result.rows,
+        "snapshot_id": result.snapshot_id,
+        "location": result.location,
+        "size_bytes": result.size_bytes,
+    }
+
+
+# ── Dataspaces landing (Fase 4) — fuente "Parquet ya en R2" ─────────────────
+# Hermana de /lakehouse/sync (fuente Postgres): reutiliza run_lakehouse_ingest
+# (identidad + chunking + add_files + commit + catálogo). NO es un stack nuevo.
+
+@router.post("/lakehouse/inspect-parquet", dependencies=[Depends(require_token)])
+async def post_lakehouse_inspect_parquet(request: Request) -> dict:
+    """Inspecciona un Parquet de R2 → {fields (BASE), iceberg_fields, row_count}.
+    Lo usa el landing Node para crear el dataset + alimentar el control plane."""
+    body = await request.json()
+    source_path = body.get("source_path")
+    if not source_path:
+        raise HTTPException(status_code=400, detail="source_path required")
+    try:
+        return inspect_parquet(source_path)
+    except Exception as err:  # noqa: BLE001
+        logger.exception("inspect-parquet failed", extra={"source_path": source_path})
+        raise HTTPException(status_code=500, detail=f"inspect_parquet_failed: {err}") from err
+
+
+@router.post("/lakehouse/ingest-parquet", dependencies=[Depends(require_token)])
+async def post_lakehouse_ingest_parquet(request: Request) -> dict:
+    """Registra un Parquet YA en R2 como snapshot Iceberg NATIVO (con identidad),
+    reutilizando run_lakehouse_ingest (el mismo writer de /ingest). La fuente de
+    filas es el Parquet en vez de NDJSON/Postgres.
+    Body: {dataset_id, source_path, namespace?, write_mode?, schema?(iceberg fields)}."""
+    body = await request.json()
+    dataset_id = body.get("dataset_id")
+    source_path = body.get("source_path")
+    if not dataset_id or not source_path:
+        raise HTTPException(status_code=400, detail="dataset_id + source_path required")
+    namespace = body.get("namespace", "datasets")
+    write_mode = body.get("write_mode", "replace")
+    fields = body.get("schema") or iceberg_fields(source_path)
+
+    executor = getattr(request.app.state, "ingest_executor", None)
+    async with _dataset_ingest_lock(dataset_id), _ingest_admission(request):
+        try:
+            result = await run_lakehouse_ingest(
+                namespace, dataset_id, fields, rows_from_parquet(source_path), write_mode, None, executor=executor
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err)) from err
+        except Exception as err:  # noqa: BLE001
+            logger.exception("ingest-parquet failed", extra={"dataset_id": dataset_id})
+            raise HTTPException(status_code=500, detail=f"ingest_parquet_failed: {err}") from err
 
     return {
         "identifier": result.identifier,

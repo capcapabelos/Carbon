@@ -33,6 +33,7 @@ import {
 import type { PartitionPlan } from '@/lib/workers/polling/partition-plan';
 import type { IcebergIngestField } from './ingest-client';
 import { ingestDatasetToIceberg } from './ingest-client';
+import { ingestParquetToIceberg } from './parquet-ingest-client';
 
 export interface NativeWriteColumns {
   name: string;
@@ -67,6 +68,11 @@ export interface NativeControlPlaneOptions {
 export interface NativeWriteOptions extends NativeControlPlaneOptions {
   /** The rows to write (the JSONB `data` payloads). row_index is stamped server-side. */
   rows: AsyncIterable<Record<string, unknown>>;
+}
+
+export interface NativeParquetOptions extends NativeControlPlaneOptions {
+  /** R2 path of an already-materialised Parquet (e.g. an EDC-consumed object). */
+  sourcePath: string;
 }
 
 export interface NativeFanoutOptions extends NativeControlPlaneOptions {
@@ -289,6 +295,28 @@ export async function writeIcebergNativeFanout(
       .then(() => {}, () => {});
     throw err;
   }
+}
+
+/**
+ * Native write from an EXISTING R2 Parquet (Fase 4 — dataspaces landing). Third
+ * sibling of snapshot/fanout: SAME control plane (ledger + sync_log + stats); the
+ * data-plane step reads the Parquet server-side (ml-runner /lakehouse/ingest-parquet)
+ * and re-emits a native snapshot WITH identity. Not a new stack — a new source.
+ */
+export async function writeIcebergNativeFromParquet(
+  opts: NativeParquetOptions,
+): Promise<NativeWriteResult> {
+  return withNativeControlPlane(opts, () =>
+    ingestParquetToIceberg(opts.datasetId, opts.sourcePath, {
+      namespace: opts.namespace,
+      writeMode: (opts.writeMode as 'replace' | 'append') ?? 'replace',
+    }).then((r) => ({
+      rows: r.rows,
+      snapshotId: r.snapshot_id,
+      sizeBytes: r.size_bytes,
+      identifier: r.identifier,
+    })),
+  );
 }
 
 /** Read a dataset's currently-persisted schema, for PK reconciliation on the

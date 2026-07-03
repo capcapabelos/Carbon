@@ -21,11 +21,12 @@ import { QUEUE_NAMES } from '@/lib/queues/definitions';
 import supabaseAdmin from '@/lib/db/client';
 import { workerLogger } from '@/lib/logger';
 import { edcExecutor } from '@/lib/executors/services/edc.executor';
+import { landConsumedTransfer } from '@/lib/dataspaces/lakehouse-landing';
 
 const LOG = '[EdcSyncWorker]';
 const TABLE = 'dataspace_transfers';
 const POLL_DELAY_MS = 2000;
-const TERMINAL = ['COMPLETED', 'TERMINATED'];
+const TERMINAL = ['COMPLETED', 'TERMINATED', 'LANDED'];
 
 export interface EdcSyncJobData {
   workspaceId: string;
@@ -71,7 +72,7 @@ async function patch(id: string, fields: Record<string, any>): Promise<void> {
 export async function advanceTransfer(transferId: string): Promise<{ state: string; reschedule: boolean }> {
   const { data: row, error } = await supabaseAdmin
     .from(TABLE)
-    .select('id, workspace_id, state, counterparty, asset_id, edc_negotiation_id, edc_agreement_id, edc_transfer_id, target_dataset_id, config')
+    .select('id, workspace_id, state, counterparty, asset_id, edc_negotiation_id, edc_agreement_id, edc_transfer_id, target_dataset_id, config, created_by')
     .eq('id', transferId)
     .single();
   if (error || !row) throw new Error(`transfer ${transferId} no encontrado: ${error?.message ?? 'null'}`);
@@ -107,15 +108,27 @@ export async function advanceTransfer(transferId: string): Promise<{ state: stri
     if (!s.success) throw new Error(`transfer:status: ${s.error}`);
     const st = s.data?.state;
     if (st === 'COMPLETED') {
-      await patch(transferId, { state: 'COMPLETED' });
-      // ── HOOK Fase 4: aterrizar el dato consumido en el lakehouse ──
-      // withNativeControlPlane() → snapshot Iceberg. Recordar (hallazgo Fase 2):
-      // el sink S3 ignora el prefijo del keyName → resolver clave/destino aquí.
-      workerLogger.info(
-        { transferId, targetDataset: row.target_dataset_id },
-        `${LOG} COMPLETED — hook Fase 4 pendiente (landing Iceberg)`,
-      );
-      return { state: 'COMPLETED', reschedule: false };
+      // ── Fase 4: aterrizar el Parquet consumido como dataset Iceberg gobernado ──
+      await patch(transferId, { state: 'LANDING' });
+      try {
+        const datasetId = await landConsumedTransfer({
+          id: row.id,
+          workspace_id: row.workspace_id,
+          asset_id: row.asset_id,
+          counterparty: row.counterparty,
+          edc_transfer_id: row.edc_transfer_id,
+          created_by: (row as any).created_by ?? null,
+          config: cfg,
+        });
+        await patch(transferId, { state: 'LANDED', target_dataset_id: datasetId, error: null });
+        workerLogger.info({ transferId, datasetId }, `${LOG} COMPLETED → LANDED (dataset ${datasetId})`);
+        return { state: 'LANDED', reschedule: false };
+      } catch (e: any) {
+        // El transfer SÍ terminó; el landing es reintentable sin re-transferir.
+        await patch(transferId, { state: 'COMPLETED', error: `landing: ${e?.message ?? e}`.slice(0, 500) });
+        workerLogger.error({ transferId, error: e?.message }, `${LOG} transfer COMPLETED pero el landing falló`);
+        return { state: 'COMPLETED', reschedule: false };
+      }
     }
     if (st === 'TERMINATED') {
       await patch(transferId, { state: 'TERMINATED', error: 'transfer terminated' });
