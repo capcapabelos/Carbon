@@ -26,6 +26,7 @@ import { randomUUID } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { workerLogger } from '@/lib/logger';
 import { projectionForColumn } from '@/lib/pipelines/sourceCte';
+import { resolvePipelineSource } from '@/lib/pipelines/source-resolver';
 import { compileModelInputProjection } from '@/lib/pipelines/modelInputCompiler';
 import {
   resolveModelForInference,
@@ -193,10 +194,16 @@ export async function materialiseModelOutput(args: MaterialiseModelArgs): Promis
     .filter((c) => c.name !== SOURCE_ROW_KEY)
     .map(projectionForColumn)
     .join(',\n      ');
+  // LINCHPIN: route the upstream read through the facade (source-resolver), like
+  // transform/join/split. Snapshot resolves PG (no-op today); a native upstream
+  // hydrates to a temp in THIS tx — so a model whose upstream flipped to
+  // iceberg_native reads its rows instead of a drained dataset_rows (0 rows). The
+  // temp carries the dataset_id column, so the `WHERE dataset_id = $1` still holds.
+  const { sourceTable } = await resolvePipelineSource(client, sourceDatasetId, workspaceId);
   const readSql =
     `WITH __source__ AS (\n` +
     `    SELECT row_index AS "${SOURCE_ROW_KEY}"${sourceProjections ? `,\n      ${sourceProjections}` : ''}\n` +
-    `    FROM dataset_rows WHERE dataset_id = $1\n` +
+    `    FROM ${sourceTable} WHERE dataset_id = $1\n` +
     `  )\n` +
     `  SELECT "${SOURCE_ROW_KEY}"${projection.projectionSql ? `,\n  ${projection.projectionSql}` : ''}\n` +
     `  FROM __source__\n` +

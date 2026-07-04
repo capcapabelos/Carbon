@@ -41,8 +41,8 @@
 | `cdc.append` | **CDC syncs** (4 conectores) | 🟢 SEAM (iceberg_native default) | Ya enchufado (`cdc/sink.ts`). Append-only. Facade `.write()` espera **paso 6**. |
 | (native) | **EDC landing** | 🟢 nativo | `writeIcebergNativeFromParquet` siempre R2. |
 | (facade native) | **Facade `write()` (rows/parquet)** | ✅ FACADE (solo iceberg) | Verificado E2E. PG-sink **LANZA** (frontera del paso 6). |
-| `pipeline.output` | Pipeline / model outputs | 🔴 RAW-PG | maxMode=pg. Input ya facade-routed (linchpin); falta el **write nativo** (Fase 2d) — gated en `objects_resolved` (2c). Approach: [paso6-write-approach.md](paso6-write-approach.md). |
-| — (transform-paths) | transform/join/split outputs | ⛔ RAW-PG (bypass seam) | `INSERT INTO dataset_rows` directo — parte de Fase 2d. La procedencia SÍ se propaga (Fase D). |
+| `pipeline.output` | Pipeline / model outputs (deploy materialiser + model-node) | 🟢 SEAM (pg clamp) | maxMode=pg. El WRITE ya va por `resolveDatasetRowSink('pipeline.output')` (clamp PG hoy). Input facade-routed (linchpin); el **model-node source read** ahora también por el linchpin (P0.2, 2026-07-04). Falta el brazo **iceberg** (2d.1). Approach: [2d-pipeline-output-flip.md](2d-pipeline-output-flip.md). |
+| — (transform-paths) | transform/join/split/runtime outputs | 🟢 SEAM (pg clamp) | **P0.3 (2026-07-04):** los 4 INSERT rutados por `resolveDatasetRowSink('pipeline.output')` (antes `INSERT INTO dataset_rows` directo). PG clamp hoy, flippable en 2d.1 (split lanza si una rama se flipea — dual-target). La procedencia SÍ se propaga (Fase D). |
 | `manual.table` | Tabla manual | ✅ **nativo (default)** | Paso 6 · 2a (2026-07-03): `defaultMode=iceberg_native`. La ruta escribe `writeIcebergNativeSnapshot(replace)`. Hereda el gate system-wide `objects_resolved` (2c); reversible + pinnable. |
 | `ingest.stream` · `row.edit` | streaming / edición punto | 🔴 RAW-PG (diferido → Karma) | sin primitiva Iceberg (streaming open/commit, point-DELETE) → 2e/Karma. Clamp PG. |
 | `dataset.manifest` | **Media sets** (manifiesto) | ⚪ N/A (PG por diseño) | file-backed; los manifiestos son control-plane, NO van a Iceberg. |

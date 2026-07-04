@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto';
 import { compileStack, type SchemaColumn } from './sqlCompiler';
 import { buildSourceCTE, combineSourceWithChain } from './sourceCte';
 import { resolvePipelineSource } from './source-resolver';
+import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 import { probeCapabilities, type RuntimeCapabilities } from './capabilities';
 import type { ProblemReport } from './problems';
 import type { WidgetState } from './transformSpecs';
@@ -418,7 +419,10 @@ export async function runTransformStack(input: RunInput): Promise<RunResult> {
       `       to_jsonb(__final_rows__.*)\n` +
       `FROM (${finalSelect}) AS __final_rows__`;
 
-    const insertRes = await client.query(fullSql, [inputDatasetId, newDatasetId, txnId]);
+    // Route the WRITE through the write-seam (pipeline.output, PG-clamped today →
+    // inert-but-ready; 2d.1 adds the iceberg arm).
+    const runtimeSink = await resolveDatasetRowSink('pipeline.output', newDatasetId, { workspaceId });
+    const insertRes = await runtimeSink.run({ postgres: () => client.query(fullSql, [inputDatasetId, newDatasetId, txnId]) });
     const rowCount = insertRes.rowCount ?? 0;
 
     // 7. Backfill row_count on the dataset.

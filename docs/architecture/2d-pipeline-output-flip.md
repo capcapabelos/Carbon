@@ -57,11 +57,11 @@ Los tres aterrizan en `dataset_rows`. El object-type output (`object-type-output
 
 Ninguno de estos es "el flip"; son los huecos que la auditoría destapó y que harían fallar en silencio un output nativo. **Cerrarlos ANTES de dar un ejecutor iceberg a `pipeline.output`:**
 
-- **P0.1 — `pipeline.expectations` source-respecting.** Hoy NO-EXEC → un output nativo se validaría con 0 filas (rowCount/primaryKey pasan en falso). Corre justo tras el write (`dataset-output-materialiser.ts:414`). Fix: darle ejecutor iceberg (leer el output por la facade) o correr las expectations en ml-runner. Ficheros: `expectations/checks/_shared.ts:44`, `rowCount.ts:33`, `primaryKey.ts:77`.
-- **P0.2 — Rutar el source read de model-node por el linchpin.** `model-node-materialiser.ts:199` lee su upstream con `FROM dataset_rows` crudo → un upstream nativo alimentaría el modelo con 0 filas. Cablearlo por `resolvePipelineSource` como ya hacen transform/join/split/runtime.
-- **P0.3 — Cerrar la fuga de transform-paths por el seam.** Los `INSERT INTO dataset_rows` crudos (`transformPaths.ts:341/747/1295/1303`, `runtime.ts:415`) deben rutar el WRITE por `resolveDatasetRowSink` (hoy ni tocan el seam). Sin esto, transform/join/split nunca podrán flipear.
-- **P0.4 — Serialización por dataset producido.** No existe (M2). Introducir un **advisory lock** (`pg_advisory_xact_lock(hashtext(datasetId))`) o `FOR UPDATE` sobre la fila `datasets` del output al inicio del materialise, en deploy Y en Apply. Prerrequisito del append-desde-max no atómico.
-- **P0.5 — Ratchet a access-level (o allowlist honesto).** Endurecer `check-dataset-rows-seam.ts` para detectar accesos crudos aunque el fichero tenga otro `resolveDatasetRowS…` (M5), o añadir explícitamente los reads crudos catalogados. Evita que 2d oculte nuevos bypasses.
+- **P0.1 — `pipeline.expectations` source-respecting.** ⏳ PENDIENTE. Hoy NO-EXEC → un output nativo se validaría con 0 filas (rowCount/primaryKey pasan en falso). Corre justo tras el write (`dataset-output-materialiser.ts:414`). Fix: darle ejecutor iceberg (leer el output por la facade) o correr las expectations en ml-runner. Ficheros: `expectations/checks/_shared.ts:44`, `rowCount.ts:33`, `primaryKey.ts:77`.
+- **P0.2 — Rutar el source read de model-node por el linchpin.** ✅ HECHO (2026-07-04). `model-node-materialiser.ts` ya resuelve su upstream por `resolvePipelineSource` (`FROM ${sourceTable}`) como transform/join/split/runtime → PG no-op hoy, hidrata nativo mañana.
+- **P0.3 — Cerrar la fuga de transform-paths por el seam.** ✅ HECHO (2026-07-04). Los 4 INSERT (`transformPaths.ts` transform/join/split + `runtime.ts`) rutados por `resolveDatasetRowSink('pipeline.output').run({postgres})` → seam-aware + flippable (PG clamp hoy). El split (dual-target) lanza si una rama se flipea antes de 2d.1.
+- **P0.4 — Serialización por dataset producido.** ⏳ PENDIENTE. No existe (M2). Introducir un **advisory lock** (`pg_advisory_xact_lock(hashtext(datasetId))`) o `FOR UPDATE` sobre la fila `datasets` del output al inicio del materialise, en deploy Y en Apply. Prerrequisito del append-desde-max no atómico.
+- **P0.5 — Ratchet a access-level.** ✅ HECHO (2026-07-04). `check-dataset-rows-seam.ts` gana un **count-ratchet**: pinnea el nº de accesos crudos de CADA fichero exento (allowlist ∪ seam-aware, 43 ficheros) y falla si SUBE (un nuevo bypass colado en un fichero ya exento — el blindspot file-level de M5). Regenerar el mapa: `SEAM_BASELINE_REPORT=1 npm run check:dataset-rows-seam`.
 
 ---
 
@@ -148,11 +148,11 @@ El `deltaPredicate` (`incremental.ts:70-83`) filtra `transaction_id IN (SELECT �
 
 ```
 P0 · PRERREQUISITOS (source-respecting + serialización)   ← BLOQUEANTE, antes de tocar maxMode
-     ├─ P0.1 pipeline.expectations → ejecutor iceberg / gate
-     ├─ P0.2 model-node source read → linchpin (resolvePipelineSource)
-     ├─ P0.3 transform-paths WRITE → resolveDatasetRowSink (cerrar la fuga)
-     ├─ P0.4 advisory-lock por dataset producido (deploy + Apply)
-     └─ P0.5 ratchet access-level
+     ├─ P0.1 pipeline.expectations → ejecutor iceberg / gate     ⏳ PENDIENTE
+     ├─ P0.2 model-node source read → linchpin                    ✅ 2026-07-04
+     ├─ P0.3 transform-paths WRITE → resolveDatasetRowSink        ✅ 2026-07-04
+     ├─ P0.4 advisory-lock por dataset producido (deploy + Apply) ⏳ PENDIENTE
+     └─ P0.5 ratchet access-level (count-ratchet)                 ✅ 2026-07-04
 
 2d.1 · MOTOR DEL PRODUCTOR (romper el WITH…INSERT)
      ├─ compute PG → AsyncIterable<Row> (materializar a cursor, sin INSERT)

@@ -33,6 +33,7 @@ import {
   combineSourceWithChain,
 } from './sourceCte';
 import { resolvePipelineSource } from './source-resolver';
+import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 import { mergeUpstreamProvenance } from '@/lib/lakehouse/item-consumption';
 import type { ReadMode } from './readMode';
 import { planArtifactBuild, watermarkLowerBound, windowAllowsDelta } from './incremental';
@@ -349,7 +350,11 @@ export async function applyTransformPath(
         const insertParams = isDelta
           ? [tp.source_dataset_id, outputDatasetId, txnId, watermarkLow, buildStart]
           : [tp.source_dataset_id, outputDatasetId, txnId];
-        const insertRes = await client.query(fullSql, insertParams);
+        // Route the WRITE through the write-seam so it is flippable (pipeline.output).
+        // maxMode='pg' (writer-flags.ts) clamps it to Postgres today → sink.run()
+        // executes the INSERT as-is (inert-but-ready). 2d.1 adds the iceberg arm.
+        const sink = await resolveDatasetRowSink('pipeline.output', outputDatasetId, { workspaceId });
+        const insertRes = await sink.run({ postgres: () => client.query(fullSql, insertParams) });
         const rowsWritten = insertRes.rowCount ?? 0;
 
         // Stamp the txn's row_count, recompute the dataset total (append
@@ -750,12 +755,16 @@ export async function applyJoinPath(
           `       to_jsonb(__final_rows__.*)\n` +
           `FROM (${compiled.sql}) AS __final_rows__`;
 
-        const insertRes = await client.query(fullSql, [
-          tp.source_dataset_id,
-          tp.source_dataset_right,
-          outputDatasetId,
-          txnId,
-        ]);
+        // Route the WRITE through the write-seam (pipeline.output, PG-clamped today).
+        const joinSink = await resolveDatasetRowSink('pipeline.output', outputDatasetId, { workspaceId });
+        const insertRes = await joinSink.run({
+          postgres: () => client.query(fullSql, [
+            tp.source_dataset_id,
+            tp.source_dataset_right,
+            outputDatasetId,
+            txnId,
+          ]),
+        });
         rowCount = insertRes.rowCount ?? 0;
 
         // Cross-join LIMIT(N+1) backstop — surface truncation as a warning.
@@ -1311,10 +1320,21 @@ export async function applySplitPath(
             `  (SELECT count(*) FROM matched_ins)   AS matched_count,\n` +
             `  (SELECT count(*) FROM unmatched_ins) AS unmatched_count`;
 
-          const countRes = await client.query<{
-            matched_count: string;
-            unmatched_count: string;
-          }>(fullSql, [sourceDatasetId, matchedDsId, unmatchedDsId, txnId]);
+          // Both branches write in ONE statement → route each target through the
+          // seam and require both to clamp to PG today. A split can't target two
+          // Iceberg tables in one statement; 2d.1 will split it into two native
+          // writes, so fail loud if either branch is flipped before then.
+          const matchedSink = await resolveDatasetRowSink('pipeline.output', matchedDsId, { workspaceId });
+          const unmatchedSink = await resolveDatasetRowSink('pipeline.output', unmatchedDsId, { workspaceId });
+          if (matchedSink.sink !== 'postgres' || unmatchedSink.sink !== 'postgres') {
+            throw new Error('[split] native split write not supported yet (2d.1) — both branches must resolve to postgres');
+          }
+          const countRes = await matchedSink.run({
+            postgres: () => client.query<{
+              matched_count: string;
+              unmatched_count: string;
+            }>(fullSql, [sourceDatasetId, matchedDsId, unmatchedDsId, txnId]),
+          });
           matchedCount   = Number(countRes.rows[0]?.matched_count   ?? 0);
           unmatchedCount = Number(countRes.rows[0]?.unmatched_count ?? 0);
 

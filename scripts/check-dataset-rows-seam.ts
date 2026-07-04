@@ -35,7 +35,17 @@ const SCAN_DIRS = ['app', 'lib', 'services'];
 // comment is impossible with a regex, so the few comment-only mentions in
 // allowlisted files are simply tolerated by the allowlist.
 const ACCESS_RE = /from\(['"]dataset_rows['"]\)|(?:FROM|INTO|UPDATE)\s+dataset_rows/;
+// Global variant for COUNTING accesses (the count ratchet below). Access-level
+// hardening: the allowlist/seam-aware exemptions are file-level, so a NEW raw
+// dataset_rows access added to an already-exempt file (e.g. a pipeline write file
+// that is seam-aware for its OTHER accesses) would slip through unseen — the
+// blindspot. We pin each exempt file's access COUNT and fail on any increase.
+const ACCESS_RE_G = new RegExp(ACCESS_RE.source, 'g');
 const SEAM_RE = /resolveDatasetRowS(?:ink|ource)/;
+
+function countAccesses(src: string): number {
+  return (src.match(ACCESS_RE_G) ?? []).length;
+}
 
 // The seam itself + its parity tooling legitimately name the table.
 const SEAM_INTERNAL = new Set<string>([
@@ -101,6 +111,61 @@ const ALLOWLIST = new Set<string>([
   'app/api/sql-editor/execute/route.ts',
 ]);
 
+// ── The count ratchet — access-level hardening over the file-level exemptions ──
+// A file exempt from the raw-violation check (allowlisted, seam-internal, or
+// seam-aware) can still HIDE a newly-added raw dataset_rows access, because the
+// exemption is file-level. EXEMPT_BASELINE pins the CURRENT number of raw accesses
+// per exempt file; the check fails if a file's count RISES above its baseline (a
+// new bypass slipped in — route it or bump the number deliberately) and warns if
+// it falls (tighten — lower the number). An exempt file with raw accesses that is
+// NOT baselined also fails (it must be catalogued on purpose). Regenerate the map
+// with:  SEAM_BASELINE_REPORT=1 npm run check:dataset-rows-seam
+const EXEMPT_BASELINE: Record<string, number> = {
+  'app/api/dashboards/query/route.ts': 4,
+  'app/api/datasets/ingest/route.ts': 4,
+  'app/api/datasets/parse/route.ts': 1,
+  'app/api/datasets/route.ts': 1,
+  'app/api/datasets/rows/route.ts': 4,
+  'app/api/model/objects/route.ts': 1,
+  'app/api/notebooks/[id]/datasets/upload/route.ts': 1,
+  'app/api/pipelines/[id]/manual-table/route.ts': 2,
+  'app/api/projects/media-set/item/route.ts': 1,
+  'app/api/projects/route.ts': 3,
+  'app/api/sdk/v1/datasets/[nameOrId]/files/route.ts': 1,
+  'app/api/sdk/v1/datasets/[nameOrId]/files/upload/route.ts': 5,
+  'app/api/sql-editor/execute/route.ts': 3,
+  'lib/datasets/delete-dataset.ts': 1,
+  'lib/datasets/orphan-rebirth.ts': 1,
+  'lib/graphs/ir-lowering-sql.ts': 1,
+  'lib/graphs/pg-edge-resolver.ts': 4,
+  'lib/graphs/pg-executor.ts': 2,
+  'lib/lakehouse/canary.ts': 2,
+  'lib/lakehouse/read-router.ts': 1,
+  'lib/pipelines/compilers/arrayPredicate/parser.ts': 1,
+  'lib/pipelines/compilers/split.ts': 1,
+  'lib/pipelines/runtime.ts': 1,
+  'lib/pipelines/transformPaths.ts': 10,
+  'lib/projects/applyDatasetSchema.ts': 3,
+  'lib/projects/fileBackedDatasetUpload.ts': 6,
+  'lib/workers/cdc/sink.ts': 2,
+  'lib/workers/iceberg/sync-worker.ts': 1,
+  'lib/workers/pipelines/checkpoint-ephemeral.ts': 4,
+  'lib/workers/pipelines/dataset-write-strategies/append-always.ts': 3,
+  'lib/workers/pipelines/dataset-write-strategies/append-new.ts': 4,
+  'lib/workers/pipelines/dataset-write-strategies/snapshot-replace.ts': 4,
+  'lib/workers/pipelines/expectations/checks/_shared.ts': 1,
+  'lib/workers/pipelines/expectations/checks/primaryKey.ts': 1,
+  'lib/workers/pipelines/expectations/checks/rowCount.ts': 1,
+  'lib/workers/pipelines/expectations/checks/rowLevel.ts': 1,
+  'lib/workers/pipelines/model-node-materialiser.ts': 2,
+  'lib/workers/pipelines/schema-reconcile.ts': 2,
+  'lib/workers/polling/dataset-writer.ts': 9,
+  'lib/workers/studio/digest-worker.ts': 2,
+  'lib/workers/studio/training-pair-worker.ts': 2,
+  'lib/workers/table-export/run-export.ts': 1,
+  'services/kuzu-service/src/hydrator.ts': 2,
+};
+
 function walk(dir: string, out: string[]): void {
   let entries: string[];
   try {
@@ -132,15 +197,41 @@ const files: string[] = [];
 for (const d of SCAN_DIRS) walk(join(ROOT, d), files);
 
 const violations: string[] = [];
+const baselineViolations: string[] = [];
 const staleAllowlist: string[] = [];
 const seenAllowlisted = new Set<string>();
+const exemptCounts: Record<string, number> = {};
+const reportMode = !!process.env.SEAM_BASELINE_REPORT;
+
+function enforceBaseline(r: string, count: number): void {
+  const baseline = EXEMPT_BASELINE[r];
+  if (baseline === undefined) {
+    baselineViolations.push(
+      `${r} — ${count} raw dataset_rows access(es) in an exempt file, not in EXEMPT_BASELINE. ` +
+        `Catalogue it deliberately:  '${r}': ${count},`,
+    );
+  } else if (count > baseline) {
+    baselineViolations.push(
+      `${r} — ${count} raw dataset_rows accesses > baseline ${baseline}: a NEW bypass slipped into an ` +
+        `exempt (allowlisted/seam-aware) file. Route it through the seam, or bump the baseline on purpose.`,
+    );
+  } else if (count < baseline) {
+    staleAllowlist.push(`${r} — ${count} raw accesses < baseline ${baseline} (tighten: set EXEMPT_BASELINE to ${count})`);
+  }
+}
 
 for (const file of files) {
   const r = rel(file);
   const src = readFileSync(file, 'utf8');
-  const touches = ACCESS_RE.test(src);
+  const count = countAccesses(src);
+  const touches = count > 0;
 
-  if (ALLOWLIST.has(r)) {
+  const isAllowlisted = ALLOWLIST.has(r);
+  // "Exempt" = the file-level heuristics that skip the raw-violation check. These
+  // are exactly the files that can hide a newly-added raw access → count-ratcheted.
+  const isExempt = isAllowlisted || SEAM_INTERNAL.has(r) || SEAM_RE.test(src);
+
+  if (isAllowlisted) {
     seenAllowlisted.add(r);
     // A file that no longer touches the table should be removed from the
     // allowlist — flag it so the ratchet keeps shrinking. (A file can be BOTH
@@ -148,14 +239,27 @@ for (const file of files) {
     // one read is wired and a multi-dataset construct read is not — so being
     // seam-aware alone is NOT grounds to drop it.)
     if (!touches) staleAllowlist.push(`${r} — no longer references dataset_rows`);
+  }
+
+  if (isExempt) {
+    if (touches) {
+      exemptCounts[r] = count;
+      if (!reportMode) enforceBaseline(r, count);
+    }
     continue;
   }
 
-  if (!touches) continue;
-  if (SEAM_INTERNAL.has(r)) continue;
-  if (SEAM_RE.test(src)) continue; // seam-aware → routed → allowed
+  // Not exempt: any raw dataset_rows access is a violation.
+  if (touches) violations.push(r);
+}
 
-  violations.push(r);
+// Regenerate the EXEMPT_BASELINE map (SEAM_BASELINE_REPORT=1) — paste above.
+if (reportMode) {
+  const sorted = Object.keys(exemptCounts).sort();
+  console.log('const EXEMPT_BASELINE: Record<string, number> = {');
+  for (const k of sorted) console.log(`  '${k}': ${exemptCounts[k]},`);
+  console.log('};');
+  process.exit(0);
 }
 
 // Allowlist entries that no longer exist on disk (file moved/deleted).
@@ -177,6 +281,15 @@ if (violations.length) {
   console.error('  scripts/check-dataset-rows-seam.ts with a category comment.\n');
 }
 
+if (baselineViolations.length) {
+  failed = true;
+  console.error('\n✗ count-ratchet — raw dataset_rows accesses changed in EXEMPT files:\n');
+  for (const b of baselineViolations.sort()) console.error(`    ${b}`);
+  console.error('\n  The allowlist/seam-aware exemption is file-level; this ratchet pins each exempt');
+  console.error("  file's raw-access COUNT so a new bypass can't hide behind it. Regenerate the map");
+  console.error('  with:  SEAM_BASELINE_REPORT=1 npm run check:dataset-rows-seam\n');
+}
+
 if (staleAllowlist.length) {
   // Stale entries are a warning, not a hard failure — they don't break the build,
   // they just nudge the ratchet to tighten. Flip to failure once the list is clean.
@@ -191,5 +304,5 @@ if (failed) {
 
 console.log(
   `✓ dataset_rows seam check passed — ${files.length} files scanned, ` +
-    `${ALLOWLIST.size} catalogued bypasses remaining.`,
+    `${ALLOWLIST.size} catalogued bypasses + ${Object.keys(EXEMPT_BASELINE).length} count-pinned exempt files.`,
 );
