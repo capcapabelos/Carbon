@@ -792,17 +792,31 @@ export async function applyJoinPath(
           `       to_jsonb(__final_rows__.*)\n` +
           `FROM (${compiled.sql}) AS __final_rows__`;
 
-        // Route the WRITE through the write-seam (pipeline.output, PG-clamped today).
+        // Route the WRITE through the write-seam. Default → PG INSERT; iceberg flip →
+        // the trident (join is always full replace — no delta). replace-first.
         const joinSink = await resolveDatasetRowSink('pipeline.output', outputDatasetId, { workspaceId });
-        const insertRes = await joinSink.run({
-          postgres: () => client.query(fullSql, [
-            tp.source_dataset_id,
-            tp.source_dataset_right,
-            outputDatasetId,
-            txnId,
-          ]),
+        rowCount = await joinSink.run<number>({
+          postgres: async () =>
+            (await client.query(fullSql, [
+              tp.source_dataset_id,
+              tp.source_dataset_right,
+              outputDatasetId,
+              txnId,
+            ])).rowCount ?? 0,
+          iceberg: async () =>
+            writeOutputToTrident(client, {
+              datasetId: outputDatasetId,
+              workspaceId,
+              computeSql: `WITH ${leftCte},\n${rightCte}\nSELECT to_jsonb(__final_rows__.*) AS data FROM (${compiled.sql}) AS __final_rows__`,
+              params: [tp.source_dataset_id, tp.source_dataset_right],
+              columns: outputSchema,
+              writeMode: 'replace',
+              sourceRefs: [
+                { datasetId: tp.source_dataset_id },
+                ...(tp.source_dataset_right ? [{ datasetId: tp.source_dataset_right }] : []),
+              ],
+            }),
         });
-        rowCount = insertRes.rowCount ?? 0;
 
         // Cross-join LIMIT(N+1) backstop — surface truncation as a warning.
         if (spec.joinType === 'cross' && rowCount > JOIN_MAX_OUTPUT_ROWS) {
@@ -1361,23 +1375,45 @@ export async function applySplitPath(
             `  (SELECT count(*) FROM matched_ins)   AS matched_count,\n` +
             `  (SELECT count(*) FROM unmatched_ins) AS unmatched_count`;
 
-          // Both branches write in ONE statement → route each target through the
-          // seam and require both to clamp to PG today. A split can't target two
-          // Iceberg tables in one statement; 2d.1 will split it into two native
-          // writes, so fail loud if either branch is flipped before then.
+          // Both branches write in ONE PG statement. Resolve each target's sink:
+          // both pg → the combined statement (default). Both iceberg → TWO native
+          // writes (a split can't target two Iceberg tables in one statement) —
+          // each branch regenerates its own snapshot (replace-first). Mixed → throw
+          // (flip the pair together). The DELETE above is a no-op on a native target.
           const matchedSink = await resolveDatasetRowSink('pipeline.output', matchedDsId, { workspaceId });
           const unmatchedSink = await resolveDatasetRowSink('pipeline.output', unmatchedDsId, { workspaceId });
-          if (matchedSink.sink !== 'postgres' || unmatchedSink.sink !== 'postgres') {
-            throw new Error('[split] native split write not supported yet (2d.1) — both branches must resolve to postgres');
-          }
-          const countRes = await matchedSink.run({
-            postgres: () => client.query<{
+          if (matchedSink.sink === 'iceberg' && unmatchedSink.sink === 'iceberg') {
+            matchedCount = await writeOutputToTrident(client, {
+              datasetId: matchedDsId,
+              workspaceId,
+              computeSql: `WITH ${sourceCte}\nSELECT to_jsonb(__r.*) AS data FROM (${matchedSql}) AS __r`,
+              params: [sourceDatasetId],
+              columns: compiledOutputSchema,
+              writeMode: 'replace',
+              sourceRefs: [{ datasetId: sourceDatasetId }],
+            });
+            unmatchedCount = await writeOutputToTrident(client, {
+              datasetId: unmatchedDsId,
+              workspaceId,
+              computeSql: `WITH ${sourceCte}\nSELECT to_jsonb(__r.*) AS data FROM (${unmatchedSql}) AS __r`,
+              params: [sourceDatasetId],
+              columns: compiledOutputSchema,
+              writeMode: 'replace',
+              sourceRefs: [{ datasetId: sourceDatasetId }],
+            });
+          } else if (matchedSink.sink === 'postgres' && unmatchedSink.sink === 'postgres') {
+            const countRes = await client.query<{
               matched_count: string;
               unmatched_count: string;
-            }>(fullSql, [sourceDatasetId, matchedDsId, unmatchedDsId, txnId]),
-          });
-          matchedCount   = Number(countRes.rows[0]?.matched_count   ?? 0);
-          unmatchedCount = Number(countRes.rows[0]?.unmatched_count ?? 0);
+            }>(fullSql, [sourceDatasetId, matchedDsId, unmatchedDsId, txnId]);
+            matchedCount   = Number(countRes.rows[0]?.matched_count   ?? 0);
+            unmatchedCount = Number(countRes.rows[0]?.unmatched_count ?? 0);
+          } else {
+            throw new Error(
+              '[split] both branches must resolve to the same sink — flip matched + unmatched ' +
+                'together (pin both to pg, or both to iceberg_native)',
+            );
+          }
 
           // Refresh row_count on both output datasets + bump the
           // compiled schema (may differ from sourceSchema if the

@@ -188,12 +188,25 @@ sink.run({
      │      computeSql = WITH ${ctes} SELECT to_jsonb(finalSelect.*) AS data; delta → throw
      │      (full-rebuild-first: nativo = snapshot).
      ├─ ✅ subir pipeline.output.maxMode pg→iceberg_native (defaultMode sigue pg → canary opt-in)
-     └─ ⏳ FOLLOW-UP (2d.1c): brazo iceberg en join / split (dual-target) / deploy-strategies
-            (computeRows: extraer el __final__/__combined__ como SELECT) / model-node
-            (col __source_row_key). Hasta cablearse, un flip de esos productores lanza
-            fail-loud (write-router:189) — SEGURO porque defaultMode=pg.
      Atomicidad interina SIN ledger nuevo: withNativeControlPlane (snapshot all-or-nothing) +
      re-apply idempotente (replace). committedAt preciso + tx partida = Karma-era.
+
+2d.1c · APPLY-PATH COMPLETO (inert)   ✅ HECHO (2026-07-04)
+     ├─ ✅ brazo iceberg en JOIN (applyJoinPath): computeSql WITH leftCte,rightCte SELECT
+     │      to_jsonb(compiled.sql). Full replace (sin delta). Fuentes linchpin-routed.
+     └─ ✅ brazo iceberg en SPLIT (applySplitPath, DUAL-TARGET): ambas ramas iceberg → DOS
+            writes nativos (matched + unmatched, una snapshot cada uno); ambas pg → el
+            statement combinado; mixto → throw (flipear el par junto).
+
+2d.1d · DEPLOY-STRATEGIES + MODEL-NODE   ⏳ PENDIENTE (necesitan fundamento extra)
+     ├─ deploy-strategies (dataset-output-materialiser + dataset-write-strategies): el SOURCE
+     │    read NO está linchpin-routed (leen `FROM dataset_rows WHERE dataset_id=$1` crudo,
+     │    append-always.ts:56) → PRIMERO rutar el source por resolvePipelineSource (estilo
+     │    P0.2), LUEGO computeRows por estrategia (extraer __final__/__combined__ como SELECT)
+     │    + el brazo iceberg. Tier B (append_new/snapshot_replace preservante) → target-read.
+     └─ model-node: col `__source_row_key` explícita (correlación) + brazo iceberg.
+     Hasta cablearse, un flip de un output de deploy/model lanza fail-loud (write-router:189)
+     — SEGURO porque defaultMode=pg.
 
 2d.2 · PRIMER CANARY (Tier A replace-pura, hoja del DAG, ≤1M, sin checkpoint transient)
      └─ join → transform-snapshot → split → snapshot_replace-1er-deploy
