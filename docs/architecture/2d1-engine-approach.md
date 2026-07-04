@@ -1,8 +1,23 @@
-# ⚙️ 2d.1 — El motor del flip de `pipeline.output` (approach implementation-ready)
+# ⚙️ 2d.1 — Dirigir el write de `pipeline.output` al tridente (approach)
 
-> **Qué es 2d.1.** Romper el `WITH…INSERT INTO dataset_rows` atómico del pipeline en **compute PG → `AsyncIterable<Row>` de filas de negocio → `facade.write()` → ml-runner → Iceberg**, con la atomicidad recuperada por un **write-intent ledger**, y subir `pipeline.output.maxMode` a `iceberg_native` para poder flipear outputs por-dataset (canary). Es el motor; el flip real por-dataset es 2d.2.
+> **Qué es 2d.1 (REFRAME 2026-07-04 — leer PRIMERO).** El objetivo NO es construir un motor de compute. **El motor es Karma** (query Iceberg sobre DataFusion) — y **aún no ha llegado**. 2d.1 solo tiene que **dirigir el WRITE de `pipeline.output` al tridente del Data Space**: R2 (bytes Parquet) + Lakekeeper (punteros/índices Iceberg) + PG (metadata + gobernanza del item). Y eso **la facade `write()` YA lo hace** (verificado E2E). El compute sigue corriendo en PG por ahora (Karma lo subsume después); solo cambiamos DÓNDE aterrizan sus filas: de `INSERT INTO dataset_rows` a `facade.write({replace})`.
 >
-> **Fundado en 5 auditorías sobre el terreno (2026-07-04).** Los P0 ya están cerrados ([2d-pipeline-output-flip.md](2d-pipeline-output-flip.md) §3). Este doc CORRIGE dos suposiciones del approach de espectro (ver §0). Companions: [2d-pipeline-output-flip.md](2d-pipeline-output-flip.md) · [paso6-write-approach.md](paso6-write-approach.md) · [port-migration.md](port-migration.md).
+> **NO sobre-extender.** Toda la maquinaria de "recuperar atomicidad con un write-intent ledger elaborado", "full-rebuild-first del delta nativo", "precisión del `committed_at` watermark", "compute→stream cursor optimizado" es **sobre-ingeniería para un motor intermedio que Karma reemplaza**. Se documenta abajo como CONTEXTO/Karma-era, NO como trabajo de 2d.1. Lo mínimo de 2d.1 = el brazo `iceberg:` (§4) + subir maxMode (§5) + los 2 bug-fixes reales de nativo (§6 E3/E4). El patrón exacto ya existe: el **manual-table route** (compute/metadata PG → `facade.write` post-commit).
+>
+> **Fundado en 5 auditorías (2026-07-04).** Los P0 ya están cerrados ([2d-pipeline-output-flip.md](2d-pipeline-output-flip.md) §3). Companions: [2d-pipeline-output-flip.md](2d-pipeline-output-flip.md) · [paso6-write-approach.md](paso6-write-approach.md) · [port-migration.md](port-migration.md).
+
+---
+
+## 0.5 El camino MÍNIMO (lo que 2d.1 SÍ hace)
+
+1. **Brazo `iceberg:` en el write dispatch** (§4): las filas computadas por el SQL de pipeline → `facade.write({kind:'rows', writeMode:'replace', sourceRefs})` → tridente. Reusa el patrón manual-table (write nativo post-commit de la metadata PG). El compute PG se lee simple (cursor o memoria acotada — no hace falta optimizar; Karma lo reemplaza).
+2. **Subir `maxMode pg→iceberg_native`** (`writer-flags.ts:109-112`, defaultMode sigue `pg`) → flip opt-in por-dataset (canary).
+3. **Fix 2 bugs reales de nativo** (§6): E3 recount `SELECT count(*)` → usar el count del `CommitResult`; E4 cross-join pre-flight → `handle.rowCount`.
+4. **replace-first**, canary por-dataset (Tier A: join/split/transform-snapshot/1er-deploy). Sin delta nativo (solo replace — simple).
+
+**Atomicidad SIN ledger elaborado:** `facade.write()` (→ `withNativeControlPlane`) YA es open→commit atómico y fail-loud para el write nativo (snapshot Iceberg all-or-nothing). La metadata PG (row_count/watermark) se estampa después, como en manual-table; si el proceso muere entre medias, un re-deploy (replace, idempotente) lo reconcilia. **No construimos** el write-intent ledger con estado `open` revivido + índice-único + barredor — eso es Karma-era.
+
+> **Lo de abajo (§1–§9) es el análisis de espectro completo de las 5 auditorías.** Sirve de CONTEXTO y para saber qué NO hacer ahora. El trabajo real de 2d.1 es §0.5 + §4 + §6(E3/E4). Las piezas B (ledger elaborado), D (full-rebuild-first/watermark preciso) y la optimización de A (cursor) son **diferidas a Karma o innecesarias** — marcadas como tal.
 
 ---
 
@@ -154,35 +169,34 @@ sink.run({
 
 ---
 
-## 7. Secuenciación
+## 7. Secuenciación (camino MÍNIMO — el motor es Karma)
 
 ```
-2d.1a · FUNDAMENTOS (inert-but-ready — PG hoy, cero cambio de comportamiento)
-     ├─ revivir el estado `open` en pipeline_build_transactions (INSERT open / UPDATE committed)
-     ├─ committedAt en NativeWriteResult (E1)
-     ├─ serialización por ledger: unique partial index WHERE status='open' (E2, refina P0.4)
-     ├─ barredor de `open` colgados (recovery)
-     ├─ FIX recount → CommitResult (E3, BLOCKER) + cross-join count → handle.rowCount (E4)
-     ├─ helper sinkForcesFullRebuild + mover resolveDatasetRowSink arriba (full-rebuild-first)
-     └─ logging de sink + warn NO-EXEC (observabilidad)
+2d.1a · FIX de bordes (inert — PG hoy, cero cambio de comportamiento)
+     ├─ recount → count del CommitResult (E3, BLOCKER en nativo)
+     ├─ cross-join pre-flight → handle.rowCount (E4, BLOCKER latente)
+     └─ (opcional) logging de sink + warn NO-EXEC (observabilidad)
 
-2d.1b · EL MOTOR (inert — defaultMode sigue pg, ningún flag flipeado)
-     ├─ computeRows(ctx) por estrategia (cursor pg-query-stream, PIEZA A)
-     ├─ brazo iceberg: en los 3 despachos (sink.run) + commitToWriteResult (PIEZA C)
-     ├─ envelope write-intent ledger (tx partida INTENT→COMPUTE→WRITE→COMMIT, PIEZA B)
-     ├─ col __source_row_key explícita para model-node (correlación)
+2d.1b · EL BRAZO (inert — defaultMode sigue pg, ningún flag flipeado)
+     ├─ obtener las filas del compute PG (cursor simple, o memoria acotada) por estrategia
+     ├─ brazo iceberg: en los 3 despachos (sink.run) → facade.write({replace, sourceRefs})
+     │    = el patrón manual-table (write nativo tras la metadata PG). commitToWriteResult.
+     ├─ col __source_row_key explícita para model-node (correlación) — NO en 1er canary
      └─ subir pipeline.output.maxMode pg→iceberg_native (defaultMode sigue pg)
 
 2d.2 · PRIMER CANARY (Tier A replace-pura, hoja del DAG, ≤1M, sin checkpoint transient)
      └─ join → transform-snapshot → split → snapshot_replace-1er-deploy
         (check→flip dataset-scoped→re-deploy→verify checksum→canary smoke; revert ≤10s)
 
-2d.3 · TIER B (merge-preservante) — target-read por facade + merge en Node
-     ├─ append_new (anti-join) · snapshot_replace preservante (merge + poda schema-reconcile)
-     └─ delta nativo real (difiere full-rebuild-first)
+DIFERIDO A KARMA / innecesario ahora (NO construir en 2d.1):
+     ├─ write-intent ledger elaborado (estado `open` revivido + unique-index + barredor)
+     │    → facade.write ya es open→commit atómico; la metadata PG sigue post-write (manual-table)
+     ├─ committedAt preciso + full-rebuild-first del delta nativo (solo replace, sin delta nativo)
+     ├─ cursor pg-query-stream optimizado (basta un read simple; Karma reemplaza el compute)
+     └─ Tier B merge-preservante (append_new / snapshot_replace preservante) → cuando toque
 ```
 
-**Clave de la secuenciación:** 2d.1a es TODO inert-but-ready (arregla bordes + funda el ledger sin cambiar comportamiento PG); 2d.1b construye el motor pero sigue inert (defaultMode pg); 2d.2 es el primer flip real. Cada sub-fase es verificable (typecheck + seam + vitest) sin infra viva; 2d.2 necesita infra (ml-runner+R2+Lakekeeper) + canary.
+**Clave:** el motor de compute es Karma (no llegado); 2d.1 NO lo construye. Solo dirige el write al tridente vía `facade.write()` (que ya existe). 2d.1a/b son inert-but-ready (verificables con typecheck+seam+vitest sin infra); 2d.2 es el primer flip real (necesita ml-runner+R2+Lakekeeper+canary). La atomicidad la da `withNativeControlPlane` (snapshot Iceberg all-or-nothing) + el re-deploy idempotente (replace), sin ledger nuevo.
 
 ---
 
