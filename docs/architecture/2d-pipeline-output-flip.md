@@ -156,10 +156,14 @@ P0 · PRERREQUISITOS ✅ COMPLETO (2026-07-04) — source-respecting + serializa
      ⇒ terreno listo para 2d.1 (el motor). Ya NINGÚN reader/writer de pipeline
        lee/valida un dataset_rows drenado; los builds por dataset están serializados.
 
-2d.1 · MOTOR DEL PRODUCTOR (romper el WITH…INSERT)
-     ├─ compute PG → AsyncIterable<Row> (materializar a cursor, sin INSERT)
+2d.1 · MOTOR DEL PRODUCTOR (romper el WITH…INSERT)   → APPROACH DETALLADO (5 auditorías):
+     │                                                   docs/architecture/2d1-engine-approach.md
+     ├─ compute PG → AsyncIterable<Row> (cursor pg-query-stream, sin INSERT)
      ├─ brazo iceberg: en el sink del materialiser + estrategias → facade.write({rows})
-     ├─ write-intent ledger (revivir open→commit; watermark tras write; high=committed_at real)
+     ├─ write-intent ledger (revivir open→commit; serializar por unique-index status='open',
+     │    NO el advisory-lock xact-scoped que no sobrevive la partición de tx; committedAt real
+     │    a construir — el CommitResult NO lo trae hoy)
+     ├─ FIX bloqueantes: recount transform-path → CommitResult · cross-join count → handle.rowCount
      └─ subir maxMode pipeline.output → iceberg_native (defaultMode sigue pg)
 
 2d.2 · REPLACE-FIRST (Tier A, canary por-dataset)
