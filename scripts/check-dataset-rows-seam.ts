@@ -153,7 +153,7 @@ const EXEMPT_BASELINE: Record<string, number> = {
   'lib/pipelines/compilers/arrayPredicate/parser.ts': 1,
   'lib/pipelines/compilers/split.ts': 1,
   'lib/pipelines/runtime.ts': 1,
-  'lib/pipelines/transformPaths.ts': 10,
+  'lib/pipelines/transformPaths.ts': 9,
   'lib/projects/applyDatasetSchema.ts': 3,
   'lib/projects/fileBackedDatasetUpload.ts': 6,
   'lib/workers/cdc/sink.ts': 2,

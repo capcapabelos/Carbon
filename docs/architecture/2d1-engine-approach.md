@@ -172,10 +172,13 @@ sink.run({
 ## 7. Secuenciación (camino MÍNIMO — el motor es Karma)
 
 ```
-2d.1a · FIX de bordes (inert — PG hoy, cero cambio de comportamiento)
-     ├─ recount → count del CommitResult (E3, BLOCKER en nativo)
-     ├─ cross-join pre-flight → handle.rowCount (E4, BLOCKER latente)
-     └─ (opcional) logging de sink + warn NO-EXEC (observabilidad)
+2d.1a · FIX de bordes (inert — PG hoy, cero cambio de comportamiento)   ✅ HECHO (2026-07-04)
+     ├─ ✅ E3: transform-path recount decoplado — snapshot usa rowsWritten (sin leer
+     │       dataset_rows, native-ready: el count vendrá del CommitResult); delta
+     │       mantiene el recount (PG-only, native=full-rebuild=snapshot)
+     ├─ ✅ E4: cross-join pre-flight cuenta datasets.row_count (source-agnostic) en vez
+     │       de count(*) FROM dataset_rows (que da 0 para una fuente nativa → guard off)
+     └─ (opcional, diferido) logging de sink + warn NO-EXEC (observabilidad)
 
 2d.1b · EL BRAZO (inert — defaultMode sigue pg, ningún flag flipeado)
      ├─ obtener las filas del compute PG (cursor simple, o memoria acotada) por estrategia

@@ -362,18 +362,26 @@ export async function applyTransformPath(
         const insertRes = await sink.run({ postgres: () => client.query(fullSql, insertParams) });
         const rowsWritten = insertRes.rowCount ?? 0;
 
-        // Stamp the txn's row_count, recompute the dataset total (append
-        // adds, snapshot replaces), and advance the watermark to this
-        // build's upper bound.
+        // Stamp the txn's row_count + advance the watermark.
         await client.query(
           `UPDATE pipeline_build_transactions SET row_count = $1 WHERE id = $2`,
           [rowsWritten, txnId],
         );
-        const totalRes = await client.query<{ n: string }>(
-          `SELECT count(*)::text AS n FROM dataset_rows WHERE dataset_id = $1`,
-          [outputDatasetId],
-        );
-        rowCount = parseInt(totalRes.rows[0]?.n ?? '0', 10);
+        // Dataset total: a SNAPSHOT replaces the whole output → total = rows just
+        // written (no recount, no read of dataset_rows) — so this stays correct
+        // when the output goes iceberg_native (the count comes from the write's
+        // CommitResult and dataset_rows is drained). A delta APPEND grows the
+        // output → recount the PG total (delta is PG-only: a native output is
+        // full-rebuild = snapshot).
+        if (isDelta) {
+          const totalRes = await client.query<{ n: string }>(
+            `SELECT count(*)::text AS n FROM dataset_rows WHERE dataset_id = $1`,
+            [outputDatasetId],
+          );
+          rowCount = parseInt(totalRes.rows[0]?.n ?? '0', 10);
+        } else {
+          rowCount = rowsWritten;
+        }
         await client.query(
           `UPDATE datasets SET row_count = $1, source_watermark = $2::timestamptz WHERE id = $3`,
           [rowCount, buildStart, outputDatasetId],
@@ -684,15 +692,16 @@ export async function applyJoinPath(
 
         // 4a. Cross-join cardinality pre-flight.
         if (spec.joinType === 'cross') {
-          const countRes = await client.query<{ dataset_id: string; n: string }>(
-            `SELECT dataset_id, count(*)::bigint AS n
-               FROM dataset_rows
-              WHERE dataset_id = ANY($1::uuid[])
-              GROUP BY dataset_id`,
+          // Cardinality from datasets.row_count — the canonical, source-agnostic
+          // count maintained by BOTH the PG and native write paths — NOT count(*)
+          // over dataset_rows, which reads 0 for a native source (drained, e.g. a
+          // manual.table output) and would silently disable this guard.
+          const countRes = await client.query<{ id: string; row_count: number | null }>(
+            `SELECT id, row_count FROM datasets WHERE id = ANY($1::uuid[])`,
             [[tp.source_dataset_id, tp.source_dataset_right]],
           );
           const counts = new Map<string, number>(
-            countRes.rows.map((r) => [r.dataset_id, Number(r.n)]),
+            countRes.rows.map((r) => [r.id, Number(r.row_count ?? 0)]),
           );
           const leftCount  = counts.get(tp.source_dataset_id) ?? 0;
           const rightCount = counts.get(tp.source_dataset_right) ?? 0;
