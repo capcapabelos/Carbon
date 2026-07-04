@@ -35,6 +35,7 @@ import {
 import { resolvePipelineSource } from './source-resolver';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 import { lockDatasetForWrite, lockDatasetsForWrite } from './dataset-build-lock';
+import { writeOutputToTrident } from './native-output-write';
 import { mergeUpstreamProvenance } from '@/lib/lakehouse/item-consumption';
 import type { ReadMode } from './readMode';
 import { planArtifactBuild, watermarkLowerBound, windowAllowsDelta } from './incremental';
@@ -355,12 +356,31 @@ export async function applyTransformPath(
         const insertParams = isDelta
           ? [tp.source_dataset_id, outputDatasetId, txnId, watermarkLow, buildStart]
           : [tp.source_dataset_id, outputDatasetId, txnId];
-        // Route the WRITE through the write-seam so it is flippable (pipeline.output).
-        // maxMode='pg' (writer-flags.ts) clamps it to Postgres today → sink.run()
-        // executes the INSERT as-is (inert-but-ready). 2d.1 adds the iceberg arm.
+        // Route the WRITE through the write-seam. Default (defaultMode=pg) → the PG
+        // INSERT. When THIS dataset is flipped to iceberg_native (canary, 2d.1b) →
+        // direct the write to the trident via facade.write. replace-first: a native
+        // output is snapshot-only for now (delta stays PG).
         const sink = await resolveDatasetRowSink('pipeline.output', outputDatasetId, { workspaceId });
-        const insertRes = await sink.run({ postgres: () => client.query(fullSql, insertParams) });
-        const rowsWritten = insertRes.rowCount ?? 0;
+        const rowsWritten = await sink.run<number>({
+          postgres: async () => (await client.query(fullSql, insertParams)).rowCount ?? 0,
+          iceberg: async () => {
+            if (isDelta) {
+              throw new Error(
+                '[pipeline.output] native delta write not supported yet (full-rebuild-first) — a ' +
+                  'native output must be snapshot. Pin this dataset to pg, or re-apply in snapshot mode.',
+              );
+            }
+            return writeOutputToTrident(client, {
+              datasetId: outputDatasetId,
+              workspaceId,
+              computeSql: `WITH ${ctes}\nSELECT to_jsonb(__final_rows__.*) AS data FROM (${finalSelect}) AS __final_rows__`,
+              params: [tp.source_dataset_id],
+              columns: outputSchema,
+              writeMode: 'replace',
+              sourceRefs: [{ datasetId: tp.source_dataset_id }],
+            });
+          },
+        });
 
         // Stamp the txn's row_count + advance the watermark.
         await client.query(

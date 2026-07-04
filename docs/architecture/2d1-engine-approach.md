@@ -180,12 +180,20 @@ sink.run({
      │       de count(*) FROM dataset_rows (que da 0 para una fuente nativa → guard off)
      └─ (opcional, diferido) logging de sink + warn NO-EXEC (observabilidad)
 
-2d.1b · EL BRAZO (inert — defaultMode sigue pg, ningún flag flipeado)
-     ├─ obtener las filas del compute PG (cursor simple, o memoria acotada) por estrategia
-     ├─ brazo iceberg: en los 3 despachos (sink.run) → facade.write({replace, sourceRefs})
-     │    = el patrón manual-table (write nativo tras la metadata PG). commitToWriteResult.
-     ├─ col __source_row_key explícita para model-node (correlación) — NO en 1er canary
-     └─ subir pipeline.output.maxMode pg→iceberg_native (defaultMode sigue pg)
+2d.1b · EL BRAZO (inert — defaultMode sigue pg, ningún flag flipeado)   ◑ PARCIAL (2026-07-04)
+     ├─ ✅ helper `lib/pipelines/native-output-write.ts` (writeOutputToTrident): corre el
+     │      compute PG (read acotado en memoria, cap PIPELINE_OUTPUT_NATIVE_MAX_ROWS; Karma
+     │      streamea) → facade.write({replace, sourceRefs}) → tridente. Count del CommitResult.
+     ├─ ✅ brazo iceberg: en TRANSFORM (applyTransformPath): sink.run({postgres, iceberg}),
+     │      computeSql = WITH ${ctes} SELECT to_jsonb(finalSelect.*) AS data; delta → throw
+     │      (full-rebuild-first: nativo = snapshot).
+     ├─ ✅ subir pipeline.output.maxMode pg→iceberg_native (defaultMode sigue pg → canary opt-in)
+     └─ ⏳ FOLLOW-UP (2d.1c): brazo iceberg en join / split (dual-target) / deploy-strategies
+            (computeRows: extraer el __final__/__combined__ como SELECT) / model-node
+            (col __source_row_key). Hasta cablearse, un flip de esos productores lanza
+            fail-loud (write-router:189) — SEGURO porque defaultMode=pg.
+     Atomicidad interina SIN ledger nuevo: withNativeControlPlane (snapshot all-or-nothing) +
+     re-apply idempotente (replace). committedAt preciso + tx partida = Karma-era.
 
 2d.2 · PRIMER CANARY (Tier A replace-pura, hoja del DAG, ≤1M, sin checkpoint transient)
      └─ join → transform-snapshot → split → snapshot_replace-1er-deploy

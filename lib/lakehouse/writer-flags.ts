@@ -107,8 +107,8 @@ export const WRITER_REGISTRY: Record<string, WriterSpec> = {
   // native pipeline compute in Fase 4 — see C3 split-brain note; the row-identity
   // ones follow the Phase-4 row_index/id work).
   'pipeline.output': spec(
-    'pipeline.output', 2, 'pg', 'high',
-    'Pipeline dataset-output materialiser (lib/workers/pipelines/dataset-output-materialiser.ts) — write-strategies DELETE/INSERT/MERGE into dataset_rows. iceberg-native requires the source CTE (lib/pipelines/sourceCte.ts) to read Iceberg too, else split-brain; ships with Fase 4 native compute.',
+    'pipeline.output', 2, 'iceberg_native', 'high',
+    'Pipeline output write (dataset-output-materialiser + transform-paths + model-node). 2d.1b: maxMode iceberg_native — CAPAZ de escribir el tridente vía facade.write (lib/pipelines/native-output-write.ts → writeOutputToTrident), pero defaultMode sigue pg → flip opt-in por-dataset (canary). replace-first (un output nativo es full-rebuild=snapshot; el delta y el merge-preservante Tier B son posteriores). El compute sigue en PG — el motor es Karma (Iceberg sobre DataFusion), aún no llegado. WIRED: transform (applyTransformPath). Fail-loud pendiente: join/split/deploy-strategies/model (throw hasta cablearse; seguro porque defaultMode=pg).',
   ),
   'manual.table': spec(
     'manual.table', 2, 'iceberg_native', 'medium',
