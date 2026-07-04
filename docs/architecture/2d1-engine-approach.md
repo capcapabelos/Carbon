@@ -198,15 +198,21 @@ sink.run({
             writes nativos (matched + unmatched, una snapshot cada uno); ambas pg → el
             statement combinado; mixto → throw (flipear el par junto).
 
-2d.1d · DEPLOY-STRATEGIES + MODEL-NODE   ⏳ PENDIENTE (necesitan fundamento extra)
-     ├─ deploy-strategies (dataset-output-materialiser + dataset-write-strategies): el SOURCE
-     │    read NO está linchpin-routed (leen `FROM dataset_rows WHERE dataset_id=$1` crudo,
-     │    append-always.ts:56) → PRIMERO rutar el source por resolvePipelineSource (estilo
-     │    P0.2), LUEGO computeRows por estrategia (extraer __final__/__combined__ como SELECT)
-     │    + el brazo iceberg. Tier B (append_new/snapshot_replace preservante) → target-read.
-     └─ model-node: col `__source_row_key` explícita (correlación) + brazo iceberg.
-     Hasta cablearse, un flip de un output de deploy/model lanza fail-loud (write-router:189)
-     — SEGURO porque defaultMode=pg.
+2d.1d · DEPLOY SOURCE-RESPECTING (inert)   ◑ PARCIAL (2026-07-04)
+     ├─ ✅ deploy-strategies SOURCE read → linchpin: `WriteContext.sourceTable` resuelto por
+     │      `resolvePipelineSource` en el materialiser + las 3 estrategias leen
+     │      `FROM ${sourceTable}` (append-always/new/snapshot-replace). Un upstream nativo se
+     │      hidrata; delta fuerza PG. SQL byte-idéntico hoy (sourceTable='dataset_rows').
+     └─ ⏳ el WRITE arm nativo del deploy + model-node = TIER B / contrato (2d.3+):
+            · deploy: computeRows por estrategia + brazo; snapshot_replace/append_new son
+              merge/append (Tier B, target-read por facade); solo pure-replace es Tier A.
+            · model-node: col `__source_row_key` explícita (correlación) + brazo.
+            Hasta cablearse, un flip de un output de deploy/model lanza fail-loud
+            (write-router:189) — SEGURO porque defaultMode=pg.
+
+NOTA: la suite lib/workers/pipelines/dataset-write-strategies tiene 8 fallos PRE-EXISTENTES
+en main (projection-sql `::int` casts + behavior downstream), independientes de esta
+migración — verificado idéntico en el commit limpio a9e72b4. El source-routing es neutral.
 
 2d.2 · PRIMER CANARY (Tier A replace-pura, hoja del DAG, ≤1M, sin checkpoint transient)
      └─ join → transform-snapshot → split → snapshot_replace-1er-deploy

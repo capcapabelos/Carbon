@@ -76,6 +76,7 @@ export function makeCtx(overrides: Partial<WriteContext> = {}): WriteContext {
     client: overrides.client ?? makeMockClient().client,
     targetDatasetId:   overrides.targetDatasetId   ?? 'tgt-ds',
     sourceDatasetId:   overrides.sourceDatasetId   ?? 'src-ds',
+    sourceTable:       overrides.sourceTable       ?? 'dataset_rows',
     primaryKeys:       overrides.primaryKeys       ?? [],
     transactionId:     overrides.transactionId     ?? 'txn-uuid',
     upstreamSchema,

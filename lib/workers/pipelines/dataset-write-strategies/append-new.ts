@@ -41,6 +41,7 @@ export async function apply(ctx: WriteContext): Promise<WriteResult> {
     client,
     targetDatasetId,
     sourceDatasetId,
+    sourceTable,
     primaryKeys,
     transactionId,
     upstreamSchema,
@@ -67,7 +68,7 @@ export async function apply(ctx: WriteContext): Promise<WriteResult> {
   const fullSql =
     `WITH __source__ AS (\n` +
     `  SELECT\n    ${sourceProjections}\n` +
-    `  FROM dataset_rows\n` +
+    `  FROM ${sourceTable}\n` +
     `  WHERE dataset_id = $1${sourceDeltaSql}\n` +
     `),\n` +
     `__final__ AS (\n` +

@@ -42,6 +42,7 @@ function buildCtx() {
     client: fx.client,
     targetDatasetId: TARGET_DS_ID,
     sourceDatasetId: SOURCE_DS_ID,
+    sourceTable: 'dataset_rows',
     primaryKeys: ['id'],
     transactionId: TXN_ID,
     upstreamSchema,

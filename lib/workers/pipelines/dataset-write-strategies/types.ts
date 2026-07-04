@@ -29,6 +29,13 @@ export interface WriteContext {
    *  (e.g. to merge with previous) query `dataset_rows WHERE
    *  dataset_id = $sourceDatasetId`. */
   sourceDatasetId: string;
+  /** The table the strategy must read the SOURCE from — resolved by the
+   *  materialiser through the linchpin (`resolvePipelineSource`): `dataset_rows`
+   *  (PG / delta) or a hydrated TEMP (a native source drained to this tx). The
+   *  strategy uses `FROM ${sourceTable} WHERE dataset_id = $1` for its source scan
+   *  so a native upstream reads its rows instead of a drained dataset_rows. The
+   *  TARGET read (merge/append) stays `dataset_rows` for now (Tier B → facade). */
+  sourceTable: string;
   /** User-picked primary key columns (output-side names — post-rename).
    *  Empty for modes that don't need PKs (`default`, `append_always`).
    *  For `snapshot_replace` / `append_new` the materialiser validates

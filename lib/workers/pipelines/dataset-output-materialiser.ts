@@ -33,6 +33,7 @@ import { watermarkLowerBound, windowAllowsDelta } from '@/lib/pipelines/incremen
 import { resolveStrategy } from './dataset-write-strategies';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 import { lockDatasetForWrite } from '@/lib/pipelines/dataset-build-lock';
+import { resolvePipelineSource } from '@/lib/pipelines/source-resolver';
 import { mergeUpstreamProvenance } from '@/lib/lakehouse/item-consumption';
 import type { WriteResult } from './dataset-write-strategies/types';
 import { validatePkColumns } from './dataset-write-strategies/pk-validation';
@@ -318,12 +319,20 @@ export async function materialiseDatasetOutput(
 
   const strategy = resolveStrategy(effectiveWriteMode);
   const t0 = performance.now();
-  // ── Stage 1 Fase 0 write seam — pipeline.output surface ──
-  // Route the strategy's dataset_rows write through resolveDatasetRowSink so the
-  // pipeline output is seam-covered + flippable. maxMode='pg' (writer-flags.ts)
-  // keeps this on Postgres: the iceberg-native pipeline lands in Fase 4, where the
-  // source CTE (sourceCte.ts) ALSO moves to Iceberg — flipping only the output
-  // here would split-brain — so sink.run() always takes postgres() today.
+  // LINCHPIN: route the strategy's SOURCE read through the facade (source-resolver)
+  // — PG no-op (mode=off / delta) or hydrate a native source to a temp in THIS tx —
+  // so a strategy whose upstream flipped to iceberg_native reads its rows instead of
+  // a drained dataset_rows. Delta forces PG (the ledger window is PG). The TARGET
+  // read (merge/append) stays PG for now (Tier B → facade, later).
+  const { sourceTable } = await resolvePipelineSource(
+    client, output.sourceDatasetId, workspaceId, { hasDelta: !!sourceDelta },
+  );
+  // ── Write seam — pipeline.output surface ──
+  // Route the strategy's write through resolveDatasetRowSink so the pipeline output
+  // is seam-covered + flippable. defaultMode=pg → sink.run() takes postgres() today.
+  // The iceberg arm for the deploy strategies (computeRows + facade.write) is 2d.3
+  // work (they are merge/append = Tier B); a flip resolves iceberg with no iceberg
+  // executor here → fail-loud (write-router), which is safe under defaultMode=pg.
   const sink = await resolveDatasetRowSink('pipeline.output', producedDatasetId, {
     workspaceId,
   });
@@ -333,6 +342,7 @@ export async function materialiseDatasetOutput(
         client,
         targetDatasetId: producedDatasetId,
         sourceDatasetId: output.sourceDatasetId,
+        sourceTable,
         primaryKeys,
         transactionId,
         upstreamSchema,
