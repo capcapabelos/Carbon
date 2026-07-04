@@ -137,7 +137,11 @@ export const READER_REGISTRY: Record<string, ReaderSpec> = {
   ),
   'datasets.export.legacy': spec(
     'datasets.export.legacy', 'EVENTUAL', 'low',
-    'Legacy dataset export endpoint (app/api/datasets/[id]/export/route.ts). Superseded by table-export, kept for back-compat.',
+    'Legacy dataset export endpoint (app/api/datasets/[id]/export/route.ts). Superseded by table-export, kept for back-compat. Migrado a la facade loadItemForConsumption → stream() (snapshot completo, mismo estado que browse); el filtro por-transacción legacy lo subsume la facade (lee el estado actual).',
+  ),
+  'sql-editor.query': spec(
+    'sql-editor.query', 'EVENTUAL', 'medium',
+    'User-facing SQL Editor internal mode (app/api/sql-editor/execute/route.ts). Live-SQL CTE sobre dataset_rows con JSONB operators, ejecutado en BEGIN READ ONLY. Migrado a la facade vía hydrate-to-inline-jsonb (lib/lakehouse/sql-source-hydration.ts): un dataset nativo se hidrata a jsonb_to_recordset (función PURA → válida en read-only, sin relajar el sandbox); PG queda el default no-op. El literal dataset_rows persiste como el path PG (allowlisted; sandbox a nivel DB-role).',
   ),
 };
 

@@ -46,11 +46,13 @@ const SEAM_INTERNAL = new Set<string>([
 // ── The ratchet allowlist — known remaining bypasses, by category ──
 // REMOVE an entry the moment its file is wired through the seam or migrated.
 const ALLOWLIST = new Set<string>([
-  // ── PARTIAL — seam-aware, but with a remaining PG-native read (Fase 3) ──
-  // The single-dataset reference path is wired through resolveDatasetRowSource;
-  // the multi-dataset aggregate CTE (executeQueryDataset — N dataset_id params
-  // joined in one live-SQL query) cannot be tied to a single datasetId and stays
-  // PG-native until the rich read endpoint + per-dataset Iceberg joins land.
+  // ── PARTIAL — facade-routed, `dataset_rows` literal is the PG-mode-off default ──
+  // Both the reference path (resolveDatasetRowSource) and the multi-dataset live-SQL
+  // path (executeQueryDataset) are now source-respecting: each referenced dataset
+  // resolves through the facade and, when native, its rows are hydrated to an inline
+  // `jsonb_to_recordset` CTE source (lib/lakehouse/sql-source-hydration.ts). The
+  // `FROM dataset_rows` text that keeps this file on the allowlist is only the PG
+  // no-op default emitted when a source resolves to Postgres (mode=off today).
   'app/api/dashboards/query/route.ts',
 
   // ── External service (own package; cannot import the @/lib seam) ──
@@ -90,8 +92,12 @@ const ALLOWLIST = new Set<string>([
   'lib/workers/iceberg/sync-worker.ts',
   // The parity canary diffs PG vs Iceberg — it reads both sides by design.
   'lib/lakehouse/canary.ts',
-  // The user-facing SQL editor runs arbitrary SQL; it is sandboxed at the DB-role
-  // layer, not the seam. Tracked separately.
+  // The user-facing SQL editor runs arbitrary SQL, sandboxed at the DB-role layer
+  // (BEGIN READ ONLY), not the seam. It is now source-respecting: each referenced
+  // dataset resolves through the facade and, when native, hydrates to an inline
+  // `jsonb_to_recordset` CTE source (lib/lakehouse/sql-source-hydration.ts, a pure
+  // function → valid in read-only). The `FROM dataset_rows` text that keeps this
+  // file on the allowlist is only the PG no-op default (mode=off today).
   'app/api/sql-editor/execute/route.ts',
 ]);
 

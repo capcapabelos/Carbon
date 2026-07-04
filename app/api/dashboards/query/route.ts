@@ -35,6 +35,7 @@ import { requirePermission } from '@/lib/graphs/auth';
 import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
 import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
+import { resolveSqlSource, hydratedFrom } from '@/lib/lakehouse/sql-source-hydration';
 
 // ============================================================================
 // CONFIG
@@ -348,8 +349,16 @@ async function executeQueryDataset(
       resolved.push({ userTable: table, dataset: ds });
     }
 
-    // Build CTE query
+    // Build CTE query. Resolve each referenced dataset's source through the Data
+    // Space facade (native → hydrate to inline jsonb; PG mode=off → no-op, keep
+    // dataset_rows) so an output flipped to iceberg_native isn't read as an empty
+    // dataset_rows. The hydrated `jsonb_to_recordset` source is a pure function →
+    // still runs inside the read-only pool.
     const limit = Math.min(req.limit || DEFAULT_LIMIT, MAX_LIMIT);
+    const plans = await Promise.all(
+      resolved.map(r => resolveSqlSource(r.dataset.id, 'dashboards.aggregate', null)),
+    );
+    const params: any[] = [];
     const ctes = resolved.map(({ userTable, dataset }, idx) => {
       const colExtracts = dataset.schema.map(col => {
         const cast = jsonbCast(col.type);
@@ -357,10 +366,13 @@ async function executeQueryDataset(
           ? `(data->>'${col.name}')${cast} AS "${col.name}"`
           : `data->>'${col.name}' AS "${col.name}"`;
       });
-      return `"${userTable}" AS (\n  SELECT ${colExtracts.join(', ')}\n  FROM dataset_rows\n  WHERE dataset_id = $${idx + 1}\n)`;
+      params.push(plans[idx].param);
+      const from = plans[idx].kind === 'hydrated'
+        ? hydratedFrom(params.length)
+        : `FROM dataset_rows\n  WHERE dataset_id = $${params.length}`;
+      return `"${userTable}" AS (\n  SELECT ${colExtracts.join(', ')}\n  ${from}\n)`;
     });
 
-    const paramIds = resolved.map(r => r.dataset.id);
     const withClause = `WITH ${ctes.join(',\n')}`;
 
     // Replace table references in user query and append limit
@@ -368,7 +380,7 @@ async function executeQueryDataset(
     if (!/\bLIMIT\b/i.test(userSql)) userSql += ` LIMIT ${limit}`;
 
     const finalSql = `${withClause}\n${userSql}`;
-    const { rows: resultRows, error: execErr } = await executeSql(finalSql, paramIds);
+    const { rows: resultRows, error: execErr } = await executeSql(finalSql, params);
 
     if (execErr) return { rows: [], error: execErr };
 

@@ -39,6 +39,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
+import { resolveSqlSource, hydratedFrom, type SqlSourcePlan } from '@/lib/lakehouse/sql-source-hydration';
 
 // ============================================================================
 // CONFIG
@@ -200,12 +201,12 @@ async function buildCatalog(userId: string): Promise<Map<string, DatasetCatalogE
  * with JSONB operators. For multi-table (JOINs), we use CTEs to create virtual
  * tables from each dataset, then let Postgres handle the JOIN.
  */
-function translateQuery(
+async function translateQuery(
   sql: string,
   tableNames: string[],
   catalog: Map<string, DatasetCatalogEntry>,
   limit: number,
-): { translatedSql: string; params: any[]; error?: string } {
+): Promise<{ translatedSql: string; params: any[]; error?: string }> {
 
   // Resolve all table names to datasets
   const resolved: Array<{ userTable: string; dataset: DatasetCatalogEntry }> = [];
@@ -221,14 +222,21 @@ function translateQuery(
     resolved.push({ userTable: table, dataset: ds });
   }
 
+  // Resolve each referenced dataset's SQL source through the Data Space facade
+  // (native → hydrate to inline jsonb; PG mode=off → no-op, keep dataset_rows).
+  // Parallel — independent per dataset. Throws (native > cap) bubble to POST.
+  const plans = await Promise.all(
+    resolved.map(r => resolveSqlSource(r.dataset.id, 'sql-editor.query', null)),
+  );
+
   // ── Single table: direct rewrite ──
   if (resolved.length === 1) {
     const { dataset, userTable } = resolved[0];
-    return buildSingleTableQuery(sql, userTable, dataset, limit);
+    return buildSingleTableQuery(sql, userTable, dataset, plans[0], limit);
   }
 
   // ── Multi-table: CTE approach ──
-  return buildMultiTableQuery(sql, resolved, limit);
+  return buildMultiTableQuery(sql, resolved, plans, limit);
 }
 
 /**
@@ -238,6 +246,7 @@ function buildSingleTableQuery(
   sql: string,
   userTable: string,
   dataset: DatasetCatalogEntry,
+  plan: SqlSourcePlan,
   limit: number,
 ): { translatedSql: string; params: any[] } {
 
@@ -259,18 +268,24 @@ function buildSingleTableQuery(
     return `data->>'${key}' AS ${alias}`;
   });
 
-  // CTE: create a virtual table with all columns extracted
+  // CTE: virtual table with all columns extracted. FROM resolves through the Data
+  // Space facade — `dataset_rows` for a PG source (mode=off default), or an inline
+  // `jsonb_to_recordset` for a hydrated native source (same `data`/`row_index`
+  // columns → the extracts are identical). $1 binds the dataset id or the rows JSON.
+  const from = plan.kind === 'hydrated'
+    ? hydratedFrom(1)
+    : `FROM dataset_rows
+  WHERE dataset_id = $1`;
   const cte = `WITH ${qIdent(userTable)} AS (
   SELECT row_index, ${colExtracts.join(', ')}
-  FROM dataset_rows
-  WHERE dataset_id = $1
+  ${from}
 )`;
 
   const userSql = ensureLimit(sql, limit);
 
   return {
     translatedSql: `${cte}\n${userSql}`,
-    params: [dataset.id],
+    params: [plan.param],
   };
 }
 
@@ -280,14 +295,14 @@ function buildSingleTableQuery(
 function buildMultiTableQuery(
   sql: string,
   resolved: Array<{ userTable: string; dataset: DatasetCatalogEntry }>,
+  plans: SqlSourcePlan[],
   limit: number,
 ): { translatedSql: string; params: any[] } {
 
   const ctes: string[] = [];
   const params: any[] = [];
-  let paramIdx = 1;
 
-  for (const { userTable, dataset } of resolved) {
+  resolved.forEach(({ userTable, dataset }, i) => {
     const colExtracts = (dataset.schema || []).map(col => {
       const key = sLit(col.name);
       const alias = qIdent(col.name);
@@ -301,14 +316,19 @@ function buildMultiTableQuery(
       return `data->>'${key}' AS ${alias}`;
     });
 
+    // Bind this source's param ($n) then build its FROM through the facade —
+    // `dataset_rows` for PG, inline `jsonb_to_recordset` for a hydrated native.
+    params.push(plans[i].param);
+    const from = plans[i].kind === 'hydrated'
+      ? hydratedFrom(params.length)
+      : `FROM dataset_rows
+  WHERE dataset_id = $${params.length}`;
+
     ctes.push(`${qIdent(userTable)} AS (
   SELECT row_index, ${colExtracts.join(', ')}
-  FROM dataset_rows
-  WHERE dataset_id = $${paramIdx}
+  ${from}
 )`);
-    params.push(dataset.id);
-    paramIdx++;
-  }
+  });
 
   const userSql = ensureLimit(sql, limit);
 
@@ -451,8 +471,8 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
 
-    // 3. Translate query
-    const { translatedSql, params, error: translateErr } = translateQuery(
+    // 3. Translate query (async: resolves each dataset's source via the facade)
+    const { translatedSql, params, error: translateErr } = await translateQuery(
       trimmedQuery, tableNames, catalog, limit,
     );
 

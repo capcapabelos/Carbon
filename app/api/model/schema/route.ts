@@ -4,8 +4,8 @@
  *
  * GET /api/model/schema?datasetId=xxx
  *
- * Returns column names, inferred types, and sample values by reading
- * actual dataset_rows. Handles multiple ID resolution strategies:
+ * Returns column names, inferred types, and sample values by sampling the
+ * dataset's rows. Handles multiple ID resolution strategies:
  *
  *   A) datasetId is a datasets.id              → direct lookup
  *   B) datasetId is a project_files.id         → resolve via metadata/name
@@ -17,10 +17,11 @@
  *     Clerk session JWT.
  *   - Tenant-scoped lookups on `datasets` and `project_files` run through
  *     `supabaseRLS`; Postgres RLS filters by workspace membership.
- *   - `supabaseAdmin` is retained only for `dataset_rows` /
- *     `dataset_transactions` reads. Those tables cascade tenancy through
- *     their parent dataset which we already authorized by reading it via
- *     RLS; using admin here avoids per-row JWT overhead on large previews.
+ *   - Rows are sampled/counted/previewed through the Data Space facade
+ *     (loadItemForConsumption) — Iceberg or PG fallback, unified — after the
+ *     parent dataset was authorized via RLS. Count comes from the descriptor
+ *     (datasets.row_count), so it stays correct for an iceberg_native dataset
+ *     whose dataset_rows is drained (closes the "gate inerte").
  *
  * v4 FIXES:
  *   - Removed all references to datasets.source_id (column doesn't exist)
@@ -30,10 +31,10 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import supabaseAdmin from '@/lib/db/client';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
-import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
+import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
+import type { DatasetHandle } from '@/lib/lakehouse/consumption-contract';
 
 // ─────────────────────────────────────────────────────────────────
 // Types
@@ -233,12 +234,28 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Dataset not found' }, { status: 404 });
     }
 
-    // ── Read sample rows ──
-    // At this point the dataset was fetched through RLS, so we know the caller
-    // is authorized to see it. dataset_rows cascades tenancy through the parent
-    // dataset; we use supabaseAdmin here to avoid per-row JWT overhead on the
-    // potentially-large row fetches below.
-    const sampleRows = await fetchSampleRows(resolvedDatasetId);
+    // ── Read sample rows through the Data Space facade ──
+    // The dataset was fetched through RLS, so the caller is authorized to see it.
+    // Load the item handle ONCE (sample + count + preview all read through it,
+    // Iceberg or PG fallback unified) — this closes the "gate inerte": a dataset
+    // flipped to iceberg_native (its dataset_rows drained) now infers its schema
+    // + count from the lakehouse instead of returning an empty/zeroed result. A
+    // pseudo-dataset (Strategy B6: a project_file with no backing datasets row)
+    // has no resolvable item → handle stays null → we fall back to schema
+    // metadata exactly as before.
+    let handle: DatasetHandle | null = null;
+    try {
+      handle = await loadItemForConsumption(
+        { datasetId: resolvedDatasetId },
+        'read',
+        { readerId: 'model.schema.infer', workspaceId: null },
+        { workspaceId: null },
+      );
+    } catch {
+      handle = null;
+    }
+
+    const sampleRows = handle ? await fetchSampleRows(handle) : null;
 
     if (!sampleRows || sampleRows.length === 0) {
       // Fall back to schema metadata if available
@@ -265,7 +282,8 @@ export async function GET(request: NextRequest) {
       }, { status: 404 });
     }
 
-    return buildResponse(sampleRows, dataset, resolvedDatasetId, includeRows, isPaginated ? { page, pageSize } : null);
+    // sampleRows is non-null here ⇒ it came from the handle ⇒ handle is non-null.
+    return buildResponse(sampleRows, dataset, handle!, includeRows, isPaginated ? { page, pageSize } : null);
 
   } catch (err: any) {
     console.error('[Schema API] Error:', err);
@@ -281,48 +299,15 @@ export async function GET(request: NextRequest) {
 // ─────────────────────────────────────────────────────────────────
 
 /**
- * Fetch sample rows from dataset_rows.
- * Tries with latest transaction first, then without.
- *
- * Uses supabaseAdmin: tenancy for these rows is already enforced by the
- * parent-dataset visibility check (see GET handler comment).
+ * Sample the dataset's current rows through the Data Space facade handle
+ * (Iceberg or PG fallback, unified). 25 rows is enough to infer column types +
+ * sample values. Returns `{ data }[]` shaped like the old dataset_rows read so
+ * the caller (buildResponse) stays unchanged.
  */
-async function fetchSampleRows(datasetId: string): Promise<{ data: any }[] | null> {
-  // Get latest transaction
-  const { data: latestTx } = await supabaseAdmin
-    .from('dataset_transactions')
-    .select('id')
-    .eq('dataset_id', datasetId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  const __src = await resolveDatasetRowSource('model.schema.infer', datasetId, { workspaceId: null });
-
-  // Try with transaction
-  if (latestTx) {
-    const { data: rows } = await __src.run({
-      postgres: () => supabaseAdmin
-        .from('dataset_rows')
-        .select('data')
-        .eq('dataset_id', datasetId)
-        .eq('transaction_id', latestTx.id)
-        .limit(25),
-    });
-
-    if (rows && rows.length > 0) return rows;
-  }
-
-  // Try without transaction filter
-  const { data: rows } = await __src.run({
-    postgres: () => supabaseAdmin
-      .from('dataset_rows')
-      .select('data')
-      .eq('dataset_id', datasetId)
-      .limit(25),
-  });
-
-  return rows && rows.length > 0 ? rows : null;
+async function fetchSampleRows(handle: DatasetHandle): Promise<{ data: any }[] | null> {
+  const page = await handle.read({ limit: 25 });
+  if (page.rows.length === 0) return null;
+  return page.rows.map((r) => ({ data: r }));
 }
 
 /**
@@ -336,7 +321,7 @@ async function fetchSampleRows(datasetId: string): Promise<{ data: any }[] | nul
 async function buildResponse(
   sampleRows: { data: any }[],
   dataset: DatasetRecord,
-  resolvedDatasetId: string,
+  handle: DatasetHandle,
   includeRows: boolean = false,
   pagination: { page: number; pageSize: number } | null = null,
 ) {
@@ -389,17 +374,12 @@ async function buildResponse(
     return a.name.localeCompare(b.name);
   });
 
-  // Get total row count
+  // Total row count = datasets.row_count, carried on the handle descriptor (the
+  // platform-canonical count, maintained by both the PG and native write paths).
+  // Reading it from the descriptor — not COUNT(*) over dataset_rows — is what
+  // keeps the count correct for an iceberg_native dataset (drained dataset_rows).
   let rowCount = sampleRows.length;
-  const __src = await resolveDatasetRowSource('model.schema.infer', resolvedDatasetId, { workspaceId: null });
-  const countRes = await __src.run({
-    postgres: () => supabaseAdmin
-      .from('dataset_rows')
-      .select('id', { count: 'exact', head: true })
-      .eq('dataset_id', resolvedDatasetId),
-  });
-
-  if (countRes.count != null) rowCount = countRes.count;
+  if (handle.rowCount != null) rowCount = handle.rowCount;
 
   // ── If includeRows=true, fetch the requested rows for preview ──
   // Two modes:
@@ -412,31 +392,19 @@ async function buildResponse(
   if (includeRows) {
     if (pagination) {
       const { page, pageSize } = pagination;
-      // Fetch pageSize + 1 to detect hasMore without an extra count query
-      const { data: pageRows } = await __src.run({
-        postgres: () => supabaseAdmin
-          .from('dataset_rows')
-          .select('data')
-          .eq('dataset_id', resolvedDatasetId)
-          .order('row_index', { ascending: true })
-          .range(page * pageSize, (page + 1) * pageSize),
-      });
-      const sliced = (pageRows || []).slice(0, pageSize);
-      rows = sliced.map(r => r.data || {});
-      hasMore = (pageRows || []).length > pageSize;
+      // Fetch pageSize + 1 (positional offset, contract v1.1) to detect hasMore
+      // without an extra count query. The facade rows ARE the data objects
+      // (identity stripped), so no `.data` unwrap.
+      const p = await handle.read({ offset: page * pageSize, limit: pageSize + 1 });
+      rows = p.rows.slice(0, pageSize) as Record<string, any>[];
+      hasMore = p.rows.length > pageSize;
     } else {
-      const { data: allRows } = await __src.run({
-        postgres: () => supabaseAdmin
-          .from('dataset_rows')
-          .select('data')
-          .eq('dataset_id', resolvedDatasetId)
-          .order('created_at', { ascending: true })
-          .limit(500), // Safety cap (legacy back-compat)
-      });
-
-      if (allRows && allRows.length > 0) {
-        rows = allRows.map(r => r.data || {});
-        // Don't shadow rowCount here — preserve the real total from countRes
+      // Legacy back-compat: up to 500 rows, ordered by row_index (the canonical
+      // order) rather than the incidental created_at the old PG path used.
+      const p = await handle.read({ limit: 500 });
+      if (p.rows.length > 0) {
+        rows = p.rows as Record<string, any>[];
+        // Don't shadow rowCount here — preserve the real total from the descriptor.
       }
     }
   }

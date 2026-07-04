@@ -1,22 +1,22 @@
 // app/api/datasets/[id]/export/route.ts
 //
 // GET /api/datasets/{id}/export
-//   → text/csv attachment of the dataset's latest-transaction rows.
+//   → text/csv attachment of the dataset's current rows.
 //
 // Auth: Clerk session via requirePermission('view'). The `datasets` row is
-// read RLS-scoped (tenancy); the `dataset_rows` are then read via
-// supabaseAdmin — tenancy is already enforced by the parent-dataset
-// visibility check above, the same split /api/model/schema uses. Column
-// order follows `datasets.schema` when present, else the union of row keys.
-// Buffered via papaparse (RFC-4180 quoting) — fine for the dataset scale
+// read RLS-scoped (tenancy); the rows are then read through the Data Space
+// facade (loadItemForConsumption) — tenancy is already enforced by the
+// parent-dataset visibility check above. The facade unifies Iceberg + the
+// Postgres fallback and reads the current table state (same rows as browse).
+// Column order follows `datasets.schema` when present, else the union of row
+// keys. Buffered via papaparse (RFC-4180 quoting) — fine for the dataset scale
 // here; revisit with a ReadableStream if row counts explode.
 
 import { NextRequest, NextResponse } from 'next/server';
 import Papa from 'papaparse';
-import supabaseAdmin from '@/lib/db/client';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
-import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
+import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
 
 export const runtime = 'nodejs';
 
@@ -56,29 +56,29 @@ export async function GET(
     return NextResponse.json({ error: 'dataset_not_found' }, { status: 404 });
   }
 
-  // Latest transaction = current snapshot (mirrors /api/model/schema).
-  const { data: latestTx } = await supabaseAdmin
-    .from('dataset_transactions')
-    .select('id')
-    .eq('dataset_id', datasetId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle<{ id: string }>();
-
-  let rowsQuery = supabaseAdmin
-    .from('dataset_rows')
-    .select('data')
-    .eq('dataset_id', datasetId)
-    .order('row_index', { ascending: true });
-  if (latestTx) rowsQuery = rowsQuery.eq('transaction_id', latestTx.id);
-
-  const __src = await resolveDatasetRowSource('datasets.export.legacy', datasetId, { workspaceId: null });
-  const { data: rows, error: rowsErr } = await __src.run({ postgres: () => rowsQuery });
-  if (rowsErr) {
-    return NextResponse.json({ error: 'rows_read_failed', message: rowsErr.message }, { status: 500 });
+  // Read the dataset's current rows through the Data Space facade
+  // (loadItemForConsumption): a single call unifies the Iceberg path and the
+  // Postgres fallback — the `datasets.export.legacy` seam + the freshness gate
+  // live inside the handle. It reads the current table state (the same rows the
+  // browse hub surfaces, ordered by row_index), so a dataset flipped to
+  // iceberg_native — its dataset_rows drained — still exports its rows instead of
+  // an empty file. Buffered in memory, matching this endpoint's existing
+  // papaparse buffering (revisit with a streaming writer if row counts explode).
+  const dataRows: Record<string, unknown>[] = [];
+  try {
+    const handle = await loadItemForConsumption(
+      { datasetId },
+      'stream',
+      { readerId: 'datasets.export.legacy', workspaceId: null },
+      { workspaceId: null },
+    );
+    for await (const row of handle.stream()) {
+      dataRows.push(row as Record<string, unknown>);
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ error: 'rows_read_failed', message }, { status: 500 });
   }
-
-  const dataRows = (rows ?? []).map((r) => (r.data ?? {}) as Record<string, unknown>);
 
   // Column order: prefer datasets.schema; else the union of row keys in
   // first-seen order. Either way, append any data key the header missed so

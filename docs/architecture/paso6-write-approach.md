@@ -56,11 +56,11 @@ Igual que el linchpin READ tuvo que rutarse antes de que el pipeline pudiera fli
 | 1 | **`objects_resolved` / objects grid** | ✅ **RESUELTO** — la vista ya NO hace `LEFT JOIN dataset_rows`; lee `objects.base_properties` denormalizado (Track A de objects.sync, mig. `20261228`). Seguro para datasets nativos, sin migración. |
 | 2 | **ledger de delta** (`pipeline_build_transactions`) | ✅ **RESUELTO** — storage-agnostic (solo metadata txn/committed_at). El downstream delta corre en cualquier substrato. |
 | 3 | **downstream pipelines** leyendo el output | ✅ **RESUELTO** — el linchpin (`source-resolver`) hidrata un source nativo. (native→native es un perf cliff, optimización de Fase 4, no bloqueo.) |
-| 4 | **readers analytics** — "gate inerte" (llaman al seam pero hardcodean `FROM dataset_rows`, ignoran el `source`) | 🟡 **EN CURSO (2c)** — ✅ `graph.kuzu` (todos los reads → facade) · ✅ `dashboards.aggregate` REFERENCE (native → facade + agg en memoria) migrados 2026-07-03. Pendientes: `dashboards.aggregate` QUERY multi-CTE (Fase 3) · `sql-editor` (media, allowlisted) · `datasets.export.legacy` / `model.schema.infer` (baja). |
+| 4 | **readers analytics** — "gate inerte" (llaman al seam pero hardcodean `FROM dataset_rows`, ignoran el `source`) | ✅ **CERRADO (2c, 2026-07-04)** — `graph.kuzu` + `dashboards.aggregate` REFERENCE (2026-07-03) · `datasets.export.legacy` + `model.schema.infer` (facade read/stream, 2026-07-04) · `sql-editor` + `dashboards.aggregate` QUERY (live-SQL → **hydrate-to-inline-jsonb**, 2026-07-04). Ningún reader analytics lee ya un `dataset_rows` drenado. |
 
-> **Reorientación:** el gate más temido (objects grid) **ya era seguro**. El 2c real = readers analytics; los de **alta prioridad (kuzu + dashboards-reference) YA migrados**. Nota de implementación: kuzu lee filas a memoria → `handle.read()` directo (sin temp); dashboards-reference native → `stream()` + agregación en memoria (cap defensivo; la agregación pushdown a Iceberg es un enriquecimiento posterior del contrato). Los CTE-readers que ejecutan SQL sobre las filas (dashboards QUERY, sql-editor) necesitarán el `hydrate-to-temp` en tx read-write → Fase 3.
+> **Reorientación:** el gate más temido (objects grid) **ya era seguro**. El 2c real = readers analytics, **todos migrados**. Notas de implementación: kuzu lee filas a memoria → `handle.read()` directo; dashboards-reference native → `stream()` + agregación en memoria; `datasets.export.legacy` → `stream()`; `model.schema.infer` → `read()` + descriptor `rowCount`. Los CTE-readers de SQL ARBITRARIO (dashboards QUERY, sql-editor) NO caben en un `read()` estructurado → **hydrate-to-inline-jsonb** (`lib/lakehouse/sql-source-hydration.ts`): un dataset nativo se hidrata a `jsonb_to_recordset` (función pura → corre en `BEGIN READ ONLY`, sin `CREATE TEMP TABLE` ni relajar el sandbox — mejor que la "hydrate-to-temp read-write" que se temía en Fase 3). Hermano interactivo del linchpin `source-resolver.ts` (que sí usa temp read-write porque el pipeline compute ya es read-write).
 
-> ⚠️ **NO flipear `pipeline.output` antes de migrar los readers analytics** — "seam-wired" ≠ "source-respecting" (el gate inerte). El sweep sistemático sobre-estimó la cobertura por conflar ambos.
+> ✅ **`pipeline.output` YA puede flipear GLOBAL limpio** — todos los readers analytics son source-respecting (facade-routed). Ya no queda el gate inerte; el sweep original sí sobre-estimó cobertura conflando "seam-wired" con "source-respecting", pero eso está cerrado.
 
 ---
 
@@ -68,7 +68,7 @@ Igual que el linchpin READ tuvo que rutarse antes de que el pipeline pudiera fli
 
 - **2a — Quick win: `manual.table` → nativo** ✅ (2026-07-03). Flip `defaultMode pg→iceberg_native`. La ruta ya escribía nativo en sink iceberg (`writeIcebergNativeSnapshot` replace post-commit); su consumidor primario (pipelines vía el source-resolver del linchpin) maneja el source nativo. Reversible + pinnable por dataset.
 - **2b — Fase D (gobernanza), paralelo, barato** ✅ (2026-07-03). `mergeUpstreamProvenance` cableado en los chokepoints de derivación (`createOutputDataset` del pipeline output + `createTransformOutputDataset` + `createJoinOutputDataset`) → el output hereda la procedencia del source (counterparty/edc/upstream lineage) en vez de solo `source_dataset_id`. La gobernanza deja de evaporarse en la derivación.
-- **2c — El GATE real (readers analytics, auditado):** los couplings de miedo (objects_resolved, ledger, downstream) ya están resueltos. **Alta prioridad ✅ migrados (2026-07-03):** `graph.kuzu` (todos los reads → `kuzuFacadeRead`; IR filters mapeados) + `dashboards.aggregate` REFERENCE (native → facade `stream()` + `aggregateInMemory`). **Pendientes:** `dashboards.aggregate` QUERY multi-CTE (Fase 3, hydrate-to-temp read-write) · `sql-editor` (media, allowlisted) · `datasets.export.legacy` / `model.schema.infer` (baja). Prerequisito de flipear `pipeline.output`: cerrar estos pendientes (o canary por-dataset evitándolos).
+- **2c — El GATE real (readers analytics) ✅ CERRADO (2026-07-04):** los couplings de miedo (objects_resolved, ledger, downstream) ya estaban resueltos. Migrados: `graph.kuzu` (`kuzuFacadeRead`) + `dashboards.aggregate` REFERENCE (native → `stream()` + `aggregateInMemory`) (2026-07-03); `datasets.export.legacy` + `model.schema.infer` (facade `read`/`stream` + descriptor `rowCount`); `sql-editor` + `dashboards.aggregate` QUERY (live-SQL → **hydrate-to-inline-jsonb**, `lib/lakehouse/sql-source-hydration.ts`) (2026-07-04). **Prerequisito de flipear `pipeline.output` = SATISFECHO** — todos los readers analytics son source-respecting; ya no hace falta canary por-dataset evitándolos.
 - **2d — `pipeline.output` nativo (el proyecto grande, tras 2c):** re-arquitectura escalonada compute (PG) → `facade.write({replace})` → ml-runner → Iceberg. **Replace-first** (ml-runner posee row_index; transform/join/split/pure-replace mapean limpio; diferir append + merge-preservante). Requiere: write-intent ledger (atomicidad: compute+write dejan de ser una tx), lectura del target por la facade en los merges, delta ledger storage-aware, pairing all-or-nothing por capa. Canary por dataset.
 - **2e — Diferido a Karma:** `ingest.stream` (staging-append: buffer batches → un snapshot en commit) · `row.edit` (point-DELETE: sin primitiva Iceberg → merge-on-read delete / mutations-as-log). Clamp PG, documentado. **No** forzar Iceberg.
 
@@ -79,12 +79,13 @@ Igual que el linchpin READ tuvo que rutarse antes de que el pipeline pudiera fli
 ```
 HECHO   ├─ Tier 1 (sync/cdc/ingest.api) nativo
         ├─ 2a manual.table → nativo (flip)
-        └─ 2b Fase D (propagación de gobernanza en los chokepoints)
+        ├─ 2b Fase D (propagación de gobernanza en los chokepoints)
+        └─ 2c readers analytics → facade (kuzu, dashboards ref+QUERY, export.legacy,
+                 schema.infer, sql-editor) — el GATE cerrado; ya no hay gate inerte
 
 SIGUIENTE
-        └─ 2c objects_resolved / model.objects.grid  ← el GATE (reader work)
-                 │  desbloquea ↓
         └─ 2d pipeline.output nativo (replace-first, write-intent ledger, target-read por facade)
+                 · camino PLANO: todos los readers son source-respecting
 
 DIFERIDO (Karma)
         ├─ 2e ingest.stream (staging-append)
