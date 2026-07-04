@@ -176,11 +176,16 @@ DIFERIDO / FASE 5
 
 ---
 
-## 9. Decisiones abiertas (con recomendación)
+## 9. Decisiones
+
+**TOMADAS (2026-07-04):**
+- ✅ **Delta nativo = (c) full-rebuild-first.** Un output nativo se regenera entero (replace); el incremental nativo se difiere a 2d.3 (opción (a), metadata txn nativa). Encaja con replace-first. Nunca (b) mixed-mode.
+- ✅ **Arranque = SOLO P0 primero.** Implementar + verificar los 5 prerrequisitos bloqueantes (§3) ANTES de tocar `maxMode` o el motor. El flip real (2d.1+) es una tanda posterior, sobre terreno seguro.
+
+**Abiertas (para cuando lleguemos ahí):**
 
 | Decisión | Opciones | Recomendación |
 |---|---|---|
-| **Delta nativo** | (a) metadata txn nativa + read filtrado · (b) clamp PG (mixed-mode) · (c) full-rebuild-first | **(c) para arrancar** (replace-first ya lo implica), **(a) para 2d.3**. Nunca (b). |
 | **Compute→stream** | cursor PG (`FETCH`) vs materializar a temp vs SELECT completo a memoria | **Cursor PG** (memory-bounded, como el stream de la facade); evita drenar a memoria y no necesita temp. |
 | **Merge-preservante** | leer target por facade + merge en Node vs primitiva merge en ml-runner | **Leer por facade + merge en el productor** (reusa la lógica SQL existente traducida); una primitiva ml-runner es optimización posterior. |
 | **`schema-reconcile` nativo** | UPDATE in-place (imposible en Iceberg) vs poda en el compute vs replace lo obvia | En **replace** el re-write limpia solo (obvia el prune). En **append-preservante** hay que podar las claves stale en el merge del productor. |
