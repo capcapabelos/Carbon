@@ -24,7 +24,7 @@ import type { DataExpectation } from '@/lib/pipelines/dataExpectations';
 import { compileConditionValue } from '@/lib/pipelines/compilers/split';
 import { ProblemReportError } from '@/lib/pipelines/problems';
 import { sourceProjection } from '../../dataset-write-strategies/projection-sql';
-import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
+import { resolveExpectationSource } from './_shared';
 
 interface CountRow {
   total_rows: number;
@@ -62,21 +62,18 @@ export async function checkRowLevel(
   }
 
   const projection = ctx.outputSchema.map(sourceProjection).join(',\n    ');
+  const { from, param } = await resolveExpectationSource(ctx.datasetId);
   const sql =
     `WITH __rows AS (\n` +
     `  SELECT ${projection}\n` +
-    `  FROM dataset_rows\n` +
-    `  WHERE dataset_id = $1\n` +
+    `  ${from}\n` +
     `)\n` +
     `SELECT\n` +
     `  COUNT(*)::int AS total_rows,\n` +
     `  COUNT(*) FILTER (WHERE (${predicate}) IS NOT TRUE)::int AS violations\n` +
     `FROM __rows`;
 
-  const __src = await resolveDatasetRowSource('pipeline.expectations', ctx.datasetId, { workspaceId: null });
-  const rows = await __src.run({
-    postgres: () => ctx.query<CountRow>(sql, [ctx.datasetId]),
-  });
+  const rows = await ctx.query<CountRow>(sql, [param]);
   const row = rows[0] ?? { total_rows: 0, violations: 0 };
   const metrics = { totalRows: row.total_rows, violations: row.violations };
 

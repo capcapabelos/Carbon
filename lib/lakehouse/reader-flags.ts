@@ -133,7 +133,7 @@ export const READER_REGISTRY: Record<string, ReaderSpec> = {
   ),
   'pipeline.expectations': spec(
     'pipeline.expectations', 'EVENTUAL', 'medium',
-    'Pipeline data-quality expectation checks (lib/workers/pipelines/expectations/checks/*). Background validation during deploy.',
+    'Pipeline data-quality expectation checks (lib/workers/pipelines/expectations/checks/*). Background validation during deploy. Source-respecting (P0.1): las checks resuelven la fuente por resolveSqlSource (hydrate-to-inline-jsonb) en _shared.resolveExpectationSource → PG hoy vía ctx.query (read-your-writes), un output nativo hidrata la snapshot; no valida en falso sobre dataset_rows drenado.',
   ),
   'datasets.export.legacy': spec(
     'datasets.export.legacy', 'EVENTUAL', 'low',

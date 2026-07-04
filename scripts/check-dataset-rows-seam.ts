@@ -109,6 +109,15 @@ const ALLOWLIST = new Set<string>([
   // function → valid in read-only). The `FROM dataset_rows` text that keeps this
   // file on the allowlist is only the PG no-op default (mode=off today).
   'app/api/sql-editor/execute/route.ts',
+
+  // pipeline.expectations validators build their aggregation SQL (COUNT FILTER /
+  // GROUP BY / compiled predicates) over the freshly-produced output. The source
+  // is facade-routed via resolveSqlSource (hydrate-to-inline-jsonb when native,
+  // like sql-editor/dashboards-QUERY); the `FROM dataset_rows` literal here is only
+  // the PG-default clause resolveExpectationSource returns (mode=off today). The
+  // per-check files (rowCount/primaryKey/rowLevel) carry no literal — they consume
+  // this clause — so only this builder is catalogued.
+  'lib/workers/pipelines/expectations/checks/_shared.ts',
 ]);
 
 // ── The count ratchet — access-level hardening over the file-level exemptions ──
@@ -154,9 +163,6 @@ const EXEMPT_BASELINE: Record<string, number> = {
   'lib/workers/pipelines/dataset-write-strategies/append-new.ts': 4,
   'lib/workers/pipelines/dataset-write-strategies/snapshot-replace.ts': 4,
   'lib/workers/pipelines/expectations/checks/_shared.ts': 1,
-  'lib/workers/pipelines/expectations/checks/primaryKey.ts': 1,
-  'lib/workers/pipelines/expectations/checks/rowCount.ts': 1,
-  'lib/workers/pipelines/expectations/checks/rowLevel.ts': 1,
   'lib/workers/pipelines/model-node-materialiser.ts': 2,
   'lib/workers/pipelines/schema-reconcile.ts': 2,
   'lib/workers/polling/dataset-writer.ts': 9,

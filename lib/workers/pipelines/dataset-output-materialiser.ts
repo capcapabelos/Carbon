@@ -32,6 +32,7 @@ import type { ReadMode } from '@/lib/pipelines/readMode';
 import { watermarkLowerBound, windowAllowsDelta } from '@/lib/pipelines/incremental';
 import { resolveStrategy } from './dataset-write-strategies';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
+import { lockDatasetForWrite } from '@/lib/pipelines/dataset-build-lock';
 import { mergeUpstreamProvenance } from '@/lib/lakehouse/item-consumption';
 import type { WriteResult } from './dataset-write-strategies/types';
 import { validatePkColumns } from './dataset-write-strategies/pk-validation';
@@ -255,6 +256,13 @@ export async function materialiseDatasetOutput(
       [pipelineProjectId, producedDatasetId],
     );
   }
+
+  // Serialize concurrent builds writing THIS produced dataset (P0.4). Xact-scoped
+  // advisory lock → released on COMMIT/ROLLBACK. Acquired before the delta read +
+  // strategy DELETE/INSERT so the whole write critical section is serialized. One
+  // lock per output tx → deadlock-free. Today the atomic write masks the missing
+  // lock; the native external write (2d.1) won't, and append-from-max needs it.
+  await lockDatasetForWrite(client, producedDatasetId);
 
   // 5. Refresh schema on the dataset row. The caller's SAVEPOINT
   //    rolls this back along with the row-write below if anything

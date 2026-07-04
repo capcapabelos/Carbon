@@ -24,7 +24,7 @@ import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
 import { pkSelectList, pkIdentList } from '../../dataset-write-strategies/projection-sql';
 import type { ExpectationContext, ExpectationOutcome } from '../types';
 import type { DataExpectation } from '@/lib/pipelines/dataExpectations';
-import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
+import { resolveExpectationSource } from './_shared';
 
 interface CountRow {
   total_rows: number;
@@ -71,11 +71,11 @@ export async function checkPrimaryKey(
   const pkExtract = pkSelectList(pkCols);
   const pkIdents = pkIdentList(pkCols);
 
+  const { from, param } = await resolveExpectationSource(ctx.datasetId);
   const sql =
     `WITH __rows AS (\n` +
     `  SELECT data, ${pkExtract}\n` +
-    `  FROM dataset_rows\n` +
-    `  WHERE dataset_id = $1\n` +
+    `  ${from}\n` +
     `),\n` +
     `__dups AS (\n` +
     `  SELECT COUNT(*)::int AS c\n` +
@@ -90,10 +90,7 @@ export async function checkPrimaryKey(
     `  (SELECT COUNT(*)::int FROM __dups) AS dup_groups,\n` +
     `  (SELECT COALESCE(SUM(c - 1), 0)::int FROM __dups) AS dup_excess`;
 
-  const __src = await resolveDatasetRowSource('pipeline.expectations', ctx.datasetId, { workspaceId: null });
-  const rows = await __src.run({
-    postgres: () => ctx.query<CountRow>(sql, [ctx.datasetId]),
-  });
+  const rows = await ctx.query<CountRow>(sql, [param]);
   const row = rows[0] ?? { total_rows: 0, null_rows: 0, dup_groups: 0, dup_excess: 0 };
 
   const metrics = {

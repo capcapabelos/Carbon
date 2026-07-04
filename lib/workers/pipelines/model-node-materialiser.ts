@@ -42,6 +42,7 @@ import {
 } from '@/lib/ml/inference/predictionOutput';
 import { createDatasetArtifact } from './dataset-output-materialiser';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
+import { lockDatasetForWrite } from '@/lib/pipelines/dataset-build-lock';
 
 interface SchemaColumn {
   name: string;
@@ -303,6 +304,10 @@ async function ensureProducedDataset(args: EnsureArgs): Promise<string> {
       [modelNode.producedDatasetId, workspaceId],
     );
     if (exists.rows[0]) {
+      // Serialize concurrent builds writing this produced dataset (P0.4), BEFORE
+      // the truncate-on-reuse DELETE — the lock covers the DELETE + the caller's
+      // subsequent INSERT loop (same xact). One lock per model tx → deadlock-free.
+      await lockDatasetForWrite(client, modelNode.producedDatasetId);
       // ── Stage 1 Fase 0 write seam — pipeline.output (truncate-on-reuse) ──
       const reuseSink = await resolveDatasetRowSink('pipeline.output', modelNode.producedDatasetId, {
         workspaceId,
@@ -337,5 +342,8 @@ async function ensureProducedDataset(args: EnsureArgs): Promise<string> {
     },
     schema: outputSchema,
   });
+  // Fresh dataset (no rows to truncate); lock it so the caller's INSERT loop is
+  // serialized against a concurrent build of the same id (P0.4).
+  await lockDatasetForWrite(client, datasetId);
   return datasetId;
 }

@@ -7,7 +7,32 @@
 
 import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
 import type { ExpectationContext } from '../types';
-import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
+import { resolveSqlSource, hydratedFrom } from '@/lib/lakehouse/sql-source-hydration';
+
+/**
+ * Resolve the produced dataset's rows as a SQL SOURCE for an expectation query,
+ * through the Data Space facade. Two shapes, both consumed via `ctx.query`:
+ *   · PG (mode=off today) → the `dataset_rows` clause on the tx client →
+ *     read-your-writes on the JUST-written output (expectations run inside the
+ *     materialise tx, before COMMIT).
+ *   · Native (Iceberg, when the output flips in 2d.1) → the snapshot rows are
+ *     hydrated to an inline `jsonb_to_recordset` source (the same hydrate-to-
+ *     inline-jsonb primitive as sql-editor / dashboards-QUERY, a pure function),
+ *     so the aggregation SQL (COUNT FILTER / GROUP BY / compiled predicates) runs
+ *     UNCHANGED. Closes the "gate inerte": a native output isn't validated against
+ *     a drained dataset_rows (0 rows → checks pass in false).
+ * The FROM clause consumes exactly `$1`; bind the returned `param` as the only
+ * parameter. EVENTUAL freshness (the just-written snapshot IS the latest → never
+ * falls back to a drained PG).
+ */
+export async function resolveExpectationSource(
+  datasetId: string,
+): Promise<{ from: string; param: string }> {
+  const src = await resolveSqlSource(datasetId, 'pipeline.expectations', null);
+  return src.kind === 'hydrated'
+    ? { from: hydratedFrom(1), param: src.param }
+    : { from: 'FROM dataset_rows WHERE dataset_id = $1', param: src.param };
+}
 
 /** Picked columns that don't exist in the produced output schema — a
  *  config error surfaced as a failure so the user re-points the pick. */
@@ -39,13 +64,11 @@ export async function countByColumnPredicate(
     const keyExpr = `(data->>'${name.replace(/'/g, "''")}')`;
     return `COUNT(*) FILTER (WHERE ${predicate(keyExpr)})::int AS hit_${i}`;
   });
+  const { from, param } = await resolveExpectationSource(ctx.datasetId);
   const sql =
     `SELECT ${selects.join(', ')}, COUNT(*)::int AS total\n` +
-    `FROM dataset_rows WHERE dataset_id = $1`;
-  const __src = await resolveDatasetRowSource('pipeline.expectations', ctx.datasetId, { workspaceId: null });
-  const rows = await __src.run({
-    postgres: () => ctx.query<Record<string, number>>(sql, [ctx.datasetId]),
-  });
+    from;
+  const rows = await ctx.query<Record<string, number>>(sql, [param]);
   const row = rows[0] ?? {};
   const offenders = columns
     .map((name, i) => ({ name, count: row[`hit_${i}`] ?? 0 }))

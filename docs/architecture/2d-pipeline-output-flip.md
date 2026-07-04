@@ -57,10 +57,10 @@ Los tres aterrizan en `dataset_rows`. El object-type output (`object-type-output
 
 Ninguno de estos es "el flip"; son los huecos que la auditoría destapó y que harían fallar en silencio un output nativo. **Cerrarlos ANTES de dar un ejecutor iceberg a `pipeline.output`:**
 
-- **P0.1 — `pipeline.expectations` source-respecting.** ⏳ PENDIENTE. Hoy NO-EXEC → un output nativo se validaría con 0 filas (rowCount/primaryKey pasan en falso). Corre justo tras el write (`dataset-output-materialiser.ts:414`). Fix: darle ejecutor iceberg (leer el output por la facade) o correr las expectations en ml-runner. Ficheros: `expectations/checks/_shared.ts:44`, `rowCount.ts:33`, `primaryKey.ts:77`.
+- **P0.1 — `pipeline.expectations` source-respecting.** ✅ HECHO (2026-07-04). Las 4 checks (rowCount, primaryKey, rowLevel, value/floats vía `_shared`) resuelven la fuente por `resolveSqlSource` + `hydratedFrom` (el mismo **hydrate-to-inline-jsonb** de sql-editor/dashboards-QUERY, en `_shared.resolveExpectationSource`). Hoy PG vía `ctx.query` (read-your-writes en la tx del materialise); un output nativo hidrata la snapshot a `jsonb_to_recordset` y la agregación (COUNT FILTER / GROUP BY / predicados compilados) corre idéntica → ya NO valida en falso sobre un `dataset_rows` drenado.
 - **P0.2 — Rutar el source read de model-node por el linchpin.** ✅ HECHO (2026-07-04). `model-node-materialiser.ts` ya resuelve su upstream por `resolvePipelineSource` (`FROM ${sourceTable}`) como transform/join/split/runtime → PG no-op hoy, hidrata nativo mañana.
 - **P0.3 — Cerrar la fuga de transform-paths por el seam.** ✅ HECHO (2026-07-04). Los 4 INSERT (`transformPaths.ts` transform/join/split + `runtime.ts`) rutados por `resolveDatasetRowSink('pipeline.output').run({postgres})` → seam-aware + flippable (PG clamp hoy). El split (dual-target) lanza si una rama se flipea antes de 2d.1.
-- **P0.4 — Serialización por dataset producido.** ⏳ PENDIENTE. No existe (M2). Introducir un **advisory lock** (`pg_advisory_xact_lock(hashtext(datasetId))`) o `FOR UPDATE` sobre la fila `datasets` del output al inicio del materialise, en deploy Y en Apply. Prerrequisito del append-desde-max no atómico.
+- **P0.4 — Serialización por dataset producido.** ✅ HECHO (2026-07-04). `lib/pipelines/dataset-build-lock.ts` (`lockDatasetForWrite` / `lockDatasetsForWrite`) = `pg_advisory_xact_lock(ns, hashtext(id))` xact-scoped, cableado en los 5 sitios de write: deploy dataset-output (antes del delta-read + strategy), model-node (dentro de `ensureProducedDataset`, antes del DELETE-on-reuse + tras el mint), y las 3 applies (transform/join = 1 lock; split = 2 en orden ordenado). **Deadlock-free por construcción** (≤1 lock por tx; split ordena). Runtime legacy exento (fresh-dataset-per-run, uncontended).
 - **P0.5 — Ratchet a access-level.** ✅ HECHO (2026-07-04). `check-dataset-rows-seam.ts` gana un **count-ratchet**: pinnea el nº de accesos crudos de CADA fichero exento (allowlist ∪ seam-aware, 43 ficheros) y falla si SUBE (un nuevo bypass colado en un fichero ya exento — el blindspot file-level de M5). Regenerar el mapa: `SEAM_BASELINE_REPORT=1 npm run check:dataset-rows-seam`.
 
 ---
@@ -147,12 +147,14 @@ El `deltaPredicate` (`incremental.ts:70-83`) filtra `transaction_id IN (SELECT �
 ## 8. Secuenciación por fases
 
 ```
-P0 · PRERREQUISITOS (source-respecting + serialización)   ← BLOQUEANTE, antes de tocar maxMode
-     ├─ P0.1 pipeline.expectations → ejecutor iceberg / gate     ⏳ PENDIENTE
-     ├─ P0.2 model-node source read → linchpin                    ✅ 2026-07-04
-     ├─ P0.3 transform-paths WRITE → resolveDatasetRowSink        ✅ 2026-07-04
-     ├─ P0.4 advisory-lock por dataset producido (deploy + Apply) ⏳ PENDIENTE
-     └─ P0.5 ratchet access-level (count-ratchet)                 ✅ 2026-07-04
+P0 · PRERREQUISITOS ✅ COMPLETO (2026-07-04) — source-respecting + serialización
+     ├─ P0.1 pipeline.expectations → hydrate-to-inline-jsonb      ✅
+     ├─ P0.2 model-node source read → linchpin                    ✅
+     ├─ P0.3 transform-paths WRITE → resolveDatasetRowSink        ✅
+     ├─ P0.4 advisory-lock por dataset producido (deploy + Apply) ✅
+     └─ P0.5 ratchet access-level (count-ratchet)                 ✅
+     ⇒ terreno listo para 2d.1 (el motor). Ya NINGÚN reader/writer de pipeline
+       lee/valida un dataset_rows drenado; los builds por dataset están serializados.
 
 2d.1 · MOTOR DEL PRODUCTOR (romper el WITH…INSERT)
      ├─ compute PG → AsyncIterable<Row> (materializar a cursor, sin INSERT)

@@ -34,6 +34,7 @@ import {
 } from './sourceCte';
 import { resolvePipelineSource } from './source-resolver';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
+import { lockDatasetForWrite, lockDatasetsForWrite } from './dataset-build-lock';
 import { mergeUpstreamProvenance } from '@/lib/lakehouse/item-consumption';
 import type { ReadMode } from './readMode';
 import { planArtifactBuild, watermarkLowerBound, windowAllowsDelta } from './incremental';
@@ -227,6 +228,10 @@ export async function applyTransformPath(
         );
       }
       materializedDatasetId = outputDatasetId;
+
+      // Serialize concurrent writes to this output dataset (P0.4) — covers the
+      // Phase-B DELETE + INSERT below (same tx). One lock per Apply → deadlock-free.
+      await lockDatasetForWrite(client, outputDatasetId);
 
       // Mark running so canvas reflects in-flight state if it polls
       // mid-apply.
@@ -657,6 +662,9 @@ export async function applyJoinPath(
         );
       }
       materializedDatasetId = outputDatasetId;
+
+      // Serialize concurrent writes to this output dataset (P0.4).
+      await lockDatasetForWrite(client, outputDatasetId);
 
       await client.query(
         `UPDATE transform_paths SET status = 'running' WHERE id = $1`,
@@ -1231,6 +1239,10 @@ export async function applySplitPath(
         client, unmatched, sourceDataset, [], appliedBy, 'unmatched',
       );
       materializedIds = [matchedDsId, unmatchedDsId];
+
+      // Serialize concurrent writes to BOTH split outputs (P0.4). Sorted-order
+      // acquisition (lockDatasetsForWrite) keeps the two-lock case deadlock-free.
+      await lockDatasetsForWrite(client, [matchedDsId, unmatchedDsId]);
 
       // Wire output_dataset_id onto the pair now so downstream
       // canvas-side lookups resolve even in the error path below.
