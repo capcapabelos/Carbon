@@ -170,7 +170,7 @@ function jsonbCast(colType: string): string {
 async function buildCatalog(userId: string): Promise<Map<string, DatasetCatalogEntry>> {
   const { data, error } = await supabaseAdmin
     .from('datasets')
-    .select('id, name, display_name, schema')
+    .select('id, name, display_name, schema, schema_id, schemas(name, catalogs(name))')
     .eq('created_by', userId)
     .order('updated_at', { ascending: false })
     .limit(500);
@@ -189,6 +189,21 @@ async function buildCatalog(userId: string): Promise<Map<string, DatasetCatalogE
     catalog.set(ds.name.toLowerCase(), entry);
     if (ds.display_name && ds.display_name.toLowerCase() !== ds.name.toLowerCase()) {
       catalog.set(ds.display_name.toLowerCase(), entry);
+    }
+    // W1.5 name-resolution: registra también el nombre CUALIFICADO del Warehouse
+    // `catalog.schema.tabla`. Se escribe entre comillas como UN identificador
+    // (`FROM "main.default.a"`), así resuelve por la misma maquinaria que un nombre
+    // pelado, pero con desambiguación por schema. Bare names siguen funcionando.
+    const sch = (ds as any).schemas;
+    const schemaName = Array.isArray(sch) ? sch[0]?.name : sch?.name;
+    const catRel = Array.isArray(sch) ? sch[0]?.catalogs : sch?.catalogs;
+    const catalogName = Array.isArray(catRel) ? catRel[0]?.name : catRel?.name;
+    if (catalogName && schemaName) {
+      const qn = `${catalogName}.${schemaName}`;
+      catalog.set(`${qn}.${ds.name}`.toLowerCase(), entry);
+      if (ds.display_name && ds.display_name !== ds.name) {
+        catalog.set(`${qn}.${ds.display_name}`.toLowerCase(), entry);
+      }
     }
   }
   return catalog;

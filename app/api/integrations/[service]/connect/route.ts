@@ -736,6 +736,16 @@ export async function POST(
       // an extra path-resolution hop.
       folderPath,
       projectName,
+      // Warehouse destination (catalog + schema) chosen in Step 2 of the wizard.
+      // The Source ITEM lives in Project & Files; the DATA (tables synced from
+      // this source) lands in the Warehouse, addressed `catalog.schema.<table>`.
+      // We persist this on the credential metadata as the connection-level
+      // default; the sync worker (DatasetWriter) reads it via credentialId to
+      // stamp `datasets.schema_id` at dataset-birth time.
+      warehouseCatalogId,
+      warehouseSchemaId,
+      warehouseCatalogName,
+      warehouseSchemaName,
       // The wizard's "continue without setting valid credentials" path: skip
       // the connection test and persist the source as UNVERIFIED (no live
       // preview until real credentials are added).
@@ -797,6 +807,36 @@ export async function POST(
 
     if (dbError) throw dbError;
 
+    // ─── PERSIST Warehouse destination on the credential ─────────────
+    // Connection-level default: the sync worker's DatasetWriter reads this via
+    // credentialId at dataset-birth to stamp `datasets.schema_id`, so synced
+    // tables land under the chosen catalog.schema. Read-merge-write (never
+    // clobber the discovery `tables` cache written later). Best-effort.
+    if (warehouseSchemaId) {
+      try {
+        const { data: curCred } = await supabaseAdmin
+          .from('user_credentials')
+          .select('metadata')
+          .eq('id', credential.id)
+          .maybeSingle();
+        const mergedMeta = {
+          ...((curCred?.metadata as Record<string, any>) || {}),
+          warehouse_destination: {
+            catalogId: warehouseCatalogId || null,
+            schemaId: warehouseSchemaId,
+            catalogName: warehouseCatalogName || null,
+            schemaName: warehouseSchemaName || null,
+          },
+        };
+        await supabaseAdmin
+          .from('user_credentials')
+          .update({ metadata: mergedMeta })
+          .eq('id', credential.id);
+      } catch (whErr: any) {
+        console.warn(`[API] ${service} connect — warehouse destination persist failed (non-fatal):`, whErr.message);
+      }
+    }
+
     // ─── CREATE source FILE in project_files ─────────────────────────
     // The source file is the navigable representation of this credential
     // inside Project & Files. Its parent_id determines the default location
@@ -835,6 +875,17 @@ export async function POST(
                 folderPath: folderPath || null,
                 projectName: projectName || null,
               },
+              // Warehouse destination (catalog.schema) where this source's
+              // synced tables land. Mirrors credential.metadata.warehouse_destination;
+              // cached here for the SyncPanel/UI without a credential lookup.
+              ...(warehouseSchemaId ? {
+                warehouseDestination: {
+                  catalogId: warehouseCatalogId || null,
+                  schemaId: warehouseSchemaId,
+                  catalogName: warehouseCatalogName || null,
+                  schemaName: warehouseSchemaName || null,
+                },
+              } : {}),
             },
           })
           .select('id')
@@ -866,6 +917,11 @@ export async function POST(
           serviceType: service,
           jobType: 'discovery',
           triggeredAt: new Date().toISOString(),
+          // Forward-looking: carry the destination on the job too. Discovery
+          // doesn't create datasets today (it caches tables on the credential),
+          // but the DatasetWriter reads the destination from the credential.
+          warehouseSchemaId: warehouseSchemaId || null,
+          warehouseCatalogId: warehouseCatalogId || null,
         }, {
           jobId: `discovery-${credential.id}-${Date.now()}`,
           priority: 1,

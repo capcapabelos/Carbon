@@ -209,6 +209,12 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
   const kind = deepState?.kind ?? 'media_set';
   const cfg = KIND_VIEW[kind];
   const fileId = deepState?.mediaSetFileId ?? null;
+  // Ruta del Warehouse (org › catalog › schema › item) cuando se abre desde el Warehouse
+  // (vía el botón Preview). Si viene, sustituye el breadcrumb/Location de Files.
+  const warehouseCrumb: string[] | undefined = Array.isArray((deepState as any)?.warehouseCrumb) ? (deepState as any).warehouseCrumb : undefined;
+  // Nombre cualificado catalog.schema.tabla (sin el segmento 'org') → la SQL console lo
+  // usa en el FROM, y /api/sql-editor/execute lo resuelve (W1.5 name-resolution).
+  const warehouseFqn: string | undefined = warehouseCrumb && warehouseCrumb.length >= 2 ? warehouseCrumb.slice(1).join('.') : undefined;
   const { user } = useUser();
   const ws = useWorkspace();
   const artifactPath = useArtifactPath(fileId);
@@ -509,8 +515,8 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
     ['Created', <>{fmtRelative(createdAt)}{creatorName ? <> by <span style={S.link}>{creatorName}</span></> : null}</>],
     ['Location', (
       <span style={{ wordBreak: 'break-word' }}>
-        {locationStr}
-        {' '}<button type="button" style={S.linkBtn} onClick={() => copy(locationStr)}>Copy</button>
+        {warehouseCrumb ? warehouseCrumb.join(' / ') : locationStr}
+        {' '}<button type="button" style={S.linkBtn} onClick={() => copy(warehouseCrumb ? warehouseCrumb.join(' / ') : locationStr)}>Copy</button>
       </span>
     )],
   ];
@@ -531,7 +537,7 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
       : []),
     ['Size', describeSize(record?.row_count ?? items.length, record?.size_bytes ?? items.reduce((s, it) => s + it.bytes, 0), cfg.itemNoun)],
     ['Retention', 'Never delete'],
-    ['Updated via', <>File imports • <button type="button" style={S.linkBtn} onClick={() => copy(locationStr)}>Import</button></>],
+    ['Updated via', warehouseCrumb ? <>Warehouse</> : <>File imports • <button type="button" style={S.linkBtn} onClick={() => copy(locationStr)}>Import</button></>],
   ];
 
   // "Actions" top-bar dropdown — operate on this dataset. Each entry replicates
@@ -692,6 +698,10 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
         icon={cfg.icon}
         iconColor={cfg.color}
         strongBorder
+        // Opened from the Warehouse (Preview) → the icon block becomes a Back
+        // control that returns to the Warehouse tree with this item re-selected,
+        // instead of leaving the user stranded in Files.
+        onIconClick={warehouseCrumb ? () => ws.navigateTo({ id: 'warehouse', type: 'warehouse', label: 'Warehouse', deepState: datasetId ? { selectedItemId: datasetId } : undefined }) : undefined}
         right={fileId ? (
           <>
             <button
@@ -720,6 +730,34 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
         ) : undefined}
         content={
           <>
+            {warehouseCrumb ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--ws-text-secondary)' }}>
+                {warehouseCrumb.map((seg, i) => {
+                  const isLast = i === warehouseCrumb.length - 1;
+                  // 0 = org → Organization · 1 = catalog / 2 = schema → Warehouse detail
+                  return (
+                    <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      {i > 0 && <span style={{ opacity: 0.45 }}>›</span>}
+                      {isLast ? (
+                        <span style={{ color: 'var(--ws-text)', fontWeight: 600 }}>{seg}</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (i === 0) ws.navigateTo({ id: 'organization', type: 'organization', label: 'Organization' });
+                            else if (i === 1) ws.navigateTo({ id: 'warehouse', type: 'warehouse', label: 'Warehouse', deepState: { openCatalog: warehouseCrumb[1] } });
+                            else if (i === 2) ws.navigateTo({ id: 'warehouse', type: 'warehouse', label: 'Warehouse', deepState: { openSchema: { catalog: warehouseCrumb[1], schema: warehouseCrumb[2] } } });
+                          }}
+                          style={{ border: 'none', background: 'none', padding: 0, fontFamily: 'inherit', fontSize: 13, color: 'var(--ws-text-secondary)', cursor: 'pointer', textDecoration: 'none', transition: 'color 0.12s' }}
+                          onMouseEnter={(e) => { e.currentTarget.style.color = '#2d72d2'; e.currentTarget.style.textDecoration = 'underline'; }}
+                          onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--ws-text-secondary)'; e.currentTarget.style.textDecoration = 'none'; }}
+                        >{seg}</button>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+            ) : (
             <ArtifactBreadcrumb
               fileId={fileId}
               name={name}
@@ -736,6 +774,7 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
                 />
               ) : undefined}
             />
+            )}
             <AppMenuBar
               resourceNoun={cfg.noun}
               fileId={fileId ?? undefined}
@@ -975,6 +1014,7 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
       {datasetId && (
         <SqlConsoleDock
           datasetName={name}
+          qualifiedName={warehouseFqn}
           columns={appliedSchema}
           userId={user?.id || ''}
           open={sqlOpen}

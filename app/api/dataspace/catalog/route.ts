@@ -25,17 +25,17 @@ async function handleGET() {
   const [catalogsRes, schemasRes, datasetsRes, sharesRes] = await Promise.all([
     supabaseRLS
       .from('catalogs')
-      .select('id, name, comment')
+      .select('id, name, comment, created_at, created_by')
       .eq('workspace_id', workspaceId)
       .order('name', { ascending: true }),
     supabaseRLS
       .from('schemas')
-      .select('id, name, comment, catalog_id')
+      .select('id, name, comment, catalog_id, legacy_project_id, created_at, created_by')
       .eq('workspace_id', workspaceId)
       .order('name', { ascending: true }),
     supabaseRLS
       .from('datasets')
-      .select('id, name, display_name, service, status, row_count, column_count, size_bytes, schema_id, file_id, updated_at')
+      .select('id, name, display_name, service, status, row_count, column_count, size_bytes, schema_id, file_id, updated_at, created_at, created_by')
       .eq('workspace_id', workspaceId)
       .order('name', { ascending: true }),
     supabaseRLS
@@ -65,12 +65,22 @@ async function handleGET() {
 
   const schemasByCatalog = new Map<string, any[]>();
   for (const s of schemas) {
+    const datasets = dsBySchema.get(s.id) ?? [];
+    const volumes = volBySchema.get(s.id) ?? [];
+    // Desacople de proyectos: un schema DERIVADO de un proyecto (legacy_project_id)
+    // solo se muestra si tiene datos. Los creados a mano (legacy_project_id NULL,
+    // incl. 'default') se muestran siempre — así el Warehouse deja de espejar las
+    // carpetas de Files sin perder los datos existentes.
+    const isProjectDerived = !!(s as any).legacy_project_id;
+    if (isProjectDerived && datasets.length === 0 && volumes.length === 0) continue;
     const node = {
       id: s.id,
       name: s.name,
       comment: (s as any).comment ?? null,
-      datasets: dsBySchema.get(s.id) ?? [],
-      volumes: volBySchema.get(s.id) ?? [],
+      created_at: (s as any).created_at ?? null,
+      owner: (s as any).created_by ?? null,
+      datasets,
+      volumes,
     };
     const arr = schemasByCatalog.get((s as any).catalog_id) ?? [];
     arr.push(node);
@@ -81,6 +91,8 @@ async function handleGET() {
     id: c.id,
     name: c.name,
     comment: c.comment ?? null,
+    created_at: c.created_at ?? null,
+    owner: c.created_by ?? null,
     schemas: schemasByCatalog.get(c.id) ?? [],
   }));
 

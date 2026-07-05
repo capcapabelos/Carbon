@@ -362,7 +362,7 @@ const C: Record<string, string> = {
   pipelines: '#3b82f6',
   map: '#15803d',
   'object-explorer': '#6366f1',
-  'warehouse': '#0891b2',
+  'warehouse': '#a0522d',
 };
 
 const VIEW_ICONS: Record<TabType, any> = {
@@ -878,9 +878,9 @@ function ToolRail({
         {/* ── Fixed: Files (always visible, like Palantir's "Files") ── */}
         <Label text="Files" />
         <Btn label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} noActiveBg customIcon={<BpIcon name="folder-open" size={18} color={currentView.type === 'files' ? C.files : undefined} />} />
+        {/* ── Fixed: Warehouse (the source of truth over the data lake) — sits right under Files ── */}
+        <Btn label="Warehouse" active={currentView.type === 'warehouse'} color={C['warehouse']} onClick={onOpenWarehouse} noActiveBg customIcon={<BpIcon name="cloud-server" size={18} color={currentView.type === 'warehouse' ? C['warehouse'] : undefined} />} />
         <Btn label="Recents" active={showRecents} color={C.recents} onClick={onToggleRecents} customIcon={<BpIcon name="history" size={18} />} />
-        {/* ── Fixed: Warehouse (the source of truth over the data lake) ── */}
-        <Btn label="Warehouse" active={currentView.type === 'warehouse'} color={C['warehouse']} onClick={onOpenWarehouse} customIcon={<BpIcon name="cloud-server" size={18} color={currentView.type === 'warehouse' ? C['warehouse'] : undefined} />} />
         {/* ── Applications button (3×3 grid icon) ── */}
         <Btn label="Applications" active={false} color="#8E8E93" onClick={onOpenAppsModal} customIcon={<BpIcon name="layout-grid" size={18} />} />
         <Div />
@@ -1137,18 +1137,16 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   }, [currentView, hasMounted]);
 
   // ── Browser history ──
-  const isPopNav = useRef(false);
-
   const navigateTo = useCallback((cfg: Omit<WorkspaceTab, 'id'> & { id?: string }) => {
     const id = cfg.id || `${cfg.type}-${Date.now()}`;
     const next: WorkspaceTab = { ...cfg, id, closeable: cfg.closeable ?? true };
     setCurrentView(next);
 
-    // Push to browser history (skip if this came from popstate)
-    if (!isPopNav.current) {
-      try { window.history.pushState({ wsView: next.type, wsId: next.id }, '', undefined); } catch {}
-    }
-    isPopNav.current = false;
+    // Every programmatic navigation pushes exactly one history entry. Browser
+    // back/forward is handled by the popstate listener below (which restores
+    // views via setCurrentView, never through navigateTo), so there is nothing
+    // to suppress here.
+    try { window.history.pushState({ wsView: next.type, wsId: next.id }, '', undefined); } catch {}
   }, []);
 
   // popstate: browser back/forward → restore from the state we pushed
@@ -1156,20 +1154,22 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     const handlePopState = (e: PopStateEvent) => {
       const state = e.state;
       if (state?.wsView) {
-        // We stored the full view in sessionStorage keyed by id
+        // Restore the previous view straight through setCurrentView (never via
+        // navigateTo) so browser back/forward doesn't itself push a new entry.
+        // (Previously a shared "isPopNav" ref could get stuck true and make the
+        // next real navigation skip its pushState — dropping the Warehouse entry,
+        // so "back" from a Preview jumped past it and landed on the Files home.)
         const key = `ws_hist_${state.wsId}`;
         try {
           const raw = sessionStorage.getItem(key);
           if (raw) {
             const view = JSON.parse(raw) as WorkspaceTab;
-            isPopNav.current = true;
             setCurrentView(view);
             saveViewToSession(view);
             return;
           }
         } catch {}
         // Fallback: navigate to the view type's default
-        isPopNav.current = true;
         const fallback: WorkspaceTab = { id: state.wsId || state.wsView, type: state.wsView, label: state.wsLabel || state.wsView, closeable: true };
         setCurrentView(fallback);
         saveViewToSession(fallback);
@@ -1281,10 +1281,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   setCurrentView({ ...HOME_VIEW });
   setActivePanel(null);
   setShowRecents(false);
-  if (!isPopNav.current) {
-    try { window.history.pushState({ wsView: 'home', wsId: 'home' }, '', undefined); } catch {}
-  }
-  isPopNav.current = false;
+  try { window.history.pushState({ wsView: 'home', wsId: 'home' }, '', undefined); } catch {}
 }, []);
   const openSettings     = useCallback(() => navigateTo({ id: 'settings', type: 'settings', label: 'Settings' }), [navigateTo]);
 

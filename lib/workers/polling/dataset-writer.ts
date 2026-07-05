@@ -679,6 +679,12 @@ export class DatasetWriter {
   private syncFileId: string | null;
   private projectId: string | null = null;
   private folderId: string | null = null;
+  // Warehouse destination schema for this source, resolved lazily from the
+  // credential's `metadata.warehouse_destination.schemaId` (set by the connect
+  // endpoint). Stamped onto `datasets.schema_id` at dataset-birth so synced
+  // tables land under the chosen catalog.schema. Null → the DB trigger
+  // `warehouse_dataset_schema()` assigns the workspace's `main.default`.
+  private warehouseSchemaId: string | null = null;
   private datasetCache: Map<string, DatasetMeta> = new Map();
 
   constructor(
@@ -711,9 +717,16 @@ export class DatasetWriter {
     if (this.credentialId) {
       const { data } = await supabaseAdmin
         .from('user_credentials')
-        .select('workspace_id')
+        .select('workspace_id, metadata')
         .eq('id', this.credentialId)
         .maybeSingle();
+      // Piggyback the Warehouse destination off the same credential fetch — the
+      // connect endpoint stored it in `metadata.warehouse_destination`.
+      const destSchemaId = (data?.metadata as Record<string, any> | null)
+        ?.warehouse_destination?.schemaId;
+      if (typeof destSchemaId === 'string' && destSchemaId) {
+        this.warehouseSchemaId = destSchemaId;
+      }
       if (data?.workspace_id) {
         this.workspaceId = data.workspace_id as string;
         return this.workspaceId;
@@ -1479,6 +1492,12 @@ export class DatasetWriter {
       column_count: seedCols.length,
       content_type: contentType,
       storage_backend: 'postgres', // Default — future: auto-select
+      // Warehouse placement: the source's chosen catalog.schema (resolved from
+      // the credential in ensureWorkspaceId above). NULL → the DB trigger
+      // `warehouse_dataset_schema()` assigns the workspace's `main.default`.
+      // Non-null is respected verbatim by that trigger, and drives born-in-place
+      // of the Iceberg namespace on the first native snapshot.
+      schema_id: this.warehouseSchemaId,
     };
     if (foreignKeys !== undefined) {
       insertPayload.foreign_keys = foreignKeys;

@@ -1,10 +1,13 @@
 // components/sources/newsource/SourceSetupWizard.tsx
 // Multi-step wizard for creating a new source — Palantir Node style
 //
+// v5: Post data/Files decoupling. Step 2 now captures TWO destinations:
+//     • Project & Files location → home of the Source ITEM (metadata + sync
+//       pointers). The connect endpoint creates a `source` file there.
+//     • Warehouse destination (catalog + schema) → where the DATA (tables
+//       synced/streamed from the source) lands, addressed catalog.schema.<table>.
+//
 // v4: Step 4 (OutputFolderStep) removed.
-//     The location chosen in Step 2 is now the source's home in Project & Files
-//     AND the default output folder for new syncs/datasets created from it.
-//     The connect endpoint creates a `source` file at that location.
 //
 // v3: Auto-connect credential services on "Explorar" click
 // v2: Step validation — Continue button disabled when step is incomplete
@@ -20,6 +23,7 @@ import { ArrowLeftIcon } from '@/components/sources/Icons';
 import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import type { IntegrationDefinition } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import type { WarehouseDestination } from './WarehouseDestinationCard';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 
 import OverviewStep from './OverviewStep';
@@ -51,6 +55,12 @@ export interface SourceConfig {
    * Picked in Step 2 of the wizard.
    */
   projectLocation?: LocationSelection | null;
+  /**
+   * Warehouse destination (catalog + schema) where the tables synced/streamed
+   * from this source land. The Source ITEM lives in Project & Files; the DATA
+   * lives here, addressed as `catalog.schema.<table>`. Picked in Step 2.
+   */
+  warehouseDestination?: WarehouseDestination | null;
   /** Returned from connect endpoint — the credential row id. */
   credentialId?: string | null;
   /** Returned from connect endpoint — the project_files row id of type='source'. */
@@ -143,6 +153,8 @@ export default function SourceSetupWizard({
   const [credentials, setCredentials] = useState<Record<string, any>>({});
 
   const [projectLocation, setProjectLocation] = useState<LocationSelection | null>(null);
+  // Warehouse destination (catalog + schema) for the source's synced tables.
+  const [warehouseDestination, setWarehouseDestination] = useState<WarehouseDestination | null>(null);
 
   // 🆕 v3: connecting state for the Explore button
   const [isConnecting, setIsConnecting] = useState(false);
@@ -169,6 +181,7 @@ export default function SourceSetupWizard({
             if (state.sourceName) setSourceName(state.sourceName);
             if (state.credentials) setCredentials(state.credentials);
             if (state.projectLocation) setProjectLocation(state.projectLocation);
+            if (state.warehouseDestination) setWarehouseDestination(state.warehouseDestination);
           }
           sessionStorage.removeItem('sourceWizardState');
         }
@@ -183,9 +196,10 @@ export default function SourceSetupWizard({
         sourceName,
         credentials,
         projectLocation,
+        warehouseDestination,
       }));
     } catch {}
-  }, [integration.id, sourceName, credentials, projectLocation]);
+  }, [integration.id, sourceName, credentials, projectLocation, warehouseDestination]);
 
   const currentIndex = STEPS.findIndex(s => s.id === currentStep);
   const isFirst = currentIndex === 0;
@@ -198,12 +212,14 @@ export default function SourceSetupWizard({
   // ════════════════════════════════════════════════════
 
   const stepValidation = useMemo(() => {
-    // Step 2: Name + project
+    // Step 2: Name + project location + Warehouse destination
     const nameValid = !!sourceName.trim();
     const locationValid = !!projectLocation;
-    const step2Valid = nameValid && locationValid;
+    const warehouseValid = !!(warehouseDestination?.catalogId && warehouseDestination?.schemaId);
+    const step2Valid = nameValid && locationValid && warehouseValid;
     const step2Reason = !nameValid ? 'Ingresa un nombre para el source'
-      : !locationValid ? 'Selecciona un proyecto' : '';
+      : !locationValid ? 'Selecciona una ubicación en Project & Files'
+      : !warehouseValid ? 'Elige el destino en el Warehouse (catalog y schema)' : '';
 
     // Step 3: Connection
     let step3Valid = true;
@@ -298,7 +314,7 @@ export default function SourceSetupWizard({
       connection: { valid: step3Valid, reason: step3Reason },
       summary: { valid: true, reason: '' },
     };
-  }, [sourceName, projectLocation, oauthConnected, isOAuth, integration.id, integration.name, credentials]);
+  }, [sourceName, projectLocation, warehouseDestination, oauthConnected, isOAuth, integration.id, integration.name, credentials]);
 
   const currentStepValid = stepValidation[currentStep]?.valid ?? true;
   const currentStepReason = stepValidation[currentStep]?.reason ?? '';
@@ -387,6 +403,7 @@ export default function SourceSetupWizard({
         sourceName,
         credentials,
         projectLocation,
+        warehouseDestination,
       });
       return;
     }
@@ -414,6 +431,13 @@ export default function SourceSetupWizard({
           parentFolderId: projectLocation?.folderId || null,
           folderPath: projectLocation?.folderPath || null,
           projectName: projectLocation?.projectName || null,
+          // Warehouse destination (catalog + schema) for the source's synced
+          // tables. Contract seam — downstream sync/discovery consumes these to
+          // land data as catalog.schema.<table> (wiring is the next phase).
+          warehouseCatalogId: warehouseDestination?.catalogId || null,
+          warehouseSchemaId: warehouseDestination?.schemaId || null,
+          warehouseCatalogName: warehouseDestination?.catalogName || null,
+          warehouseSchemaName: warehouseDestination?.schemaName || null,
           allowUnverified,
         }),
       });
@@ -438,6 +462,7 @@ export default function SourceSetupWizard({
         sourceName,
         credentials: effectiveCredentials,
         projectLocation,
+        warehouseDestination,
         credentialId: data.credentialId || null,
         sourceFileId: data.sourceFileId || null,
       });
@@ -450,7 +475,7 @@ export default function SourceSetupWizard({
     } finally {
       setIsConnecting(false);
     }
-  }, [isOAuth, integration, sourceName, credentials, projectLocation, userId, onComplete, proceedUnverified, buildEffectiveCredentials]);
+  }, [isOAuth, integration, sourceName, credentials, projectLocation, warehouseDestination, userId, onComplete, proceedUnverified, buildEffectiveCredentials]);
 
   const getContinueLabel = () => {
     switch (currentStep) {
@@ -559,6 +584,7 @@ export default function SourceSetupWizard({
                 serviceName={integration.name} sourceName={sourceName}
                 onSourceNameChange={setSourceName} userId={userId}
                 selectedLocation={projectLocation} onLocationChange={setProjectLocation}
+                warehouseDestination={warehouseDestination} onWarehouseDestinationChange={setWarehouseDestination}
               />
             )}
             {currentStep === 'connection' && (
@@ -574,6 +600,7 @@ export default function SourceSetupWizard({
                 serviceName={integration.name} serviceLogo={integration.logo}
                 sourceName={sourceName}
                 projectLocation={projectLocation}
+                warehouseDestination={warehouseDestination}
                 onExplore={handleExplore}
                 isConnecting={isConnecting}
               />

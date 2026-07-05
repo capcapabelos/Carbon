@@ -5,20 +5,25 @@
 //   Detalle (der)= metadata/gobernanza de PG + sample data (bytes R2/Iceberg)
 // Consume la facade vía /api/dataspace/* → es el PRIMER puerto real del router.
 // ============================================================================
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
+import DarkTooltip from '@/components/workspace/shared/DarkTooltip';
+import CreateSchemaModal from '@/components/workspace/tabs/warehouse/CreateSchemaModal';
+import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 
-const ACCENT = '#0891b2';
+const ACCENT = '#a0522d';
 const VOLUME_COLOR = '#a371f7';
+const DATASET_COLOR = '#2D8659'; // verde reglamentario del dataset (mismo que la app Datasets)
 
 // ── Tipos (espejo de las rutas) ──────────────────────────────────────────────
 interface DsItem {
   id: string; name: string; display_name?: string; service?: string; status?: string;
   row_count?: number; column_count?: number; size_bytes?: number; schema_id?: string;
-  file_id?: string; updated_at?: string;
+  file_id?: string; updated_at?: string; created_at?: string; created_by?: string;
 }
-interface SchemaNode { id: string; name: string; comment?: string | null; datasets: DsItem[]; volumes: DsItem[] }
-interface CatalogNode { id: string; name: string; comment?: string | null; schemas: SchemaNode[] }
+interface SchemaNode { id: string; name: string; comment?: string | null; created_at?: string | null; owner?: string | null; datasets: DsItem[]; volumes: DsItem[] }
+interface CatalogNode { id: string; name: string; comment?: string | null; created_at?: string | null; owner?: string | null; schemas: SchemaNode[] }
 interface Share { id: string; counterparty?: string; asset_id?: string; state?: string; target_dataset_id?: string | null; created_at?: string }
 interface Catalog { catalogs: CatalogNode[]; shares: Share[] }
 interface SchemaCol { name: string; type?: string; nullable?: boolean; isPrimaryKey?: boolean }
@@ -33,6 +38,18 @@ type CreateState = { type: 'catalog' } | { type: 'schema'; catalogId: string } |
 
 const TABS = ['Overview', 'Sample Data', 'Permissions', 'Details', 'History', 'Lineage', 'Insights', 'Quality'] as const;
 type Tab = typeof TABS[number];
+
+// Menú "Create" (estilo Unity Catalog). Solo 'catalog' está cableado; el resto
+// son placeholders hasta su fase (volume=W2, credential/connection=W3, …).
+type CreateMenuItem = { key: string; label: string; icon: string; soon?: boolean };
+const CREATE_MENU: CreateMenuItem[] = [
+  { key: 'catalog', label: 'Create a catalog', icon: 'cubes' },
+  { key: 'external-location', label: 'Create an external location', icon: 'globe-network', soon: true },
+  { key: 'volume', label: 'Create a volume', icon: 'box', soon: true },
+  { key: 'credential', label: 'Create a credential', icon: 'key', soon: true },
+  { key: 'connection', label: 'Create a connection', icon: 'data-connection', soon: true },
+  { key: 'service', label: 'Create a service', icon: 'application', soon: true },
+];
 
 function Bp({ name, size = 16, color = 'currentColor' }: { name: string; size?: number; color?: string }) {
   return renderIconByName(name, size, color) ?? <span style={{ width: size, height: size, display: 'inline-block' }} />;
@@ -51,6 +68,8 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [selected, setSelected] = useState<DsItem | null>(null);
   const [selPath, setSelPath] = useState<SelPath>(null);
+  const [selectedCatalog, setSelectedCatalog] = useState<CatalogNode | null>(null);
+  const [selectedSchema, setSelectedSchema] = useState<{ catalog: CatalogNode; schema: SchemaNode } | null>(null);
   const [tab, setTab] = useState<Tab>('Overview');
   const [descriptor, setDescriptor] = useState<Descriptor | null>(null);
   const [history, setHistory] = useState<Txn[]>([]);
@@ -63,6 +82,13 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
   const [creating, setCreating] = useState<CreateState>(null);
   const [newName, setNewName] = useState('');
   const [busy, setBusy] = useState(false);
+  // Modal "Create a new schema" (Unity-Catalog-style). Reemplaza al input inline
+  // para el schema; el catalog sigue creándose inline en el árbol.
+  const [schemaModal, setSchemaModal] = useState<{ catalogId: string; catalogName: string; ownerEmail?: string | null; existingNames: string[] } | null>(null);
+  const [schemaError, setSchemaError] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
+  const plusRef = useRef<HTMLButtonElement>(null);
 
   const load = useCallback((initial = false) => {
     return fetch('/api/dataspace/catalog').then((r) => r.json()).then((c: Catalog) => {
@@ -73,15 +99,24 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
         const ex = new Set<string>();
         if (first) ex.add(first.id);
         if (firstSchema) ex.add(firstSchema.id);
-        setExpanded(ex);
-        if (deepState?.selectedItemId) {
+        // Deep-links desde el breadcrumb del Preview: abrir el detalle de un
+        // catálogo / schema (resueltos por nombre) o re-seleccionar un item.
+        if (deepState?.openSchema) {
+          const cat = (c.catalogs || []).find((x) => x.name === deepState.openSchema.catalog);
+          const sc = cat?.schemas.find((x) => x.name === deepState.openSchema.schema);
+          if (cat && sc) { setSelectedSchema({ catalog: cat, schema: sc }); ex.add(cat.id); ex.add(sc.id); }
+        } else if (deepState?.openCatalog) {
+          const cat = (c.catalogs || []).find((x) => x.name === deepState.openCatalog);
+          if (cat) { setSelectedCatalog(cat); ex.add(cat.id); }
+        } else if (deepState?.selectedItemId) {
           for (const cat of c.catalogs || []) {
             for (const s of cat.schemas) {
               const hit = [...s.datasets, ...s.volumes].find((d) => d.id === deepState.selectedItemId);
-              if (hit) { setSelected(hit); setSelPath({ catalog: cat.name, schema: s.name }); }
+              if (hit) { setSelected(hit); setSelPath({ catalog: cat.name, schema: s.name }); ex.add(cat.id); ex.add(s.id); }
             }
           }
         }
+        setExpanded(ex);
       }
     }).catch(() => setCatalog({ catalogs: [], shares: [] }));
   }, [deepState]);
@@ -112,7 +147,7 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
   const toggle = (id: string) => setExpanded((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const q = search.trim().toLowerCase();
   const matchDs = (d: DsItem) => !q || (d.display_name || d.name).toLowerCase().includes(q);
-  const selectLeaf = (d: DsItem, catName: string, schemaName: string) => { setSelected(d); setSelPath({ catalog: catName, schema: schemaName }); };
+  const selectLeaf = (d: DsItem, catName: string, schemaName: string) => { setSelected(d); setSelectedCatalog(null); setSelectedSchema(null); setSelPath({ catalog: catName, schema: schemaName }); };
   const allLeaves = (): DsItem[] => (catalog?.catalogs || []).flatMap((c) => c.schemas.flatMap((s) => [...s.datasets, ...s.volumes]));
 
   // ── Create catalog / schema (inline) ──
@@ -135,21 +170,46 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
   };
   const onCreateKey = (e: React.KeyboardEvent) => { if (e.key === 'Enter') submitCreate(); if (e.key === 'Escape') cancelCreate(); };
 
+  // ── Create schema (modal Unity-Catalog-style) ──
+  const openSchemaModal = (catalogId: string) => {
+    const cat = (catalog?.catalogs || []).find((c) => c.id === catalogId);
+    setSchemaError(null);
+    setSchemaModal({ catalogId, catalogName: cat?.name || '', ownerEmail: cat?.owner ?? null, existingNames: (cat?.schemas || []).map((s) => s.name) });
+  };
+  const submitSchema = async (name: string, comment: string) => {
+    if (!schemaModal || busy) return;
+    setBusy(true); setSchemaError(null);
+    try {
+      const res = await fetch('/api/dataspace/schemas', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ catalogId: schemaModal.catalogId, name, comment: comment || undefined }),
+      });
+      if (res.ok) { await load(false); setSchemaModal(null); }
+      else { const e = await res.json().catch(() => ({})); setSchemaError(e?.message || 'No se pudo crear el schema'); }
+    } finally { setBusy(false); }
+  };
+
+  // ── Menú Create (dropdown fixed, para no recortarlo el overflow del árbol) ──
+  const openCreateMenu = () => {
+    const r = plusRef.current?.getBoundingClientRect();
+    if (r) setMenuPos({ top: r.bottom + 4, left: Math.max(8, r.right - 214) });
+    setMenuOpen(true);
+  };
+  const menuAction = (key: string) => {
+    setMenuOpen(false);
+    if (key === 'catalog') startCreate({ type: 'catalog' });
+    // los demás items son placeholders ("soon") hasta su fase — no-op por ahora.
+  };
+
   return (
     <div style={S.root}>
       <style>{DS_CSS}</style>
+      <AppTopBar icon="cloud-server" iconColor={ACCENT} title="Warehouse" />
       <div style={S.container}>
         {/* ── ÁRBOL DEL CATÁLOGO ── */}
         <aside style={S.sidebar}>
-          <div style={S.sideHead}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Bp name="cloud-server" size={16} color={ACCENT} />
-              <span style={S.sideTitle}>Warehouse</span>
-            </div>
-            <span style={S.badge}>Governed</span>
-          </div>
           <div style={S.searchWrap}>
-            <Bp name="search" size={13} color="var(--ws-text-tertiary, #8b949e)" />
+            <Bp name="search" size={12} color="var(--ws-text-tertiary, #8b949e)" />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search tables…" style={S.search} />
           </div>
           <div style={S.tree}>
@@ -157,17 +217,17 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
             <div style={S.rowFlex}>
               <button className="ds-node" style={{ ...S.section, flex: 1 }} onClick={() => setOpenOrg((v) => !v)}>
                 <Bp name={openOrg ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
-                <Bp name="office" size={14} color="var(--ws-text-secondary,#c9d1d9)" />
+                <DarkTooltip label="Organization" style={{ cursor: 'inherit' }}><Bp name="office" size={14} color="var(--ws-text-secondary,#c9d1d9)" /></DarkTooltip>
                 <span>My organization</span>
               </button>
-              <button className="ds-icon-btn" title="Create catalog" style={S.iconBtn} onClick={() => startCreate({ type: 'catalog' })}>
+              <button ref={plusRef} className="ds-icon-btn" title="Create" style={S.iconBtn} onClick={openCreateMenu}>
                 <Bp name="plus" size={13} color="var(--ws-text-tertiary,#8b949e)" />
               </button>
             </div>
 
             {openOrg && creating?.type === 'catalog' && (
               <div style={{ ...S.node, paddingLeft: 24 }}>
-                <Bp name="database" size={14} color={ACCENT} />
+                <Bp name="cubes" size={14} color="var(--ws-text-secondary, #c9d1d9)" />
                 <input autoFocus value={newName} disabled={busy} onChange={(e) => setNewName(e.target.value)} onKeyDown={onCreateKey} onBlur={cancelCreate} placeholder="catalog name…" style={S.inlineInput} />
               </div>
             )}
@@ -175,44 +235,37 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
             {openOrg && (catalog?.catalogs || []).map((cat) => (
               <div key={cat.id}>
                 <div style={S.rowFlex}>
-                  <button className="ds-node" style={{ ...S.node, flex: 1, paddingLeft: 24 }} onClick={() => toggle(cat.id)}>
+                  <button className="ds-node" style={{ ...S.node, flex: 1, paddingLeft: 24, ...(selectedCatalog?.id === cat.id ? S.leafActive : {}) }} onClick={() => { setSelectedCatalog(cat); setSelectedSchema(null); setSelected(null); setSelPath(null); toggle(cat.id); }}>
                     <Bp name={expanded.has(cat.id) ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
-                    <Bp name="database" size={14} color={ACCENT} />
+                    <DarkTooltip label="Catalog" style={{ cursor: 'inherit' }}><Bp name="cubes" size={14} color="var(--ws-text-secondary, #c9d1d9)" /></DarkTooltip>
                     <span style={S.nodeLabel}>{cat.name}</span>
                     <span style={S.count}>{cat.schemas.length}</span>
                   </button>
-                  <button className="ds-icon-btn" title="Create schema" style={S.iconBtn} onClick={() => startCreate({ type: 'schema', catalogId: cat.id })}>
+                  <button className="ds-icon-btn" title="Create schema" style={S.iconBtn} onClick={() => openSchemaModal(cat.id)}>
                     <Bp name="plus" size={12} color="var(--ws-text-tertiary,#8b949e)" />
                   </button>
                 </div>
-
-                {expanded.has(cat.id) && creating?.type === 'schema' && creating.catalogId === cat.id && (
-                  <div style={{ ...S.node, paddingLeft: 42 }}>
-                    <Bp name="folder-close" size={14} color="#E8A838" />
-                    <input autoFocus value={newName} disabled={busy} onChange={(e) => setNewName(e.target.value)} onKeyDown={onCreateKey} onBlur={cancelCreate} placeholder="schema name…" style={S.inlineInput} />
-                  </div>
-                )}
 
                 {expanded.has(cat.id) && cat.schemas.map((s) => {
                   const ds = s.datasets.filter(matchDs);
                   const vols = s.volumes.filter(matchDs);
                   return (
                     <div key={s.id}>
-                      <button className="ds-node" style={{ ...S.node, paddingLeft: 42 }} onClick={() => toggle(s.id)}>
+                      <button className="ds-node" style={{ ...S.node, paddingLeft: 42, ...(selectedSchema?.schema.id === s.id ? S.leafActive : {}) }} onClick={() => { setSelectedSchema({ catalog: cat, schema: s }); setSelectedCatalog(null); setSelected(null); setSelPath(null); toggle(s.id); }}>
                         <Bp name={expanded.has(s.id) ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
-                        <Bp name="folder-close" size={14} color="#E8A838" />
+                        <DarkTooltip label="Schema" style={{ cursor: 'inherit' }}><Bp name="curly-braces" size={14} color="var(--ws-text-secondary, #c9d1d9)" /></DarkTooltip>
                         <span style={S.nodeLabel}>{s.name}</span>
                         <span style={S.count}>{ds.length + vols.length}</span>
                       </button>
                       {expanded.has(s.id) && ds.map((d) => (
                         <button key={d.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 62, ...(selected?.id === d.id ? S.leafActive : {}) }} onClick={() => selectLeaf(d, cat.name, s.name)}>
-                          <Bp name="th" size={14} color={selected?.id === d.id ? ACCENT : 'var(--ws-text-tertiary,#8b949e)'} />
+                          <DarkTooltip label="Dataset" style={{ cursor: 'inherit' }}><Bp name="th" size={14} color={selected?.id === d.id ? DATASET_COLOR : 'var(--ws-text-tertiary,#8b949e)'} /></DarkTooltip>
                           <span style={S.nodeLabel}>{d.display_name || d.name}</span>
                         </button>
                       ))}
                       {expanded.has(s.id) && vols.map((d) => (
                         <button key={d.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 62, ...(selected?.id === d.id ? S.leafActive : {}) }} onClick={() => selectLeaf(d, cat.name, s.name)}>
-                          <Bp name="box" size={14} color={selected?.id === d.id ? ACCENT : VOLUME_COLOR} />
+                          <DarkTooltip label="Volume" style={{ cursor: 'inherit' }}><Bp name="box" size={14} color={selected?.id === d.id ? ACCENT : VOLUME_COLOR} /></DarkTooltip>
                           <span style={S.nodeLabel}>{d.display_name || d.name}</span>
                         </button>
                       ))}
@@ -222,7 +275,7 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
                     </div>
                   );
                 })}
-                {expanded.has(cat.id) && !cat.schemas.length && creating?.type !== 'schema' && (
+                {expanded.has(cat.id) && !cat.schemas.length && (
                   <div style={{ ...S.emptyHint, paddingLeft: 42 }}>Sin schemas</div>
                 )}
               </div>
@@ -231,15 +284,15 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
             {/* Shares received (EDC) */}
             <button className="ds-node" style={{ ...S.section, marginTop: 6 }} onClick={() => setOpenShares((v) => !v)}>
               <Bp name={openShares ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
-              <Bp name="import" size={14} color={ACCENT} />
+              <DarkTooltip label="Shares" style={{ cursor: 'inherit' }}><Bp name="import" size={14} color={ACCENT} /></DarkTooltip>
               <span>Shares received</span>
               <span style={S.count}>{catalog?.shares?.length ?? 0}</span>
             </button>
             {openShares && (catalog?.shares || []).map((s) => (
               <button key={s.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 24 }}
-                onClick={() => { const t = s.target_dataset_id; if (t) { setSelected(allLeaves().find((d) => d.id === t) || { id: t, name: s.asset_id || 'shared' }); setSelPath({ catalog: 'Shares received', schema: s.counterparty || 'partner' }); } }}
+                onClick={() => { const t = s.target_dataset_id; if (t) { setSelectedCatalog(null); setSelectedSchema(null); setSelected(allLeaves().find((d) => d.id === t) || { id: t, name: s.asset_id || 'shared' }); setSelPath({ catalog: 'Shares received', schema: s.counterparty || 'partner' }); } }}
                 title={s.counterparty || ''}>
-                <Bp name="th" size={14} color="var(--ws-text-tertiary,#8b949e)" />
+                <DarkTooltip label="Shared table" style={{ cursor: 'inherit' }}><Bp name="th" size={14} color="var(--ws-text-tertiary,#8b949e)" /></DarkTooltip>
                 <span style={S.nodeLabel}>{s.asset_id || s.id.slice(0, 8)}</span>
                 <span style={{ ...S.stateDot, background: s.state === 'COMPLETED' || s.state === 'LANDED' ? '#3fb950' : '#d29922' }} />
               </button>
@@ -252,7 +305,15 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
 
         {/* ── DETALLE DEL ITEM ── */}
         <main style={S.main}>
-          {!selected ? (
+          {selectedSchema ? (
+            <SchemaDetail catalog={selectedSchema.catalog} schema={selectedSchema.schema} onSelectItem={selectLeaf} />
+          ) : selectedCatalog ? (
+            <CatalogDetail
+              catalog={selectedCatalog}
+              onCreateSchema={(cid) => openSchemaModal(cid)}
+              onOpenSchema={(cat, sc) => { setSelectedSchema({ catalog: cat, schema: sc }); setSelectedCatalog(null); }}
+            />
+          ) : !selected ? (
             <div style={S.emptyMain}>
               <Bp name="cloud-server" size={40} color="var(--ws-text-tertiary,#8b949e)" />
               <div style={{ fontSize: 15, fontWeight: 600, marginTop: 14 }}>Warehouse</div>
@@ -264,6 +325,231 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
             <ItemDetail selected={selected} path={selPath} descriptor={descriptor} history={history} sample={sample} sampleLoading={sampleLoading} tab={tab} setTab={setTab} />
           )}
         </main>
+      </div>
+
+      {/* ── Menú "Create" (Add data + los 6 Create a…) ── */}
+      {menuOpen && menuPos && (
+        <>
+          <div style={S.menuBackdrop} onClick={() => setMenuOpen(false)} />
+          <div style={{ ...S.menu, top: menuPos.top, left: menuPos.left }}>
+            <button className="ds-menu-item" style={S.menuItem} onClick={() => menuAction('add-data')}>
+              <Bp name="cloud-upload" size={14} color="var(--ws-text-secondary,#c9d1d9)" />
+              <span style={{ flex: 1 }}>Add data</span>
+              <span style={S.soonTag}>soon</span>
+            </button>
+            <div style={S.menuDivider} />
+            {CREATE_MENU.map((it) => (
+              <button key={it.key} className="ds-menu-item" style={S.menuItem} onClick={() => menuAction(it.key)}>
+                <Bp name={it.icon} size={14} color="var(--ws-text-secondary,#c9d1d9)" />
+                <span style={{ flex: 1 }}>{it.label}</span>
+                {it.soon && <span style={S.soonTag}>soon</span>}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* ── Modal "Create a new schema" (Unity-Catalog-style) ── */}
+      {schemaModal && (
+        <CreateSchemaModal
+          catalogName={schemaModal.catalogName}
+          existingNames={schemaModal.existingNames}
+          ownerEmail={schemaModal.ownerEmail}
+          busy={busy}
+          error={schemaError}
+          onCancel={() => { if (!busy) { setSchemaModal(null); setSchemaError(null); } }}
+          onSubmit={submitSchema}
+        />
+      )}
+    </div>
+  );
+}
+
+// ── Vista detalle del SCHEMA (Databricks-style: header + object-type pills + tabla) ──
+const SCHEMA_OBJ_TYPES = ['Tables', 'Volumes', 'Models', 'Functions', 'Services', 'Connections'] as const;
+function SchemaDetail({ catalog, schema, onSelectItem }: {
+  catalog: CatalogNode;
+  schema: SchemaNode;
+  onSelectItem: (d: DsItem, catName: string, schemaName: string) => void;
+}) {
+  const [stab, setStab] = useState<'Overview' | 'Permissions' | 'Details'>('Overview');
+  const [obj, setObj] = useState<string>('Tables');
+  const [flt, setFlt] = useState('');
+  const counts: Record<string, number> = {
+    Tables: schema.datasets.length, Volumes: schema.volumes.length,
+    Models: 0, Functions: 0, Services: 0, Connections: 0,
+  };
+  const isVol = obj === 'Volumes';
+  const base = obj === 'Tables' ? schema.datasets : obj === 'Volumes' ? schema.volumes : [];
+  const rows = base.filter((d) => !flt || (d.display_name || d.name).toLowerCase().includes(flt.toLowerCase()));
+  return (
+    <div style={S.detail}>
+      <div style={S.detailHead}>
+        <div style={S.breadcrumb}>Catalog Explorer&nbsp;›&nbsp;{catalog.name}&nbsp;›&nbsp;<span style={{ color: 'var(--ws-text,#f5f5f7)' }}>{schema.name}</span></div>
+        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginTop: 8 }}>
+          <div style={{ ...S.titleRow, marginTop: 0 }}>
+            <Bp name="curly-braces" size={22} color="var(--ws-text-secondary, #c9d1d9)" />
+            <h1 style={S.title}>{schema.name}</h1>
+          </div>
+          <button style={{ ...S.primaryBtn, opacity: 0.55, cursor: 'default' }} title="Coming soon">Create</button>
+        </div>
+        <div style={S.tabs}>
+          {(['Overview', 'Permissions', 'Details'] as const).map((t) => (
+            <button key={t} onClick={() => setStab(t)} className="ds-tab" style={{ ...S.tab, ...(stab === t ? S.tabActive : {}) }}>{t}</button>
+          ))}
+        </div>
+      </div>
+      <div style={S.detailBody}>
+        <div style={S.content}>
+          {stab === 'Overview' && (
+            <>
+              <div style={S.sectionLabel}>Description</div>
+              <p style={S.desc}>{schema.comment || 'Sin descripción.'}</p>
+              <div style={S.pillRow}>
+                {SCHEMA_OBJ_TYPES.map((o) => {
+                  const soon = o !== 'Tables' && o !== 'Volumes';
+                  return (
+                    <button key={o} className="ds-pill" disabled={soon}
+                      onClick={() => !soon && setObj(o)}
+                      style={{ ...S.pill, ...(obj === o ? S.pillActive : {}), ...(soon ? { opacity: 0.5, cursor: 'default' } : {}) }}>
+                      {o} <span style={S.pillCount}>{counts[o]}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div style={S.searchWrap2}>
+                <Bp name="search" size={12} color="var(--ws-text-tertiary, #8b949e)" />
+                <input value={flt} onChange={(e) => setFlt(e.target.value)} placeholder={`Filter ${obj.toLowerCase()}…`} style={S.search} />
+              </div>
+              {rows.length === 0 ? (
+                <div style={{ ...S.emptyHint, paddingLeft: 0, marginTop: 8 }}>No {obj.toLowerCase()}.</div>
+              ) : (
+                <div style={S.tableWrap}>
+                  <table style={S.table}>
+                    <thead><tr><th style={S.th}>Name</th><th style={S.th}>Owner</th><th style={S.th}>Created</th><th style={S.th}>Comment</th></tr></thead>
+                    <tbody>
+                      {rows.map((d) => (
+                        <tr key={d.id} className="ds-tr" style={{ cursor: 'pointer' }} onClick={() => onSelectItem(d, catalog.name, schema.name)}>
+                          <td style={S.td}>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                              <Bp name={isVol ? 'box' : 'th'} size={14} color={isVol ? VOLUME_COLOR : ACCENT} />
+                              <span style={{ fontWeight: 500 }}>{d.display_name || d.name}</span>
+                            </span>
+                          </td>
+                          <td style={{ ...S.td, color: 'var(--ws-text-secondary,#c9d1d9)' }}>{d.created_by || '—'}</td>
+                          <td style={{ ...S.td, color: 'var(--ws-text-tertiary,#8b949e)' }}>{fmtDate(d.created_at || d.updated_at)}</td>
+                          <td style={{ ...S.td, color: 'var(--ws-text-tertiary,#8b949e)' }}>—</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          )}
+          {(stab === 'Permissions' || stab === 'Details') && (
+            <div style={S.stub}>
+              <Bp name={stab === 'Permissions' ? 'shield' : 'cog'} size={28} color="var(--ws-text-tertiary,#8b949e)" />
+              <div style={{ marginTop: 10, fontSize: 13 }}>{stab}</div>
+              <div style={{ fontSize: 12, color: 'var(--ws-text-tertiary,#8b949e)', marginTop: 4 }}>Coming soon</div>
+            </div>
+          )}
+        </div>
+        <aside style={S.about}>
+          <div style={S.aboutTitle}>About this schema</div>
+          <AboutRow k="Owner" v={schema.owner || '—'} />
+          <AboutRow k="Type" v="Schema" />
+          <AboutRow k="Tables" v={String(schema.datasets.length)} />
+          <AboutRow k="Volumes" v={String(schema.volumes.length)} />
+          {schema.created_at && <AboutRow k="Created" v={fmtDate(schema.created_at)} />}
+          <div style={{ ...S.aboutTitle, marginTop: 16 }}>Tags</div>
+          <div style={S.aboutVal}>—</div>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+// ── Vista detalle del CATÁLOGO (Databricks-style: header + tabs + schemas + rail) ──
+function CatalogDetail({ catalog, onCreateSchema, onOpenSchema }: {
+  catalog: CatalogNode;
+  onCreateSchema: (catalogId: string) => void;
+  onOpenSchema: (catalog: CatalogNode, schema: SchemaNode) => void;
+}) {
+  const CTABS = ['Overview', 'Permissions', 'Details'] as const;
+  const [ctab, setCtab] = useState<typeof CTABS[number]>('Overview');
+  const schemas = catalog.schemas;
+  return (
+    <div style={S.detail}>
+      <div style={S.detailHead}>
+        <div style={S.breadcrumb}>Catalog Explorer&nbsp;›&nbsp;<span style={{ color: 'var(--ws-text,#f5f5f7)' }}>{catalog.name}</span></div>
+        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginTop: 8 }}>
+          <div style={{ ...S.titleRow, marginTop: 0 }}>
+            <Bp name="cubes" size={22} color="var(--ws-text-secondary, #c9d1d9)" />
+            <h1 style={S.title}>{catalog.name}</h1>
+          </div>
+          <button style={S.primaryBtn} onClick={() => onCreateSchema(catalog.id)}>Create schema</button>
+        </div>
+        <div style={S.tabs}>
+          {CTABS.map((t) => (
+            <button key={t} onClick={() => setCtab(t)} className="ds-tab" style={{ ...S.tab, ...(ctab === t ? S.tabActive : {}) }}>{t}</button>
+          ))}
+        </div>
+      </div>
+      <div style={S.detailBody}>
+        <div style={S.content}>
+          {ctab === 'Overview' && (
+            <>
+              <div style={S.sectionLabel}>Description</div>
+              <p style={S.desc}>{catalog.comment || 'Sin descripción.'}</p>
+              <div style={{ ...S.sectionLabel, marginTop: 18, display: 'flex', alignItems: 'center', gap: 8 }}>
+                Schemas <span style={S.count}>{schemas.length}</span>
+              </div>
+              {schemas.length === 0 ? (
+                <div style={S.emptyHint}>Sin schemas. Crea uno con “Create schema”.</div>
+              ) : (
+                <div style={S.tableWrap}>
+                  <table style={S.table}>
+                    <thead><tr><th style={S.th}>Name</th><th style={S.th}>Owner</th><th style={S.th}>Created</th></tr></thead>
+                    <tbody>
+                      {schemas.map((s) => (
+                        <tr key={s.id} className="ds-tr" style={{ cursor: 'pointer' }} onClick={() => onOpenSchema(catalog, s)}>
+                          <td style={S.td}>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                              <Bp name="curly-braces" size={14} color="var(--ws-text-secondary, #c9d1d9)" />
+                              <span style={{ fontWeight: 500 }}>{s.name}</span>
+                              <span style={S.count}>{s.datasets.length + s.volumes.length}</span>
+                            </span>
+                          </td>
+                          <td style={{ ...S.td, color: 'var(--ws-text-secondary,#c9d1d9)' }}>{s.owner || '—'}</td>
+                          <td style={{ ...S.td, color: 'var(--ws-text-tertiary,#8b949e)' }}>{fmtDate(s.created_at)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          )}
+          {(ctab === 'Permissions' || ctab === 'Details') && (
+            <div style={S.stub}>
+              <Bp name={ctab === 'Permissions' ? 'shield' : 'cog'} size={28} color="var(--ws-text-tertiary,#8b949e)" />
+              <div style={{ marginTop: 10, fontSize: 13 }}>{ctab}</div>
+              <div style={{ fontSize: 12, color: 'var(--ws-text-tertiary,#8b949e)', marginTop: 4 }}>Coming soon</div>
+            </div>
+          )}
+        </div>
+        <aside style={S.about}>
+          <div style={S.aboutTitle}>About this catalog</div>
+          <AboutRow k="Owner" v={catalog.owner || '—'} />
+          <AboutRow k="Type" v="Catalog" />
+          <AboutRow k="Schemas" v={String(schemas.length)} />
+          {catalog.created_at && <AboutRow k="Created" v={fmtDate(catalog.created_at)} />}
+          <div style={{ ...S.aboutTitle, marginTop: 16 }}>Tags</div>
+          <div style={S.aboutVal}>—</div>
+          <div style={{ ...S.aboutTitle, marginTop: 16 }}>Data Classification</div>
+          <div style={S.aboutVal}>Disabled</div>
+        </aside>
       </div>
     </div>
   );
@@ -279,6 +565,24 @@ function ItemDetail({ selected, path, descriptor, history, sample, sampleLoading
   const prov = gov?.provenance;
   const counterparty = prov?.counterparty;
   const schema = descriptor?.schema ?? [];
+  const tableName = selected.display_name || selected.name;
+  // Nombre cualificado del Warehouse (catalog.schema.tabla) — el identificador por el
+  // que TODO building block (SQL, pipelines, notebooks, modelos) direcciona el dato.
+  const fqn = path ? `${path.catalog}.${path.schema}.${tableName}` : tableName;
+  const { navigateTo } = useWorkspace();
+  // "Preview" → abre el componente COMPLETO a pantalla completa (DataAssetView bajo
+  // 'media-set': el detalle integral del artefacto — dataset o media set). NO embebido.
+  const openPreview = () => navigateTo({
+    type: 'media-set',
+    label: tableName,
+    deepState: {
+      kind: selected.service === 'media_set' ? 'media_set' : 'dataset',
+      mediaSetFileId: selected.file_id, mediaSetName: tableName, datasetId: selected.id,
+      // Ruta del Warehouse (org › catalog › schema › item) — para que la vista completa
+      // muestre el direccionamiento del Warehouse, no el path de Files.
+      warehouseCrumb: path ? ['My organization', path.catalog, path.schema, tableName] : undefined,
+    },
+  });
 
   return (
     <div style={S.detail}>
@@ -288,10 +592,16 @@ function ItemDetail({ selected, path, descriptor, history, sample, sampleLoading
           {path ? <>{path.catalog}&nbsp;›&nbsp;{path.schema}&nbsp;›&nbsp;</> : null}
           <span style={{ color: 'var(--ws-text,#f5f5f7)' }}>{selected.display_name || selected.name}</span>
         </div>
-        <div style={S.titleRow}>
-          <Bp name="th" size={22} color={ACCENT} />
-          <h1 style={S.title}>{selected.display_name || selected.name}</h1>
-          {counterparty && <span style={S.contractPill} title={`Importado bajo contrato de ${counterparty}`}><Bp name="lock" size={11} color="#3fb950" />&nbsp;Bajo contrato</span>}
+        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginTop: 8 }}>
+          <div style={{ ...S.titleRow, marginTop: 0 }}>
+            <Bp name="th" size={22} color={DATASET_COLOR} />
+            <h1 style={S.title}>{selected.display_name || selected.name}</h1>
+            {counterparty && <span style={S.contractPill} title={`Importado bajo contrato de ${counterparty}`}><Bp name="lock" size={11} color="#3fb950" />&nbsp;Bajo contrato</span>}
+          </div>
+          <button style={S.primaryBtn} onClick={openPreview}>Preview</button>
+        </div>
+        <div style={S.fqnRow}>
+          <code style={S.fqnCode} title="Click para copiar el nombre cualificado" onClick={() => { try { navigator.clipboard?.writeText(fqn); } catch {} }}>{fqn}</code>
         </div>
         <div style={S.tabs}>
           {TABS.map((t) => (
@@ -307,20 +617,25 @@ function ItemDetail({ selected, path, descriptor, history, sample, sampleLoading
             <>
               <div style={S.sectionLabel}>Description</div>
               <p style={S.desc}>
-                Tabla <b>{selected.display_name || selected.name}</b> en el namespace <code style={S.code}>{descriptor?.namespace || 'datasets'}</code>.
+                Tabla del Warehouse <code style={S.code}>{fqn}</code>.
                 {' '}Servida desde <b>{sourceLabel(descriptor?.freshness.source)}</b>. {fmtNum(selected.row_count)} filas · {selected.column_count ?? schema.length} columnas.
                 {counterparty && <> Importada bajo contrato de <b>{counterparty}</b> (gobernanza adherida al item).</>}
+                {' '}Cualquier building block (SQL, pipelines, notebooks, modelos) la referencia por este nombre.
               </p>
               <div style={{ ...S.sectionLabel, marginTop: 18 }}>Schema</div>
               <SchemaTable schema={schema} />
             </>
           )}
           {tab === 'Sample Data' && (
-            <SampleTable schema={sample?.schema ?? schema} rows={sample?.rows ?? []} source={sample?.source} loading={sampleLoading} />
+            <>
+              <div style={S.sqlBox}><span style={S.sqlKw}>SELECT</span> * <span style={S.sqlKw}>FROM</span> {fqn} <span style={S.sqlKw}>LIMIT</span> 50</div>
+              <SampleTable schema={sample?.schema ?? schema} rows={sample?.rows ?? []} source={sample?.source} loading={sampleLoading} />
+            </>
           )}
           {tab === 'Details' && descriptor && (
             <div style={S.kvGrid}>
-              <KV k="Namespace" v={descriptor.namespace} mono />
+              <KV k="Full name (Warehouse)" v={fqn} mono />
+              <KV k="Namespace (físico)" v={descriptor.namespace} mono />
               <KV k="Table (Lakekeeper)" v={`${descriptor.namespace}.ds_${descriptor.datasetId.replace(/-/g, '')}`} mono />
               <KV k="Dataset ID" v={descriptor.datasetId} mono />
               <KV k="Data source" v={sourceLabel(descriptor.freshness.source)} />
@@ -450,11 +765,8 @@ const S: Record<string, React.CSSProperties> = {
   root: { height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--ws-canvas, #0d1120)', color: 'var(--ws-text, #f5f5f7)', overflow: 'hidden', fontSize: 13 },
   container: { display: 'flex', flex: 1, minHeight: 0 },
   sidebar: { width: 300, flexShrink: 0, background: 'var(--ws-chrome, #252d38)', borderRight: '1px solid var(--ws-border-strong, rgba(255,255,255,0.08))', display: 'flex', flexDirection: 'column', minHeight: 0 },
-  sideHead: { padding: '14px 14px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 },
-  sideTitle: { fontSize: 13, fontWeight: 700, letterSpacing: '-0.01em' },
-  badge: { fontSize: 9.5, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: ACCENT, border: `1px solid ${ACCENT}55`, borderRadius: 5, padding: '2px 6px' },
-  searchWrap: { margin: '0 12px 8px', display: 'flex', alignItems: 'center', gap: 7, background: 'var(--ws-bg, rgba(0,0,0,0.2))', border: '1px solid var(--ws-border, rgba(255,255,255,0.06))', borderRadius: 8, padding: '6px 9px', flexShrink: 0 },
-  search: { flex: 1, background: 'transparent', border: 'none', outline: 'none', color: 'inherit', fontSize: 12 },
+  searchWrap: { margin: '10px 12px 6px', display: 'flex', alignItems: 'center', gap: 6, background: 'var(--ws-bg, rgba(0,0,0,0.2))', border: '1px solid var(--ws-border, rgba(255,255,255,0.06))', borderRadius: 6, padding: '3px 8px', flexShrink: 0 },
+  search: { flex: 1, background: 'transparent', border: 'none', outline: 'none', color: 'inherit', fontSize: 11.5, padding: '1px 0' },
   tree: { flex: 1, overflowY: 'auto', padding: '4px 6px 12px' },
   rowFlex: { display: 'flex', alignItems: 'center' },
   iconBtn: { background: 'transparent', border: 'none', cursor: 'pointer', padding: '4px 8px', display: 'flex', alignItems: 'center', flexShrink: 0, borderRadius: 6 },
@@ -478,11 +790,21 @@ const S: Record<string, React.CSSProperties> = {
   tabs: { display: 'flex', gap: 2, marginTop: 14 },
   tab: { background: 'transparent', border: 'none', borderBottom: '2px solid transparent', color: 'var(--ws-text-tertiary, #8b949e)', fontSize: 12.5, fontWeight: 500, padding: '7px 11px', cursor: 'pointer' },
   tabActive: { color: 'var(--ws-text, #f5f5f7)', borderBottom: `2px solid ${ACCENT}` },
+  primaryBtn: { background: ACCENT, color: '#fff', border: 'none', borderRadius: 7, fontSize: 12, fontWeight: 600, padding: '7px 14px', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 },
+  pillRow: { display: 'flex', gap: 6, marginTop: 16, flexWrap: 'wrap' },
+  pill: { display: 'inline-flex', alignItems: 'center', gap: 6, background: 'var(--ws-bg, rgba(0,0,0,0.2))', border: '1px solid var(--ws-border, rgba(255,255,255,0.08))', borderRadius: 7, color: 'var(--ws-text-secondary, #c9d1d9)', fontSize: 12, fontWeight: 500, padding: '5px 10px', cursor: 'pointer' },
+  pillActive: { background: `${ACCENT}22`, borderColor: `${ACCENT}66`, color: 'var(--ws-text, #f5f5f7)' },
+  pillCount: { fontSize: 10.5, color: 'var(--ws-text-tertiary, #8b949e)', fontWeight: 700 },
+  searchWrap2: { display: 'flex', alignItems: 'center', gap: 7, background: 'var(--ws-bg, rgba(0,0,0,0.2))', border: '1px solid var(--ws-border, rgba(255,255,255,0.06))', borderRadius: 8, padding: '6px 9px', margin: '12px 0 0', maxWidth: 340 },
   detailBody: { flex: 1, minHeight: 0, display: 'flex' },
   content: { flex: 1, minWidth: 0, overflow: 'auto', padding: '18px 24px' },
   sectionLabel: { fontSize: 12, fontWeight: 700, color: 'var(--ws-text, #f5f5f7)', letterSpacing: '-0.01em' },
   desc: { fontSize: 13, lineHeight: 1.6, color: 'var(--ws-text-secondary, #c9d1d9)', margin: '8px 0 0', maxWidth: 720 },
   code: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 11.5, background: 'var(--ws-bg, rgba(0,0,0,0.2))', padding: '1px 5px', borderRadius: 4 },
+  fqnRow: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 7 },
+  fqnCode: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 12, color: 'var(--ws-text-secondary, #c9d1d9)', background: 'var(--ws-bg, rgba(0,0,0,0.2))', border: '1px solid var(--ws-border, rgba(255,255,255,0.06))', borderRadius: 6, padding: '3px 9px', cursor: 'pointer' },
+  sqlBox: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 12.5, color: 'var(--ws-text, #f5f5f7)', background: 'var(--ws-bg, rgba(0,0,0,0.25))', border: '1px solid var(--ws-border, rgba(255,255,255,0.08))', borderRadius: 8, padding: '10px 12px', marginBottom: 12, overflowX: 'auto', whiteSpace: 'nowrap' },
+  sqlKw: { color: ACCENT, fontWeight: 700 },
   tableWrap: { marginTop: 10, border: '1px solid var(--ws-border, rgba(255,255,255,0.06))', borderRadius: 8, overflow: 'auto', maxHeight: '100%' },
   table: { width: '100%', borderCollapse: 'collapse', fontSize: 12.5 },
   th: { textAlign: 'left', padding: '9px 12px', fontSize: 11, fontWeight: 600, color: 'var(--ws-text-tertiary, #8b949e)', borderBottom: '1px solid var(--ws-border, rgba(255,255,255,0.06))', background: 'var(--ws-chrome, #252d38)', position: 'sticky', top: 0, whiteSpace: 'nowrap' },
@@ -506,11 +828,17 @@ const S: Record<string, React.CSSProperties> = {
   aboutVal: { fontSize: 11.5, color: 'var(--ws-text-secondary, #c9d1d9)' },
   govBadge: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--ws-text-secondary, #c9d1d9)', background: '#3fb95012', border: '1px solid #3fb95033', borderRadius: 7, padding: '8px 10px', lineHeight: 1.4 },
   tag: { fontSize: 10.5, color: 'var(--ws-text-secondary, #c9d1d9)', background: 'var(--ws-bg, rgba(0,0,0,0.2))', border: '1px solid var(--ws-border, rgba(255,255,255,0.06))', borderRadius: 5, padding: '2px 7px' },
+  menu: { position: 'fixed', minWidth: 214, background: 'var(--ws-chrome, #252d38)', border: '1px solid var(--ws-border-strong, rgba(255,255,255,0.12))', borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.45)', padding: 4, zIndex: 1000 },
+  menuBackdrop: { position: 'fixed', inset: 0, zIndex: 999 },
+  menuItem: { display: 'flex', alignItems: 'center', gap: 9, width: '100%', background: 'transparent', border: 'none', color: 'var(--ws-text, #f5f5f7)', fontSize: 12.5, padding: '7px 9px', cursor: 'pointer', textAlign: 'left', borderRadius: 6, whiteSpace: 'nowrap' },
+  menuDivider: { height: 1, background: 'var(--ws-border, rgba(255,255,255,0.08))', margin: '4px 2px' },
+  soonTag: { fontSize: 8.5, fontWeight: 700, letterSpacing: '0.03em', textTransform: 'uppercase', color: 'var(--ws-text-tertiary, #8b949e)', border: '1px solid var(--ws-border, rgba(255,255,255,0.12))', borderRadius: 4, padding: '1px 4px' },
 };
 
 const DS_CSS = `
 .ds-node:hover { background: rgba(255,255,255,0.06) !important; }
 .ds-icon-btn:hover { background: rgba(255,255,255,0.08) !important; }
+.ds-menu-item:hover { background: rgba(255,255,255,0.07) !important; }
 .ds-tab:hover { color: var(--ws-text, #f5f5f7) !important; }
 .ds-tr:hover td { background: rgba(255,255,255,0.03); }
 `;

@@ -36,6 +36,10 @@ interface SqlResult { columns: string[]; rows: Record<string, any>[]; time: numb
 interface Props {
   /** Backing dataset name — seeded into the FROM clause + autocomplete. */
   datasetName: string;
+  /** Nombre cualificado del Warehouse (catalog.schema.tabla). Cuando se abre desde el
+   *  Warehouse, la query por defecto y el autocompletado usan este identificador en
+   *  vez del pelado — resuelve igual en /api/sql-editor/execute (W1.5 name-resolution). */
+  qualifiedName?: string;
   /** This dataset's columns — fed to the editor's autocomplete. */
   columns: Column[];
   userId: string;
@@ -43,7 +47,7 @@ interface Props {
   onToggle: () => void;
 }
 
-export default function SqlConsoleDock({ datasetName, columns, userId, open, onToggle }: Props) {
+export default function SqlConsoleDock({ datasetName, qualifiedName, columns, userId, open, onToggle }: Props) {
   const { darkMode } = useDarkMode();
   const [sqlQuery, setSqlQuery] = useState('');
   const [sqlRunning, setSqlRunning] = useState(false);
@@ -109,9 +113,9 @@ export default function SqlConsoleDock({ datasetName, columns, userId, open, onT
 
   // Seed (and reset) the query whenever the view's dataset changes.
   useEffect(() => {
-    setSqlQuery(`SELECT *\nFROM "${datasetName}"\nLIMIT 100;`);
+    setSqlQuery(`SELECT *\nFROM "${qualifiedName || datasetName}"\nLIMIT 100;`);
     setSqlResult(null);
-  }, [datasetName]);
+  }, [datasetName, qualifiedName]);
 
   // Keep Monaco's theme in sync with the workspace theme.
   useEffect(() => { if (monacoRef.current) monacoRef.current.editor.setTheme(darkMode ? 'ds-dark' : 'ds-light'); }, [darkMode]);
@@ -252,7 +256,7 @@ export default function SqlConsoleDock({ datasetName, columns, userId, open, onT
         const word = model.getWordUntilPosition(position);
         const range = { startLineNumber: position.lineNumber, endLineNumber: position.lineNumber, startColumn: word.startColumn, endColumn: word.endColumn };
         const suggestions: any[] = [
-          { label: datasetName, kind: monaco.languages.CompletionItemKind.Struct, insertText: `"${datasetName}"`, range, detail: 'dataset', sortText: '0_' + datasetName },
+          { label: qualifiedName || datasetName, kind: monaco.languages.CompletionItemKind.Struct, insertText: `"${qualifiedName || datasetName}"`, range, detail: 'dataset', sortText: '0_' + (qualifiedName || datasetName) },
           ...columns.map((col) => ({ label: col.name, kind: monaco.languages.CompletionItemKind.Field, insertText: col.name, range, detail: `${col.type} — ${datasetName}`, sortText: '1_' + col.name })),
         ];
         return { suggestions };
@@ -262,7 +266,7 @@ export default function SqlConsoleDock({ datasetName, columns, userId, open, onT
 
     const model = editor.getModel();
     if (model) monaco.editor.setModelMarkers(model, 'sql-error', []);
-  }, [darkMode, datasetName, columns]);
+  }, [darkMode, datasetName, qualifiedName, columns]);
 
   const runBtn: React.CSSProperties = {
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, height: 32, padding: '0 18px',

@@ -1,9 +1,11 @@
 // components/sources/newsource/SummaryStep.tsx
 // Step 4: Summary — review configuration and CTA to explore/import data
 //
+// v4: Added "Destino (Warehouse)" row — the catalog.schema where the source's
+//     synced tables land. The "Ubicación" row is now just the Source ITEM's
+//     home in Project & Files (metadata + sync pointers), post decoupling.
 // v3: Replaced "Carpeta de salida" row with "Ubicación" row pointing to the
-//     project_files location chosen in Step 2 (which is the source's home AND
-//     the default location for syncs/datasets).
+//     project_files location chosen in Step 2.
 // v2: Accepts isConnecting prop to show loading state on Explore button
 
 'use client';
@@ -12,12 +14,14 @@ import React from 'react';
 import Image from 'next/image';
 import styles from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import type { WarehouseDestination } from './WarehouseDestinationCard';
 
 interface SummaryStepProps {
   serviceName: string;
   serviceLogo: string;
   sourceName: string;
   projectLocation: LocationSelection | null;
+  warehouseDestination?: WarehouseDestination | null;
   onExplore: () => void;
   isConnecting?: boolean;
 }
@@ -27,6 +31,7 @@ export default function SummaryStep({
   serviceLogo,
   sourceName,
   projectLocation,
+  warehouseDestination,
   onExplore,
   isConnecting = false,
 }: SummaryStepProps) {
@@ -57,10 +62,19 @@ export default function SummaryStep({
           </div>
 
           <div className={styles.wizSummaryRow}>
-            <span className={styles.wizSummaryLabel}>Ubicación</span>
+            <span className={styles.wizSummaryLabel}>Ubicación (Files)</span>
             <span className={styles.wizSummaryValue}>
               {projectLocation?.folderPath || projectLocation?.projectName ||
                 <em className={styles.wizSummaryEmpty}>No seleccionada</em>}
+            </span>
+          </div>
+
+          <div className={styles.wizSummaryRow}>
+            <span className={styles.wizSummaryLabel}>Destino (Warehouse)</span>
+            <span className={styles.wizSummaryValue}>
+              {warehouseDestination
+                ? <code style={{ fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 12.5 }}>{warehouseDestination.catalogName}.{warehouseDestination.schemaName}</code>
+                : <em className={styles.wizSummaryEmpty}>No seleccionado</em>}
             </span>
           </div>
 

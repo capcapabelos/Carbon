@@ -3,9 +3,10 @@
 // Step 2: Name + Location.
 //
 // The user picks (or creates) the folder where this Source will live in
-// Project & Files. That same folder is the default destination for any
-// syncs/datasets created later from this Source — exactly as the user
-// expects: one location, all related items grouped under it.
+// Project & Files. Post data/Files decoupling, ONLY the Source item lives
+// here — its metadata and the sync pointers (sync items). The actual data
+// (tables synced/streamed from the source) lands in the Warehouse, not in
+// Files, addressed by catalog.schema (chosen in a separate destination card).
 //
 // Two paths to set the location:
 //   1) "Crear nueva carpeta"      → pick a parent + type a name → POST creates it
@@ -21,6 +22,8 @@ import styles from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import WarehouseDestinationCard from './WarehouseDestinationCard';
+import type { WarehouseDestination } from './WarehouseDestinationCard';
 
 // Visual constants — folder items are always painted in #E8A838 across the app.
 const FOLDER_COLOR = '#E8A838';
@@ -36,6 +39,9 @@ interface NameLocationStepProps {
   /** Pass `null` to clear the current selection. */
   onLocationChange?: (location: LocationSelection | null) => void;
   selectedLocation?: LocationSelection | null;
+  /** Warehouse destination (catalog + schema) where synced tables land. */
+  warehouseDestination?: WarehouseDestination | null;
+  onWarehouseDestinationChange?: (dest: WarehouseDestination | null) => void;
 }
 
 type Mode = 'idle' | 'create-form';
@@ -48,6 +54,8 @@ export default function NameLocationStep({
   userId,
   onLocationChange,
   selectedLocation,
+  warehouseDestination,
+  onWarehouseDestinationChange,
 }: NameLocationStepProps) {
   const [mode, setMode] = useState<Mode>('idle');
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -260,7 +268,7 @@ export default function NameLocationStep({
               </button>
             </div>
             <p className={styles.wizOutputFolderHint}>
-              El Source se creará aquí. Los syncs y datasets que crees después se guardarán en esta misma ubicación por defecto.
+              El Source se creará aquí. Solo su metadata y los punteros de sync viven en Project & Files.
             </p>
           </div>
 
@@ -341,7 +349,7 @@ export default function NameLocationStep({
             <h5 className={styles.wizOutputEmptyTitle}>Carpeta del Source</h5>
             <p className={styles.wizOutputEmptyDesc}>
               Elige dónde se almacenará este Source en Project & Files.
-              Esta misma carpeta será el destino por defecto para los syncs y datasets que crees después.
+              Solo se guardará aquí el item del Source (su metadata y los punteros de sync).
             </p>
             <div className={styles.ofInitActions}>
               <button className={styles.ofCreateNewBtn} onClick={startCreateFlow}>
@@ -358,6 +366,12 @@ export default function NameLocationStep({
           </div>
         )}
       </div>
+
+      {/* ── Warehouse destination card (dónde aterrizan las tablas synceadas) ── */}
+      <WarehouseDestinationCard
+        value={warehouseDestination ?? null}
+        onChange={(dest) => onWarehouseDestinationChange?.(dest)}
+      />
 
       {/* Portal: location picker modal */}
       {pickerOpen && typeof document !== 'undefined' && createPortal(
