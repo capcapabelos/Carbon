@@ -31,7 +31,7 @@ import {
   formatArea,
   type LngLat,
 } from '@/lib/map/measure';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import type { DrawnShape, ShapeKind } from './shapeGeo';
 
 const ACCENT = '#15803d';

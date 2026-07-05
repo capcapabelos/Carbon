@@ -516,12 +516,28 @@ def commit_add_files(
     )
 
 
+def _ns_tuple(namespace: str) -> tuple[str, ...]:
+    """Split a (possibly multi-level) dotted namespace into its tuple parts.
+
+    "datasets" -> ("datasets",);  "main.ventas" -> ("main", "ventas").
+    """
+    return tuple(p for p in namespace.split(".") if p)
+
+
 def _ensure_namespace(catalog: Any, namespace: str) -> None:
-    try:
-        catalog.create_namespace(namespace)
-    except Exception as err:  # NamespaceAlreadyExistsError and friends
-        if "already exists" not in str(err).lower():
-            logger.debug("create_namespace non-fatal: %s", err)
+    """Create a (possibly multi-level) namespace, parent-first and idempotent.
+
+    Lakekeeper/pyiceberg require each level to exist before a child, so for
+    "main.ventas" we create ("main",) then ("main","ventas"). Single-level
+    ("datasets",) is unchanged in behaviour.
+    """
+    parts = _ns_tuple(namespace)
+    for i in range(1, len(parts) + 1):
+        try:
+            catalog.create_namespace(parts[:i])
+        except Exception as err:  # NamespaceAlreadyExistsError and friends
+            if "already exists" not in str(err).lower():
+                logger.debug("create_namespace non-fatal: %s", err)
 
 
 def _snapshot_total_records(snapshot: Any) -> int | None:

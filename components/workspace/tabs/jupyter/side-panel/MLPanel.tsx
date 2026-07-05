@@ -40,7 +40,7 @@ import { useHubBridge, type HubBridge } from './hooks/useHubBridge';
 import FileBrowserModal, {
   type BrowsedItem,
 } from '@/components/workspace/tabs/modelmanager/FileBrowserModal';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 
 // ─────────────────────────────────────────────────────────────────
 // View state — the panel swaps its body between the default models

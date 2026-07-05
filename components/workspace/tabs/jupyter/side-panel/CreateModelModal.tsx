@@ -31,7 +31,7 @@ import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectL
 import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
 import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import s from './mlPanel.module.css';
 import { keys } from '@/lib/query/keys';
 

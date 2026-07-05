@@ -16,7 +16,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import type { Notebook } from '@/lib/notebooks/types';
 import NewNotebookDialog from './NewNotebookDialog';
 import styles from './jupyter.module.css';

@@ -1,24 +1,26 @@
 'use client';
 // ============================================================================
-// Data Space — la interfaz Unity-Catalog-style sobre el TRIDENTE del cliente.
-//   Árbol (izq)  = punteros de Lakekeeper (proyectos → datasets + shares EDC)
+// Warehouse — la interfaz Unity-Catalog-style sobre el TRIDENTE del cliente.
+//   Árbol (izq)  = Catalog → Schema → Dataset/Volume (modelo W0/W1) + shares EDC
 //   Detalle (der)= metadata/gobernanza de PG + sample data (bytes R2/Iceberg)
 // Consume la facade vía /api/dataspace/* → es el PRIMER puerto real del router.
 // ============================================================================
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 
 const ACCENT = '#0891b2';
+const VOLUME_COLOR = '#a371f7';
 
 // ── Tipos (espejo de las rutas) ──────────────────────────────────────────────
 interface DsItem {
   id: string; name: string; display_name?: string; service?: string; status?: string;
-  row_count?: number; column_count?: number; size_bytes?: number; project_id?: string;
+  row_count?: number; column_count?: number; size_bytes?: number; schema_id?: string;
   file_id?: string; updated_at?: string;
 }
-interface CatalogProject { id: string; name: string; datasets: DsItem[] }
+interface SchemaNode { id: string; name: string; comment?: string | null; datasets: DsItem[]; volumes: DsItem[] }
+interface CatalogNode { id: string; name: string; comment?: string | null; schemas: SchemaNode[] }
 interface Share { id: string; counterparty?: string; asset_id?: string; state?: string; target_dataset_id?: string | null; created_at?: string }
-interface Catalog { projects: CatalogProject[]; orphans: DsItem[]; shares: Share[] }
+interface Catalog { catalogs: CatalogNode[]; shares: Share[] }
 interface SchemaCol { name: string; type?: string; nullable?: boolean; isPrimaryKey?: boolean }
 interface Descriptor {
   datasetId: string; name?: string; kind?: string; namespace: string; schema: SchemaCol[];
@@ -26,6 +28,8 @@ interface Descriptor {
   governance: { service?: string; tags?: string[]; classification?: string; provenance?: any; schemaVersionId?: string };
 }
 interface Txn { id: string; type: string; status: string; row_count?: number; size_bytes?: number; created_at?: string; committed_at?: string }
+type SelPath = { catalog: string; schema: string } | null;
+type CreateState = { type: 'catalog' } | { type: 'schema'; catalogId: string } | null;
 
 const TABS = ['Overview', 'Sample Data', 'Permissions', 'Details', 'History', 'Lineage', 'Insights', 'Quality'] as const;
 type Tab = typeof TABS[number];
@@ -43,9 +47,10 @@ const fmtBytes = (n?: number) => {
 const fmtDate = (s?: string | null) => (s ? new Date(s).toLocaleString() : '—');
 const sourceLabel = (src?: string) => (src === 'iceberg' ? 'Iceberg · Lakekeeper → R2' : src === 'postgres' ? 'Postgres' : '—');
 
-export default function DataSpaceTab({ deepState }: { deepState?: Record<string, any> }) {
+export default function WarehouseTab({ deepState }: { deepState?: Record<string, any> }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [selected, setSelected] = useState<DsItem | null>(null);
+  const [selPath, setSelPath] = useState<SelPath>(null);
   const [tab, setTab] = useState<Tab>('Overview');
   const [descriptor, setDescriptor] = useState<Descriptor | null>(null);
   const [history, setHistory] = useState<Txn[]>([]);
@@ -55,19 +60,33 @@ export default function DataSpaceTab({ deepState }: { deepState?: Record<string,
   const [openShares, setOpenShares] = useState(true);
   const [openOrg, setOpenOrg] = useState(true);
   const [search, setSearch] = useState('');
+  const [creating, setCreating] = useState<CreateState>(null);
+  const [newName, setNewName] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    fetch('/api/dataspace/catalog').then((r) => r.json()).then((c: Catalog) => {
+  const load = useCallback((initial = false) => {
+    return fetch('/api/dataspace/catalog').then((r) => r.json()).then((c: Catalog) => {
       setCatalog(c);
-      // Auto-expand the first project.
-      if (c.projects?.length) setExpanded(new Set([c.projects[0].id]));
-      if (deepState?.selectedItemId) {
-        const all = [...(c.projects || []).flatMap((p) => p.datasets), ...(c.orphans || [])];
-        const hit = all.find((d) => d.id === deepState.selectedItemId);
-        if (hit) setSelected(hit);
+      if (initial) {
+        const first = c.catalogs?.[0];
+        const firstSchema = first?.schemas?.[0];
+        const ex = new Set<string>();
+        if (first) ex.add(first.id);
+        if (firstSchema) ex.add(firstSchema.id);
+        setExpanded(ex);
+        if (deepState?.selectedItemId) {
+          for (const cat of c.catalogs || []) {
+            for (const s of cat.schemas) {
+              const hit = [...s.datasets, ...s.volumes].find((d) => d.id === deepState.selectedItemId);
+              if (hit) { setSelected(hit); setSelPath({ catalog: cat.name, schema: s.name }); }
+            }
+          }
+        }
       }
-    }).catch(() => setCatalog({ projects: [], orphans: [], shares: [] }));
-  }, []); // eslint-disable-line
+    }).catch(() => setCatalog({ catalogs: [], shares: [] }));
+  }, [deepState]);
+
+  useEffect(() => { load(true); }, []); // eslint-disable-line
 
   // Al seleccionar → descriptor + historial (facade schemaOnly + ledger).
   useEffect(() => {
@@ -93,6 +112,28 @@ export default function DataSpaceTab({ deepState }: { deepState?: Record<string,
   const toggle = (id: string) => setExpanded((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const q = search.trim().toLowerCase();
   const matchDs = (d: DsItem) => !q || (d.display_name || d.name).toLowerCase().includes(q);
+  const selectLeaf = (d: DsItem, catName: string, schemaName: string) => { setSelected(d); setSelPath({ catalog: catName, schema: schemaName }); };
+  const allLeaves = (): DsItem[] => (catalog?.catalogs || []).flatMap((c) => c.schemas.flatMap((s) => [...s.datasets, ...s.volumes]));
+
+  // ── Create catalog / schema (inline) ──
+  const startCreate = (c: NonNullable<CreateState>) => {
+    setNewName(''); setCreating(c);
+    if (c.type === 'schema') { setOpenOrg(true); setExpanded((p) => new Set(p).add(c.catalogId)); }
+  };
+  const cancelCreate = () => { setCreating(null); setNewName(''); };
+  const submitCreate = async () => {
+    const name = newName.trim();
+    if (!name || !creating || busy) return;
+    setBusy(true);
+    try {
+      const res = creating.type === 'catalog'
+        ? await fetch('/api/dataspace/catalogs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) })
+        : await fetch('/api/dataspace/schemas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ catalogId: creating.catalogId, name }) });
+      if (res.ok) { await load(false); cancelCreate(); }
+      else { const e = await res.json().catch(() => ({})); alert(e?.message || 'No se pudo crear'); }
+    } finally { setBusy(false); }
+  };
+  const onCreateKey = (e: React.KeyboardEvent) => { if (e.key === 'Enter') submitCreate(); if (e.key === 'Escape') cancelCreate(); };
 
   return (
     <div style={S.root}>
@@ -102,8 +143,8 @@ export default function DataSpaceTab({ deepState }: { deepState?: Record<string,
         <aside style={S.sidebar}>
           <div style={S.sideHead}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Bp name="git-branch" size={16} color={ACCENT} />
-              <span style={S.sideTitle}>Data Space</span>
+              <Bp name="cloud-server" size={16} color={ACCENT} />
+              <span style={S.sideTitle}>Warehouse</span>
             </div>
             <span style={S.badge}>Governed</span>
           </div>
@@ -113,43 +154,79 @@ export default function DataSpaceTab({ deepState }: { deepState?: Record<string,
           </div>
           <div style={S.tree}>
             {/* My organization */}
-            <button className="ds-node" style={S.section} onClick={() => setOpenOrg((v) => !v)}>
-              <Bp name={openOrg ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
-              <Bp name="office" size={14} color="var(--ws-text-secondary,#c9d1d9)" />
-              <span>My organization</span>
-            </button>
-            {openOrg && (catalog?.projects || []).map((p) => (
-              <div key={p.id}>
-                <button className="ds-node" style={{ ...S.node, paddingLeft: 24 }} onClick={() => toggle(p.id)}>
-                  <Bp name={expanded.has(p.id) ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
-                  <Bp name="folder-close" size={14} color="#E8A838" />
-                  <span style={S.nodeLabel}>{p.name}</span>
-                  <span style={S.count}>{p.datasets.filter(matchDs).length}</span>
-                </button>
-                {expanded.has(p.id) && p.datasets.filter(matchDs).map((d) => (
-                  <button key={d.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 46, ...(selected?.id === d.id ? S.leafActive : {}) }} onClick={() => setSelected(d)}>
-                    <Bp name="th" size={14} color={selected?.id === d.id ? ACCENT : 'var(--ws-text-tertiary,#8b949e)'} />
-                    <span style={S.nodeLabel}>{d.display_name || d.name}</span>
-                  </button>
-                ))}
-              </div>
-            ))}
-            {openOrg && !!(catalog?.orphans?.length) && (
-              <div>
-                <button className="ds-node" style={{ ...S.node, paddingLeft: 24 }} onClick={() => toggle('__orphans')}>
-                  <Bp name={expanded.has('__orphans') ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
-                  <Bp name="folder-close" size={14} color="var(--ws-text-tertiary,#8b949e)" />
-                  <span style={S.nodeLabel}>Ungrouped</span>
-                  <span style={S.count}>{catalog!.orphans.filter(matchDs).length}</span>
-                </button>
-                {expanded.has('__orphans') && catalog!.orphans.filter(matchDs).map((d) => (
-                  <button key={d.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 46, ...(selected?.id === d.id ? S.leafActive : {}) }} onClick={() => setSelected(d)}>
-                    <Bp name="th" size={14} color={selected?.id === d.id ? ACCENT : 'var(--ws-text-tertiary,#8b949e)'} />
-                    <span style={S.nodeLabel}>{d.display_name || d.name}</span>
-                  </button>
-                ))}
+            <div style={S.rowFlex}>
+              <button className="ds-node" style={{ ...S.section, flex: 1 }} onClick={() => setOpenOrg((v) => !v)}>
+                <Bp name={openOrg ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
+                <Bp name="office" size={14} color="var(--ws-text-secondary,#c9d1d9)" />
+                <span>My organization</span>
+              </button>
+              <button className="ds-icon-btn" title="Create catalog" style={S.iconBtn} onClick={() => startCreate({ type: 'catalog' })}>
+                <Bp name="plus" size={13} color="var(--ws-text-tertiary,#8b949e)" />
+              </button>
+            </div>
+
+            {openOrg && creating?.type === 'catalog' && (
+              <div style={{ ...S.node, paddingLeft: 24 }}>
+                <Bp name="database" size={14} color={ACCENT} />
+                <input autoFocus value={newName} disabled={busy} onChange={(e) => setNewName(e.target.value)} onKeyDown={onCreateKey} onBlur={cancelCreate} placeholder="catalog name…" style={S.inlineInput} />
               </div>
             )}
+
+            {openOrg && (catalog?.catalogs || []).map((cat) => (
+              <div key={cat.id}>
+                <div style={S.rowFlex}>
+                  <button className="ds-node" style={{ ...S.node, flex: 1, paddingLeft: 24 }} onClick={() => toggle(cat.id)}>
+                    <Bp name={expanded.has(cat.id) ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
+                    <Bp name="database" size={14} color={ACCENT} />
+                    <span style={S.nodeLabel}>{cat.name}</span>
+                    <span style={S.count}>{cat.schemas.length}</span>
+                  </button>
+                  <button className="ds-icon-btn" title="Create schema" style={S.iconBtn} onClick={() => startCreate({ type: 'schema', catalogId: cat.id })}>
+                    <Bp name="plus" size={12} color="var(--ws-text-tertiary,#8b949e)" />
+                  </button>
+                </div>
+
+                {expanded.has(cat.id) && creating?.type === 'schema' && creating.catalogId === cat.id && (
+                  <div style={{ ...S.node, paddingLeft: 42 }}>
+                    <Bp name="folder-close" size={14} color="#E8A838" />
+                    <input autoFocus value={newName} disabled={busy} onChange={(e) => setNewName(e.target.value)} onKeyDown={onCreateKey} onBlur={cancelCreate} placeholder="schema name…" style={S.inlineInput} />
+                  </div>
+                )}
+
+                {expanded.has(cat.id) && cat.schemas.map((s) => {
+                  const ds = s.datasets.filter(matchDs);
+                  const vols = s.volumes.filter(matchDs);
+                  return (
+                    <div key={s.id}>
+                      <button className="ds-node" style={{ ...S.node, paddingLeft: 42 }} onClick={() => toggle(s.id)}>
+                        <Bp name={expanded.has(s.id) ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
+                        <Bp name="folder-close" size={14} color="#E8A838" />
+                        <span style={S.nodeLabel}>{s.name}</span>
+                        <span style={S.count}>{ds.length + vols.length}</span>
+                      </button>
+                      {expanded.has(s.id) && ds.map((d) => (
+                        <button key={d.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 62, ...(selected?.id === d.id ? S.leafActive : {}) }} onClick={() => selectLeaf(d, cat.name, s.name)}>
+                          <Bp name="th" size={14} color={selected?.id === d.id ? ACCENT : 'var(--ws-text-tertiary,#8b949e)'} />
+                          <span style={S.nodeLabel}>{d.display_name || d.name}</span>
+                        </button>
+                      ))}
+                      {expanded.has(s.id) && vols.map((d) => (
+                        <button key={d.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 62, ...(selected?.id === d.id ? S.leafActive : {}) }} onClick={() => selectLeaf(d, cat.name, s.name)}>
+                          <Bp name="box" size={14} color={selected?.id === d.id ? ACCENT : VOLUME_COLOR} />
+                          <span style={S.nodeLabel}>{d.display_name || d.name}</span>
+                        </button>
+                      ))}
+                      {expanded.has(s.id) && !ds.length && !vols.length && (
+                        <div style={{ ...S.emptyHint, paddingLeft: 62 }}>Vacío</div>
+                      )}
+                    </div>
+                  );
+                })}
+                {expanded.has(cat.id) && !cat.schemas.length && creating?.type !== 'schema' && (
+                  <div style={{ ...S.emptyHint, paddingLeft: 42 }}>Sin schemas</div>
+                )}
+              </div>
+            ))}
 
             {/* Shares received (EDC) */}
             <button className="ds-node" style={{ ...S.section, marginTop: 6 }} onClick={() => setOpenShares((v) => !v)}>
@@ -160,7 +237,7 @@ export default function DataSpaceTab({ deepState }: { deepState?: Record<string,
             </button>
             {openShares && (catalog?.shares || []).map((s) => (
               <button key={s.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 24 }}
-                onClick={() => { const t = s.target_dataset_id; if (t) { const all = [...(catalog?.projects || []).flatMap((p) => p.datasets), ...(catalog?.orphans || [])]; setSelected(all.find((d) => d.id === t) || { id: t, name: s.asset_id || 'shared' }); } }}
+                onClick={() => { const t = s.target_dataset_id; if (t) { setSelected(allLeaves().find((d) => d.id === t) || { id: t, name: s.asset_id || 'shared' }); setSelPath({ catalog: 'Shares received', schema: s.counterparty || 'partner' }); } }}
                 title={s.counterparty || ''}>
                 <Bp name="th" size={14} color="var(--ws-text-tertiary,#8b949e)" />
                 <span style={S.nodeLabel}>{s.asset_id || s.id.slice(0, 8)}</span>
@@ -177,14 +254,14 @@ export default function DataSpaceTab({ deepState }: { deepState?: Record<string,
         <main style={S.main}>
           {!selected ? (
             <div style={S.emptyMain}>
-              <Bp name="git-branch" size={40} color="var(--ws-text-tertiary,#8b949e)" />
-              <div style={{ fontSize: 15, fontWeight: 600, marginTop: 14 }}>La fuente de verdad del lago de datos</div>
+              <Bp name="cloud-server" size={40} color="var(--ws-text-tertiary,#8b949e)" />
+              <div style={{ fontSize: 15, fontWeight: 600, marginTop: 14 }}>Warehouse</div>
               <div style={{ fontSize: 12.5, color: 'var(--ws-text-tertiary,#8b949e)', marginTop: 6, maxWidth: 420, textAlign: 'center' }}>
-                Selecciona una tabla del catálogo. Cada building block lee de aquí y escupe aquí — mismo lenguaje, mismo data space.
+                Select a item to start exploring.
               </div>
             </div>
           ) : (
-            <ItemDetail selected={selected} descriptor={descriptor} history={history} sample={sample} sampleLoading={sampleLoading} tab={tab} setTab={setTab} />
+            <ItemDetail selected={selected} path={selPath} descriptor={descriptor} history={history} sample={sample} sampleLoading={sampleLoading} tab={tab} setTab={setTab} />
           )}
         </main>
       </div>
@@ -193,8 +270,8 @@ export default function DataSpaceTab({ deepState }: { deepState?: Record<string,
 }
 
 // ── Vista detalle ────────────────────────────────────────────────────────────
-function ItemDetail({ selected, descriptor, history, sample, sampleLoading, tab, setTab }: {
-  selected: DsItem; descriptor: Descriptor | null; history: Txn[];
+function ItemDetail({ selected, path, descriptor, history, sample, sampleLoading, tab, setTab }: {
+  selected: DsItem; path: SelPath; descriptor: Descriptor | null; history: Txn[];
   sample: { rows: any[]; source: string; schema: SchemaCol[] } | null; sampleLoading: boolean;
   tab: Tab; setTab: (t: Tab) => void;
 }) {
@@ -207,7 +284,10 @@ function ItemDetail({ selected, descriptor, history, sample, sampleLoading, tab,
     <div style={S.detail}>
       {/* Header + tabs */}
       <div style={S.detailHead}>
-        <div style={S.breadcrumb}>Catalog Explorer&nbsp;›&nbsp;{descriptor?.namespace || 'datasets'}&nbsp;›&nbsp;<span style={{ color: 'var(--ws-text,#f5f5f7)' }}>{selected.display_name || selected.name}</span></div>
+        <div style={S.breadcrumb}>
+          {path ? <>{path.catalog}&nbsp;›&nbsp;{path.schema}&nbsp;›&nbsp;</> : null}
+          <span style={{ color: 'var(--ws-text,#f5f5f7)' }}>{selected.display_name || selected.name}</span>
+        </div>
         <div style={S.titleRow}>
           <Bp name="th" size={22} color={ACCENT} />
           <h1 style={S.title}>{selected.display_name || selected.name}</h1>
@@ -376,6 +456,9 @@ const S: Record<string, React.CSSProperties> = {
   searchWrap: { margin: '0 12px 8px', display: 'flex', alignItems: 'center', gap: 7, background: 'var(--ws-bg, rgba(0,0,0,0.2))', border: '1px solid var(--ws-border, rgba(255,255,255,0.06))', borderRadius: 8, padding: '6px 9px', flexShrink: 0 },
   search: { flex: 1, background: 'transparent', border: 'none', outline: 'none', color: 'inherit', fontSize: 12 },
   tree: { flex: 1, overflowY: 'auto', padding: '4px 6px 12px' },
+  rowFlex: { display: 'flex', alignItems: 'center' },
+  iconBtn: { background: 'transparent', border: 'none', cursor: 'pointer', padding: '4px 8px', display: 'flex', alignItems: 'center', flexShrink: 0, borderRadius: 6 },
+  inlineInput: { flex: 1, background: 'var(--ws-bg, rgba(0,0,0,0.25))', border: `1px solid ${ACCENT}66`, borderRadius: 5, color: 'inherit', fontSize: 12, padding: '3px 6px', outline: 'none' },
   section: { display: 'flex', alignItems: 'center', gap: 7, width: '100%', background: 'transparent', border: 'none', color: 'var(--ws-text, #f5f5f7)', fontSize: 12, fontWeight: 700, padding: '7px 8px', cursor: 'pointer', textAlign: 'left', letterSpacing: '-0.01em' },
   node: { display: 'flex', alignItems: 'center', gap: 7, width: '100%', background: 'transparent', border: 'none', color: 'var(--ws-text-secondary, #c9d1d9)', fontSize: 12.5, padding: '5px 8px', cursor: 'pointer', textAlign: 'left', borderRadius: 6 },
   leaf: { display: 'flex', alignItems: 'center', gap: 7, width: '100%', background: 'transparent', border: 'none', color: 'var(--ws-text-secondary, #c9d1d9)', fontSize: 12.5, padding: '5px 8px', cursor: 'pointer', textAlign: 'left', borderRadius: 6 },
@@ -427,6 +510,7 @@ const S: Record<string, React.CSSProperties> = {
 
 const DS_CSS = `
 .ds-node:hover { background: rgba(255,255,255,0.06) !important; }
+.ds-icon-btn:hover { background: rgba(255,255,255,0.08) !important; }
 .ds-tab:hover { color: var(--ws-text, #f5f5f7) !important; }
 .ds-tr:hover td { background: rgba(255,255,255,0.03); }
 `;

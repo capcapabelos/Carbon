@@ -22,7 +22,7 @@ import {
   Search, ChevronDown, PlusCircle, Undo2, Redo2, RefreshCw, Share2, Eye,
   BarChart3, List, ArrowRight, SlidersHorizontal, Columns3,
 } from 'lucide-react';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { getDataTypeMeta } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { getCompatGroup } from '@/lib/types/base-types';
 import { EASE, formatCount, useExplorerTokens, type Tokens } from './tokens';

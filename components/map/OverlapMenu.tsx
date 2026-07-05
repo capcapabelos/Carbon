@@ -13,7 +13,7 @@
 
 import React from 'react';
 import { Popup } from 'react-map-gl/maplibre';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { PIN_H } from '@/lib/map/pin';
 
 export interface OverlapMenuItem {

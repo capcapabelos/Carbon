@@ -10,7 +10,7 @@
 
 import React, { useCallback, useRef, useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
 import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';

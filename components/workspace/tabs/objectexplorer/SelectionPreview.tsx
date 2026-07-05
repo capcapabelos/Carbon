@@ -16,7 +16,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { ListChecks, X, ExternalLink } from 'lucide-react';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { type Tokens } from './tokens';
 import { useObjectFavorites } from './objectFavorites';
 import { useObjectData, ObjectPreviewBody, type ObjectType } from './ObjectDetail';

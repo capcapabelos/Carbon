@@ -14,7 +14,7 @@ import { toast } from 'sonner';
 import ProjectLocationPicker, { type LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
 import { useCreateAutosave } from '@/lib/projects/useCreateAutosave';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import m from '@/components/workspace/tabs/datasets/createDatasetModal.module.css';

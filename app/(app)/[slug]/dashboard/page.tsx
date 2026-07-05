@@ -9,7 +9,7 @@ import {
   RecentItemIcon,
   type RecentItem,
 } from '@/components/workspace/WorkspaceShell';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import s from './page.module.css';
 
 const dm = (dark: boolean) => (dark ? s.dark : s.light);

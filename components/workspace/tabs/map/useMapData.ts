@@ -15,7 +15,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useUser } from '@clerk/nextjs';
-import { resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { extractGeo } from '@/lib/map/geo';
 import type { MapLayer } from './layers';
 

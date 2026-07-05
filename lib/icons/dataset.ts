@@ -5,7 +5,7 @@
 // Import this wherever you need to render a dataset icon instead of
 // hard-coding SVGs or ad-hoc colors.
 
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 
 /** Canonical dataset color — matches node-insuite.datasetPipeline */
 export const DATASET_COLOR = '#2D8659';

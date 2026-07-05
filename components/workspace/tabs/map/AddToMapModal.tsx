@@ -14,7 +14,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useUser } from '@clerk/nextjs';
-import { renderIconByName, resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName, resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { useFocusTrap, useEscape } from '@/lib/a11y';
 import { isCoordinateKey } from '@/lib/map/geo';
 import styles from './addToMapModal.module.css';

@@ -17,7 +17,7 @@ import React, {
 import { Map as MapGL, Marker, Popup, NavigationControl, type MapRef } from 'react-map-gl/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import styles from './objects.module.css';
-import { renderIconByName, resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName, resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { pinSvgMarkup, PIN_W, PIN_H, PIN_SCALE_HOVER, PIN_SCALE_SELECTED } from '@/lib/map/pin';
 // Shared, value-grounded geo SSOT — the same parser the Map app + detector use
 // (no private fork, so the three views never drift on what counts as geo).

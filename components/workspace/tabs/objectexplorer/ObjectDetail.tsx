@@ -23,7 +23,7 @@ import dynamic from 'next/dynamic';
 import {
   ChevronLeft, ChevronRight, ChevronDown, RefreshCw, Search, MoreHorizontal,
 } from 'lucide-react';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { ObjectTypeStatusIcon } from '../modelmanager/objecttype/objectTypeStatus';
 import { useObjectTypeStatus } from '../../shared/useObjectTypeStatus';
 import { getCompatGroup } from '@/lib/types/base-types';

@@ -18,7 +18,7 @@ import { useUser } from '@clerk/nextjs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useWorkspace, type RecentItem } from '@/components/workspace/WorkspaceShell';
 import { Search, Filter, ChevronDown, Plus, X } from 'lucide-react';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { ObjectTypeStatusIcon } from '../modelmanager/objecttype/objectTypeStatus';
 import { useObjectTypeStatus } from '../../shared/useObjectTypeStatus';
 import { renderDataTypeIcon } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';

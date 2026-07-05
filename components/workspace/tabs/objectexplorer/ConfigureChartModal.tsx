@@ -14,7 +14,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Check, X, ArrowDown, ArrowUp } from 'lucide-react';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { EASE, type Tokens } from './tokens';
 import {
   DISPLAY_AS_LABEL, COLOR_SCALES, type ChartConfig, type ChartTypeId, type DisplayAs, type DateGrain,

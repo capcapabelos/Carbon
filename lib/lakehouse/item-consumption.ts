@@ -99,8 +99,6 @@ interface ResolvedItem {
 }
 
 async function resolveIdentity(ref: ItemRef, opts?: LoadOpts): Promise<ResolvedItem> {
-  const namespace = ref.namespace ?? opts?.namespace ?? DEFAULT_NAMESPACE;
-
   // datasetId directo, o lookup por (workspace, nameOrId).
   let datasetId: string;
   if ('datasetId' in ref) {
@@ -121,7 +119,7 @@ async function resolveIdentity(ref: ItemRef, opts?: LoadOpts): Promise<ResolvedI
   // datasets (schema/service/workspace/name/file_id + stat/puntero) + project_files.
   const { data: ds, error: dsErr } = await supabaseAdmin
     .from('datasets')
-    .select('id, workspace_id, name, service, schema, file_id, row_count, current_transaction_id')
+    .select('id, workspace_id, name, service, schema, file_id, row_count, current_transaction_id, iceberg_namespace')
     .eq('id', datasetId)
     .maybeSingle();
   if (dsErr) throw new Error(`[item-consumption] dataset ${datasetId}: ${dsErr.message}`);
@@ -149,7 +147,10 @@ async function resolveIdentity(ref: ItemRef, opts?: LoadOpts): Promise<ResolvedI
     service: (ds.service as string) ?? null,
     schema: (Array.isArray(ds.schema) ? ds.schema : []) as ItemSchemaColumn[],
     metadata,
-    namespace,
+    // W1.5-b: el namespace FÍSICO es per-dataset (`datasets.iceberg_namespace`, seteado al
+    // nacer/mover la tabla; NULL = legacy 'datasets'). Resolver PURO — NO derivar de
+    // schema_id aquí (rompería tablas existentes); la derivación es born-in-place (write).
+    namespace: ref.namespace ?? opts?.namespace ?? ((ds.iceberg_namespace as string | null) ?? DEFAULT_NAMESPACE),
     rowCount: typeof ds.row_count === 'number' ? (ds.row_count as number) : null,
     currentTransactionId: (ds.current_transaction_id as string) ?? null,
   };

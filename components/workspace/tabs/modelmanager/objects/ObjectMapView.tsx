@@ -12,7 +12,7 @@ import { Map as MapGL, Marker, Popup, NavigationControl, type MapRef } from 'rea
 import 'maplibre-gl/dist/maplibre-gl.css';
 import styles from './objects.module.css';
 import { pinSvgMarkup, PIN_W, PIN_H, PIN_SCALE_HOVER, PIN_SCALE_SELECTED } from '@/lib/map/pin';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 // Shared overlap disambiguation — coincident pins surface a hover menu rather
 // than hiding one another (same behaviour as the Map app + object-type globe).
 import { useOverlapStacks } from '@/lib/map/useOverlapStacks';

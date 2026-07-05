@@ -8,7 +8,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { renderIconByName, resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName, resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import styles from './map.module.css';
 import AddToMapModal, { type AddToMapResult } from './AddToMapModal';
 import MapHistogram from './MapHistogram';

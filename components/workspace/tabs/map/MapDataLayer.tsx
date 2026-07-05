@@ -16,7 +16,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Marker, Popup, useMap } from 'react-map-gl/maplibre';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { pinSvgMarkup, PIN_W, PIN_H, PIN_SCALE_HOVER } from '@/lib/map/pin';
 import { isCoordinateKey } from '@/lib/map/geo';
 import { useOverlapStacks } from '@/lib/map/useOverlapStacks';

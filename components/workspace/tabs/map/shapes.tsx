@@ -11,7 +11,7 @@
 // engines landing next.
 // ═══════════════════════════════════════════════════════════════════
 import type { ReactNode } from 'react';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import type { ShapeKind } from './shapeGeo';
 
 export type { ShapeKind } from './shapeGeo';

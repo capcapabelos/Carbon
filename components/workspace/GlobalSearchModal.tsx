@@ -10,7 +10,7 @@ import { useUser } from '@clerk/nextjs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useWorkspace, type TabType } from './WorkspaceShell';
 import { Search } from 'lucide-react';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import { FileTypeIcon } from '@/components/workspace/tabs/projects/FileTypeIcon';
 

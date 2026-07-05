@@ -14,7 +14,7 @@
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Search, Filter, ChevronDown, CornerDownLeft } from 'lucide-react';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { ObjectTypeStatusIcon } from '../modelmanager/objecttype/objectTypeStatus';
 import { EASE, type Tokens } from './tokens';
 

@@ -13,7 +13,7 @@
 'use client';
 
 import React from 'react';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import styles from './map.module.css';
 import type { BaseMode } from './basemaps';
 

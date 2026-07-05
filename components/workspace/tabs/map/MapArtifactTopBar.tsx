@@ -18,7 +18,7 @@ import InlineRename from '@/components/workspace/shared/InlineRename';
 import ShareResourceModal from '@/components/workspace/shared/ShareResourceModal';
 import MoveArtifactModal from '@/components/workspace/shared/MoveArtifactModal';
 import ConfirmDialog from '@/components/workspace/shared/ConfirmDialog';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { useArtifactFavorite } from '@/lib/projects/useArtifactFavorite';
 import { useArtifactTrash } from '@/lib/projects/useArtifactTrash';
 import { checkArtifactNameAvailable } from '@/lib/projects/nameAvailability';

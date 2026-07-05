@@ -101,6 +101,50 @@ interface NativeIngestOutcome {
   identifier: string;
 }
 
+// ── W1.5-b: physical namespace resolution (born-in-place) ──────────────────────
+const DEFAULT_NAMESPACE = process.env.LAKEHOUSE_NAMESPACE || 'datasets';
+
+/** Derive the target physical namespace `{catalog.slug}.{schema.slug}` from a dataset's
+ *  schema_id, or null if unresolved. Only used at table BIRTH. */
+async function deriveTargetNamespace(schemaId: string): Promise<string | null> {
+  const { data } = await supabaseAdmin
+    .from('schemas')
+    .select('slug, catalogs(slug)')
+    .eq('id', schemaId)
+    .maybeSingle();
+  if (!data) return null;
+  const schemaSlug = (data as any).slug as string | undefined;
+  const catRel = (data as any).catalogs;
+  const catalogSlug = (Array.isArray(catRel) ? catRel[0]?.slug : catRel?.slug) as string | undefined;
+  return catalogSlug && schemaSlug ? `${catalogSlug}.${schemaSlug}` : null;
+}
+
+/** Resolve the PHYSICAL namespace to write into. Pure for anything already pinned; only a
+ *  dataset's FIRST native snapshot (no prior succeeded sync_log, has a schema) is BORN in
+ *  its catalog.schema. Existing/legacy tables stay in 'datasets' (the W1.5-c sweep moves
+ *  them). Keeps read/write consistent via the persisted `datasets.iceberg_namespace`. */
+async function resolveWriteNamespace(datasetId: string, requested: string): Promise<string> {
+  if (requested && requested !== DEFAULT_NAMESPACE) return requested; // already pinned
+  const { data: ds } = await supabaseAdmin
+    .from('datasets')
+    .select('schema_id, iceberg_namespace')
+    .eq('id', datasetId)
+    .maybeSingle();
+  if ((ds as any)?.iceberg_namespace) return (ds as any).iceberg_namespace as string; // born/migrated
+  const schemaId = (ds as any)?.schema_id as string | null | undefined;
+  if (!schemaId) return DEFAULT_NAMESPACE;
+  // A prior succeeded snapshot means the table already lives in the legacy namespace.
+  const { data: prior } = await supabaseAdmin
+    .from('iceberg_sync_log')
+    .select('id')
+    .eq('dataset_id', datasetId)
+    .eq('status', 'succeeded')
+    .limit(1)
+    .maybeSingle();
+  if (prior) return DEFAULT_NAMESPACE; // existing table → leave for the sweep (W1.5-c)
+  return (await deriveTargetNamespace(schemaId)) ?? DEFAULT_NAMESPACE; // first snapshot → born
+}
+
 /**
  * Run the native write control plane around a pluggable data-plane `ingest` step:
  * open the ledger → ingest → commit the ledger + iceberg_sync_log + dataset stats +
@@ -121,6 +165,13 @@ async function withNativeControlPlane(
       `[iceberg-native] upsert (incremental) needs a primary key, but dataset ${datasetId} has none in its schema`,
     );
   }
+
+  // W1.5-b born-in-place: pick the PHYSICAL namespace before the data-plane step. The
+  // ingest closures read `opts.namespace` at invocation, so mutating it here routes the
+  // write to the right place (a dataset's first snapshot is born in catalog.schema;
+  // existing/legacy tables stay in 'datasets' until the W1.5-c sweep).
+  const effectiveNamespace = await resolveWriteNamespace(datasetId, opts.namespace ?? DEFAULT_NAMESPACE);
+  opts.namespace = effectiveNamespace;
 
   // 1. Open the ledger transaction (control plane stays in Postgres). upsert and append
   //    are incremental changes (APPEND-class); a replace is a full SNAPSHOT.
@@ -198,6 +249,11 @@ async function withNativeControlPlane(
     // foreign_keys: undefined → omit (preserve prior); [] → clear; [...] → overwrite.
     if (opts.foreignKeys !== undefined) {
       updatePayload.foreign_keys = opts.foreignKeys;
+    }
+    // W1.5-b: persist the physical namespace at commit (atomic with the snapshot). Only
+    // for born/migrated datasets (≠ legacy default); stays NULL for 'datasets'.
+    if (effectiveNamespace && effectiveNamespace !== DEFAULT_NAMESPACE) {
+      updatePayload.iceberg_namespace = effectiveNamespace;
     }
     await supabaseAdmin.from('datasets').update(updatePayload).eq('id', datasetId);
 

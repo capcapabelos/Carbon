@@ -9,7 +9,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { fmtNum } from '@/components/workspace/tabs/objectexplorer/aggregate';
 import type { MapPoint } from './useMapData';
 import { buildHistogram, type HistPropDef, type HistSection } from './histogram';

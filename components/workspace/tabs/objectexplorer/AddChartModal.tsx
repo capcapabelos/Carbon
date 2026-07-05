@@ -10,7 +10,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { Search, X, HelpCircle } from 'lucide-react';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
+import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { EASE, type Tokens } from './tokens';
 import PropertyPicker, { type PropertyPickerHandle, type Prop, type TypeRef } from './PropertyPicker';
 

@@ -1,9 +1,13 @@
 // app/api/dataspace/catalog/route.ts
 // ═══════════════════════════════════════════════════════════════════
-// Data Space — el árbol del catálogo (Unity-Catalog style).
-//   GET → { projects:[{id,name,datasets:[…]}], orphans:[…], shares:[…] }
-// Punteros de Lakekeeper + metadata de PG. Los datasets del workspace
-// agrupados por proyecto; "shares" = assets consumidos vía EDC.
+// Warehouse — el árbol del catálogo (Catalog → Schema → Dataset/Volume).
+//   GET → { workspaceId,
+//           catalogs:[{ id,name,comment,
+//                       schemas:[{ id,name,comment, datasets:[…], volumes:[…] }] }],
+//           shares:[…] }
+// Lee del modelo nuevo (catalogs/schemas/datasets.schema_id — W0/W1). Los
+// media sets (service='media_set') se separan como Volumes. "shares" = assets
+// consumidos vía EDC (dataspace_transfers direction='in').
 // ═══════════════════════════════════════════════════════════════════
 import { NextResponse } from 'next/server';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
@@ -18,15 +22,20 @@ async function handleGET() {
   if (!ctx.ok) return ctx.response;
   const { workspaceId } = ctx;
 
-  const [projectsRes, datasetsRes, sharesRes] = await Promise.all([
+  const [catalogsRes, schemasRes, datasetsRes, sharesRes] = await Promise.all([
     supabaseRLS
-      .from('user_projects')
-      .select('id, name, created_at')
+      .from('catalogs')
+      .select('id, name, comment')
       .eq('workspace_id', workspaceId)
-      .order('created_at', { ascending: true }),
+      .order('name', { ascending: true }),
+    supabaseRLS
+      .from('schemas')
+      .select('id, name, comment, catalog_id')
+      .eq('workspace_id', workspaceId)
+      .order('name', { ascending: true }),
     supabaseRLS
       .from('datasets')
-      .select('id, name, display_name, service, status, row_count, column_count, size_bytes, project_id, file_id, updated_at')
+      .select('id, name, display_name, service, status, row_count, column_count, size_bytes, schema_id, file_id, updated_at')
       .eq('workspace_id', workspaceId)
       .order('name', { ascending: true }),
     supabaseRLS
@@ -37,24 +46,57 @@ async function handleGET() {
       .order('created_at', { ascending: false }),
   ]);
 
-  const projects = projectsRes.data ?? [];
+  const catalogs = catalogsRes.data ?? [];
+  const schemas = schemasRes.data ?? [];
   const datasets = datasetsRes.data ?? [];
   const shares = sharesRes.data ?? [];
 
-  const byProject = new Map<string, any[]>();
+  // Split datasets vs volumes (media sets) y agrupa por schema_id.
+  const dsBySchema = new Map<string, any[]>();
+  const volBySchema = new Map<string, any[]>();
   for (const d of datasets) {
-    const key = (d as any).project_id as string;
-    if (!key) continue;
-    const arr = byProject.get(key) ?? [];
+    const sid = (d as any).schema_id as string | null;
+    if (!sid) continue; // huérfano — se re-adjunta a 'default' más abajo (defensivo)
+    const map = (d as any).service === 'media_set' ? volBySchema : dsBySchema;
+    const arr = map.get(sid) ?? [];
     arr.push(d);
-    byProject.set(key, arr);
+    map.set(sid, arr);
   }
 
-  const projectIds = new Set(projects.map((p: any) => p.id));
-  const tree = projects
-    .map((p: any) => ({ id: p.id, name: p.name, datasets: byProject.get(p.id) ?? [] }))
-    .filter((p: any) => p.datasets.length > 0);
-  const orphans = datasets.filter((d: any) => !d.project_id || !projectIds.has(d.project_id));
+  const schemasByCatalog = new Map<string, any[]>();
+  for (const s of schemas) {
+    const node = {
+      id: s.id,
+      name: s.name,
+      comment: (s as any).comment ?? null,
+      datasets: dsBySchema.get(s.id) ?? [],
+      volumes: volBySchema.get(s.id) ?? [],
+    };
+    const arr = schemasByCatalog.get((s as any).catalog_id) ?? [];
+    arr.push(node);
+    schemasByCatalog.set((s as any).catalog_id, arr);
+  }
 
-  return NextResponse.json({ workspaceId, projects: tree, orphans, shares });
+  const tree = catalogs.map((c: any) => ({
+    id: c.id,
+    name: c.name,
+    comment: c.comment ?? null,
+    schemas: schemasByCatalog.get(c.id) ?? [],
+  }));
+
+  // Defensivo: datasets sin schema_id (p. ej. creados entre W0 y W1) → al
+  // schema 'default' del catalog 'main', para no ocultar datos. Con la
+  // migración W1 aplicada (trigger + backfill) esto queda vacío.
+  const orphans = datasets.filter((d: any) => !d.schema_id);
+  if (orphans.length) {
+    const main = tree.find((c: any) => c.name === 'main');
+    const def = main?.schemas.find((s: any) => s.name === 'default');
+    if (def) {
+      for (const d of orphans) {
+        ((d as any).service === 'media_set' ? def.volumes : def.datasets).push(d);
+      }
+    }
+  }
+
+  return NextResponse.json({ workspaceId, catalogs: tree, shares });
 }

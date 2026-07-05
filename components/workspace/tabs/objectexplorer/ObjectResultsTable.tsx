@@ -14,8 +14,7 @@
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Check, Settings2, GripVertical, ChevronLeft, ChevronRight } from 'lucide-react';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
-import { renderDataTypeIcon } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { renderIconByName, renderDataTypeIcon } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { toCanonicalName } from '@/lib/types/base-types';
 import { ObjectTypeStatusIcon } from '../modelmanager/objecttype/objectTypeStatus';
 import { useObjectTypeStatus } from '../../shared/useObjectTypeStatus';
