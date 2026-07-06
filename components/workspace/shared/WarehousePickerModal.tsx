@@ -19,6 +19,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import TierBadge from '@/components/workspace/shared/TierBadge';
+import { asTier, type DatasetTier } from '@/lib/datasets/tier';
+import { isDatasetAllowed, tierNotice, type TierConsumer } from '@/lib/datasets/tier-policy';
 import styles from './WarehousePickerModal.module.css';
 
 // ============================================================================
@@ -34,6 +37,7 @@ interface WhLeaf {
   name: string;
   display_name?: string | null;
   service?: string;
+  tier?: DatasetTier | string | null;  // medallion tier (solo tablas)
   schema_id?: string;
   file_id?: string | null;    // project_files satellite (may be null for warehouse-native)
   row_count?: number | null;
@@ -82,6 +86,8 @@ export interface WarehousePick {
   projectName: string;
   columnCount?: number;
   rowCount?: number;
+  /** Medallion tier del dataset (solo tablas). SSOT: lib/datasets/tier.ts. */
+  tier?: DatasetTier;
   metadata?: Record<string, any> | null;
 }
 
@@ -92,6 +98,11 @@ interface Props {
   confirmLabel?: string;
   /** Which leaf kinds are selectable. Others render dimmed. Default: all. */
   selectableTypes?: WarehouseLeafKind[];
+  /** Servicio que abre el picker → aplica la política de tier medallion
+   *  (lib/datasets/tier-policy.ts): 'require' bloquea tablas por debajo del
+   *  tier; 'prefer' las deja seleccionables con aviso. Omitir → 'generic'
+   *  (sin gating; solo se pinta el dot de tier). */
+  consumer?: TierConsumer;
   /** datasetId / file_id already attached — rendered as "Already added". */
   excludeIds?: string[];
   /** Pre-checked picks (multi mode), keyed by datasetId. */
@@ -141,6 +152,7 @@ function toPick(fl: FlatLeaf): WarehousePick {
     projectName: `${catalog}.${schema}`,
     columnCount: typeof leaf.column_count === 'number' ? leaf.column_count : undefined,
     rowCount: typeof leaf.row_count === 'number' ? leaf.row_count : undefined,
+    tier: kind === 'dataset' ? asTier(leaf.tier) : undefined,
     metadata: null,
   };
 }
@@ -154,6 +166,7 @@ export default function WarehousePickerModal({
   title,
   confirmLabel,
   selectableTypes,
+  consumer,
   excludeIds,
   initialSelection,
   disabled,
@@ -267,6 +280,9 @@ export default function WarehousePickerModal({
   // ── Selection ──
   const toggleSelect = useCallback((fl: FlatLeaf) => {
     if (!selectableKinds.has(fl.kind) || isExcluded(fl.leaf)) return;
+    // Gate de tier: un consumidor con política 'require' no puede seleccionar
+    // una tabla por debajo de su tier (defensa; el render ya la deshabilita).
+    if (fl.kind === 'dataset' && !isDatasetAllowed(consumer, fl.leaf.tier)) return;
     const pick = toPick(fl);
     setSelected((prev) => {
       const n = new Map(prev);
@@ -278,7 +294,7 @@ export default function WarehousePickerModal({
       }
       return n;
     });
-  }, [mode, selectableKinds, isExcluded]);
+  }, [mode, selectableKinds, isExcluded, consumer]);
 
   const removeSelected = useCallback((datasetId: string) => {
     setSelected((prev) => { if (!prev.has(datasetId)) return prev; const n = new Map(prev); n.delete(datasetId); return n; });
@@ -302,12 +318,17 @@ export default function WarehousePickerModal({
     const excluded = isExcluded(leaf);
     const selectable = selectableKinds.has(kind);
     const isSel = isItemSelected(leaf.id);
-    const isDisabled = excluded || !selectable;
+    // Gate de tier (solo tablas): un consumidor 'require' deshabilita las que no
+    // llegan a su tier; 'prefer' solo avisa. SSOT: lib/datasets/tier-policy.ts.
+    const notice = kind === 'dataset' ? tierNotice(consumer, leaf.tier) : null;
+    const blockedByTier = kind === 'dataset' && !isDatasetAllowed(consumer, leaf.tier);
+    const isDisabled = excluded || !selectable || blockedByTier;
     return (
       <div
         key={leaf.id}
         className={[styles.fbRow, isSel ? styles.fbRowSelected : '', isDisabled ? styles.fbRowDisabled : ''].join(' ')}
         onClick={() => { if (!isDisabled) toggleSelect(fl); }}
+        title={notice?.message}
       >
         {!isDisabled && selectable && (
           <span className={`${styles.fbCheck} ${isSel ? styles.fbCheckActive : ''}`}>
@@ -319,7 +340,16 @@ export default function WarehousePickerModal({
           <span className={styles.fbRowName}>{leaf.display_name || leaf.name}</span>
           {showPath && <span className={styles.fbRowPath}>{fl.catalog}.{fl.schema}</span>}
         </div>
-        <span className={styles.fbRowType}>{excluded ? 'Already added' : KIND_LABEL[kind]}</span>
+        {kind === 'dataset' && <TierBadge tier={leaf.tier} dot style={{ marginRight: 2 }} />}
+        {excluded ? (
+          <span className={styles.fbRowType}>Already added</span>
+        ) : notice ? (
+          <span className={styles.fbRowType} style={{ color: notice.level === 'block' ? '#d29922' : 'var(--ws-text-tertiary)', fontStyle: 'italic' }} title={notice.message}>
+            {notice.level === 'block' ? '⛔ ' : '⚠ '}{notice.message}
+          </span>
+        ) : (
+          <span className={styles.fbRowType}>{KIND_LABEL[kind]}</span>
+        )}
         {mode === 'single' && isSel && (
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2d72d2" strokeWidth="2.5" strokeLinecap="round" style={{ flexShrink: 0 }}>
             <polyline points="20 6 9 17 4 12" />

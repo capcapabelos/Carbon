@@ -40,6 +40,7 @@
 // ============================================================================
 
 import supabaseAdmin from '@/lib/db/client';
+import { asTier } from '@/lib/datasets/tier';
 import { resolveDatasetRowSource } from './read-router';
 import { resolveDatasetRowSink } from './write-router';
 import { icebergIdentityReady } from './freshness';
@@ -61,6 +62,7 @@ import type {
   LoadOpts,
   DatasetHandle,
   DatasetDescriptor,
+  DatasetTier,
   GovernanceBlock,
   ProvenanceBlock,
   FreshnessVerdict,
@@ -91,6 +93,7 @@ interface ResolvedItem {
   name: string | null;
   kind: string | null;         // project_files.type
   service: string | null;      // datasets.service
+  tier: DatasetTier;           // datasets.tier (medallion, normalizado)
   schema: ItemSchemaColumn[];   // datasets.schema (SSOT)
   metadata: Record<string, unknown>; // project_files.metadata (carrier de gobernanza)
   namespace: string;
@@ -119,7 +122,7 @@ async function resolveIdentity(ref: ItemRef, opts?: LoadOpts): Promise<ResolvedI
   // datasets (schema/service/workspace/name/file_id + stat/puntero) + project_files.
   const { data: ds, error: dsErr } = await supabaseAdmin
     .from('datasets')
-    .select('id, workspace_id, name, service, schema, file_id, row_count, current_transaction_id, iceberg_namespace')
+    .select('id, workspace_id, name, service, tier, schema, file_id, row_count, current_transaction_id, iceberg_namespace')
     .eq('id', datasetId)
     .maybeSingle();
   if (dsErr) throw new Error(`[item-consumption] dataset ${datasetId}: ${dsErr.message}`);
@@ -145,6 +148,7 @@ async function resolveIdentity(ref: ItemRef, opts?: LoadOpts): Promise<ResolvedI
     name: (ds.name as string) ?? null,
     kind,
     service: (ds.service as string) ?? null,
+    tier: asTier((ds as any).tier),
     schema: (Array.isArray(ds.schema) ? ds.schema : []) as ItemSchemaColumn[],
     metadata,
     // W1.5-b: el namespace FÍSICO es per-dataset (`datasets.iceberg_namespace`, seteado al
@@ -494,6 +498,7 @@ async function buildHandle(
     workspaceId,
     name: item.name ?? undefined,
     kind: item.kind ?? undefined,
+    tier: item.tier,
     namespace,
     schema,
     // Stat/puntero para ESTE acceso: del overlay si hay branch, si no de la base.

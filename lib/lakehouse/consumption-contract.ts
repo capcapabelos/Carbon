@@ -30,9 +30,11 @@
 // ── Vocabularios reusados del substrato (re-export para import único) ──────────
 export type { FilterOp, IcebergFilter, DistinctValue } from './read-client';
 export type { Freshness } from './reader-flags';
+export type { DatasetTier } from '@/lib/datasets/tier';
 
 import type { IcebergFilter, DistinctValue } from './read-client';
 import type { Freshness } from './reader-flags';
+import type { DatasetTier } from '@/lib/datasets/tier';
 
 // ── Fila / valor ──────────────────────────────────────────────────────────────
 /** Una fila de negocio (identidad reservada __row_index/__row_id ya estampada por
@@ -150,6 +152,10 @@ export interface DatasetDescriptor {
   name?: string;
   /** 'dataset' | 'media_set' | 'unstructured_dataset' | … (project_files.type). */
   kind?: string;
+  /** Tier medallion de CALIDAD/MADUREZ (datasets.tier): bronze/silver/gold.
+   *  Ortogonal a `kind` (forma). Se transporta para que el consumo/gobernanza
+   *  lo conozca (p.ej. ML solo consume gold). SSOT: lib/datasets/tier.ts. */
+  tier?: DatasetTier;
   /** Namespace del catálogo (Lakekeeper). Resuelto por el router. */
   namespace: string;
   /** datasets.schema (SSOT), incl. isPrimaryKey. El puerto nunca re-deriva schema. */

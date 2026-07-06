@@ -36,7 +36,7 @@ async function handleGET() {
       .order('name', { ascending: true }),
     supabaseRLS
       .from('datasets')
-      .select('id, name, display_name, service, content_type, status, row_count, column_count, size_bytes, schema_id, file_id, updated_at, created_at, created_by, description')
+      .select('id, name, display_name, service, content_type, status, tier, row_count, column_count, size_bytes, schema_id, file_id, updated_at, created_at, created_by, description')
       .eq('workspace_id', workspaceId)
       .order('name', { ascending: true }),
     supabaseRLS

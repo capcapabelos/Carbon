@@ -15,6 +15,8 @@ import CreateMediaSetModal, { type MediaSetCreatePayload } from '@/components/wo
 import WarehouseDestinationCard, { type WarehouseDestination } from '@/components/sources/newsource/WarehouseDestinationCard';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { warehouseKind, warehouseKindToAssetKind } from '@/lib/datasets/warehouse-kind';
+import { asTier, nextTier, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
+import TierBadge from '@/components/workspace/shared/TierBadge';
 import { toast } from 'sonner';
 
 const ACCENT = '#a0522d';
@@ -32,7 +34,7 @@ const LINE = `1px solid ${HAIRLINE}`;
 // ── Tipos (espejo de las rutas) ──────────────────────────────────────────────
 interface DsItem {
   id: string; name: string; display_name?: string; service?: string; status?: string;
-  content_type?: string | null;
+  content_type?: string | null; tier?: DatasetTier | string | null;
   row_count?: number; column_count?: number; size_bytes?: number; schema_id?: string;
   file_id?: string; updated_at?: string; created_at?: string; created_by?: string;
   description?: string | null;
@@ -371,6 +373,27 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
     } : c);
   }, []);
 
+  // Medallion — promociona el item al siguiente tier (bronze→silver→gold). El
+  // endpoint valida el salto (solo +1 escalón); aquí solo pintamos el resultado.
+  const promoteItem = useCallback(async (itemId: string, to: DatasetTier) => {
+    const res = await fetch(`/api/dataspace/datasets/${itemId}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tier: to }),
+    });
+    if (!res.ok) { toast.error('No se pudo promocionar el dataset'); throw new Error('promote_failed'); }
+    toast.success(`Promocionado a ${TIER_META[to].label}`);
+    setSelected((s) => s && s.id === itemId ? { ...s, tier: to } : s);
+    const patchList = (arr: DsItem[]) => arr.map((d) => d.id === itemId ? { ...d, tier: to } : d);
+    setCatalog((c) => c ? {
+      ...c,
+      catalogs: c.catalogs.map((cat) => ({
+        ...cat,
+        schemas: cat.schemas.map((s) => ({
+          ...s, datasets: patchList(s.datasets), volumes: patchList(s.volumes), unstructuredDatasets: patchList(s.unstructuredDatasets),
+        })),
+      })),
+    } : c);
+  }, []);
+
   return (
     <div style={S.root}>
       <style>{DS_CSS}</style>
@@ -428,12 +451,17 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
                         <span style={S.nodeLabel}>{s.name}</span>
                         <span style={S.count}>{ds.length + vols.length + unstruct.length}</span>
                       </button>
-                      {expanded.has(s.id) && ds.map((d) => (
+                      {expanded.has(s.id) && ds.map((d) => {
+                        // El TIER colorea el icono de tabla (bronce/plata/oro) — el icono
+                        // dice "soy tabla", el color dice de qué capa. SSOT: TIER_META.
+                        const tier = asTier(d.tier);
+                        return (
                         <button key={d.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 62, ...(selected?.id === d.id ? S.leafActive : {}) }} onClick={() => selectLeaf(d, cat.name, s.name)}>
-                          <DarkTooltip label="Dataset" style={{ cursor: 'inherit' }}><Bp name="th" size={14} color={DATASET_COLOR} /></DarkTooltip>
+                          <DarkTooltip label={`Dataset · ${TIER_META[tier].label}`} style={{ cursor: 'inherit' }}><Bp name="th" size={14} color={TIER_META[tier].color} /></DarkTooltip>
                           <span style={S.nodeLabel}>{d.display_name || d.name}</span>
                         </button>
-                      ))}
+                        );
+                      })}
                       {expanded.has(s.id) && vols.map((d) => (
                         <button key={d.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 62, ...(selected?.id === d.id ? S.leafActive : {}) }} onClick={() => selectLeaf(d, cat.name, s.name)}>
                           <DarkTooltip label="Volume" style={{ cursor: 'inherit' }}><Bp name="box" size={14} color={selected?.id === d.id ? ACCENT : VOLUME_COLOR} /></DarkTooltip>
@@ -500,7 +528,7 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
               </div>
             </div>
           ) : (
-            <ItemDetail selected={selected} path={selPath} descriptor={descriptor} history={history} sample={sample} sampleLoading={sampleLoading} tab={tab} setTab={setTab} onSaveDescription={saveItemDescription} />
+            <ItemDetail selected={selected} path={selPath} descriptor={descriptor} history={history} sample={sample} sampleLoading={sampleLoading} tab={tab} setTab={setTab} onSaveDescription={saveItemDescription} onPromote={promoteItem} />
           )}
         </main>
       </div>
@@ -814,11 +842,12 @@ function CatalogDetail({ catalog, onCreateSchema, onOpenSchema, onSaveComment }:
 }
 
 // ── Vista detalle ────────────────────────────────────────────────────────────
-function ItemDetail({ selected, path, descriptor, history, sample, sampleLoading, tab, setTab, onSaveDescription }: {
+function ItemDetail({ selected, path, descriptor, history, sample, sampleLoading, tab, setTab, onSaveDescription, onPromote }: {
   selected: DsItem; path: SelPath; descriptor: Descriptor | null; history: Txn[];
   sample: { rows: any[]; source: string; schema: SchemaCol[] } | null; sampleLoading: boolean;
   tab: Tab; setTab: (t: Tab) => void;
   onSaveDescription: (itemId: string, description: string | null) => Promise<void>;
+  onPromote: (itemId: string, to: DatasetTier) => Promise<void>;
 }) {
   const gov = descriptor?.governance;
   const prov = gov?.provenance;
@@ -864,12 +893,33 @@ function ItemDetail({ selected, path, descriptor, history, sample, sampleLoading
             <Bp
               name={whKind === 'volume' ? 'box' : 'th'}
               size={22}
-              color={whKind === 'volume' ? VOLUME_COLOR : whKind === 'unstructured' ? UNSTRUCTURED_COLOR : DATASET_COLOR}
+              // Para una tabla, el icono se pinta por TIER (bronce/plata/oro); volume y
+              // unstructured mantienen su color de kind. Espeja el árbol.
+              color={whKind === 'volume' ? VOLUME_COLOR : whKind === 'unstructured' ? UNSTRUCTURED_COLOR : TIER_META[asTier(selected.tier)].color}
             />
             <h1 style={S.title}>{selected.display_name || selected.name}</h1>
+            {whKind === 'table' && <TierBadge tier={selected.tier} />}
             {counterparty && <span style={S.contractPill} title={`Importado bajo contrato de ${counterparty}`}><Bp name="lock" size={11} color="#3fb950" />&nbsp;Bajo contrato</span>}
           </div>
-          <button style={S.primaryBtn} onClick={openPreview}>Preview</button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {(() => {
+              // Promoción medallion: solo tablas, y solo si hay un tier superior.
+              if (whKind !== 'table') return null;
+              const up = nextTier(asTier(selected.tier));
+              if (!up) return null;
+              return (
+                <button
+                  style={S.promoteBtn}
+                  title={`Promover a ${TIER_META[up].label} — ${TIER_META[up].description}`}
+                  onClick={() => { onPromote(selected.id, up).catch(() => {}); }}
+                >
+                  <Bp name="arrow-up" size={12} color={TIER_META[up].color} />
+                  &nbsp;Promover a {TIER_META[up].label}
+                </button>
+              );
+            })()}
+            <button style={S.primaryBtn} onClick={openPreview}>Preview</button>
+          </div>
         </div>
         <div style={S.fqnRow}>
           <code style={S.fqnCode} title="Click para copiar el nombre cualificado" onClick={() => { try { navigator.clipboard?.writeText(fqn); } catch {} }}>{fqn}</code>
@@ -1057,6 +1107,7 @@ const S: Record<string, React.CSSProperties> = {
   tab: { background: 'transparent', border: 'none', borderBottom: '2px solid transparent', color: 'var(--ws-text-tertiary, #8b949e)', fontSize: 12.5, fontWeight: 500, padding: '7px 11px', cursor: 'pointer' },
   tabActive: { color: 'var(--ws-text, #f5f5f7)', borderBottom: `2px solid ${ACCENT}` },
   primaryBtn: { background: ACCENT, color: '#fff', border: 'none', borderRadius: 7, fontSize: 12, fontWeight: 600, padding: '7px 14px', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 },
+  promoteBtn: { display: 'inline-flex', alignItems: 'center', background: 'transparent', color: 'var(--ws-text-secondary,#c9d1d9)', border: LINE, borderRadius: 7, fontSize: 12, fontWeight: 600, padding: '6px 12px', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 },
   // More actions — kebab (tres puntitos verticales), mismo tratamiento ghost
   // que los iconBtn del árbol (fondo transparente, hairline hover vía ds-icon-btn).
   moreBtn: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 30, height: 30, background: 'transparent', border: 'none', borderRadius: 6, cursor: 'pointer', flexShrink: 0 },

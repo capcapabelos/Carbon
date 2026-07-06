@@ -177,6 +177,7 @@ export default function DataSourceSelector({ selected, onSelectionChange, single
           title="Select training data"
           confirmLabel="Add datasets"
           selectableTypes={['dataset']}
+          consumer="ml"
           initialSelection={initialSelection}
           onConfirm={(picks) => { onSelectionChange(picks.map(pickToSource)); setPickerOpen(false); }}
           onClose={() => setPickerOpen(false)}

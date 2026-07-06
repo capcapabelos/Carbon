@@ -639,6 +639,7 @@ export default function MLModelWizard({
           }
           confirmLabel="Select dataset"
           selectableTypes={['dataset']}
+          consumer="ml"
           excludeIds={
             pickerOpen === 'train'
               ? (testDataset ? [testDataset.id] : [])
