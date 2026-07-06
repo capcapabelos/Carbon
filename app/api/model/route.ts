@@ -30,7 +30,6 @@ import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { syncDatasetToObjects } from '@/app/api/model/objects/sync';
 import { setSyncStatus, patchSyncStatus } from '@/app/api/model/objects/sync-status';
-import { enrichDatasetsWithOrphanFlag } from '@/lib/datasets/orphan-rebirth';
 import {
   registerSchemaDependency,
   unregisterSchemaDependency,
@@ -296,11 +295,8 @@ async function handleGET(request: NextRequest) {
           .select('id, status, credential_id')
           .in('id', Array.from(datasetIdSet));
 
-        // Single canonical enrichment pass — the same code path the rest
-        // of the app uses, so divergence is impossible.
-        const enriched = await enrichDatasetsWithOrphanFlag(userId, statusRows || []);
         const statusMap = new Map<string, string | null>(
-          enriched.map((r: any) => [r.id, r.status]),
+          (statusRows || []).map((r: any) => [r.id, r.status]),
         );
 
         datasetsEnriched = linkedDatasets.map((d: any) => ({

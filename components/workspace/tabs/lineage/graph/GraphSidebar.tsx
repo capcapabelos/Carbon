@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/node/graph/GraphSidebar.tsx
+// components/workspace/tabs/lineage/graph/GraphSidebar.tsx
 // Left sidebar for the graph editor — Layers + Selection tabs
 // Extracted from GraphEditor.tsx so the editor file stays lean.
 // ═══════════════════════════════════════════════════════════════════
@@ -16,7 +16,7 @@ import { prepareIntegrationsDeepLink } from '@/components/workspace/tabs/Integra
 import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import type { IntegrationDefinition } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import { FileTypeIcon } from '@/components/workspace/tabs/projects/FileTypeIcon';
-import type { GraphNode, GraphEdge, LineageNode, LineageEdge } from './GraphEditor';
+import type { GraphNode, GraphEdge, LineageNode, LineageEdge } from './LineageEditor';
 
 export type SidebarTab = 'overview' | 'selection';
 type SelectionDetailTab = 'properties' | 'series' | 'events';
@@ -178,6 +178,7 @@ interface DatasetRecord {
   last_sync_at: string | null;
   file_id: string | null;
   project_id: string | null;
+  schema_id: string | null;
   credential_id: string | null;
 }
 
@@ -340,6 +341,7 @@ function useDatasetDetails(datasetId: string | undefined, userId: string): {
           last_sync_at: ds.last_sync_at ?? null,
           file_id: ds.file_id ?? null,
           project_id: ds.project_id ?? null,
+          schema_id: ds.schema_id ?? null,
           credential_id: ds.credential_id ?? null,
         });
       } catch {
@@ -351,6 +353,40 @@ function useDatasetDetails(datasetId: string | undefined, userId: string): {
   }, [datasetId, userId]);
 
   return { dataset, loading, error };
+}
+
+/** Resolves a datasets.schema_id → its Warehouse coordinate (catalog.schema).
+ *  The Warehouse analog of useFileLocation: a dataset lives in the Warehouse,
+ *  addressed as `catalog.schema.table`, not a Files project/folder path. */
+function useWarehouseLocation(schemaId: string | null | undefined): {
+  catalog: string | null; schema: string | null; loading: boolean;
+} {
+  const [loc, setLoc] = useState<{ catalog: string | null; schema: string | null }>({ catalog: null, schema: null });
+  const [loading, setLoading] = useState(false);
+  const idRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!schemaId) { setLoc({ catalog: null, schema: null }); setLoading(false); return; }
+    const sid = schemaId;
+    idRef.current = sid;
+    setLoading(true);
+    (async () => {
+      try {
+        const res = await fetch(`/api/dataspace/schemas/${encodeURIComponent(sid)}`);
+        if (idRef.current !== sid) return;
+        if (!res.ok) { setLoc({ catalog: null, schema: null }); return; }
+        const d = await res.json();
+        if (idRef.current !== sid) return;
+        setLoc({ catalog: d?.catalog?.name ?? null, schema: d?.name ?? null });
+      } catch {
+        if (idRef.current === sid) setLoc({ catalog: null, schema: null });
+      } finally {
+        if (idRef.current === sid) setLoading(false);
+      }
+    })();
+  }, [schemaId]);
+
+  return { ...loc, loading };
 }
 
 interface FileLocation {
@@ -1112,8 +1148,11 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
 
   const { schema, links, objects, loading, error } = useObjectTypeDetails(objectTypeId, userId, isObjectType);
   const { dataset, loading: datasetLoading, error: datasetError } = useDatasetDetails(datasetId, userId);
-  const { path: datasetLocation, projectId: locationProjectId, parentFolderId: locationParentId } =
-    useFileLocation(dataset?.file_id, userId);
+  // Dataset node location = the Warehouse coordinate (catalog.schema) ONLY.
+  // The legacy Files path is deliberately NOT resolved here — a dataset lives in
+  // the Warehouse (catalog.schema.table); resolving the old project/folder path
+  // too would flash the stale Files location before this replaces it.
+  const { catalog: whCatalog, schema: whSchema, loading: whLocLoading } = useWarehouseLocation(dataset?.schema_id);
   const { credential, loading: credentialLoading, error: credentialError } =
     useCredentialDetails(credentialId, credServiceType, userId);
   const { linkType, loading: linkTypeLoading, error: linkTypeError } =
@@ -1141,12 +1180,11 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
   const { path: actionTypeLocation, projectId: atLocProjectId, parentFolderId: atLocParentId } =
     useFileLocation(actionTypeFileId, userId);
   const { navigateTo } = useWorkspace();
-  const openLocation = locationProjectId
-    ? () => navigateTo({
-        type: 'files',
-        label: 'Files',
-        deepState: { projectId: locationProjectId, ...(locationParentId ? { parentId: locationParentId } : {}) },
-      })
+  // Warehouse location for a dataset node: the `catalog.schema` coordinate,
+  // clicking deep-links into the Warehouse app with the dataset selected.
+  const warehouseCoord = whCatalog && whSchema ? `${whCatalog}.${whSchema}` : null;
+  const openWarehouseLocation = dataset?.id
+    ? () => navigateTo({ id: 'warehouse', type: 'warehouse', label: 'Warehouse', deepState: { selectedItemId: dataset.id } })
     : null;
   const openPfLocation = pfLocProjectId
     ? () => navigateTo({
@@ -1574,21 +1612,24 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
                   </span>
                 </div>
               ))}
-              {/* Location — separate row so the path can truncate from the left
-                  (rtl direction) keeping the file name visible at the end.
-                  Renders as a blue link that deep-links to Project & Files. */}
+              {/* Location — the Warehouse coordinate `catalog.schema` ONLY (the
+                  paradigm home of tabular data): a blue link that deep-links into
+                  the Warehouse app with the dataset selected. No legacy Files path
+                  — shows a subtle loading dash while the coordinate resolves. */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '5px 0', borderBottom: '1px solid var(--ws-border, #f5f5f5)', fontSize: 11.5 }}>
                 <span style={{ color: 'var(--ws-text, #1d1d1f)', fontWeight: 500, flexShrink: 0 }}>Location</span>
-                {datasetLocation && openLocation ? (
+                {warehouseCoord && openWarehouseLocation ? (
                   <button
-                    onClick={openLocation}
-                    title={`Open in Project & Files\n${datasetLocation}`}
-                    style={{ display: 'block', minWidth: 0, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', fontSize: 11.5, color: '#2d72d2', textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', direction: 'rtl', textAlign: 'left' }}
+                    onClick={openWarehouseLocation}
+                    title={`Open in the Warehouse\n${warehouseCoord}.${dataset.name || ''}`}
+                    style={{ display: 'block', minWidth: 0, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 11, color: '#2d72d2', textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', direction: 'rtl', textAlign: 'left' }}
                     onMouseEnter={e => { e.currentTarget.style.textDecoration = 'underline'; }}
                     onMouseLeave={e => { e.currentTarget.style.textDecoration = 'none'; }}
                   >
-                    {datasetLocation}
+                    {warehouseCoord}
                   </button>
+                ) : whLocLoading ? (
+                  <span style={{ color: 'var(--ws-text-quaternary, #c9d1d9)' }}>…</span>
                 ) : (
                   <span style={{ color: 'var(--ws-text-quaternary, #c9d1d9)' }}>—</span>
                 )}
@@ -2297,7 +2338,7 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
             rows.push(['Start mode', modeLabels[gr.start_mode] || gr.start_mode]);
           }
           if (nodeCount > 0 || edgeCount > 0) {
-            rows.push(['Canvas', `${nodeCount} node${nodeCount !== 1 ? 's' : ''} · ${edgeCount} edge${edgeCount !== 1 ? 's' : ''}`]);
+            rows.push(['Lineage', `${nodeCount} node${nodeCount !== 1 ? 's' : ''} · ${edgeCount} edge${edgeCount !== 1 ? 's' : ''}`]);
           }
           if (m.description) rows.push(['Description', String(m.description)]);
         }

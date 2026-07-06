@@ -10,23 +10,13 @@
 
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import styles from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
-import { ORPHAN_ORANGE } from '@/components/sources/OrphanIndicator';
 import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { SourceResource } from './ExploreSource';
-
-interface OrphanMatch {
-  name: string;
-  datasetId: string;
-  fileId: string | null;
-  oldFolderName: string | null;
-  oldProjectName: string | null;
-}
 
 interface SyncPanelProps {
   selectedResources: SourceResource[];
@@ -37,15 +27,14 @@ interface SyncPanelProps {
   onCreateSync: () => void;
   isSyncing: boolean;
   existingDatasets?: Set<string>;
+  /** Names that already exist in the target Warehouse schema via ANOTHER source. */
+  collidingDatasets?: Set<string>;
+  /** The target Warehouse schema name (for the collision warning copy). */
+  targetSchemaName?: string | null;
+  /** The target Warehouse catalog name — paired with targetSchemaName to render
+   *  the fully-qualified destination route (catalog.schema[.table]). */
+  targetCatalogName?: string | null;
   userId?: string;
-  /**
-   * Canonical service id from the integration registry (e.g. 'postgresql',
-   * 'mysql', 'azure'). Required for the rebirth detection — when set, the
-   * panel queries /api/datasets?scope=orphan_match to find datasets that
-   * were orphaned by a previous source of the same service and would be
-   * REFRESHED in place rather than duplicated by the upcoming sync.
-   */
-  service?: string;
 }
 
 /** Derive human-readable label from selected resources (dataset/page/file) */
@@ -73,48 +62,21 @@ export default function SyncPanel({
   onCreateSync,
   isSyncing,
   existingDatasets,
+  collidingDatasets,
+  targetSchemaName,
+  targetCatalogName,
   userId,
-  service,
 }: SyncPanelProps) {
   const [showFolderPicker, setShowFolderPicker] = useState(false);
 
-  // ── Rebirth preview ──
-  // Map of resource.name → OrphanMatch for tables that match an orphaned
-  // dataset of the SAME service (regardless of credential). When set, the
-  // upcoming sync will refresh those datasets in place instead of creating
-  // duplicates — see lib/workers/polling/dataset-writer.findOrCreateDataset
-  // step 3 (rebirth) for the backend side. We surface this to the user as
-  // a banner above the resource list so they understand the move-and-refresh
-  // behaviour before they hit the sync button.
-  const [orphanMatches, setOrphanMatches] = useState<Map<string, OrphanMatch>>(new Map());
-
-  useEffect(() => {
-    if (!userId || !service || selectedResources.length === 0) {
-      setOrphanMatches(new Map());
-      return;
-    }
-    const names = selectedResources.map(r => r.name).join(',');
-    let cancelled = false;
-    (async () => {
-      try {
-        const resp = await fetch(
-          `/api/datasets?scope=orphan_match` +
-          `&service=${encodeURIComponent(service)}&names=${encodeURIComponent(names)}`,
-        );
-        if (!resp.ok || cancelled) return;
-        const data = await resp.json();
-        const next = new Map<string, OrphanMatch>();
-        for (const m of (data.matches || []) as OrphanMatch[]) {
-          if (m?.name) next.set(m.name, m);
-        }
-        if (!cancelled) setOrphanMatches(next);
-      } catch {
-        // Best-effort preview — silent on failure, the sync still works
-        // because the rebirth logic also runs server-side at ingest time.
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [userId, service, selectedResources]);
+  // ── Warehouse destination route (replaces the legacy project/files path) ──
+  // `catalog.schema` is where new syncs land; `warehouseRoute(name)` is a
+  // dataset's fully-qualified master coordinate, starting from the catalog.
+  const warehouseDestination = targetCatalogName && targetSchemaName
+    ? `${targetCatalogName}.${targetSchemaName}`
+    : targetSchemaName || null;
+  const warehouseRoute = (name: string) =>
+    warehouseDestination ? `${warehouseDestination}.${name}` : name;
 
   const count = selectedResources.length;
   const allExist = existingDatasets && count > 0 &&
@@ -123,7 +85,14 @@ export default function SyncPanel({
     ? selectedResources.filter(r => !existingDatasets.has(r.name))
     : selectedResources;
   const newCount = newResources.length;
-  const rebirthCount = selectedResources.filter(r => orphanMatches.has(r.name)).length;
+
+  // Cross-source collisions among the selected tables: their name already exists
+  // in this source's target schema, owned by another source. Syncing is allowed
+  // (the writer adopts + refreshes that shared table) but we warn loudly.
+  const collidingResources = collidingDatasets
+    ? selectedResources.filter(r => collidingDatasets.has(r.name) && !existingDatasets?.has(r.name))
+    : [];
+  const schemaLabel = targetSchemaName || 'the target schema';
 
   const hasOutputFolder = !!(outputFolderInfo?.projectId || outputFolderInfo?.folderPath || outputFolder);
   const folderDisplay = outputFolderInfo?.folderPath || outputFolder || null;
@@ -161,7 +130,7 @@ export default function SyncPanel({
         /* ── Resources selected ── */
         <div className={styles.expSyncContent}>
           <p className={styles.expSyncInstruction}>
-            To complete synchronizing the data into Node, create a Sync.
+            To complete synchronizing the data into Carbon, create a Sync.
           </p>
 
           {/* ── Sync button — allExist always wins over missing folder ── */}
@@ -195,32 +164,8 @@ export default function SyncPanel({
             </button>
           )}
 
-          {/* ── Output folder display ── */}
-          {folderDisplay ? (
-            <p style={{
-              fontSize: 12, color: 'var(--ws-text-tertiary)', margin: '8px 0 0', lineHeight: 1.5,
-              padding: '8px 10px', background: 'var(--ws-bg-subtle)', borderRadius: 4,
-              border: '1px solid var(--ws-border)',
-            }}>
-              New syncs will be placed in{' '}
-              <strong style={{ color: 'var(--ws-text-secondary)', wordBreak: 'break-all' }}>{folderDisplay}</strong>.
-              {onOutputFolderChange && (
-                <span
-                  role="button" tabIndex={0}
-                  onClick={() => setShowFolderPicker(true)}
-                  style={{
-                    marginLeft: 6, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                    width: 18, height: 18, borderRadius: 3, border: '1px solid var(--ws-border-light)',
-                    color: 'var(--ws-text-secondary)', fontSize: 11, cursor: 'pointer', verticalAlign: 'middle',
-                    background: 'var(--ws-bg-elevated)',
-                  }}
-                  title="Change output folder"
-                >
-                  ✏
-                </span>
-              )}
-            </p>
-          ) : (
+          {/* ── No-output-folder guard (destination display removed per design) ── */}
+          {!(warehouseDestination || folderDisplay) && (
             <p style={{
               fontSize: 12, color: '#c87619', margin: '8px 0 0', lineHeight: 1.5,
               padding: '8px 10px', background: '#fef6e7', borderRadius: 4,
@@ -240,68 +185,19 @@ export default function SyncPanel({
             </p>
           )}
 
-          {/* ── Rebirth preview banner ──
-              Lists the orphaned datasets that will be REFRESHED in place
-              by this sync (instead of duplicated). Only shown when the
-              orphan_match query returned at least one hit. The matched
-              names are also tagged inline in the resource list below. */}
-          {rebirthCount > 0 && (
-            <div
-              style={{
-                marginTop: 10,
-                padding: '10px 12px',
-                background: 'rgba(200, 118, 25, 0.08)',
-                border: '1px solid rgba(200, 118, 25, 0.28)',
-                borderRadius: 5,
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: 9,
-              }}
-              role="status"
-              aria-live="polite"
-            >
-              <span style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0, marginTop: 1 }}>
-                {renderIconByName('warning-sign', 14, ORPHAN_ORANGE)}
-              </span>
-              <div style={{ fontSize: 11.5, lineHeight: 1.5, color: 'var(--ws-text-secondary)' }}>
-                <strong style={{ color: 'var(--ws-text)' }}>
-                  {rebirthCount} dataset{rebirthCount === 1 ? '' : 's'} will be refreshed in place
-                </strong>
-                {' '}— previously orphaned by a removed source. Their existing
-                rows are preserved and the file will be moved from its old
-                location to <strong style={{ color: 'var(--ws-text)', wordBreak: 'break-all' }}>
-                  {folderDisplay || 'this source folder'}
-                </strong>.
-                <div style={{ marginTop: 5, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                  {selectedResources
-                    .map(r => orphanMatches.get(r.name))
-                    .filter((m): m is OrphanMatch => !!m)
-                    .map(m => (
-                      <span
-                        key={m.datasetId}
-                        title={
-                          m.oldFolderName
-                            ? `Currently in ${m.oldFolderName}${m.oldProjectName ? ` (${m.oldProjectName})` : ''}`
-                            : 'Currently orphaned'
-                        }
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          padding: '1px 7px',
-                          borderRadius: 3,
-                          background: 'rgba(200, 118, 25, 0.15)',
-                          color: '#8a4f10',
-                          fontFamily: "'SF Mono','Menlo','Consolas',monospace",
-                          fontSize: 10.5,
-                          fontWeight: 600,
-                        }}
-                      >
-                        {m.name}
-                      </span>
-                    ))}
-                </div>
-              </div>
-            </div>
+          {/* ── Cross-source collision warning ── */}
+          {collidingResources.length > 0 && (
+            <p style={{
+              fontSize: 12, color: '#c87619', margin: '8px 0 0', lineHeight: 1.5,
+              padding: '8px 10px', background: '#fef6e7', borderRadius: 4,
+              border: '1px solid #f5deb3',
+            }}>
+              ⚠ {collidingResources.length} table{collidingResources.length !== 1 ? 's' : ''}{' '}
+              already exist{collidingResources.length === 1 ? 's' : ''} in{' '}
+              <strong style={{ wordBreak: 'break-all' }}>{schemaLabel}</strong> via another source.
+              Syncing will refresh {collidingResources.length !== 1 ? 'those shared tables' : 'that shared table'} —
+              to keep {collidingResources.length !== 1 ? 'them' : 'it'} separate, point this source to a different schema.
+            </p>
           )}
 
           <div className={styles.expSyncDivider} />
@@ -310,44 +206,42 @@ export default function SyncPanel({
           <div className={styles.expSyncList}>
             {selectedResources.map(resource => {
               const isExisting = existingDatasets?.has(resource.name);
-              const willRebirth = orphanMatches.has(resource.name);
+              const isColliding = !isExisting && collidingDatasets?.has(resource.name);
               return (
                 <div key={resource.id} className={styles.expSyncItem}>
                   <div className={styles.expSyncItemIcon}>
                     {renderDatasetIcon(14)}
                   </div>
                   <div className={styles.expSyncItemInfo}>
-                    <span className={styles.expSyncItemName} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      &quot;{resource.path.includes('.') ? resource.path.split('.')[0] : 'public'}&quot;.&quot;{resource.name}&quot;
-                      {willRebirth && (
-                        <span
-                          title="This table matches an orphaned dataset and will be refreshed in place."
-                          style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}
-                        >
-                          {renderIconByName('warning-sign', 11, ORPHAN_ORANGE)}
-                        </span>
-                      )}
+                    <span
+                      className={styles.expSyncItemName}
+                      style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 6,
+                        fontFamily: "'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace",
+                      }}
+                      title={warehouseRoute(resource.name)}
+                    >
+                      {warehouseDestination
+                        ? warehouseRoute(resource.name)
+                        : `"${resource.path.includes('.') ? resource.path.split('.')[0] : 'public'}"."${resource.name}"`}
                     </span>
                     {isExisting && (
                       <span style={{
-                        display: 'block', fontSize: 11, color: ORPHAN_ORANGE, lineHeight: 1.4,
+                        display: 'block', fontSize: 11, color: '#C87619', lineHeight: 1.4,
                         marginTop: 4,
                       }}>
                         Detected an existing dataset with the same name in{' '}
-                        {folderDisplay || '/Sources'}.{' '}
+                        {warehouseDestination || folderDisplay || '/Sources'}.{' '}
                         Each dataset only needs to be synced into Node once.
                       </span>
                     )}
-                    {!isExisting && willRebirth && (
+                    {isColliding && (
                       <span style={{
-                        display: 'block', fontSize: 11, color: '#8a4f10', lineHeight: 1.4,
+                        display: 'block', fontSize: 11, color: '#C87619', lineHeight: 1.4,
                         marginTop: 4,
                       }}>
-                        Orphaned dataset — will be refreshed and moved to the new folder.
+                        ⚠ Already exists in &quot;{schemaLabel}&quot; via another source — syncing refreshes that shared table.
                       </span>
-                    )}
-                    {!isExisting && !willRebirth && resource.path && (
-                      <span className={styles.expSyncItemPath}>{resource.path}</span>
                     )}
                   </div>
                   <button className={styles.expSyncItemEdit} title="Edit">

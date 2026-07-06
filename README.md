@@ -79,7 +79,7 @@ Everything revolves around your data. Each app operates on the same governed lay
 
 ### 📊 Operate & analyze
 - **Dashboard** — interactive dashboards over object and time-series data.
-- **Canvas** — explore relationships and data lineage on an infinite graph canvas.
+- **Lineage** — explore relationships and data lineage on an infinite graph canvas.
 - **Graph Designer** — model and investigate connections across your data.
 - **Map** — geospatial and geotemporal analysis across space and time.
 - **Notepad** — rich documents with embedded charts, data widgets and templated reports.

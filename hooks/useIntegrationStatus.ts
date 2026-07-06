@@ -35,6 +35,18 @@ interface APIStatusResponse {
   credentialId?: string;
 }
 
+// One entry per credential ROW (not per service_type) — a user can have
+// several sources of the same type (e.g. two Postgres connections), each
+// with its own id and its own name. Mirrors CredentialInstance in
+// app/api/integrations/status/all/route.ts.
+export interface CredentialInstance {
+  id: string;
+  name: string;
+  connected: 'connected' | 'disconnected';
+  lastUsed: string | null;
+  credentialType?: string;
+}
+
 // ============================================================================
 // CONSTANTS
 // ============================================================================
@@ -97,6 +109,11 @@ export function useIntegrationStatus(userId: string | null | undefined) {
   const [jdbc, setJdbc] = useState<IntegrationStatus>(createDefaultStatus());
   const [restapi, setRestapi] = useState<IntegrationStatus>(createDefaultStatus());
 
+  // Multi-instance view: every credential row for every service, keyed by
+  // service_type. Consumers that need to list each source individually
+  // (instead of the single-slot fields above) should use this.
+  const [credentialsByService, setCredentialsByService] = useState<Record<string, CredentialInstance[]>>({});
+
   const [refreshCount, setRefreshCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -135,6 +152,7 @@ export function useIntegrationStatus(userId: string | null | undefined) {
       Object.values(setterMap).forEach(setter => {
         setter(createDefaultStatus(false));
       });
+      setCredentialsByService({});
       setIsLoading(false);
     }
   }, [userId]);
@@ -157,7 +175,11 @@ export function useIntegrationStatus(userId: string | null | undefined) {
           throw new Error(`HTTP error! status: ${res.status}`);
         }
         
-        const data: Record<string, APIStatusResponse> = await res.json();
+        const { credentialsByService: fetchedCredentialsByService, ...data } = await res.json() as Record<string, APIStatusResponse> & {
+          credentialsByService?: Record<string, CredentialInstance[]>;
+        };
+
+        setCredentialsByService(fetchedCredentialsByService || {});
 
         for (const [service, status] of Object.entries(data)) {
           const setter = setterMap[service];
@@ -277,6 +299,10 @@ export function useIntegrationStatus(userId: string | null | undefined) {
     kafka,
     jdbc,
     restapi,
+
+    // Multi-instance: every credential row per service_type (for listing
+    // each source individually, instead of the single-slot fields above).
+    credentialsByService,
 
     // Helpers
     refetch,

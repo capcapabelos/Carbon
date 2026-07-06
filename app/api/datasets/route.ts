@@ -29,10 +29,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS as supabaseAdmin, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import {
-  findOrphanCandidates,
-  enrichDatasetsWithOrphanFlag,
-} from '@/lib/datasets/orphan-rebirth';
-import {
   deleteDatasetCascade,
   DatasetNotFoundError,
 } from '@/lib/datasets/delete-dataset';
@@ -43,6 +39,7 @@ import {
 import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
 import { RESERVED_ROW_INDEX, RESERVED_ROW_ID, RESERVED_CREATED_AT } from '@/lib/types/iceberg-types';
+import { datasetCoordinate, qualifiedName } from '@/lib/warehouse/qualified-name';
 
 // ============================================================================
 // CONFIG
@@ -81,96 +78,10 @@ async function handleGET(request: NextRequest) {
   const service = sp.get('service');
   const fileId = sp.get('fileId');
   const scope = sp.get('scope');
-  // Canvas source-reuse pickers pass ?includeIntermediates=true to see the
+  // Lineage source-reuse pickers pass ?includeIntermediates=true to see the
   // utilitarian pipeline-operation outputs the Datasets-tab browse hides.
   const includeIntermediates = sp.get('includeIntermediates') === 'true';
 
-  // ── Scope: orphan_match ──
-  // Given a service + a list of table names, returns the orphaned datasets
-  // (status='orphaned') for this user that match by NAME alone — credential
-  // is intentionally NOT part of the key, because the rebirth scenario is
-  // "user reconnected the same source under a fresh credential and is about
-  // to push the same table again". The frontend (SyncPanel) uses this to
-  // preview which selected tables will be REFRESHED in place rather than
-  // duplicated, before the user actually triggers the sync.
-  //
-  // Returns { matches: [{ name, datasetId, fileId, oldFolderName?, oldProjectName? }] }
-  // where oldFolderName / oldProjectName are best-effort hints for the UI.
-  if (scope === 'orphan_match') {
-    if (!service) {
-      return NextResponse.json({ error: 'service required' }, { status: 400 });
-    }
-    const namesParam = sp.get('names') || '';
-    const names = namesParam
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean);
-    if (names.length === 0) {
-      return NextResponse.json({ matches: [] });
-    }
-
-    // Detection lives in lib/datasets/orphan-rebirth.ts so the API preview
-    // and the worker's findOrCreateDataset path agree pixel-perfectly on
-    // what counts as an orphan. The detector accepts both signals
-    // (status='orphaned' OR dead credential reference) and returns the
-    // freshest candidate per name.
-    const orphanMap = await findOrphanCandidates(userId, service, names);
-    const orphans = Array.from(orphanMap.values());
-
-    // Best-effort folder + project label enrichment for the UI message.
-    // We don't fail the response if these lookups error — the caller can
-    // still fall back to a name-only message.
-    const fileIds = orphans.map(r => r.file_id).filter(Boolean) as string[];
-    const projectIds = Array.from(
-      new Set(orphans.map(r => r.project_id).filter(Boolean) as string[]),
-    );
-
-    const folderNameMap = new Map<string, string>();
-    if (fileIds.length > 0) {
-      const { data: pfRows } = await supabaseAdmin
-        .from('project_files')
-        .select('id, parent_id')
-        .in('id', fileIds);
-      const parentIds = Array.from(
-        new Set((pfRows ?? []).map(p => p.parent_id).filter(Boolean) as string[]),
-      );
-      if (parentIds.length > 0) {
-        const { data: parents } = await supabaseAdmin
-          .from('project_files')
-          .select('id, name')
-          .in('id', parentIds);
-        const parentNameById = new Map<string, string>(
-          (parents ?? []).map(p => [p.id as string, p.name as string]),
-        );
-        for (const p of (pfRows ?? [])) {
-          if (p.parent_id && parentNameById.has(p.parent_id)) {
-            folderNameMap.set(p.id as string, parentNameById.get(p.parent_id) as string);
-          }
-        }
-      }
-    }
-
-    const projectNameMap = new Map<string, string>();
-    if (projectIds.length > 0) {
-      const { data: projs } = await supabaseAdmin
-        .from('user_projects')
-        .select('id, name')
-        .in('id', projectIds);
-      for (const p of (projs ?? [])) {
-        projectNameMap.set(p.id as string, p.name as string);
-      }
-    }
-
-    const matches = orphans.map(r => ({
-      name: r.name,
-      datasetId: r.id,
-      fileId: r.file_id,
-      oldFolderName: r.file_id ? (folderNameMap.get(r.file_id) ?? null) : null,
-      oldProjectName: r.project_id ? (projectNameMap.get(r.project_id) ?? null) : null,
-    }));
-
-    return NextResponse.json({ matches });
-  }
   const includeRows = sp.get('rows') === 'true';
   const page = parseInt(sp.get('page') || '0', 10);
   const pageSize = Math.min(
@@ -191,21 +102,25 @@ async function handleGET(request: NextRequest) {
 
   // ── Single dataset by ID ──
   if (datasetId) {
+    // Join the Warehouse coordinate (`schemas(name, catalogs(name))`) so the
+    // response carries the fully-qualified `catalog.schema.table` — the
+    // addressing/display layer every building block resolves the datasetId to.
     const { data: dataset, error } = await supabaseAdmin
       .from('datasets')
-      .select('*')
+      .select('*, schemas(name, catalogs(name))')
       .eq('id', datasetId)
-      
+
       .single();
 
     if (error || !dataset) {
       return NextResponse.json({ error: 'Dataset not found' }, { status: 404 });
     }
 
-    // Read-time orphan enrichment — overwrites status='orphaned' when the
-    // credential is dead, so the frontend's `=== 'orphaned'` checks light
-    // up the OrphanIndicator everywhere without any extra wiring.
-    await enrichDatasetsWithOrphanFlag(userId, [dataset]);
+    // Derive the coordinate via the shared helper, then drop the raw nested
+    // relation from the payload so consumers keep seeing the flat dataset shape.
+    const coordinate = datasetCoordinate(dataset as any);
+    const qName = qualifiedName(dataset as any);
+    const { schemas: _whRel, ...datasetFlat } = dataset as any;
 
     let rows: any[] = [];
     let totalRows = 0;
@@ -314,7 +229,11 @@ async function handleGET(request: NextRequest) {
       .limit(5);
 
     return NextResponse.json({
-      dataset,
+      dataset: datasetFlat,
+      // Warehouse addressing: `catalog.schema.table` + its parts (null when the
+      // dataset isn't placed in the catalog hierarchy yet).
+      qualifiedName: qName,
+      coordinate,
       rows: includeRows ? rows : undefined,
       totalRows: includeRows ? totalRows : undefined,
       page: includeRows ? page : undefined,
@@ -341,8 +260,6 @@ async function handleGET(request: NextRequest) {
       return NextResponse.json({ error: 'Dataset not found for file' }, { status: 404 });
     }
 
-    await enrichDatasetsWithOrphanFlag(userId, [dataset]);
-
     return NextResponse.json({ dataset });
   }
 
@@ -363,7 +280,11 @@ async function handleGET(request: NextRequest) {
       // refreshed on every full_sync alongside `schema`. Empty array
       // means either "no FKs found" or "this adapter does not
       // introspect FKs"; consumers should treat both identically.
-      'id, name, display_name, service, status, row_count, column_count, size_bytes, last_sync_at, schema, foreign_keys, created_at, updated_at, file_id, project_id, credential_id, sync_schedule',
+      // The `schemas(name, catalogs(name))` embed carries the Warehouse
+      // coordinate so each row can surface its `catalog.schema.table` (the
+      // addressing/display layer). Cheap indexed FK join; stripped from the
+      // payload below after `qualifiedName` is derived.
+      'id, name, display_name, service, status, row_count, column_count, size_bytes, last_sync_at, schema, foreign_keys, created_at, updated_at, file_id, project_id, credential_id, sync_schedule, schemas(name, catalogs(name))',
       { count: 'exact' },
     )
     
@@ -387,17 +308,18 @@ async function handleGET(request: NextRequest) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  // ── Enrich with sync_active flag + orphan status ──
+  // ── Enrich with sync_active flag ──
   // A dataset is sync_active when IT has an active per-dataset schedule.
-  // Orphan enrichment is read-time and self-healing — see
-  // lib/datasets/orphan-rebirth.ts → enrichDatasetsWithOrphanFlag.
   const datasets = data || [];
-  await enrichDatasetsWithOrphanFlag(userId, datasets);
 
   const enriched = datasets.map((d: any) => {
     const sc = d.sync_schedule;
     const active = sc?.enabled === true && sc?.interval_minutes > 0;
-    return { ...d, sync_active: active };
+    // Derive the Warehouse coordinate, then drop the nested relation so the
+    // row keeps its flat shape (+ qualifiedName, null when unplaced).
+    const qName = qualifiedName(d);
+    const { schemas: _whRel, ...flat } = d;
+    return { ...flat, sync_active: active, qualifiedName: qName };
   });
 
   return NextResponse.json({
@@ -427,15 +349,67 @@ async function handlePOST(request: NextRequest) {
     const body = await request.json();
     const {
       projectId, folderId, credentialId, service, name, displayName, schema,
+      // Warehouse-native creation: the dataset lives in the Warehouse only
+      // (addressed by datasets.schema_id), with NO project_files satellite.
+      // `schemaId` is the chosen catalog.schema coordinate; omit → the
+      // `datasets_derive_schema` trigger fills main.default.
+      schemaId, warehouseNative,
     } = body;
 
-    if (!projectId || !name) {
-      return NextResponse.json({
-        error: 'projectId, name required',
-      }, { status: 400 });
+    if (!name) {
+      return NextResponse.json({ error: 'name required' }, { status: 400 });
     }
 
     const svc = service || 'manual';
+
+    // ── Warehouse-native path — no Files satellite; datasets.file_id NULL ──
+    if (warehouseNative) {
+      // datasets.project_id is a NOT-NULL FK even for warehouse-native artifacts
+      // (only the project_files satellite goes away). Use the given projectId, or
+      // resolve the workspace's first project (RLS-scoped).
+      let resolvedProjectId = projectId as string | null;
+      if (!resolvedProjectId) {
+        const { data: firstProj } = await supabaseAdmin
+          .from('user_projects')
+          .select('id')
+          .order('created_at', { ascending: true })
+          .limit(1)
+          .maybeSingle();
+        resolvedProjectId = (firstProj?.id as string) || null;
+      }
+      if (!resolvedProjectId) {
+        return NextResponse.json({ error: 'no_project', message: 'No project available to anchor the dataset.' }, { status: 400 });
+      }
+
+      const { data: dataset, error: dsErr } = await supabaseAdmin
+        .from('datasets')
+        .insert({
+          workspace_id: workspaceId,
+          created_by: userId,
+          project_id: resolvedProjectId,
+          file_id: null,
+          credential_id: credentialId || null,
+          service: svc,
+          name,
+          display_name: displayName || name,
+          schema: schema || [],
+          column_count: schema?.length || 0,
+          // Chosen Warehouse coordinate (omit → trigger fills main.default).
+          ...(schemaId ? { schema_id: schemaId } : {}),
+        })
+        .select()
+        .single();
+
+      if (dsErr) {
+        return NextResponse.json({ error: dsErr.message }, { status: 500 });
+      }
+      return NextResponse.json({ dataset, file: null }, { status: 201 });
+    }
+
+    // ── Legacy Files path — project_files satellite + datasets.file_id ──
+    if (!projectId) {
+      return NextResponse.json({ error: 'projectId, name required' }, { status: 400 });
+    }
 
     const { data: file, error: fileErr } = await supabaseAdmin
       .from('project_files')

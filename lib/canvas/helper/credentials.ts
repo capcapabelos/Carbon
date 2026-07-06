@@ -201,32 +201,52 @@ export async function getUserCredentials(
   try {
     const svc = serviceType.toLowerCase();
 
+    // A user can now have several credentials of the same (service_type,
+    // credential_type) — e.g. two Postgres sources created from Data
+    // Gateway. This helper has no notion of "which instance" (the canvas
+    // node only stores a credential_type, not a credentialId), so both
+    // queries below order by most-recently-updated and warn when more than
+    // one row matches, instead of picking silently at random. Full fix =
+    // thread an explicit credentialId from the canvas node through here
+    // (tracked separately, not done yet).
+
     // 1. Try exact match first (serviceType + credentialType)
     if (credentialType) {
       const { data } = await supabase
         .from('user_credentials')
-        .select('encrypted_data')
+        .select('id, encrypted_data')
         .eq('created_by', userId)
         .eq('service_type', svc)
         .eq('credential_type', credentialType)
-        .single();
+        .order('updated_at', { ascending: false })
+        .limit(2);
 
-      if (data?.encrypted_data) {
-        return data.encrypted_data as UserCredentials;
+      if (data && data.length > 0) {
+        if (data.length > 1) {
+          console.warn(`[Credentials] Ambiguous resolution for ${svc}/${credentialType}: ${data.length}+ matching credentials, using most recently updated (id=${data[0].id})`);
+        }
+        if (data[0].encrypted_data) {
+          return data[0].encrypted_data as UserCredentials;
+        }
       }
     }
 
     // 2. Fallback: any credential for this service (handles type mismatches)
     const { data } = await supabase
       .from('user_credentials')
-      .select('encrypted_data')
+      .select('id, encrypted_data')
       .eq('created_by', userId)
       .eq('service_type', svc)
-      .limit(1)
-      .single();
+      .order('updated_at', { ascending: false })
+      .limit(2);
 
-    if (data?.encrypted_data) {
-      return data.encrypted_data as UserCredentials;
+    if (data && data.length > 0) {
+      if (data.length > 1) {
+        console.warn(`[Credentials] Ambiguous resolution for ${svc} (fallback): ${data.length}+ matching credentials, using most recently updated (id=${data[0].id})`);
+      }
+      if (data[0].encrypted_data) {
+        return data[0].encrypted_data as UserCredentials;
+      }
     }
 
     console.warn(`[Credentials] No credentials found for ${serviceType}/${credentialType || 'any'}`);

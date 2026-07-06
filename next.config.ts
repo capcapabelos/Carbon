@@ -30,6 +30,16 @@ const nextConfig: NextConfig = {
         "https://plaintive-nonsubliminally-keli.ngrok-free.dev",
     ],
 
+    // The Clerk proxy (proxy.ts) runs on every /api/* route, and Next buffers the
+    // request body through it — default cap 10 MB. File-backed uploads (media set /
+    // unstructured dataset: images, audio, video, docs) blow past that, so raise it
+    // to match the per-file cap in lib/projects/fileBackedDatasetUpload.ts.
+    // (`proxyClientMaxBodySize` is the Next 16 name; the older
+    // `middlewareClientMaxBodySize` is deprecated and MUST NOT be set alongside it.)
+    experimental: {
+        proxyClientMaxBodySize: "250mb",
+    },
+
     serverExternalPackages: [
         // Parsers / heavy doc processors
         "pdf-parse",

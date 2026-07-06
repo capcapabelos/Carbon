@@ -31,7 +31,6 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
-import { enrichDatasetsWithOrphanFlag } from '@/lib/datasets/orphan-rebirth';
 import { requirePermission } from '@/lib/graphs/auth';
 import {
   syncDashboardSchemaDependencies,
@@ -62,6 +61,59 @@ async function enrichObjectFiles(files: any[]) {
       f.metadata = { ...(f.metadata || {}), icon: ot.icon || 'cube', color: ot.color || '#2d72d2' };
     }
   }
+}
+
+// ── Resolve a source's Warehouse destination coordinate ──
+// Given a credential, returns the catalog/schema its synced datasets land in:
+// the credential's `metadata.warehouse_destination`, or the workspace's
+// canonical `main.default`. Names are resolved (not just ids) so callers can
+// render the fully-qualified route `catalog.schema[.table]` — the Warehouse
+// identity that replaces the legacy project/files folder path in sync UIs.
+async function resolveWarehouseDestination(credentialId: string): Promise<{
+  schemaId: string | null;
+  schemaName: string | null;
+  catalogName: string | null;
+}> {
+  const { data: cred } = await supabaseRLS
+    .from('user_credentials')
+    .select('workspace_id, metadata')
+    .eq('id', credentialId)
+    .maybeSingle();
+  if (!cred) return { schemaId: null, schemaName: null, catalogName: null };
+
+  const wsId = (cred as any).workspace_id as string | null;
+  const dest = (cred as any).metadata?.warehouse_destination ?? null;
+  let schemaId: string | null = dest?.schemaId ?? null;
+  let schemaName: string | null = dest?.schemaName ?? null;
+  let catalogName: string | null = dest?.catalogName ?? null;
+
+  // No explicit destination → the workspace's canonical main.default coordinate.
+  if (!schemaId && wsId) {
+    const { data: mainCat } = await supabaseRLS
+      .from('catalogs').select('id, name').eq('workspace_id', wsId).eq('name', 'main').maybeSingle();
+    if (mainCat?.id) {
+      catalogName = catalogName ?? (mainCat.name as string) ?? 'main';
+      const { data: defSchema } = await supabaseRLS
+        .from('schemas').select('id, name').eq('catalog_id', mainCat.id as string).eq('name', 'default').maybeSingle();
+      schemaId = (defSchema?.id as string) ?? null;
+      schemaName = (defSchema?.name as string) ?? schemaName;
+    }
+  }
+
+  // Backfill any missing names from the resolved schemaId (explicit two-step
+  // lookup — no PostgREST embed, so it's robust to relationship naming).
+  if (schemaId && (!schemaName || !catalogName)) {
+    const { data: s } = await supabaseRLS
+      .from('schemas').select('name, catalog_id').eq('id', schemaId).maybeSingle();
+    schemaName = schemaName ?? ((s?.name as string) ?? null);
+    if (!catalogName && s?.catalog_id) {
+      const { data: cat } = await supabaseRLS
+        .from('catalogs').select('name').eq('id', s.catalog_id as string).maybeSingle();
+      catalogName = (cat?.name as string) ?? null;
+    }
+  }
+
+  return { schemaId, schemaName, catalogName };
 }
 
 async function enrichLinkTypeFiles(files: any[]) {
@@ -237,7 +289,11 @@ async function handleGET(request: NextRequest) {
       console.error('[Projects API] source_by_credential error:', error);
       return NextResponse.json({ source: null });
     }
-    return NextResponse.json({ source: data || null });
+    // Warehouse destination coordinate (catalog.schema) this source's synced
+    // datasets land in — surfaced so the sync UI can show the Warehouse route
+    // instead of the legacy project/files folder path.
+    const warehouseDestination = await resolveWarehouseDestination(credentialId);
+    return NextResponse.json({ source: data || null, warehouseDestination });
   }
 
   // ── Scope: file_by_source — find the project_files mirror row for any
@@ -313,35 +369,6 @@ async function handleGET(request: NextRequest) {
     return NextResponse.json({ credentialIds });
   }
 
-  // ── Scope: orphaned_dataset_files — set of project_files.id that back
-  //                                       orphaned datasets ──
-  // Used by FileBrowserModal (and any other surface that shows mixed
-  // file lists without per-row dataset info) to overlay the OrphanIndicator
-  // without having to call /api/datasets per row. The detection runs the
-  // canonical enrichDatasetsWithOrphanFlag, so the dead-credential fallback
-  // catches legacy orphans whose `status` column was never written.
-  // Returns { fileIds: string[] }.
-  if (scope === 'orphaned_dataset_files') {
-    try {
-      const { data: rows, error } = await supabaseRLS
-        .from('datasets')
-        .select('file_id, status, credential_id')
-        .not('file_id', 'is', null);
-      if (error) {
-        console.error('[Projects API] orphaned_dataset_files error:', error.message);
-        return NextResponse.json({ fileIds: [] });
-      }
-      const enriched = await enrichDatasetsWithOrphanFlag(userId, rows ?? []);
-      const fileIds = enriched
-        .filter((r: any) => r.status === 'orphaned' && r.file_id)
-        .map((r: any) => r.file_id as string);
-      return NextResponse.json({ fileIds });
-    } catch (err: any) {
-      console.error('[Projects API] orphaned_dataset_files exception:', err.message);
-      return NextResponse.json({ fileIds: [] });
-    }
-  }
-
   // ── Scope: sync_counts — count of `sync` files grouped by credential ──
   // Used by IntegracionesClient/SourcesList to show "X syncs" per source
   // without having to issue one request per credential. Single round trip.
@@ -414,31 +441,36 @@ async function handleGET(request: NextRequest) {
     return NextResponse.json({ files: data || [] });
   }
 
-  // ── Scope: datasets_by_credential — list all `dataset` files for a credential ──
-  // Used by ExploreSource to know which tables already have a visible dataset
-  // file in project_files (so it can show the green tick + "already synced"
-  // warning). This is the canonical Camino Z check: project_files is the
-  // single source of truth for what the user can see, NOT the legacy
-  // `datasets` table which can hold orphan rows from old runs.
-  // Returns { datasets: ProjectFile[] }.
-  if (scope === 'datasets_by_credential') {
+  // ── Scope: source_schema_datasets — coordinate-aware "already synced" guard ──
+  // Given a source's credential, returns the source-fed dataset NAMES present in
+  // that source's TARGET Warehouse schema (its warehouse_destination, or
+  // main.default), each tagged `mine` (this credential) vs a collision (another
+  // source already owns that catalog.schema.name). ExploreSource/SyncPanel use it
+  // to grey out already-synced tables (mine) and warn on cross-source collisions.
+  // Returns { schemaName, catalogName, datasets: [{ name, mine }] }.
+  if (scope === 'source_schema_datasets') {
     const credentialId = sp.get('credentialId');
     if (!credentialId) {
       return NextResponse.json({ error: 'credentialId required' }, { status: 400 });
     }
-    const { data, error } = await supabaseRLS
-      .from('project_files')
-      .select('id, name, project_id, parent_id, source_id, metadata, created_at, updated_at')
-      .eq('type', 'dataset')
-      .eq('source_id', credentialId)
-      .eq('trash_status', 'active')
-      .order('created_at', { ascending: false });
+    const { schemaId, schemaName, catalogName } = await resolveWarehouseDestination(credentialId);
+    if (!schemaId) return NextResponse.json({ schemaName, catalogName, datasets: [] });
 
-    if (error) {
-      console.error('[Projects API] datasets_by_credential error:', error);
-      return NextResponse.json({ datasets: [] });
+    // Source-fed datasets (credential_id NOT NULL) at that coordinate.
+    const { data: rows, error: dsErr } = await supabaseRLS
+      .from('datasets')
+      .select('name, credential_id')
+      .eq('schema_id', schemaId)
+      .not('credential_id', 'is', null);
+    if (dsErr) {
+      console.error('[Projects API] source_schema_datasets error:', dsErr.message);
+      return NextResponse.json({ schemaName, catalogName, datasets: [] });
     }
-    return NextResponse.json({ datasets: data || [] });
+    const datasets = (rows ?? []).map((r: any) => ({
+      name: r.name as string,
+      mine: r.credential_id === credentialId,
+    }));
+    return NextResponse.json({ schemaName, catalogName, datasets });
   }
 
   // ── Scope: training_runs — all training runs across projects ──

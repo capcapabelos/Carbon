@@ -117,8 +117,8 @@ export default function WarehouseDestinationCard({ value, onChange }: Props) {
       </div>
 
       <p style={D.intro}>
-        Aquí aterrizan las <b style={{ color: 'var(--ws-text-secondary, #5c7080)' }}>tablas</b> que se sincronicen o streameen desde el source
-        — no en Project & Files. Elige el <b>Catalog</b> y el <b>Schema</b> destino; cada tabla se direccionará como <code style={D.code}>catalog.schema.tabla</code>.
+        Aquí aterriza la data que se sincronicen o streameen desde el source,
+         Elige el <b>Catalog</b> y el <b>Schema</b> destino; cada tabla se direccionará como <code style={D.code}>catalog.schema.tabla</code>.
       </p>
 
       {/* ── Loading / empty states ── */}

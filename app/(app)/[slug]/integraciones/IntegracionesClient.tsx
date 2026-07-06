@@ -97,6 +97,12 @@ export default function IntegracionesClient({
     }
     return null;
   });
+  // Mirrors SourceSetupWizard's live sourceName (Step 2 input) so the
+  // breadcrumb shows what the user actually typed instead of the static
+  // integration name. Reset whenever a new integration enters the wizard.
+  const [wizardSourceName, setWizardSourceName] = useState<string | null>(null);
+  useEffect(() => { setWizardSourceName(null); }, [selectedIntegration?.id]);
+
   const [sourceConfig, setSourceConfig] = useState<SourceConfig | null>(() => {
     if (canRestoreDeep && initialIntegrationId) {
       const integration = IntegrationRegistry.getAll().find(i => i.id === initialIntegrationId);
@@ -213,34 +219,63 @@ export default function IntegracionesClient({
 
   const connectedSources: ConnectedSource[] = useMemo(() => {
     const rows: (ConnectedSource & { _ts: number })[] = [];
+    const connectionTypeMap: Record<string, string> = { webhook: 'Webhook Worker', polling: 'Polling Worker', hybrid: 'Hybrid Worker' };
+
     IntegrationRegistry.getAll().forEach(integration => {
+      // Protocol label follows the curated catalog convention (NewSourceSelector):
+      // parenthesis only where it adds signal, suppressed otherwise.
+      const protoLabel = getProtocolLabel(integration);
+      const typeLabel = protoLabel ? `${integration.name} (${protoLabel})` : integration.name;
+
+      // Credential services (databases, hubspot, excel, azure, ...) can have
+      // more than one source of the same type — one row per credential
+      // instance, each with its own real name.
+      const instances = statusData.credentialsByService[integration.id];
+      if (instances && instances.length > 0) {
+        instances.forEach(cred => {
+          if (cred.connected !== 'connected') return;
+          rows.push({
+            id: `${integration.id}-${cred.id}`,
+            integrationId: integration.id,
+            name: cred.name || `Data Gateway — ${integration.name}`,
+            logo: integration.logo,
+            type: typeLabel,
+            syncCount: syncCounts[cred.id] || 0,
+            connectionType: connectionTypeMap[integration.type] || 'Worker',
+            credentialId: cred.id,
+            isFavorite: false,
+            trashed: trashedCredentialIds.has(cred.id),
+            // credential.updated_at — most recent connect bubbles to the top of
+            // "Recientes" so a just-created source isn't hidden past the cap.
+            _ts: cred.lastUsed ? new Date(cred.lastUsed).getTime() : 0,
+          });
+        });
+        return;
+      }
+
+      // OAuth services (shopify, microsoft, calendar) — single connection
+      // per user, unchanged single-slot behavior.
       const status = statusMap[integration.id as keyof typeof statusMap];
       if (status?.connected === 'connected') {
-        const connectionTypeMap: Record<string, string> = { webhook: 'Webhook Worker', polling: 'Polling Worker', hybrid: 'Hybrid Worker' };
-        // Protocol label follows the curated catalog convention (NewSourceSelector):
-        // parenthesis only where it adds signal, suppressed otherwise.
-        const protoLabel = getProtocolLabel(integration);
         const credId = status.credentialId;
         rows.push({
           id: `${integration.id}-${credId || 'default'}`,
           integrationId: integration.id,
           name: `Data Gateway — ${integration.name}`,
           logo: integration.logo,
-          type: protoLabel ? `${integration.name} (${protoLabel})` : integration.name,
+          type: typeLabel,
           syncCount: credId ? (syncCounts[credId] || 0) : 0,
           connectionType: connectionTypeMap[integration.type] || 'Worker',
           credentialId: credId,
           isFavorite: false,
           trashed: credId ? trashedCredentialIds.has(credId) : false,
-          // credential.updated_at — most recent connect bubbles to the top of
-          // "Recientes" so a just-created source isn't hidden past the cap.
           _ts: status.lastUsed ? new Date(status.lastUsed).getTime() : 0,
         });
       }
     });
     rows.sort((a, b) => b._ts - a._ts);
     return rows.map(({ _ts, ...s }) => s);
-  }, [statusMap, syncCounts, trashedCredentialIds]);
+  }, [statusMap, statusData.credentialsByService, syncCounts, trashedCredentialIds]);
 
   // ============================================================================
   // OAUTH CALLBACK
@@ -438,25 +473,23 @@ export default function IntegracionesClient({
     const response = await fetch(`/api/integrations/${source.integrationId}/disconnect`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId }),
+      body: JSON.stringify({ userId, credentialId: source.credentialId }),
     });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       throw new Error(data.error || 'Failed to remove source');
     }
     const data: {
-      datasetsOrphaned?: number;
-      syncsOrphaned?: number;
+      datasetsFrozen?: number;
     } = await response.json().catch(() => ({}));
 
-    const ds = data.datasetsOrphaned ?? 0;
-    const sy = data.syncsOrphaned ?? 0;
-    const orphanedSummary =
-      ds === 0 && sy === 0
-        ? 'No dependent datasets or syncs.'
-        : `${ds} dataset${ds === 1 ? '' : 's'} and ${sy} sync${sy === 1 ? '' : 's'} are now orphaned (read-only).`;
+    const frozen = data.datasetsFrozen ?? 0;
+    const detachSummary =
+      frozen === 0
+        ? 'Its tables remain in the Warehouse.'
+        : `${frozen} table${frozen === 1 ? '' : 's'} kept in the Warehouse (auto-refresh stopped).`;
 
-    toast.success(`${source.name} removed`, { description: orphanedSummary });
+    toast.success(`${source.name} removed`, { description: detachSummary });
     statusData.refetch();
     refetchSyncCounts();
   }, [userId, statusData, refetchSyncCounts]);
@@ -502,7 +535,7 @@ export default function IntegracionesClient({
   } else if (activeView === 'setup-source' && selectedIntegration) {
     navSegments.push({ label: 'Data Gateway', onClick: () => setActiveView('overview') });
     navSegments.push({ label: 'New Source', onClick: handleBackFromSetup });
-    navSegments.push({ label: selectedIntegration.name, logo: selectedIntegration.logo });
+    navSegments.push({ label: wizardSourceName || selectedIntegration.name, logo: selectedIntegration.logo });
   } else if (activeView === 'source-detail' && selectedIntegration) {
     navSegments.push({ label: 'Data Gateway', onClick: handleBackFromDetail });
     navSegments.push({
@@ -571,7 +604,7 @@ export default function IntegracionesClient({
         {activeView === 'sources' && <SourcesList sources={connectedSources} onNewSource={handleNewSource} onSelectSource={handleSelectExistingSource} onEditSource={handleEditSource} onMoveToTrash={handleMoveSourceToTrash} onDisconnect={handleDisconnect} />}
         {activeView === 'new-source' && <NewSourceSelector onBack={handleBackFromSelector} onSelectSource={handleSelectSourceType} hideHeader />}
         {activeView === 'setup-source' && selectedIntegration && (
-          <SourceSetupWizard integration={selectedIntegration} onBack={handleBackFromSetup} onComplete={handleSetupComplete} userId={userId} oauthConnected={oauthConnected} resumeStep={resumeWizardStep} hideHeader />
+          <SourceSetupWizard integration={selectedIntegration} onBack={handleBackFromSetup} onComplete={handleSetupComplete} userId={userId} oauthConnected={oauthConnected} resumeStep={resumeWizardStep} hideHeader onSourceNameChange={setWizardSourceName} />
         )}
         {activeView === 'source-detail' && selectedIntegration && sourceConfig && userId && (
           <SourceDetailView integration={selectedIntegration} sourceConfig={sourceConfig} userId={userId} existingCredentialId={existingCredentialId} initialTab={detailInitialTab ?? undefined} initialFocusSyncId={canRestoreDeep ? initialFocusSyncId ?? null : null} initialExportFileId={canRestoreDeep ? initialOpenExportFileId ?? null : null} onBack={handleBackFromDetail} onSyncComplete={() => statusData.refetch()} hideHeader onSubViewChange={setSubView} subView={subView} onCredentialIdChange={(cid) => setExistingCredentialId(cid)} />

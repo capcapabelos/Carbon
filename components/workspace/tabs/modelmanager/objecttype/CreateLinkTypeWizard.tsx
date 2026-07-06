@@ -13,7 +13,7 @@ import type { LocationSelection } from '@/components/workspace/tabs/projects/Pro
 import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
 import { useCreateAutosave } from '@/lib/projects/useCreateAutosave';
 import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
-import FileBrowserModal, { type BrowsedItem } from '../FileBrowserModal';
+import WarehousePickerModal, { type WarehousePick } from '@/components/workspace/shared/WarehousePickerModal';
 
 // ── Types ──
 
@@ -358,7 +358,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType: sourceProp, use
   const [newOtNextPropId, setNewOtNextPropId] = useState(1);
 
   // Step 2 — Join table mode
-  const [joinDataset, setJoinDataset] = useState<BrowsedItem | null>(null);
+  const [joinDataset, setJoinDataset] = useState<WarehousePick | null>(null);
   const [joinSourceColumn, setJoinSourceColumn] = useState('');
   const [joinTargetColumn, setJoinTargetColumn] = useState('');
   const [joinColumns, setJoinColumns] = useState<PropertyOption[]>([]);
@@ -1009,7 +1009,7 @@ export default function CreateLinkTypeWizard({ sourceObjectType: sourceProp, use
   return (<>
     {createPortal(
     <div className={wiz.wizOverlay} onClick={e => { if (e.target === e.currentTarget) handleClose(); }}>
-      <div className={wiz.wizModal} style={{ width: 820, height: 600 }}>
+      <div className={`${wiz.wizModal} ${wiz.wizCompact}`}>
         {/* Header */}
         <div className={wiz.wizHeader}>
           <span className={wiz.wizHeaderTitle}>
@@ -1588,17 +1588,15 @@ export default function CreateLinkTypeWizard({ sourceObjectType: sourceProp, use
                     </div>
                   )}
 
-                  {showJoinBrowser && createPortal(
-                    <FileBrowserModal
-                      userId={userId}
+                  {showJoinBrowser && (
+                    <WarehousePickerModal
                       mode="single"
                       title="Select join table dataset"
                       confirmLabel="Select"
                       selectableTypes={['dataset']}
                       onConfirm={(items) => { if (items[0]) setJoinDataset(items[0]); setShowJoinBrowser(false); }}
                       onClose={() => setShowJoinBrowser(false)}
-                    />,
-                    document.body
+                    />
                   )}
                 </>
                 )}

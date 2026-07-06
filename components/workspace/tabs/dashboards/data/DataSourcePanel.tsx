@@ -16,7 +16,6 @@
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import styles from './dataSource.module.css';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
-import OrphanIndicator from '@/components/sources/OrphanIndicator';
 
 // ============================================================================
 // TYPES (exported for DashboardTab)
@@ -51,6 +50,8 @@ interface DatasetRow {
   schema: any[];
   status: string;
   updated_at: string;
+  /** Warehouse coordinate `catalog.schema.table` (from /api/datasets). */
+  qualifiedName?: string | null;
 }
 
 interface ObjectTypeRow {
@@ -178,7 +179,7 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
       return {
         id: d.id, type: 'dataset',
         name: d.name, displayName: d.display_name || d.name,
-        meta: { service: d.service, row_count: d.row_count, column_count: d.column_count, status: d.status },
+        meta: { service: d.service, row_count: d.row_count, column_count: d.column_count, status: d.status, qualifiedName: d.qualifiedName ?? null },
         fields,
       };
     }
@@ -320,8 +321,16 @@ export default function DataSourcePanel({ userId, attachedSources, onConfirm, on
                     <div className={styles.itemInfo}>
                       <span className={styles.itemName}>
                         {d.display_name || d.name}
-                        <OrphanIndicator orphaned={d.status === 'orphaned'} size={12} style={{ marginLeft: 6 }} />
                       </span>
+                      {d.qualifiedName && (
+                        <span
+                          className={styles.itemMeta}
+                          style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', opacity: 0.75, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                          title={d.qualifiedName}
+                        >
+                          {d.qualifiedName}
+                        </span>
+                      )}
                       <span className={styles.itemMeta}>{d.service} · {d.row_count?.toLocaleString() || 0} rows · {d.column_count || 0} cols</span>
                     </div>
                     {committed && <span className={styles.itemBadge}>Added</span>}

@@ -17,7 +17,6 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom';
 import styles from './modelmanager.module.css';
 import { renderIconByName } from './objecttype/IconColorPicker';
-import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import { FileTypeIcon } from '@/components/workspace/tabs/projects/FileTypeIcon';
 import Tooltip from '@/components/ui/Tooltip';
 
@@ -35,8 +34,7 @@ export interface BrowsedItem {
   sourceId?: string;
   /**
    * Carried through from project_files.metadata so the selection pill can
-   * surface an OrphanIndicator without re-fetching. Optional — search/pill
-   * paths that don't have it fall back to the orphanedFileIds map.
+   * render the correct file-type icon without re-fetching. Optional.
    */
   metadata?: Record<string, any> | null;
   /** Adapter import flow for notebook picks under scanContent='adapter'
@@ -104,7 +102,7 @@ interface SearchResult {
   projectId?: string;
   parentId?: string;
   path?: string;
-  /** Carried through from project_files.metadata for orphan detection. */
+  /** Carried through from project_files.metadata for the file-type icon. */
   metadata?: Record<string, any> | null;
   /** sourceId is also returned by /api/projects?scope=search — used by the
    *  exclude check below in the same way the browse view uses f.source_id. */
@@ -234,69 +232,6 @@ export default function FileBrowserModal({
   const [adapterScans, setAdapterScans] = useState<Map<string, AdapterScanResult>>(new Map());
   const [adapterScanning, setAdapterScanning] = useState<Set<string>>(new Set());
 
-  // ════════════════════════════════════════════════════════════════════
-  // ORPHAN-AWARENESS LAYER
-  // ════════════════════════════════════════════════════════════════════
-  // Single source of truth for orphan state inside the modal. Fetched
-  // ONCE on mount + refetched when another tab dispatches the rebirth
-  // event. Datasets are keyed by file_id so the lookup matches the
-  // `id` of any FileItem / SearchResult / BrowsedItem (project_files.id).
-  //
-  // Why a centralised set instead of relying on each row's metadata:
-  //   • The `metadata.orphaned` flag is written by the disconnect path,
-  //     but legacy data + edge cases may have datasets whose credential
-  //     is gone but whose flag was never written. The /api/datasets
-  //     endpoint runs the canonical orphan enricher (status='orphaned'
-  //     OR dead-credential fallback) so its `status` column is the
-  //     definitive read-time signal.
-  //   • Search results, browse rows, and selection pills all share the
-  //     same set so the OrphanIndicator never disagrees across surfaces.
-  //   • Cross-tab refresh: a successful sync rebirth dispatches
-  //     `node:dataset-rebirth` and the set rebuilds, instantly
-  //     clearing badges on every row + pill in the open modal.
-  // ════════════════════════════════════════════════════════════════════
-  const [orphanedFileIds, setOrphanedFileIds] = useState<Set<string>>(new Set());
-
-  const refreshOrphanFlags = useCallback(async () => {
-    if (!userId) return;
-    try {
-      const r = await fetch(`/api/projects?userId=${userId}&scope=orphaned_dataset_files`);
-      if (!r.ok) return;
-      const d = await r.json();
-      if (Array.isArray(d?.fileIds)) {
-        setOrphanedFileIds(new Set(d.fileIds as string[]));
-      }
-    } catch {
-      // Silent — the metadata fallback below still catches most cases.
-    }
-  }, [userId]);
-
-  useEffect(() => { refreshOrphanFlags(); }, [refreshOrphanFlags]);
-
-  /**
-   * Two-signal orphan check that works for any item shape (FileItem,
-   * SearchResult, BrowsedItem). Order of precedence:
-   *   1. Metadata flag — fastest, no network. Set by the disconnect path
-   *      directly on project_files.metadata.orphaned.
-   *   2. Centralised file-id set — covers datasets where the metadata
-   *      flag failed to write but the credential is still dead.
-   * Sync files use only signal #1 because the API set is dataset-only.
-   */
-  const isItemOrphaned = useCallback(
-    (item: { id: string; type: string; metadata?: Record<string, any> | null }) => {
-      if (item.type !== 'dataset' && item.type !== 'sync') return false;
-      if (item.metadata?.orphaned === true) return true;
-      if (item.type === 'dataset' && orphanedFileIds.has(item.id)) return true;
-      return false;
-    },
-    [orphanedFileIds],
-  );
-
-  // The cross-tab `node:dataset-rebirth` listener lives further down in
-  // the file body — it depends on fetchFiles / fetchProjects / doSearch
-  // which are declared after this section. Keeping the listener after them
-  // avoids temporal-dead-zone references in the dependency array.
-
   // ── Data fetching (browse) ──
   const fetchProjects = useCallback(async () => {
     if (!userId) { setProjects([]); setIsLoading(false); return; }
@@ -350,31 +285,6 @@ export default function FileBrowserModal({
     searchTimerRef.current = setTimeout(() => doSearch(searchQuery), 250);
     return () => { if (searchTimerRef.current) clearTimeout(searchTimerRef.current); };
   }, [searchQuery, doSearch]);
-
-  // ── Cross-tab refresh on dataset rebirth ──
-  // When SourceDetailView dispatches `node:dataset-rebirth` after a
-  // successful sync that re-parented an orphaned dataset, we refresh
-  // BOTH the centralised orphan set AND whichever browse/search view
-  // is currently loaded. The combined refresh ensures `metadata.orphaned`
-  // also clears on the file rows themselves, so the indicator drops in
-  // every surface (browse, search, pills) without the user touching the
-  // modal. Fire-and-forget — if any individual refetch fails the
-  // centralised set still wins, so the badge state never lies.
-  useEffect(() => {
-    const handler = () => {
-      refreshOrphanFlags();
-      if (isInSearch && searchQuery.trim()) {
-        doSearch(searchQuery);
-      } else if (navProjectId) {
-        const pid = folderStack.length > 0 ? folderStack[folderStack.length - 1].id : null;
-        fetchFiles(navProjectId, pid);
-      } else {
-        fetchProjects();
-      }
-    };
-    window.addEventListener('node:dataset-rebirth', handler);
-    return () => window.removeEventListener('node:dataset-rebirth', handler);
-  }, [refreshOrphanFlags, isInSearch, searchQuery, navProjectId, folderStack, fetchFiles, fetchProjects, doSearch]);
 
   // Fire adapter scans for every notebook id that becomes visible in
   // either browse or search. Skip ids already cached or in-flight. The
@@ -632,7 +542,6 @@ export default function FileBrowserModal({
               <span key={item.id} className={styles.fbPill}>
                 <FileTypeIcon type={item.type} metadata={item.metadata} />
                 <span className={styles.fbPillName}>{item.displayName || item.name}</span>
-                <OrphanIndicator orphaned={isItemOrphaned(item)} size={11} />
                 <button className={styles.fbPillX} onClick={() => removeSelected(item.id)}>
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
                     <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
@@ -698,7 +607,6 @@ export default function FileBrowserModal({
                     <div className={styles.fbRowInfo}>
                       <span className={styles.fbRowName} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         {r.name}
-                        <OrphanIndicator orphaned={isItemOrphaned(r)} size={12} />
                         {scanContent === 'adapter' && r.type === 'notebook' && (
                           <AdapterScanBadge
                             scanning={adapterScanning.has(r.id)}
@@ -821,7 +729,6 @@ export default function FileBrowserModal({
                     <div className={styles.fbRowInfo}>
                       <span className={styles.fbRowName} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         {f.display_name || f.name}
-                        <OrphanIndicator orphaned={isItemOrphaned(f)} size={12} />
                         {scanContent === 'adapter' && f.type === 'notebook' && (
                           <AdapterScanBadge
                             scanning={adapterScanning.has(f.id)}

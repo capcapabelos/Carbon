@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/tabs/modelmanager/objectnode/SelectDataStep.tsx — v2
 // ═══════════════════════════════════════════════════════════════════
-// Step 1 (Auto-detect): Multi-select data via FileBrowserModal.
+// Step 1 (Auto-detect): Multi-select datasets via WarehousePickerModal.
 // ═══════════════════════════════════════════════════════════════════
 
 'use client';
@@ -9,8 +9,8 @@
 import React, { useState, useCallback } from 'react';
 import styles from '../modelmanager.module.css';
 import type { SelectedDataItem } from './AutoDetectWizard';
-import FileBrowserModal from '../FileBrowserModal';
-import type { BrowsedItem } from '../FileBrowserModal';
+import WarehousePickerModal from '@/components/workspace/shared/WarehousePickerModal';
+import type { WarehousePick } from '@/components/workspace/shared/WarehousePickerModal';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 
@@ -34,15 +34,15 @@ function TypeIcon({ type }: { type: string }) {
 export default function SelectDataStep({ selectedItems, onChange, userId }: SelectDataStepProps) {
   const [showBrowser, setShowBrowser] = useState(false);
 
-  const handleConfirm = useCallback((items: BrowsedItem[]) => {
-    onChange(items.map(i => ({
-      id: i.id,
-      name: i.name,
-      displayName: i.displayName || i.name,
-      type: i.type,
-      projectId: i.projectId,
-      projectName: i.projectName,
-      sourceId: i.sourceId,
+  const handleConfirm = useCallback((picks: WarehousePick[]) => {
+    onChange(picks.map(p => ({
+      id: p.id,
+      name: p.name,
+      displayName: p.displayName,
+      type: p.type,
+      projectId: '',
+      projectName: p.projectName,   // catalog.schema
+      sourceId: p.sourceId,          // datasets.id — the facade key
     })));
     setShowBrowser(false);
   }, [onChange]);
@@ -51,10 +51,21 @@ export default function SelectDataStep({ selectedItems, onChange, userId }: Sele
     onChange(selectedItems.filter(s => s.id !== id));
   }, [selectedItems, onChange]);
 
-  // Convert for initial selection
-  const asBrowsed: BrowsedItem[] = selectedItems.map(s => ({
-    id: s.id, name: s.name, displayName: s.displayName, type: s.type,
-    projectId: s.projectId, projectName: s.projectName, sourceId: s.sourceId,
+  // Convert selected items back to picks for the modal's initial selection.
+  // WarehousePickerModal keys initialSelection by datasetId; the pills read
+  // datasetId / type / displayName, so those are the fields that matter here.
+  const initialPicks: WarehousePick[] = selectedItems.map(s => ({
+    datasetId: s.sourceId || s.id,
+    id: s.id,
+    sourceId: s.sourceId || s.id,
+    name: s.name,
+    displayName: s.displayName || s.name,
+    type: 'dataset',
+    catalog: '',
+    schema: '',
+    qualifiedName: s.name,
+    projectName: s.projectName || '',
+    metadata: null,
   }));
 
   return (
@@ -62,14 +73,14 @@ export default function SelectDataStep({ selectedItems, onChange, userId }: Sele
       <div className={styles.wizStepLabel}>STEP 1</div>
       <h2 className={styles.wizStepTitle}>Select data to analyze</h2>
       <p className={styles.wizStepDesc}>
-        Choose the datasets, files, and pages you want the AI to scan for object types.
-        You can select multiple items across different projects.
+        Choose the datasets you want the AI to scan for object types.
+        You can select multiple tables across your Warehouse.
       </p>
 
       {/* Browse button */}
       <button className={styles.dsBrowseBtn} onClick={() => setShowBrowser(true)}>
         <FolderChipIcon size={16} />
-        {selectedItems.length > 0 ? 'Add or remove sources' : 'Browse files and datasets'}
+        {selectedItems.length > 0 ? 'Add or remove datasets' : 'Select datasets from the Warehouse'}
       </button>
 
       {/* Selected items list */}
@@ -97,14 +108,14 @@ export default function SelectDataStep({ selectedItems, onChange, userId }: Sele
         </div>
       )}
 
-      {/* File browser modal */}
+      {/* Warehouse picker modal */}
       {showBrowser && (
-        <FileBrowserModal
-          userId={userId}
+        <WarehousePickerModal
           mode="multi"
-          title="Select data sources"
+          title="Select datasets to analyze"
           confirmLabel="Confirm selection"
-          initialSelection={asBrowsed}
+          selectableTypes={['dataset']}
+          initialSelection={initialPicks}
           onConfirm={handleConfirm}
           onClose={() => setShowBrowser(false)}
         />

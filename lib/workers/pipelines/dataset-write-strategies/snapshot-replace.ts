@@ -183,4 +183,38 @@ export async function apply(ctx: WriteContext): Promise<WriteResult> {
   };
 }
 
-export const snapshotReplaceStrategy: WriteStrategy = { apply };
+/**
+ * 2d.2 replace-first compute: emits the DEDUP'd `__new_deduped__` rows as one
+ * `data jsonb` per row — the SAME last-wins-by-PK dedup `apply` runs, but WITHOUT
+ * the target read / `__preserved__` anti-join / `__wipe__` / INSERT envelope.
+ * Only invoked on an EMPTY target (first deploy) where there is nothing to
+ * preserve, so the merge collapses to "the deduped new rows" = a pure replace.
+ * (`default` aliases this.) Delta is never native (full-rebuild-first).
+ */
+export function computeReplaceSql(ctx: WriteContext): { sql: string; params: unknown[] } {
+  const { sourceDatasetId, sourceTable, primaryKeys, upstreamSchema, outputSchema, output } = ctx;
+  const pkByName = new Map(outputSchema.map((c) => [c.name, c] as const));
+  const pkCols = primaryKeys.map((n) => pkByName.get(n)!);
+  const sourceProjections = upstreamSchema.map((c) => sourceProjection(c)).join(',\n    ');
+  const outputProjections = buildOutputProjection(upstreamSchema, output);
+  const pkIdents = pkIdentList(pkCols);
+  const sql =
+    `WITH __source__ AS (\n` +
+    `  SELECT\n    row_index AS "__src_row_index__",\n    ${sourceProjections}\n` +
+    `  FROM ${sourceTable}\n` +
+    `  WHERE dataset_id = $1\n` +
+    `),\n` +
+    `__final__ AS (\n` +
+    `  SELECT\n    "__src_row_index__",\n    ${outputProjections}\n` +
+    `  FROM __source__\n` +
+    `),\n` +
+    `__new_deduped__ AS (\n` +
+    `  SELECT DISTINCT ON (${pkIdents}) *\n` +
+    `  FROM __final__\n` +
+    `  ORDER BY ${pkIdents}, "__src_row_index__" DESC\n` +
+    `)\n` +
+    `SELECT (to_jsonb(__new_deduped__.*) - '__src_row_index__') AS data FROM __new_deduped__`;
+  return { sql, params: [sourceDatasetId] };
+}
+
+export const snapshotReplaceStrategy: WriteStrategy = { apply, computeReplaceSql };

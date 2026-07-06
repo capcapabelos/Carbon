@@ -38,7 +38,7 @@
 //   - New sidebar entry under Workspace with concentric-rings icon
 //   - openTwin() helper + context method
 //   - Dynamic import for TwinTab
-//   - Canvas overflow:hidden for twin view (same as graph)
+//   - Lineage overflow:hidden for twin view (same as graph)
 //
 //  v6.4 changes:
 //   - Data Gateway added to sidebar with database icon
@@ -81,7 +81,7 @@ import {
   PanelLeftClose, PanelLeftOpen, Star,
 } from 'lucide-react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
-import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
+import LineageIcon from '@/components/workspace/shared/LineageIcon';
 import { prepareIntegrationsDeepLink } from '@/components/workspace/tabs/integrationsNav';
 import { renderDatasetIcon, DATASET_COLOR } from '@/lib/icons/dataset';
 import dynamic from 'next/dynamic';
@@ -93,7 +93,7 @@ const IntegrationsTab   = dynamic(() => import('./tabs/IntegrationsTab'),       
 const SettingsTab       = dynamic(() => import('./tabs/SettingsTab'),                { loading: () => <ViewLoader />, ssr: false });
 const FilesTab          = dynamic(() => import('./tabs/projects/FilesTab'),          { loading: () => <ViewLoader />, ssr: false });
 const ModelTab          = dynamic(() => import('./tabs/modelmanager/ModelTab'),      { loading: () => <ViewLoader />, ssr: false });
-const NodeTab           = dynamic(() => import('./tabs/node/NodeTab'),               { loading: () => <ViewLoader />, ssr: false });
+const LineageTab        = dynamic(() => import('./tabs/lineage/LineageTab'),          { loading: () => <ViewLoader />, ssr: false });
 const GraphsTab         = dynamic(() => import('./tabs/graphs/GraphTab'),            { loading: () => <ViewLoader />, ssr: false });
 const StudioTab         = dynamic(() => import('./tabs/studio/StudioTab'),           { loading: () => <ViewLoader />, ssr: false });
 const JupyterTab        = dynamic(() => import('./tabs/jupyter/JupyterTab'),         { loading: () => <ViewLoader />, ssr: false });
@@ -227,7 +227,7 @@ export type RecentIconType =
   | 'dashboard' | 'page' | 'dataset_tab' | 'pipeline' | 'table_export';
 // NB: `'twin'` was removed in 2026-04 — the legacy Twin tab is gone.
 // `'graph'` now represents an instance of the new Graphs feature (blue
-// bp graph icon), and `'lineage'` represents the Canvas / lineage editor
+// bp graph icon), and `'lineage'` represents the Lineage editor
 // (red bp data-lineage icon). Existing recents persisted under the old
 // `'twin'` key are stripped at load time below in `migrateRecents`.
 
@@ -384,7 +384,7 @@ const VIEW_ICONS: Record<TabType, any> = {
 };
 
 const VIEW_LABELS: Record<TabType, string> = {
-  home: 'Home', object: 'Object', explorer: 'Explorer', graph: 'Canvas',
+  home: 'Home', object: 'Object', explorer: 'Explorer', graph: 'Lineage',
   analysis: 'Analysis', workflows: 'Workflow Builder',
   integrations: 'Data Gateway', 'ai-studio': 'AI Studio',
   settings: 'Settings', files: 'Files', model: 'Ontology Manager',
@@ -422,7 +422,7 @@ const RECENT_ICON_MAP: Record<string, string> = {
   object_type: 'cube', link: 'link', action_type: 'flash', app: 'grid-view',
   file: 'document', workflow: 'flow-branch',
   // `graph` = an instance of the new Graphs feature (blue bp graph icon).
-  // `lineage` = the Canvas / lineage editor (red bp data-lineage icon).
+  // `lineage` = the Lineage editor (red bp data-lineage icon).
   graph: 'graph', lineage: 'data-lineage',
   search: 'search', model: 'cube', settings: 'cog',
   studio: 'layers', dashboard: 'timeline-area-chart',
@@ -430,10 +430,10 @@ const RECENT_ICON_MAP: Record<string, string> = {
 };
 
 export function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconType: RecentIconType; iconName?: string; color: string; size?: number }) {
-  // The Canvas / lineage artifact has a bespoke silver+gold glyph (CanvasIcon) —
+  // The Lineage artifact has a bespoke silver+gold glyph (LineageIcon) —
   // the single source of truth shown wherever the canvas icon appears, so it
   // wins over any stored iconName/color.
-  if (iconType === 'lineage') return <CanvasIcon size={size} />;
+  if (iconType === 'lineage') return <LineageIcon size={size} />;
   // Canonical identity for sources + notebooks — always the data-cloud gray /
   // console orange glyph regardless of any stored colour, matching FileTypeIcon.
   if (iconType === 'source') return <BpIcon name="data-cloud" size={size} color="var(--ws-text-tertiary, #8b949e)" />;
@@ -450,7 +450,7 @@ export const RECENT_COLORS: Partial<Record<RecentIconType, string>> = {
   folder: '#E8A838', project: '#E8A838', dataset: DATASET_COLOR, notebook: '#F37726',
   source: '#8b949e', object: '#06B6D4', link: '#6366f1', app: '#26A69A',
   file: '#78909C', workflow: '#F59E0B',
-  // graph = new Graphs feature (blue); lineage = Canvas (silver+gold CanvasIcon,
+  // graph = new Graphs feature (blue); lineage = Lineage (silver+gold LineageIcon,
   // gold accent for the tinted backdrop — no longer the legacy red).
   graph: '#2d72d2', lineage: '#C9A227',
   search: '#6366f1', model: '#E07B39', settings: '#8E8E93',
@@ -769,7 +769,6 @@ function ToolRail({
 
   // Map app id → open handler
   const appOpeners: Record<string, () => void> = {
-    'warehouse': onOpenWarehouse,
     'model-manager': onOpenModel,
     'node-graph': onOpenGraph,
     'twin': onOpenTwin,
@@ -787,7 +786,6 @@ function ToolRail({
 
   // Map app id → viewType for active detection
   const appViewTypes: Record<string, TabType> = {
-    'warehouse': 'warehouse',
     'model-manager': 'model',
     'node-graph': 'graph',
     'twin': 'twin',
@@ -818,7 +816,6 @@ function ToolRail({
 
   // Determine which apps to show in sidebar: in session set OR currently active
   const visibleApps = appDefinitions.filter(app => {
-    if (app.id === 'warehouse') return false; // fixed rail item above the grid button
     const inSession = sessionVisibleIds.has(app.id);
     const isActive = currentView.type === appViewTypes[app.id];
     return inSession || isActive;
@@ -826,9 +823,8 @@ function ToolRail({
 
   // Map app id → icon component
   const appIcons: Record<string, React.ReactNode> = {
-    'warehouse': <BpIcon name="cloud-server" size={18} color={C['warehouse']} />,
     'model-manager': <BpIcon name="cube" size={18} color={C.model} shaded />,
-    'node-graph': <CanvasIcon size={18} />,
+    'node-graph': <LineageIcon size={18} />,
     'twin': <BpIcon name="graph" size={18} color="#2d72d2" />,
     'canvas': <BpIcon name="flow-branch" size={18} color={C.workflows} />,
     'dashboards': <BpIcon name="timeline-area-chart" size={18} color={C.dashboards} />,
@@ -874,13 +870,14 @@ function ToolRail({
         <Btn label="Home" active={currentView.type === 'home'} color={C.home} onClick={onOpenHome} customIcon={<BpIcon name="home" size={18} color={currentView.type === 'home' ? C.home : undefined} />} />
         <Btn label="Search…" active={false} color={C.search} onClick={onOpenGlobalSearch} customIcon={<BpIcon name="search" size={18} />} />
         <Btn label="Notifications" active={activePanel === 'notifications'} color={C.notifications} onClick={() => onTogglePanel('notifications')} badge={0} customIcon={<BpIcon name="notifications" size={18} />} />
+        {/* ── Fixed: Recents — sits right under Notifications ── */}
+        <Btn label="Recents" active={showRecents} color={C.recents} onClick={onToggleRecents} customIcon={<BpIcon name="history" size={18} />} />
         <Div />
         {/* ── Fixed: Files (always visible, like Palantir's "Files") ── */}
         <Label text="Files" />
         <Btn label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} noActiveBg customIcon={<BpIcon name="folder-open" size={18} color={currentView.type === 'files' ? C.files : undefined} />} />
         {/* ── Fixed: Warehouse (the source of truth over the data lake) — sits right under Files ── */}
         <Btn label="Warehouse" active={currentView.type === 'warehouse'} color={C['warehouse']} onClick={onOpenWarehouse} noActiveBg customIcon={<BpIcon name="cloud-server" size={18} color={currentView.type === 'warehouse' ? C['warehouse'] : undefined} />} />
-        <Btn label="Recents" active={showRecents} color={C.recents} onClick={onToggleRecents} customIcon={<BpIcon name="history" size={18} />} />
         {/* ── Applications button (3×3 grid icon) ── */}
         <Btn label="Applications" active={false} color="#8E8E93" onClick={onOpenAppsModal} customIcon={<BpIcon name="layout-grid" size={18} />} />
         <Div />
@@ -1080,7 +1077,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const appDefinitions = useMemo<AppDefinition[]>(() => [
     { id: 'model-manager', name: 'Ontology Manager', description: 'Define and manage ontology paradigms', category: 'Ontology', icon: <BpIcon name="cube" size={18} color={C.model} shaded />, color: C.model, viewType: 'model' },
     { id: 'object-explorer', name: 'Object Explorer', description: 'Search, analyze and browse your ontology data — find objects across every object type from one search surface.', category: 'Ontology', icon: <BpIcon name="data-search" size={18} color={C['object-explorer']} />, color: C['object-explorer'], viewType: 'object-explorer' },
-    { id: 'node-graph', name: 'Canvas', description: 'Visualize and create relationships between objects and explore your data lineage.', category: 'Analytics & Operations', icon: <CanvasIcon size={18} />, color: C.graph, viewType: 'graph' },
+    { id: 'node-graph', name: 'Lineage', description: 'Visualize and create relationships between objects and explore your data lineage.', category: 'Analytics & Operations', icon: <LineageIcon size={18} />, color: C.graph, viewType: 'graph' },
     { id: 'twin', name: 'Graph Designer', description: 'Build navigable graphs over your data — explore, model and investigate connections.', category: 'Analytics & Operations', icon: <BpIcon name="graph" size={18} color="#2d72d2" />, color: '#2d72d2', viewType: 'twin' },
     { id: 'canvas', name: 'Workflow Builder', description: 'Design and orchestrate automated workflows with a visual editor.', category: 'Application Development', icon: <BpIcon name="flow-branch" size={18} color={C.workflows} />, color: C.workflows, viewType: 'workflows' },
     { id: 'dashboards', name: 'Dashboard', description: 'Visualize, analyze, and build interactive dashboards from object and time series data.', category: 'Analytics & Operations', icon: <BpIcon name="timeline-area-chart" size={18} color={C.dashboards} />, color: C.dashboards, viewType: 'dashboards' },
@@ -1091,7 +1088,6 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     { id: 'jupyter', name: 'Jupyter', description: 'Notebooks, code and data work — analytics, ML, ETL and reports under one governed roof.', category: 'Analytics & Operations', icon: <img src="/logos/jupyter.svg" alt="" width={22} height={22} style={{ display: 'block' }} />, color: C.jupyter, viewType: 'jupyter' },
     { id: 'pipelines', name: 'Data Pipeline', description: 'Build batch and streaming data pipelines on Spark, DataFusion or external compute.', category: 'Data Integration', icon: <BpIcon name="flow-branch" size={18} color={C.pipelines} />, color: C.pipelines, viewType: 'pipelines' },
     { id: 'map', name: 'Map', description: 'Analyze geospatial and geotemporal data on an interactive map — explore your objects and datasets across space and time.', category: 'Analytics & Operations', icon: <BpIcon name="path-search" size={18} color={C.map} />, color: C.map, viewType: 'map' },
-    { id: 'warehouse', name: 'Warehouse', description: 'The single source of truth over your data lake — browse every table, its schema, sample data, lineage and governance. Every building block reads from and writes to here.', category: 'Data Integration', icon: <BpIcon name="cloud-server" size={18} color={C['warehouse']} />, color: C['warehouse'], viewType: 'warehouse' },
   ], []);
 
   // handleOpenApp defined after navigateTo
@@ -1246,19 +1242,19 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   }, [navigateTo, trackRecent]);
 
   const openExplorer     = useCallback((q?: string) => navigateTo({ id: 'explorer', type: 'explorer', label: q ? `Search: ${q}` : 'Explorer', query: q }), [navigateTo]);
-  // Opening the Canvas (lineage) tab pins it to recents under the new
+  // Opening the Lineage tab pins it to recents under the new
   // `'lineage'` icon type. Per-instance tracking (each opened lineage
-  // canvas inside NodeTab) is handled by NodeTab itself, also as
+  // canvas inside LineageTab) is handled by LineageTab itself, also as
   // `'lineage'`.
   const openGraph        = useCallback(() => {
-    navigateTo({ id: 'graph', type: 'graph', label: 'Canvas' });
+    navigateTo({ id: 'graph', type: 'graph', label: 'Lineage' });
     trackRecent({
       key: 'tab:lineage',
       iconType: 'lineage',
-      label: 'Canvas',
-      path: 'Canvas',
+      label: 'Lineage',
+      path: 'Lineage',
       color: C.graph,
-      nav: { viewType: 'graph', viewLabel: 'Canvas' },
+      nav: { viewType: 'graph', viewLabel: 'Lineage' },
     });
   }, [navigateTo, trackRecent]);
   const openWorkflows    = useCallback(() => navigateTo({ id: 'workflows', type: 'workflows', label: 'Workflow Builder' }), [navigateTo]);
@@ -1356,7 +1352,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'settings'     && <SettingsTab />}
             {currentView.type === 'files'        && <FilesTab />}
             {currentView.type === 'model'        && <ModelTab />}
-            {currentView.type === 'graph'        && <NodeTab />}
+            {currentView.type === 'graph'        && <LineageTab />}
             {currentView.type === 'twin'         && <GraphsTab deepState={currentView.deepState} />}
             {currentView.type === 'studio'       && <StudioTab key={currentView.id} deepState={currentView.deepState} />}
             {currentView.type === 'dashboards'   && <DashboardTab />}

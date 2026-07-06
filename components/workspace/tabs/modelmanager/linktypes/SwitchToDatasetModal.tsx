@@ -8,7 +8,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom';
 import s from './linktypes.module.css';
 import { renderIconByName } from '../objecttype/IconColorPicker';
-import FileBrowserModal, { type BrowsedItem } from '../FileBrowserModal';
+import WarehousePickerModal, { type WarehousePick } from '@/components/workspace/shared/WarehousePickerModal';
 
 interface ColOption {
   column_name: string;
@@ -27,7 +27,7 @@ interface Props {
 }
 
 export default function SwitchToDatasetModal({ userId, sourceName, targetName, sourcePkType, targetPkType, onCancel, onConfirm }: Props) {
-  const [dataset, setDataset] = useState<BrowsedItem | null>(null);
+  const [dataset, setDataset] = useState<WarehousePick | null>(null);
   const [columns, setColumns] = useState<ColOption[]>([]);
   const [sourceCol, setSourceCol] = useState('');
   const [targetCol, setTargetCol] = useState('');
@@ -162,10 +162,11 @@ export default function SwitchToDatasetModal({ userId, sourceName, targetName, s
         </div>
       </div>
 
-      {/* FileBrowser sub-modal */}
+      {/* Warehouse picker sub-modal — pick the join table from the Warehouse
+          tree; the pick carries datasets.id straight into the schema fetch
+          (Strategy A) and the rebind payload. */}
       {showBrowser && (
-        <FileBrowserModal
-          userId={userId}
+        <WarehousePickerModal
           mode="single"
           title="Select join table dataset"
           selectableTypes={['dataset']}

@@ -19,6 +19,8 @@ import MetadataStep from './MetadataStep';
 import PropertiesStep from './PropertiesStep';
 import SaveLocationStep from './SaveLocationStep';
 import { renderIconByName } from '../objecttype';
+import WarehousePickerModal from '@/components/workspace/shared/WarehousePickerModal';
+import type { WarehousePick } from '@/components/workspace/shared/WarehousePickerModal';
 
 // ============================================================================
 // TYPES
@@ -99,6 +101,11 @@ export default function CreateObjectWizard({
 }: CreateObjectWizardProps) {
   const [currentStep, setCurrentStep] = useState<StepId>('datasource');
   const [showTips, setShowTips] = useState(isFirstTime);
+  // Whether the Warehouse picker is open. It layers on top of the wizard
+  // (both mounted at once) — same pattern as CreateLinkTypeWizard's join
+  // table FileBrowserModal: the picker self-portals to document.body with
+  // a higher z-index, so it pops centered above the still-visible wizard.
+  const [browsingSource, setBrowsingSource] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [source, setSource] = useState<SourceSelection | null>(initialSource);
@@ -170,9 +177,29 @@ export default function CreateObjectWizard({
     if (e.target === e.currentTarget) handleClose();
   }, [handleClose]);
 
+  const handlePickConfirm = useCallback((picks: WarehousePick[]) => {
+    const p = picks[0];
+    if (p) {
+      // datasets.id straight into both slots: `datasetId` drives the backing
+      // (resolveDatasetId Strategy A) and PropertiesStep's schema fetch
+      // (/api/model/schema Strategy A); `sourceName` carries the Warehouse
+      // coordinate `catalog.schema` (shown on the selected card).
+      setSource({
+        sourceId: p.datasetId,
+        sourceName: p.projectName,
+        sourceIcon: '',
+        sourceService: p.type,
+        datasetId: p.datasetId,
+        datasetName: p.displayName,
+      });
+    }
+    setBrowsingSource(false);
+  }, []);
+
   return (
+    <>
     <div className={styles.wizOverlay} onClick={handleOverlayClick}>
-      <div className={styles.wizModal}>
+      <div className={`${styles.wizModal} ${styles.wizCompact}`}>
         <div className={styles.wizHeader}>
           <span className={styles.wizHeaderTitle}>
             {renderIconByName('cube', 18, '#E07B39')}
@@ -206,7 +233,7 @@ export default function CreateObjectWizard({
 
           <div className={styles.wizContent}>
             <div className={styles.wizContentInner}>
-              {currentStep === 'datasource' && <DataSourceStep value={source} onChange={setSource} showTip={showTips} onDismissTip={() => setShowTips(false)} userId={userId} />}
+              {currentStep === 'datasource' && <DataSourceStep value={source} onBrowse={() => setBrowsingSource(true)} />}
               {currentStep === 'metadata' && <MetadataStep value={metadata} onChange={setMetadata} sourceName={source?.datasetName || ''} showTip={showTips} onDismissTip={() => setShowTips(false)} />}
               {currentStep === 'properties' && <PropertiesStep value={properties} onChange={setProperties} datasetId={source?.datasetId || ''} showTip={showTips} onDismissTip={() => setShowTips(false)} />}
               {currentStep === 'location' && <SaveLocationStep value={saveLocation} onChange={setSaveLocation} userId={userId} />}
@@ -225,5 +252,17 @@ export default function CreateObjectWizard({
         </div>
       </div>
     </div>
+
+    {browsingSource && (
+      <WarehousePickerModal
+        mode="single"
+        title="Select a dataset"
+        confirmLabel="Select"
+        selectableTypes={['dataset']}
+        onConfirm={handlePickConfirm}
+        onClose={() => setBrowsingSource(false)}
+      />
+    )}
+    </>
   );
 }

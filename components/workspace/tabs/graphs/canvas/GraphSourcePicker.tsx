@@ -118,6 +118,26 @@ export default function GraphSourcePicker({
 
     const out: PickerSource[] = [];
     IntegrationRegistry.getAll().forEach((integration) => {
+      // Credential services can have more than one source of the same type —
+      // one entry per credential instance, each with its own real name.
+      const instances = statusData.credentialsByService[integration.id];
+      if (instances && instances.length > 0) {
+        instances.forEach((cred) => {
+          if (cred.connected !== 'connected') return;
+          out.push({
+            key: `${integration.id}-${cred.id}`,
+            integrationId: integration.id,
+            name: cred.name || `Data Gateway — ${integration.name}`,
+            logo: integration.logo,
+            protocol: PROTOCOL_LABELS[integration.id] || integration.name,
+            credentialId: cred.id,
+          });
+        });
+        return;
+      }
+
+      // OAuth services (shopify, microsoft, calendar) — single connection
+      // per user, unchanged single-slot behavior.
       const status = statusMap[integration.id];
       if (status?.connected !== 'connected') return;
       out.push({

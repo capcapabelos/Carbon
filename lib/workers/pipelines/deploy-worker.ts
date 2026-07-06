@@ -205,6 +205,10 @@ interface PipelineOutputNodeSpecData {
    *  Threaded verbatim into the materialiser, which evaluates them
    *  against the produced rows. See `lib/pipelines/dataExpectations.ts`. */
   expectations?: DataExpectation[];
+  /** Chosen Warehouse destination (catalog + schema) for a dataset output.
+   *  Its `schemaId` is threaded to the materialiser to stamp
+   *  `datasets.schema_id`; absent → main.default via the DB trigger. */
+  warehouseDestination?: { catalogId: string; catalogName: string; schemaId: string; schemaName: string };
   status?: 'pending' | 'deployed';
   [k: string]: unknown;
 }
@@ -347,6 +351,9 @@ function toDatasetOutputSpec(node: PipelineSpecNode): DatasetOutputNodeSpec {
     writeMode: d.writeMode as DatasetOutputNodeSpec['writeMode'],
     writeModePrimaryKeys: d.writeModePrimaryKeys,
     expectations: d.expectations,
+    // The output's chosen Warehouse coordinate → datasets.schema_id. Only the
+    // schemaId matters server-side (catalog/schema names are UI display).
+    warehouseSchemaId: d.warehouseDestination?.schemaId ?? null,
   };
 }
 

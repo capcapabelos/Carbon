@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/node/graph/FlowParticleLayer.tsx
+// components/workspace/tabs/lineage/graph/FlowParticleLayer.tsx
 //
 // Lightweight, fully self-contained "flow visualization" overlay:
 // renders animated dots traveling along straight line segments

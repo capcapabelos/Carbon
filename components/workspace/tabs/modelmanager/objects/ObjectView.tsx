@@ -14,7 +14,7 @@ import { toast } from 'sonner';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
-import SaveToProjectModal from '@/components/workspace/tabs/node/graph/SaveToProjectModal';
+import SaveToProjectModal from '@/components/workspace/tabs/lineage/graph/SaveToProjectModal';
 
 export interface ObjectViewProps { objectId: string; objectName: string; objectTypeName: string; objectTypeIcon?: string; objectTypeColor: string; objectTypeId: string; userId: string; onBack: () => void; }
 interface PropertyDef { id: string; column_name: string; display_name: string; data_type: string; role: string | null; }

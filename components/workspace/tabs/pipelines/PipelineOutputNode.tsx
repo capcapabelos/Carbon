@@ -129,6 +129,10 @@ export interface PipelineOutputNodeData {
    *  fails the dataset build. See `lib/pipelines/dataExpectations.ts`
    *  for the catalog. Empty / missing → no checks. */
   expectations?: import('@/lib/pipelines/dataExpectations').DataExpectation[];
+  /** Warehouse destination (catalog + schema) where this output dataset
+   *  lands — chosen via the "Select location" popover. Missing → the DB
+   *  trigger assigns the workspace's `main.default`. Persisted on the spec. */
+  warehouseDestination?: import('@/components/sources/newsource/WarehouseDestinationCard').WarehouseDestination;
 }
 
 export interface AddedColumn {

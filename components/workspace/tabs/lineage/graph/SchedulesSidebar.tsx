@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/node/graph/SchedulesSidebar.tsx
+// components/workspace/tabs/lineage/graph/SchedulesSidebar.tsx
 //
 // Right-side panel for an artifact's schedules. Opened from the Schedules
 // button in the top-right control stack (below Data Lineage). Same 380px
@@ -129,7 +129,7 @@ interface Props {
   autoOpenScheduleId?: string | null;
 }
 
-/** Canvas node id (`la-<artifactId>`) → canonical artifact id stored in a schedule. */
+/** Lineage node id (`la-<artifactId>`) → canonical artifact id stored in a schedule. */
 function toArtifactId(r: ScheduleResource): string {
   return (r.metadata?._sourceItemId as string) || r.id.replace(/^la-/, '');
 }

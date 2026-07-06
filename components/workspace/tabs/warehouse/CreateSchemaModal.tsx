@@ -61,7 +61,7 @@ export default function CreateSchemaModal({ catalogName, existingNames = [], own
   if (typeof document === 'undefined') return null;
 
   return createPortal(
-    <div style={S.overlay} onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onCancel(); }}>
+    <div data-create-schema-modal style={S.overlay} onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onCancel(); }}>
       <style>{MODAL_CSS}</style>
       <div style={S.modal} onKeyDown={onKeyDown}>
         {/* Header */}

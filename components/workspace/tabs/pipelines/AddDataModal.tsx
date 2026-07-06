@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, Search, X, Plus, ChevronRight, Loader2 } from 'lucide-react';
+import { Download, Search, X, Plus, ChevronRight, ChevronDown, Loader2 } from 'lucide-react';
 import { FileTypeIcon } from '../projects/FileTypeIcon';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
 import TypeBadge from '@/components/workspace/shared/TypeBadge';
@@ -35,12 +35,30 @@ interface DatasetRowItem {
   data: Record<string, any>;
 }
 
-// A media set / unstructured dataset is imported "as a dataset" — it has its
-// own first-class, vetted kind and a backing dataset (project_files.source_id =
-// datasets.id), so the canvas treats it like any data source.
-const FILE_BACKED_TYPES = new Set(['media_set', 'unstructured_dataset']);
-const SELECTABLE_TYPES = new Set(['dataset', ...FILE_BACKED_TYPES]);
-const NAVIGABLE_TYPES = new Set(['folder', 'project']);
+// ── Warehouse catalog tree (mirror of GET /api/dataspace/catalog) ──────
+// A dataset synced/produced into the Warehouse is addressed by its coordinate
+// `catalog.schema.table`; `id` IS datasets.id (the facade key). `file_id` is the
+// project_files satellite — used as the canvas node id to preserve the existing
+// SelectedDataset contract. Media sets arrive as `volumes` (service='media_set').
+interface WhDataset {
+  id: string;
+  name: string;
+  display_name?: string | null;
+  service?: string;
+  status?: string;
+  row_count?: number | null;
+  column_count?: number | null;
+  size_bytes?: number | null;
+  schema_id?: string;
+  file_id?: string;
+  updated_at?: string;
+  created_at?: string;
+  created_by?: string;
+}
+interface WhSchema { id: string; name: string; datasets: WhDataset[]; volumes: WhDataset[] }
+interface WhCatalog { id: string; name: string; schemas: WhSchema[] }
+
+const isVolume = (d: WhDataset) => d.service === 'media_set';
 
 const TYPE_LABEL: Record<string, string> = {
   dataset: 'Dataset',
@@ -74,42 +92,23 @@ function fmtDate(iso: string | null | undefined): string {
 
 export interface SelectedDataset {
   /** project_files.id — the satellite key. Used as the canvas node id and
-   *  for the modal's exclusion check. */
+   *  for the modal's exclusion check. Falls back to datasets.id when the
+   *  dataset has no satellite file row. */
   id: string;
   name: string;
   type: string;
   projectId: string;
+  /** Warehouse coordinate `catalog.schema` this dataset lives under (shown in
+   *  the About panel). Named `projectName` for backward-compat with the
+   *  SelectedDataset contract; no longer a Files project. */
   projectName: string;
   sourceId?: string;
   metadata?: Record<string, any> | null;
-  /** datasets.id — needed by callers that want to render previews / hit
-   *  /api/datasets?datasetId=X. Populated when we resolved the row against
-   *  the workspace dataset cache. */
+  /** datasets.id — the Warehouse identity every building block addresses by.
+   *  Populated directly from the catalog tree (a leaf IS a dataset). */
   datasetId?: string;
   /** datasets.column_count snapshot — surfaced on the canvas node label. */
   columnCount?: number;
-}
-
-interface ProjectItem { id: string; name: string; description?: string; }
-
-interface FileItem {
-  id: string;
-  name: string;
-  type: string;
-  parent_id: string | null;
-  source_id?: string | null;
-  metadata?: Record<string, any> | null;
-}
-
-interface SearchResult {
-  id: string;
-  name: string;
-  type: string;
-  projectId?: string;
-  parentId?: string | null;
-  path?: string;
-  sourceId?: string | null;
-  metadata?: Record<string, any> | null;
 }
 
 interface Props {
@@ -119,36 +118,27 @@ interface Props {
   onClose: () => void;
 }
 
-export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onClose }: Props) {
-  const [projects, setProjects] = useState<ProjectItem[]>([]);
-  const [files, setFiles] = useState<FileItem[]>([]);
-  const [loading, setLoading] = useState(true);
+// A highlighted leaf carries its Warehouse coordinate so the detail panels can
+// render the fully-qualified name and resolve the dataset by id.
+interface HighlightedLeaf { ds: WhDataset; catalog: string; schema: string }
 
-  const [navProjectId, setNavProjectId] = useState<string | null>(null);
-  const [navProjectName, setNavProjectName] = useState('');
-  const [folderStack, setFolderStack] = useState<Array<{ id: string; name: string }>>([]);
+export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onClose }: Props) {
+  const [catalogs, setCatalogs] = useState<WhCatalog[]>([]);
+  const [loading, setLoading] = useState(true);
+  // Expanded catalog / schema ids — the tree opens the first catalog+schema on load.
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   const [query, setQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
-  const [searching, setSearching] = useState(false);
-  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isInSearch = query.trim().length > 0;
 
   const [cart, setCart] = useState<Map<string, SelectedDataset>>(new Map());
-  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [highlight, setHighlight] = useState<HighlightedLeaf | null>(null);
   const [centerTab, setCenterTab] = useState<'about' | 'preview'>('about');
-
-  // Index by project_files.id (= datasets.file_id) — the canonical satellite
-  // link. The browse list rows carry project_files.id, so this is the key
-  // we always have available; it lets us resolve the DatasetRecord without
-  // a per-row fetch.
-  const [datasetByFileId, setDatasetByFileId] = useState<Map<string, DatasetRecord>>(new Map());
-  const [datasetsLoaded, setDatasetsLoaded] = useState(false);
 
   interface PreviewCacheEntry {
     rows: DatasetRowItem[];
     totalRows: number;
     schema: SchemaColumn[] | null;
+    record: DatasetRecord | null;
   }
   const [previewCache, setPreviewCache] = useState<Map<string, PreviewCacheEntry>>(new Map());
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -157,59 +147,40 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
 
   const excludeSet = useMemo(() => new Set(excludeDatasetIds), [excludeDatasetIds]);
 
-  // ── Data fetching ───────────────────────────────────────
-  const fetchProjects = useCallback(async () => {
-    if (!userId) { setProjects([]); setLoading(false); return; }
-    setLoading(true);
-    try {
-      const r = await fetch(`/api/projects?userId=${userId}`);
-      if (r.ok) { const d = await r.json(); setProjects(d.projects || []); }
-      else setProjects([]);
-    } catch { setProjects([]); }
-    finally { setLoading(false); }
-  }, [userId]);
+  // A dataset is on the canvas if its satellite node id (file_id) OR its
+  // datasets.id (how a media-set node records its backing) is excluded.
+  const isExcluded = useCallback(
+    (d: WhDataset) => excludeSet.has(d.file_id || d.id) || excludeSet.has(d.id),
+    [excludeSet],
+  );
 
-  const fetchFiles = useCallback(async (pid: string, parentId: string | null) => {
-    setLoading(true);
-    try {
-      let url = `/api/projects?userId=${userId}&projectId=${pid}`;
-      if (parentId) url += `&parentId=${parentId}`;
-      const r = await fetch(url);
-      if (r.ok) { const d = await r.json(); setFiles(d.files || []); }
-      else setFiles([]);
-    } catch { setFiles([]); }
-    finally { setLoading(false); }
-  }, [userId]);
+  const cartKey = (d: WhDataset) => d.file_id || d.id;
 
+  // ── Fetch the Warehouse catalog tree ────────────────────
   useEffect(() => {
-    if (isInSearch) return;
-    if (!navProjectId) fetchProjects();
-    else {
-      const pid = folderStack.length > 0 ? folderStack[folderStack.length - 1].id : null;
-      fetchFiles(navProjectId, pid);
-    }
-  }, [navProjectId, folderStack, fetchProjects, fetchFiles, isInSearch]);
-
-  // ── Search (debounced) ──────────────────────────────────
-  const doSearch = useCallback(async (q: string) => {
-    if (!q.trim()) { setSearchResults([]); setSearching(false); return; }
-    setSearching(true);
-    try {
-      const r = await fetch(`/api/projects?userId=${userId}&scope=search&q=${encodeURIComponent(q.trim())}`);
-      if (r.ok) {
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      try {
+        const r = await fetch('/api/dataspace/catalog', { cache: 'no-store' });
+        if (!r.ok) { if (!cancelled) setCatalogs([]); return; }
         const d = await r.json();
-        setSearchResults(d.results || []);
-      } else setSearchResults([]);
-    } catch { setSearchResults([]); }
-    finally { setSearching(false); }
-  }, [userId]);
-
-  useEffect(() => {
-    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
-    if (!query.trim()) { setSearchResults([]); return; }
-    searchTimerRef.current = setTimeout(() => doSearch(query), 250);
-    return () => { if (searchTimerRef.current) clearTimeout(searchTimerRef.current); };
-  }, [query, doSearch]);
+        if (cancelled) return;
+        const tree: WhCatalog[] = Array.isArray(d?.catalogs) ? d.catalogs : [];
+        setCatalogs(tree);
+        // Open the first catalog and its first schema so the tree isn't blank.
+        const ex = new Set<string>();
+        const c0 = tree[0];
+        if (c0) { ex.add(c0.id); if (c0.schemas[0]) ex.add(c0.schemas[0].id); }
+        setExpanded(ex);
+      } catch {
+        if (!cancelled) setCatalogs([]);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   // ── ESC closes ──────────────────────────────────────────
   useEffect(() => {
@@ -218,226 +189,74 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  // ── Cache datasets metadata once on mount ───────────────
-  // Same source as LineageSidebar / DatasetTab. Indexed by file_id so a
-  // project_files row resolves to its DatasetRecord in O(1).
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const r = await fetch('/api/datasets?limit=500', { cache: 'no-store' });
-        if (!r.ok) return;
-        const d = await r.json();
-        if (cancelled || !Array.isArray(d?.datasets)) return;
-        const idx = new Map<string, DatasetRecord>();
-        for (const ds of d.datasets as DatasetRecord[]) {
-          if (ds.file_id) idx.set(ds.file_id, ds);
-        }
-        setDatasetByFileId(idx);
-      } catch {
-        // silent — About panel falls back to file-row metadata
-      } finally {
-        if (!cancelled) setDatasetsLoaded(true);
-      }
-    })();
-    return () => { cancelled = true; };
+  const toggle = useCallback((id: string) => {
+    setExpanded((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
   }, []);
 
-  // ── Add / remove from cart ──────────────────────────────
-  const addToCart = useCallback((d: SelectedDataset) => {
-    if (excludeSet.has(d.id) || (d.sourceId && excludeSet.has(d.sourceId))) return;
-    setCart((prev) => {
-      if (prev.has(d.id)) return prev;
-      const next = new Map(prev);
-      next.set(d.id, d);
-      return next;
-    });
-  }, [excludeSet]);
+  // ── Search filter over the loaded tree ──────────────────
+  const q = query.trim().toLowerCase();
+  const matchDs = useCallback((d: WhDataset) => !q || (d.display_name || d.name).toLowerCase().includes(q), [q]);
+
+  // ── Cart ────────────────────────────────────────────────
+  const toSelected = useCallback((d: WhDataset, catalog: string, schema: string): SelectedDataset => ({
+    id: d.file_id || d.id,
+    name: d.name,
+    type: isVolume(d) ? 'media_set' : 'dataset',
+    projectId: '',
+    projectName: `${catalog}.${schema}`,
+    sourceId: d.id,
+    datasetId: d.id,
+    columnCount: typeof d.column_count === 'number' ? d.column_count : undefined,
+    metadata: null,
+  }), []);
+
+  const addToCart = useCallback((d: WhDataset, catalog: string, schema: string) => {
+    if (isExcluded(d)) return;
+    const sel = toSelected(d, catalog, schema);
+    setCart((prev) => { if (prev.has(sel.id)) return prev; const n = new Map(prev); n.set(sel.id, sel); return n; });
+  }, [isExcluded, toSelected]);
 
   const removeFromCart = useCallback((id: string) => {
-    setCart((prev) => {
-      if (!prev.has(id)) return prev;
-      const next = new Map(prev);
-      next.delete(id);
-      return next;
-    });
+    setCart((prev) => { if (!prev.has(id)) return prev; const n = new Map(prev); n.delete(id); return n; });
   }, []);
 
-  const isInCart = useCallback((id: string) => cart.has(id), [cart]);
-
-  const isExcluded = useCallback((f: { id: string; sourceId?: string | null }) => {
-    if (excludeSet.has(f.id)) return true;
-    if (f.sourceId && excludeSet.has(f.sourceId)) return true;
-    return false;
-  }, [excludeSet]);
-
-  const enrichWithDataset = useCallback((base: SelectedDataset): SelectedDataset => {
-    const ds = datasetByFileId.get(base.id);
-    // File-backed artifacts are intermediate-serviced, so they're absent from
-    // the (intermediate-filtered) dataset cache — fall back to the backing
-    // datasets.id, which the create flow stamped on BOTH project_files.source_id
-    // and metadata.dataset_id (so browse and search both resolve).
-    const datasetId = ds?.id ?? (FILE_BACKED_TYPES.has(base.type)
-      ? (base.sourceId || (base.metadata?.dataset_id as string | undefined) || undefined)
-      : undefined);
-    if (!ds && !datasetId) return base;
-    return {
-      ...base,
-      datasetId,
-      columnCount: typeof ds?.column_count === 'number' ? ds.column_count : undefined,
-    };
-  }, [datasetByFileId]);
-
-  const fileToSelected = useCallback((f: FileItem): SelectedDataset => enrichWithDataset({
-    id: f.id,
-    name: f.name,
-    type: f.type,
-    projectId: navProjectId || '',
-    projectName: navProjectName,
-    sourceId: f.source_id || undefined,
-    metadata: f.metadata,
-  }), [navProjectId, navProjectName, enrichWithDataset]);
-
-  const searchResultToSelected = useCallback((r: SearchResult): SelectedDataset => enrichWithDataset({
-    id: r.id,
-    name: r.name,
-    type: r.type,
-    projectId: r.projectId || '',
-    projectName: r.path?.split('/')[1] || '',
-    sourceId: r.sourceId || undefined,
-    metadata: r.metadata,
-  }), [enrichWithDataset]);
-
-  // ── Add all visible datasets in current view ────────────
+  // ── Add every dataset matching the current search across the tree ──
   const addAllVisible = useCallback(() => {
-    if (isInSearch) {
-      for (const r of searchResults) {
-        if (SELECTABLE_TYPES.has(r.type) && !isExcluded({ id: r.id, sourceId: r.sourceId }) && !cart.has(r.id)) {
-          addToCart(searchResultToSelected(r));
+    for (const c of catalogs) {
+      for (const s of c.schemas) {
+        for (const d of [...s.datasets, ...s.volumes]) {
+          if (matchDs(d) && !isExcluded(d)) addToCart(d, c.name, s.name);
         }
       }
-      return;
     }
-    if (!navProjectId) return;
-    for (const f of files) {
-      if (SELECTABLE_TYPES.has(f.type) && !isExcluded({ id: f.id, sourceId: f.source_id }) && !cart.has(f.id)) {
-        addToCart(fileToSelected(f));
-      }
-    }
-  }, [isInSearch, searchResults, files, navProjectId, isExcluded, cart, addToCart, fileToSelected, searchResultToSelected]);
+  }, [catalogs, matchDs, isExcluded, addToCart]);
 
-  // ── Highlighted detail view ─────────────────────────────
-  const highlightedItem = useMemo(() => {
-    if (!highlightId) return null;
-    const inFiles = files.find((f) => f.id === highlightId);
-    if (inFiles) return { ...inFiles, projectName: navProjectName };
-    const inSearch = searchResults.find((r) => r.id === highlightId);
-    if (inSearch) {
-      return {
-        id: inSearch.id,
-        name: inSearch.name,
-        type: inSearch.type,
-        parent_id: inSearch.parentId || null,
-        source_id: inSearch.sourceId,
-        metadata: inSearch.metadata,
-        projectName: inSearch.path?.split('/')[1] || '',
-      };
-    }
-    return null;
-  }, [highlightId, files, searchResults, navProjectName]);
+  // ── Reset detail tab when the highlight changes ──
+  useEffect(() => { setCenterTab('about'); setPreviewSearch(''); setPreviewError(null); }, [highlight?.ds.id]);
 
-  // ── Resolve highlight → DatasetRecord via file_id index ──
-  // The list rows carry project_files.id; datasets.file_id is the satellite
-  // FK, so we look up that direction. (Sending project_files.id as
-  // datasetId yields 404 — datasetId expects datasets.id.)
-  const highlightedFileId = useMemo<string | null>(() => {
-    if (!highlightedItem || !SELECTABLE_TYPES.has(highlightedItem.type)) return null;
-    return highlightedItem.id;
-  }, [highlightedItem]);
-
-  const highlightedDataset = useMemo<DatasetRecord | null>(() => {
-    if (!highlightedFileId) return null;
-    return datasetByFileId.get(highlightedFileId) ?? null;
-  }, [highlightedFileId, datasetByFileId]);
-
-  // File-backed artifacts (media set / unstructured dataset) are absent from the
-  // intermediate-filtered dataset cache — resolve them on demand by file_id (an
-  // unfiltered lookup) so the About / Preview panels light up.
+  // ── Fetch preview rows (+ schema) on demand, keyed by datasets.id ──
   useEffect(() => {
-    if (!highlightedItem || !FILE_BACKED_TYPES.has(highlightedItem.type)) return;
-    if (datasetByFileId.has(highlightedItem.id)) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const r = await fetch(`/api/datasets?fileId=${encodeURIComponent(highlightedItem.id)}`, { cache: 'no-store' });
-        if (!r.ok) return;
-        const d = await r.json();
-        const ds: DatasetRecord | undefined = d?.dataset;
-        if (cancelled || !ds?.file_id) return;
-        setDatasetByFileId((prev) => {
-          if (prev.has(ds.file_id)) return prev;
-          const next = new Map(prev);
-          next.set(ds.file_id, ds);
-          return next;
-        });
-      } catch { /* About falls back to file metadata */ }
-    })();
-    return () => { cancelled = true; };
-  }, [highlightedItem, datasetByFileId]);
-
-  // ── Reset to About when highlight changes ──
-  useEffect(() => {
-    setCenterTab('about');
-    setPreviewSearch('');
-    setPreviewError(null);
-  }, [highlightId]);
-
-  // ── Fetch preview rows when entering Preview tab ──
-  // Keyed off datasets.id (NOT project_files.id) — same shape DatasetTab uses.
-  useEffect(() => {
-    if (centerTab !== 'preview') return;
-    if (!highlightedDataset) return;
-    const datasetId = highlightedDataset.id;
-    if (previewCache.has(datasetId)) {
-      setPreviewError(null);
-      return;
-    }
+    if (centerTab !== 'preview' || !highlight) return;
+    const datasetId = highlight.ds.id;
+    if (previewCache.has(datasetId)) { setPreviewError(null); return; }
     let cancelled = false;
     setPreviewLoading(true);
     setPreviewError(null);
     (async () => {
       try {
-        const params = new URLSearchParams({
-          datasetId,
-          rows: 'true',
-          pageSize: '10',
-        });
+        const params = new URLSearchParams({ datasetId, rows: 'true', pageSize: '10' });
         const r = await fetch(`/api/datasets?${params.toString()}`, { cache: 'no-store' });
-        if (!r.ok) {
-          const text = await r.text().catch(() => '');
-          throw new Error(text || `HTTP ${r.status}`);
-        }
+        if (!r.ok) { const t = await r.text().catch(() => ''); throw new Error(t || `HTTP ${r.status}`); }
         const d = await r.json();
         if (cancelled) return;
-        const ds: DatasetRecord | undefined = d?.dataset;
-        if (ds?.file_id) {
-          setDatasetByFileId((prev) => {
-            if (prev.has(ds.file_id)) return prev;
-            const next = new Map(prev);
-            next.set(ds.file_id, ds);
-            return next;
-          });
-        }
+        const record: DatasetRecord | null = d?.dataset ?? null;
         const entry: PreviewCacheEntry = {
           rows: Array.isArray(d?.rows) ? d.rows : [],
           totalRows: typeof d?.totalRows === 'number' ? d.totalRows : 0,
-          schema: ds?.schema ?? null,
+          schema: record?.schema ?? null,
+          record,
         };
-        setPreviewCache((prev) => {
-          const next = new Map(prev);
-          next.set(datasetId, entry);
-          return next;
-        });
+        setPreviewCache((prev) => { const n = new Map(prev); n.set(datasetId, entry); return n; });
       } catch (e: any) {
         if (!cancelled) setPreviewError(e?.message || 'Failed to load preview');
       } finally {
@@ -445,126 +264,60 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
       }
     })();
     return () => { cancelled = true; };
-  }, [centerTab, highlightedDataset, previewCache]);
+  }, [centerTab, highlight?.ds.id, previewCache]);
 
-  // ── Resolved preview data for the active dataset ──
   const activePreview = useMemo<PreviewCacheEntry | null>(
-    () => (highlightedDataset ? previewCache.get(highlightedDataset.id) ?? null : null),
-    [previewCache, highlightedDataset],
+    () => (highlight ? previewCache.get(highlight.ds.id) ?? null : null),
+    [previewCache, highlight],
   );
 
   const previewColumns = useMemo<SchemaColumn[]>(() => {
-    const sch = activePreview?.schema ?? highlightedDataset?.schema ?? null;
+    const sch = activePreview?.schema ?? null;
     if (sch && sch.length > 0) return sch;
     const rows = activePreview?.rows ?? [];
-    if (rows.length > 0) {
-      return Object.keys(rows[0].data).map((name) => ({ name, type: 'string', nullable: true }));
-    }
+    if (rows.length > 0) return Object.keys(rows[0].data).map((name) => ({ name, type: 'string', nullable: true }));
     return [];
-  }, [activePreview, highlightedDataset]);
+  }, [activePreview]);
 
   const filteredPreviewColumns = useMemo(() => {
-    const q = previewSearch.trim().toLowerCase();
-    if (!q) return previewColumns;
-    return previewColumns.filter((c) => c.name.toLowerCase().includes(q));
+    const s = previewSearch.trim().toLowerCase();
+    if (!s) return previewColumns;
+    return previewColumns.filter((c) => c.name.toLowerCase().includes(s));
   }, [previewColumns, previewSearch]);
 
-  // ── Render ──────────────────────────────────────────────
   const cartArray = useMemo(() => Array.from(cart.values()), [cart]);
-
-  const breadcrumb = (
-    <div className={styles.breadcrumb}>
-      <button
-        type="button"
-        className={styles.crumbBtn}
-        onClick={() => { setNavProjectId(null); setNavProjectName(''); setFolderStack([]); setQuery(''); }}
-      >All</button>
-      <ChevronRight size={11} className={styles.crumbSep} />
-      <button
-        type="button"
-        className={styles.crumbBtn}
-        onClick={() => { setNavProjectId(null); setNavProjectName(''); setFolderStack([]); setQuery(''); }}
-      >All projects</button>
-      {navProjectId && (
-        <>
-          <ChevronRight size={11} className={styles.crumbSep} />
-          <button
-            type="button"
-            className={folderStack.length === 0 ? styles.crumbActive : styles.crumbBtn}
-            onClick={() => setFolderStack([])}
-          >{navProjectName}</button>
-        </>
-      )}
-      {folderStack.map((f, i) => (
-        <React.Fragment key={f.id}>
-          <ChevronRight size={11} className={styles.crumbSep} />
-          <button
-            type="button"
-            className={i === folderStack.length - 1 ? styles.crumbActive : styles.crumbBtn}
-            onClick={() => setFolderStack((prev) => prev.slice(0, i + 1))}
-          >{f.name}</button>
-        </React.Fragment>
-      ))}
-    </div>
+  const hasAnyDataset = useMemo(
+    () => catalogs.some((c) => c.schemas.some((s) => s.datasets.length + s.volumes.length > 0)),
+    [catalogs],
   );
 
-  const renderRow = (
-    item: { id: string; name: string; type: string; metadata?: any; sourceId?: string | null },
-    onActivate: () => void,
-  ) => {
-    const isSelectableType = SELECTABLE_TYPES.has(item.type);
-    const navigable = NAVIGABLE_TYPES.has(item.type);
-    const supportedType = isSelectableType || navigable;
-    const excluded = isSelectableType && isExcluded({ id: item.id, sourceId: item.sourceId });
-    const inCart = isInCart(item.id);
-    const selectable = isSelectableType && !excluded;
-    const isHighlight = highlightId === item.id;
-    const isOpaque = !supportedType || excluded;
-
-    const title = !supportedType
-      ? `${item.type} — not selectable here`
-      : excluded
-        ? 'Already on the canvas'
-        : item.name;
-
+  // ── Leaf row (dataset / volume) ──
+  const renderLeaf = (d: WhDataset, catalog: string, schema: string, depth: number) => {
+    const excluded = isExcluded(d);
+    const inCart = cart.has(cartKey(d));
+    const isHighlight = highlight?.ds.id === d.id;
+    const vol = isVolume(d);
     return (
       <div
-        key={item.id}
-        className={[
-          styles.row,
-          isHighlight ? styles.rowActive : '',
-          isOpaque ? styles.rowOpaque : '',
-        ].join(' ').trim()}
-        onClick={() => {
-          if (!supportedType || excluded) return;
-          if (navigable) onActivate();
-          else if (isSelectableType) setHighlightId(item.id);
-        }}
-        role={supportedType && !excluded ? 'button' : undefined}
-        aria-disabled={isOpaque || undefined}
-        tabIndex={supportedType && !excluded ? 0 : -1}
-        title={title}
+        key={d.id}
+        className={[styles.row, isHighlight ? styles.rowActive : '', excluded ? styles.rowOpaque : ''].join(' ').trim()}
+        style={{ paddingLeft: 12 + depth * 16 }}
+        onClick={() => { if (!excluded) setHighlight({ ds: d, catalog, schema }); }}
+        role={excluded ? undefined : 'button'}
+        aria-disabled={excluded || undefined}
+        tabIndex={excluded ? -1 : 0}
+        title={excluded ? 'Already on the canvas' : `${catalog}.${schema}.${d.name}`}
       >
         <span className={styles.rowIcon}>
-          <FileTypeIcon type={item.type} metadata={item.metadata} size={16} />
+          {renderIconByName(vol ? 'box' : 'th', 15, vol ? '#a371f7' : '#2D8659')}
         </span>
-        <span className={styles.rowName}>{item.name}</span>
-        {selectable && (
+        <span className={styles.rowName}>{d.display_name || d.name}</span>
+        {!excluded && (
           <button
             type="button"
             className={`${styles.rowAdd} ${inCart ? styles.rowAddOn : ''}`}
-            aria-label={inCart ? `Remove ${item.name} from selection` : `Add ${item.name} to selection`}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (inCart) removeFromCart(item.id);
-              else if (isInSearch) {
-                const r = searchResults.find((x) => x.id === item.id);
-                if (r) addToCart(searchResultToSelected(r));
-              } else {
-                const f = files.find((x) => x.id === item.id);
-                if (f) addToCart(fileToSelected(f));
-              }
-            }}
+            aria-label={inCart ? `Remove ${d.name}` : `Add ${d.name}`}
+            onClick={(e) => { e.stopPropagation(); if (inCart) removeFromCart(cartKey(d)); else addToCart(d, catalog, schema); }}
           >
             <Plus size={14} />
           </button>
@@ -578,14 +331,14 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
       <div className={styles.shell} role="dialog" aria-label="Add data">
         <header className={styles.header}>
           <Download size={16} className={styles.headerIcon} />
-          <span className={styles.headerTitle}>Add data</span>
+          <span className={styles.headerTitle}>Add data from the Warehouse</span>
           <button type="button" className={styles.headerClose} onClick={onClose} aria-label="Close">
             <X size={16} />
           </button>
         </header>
 
         <div className={styles.body}>
-          {/* LEFT — file browser */}
+          {/* LEFT — Warehouse catalog tree */}
           <aside className={styles.left}>
             <div className={styles.searchWrap}>
               <Search size={14} className={styles.searchIcon} />
@@ -593,65 +346,72 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search all files"
+                placeholder="Search tables…"
                 className={styles.searchInput}
               />
             </div>
 
-            {breadcrumb}
-
             <div className={styles.list}>
-              {isInSearch ? (
-                searching ? (
-                  <div className={styles.empty}>Searching…</div>
-                ) : searchResults.length === 0 ? (
-                  <div className={styles.empty}>No results for &ldquo;{query}&rdquo;</div>
-                ) : (
-                  searchResults.map((r) => renderRow(
-                    { id: r.id, name: r.name, type: r.type, metadata: r.metadata, sourceId: r.sourceId },
-                    () => {
-                      if (r.type === 'project') {
-                        setNavProjectId(r.id);
-                        setNavProjectName(r.name);
-                        setFolderStack([]);
-                        setQuery('');
-                      }
-                    },
-                  ))
-                )
-              ) : !navProjectId ? (
-                loading ? (
-                  <div className={styles.empty}>Loading…</div>
-                ) : projects.length === 0 ? (
-                  <div className={styles.empty}>No projects.</div>
-                ) : projects.map((p) => (
-                  <div
-                    key={p.id}
-                    className={styles.row}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => { setNavProjectId(p.id); setNavProjectName(p.name); setFolderStack([]); }}
-                  >
-                    <span className={styles.rowIcon}>
-                      {renderIconByName('projects', 16, '#E8A838')}
-                    </span>
-                    <span className={styles.rowName}>{p.name}</span>
-                    <ChevronRight size={12} className={styles.rowChevron} />
-                  </div>
-                ))
+              {loading ? (
+                <div className={styles.empty}>Loading Warehouse…</div>
+              ) : catalogs.length === 0 ? (
+                <div className={styles.empty}>No catalogs in the Warehouse.</div>
               ) : (
-                loading ? (
-                  <div className={styles.empty}>Loading…</div>
-                ) : files.length === 0 ? (
-                  <div className={styles.empty}>This folder is empty.</div>
-                ) : files.map((f) => renderRow(
-                  { id: f.id, name: f.name, type: f.type, metadata: f.metadata, sourceId: f.source_id },
-                  () => {
-                    if (f.type === 'folder') {
-                      setFolderStack((prev) => [...prev, { id: f.id, name: f.name }]);
-                    }
-                  },
-                ))
+                catalogs.map((cat) => {
+                  const catHasMatch = !!q && cat.schemas.some((s) => [...s.datasets, ...s.volumes].some(matchDs));
+                  const catOpen = expanded.has(cat.id) || catHasMatch;
+                  return (
+                    <div key={cat.id}>
+                      <div
+                        className={styles.row}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => toggle(cat.id)}
+                      >
+                        <span className={styles.rowIcon} style={{ display: 'inline-flex', gap: 2, alignItems: 'center' }}>
+                          {catOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                          {renderIconByName('cubes', 15, '#a0522d')}
+                        </span>
+                        <span className={styles.rowName}>{cat.name}</span>
+                        <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', fontWeight: 600 }}>{cat.schemas.length}</span>
+                      </div>
+
+                      {catOpen && cat.schemas.map((s) => {
+                        const ds = s.datasets.filter(matchDs);
+                        const vols = s.volumes.filter(matchDs);
+                        const scOpen = expanded.has(s.id);
+                        // While searching, keep schemas with matches open.
+                        const open = scOpen || (!!q && (ds.length > 0 || vols.length > 0));
+                        return (
+                          <div key={s.id}>
+                            <div
+                              className={styles.row}
+                              style={{ paddingLeft: 28 }}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => toggle(s.id)}
+                            >
+                              <span className={styles.rowIcon} style={{ display: 'inline-flex', gap: 2, alignItems: 'center' }}>
+                                {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                                {renderIconByName('curly-braces', 15, 'var(--ws-text-secondary)')}
+                              </span>
+                              <span className={styles.rowName}>{s.name}</span>
+                              <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', fontWeight: 600 }}>{ds.length + vols.length}</span>
+                            </div>
+                            {open && ds.map((d) => renderLeaf(d, cat.name, s.name, 2.5))}
+                            {open && vols.map((d) => renderLeaf(d, cat.name, s.name, 2.5))}
+                            {open && ds.length === 0 && vols.length === 0 && (
+                              <div className={styles.empty} style={{ paddingLeft: 44 }}>{q ? 'No matches' : 'Empty'}</div>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {catOpen && cat.schemas.length === 0 && (
+                        <div className={styles.empty} style={{ paddingLeft: 28 }}>No schemas</div>
+                      )}
+                    </div>
+                  );
+                })
               )}
             </div>
 
@@ -659,7 +419,7 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
               type="button"
               className={styles.addAllBtn}
               onClick={addAllVisible}
-              disabled={!navProjectId && !isInSearch}
+              disabled={!hasAnyDataset}
             >
               <Plus size={13} />
               <span>Add all to selection</span>
@@ -668,42 +428,30 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
 
           {/* CENTER — detail */}
           <section className={styles.center}>
-            {highlightedItem && SELECTABLE_TYPES.has(highlightedItem.type) ? (
+            {highlight ? (
               <div className={styles.centerInner}>
                 <header className={styles.centerHeader}>
                   <span className={styles.centerHeaderIcon}>
-                    <FileTypeIcon type={highlightedItem.type} metadata={highlightedItem.metadata} size={16} />
+                    <FileTypeIcon type={isVolume(highlight.ds) ? 'media_set' : 'dataset'} size={16} />
                   </span>
-                  <span className={styles.centerHeaderTitle} title={highlightedItem.name}>
-                    {highlightedItem.name}
+                  <span className={styles.centerHeaderTitle} title={`${highlight.catalog}.${highlight.schema}.${highlight.ds.name}`}>
+                    {highlight.ds.display_name || highlight.ds.name}
                   </span>
                 </header>
 
                 <nav className={styles.centerTabs}>
-                  <button
-                    type="button"
-                    className={`${styles.centerTab} ${centerTab === 'about' ? styles.centerTabActive : ''}`}
-                    onClick={() => setCenterTab('about')}
-                  >About</button>
-                  <button
-                    type="button"
-                    className={`${styles.centerTab} ${centerTab === 'preview' ? styles.centerTabActive : ''}`}
-                    onClick={() => setCenterTab('preview')}
-                  >Preview</button>
+                  <button type="button" className={`${styles.centerTab} ${centerTab === 'about' ? styles.centerTabActive : ''}`} onClick={() => setCenterTab('about')}>About</button>
+                  <button type="button" className={`${styles.centerTab} ${centerTab === 'preview' ? styles.centerTabActive : ''}`} onClick={() => setCenterTab('preview')}>Preview</button>
                 </nav>
 
                 <div className={styles.centerBody}>
                   {centerTab === 'about' ? (
-                    <AboutPanel
-                      file={highlightedItem}
-                      dataset={highlightedDataset}
-                      datasetsLoaded={datasetsLoaded}
-                    />
+                    <AboutPanel leaf={highlight} record={previewCache.get(highlight.ds.id)?.record ?? null} />
                   ) : (
                     <PreviewPanel
-                      dataset={highlightedDataset}
-                      datasetId={highlightedDataset?.id ?? null}
-                      fileName={highlightedItem.name}
+                      datasetId={highlight.ds.id}
+                      fileName={highlight.ds.display_name || highlight.ds.name}
+                      record={activePreview?.record ?? null}
                       rows={activePreview?.rows ?? []}
                       totalRows={activePreview?.totalRows ?? 0}
                       columns={filteredPreviewColumns}
@@ -718,10 +466,8 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
               </div>
             ) : (
               <div className={styles.detailEmpty}>
-                <div className={styles.detailEmptyIcon}>
-                  {renderIconByName('th', 28, '#9ca3af')}
-                </div>
-                <div className={styles.detailEmptyText}>Select an item to view details</div>
+                <div className={styles.detailEmptyIcon}>{renderIconByName('th', 28, '#9ca3af')}</div>
+                <div className={styles.detailEmptyText}>Select a table to view details</div>
               </div>
             )}
           </section>
@@ -738,25 +484,15 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
                     <span className={styles.cartIcon}>
                       <FileTypeIcon type={d.type} metadata={d.metadata} size={14} />
                     </span>
-                    <span className={styles.cartName} title={d.name}>{d.name}</span>
-                    <button
-                      type="button"
-                      className={styles.cartRemove}
-                      onClick={() => removeFromCart(d.id)}
-                      aria-label={`Remove ${d.name}`}
-                    >
+                    <span className={styles.cartName} title={`${d.projectName}.${d.name}`}>{d.name}</span>
+                    <button type="button" className={styles.cartRemove} onClick={() => removeFromCart(d.id)} aria-label={`Remove ${d.name}`}>
                       <X size={12} />
                     </button>
                   </div>
                 ))}
               </div>
             )}
-            <button
-              type="button"
-              className={styles.confirmBtn}
-              disabled={cartArray.length === 0}
-              onClick={() => onConfirm(cartArray)}
-            >
+            <button type="button" className={styles.confirmBtn} disabled={cartArray.length === 0} onClick={() => onConfirm(cartArray)}>
               <Download size={13} />
               <span>Add data</span>
             </button>
@@ -772,42 +508,25 @@ export default function AddDataModal({ userId, excludeDatasetIds, onConfirm, onC
 
 // ─────────────────────────────────────────────────────── ABOUT PANEL
 
-function AboutPanel({
-  file, dataset, datasetsLoaded,
-}: {
-  file: { name: string; type: string; projectName?: string; metadata?: any };
-  dataset: DatasetRecord | null;
-  datasetsLoaded: boolean;
-}) {
-  if (!datasetsLoaded) {
-    return (
-      <div className={styles.aboutLoading}>
-        <Loader2 size={14} className={styles.spinner} />
-        <span>Loading metadata…</span>
-      </div>
-    );
-  }
-
-  const display = dataset?.display_name || dataset?.name || file.name;
+function AboutPanel({ leaf, record }: { leaf: HighlightedLeaf; record: DatasetRecord | null }) {
+  const d = leaf.ds;
+  const display = d.display_name || d.name;
+  const type = isVolume(d) ? 'media_set' : 'dataset';
+  const fqn = `${leaf.catalog}.${leaf.schema}.${d.name}`;
   const rows: Array<{ label: string; value: React.ReactNode }> = [
     { label: 'Name', value: display },
-    { label: 'Type', value: TYPE_LABEL[file.type] || 'Dataset' },
-    { label: 'Project', value: file.projectName || '—' },
+    { label: 'Type', value: TYPE_LABEL[type] || 'Dataset' },
+    { label: 'Full name', value: <span style={{ fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 11.5 }}>{fqn}</span> },
+    { label: 'Catalog', value: leaf.catalog },
+    { label: 'Schema', value: leaf.schema },
+    { label: 'Source', value: d.service || record?.service || '—' },
+    { label: 'Rows', value: fmtNum(d.row_count) },
+    { label: 'Columns', value: fmtNum(d.column_count) },
+    { label: 'Size', value: fmtBytes(d.size_bytes) },
+    { label: 'Status', value: <StatusPill status={d.status ?? record?.status ?? null} syncActive={!!record?.sync_active} /> },
+    { label: 'Created', value: fmtDate(d.created_at) },
+    { label: 'Updated', value: fmtDate(d.updated_at) },
   ];
-
-  if (dataset) {
-    rows.push(
-      { label: 'Source', value: dataset.service || '—' },
-      { label: 'Rows', value: fmtNum(dataset.row_count) },
-      { label: 'Columns', value: fmtNum(dataset.column_count) },
-      { label: 'Size', value: fmtBytes(dataset.size_bytes) },
-      { label: 'Status', value: <StatusPill status={dataset.status} syncActive={dataset.sync_active} /> },
-      { label: 'Created', value: fmtDate(dataset.created_at) },
-      { label: 'Last sync', value: fmtDate(dataset.last_sync_at) },
-    );
-  } else {
-    rows.push({ label: 'Metadata', value: 'Not available — dataset not in workspace cache.' });
-  }
 
   return (
     <dl className={styles.aboutGrid}>
@@ -822,9 +541,6 @@ function AboutPanel({
 }
 
 function StatusPill({ status, syncActive }: { status: string | null; syncActive: boolean }) {
-  if (status === 'orphaned') {
-    return <span className={`${styles.statusPill} ${styles.statusOrphan}`}>Orphaned</span>;
-  }
   if (status === 'syncing' || syncActive) {
     return <span className={`${styles.statusPill} ${styles.statusSyncing}`}>Syncing</span>;
   }
@@ -834,11 +550,11 @@ function StatusPill({ status, syncActive }: { status: string | null; syncActive:
 // ─────────────────────────────────────────────────────── PREVIEW PANEL
 
 function PreviewPanel({
-  dataset, datasetId, fileName, rows, totalRows, columns, allColumnsCount, loading, error, search, onSearchChange,
+  datasetId, fileName, record, rows, totalRows, columns, allColumnsCount, loading, error, search, onSearchChange,
 }: {
-  dataset: DatasetRecord | null;
   datasetId: string | null;
   fileName: string;
+  record: DatasetRecord | null;
   rows: DatasetRowItem[];
   totalRows: number;
   columns: SchemaColumn[];
@@ -876,7 +592,7 @@ function PreviewPanel({
     );
   }
 
-  const title = dataset?.display_name || dataset?.name || fileName;
+  const title = record?.display_name || record?.name || fileName;
 
   return (
     <div className={styles.previewWrap}>

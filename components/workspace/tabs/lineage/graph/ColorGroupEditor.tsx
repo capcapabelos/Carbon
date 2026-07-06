@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/node/graph/ColorGroupEditor.tsx
+// components/workspace/tabs/lineage/graph/ColorGroupEditor.tsx
 // Floating Color Group panel — top-right corner of the graph canvas.
 // Visible when data-lineage mode is active on any node.
 // Lets users create named color groups, pick colors, and "paint"

@@ -30,7 +30,6 @@ import { toast } from 'sonner';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
 import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
-import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import {
   loadGraph,
   patchGraph,
@@ -82,8 +81,6 @@ interface DatasetRecord {
   schema: ColumnDef[] | null;
   row_count: number | null;
   column_count: number | null;
-  /** Set to 'orphaned' by the disconnect pipeline when the source is removed. */
-  status?: string | null;
 }
 
 /** Strip schema-qualified quoted names: `"public"."animals"` → `animals`. */
@@ -152,6 +149,26 @@ export default function GraphDataSourceSidebar({
 
     const out: SidebarSource[] = [];
     IntegrationRegistry.getAll().forEach((integration) => {
+      // Credential services can have more than one source of the same type —
+      // one entry per credential instance, each with its own real name.
+      const instances = statusData.credentialsByService[integration.id];
+      if (instances && instances.length > 0) {
+        instances.forEach((cred) => {
+          if (cred.connected !== 'connected') return;
+          out.push({
+            key: `${integration.id}-${cred.id}`,
+            integrationId: integration.id,
+            name: cred.name || `Data Gateway — ${integration.name}`,
+            logo: integration.logo,
+            protocol: PROTOCOL_LABELS[integration.id] || integration.name,
+            credentialId: cred.id,
+          });
+        });
+        return;
+      }
+
+      // OAuth services (shopify, microsoft, calendar) — single connection
+      // per user, unchanged single-slot behavior.
       const status = statusMap[integration.id];
       if (status?.connected !== 'connected') return;
       out.push({
@@ -575,11 +592,6 @@ export default function GraphDataSourceSidebar({
                             </svg>
                           </span>
                           <span className={styles.tableName}>{label}</span>
-                          <OrphanIndicator
-                            orphaned={ds.status === 'orphaned'}
-                            size={11}
-                            style={{ marginLeft: 6 }}
-                          />
                         </button>
                         <button
                           type="button"

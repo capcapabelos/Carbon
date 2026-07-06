@@ -16,8 +16,11 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import type { WriteStrategy } from './types';
-import { apply as snapshotReplaceApply } from './snapshot-replace';
+import { apply as snapshotReplaceApply, computeReplaceSql as snapshotReplaceCompute } from './snapshot-replace';
 
 export const defaultStrategy: WriteStrategy = {
   apply: snapshotReplaceApply,
+  // 2d.2: `default` is a permanent alias to snapshot_replace, so its native
+  // replace-first compute is the same PK-dedup projection.
+  computeReplaceSql: snapshotReplaceCompute,
 };

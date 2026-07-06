@@ -33,7 +33,7 @@ import { orientCardinality } from '@/lib/ontology/cardinality';
 import CardinalityBadge from '@/components/workspace/shared/CardinalityBadge';
 import DarkTooltip from '@/components/workspace/shared/DarkTooltip';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
-import SaveToProjectModal from '@/components/workspace/tabs/node/graph/SaveToProjectModal';
+import SaveToProjectModal from '@/components/workspace/tabs/lineage/graph/SaveToProjectModal';
 import mm from '@/components/workspace/tabs/modelmanager/objects/objects.module.css';
 
 const ObjectMapView = dynamic(

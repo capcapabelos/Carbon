@@ -7,7 +7,7 @@
 import React from 'react';
 import { Check, PlusCircle, AlertCircle } from 'lucide-react';
 import PipelineNodeContextMenu, { type PipelineContextMenuItem } from './PipelineNodeContextMenu';
-import ColorEditorPanel from '@/components/workspace/tabs/node/graph/ColorEditorPanel';
+import ColorEditorPanel from '@/components/workspace/tabs/lineage/graph/ColorEditorPanel';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { parseClipboardImport, type ClipboardImport } from '@/lib/pipelines/parseClipboardImport';
 import type { ReadMode } from '@/lib/pipelines/readMode';

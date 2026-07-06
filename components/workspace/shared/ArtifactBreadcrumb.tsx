@@ -6,7 +6,7 @@
 // location in Project & Files (project › folders › name) with every
 // segment clickable to deep-link into Project & Files. Single source of
 // truth so every workspace app — Pipelines, Dashboards, Notepads,
-// Notebooks, Graphs, Canvas — reads and behaves identically.
+// Notebooks, Graphs, Lineage — reads and behaves identically.
 //
 //   · Resolves the path from `fileId` via useArtifactPath.
 //   · The project crumb opens the project root; each folder crumb opens

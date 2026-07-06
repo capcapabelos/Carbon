@@ -35,14 +35,15 @@ export default function OverviewStep({ serviceName, serviceLogo }: OverviewStepP
 
             <span className={styles.wizDiagramDots}>·····</span>
 
-            {/* Node platform logo (like Node's Palantir circle) */}
+            {/* Platform logo (like Node's Palantir circle) */}
             <div className={styles.wizDiagramNode}>
               <div className={styles.wizDiagramLogoCircle}>
                 <Image
-                  src="/icons/node.png"
-                  alt="Node"
-                  width={24}
-                  height={24}
+                  src="/logos/logo.svg"
+                  alt="Carbon"
+                  width={20}
+                  height={20}
+                  className={styles.wizPlatformLogoImg}
                   style={{ objectFit: 'contain' }}
                 />
               </div>
@@ -98,18 +99,19 @@ export default function OverviewStep({ serviceName, serviceLogo }: OverviewStepP
 
           <span className={styles.wizPipelineDots}>···</span>
 
-          {/* NODE — platform logo in circle */}
+          {/* Platform logo in circle */}
           <div className={styles.wizPipelineItem}>
             <div className={styles.wizPipelineLogoCircle}>
               <Image
-                src="/icons/node.png"
-                alt="Node"
-                width={22}
-                height={22}
+                src="/logos/logo.svg"
+                alt="Carbon"
+                width={18}
+                height={18}
+                className={styles.wizPlatformLogoImg}
                 style={{ objectFit: 'contain' }}
               />
             </div>
-            <span className={styles.wizPipelineItemLabel}>NODE</span>
+            <span className={styles.wizPipelineItemLabel}>Carbon</span>
           </div>
         </div>
 

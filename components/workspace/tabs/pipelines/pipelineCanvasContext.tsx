@@ -149,6 +149,11 @@ export interface PipelineOutputSummary {
   writeModePrimaryKeys: string[];
   /** Build-time data expectations on this output (empty = no checks). */
   expectations: DataExpectation[];
+  /** Chosen Warehouse destination (catalog + schema) for this output, or
+   *  null when unset (lands in the workspace's main.default). Drives the
+   *  "Select location" section label + the picker popover's initial value. */
+  warehouseDestination:
+    import('@/components/sources/newsource/WarehouseDestinationCard').WarehouseDestination | null;
 }
 
 /** Fields a detail view may update on an output node. PK / kind /
@@ -177,6 +182,7 @@ export type OutputDataPatch = Partial<
     | 'writeMode'
     | 'writeModePrimaryKeys'
     | 'expectations'
+    | 'warehouseDestination'
   >
 >;
 
@@ -324,6 +330,7 @@ export function PipelineCanvasProvider({
         writeMode: resolveWriteMode(d.writeMode, d.kind),
         writeModePrimaryKeys: d.writeModePrimaryKeys ?? [],
         expectations: d.expectations ?? [],
+        warehouseDestination: d.warehouseDestination ?? null,
       });
     }
     return out;

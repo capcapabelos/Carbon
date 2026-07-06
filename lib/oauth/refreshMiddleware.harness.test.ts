@@ -212,21 +212,46 @@ interface MockState {
 function makeMockSupabase(state: MockState): any {
   function tableFrom(table: string) {
     const filters: Record<string, unknown> = {};
+    let limitN: number | undefined;
+    let orderCol: string | undefined;
+    let orderAscending = true;
+    const matching = () => state.rows.filter((r) =>
+      Object.entries(filters).every(([k, v]) => (r as any)[k] === v),
+    );
     const builder: any = {
       select: () => builder,
       eq: (col: string, val: unknown) => { filters[col] = val; return builder; },
-      limit: () => builder,
+      order: (col: string, opts?: { ascending?: boolean }) => {
+        orderCol = col;
+        orderAscending = opts?.ascending !== false;
+        return builder;
+      },
+      limit: (n: number) => { limitN = n; return builder; },
       maybeSingle: async () => {
-        const found = state.rows.find((r) =>
-          Object.entries(filters).every(([k, v]) => (r as any)[k] === v),
-        );
+        const found = matching()[0];
         return { data: found ?? null, error: null };
       },
       single: async () => {
-        const found = state.rows.find((r) =>
-          Object.entries(filters).every(([k, v]) => (r as any)[k] === v),
-        );
+        const found = matching()[0];
         return { data: found ?? null, error: found ? null : { message: 'not found' } };
+      },
+      // Awaiting the builder directly (no .single()/.maybeSingle()) returns
+      // the plain array shape, like real supabase-js — used by readCredential's
+      // multi-instance-aware lookups (.order().limit(N) without a terminal
+      // single-row call).
+      then: (resolve: any) => {
+        let rows = matching();
+        if (orderCol) {
+          const col = orderCol;
+          rows = [...rows].sort((a: any, b: any) => {
+            if (a[col] === b[col]) return 0;
+            if (a[col] == null) return 1;
+            if (b[col] == null) return -1;
+            return orderAscending ? (a[col] < b[col] ? -1 : 1) : (a[col] > b[col] ? -1 : 1);
+          });
+        }
+        if (limitN != null) rows = rows.slice(0, limitN);
+        return resolve({ data: rows, error: null });
       },
       update: (payload: Record<string, unknown>) => {
         const updateBuilder: any = {

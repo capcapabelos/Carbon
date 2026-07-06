@@ -254,6 +254,18 @@ export async function materialiseModelOutput(args: MaterialiseModelArgs): Promis
           `     FROM jsonb_array_elements($3::jsonb) AS t(elem)`,
           [producedDatasetId, transactionId, JSON.stringify(dataBatch)],
         ),
+      // 2d.2: model-node native write is deferred to 2d.3. The source↔prediction
+      // correlation rides the reused source row_index (ml-runner owns __row_index
+      // natively, so it can't be supplied) — it needs an explicit __source_row_key
+      // data column + single-replace accumulation across windows (§9 open). Fail
+      // loud so a premature flip is caught; inert under defaultMode=pg.
+      iceberg: () => {
+        throw new Error(
+          '[pipeline.output] model-node native write deferred to 2d.3 — the source↔prediction ' +
+            'correlation needs an explicit __source_row_key column (ml-runner owns __row_index) and ' +
+            'single-replace accumulation across windows. Pin this predictions dataset to pg.',
+        );
+      },
     });
 
     written += rows.length;
@@ -315,6 +327,13 @@ async function ensureProducedDataset(args: EnsureArgs): Promise<string> {
       await reuseSink.run({
         postgres: () =>
           client.query(`DELETE FROM dataset_rows WHERE dataset_id = $1`, [modelNode.producedDatasetId]),
+        // 2d.2: model-node native write deferred to 2d.3 (see the per-window write
+        // arm below). Fail loud on a premature flip; inert under defaultMode=pg.
+        iceberg: () => {
+          throw new Error(
+            '[pipeline.output] model-node native write deferred to 2d.3 — pin this predictions dataset to pg.',
+          );
+        },
       });
       return modelNode.producedDatasetId;
     }

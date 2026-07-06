@@ -82,12 +82,8 @@ const ITEMS: DropdownItem[] = [
     category: ['all', 'app'],
     action: 'link',
   },
-  {
-    id: 'upload', icon: 'upload', name: 'Upload files…',
-    desc: 'Upload files directly from your computer.',
-    category: ['all', 'data'],
-    action: 'upload',
-  },
+  // 'upload' (Upload files) moved to the Warehouse Create menu — file-backed
+  // datasets (media set / unstructured dataset) are Warehouse assets, not Files.
   {
     id: 'source', icon: 'source', name: 'Data source',
     desc: 'Connect to an external database, warehouse, or API to ingest data.',
@@ -100,33 +96,24 @@ const ITEMS: DropdownItem[] = [
     category: ['all', 'ontology', 'automation'],
     action: 'action_type',
   },
-  {
-    id: 'dataset', icon: 'dataset', name: 'Dataset',
-    desc: 'Create or import a structured dataset.',
-    category: ['all', 'data', 'models'],
-    action: 'dataset',
-  },
-  {
-    id: 'media_set', icon: 'media_set', name: 'Media set',
-    desc: 'Upload media files into a new media set in Node.',
-    category: ['all', 'data'],
-    action: 'media_set',
-  },
+  // 'dataset' (Dataset) moved to the Warehouse Create menu — same reasoning
+  // as upload/media_set: a dataset is a Warehouse asset, not a Files item.
+  // 'media_set' (Create a media set) moved to the Warehouse Create menu.
   {
     id: 'pipeline', icon: 'pipeline', name: 'Data Pipeline',
-    desc: 'Build a visual pipeline to transform, join, and combine datasets.',
+    desc: 'Build, transform, and deploy data workflows',
     category: ['all', 'data', 'app'],
     action: 'pipeline',
   },
   {
-    id: 'lineage', icon: 'lineage', name: 'Canvas exploration',
-    desc: 'Explore and build data lineage on an interactive canvas.',
+    id: 'lineage', icon: 'lineage', name: 'Lineage exploration',
+    desc: 'Explore the lineage of your data across Carbon.',
     category: ['all', 'data', 'app'],
     action: 'lineage',
   },
   {
     id: 'graph', icon: 'graph', name: 'Graph',
-    desc: 'Design a knowledge graph over your ontology.',
+    desc: 'Design a knowledge graph over your data.',
     category: ['all', 'app', 'ontology'],
     action: 'graph',
   },
@@ -162,13 +149,13 @@ const ITEMS: DropdownItem[] = [
   },
   {
     id: 'trained_model', icon: 'trained_model', name: 'Trained model',
-    desc: 'Train a machine-learning model on your datasets in Training Studio.',
+    desc: 'Train custom machine learning models on your own data',
     category: ['all', 'models'],
     action: 'trained_model',
   },
   {
     id: 'fine_tuned_model', icon: 'fine_tuned_model', name: 'Fine-tuned model',
-    desc: 'Fine-tune a foundation model on your own data in Training Studio.',
+    desc: 'Refine pre-trained models with your data for higher accuracy on your use case.',
     category: ['all', 'models'],
     action: 'fine_tuned_model',
   },

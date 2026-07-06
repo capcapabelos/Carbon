@@ -313,7 +313,7 @@ export default function PropertiesStep({
                     onClick={() => removeProperty(idx)}
                     style={{
                       border: 'none', background: 'none', cursor: 'pointer', padding: 4,
-                      color: 'var(--ws-text-quaternary)', borderRadius: 4,
+                      color: 'var(--ws-text-quaternary)', borderRadius: 2,
                     }}
                     title="Remove property"
                   >
@@ -340,7 +340,7 @@ export default function PropertiesStep({
             onChange={e => setNewColName(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && addManualProperty()}
             style={{
-              flex: 1, padding: '6px 10px', borderRadius: 4,
+              flex: 1, padding: '6px 10px', borderRadius: 2,
               border: '1px solid var(--ws-border)', fontSize: 13,
               fontFamily: 'inherit', background: 'var(--ws-input-bg, #fff)',
               color: 'var(--ws-text)',
@@ -351,7 +351,7 @@ export default function PropertiesStep({
             value={newColType}
             onChange={e => setNewColType(e.target.value)}
             style={{
-              padding: '6px 8px', borderRadius: 4,
+              padding: '6px 8px', borderRadius: 2,
               border: '1px solid var(--ws-border)', fontSize: 12,
               fontFamily: 'inherit', background: 'var(--ws-input-bg, #fff)',
               color: 'var(--ws-text)',
@@ -363,7 +363,7 @@ export default function PropertiesStep({
             onClick={addManualProperty}
             disabled={!newColName.trim()}
             style={{
-              padding: '6px 12px', borderRadius: 4, fontSize: 12, fontWeight: 600,
+              padding: '6px 12px', borderRadius: 2, fontSize: 12, fontWeight: 600,
               border: '1px solid var(--ws-accent, #2d72d2)',
               background: 'var(--ws-accent, #2d72d2)', color: '#fff',
               cursor: newColName.trim() ? 'pointer' : 'not-allowed',

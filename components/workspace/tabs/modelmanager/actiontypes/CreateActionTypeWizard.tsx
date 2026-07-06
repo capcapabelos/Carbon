@@ -375,7 +375,7 @@ export default function CreateActionTypeWizard({
 
   return (
     <div className={styles.wizOverlay} onClick={handleOverlayClick}>
-      <div className={styles.wizModal}>
+      <div className={`${styles.wizModal} ${styles.wizSquare}`}>
         <div className={styles.wizHeader}>
           <span className={styles.wizHeaderTitle}>
             {renderIconByName('take-action', 18, ACTION_ACCENT)}
@@ -494,7 +494,7 @@ export default function CreateActionTypeWizard({
           transform: 'translate(-50%, -100%)',
           maxWidth: 320,
           padding: '7px 14px',
-          borderRadius: 6,
+          borderRadius: 2,
           background: '#1b1f23',
           color: '#e6edf3',
           fontSize: 11.5,

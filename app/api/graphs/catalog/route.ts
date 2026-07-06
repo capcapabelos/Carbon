@@ -11,6 +11,7 @@ import { extractSchema } from '@/lib/graphs/schema-extractor';
 import { validateSchema } from '@/lib/graphs/schema-validator';
 import { compileSchema } from '@/lib/graphs/schema-compiler';
 import { requirePermission } from '@/lib/graphs/auth';
+import { qualifiedName } from '@/lib/warehouse/qualified-name';
 import type { GraphState } from '@/lib/graphs/persistence';
 import type { CatalogStatus, CompiledCatalog } from '@/lib/graphs/catalog-types';
 
@@ -110,6 +111,25 @@ export async function GET(request: NextRequest) {
   }
   const edgeLabels = edgeLabelsRes.data;
 
+  // Resolve each referenced dataset → its qualified `catalog.schema.table` for
+  // display. The datasetId stays the facade key; the qualified name is the
+  // addressing/display layer the compiled catalog surfaces (recipe: show
+  // catalog.schema.table). One batched round-trip over the union of ids.
+  const dsIds = new Set<string>();
+  for (const nl of nodeLabels ?? []) if (nl.dataset_id) dsIds.add(nl.dataset_id);
+  for (const el of edgeLabels ?? []) if (el.dataset_id) dsIds.add(el.dataset_id);
+  const qnById = new Map<string, string>();
+  if (dsIds.size > 0) {
+    const { data: dsRows } = await supabaseRLS
+      .from('datasets')
+      .select('id, name, schemas(name, catalogs(name))')
+      .in('id', [...dsIds]);
+    for (const d of dsRows ?? []) {
+      const qn = qualifiedName(d as any);
+      if (qn) qnById.set(d.id, qn);
+    }
+  }
+
   // Build node label map for edge source/target resolution
   const nlMap = new Map<string, string>();
   for (const nl of nodeLabels ?? []) {
@@ -128,7 +148,7 @@ export async function GET(request: NextRequest) {
       canvasNodeId: nl.canvas_node_id,
       label: nl.label,
       datasetId: nl.dataset_id,
-      datasetName: '',
+      datasetName: qnById.get(nl.dataset_id) ?? '',
       idColumns: nl.id_columns ?? [],
       properties: (nl.graph_node_properties ?? [])
         .sort((a: any, b: any) => a.sort_order - b.sort_order)
@@ -146,6 +166,7 @@ export async function GET(request: NextRequest) {
       canvasEdgeId: el.canvas_edge_id,
       label: el.label,
       datasetId: el.dataset_id,
+      datasetName: el.dataset_id ? (qnById.get(el.dataset_id) ?? null) : null,
       sourceLabelId: el.source_label_id,
       sourceLabel: nlMap.get(el.source_label_id) ?? '',
       targetLabelId: el.target_label_id,

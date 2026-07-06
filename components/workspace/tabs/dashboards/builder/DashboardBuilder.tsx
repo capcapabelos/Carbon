@@ -40,7 +40,6 @@ import { useArtifactTrash } from '@/lib/projects/useArtifactTrash';
 import { DataSourcePanel, type AttachedSource, type SourceField } from '../data';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
-import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import DatasetEditorPanel from './DatasetEditorPanel';
 import WidgetConfigSidebar from './WidgetConfigSidebar';
 import WidgetChart from './charts/WidgetChart';
@@ -350,10 +349,6 @@ function SidebarGroup({ groupKey, label, sources, previewSourceId, onSelect, onD
         >
           <SourceCategoryIcon type={src.type} size={14} meta={src.meta} />
           <span className={styles.dataSidebarItemName}>{src.displayName}</span>
-          <OrphanIndicator
-            orphaned={src.type === 'dataset' && src.meta?.status === 'orphaned'}
-            size={11}
-          />
           <button
             className={styles.dataSidebarItemMenu}
             onClick={e => { e.stopPropagation(); onDetach(src.id); }}

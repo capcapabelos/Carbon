@@ -95,6 +95,12 @@ export async function POST(
     const fileEntry = formData.get('file');
     const alias =
       typeof aliasRaw === 'string' ? aliasRaw.trim() : '';
+    // Warehouse destination (catalog.schema coordinate). Omit → the
+    // `datasets_derive_schema` trigger drops it in main.default.
+    const schemaId =
+      typeof formData.get('schemaId') === 'string' && (formData.get('schemaId') as string).trim()
+        ? (formData.get('schemaId') as string).trim()
+        : null;
 
     if (!alias) {
       return NextResponse.json(
@@ -193,6 +199,8 @@ export async function POST(
         created_by: ctx.userId ?? null,
         project_id: notebook.projectId,
         file_id: null,
+        // Chosen Warehouse coordinate (omit → trigger fills main.default).
+        ...(schemaId ? { schema_id: schemaId } : {}),
         credential_id: null,
         service: 'upload',
         name: alias,

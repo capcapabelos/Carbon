@@ -35,7 +35,6 @@ import type { ContextAction, ContextMenuFile } from './FileContextMenu';
 import type { NewItemAction } from './NewDropdown';
 import RemoveSourceConfirmModal from '@/components/sources/RemoveSourceConfirmModal';
 import ConfirmDialog from '@/components/workspace/shared/ConfirmDialog';
-import SharedOrphanIndicator from '@/components/sources/OrphanIndicator';
 import MoveArtifactModal from '@/components/workspace/shared/MoveArtifactModal';
 import ShareResourceModal from '@/components/workspace/shared/ShareResourceModal';
 import ArtifactAccessPanel from '@/components/workspace/shared/ArtifactAccessPanel';
@@ -119,23 +118,6 @@ function formatDateShort(iso: string): string {
 // shared module ./FileTypeIcon.tsx so the same icon resolution is reused by
 // FileBrowserModal (and any other consumer of project_files rows). Import is
 // at the top of the file.
-
-/**
- * File-shape adapter around the shared OrphanIndicator. Only datasets
- * and syncs can be orphaned (sources get hard-deleted from project_files
- * by the disconnect pipeline; nothing else has a source dependency).
- * The orphan flag is written to `metadata.orphaned` by the disconnect
- * route — see app/api/integrations/[service]/disconnect/route.ts.
- */
-function OrphanIndicator({ file }: { file: { type: string; metadata?: Record<string, any> | null } }) {
-  if (file.type !== 'dataset' && file.type !== 'sync') return null;
-  return (
-    <SharedOrphanIndicator
-      orphaned={!!file.metadata?.orphaned}
-      style={{ marginLeft: 6 }}
-    />
-  );
-}
 
 // Sidebar section icons — pure IconColorPicker (Blueprint) glyphs.
 const SIDEBAR_BP: Record<string, string> = {
@@ -638,7 +620,7 @@ export default function ProjectDetailView({
       page:             { type: 'pages',      label: 'Notepad',          create: 'page' },
       dataset:          { type: 'datasets',   label: 'Dataset',          create: 'dataset' },
       pipeline:         { type: 'pipelines',  label: 'Data Pipeline', create: 'pipeline' },
-      lineage:          { type: 'graph',      label: 'Canvas',           create: 'lineage' },
+      lineage:          { type: 'graph',      label: 'Lineage',          create: 'lineage' },
       graph:            { type: 'twin',       label: 'Graph Designer',   create: 'graph' },
       map:              { type: 'map',        label: 'Map',              create: 'map' },
       dashboard:        { type: 'dashboards', label: 'Dashboard',        create: 'dashboard' },
@@ -1442,7 +1424,6 @@ export default function ProjectDetailView({
                           <td>
                             <div className={styles.pdFileName}>
                               <FileTypeIcon type={file.type} metadata={file.metadata} />
-                              <OrphanIndicator file={file} />
                               {renamingFileId === file.id ? (
                                 <input
                                   ref={renameInputRef}
@@ -1529,7 +1510,6 @@ export default function ProjectDetailView({
                             <td>
                               <div className={styles.pdFileName}>
                                 <FileTypeIcon type={f.type} metadata={f.metadata} />
-                                <OrphanIndicator file={f} />
                                 <button type="button" className={styles.pdFileNameLink} onClick={open}>{f.name}</button>
                               </div>
                             </td>
@@ -1563,7 +1543,7 @@ export default function ProjectDetailView({
                     <thead><tr><th>Name</th><th>Last updated</th><th>Type</th></tr></thead>
                     <tbody>
                       {sectionFiles.map(f => (
-                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} /><OrphanIndicator file={f} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td>{f.type}</td></tr>
+                        <tr key={f.id}><td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} />{f.name}</div></td><td>{formatDate(f.updated_at)}</td><td>{f.type}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -1591,7 +1571,7 @@ export default function ProjectDetailView({
                     <tbody>
                       {sectionFiles.map(f => (
                         <tr key={f.id}>
-                          <td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} /><OrphanIndicator file={f} />{f.name}</div></td>
+                          <td><div className={styles.pdFileName}><FileTypeIcon type={f.type} metadata={f.metadata} />{f.name}</div></td>
                           <td>{f.type}</td>
                           <td>{f.trashed_at ? formatDateShort(f.trashed_at) : '—'}</td>
                           <td onClick={e => e.stopPropagation()}>
@@ -1796,19 +1776,18 @@ export default function ProjectDetailView({
               const response = await fetch(`/api/integrations/${service}/disconnect`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ userId }),
+                body: JSON.stringify({ userId, credentialId: sourceDeleteTarget.source_id }),
               });
               if (!response.ok) {
                 const data = await response.json().catch(() => ({}));
                 throw new Error(data.error || 'Failed to permanently delete source');
               }
-              const data: { datasetsOrphaned?: number; syncsOrphaned?: number } =
+              const data: { datasetsFrozen?: number } =
                 await response.json().catch(() => ({}));
-              const ds = data.datasetsOrphaned ?? 0;
-              const sy = data.syncsOrphaned ?? 0;
-              const summary = ds === 0 && sy === 0
-                ? 'No dependent datasets or syncs.'
-                : `${ds} dataset${ds === 1 ? '' : 's'} and ${sy} sync${sy === 1 ? '' : 's'} are now orphaned (read-only).`;
+              const frozen = data.datasetsFrozen ?? 0;
+              const summary = frozen === 0
+                ? 'Its tables remain in the Warehouse.'
+                : `${frozen} table${frozen === 1 ? '' : 's'} kept in the Warehouse (auto-refresh stopped).`;
               toast.success(`${integration?.name || service} permanently removed`, { description: summary });
               fetchSection('trashed');
               fetchFiles(currentParentId);

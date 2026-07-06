@@ -95,6 +95,15 @@ export default function ExploreSource({
     return q ? cols.filter(c => c.name.toLowerCase().includes(q)) : cols;
   }, [previewData, colSearch]);
   const [existingDatasets, setExistingDatasets] = useState<Set<string>>(new Set());
+  // Coordinate-aware guard: tables whose name already exists in this source's
+  // TARGET Warehouse schema but are owned by ANOTHER source (cross-source
+  // collision), plus that schema's name for the warning copy.
+  const [collidingDatasets, setCollidingDatasets] = useState<Set<string>>(new Set());
+  const [targetSchemaName, setTargetSchemaName] = useState<string | null>(null);
+  // Catalog half of the Warehouse destination coordinate — paired with
+  // targetSchemaName to render the fully-qualified route (catalog.schema.name)
+  // in the SyncPanel instead of the legacy project/files folder path.
+  const [targetCatalogName, setTargetCatalogName] = useState<string | null>(null);
 
   // Group resources by schema for tree
   const resourceTree = useMemo(() => {
@@ -136,14 +145,20 @@ export default function ExploreSource({
     const checkExisting = async () => {
       try {
         const resp = await fetch(
-          `/api/projects?scope=datasets_by_credential&userId=${userId}&credentialId=${credentialId}`
+          `/api/projects?scope=source_schema_datasets&userId=${userId}&credentialId=${credentialId}`
         );
         if (resp.ok) {
           const data = await resp.json();
-          const names = new Set<string>(
-            (data.datasets || []).map((f: any) => f.name)
-          );
-          setExistingDatasets(names);
+          const mine = new Set<string>();
+          const colliding = new Set<string>();
+          for (const d of (data.datasets || [])) {
+            if (d.mine) mine.add(d.name);
+            else colliding.add(d.name);
+          }
+          setExistingDatasets(mine);
+          setCollidingDatasets(colliding);
+          setTargetSchemaName(data.schemaName || null);
+          setTargetCatalogName(data.catalogName || null);
         }
       } catch { /* ignore */ }
     };
@@ -810,8 +825,10 @@ export default function ExploreSource({
           onCreateSync={handleCreateSync}
           isSyncing={isSyncing}
           existingDatasets={existingDatasets}
+          collidingDatasets={collidingDatasets}
+          targetSchemaName={targetSchemaName}
+          targetCatalogName={targetCatalogName}
           userId={userId}
-          service={serviceId}
         />
       </div>
     </div>

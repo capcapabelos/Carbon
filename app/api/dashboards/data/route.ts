@@ -29,7 +29,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
-import { enrichDatasetsWithOrphanFlag } from '@/lib/datasets/orphan-rebirth';
 import { KEEP_NON_INTERMEDIATE_DATASETS_OR } from '@/lib/datasets/intermediate';
 
 // ============================================================================
@@ -77,10 +76,6 @@ export async function GET(request: NextRequest) {
         }
         const items = data || [];
         console.log(`[dashboards/data] dataset list → ${items.length} rows for user ${userId}`);
-        // Read-time orphan enrichment — overwrites status='orphaned' when
-        // the credential is dead, so DataSourcePanel / DashboardBuilder
-        // light up the OrphanIndicator without any frontend changes.
-        await enrichDatasetsWithOrphanFlag(userId, items as any);
         return NextResponse.json({ items });
       }
 

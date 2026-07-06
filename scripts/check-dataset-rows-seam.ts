@@ -96,7 +96,6 @@ const ALLOWLIST = new Set<string>([
   // Deleting a whole dataset's rows is a lifecycle op (an Iceberg table DROP, not
   // a row-sink decision); these land with decommission in Fase 5.
   'lib/datasets/delete-dataset.ts',
-  'lib/datasets/orphan-rebirth.ts',
   'app/api/projects/route.ts',
   // The async PG→Iceberg mirror poller must read dataset_rows raw to mirror it.
   'lib/workers/iceberg/sync-worker.ts',
@@ -144,7 +143,6 @@ const EXEMPT_BASELINE: Record<string, number> = {
   'app/api/sdk/v1/datasets/[nameOrId]/files/upload/route.ts': 5,
   'app/api/sql-editor/execute/route.ts': 3,
   'lib/datasets/delete-dataset.ts': 1,
-  'lib/datasets/orphan-rebirth.ts': 1,
   'lib/graphs/ir-lowering-sql.ts': 1,
   'lib/graphs/pg-edge-resolver.ts': 4,
   'lib/graphs/pg-executor.ts': 2,

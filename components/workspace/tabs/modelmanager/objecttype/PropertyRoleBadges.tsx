@@ -6,9 +6,9 @@
 //
 //   • Primary key → BP 'key' icon in warm gold
 //   • Title       → BP 'bookmark' icon in elegant blue
-//   • Hover tooltip mirrors the OrphanIndicator / "Synced · Read-only"
-//     pill (same dark #1b1f23 body, arrow flips with viewport fit) so
-//     every role badge feels part of the same family.
+//   • Hover tooltip uses the shared dark pill (dark #1b1f23 body, arrow
+//     flips with viewport fit) so every role badge feels part of the
+//     same family.
 //
 // Keep this file free of business logic so it can be imported anywhere
 // without pulling configuration hooks or wizard state.

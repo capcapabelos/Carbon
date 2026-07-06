@@ -1,53 +1,33 @@
 // ═══════════════════════════════════════════════════════════════════
 // components/workspace/tabs/modelmanager/newobject/DataSourceStep.tsx — v3
 // ═══════════════════════════════════════════════════════════════════
-// Step 1: Select a single data source via FileBrowserModal.
+// Step 1: Select a single data source. The Warehouse picker itself is
+// owned and rendered by the wizard (CreateObjectWizard) — this step just
+// asks the wizard to open it via `onBrowse`. The picker layers on top of
+// the still-mounted wizard, matching CreateLinkTypeWizard's join-table
+// FileBrowserModal popup.
 // ═══════════════════════════════════════════════════════════════════
 
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React from 'react';
 import styles from '../modelmanager.module.css';
 import type { SourceSelection } from './CreateObjectWizard';
-import FileBrowserModal from '../FileBrowserModal';
-import type { BrowsedItem } from '../FileBrowserModal';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
-import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 
 interface DataSourceStepProps {
   value: SourceSelection | null;
-  onChange: (val: SourceSelection) => void;
-  showTip: boolean;
-  onDismissTip: () => void;
-  userId: string;
+  onBrowse: () => void;
 }
 
-export default function DataSourceStep({ value, onChange, showTip, onDismissTip, userId }: DataSourceStepProps) {
-  const [showBrowser, setShowBrowser] = useState(false);
-
-  const handleConfirm = useCallback((items: BrowsedItem[]) => {
-    if (items.length > 0) {
-      const item = items[0];
-      onChange({
-        sourceId: item.sourceId || item.id,
-        sourceName: item.projectName,
-        sourceIcon: '',
-        sourceService: item.type,
-        datasetId: item.id,
-        datasetName: item.displayName || item.name,
-      });
-    }
-    setShowBrowser(false);
-  }, [onChange]);
-
+export default function DataSourceStep({ value, onBrowse }: DataSourceStepProps) {
   return (
     <>
       <div className={styles.wizStepLabel}>STEP 1</div>
       <h2 className={styles.wizStepTitle}>Object type backing</h2>
       <p className={styles.wizStepDesc}>
-        Select a dataset, file, or page that will provide the data for this object type.
+        Select a source of data for this object type.
       </p>
-
 
       {/* Selected source display or Browse button */}
       {value ? (
@@ -63,33 +43,15 @@ export default function DataSourceStep({ value, onChange, showTip, onDismissTip,
               {value.sourceService.charAt(0).toUpperCase() + value.sourceService.slice(1)} · {value.sourceName}
             </span>
           </div>
-          <button className={styles.dsChangeBtn} onClick={() => setShowBrowser(true)}>
+          <button className={styles.dsChangeBtn} onClick={onBrowse}>
             Change
           </button>
         </div>
       ) : (
-        <button className={styles.dsBrowseBtn} onClick={() => setShowBrowser(true)}>
-          <FolderChipIcon size={16} />
-          Browse files and datasets
+        <button className={styles.dsBrowseBtn} onClick={onBrowse}>
+          {renderDatasetIcon(16)}
+          Select dataset
         </button>
-      )}
-
-      {/* File browser modal — restricted to datasets only. The New Object
-          Type wizard binds an object type to a single underlying dataset, so
-          allowing pages/files (FileBrowserModal's default selectable set)
-          would let the user pick something the rest of the wizard can't
-          consume. */}
-      {showBrowser && (
-        <FileBrowserModal
-          userId={userId}
-          mode="single"
-          title="Select a data source"
-          confirmLabel="Select"
-          selectableTypes={['dataset']}
-          blockNonOntologyDatasets
-          onConfirm={handleConfirm}
-          onClose={() => setShowBrowser(false)}
-        />
       )}
     </>
   );

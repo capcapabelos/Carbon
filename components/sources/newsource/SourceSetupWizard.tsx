@@ -14,7 +14,7 @@
 
 'use client';
 
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import Image from 'next/image';
 import { toast } from 'sonner';
 import { useUser } from '@clerk/nextjs';
@@ -43,6 +43,10 @@ interface SourceSetupWizardProps {
   oauthConnected?: boolean;
   resumeStep?: string;
   hideHeader?: boolean;
+  /** Fires whenever the user edits the name in Step 2, so the caller (e.g.
+   * the wizard's breadcrumb in IntegracionesClient) can mirror it instead of
+   * showing the integration's static name. */
+  onSourceNameChange?: (name: string) => void;
 }
 
 export interface SourceConfig {
@@ -140,6 +144,7 @@ export default function SourceSetupWizard({
   oauthConnected,
   resumeStep,
   hideHeader,
+  onSourceNameChange,
 }: SourceSetupWizardProps) {
   const { user } = useUser();
   const userId = userIdProp || user?.id || '';
@@ -150,6 +155,11 @@ export default function SourceSetupWizard({
   const [sourceName, setSourceName] = useState(
     `${integration.name} - ${new Date().toISOString().slice(0, 19)}Z`
   );
+
+  useEffect(() => {
+    onSourceNameChange?.(sourceName);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceName]);
   const [credentials, setCredentials] = useState<Record<string, any>>({});
 
   const [projectLocation, setProjectLocation] = useState<LocationSelection | null>(null);

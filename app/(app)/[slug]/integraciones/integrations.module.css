@@ -7396,6 +7396,15 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
+/* Platform mark (logo.svg) — black on the light circle, white on dark. */
+.wizPlatformLogoImg {
+  filter: brightness(0);
+}
+
+:global(.dark) .wizPlatformLogoImg {
+  filter: brightness(0) invert(1);
+}
+
 /* ══════════════════════════════════════════════════════════════════
    DATA PROTECTION PANEL — replaces network/egress mock
    ══════════════════════════════════════════════════════════════════ */

@@ -87,4 +87,16 @@ export interface WriteResult {
 
 export interface WriteStrategy {
   apply(ctx: WriteContext): Promise<WriteResult>;
+  /**
+   * 2d.2 (replace-first): the strategy's compute as a SELECT that yields one
+   * `data jsonb` column per output row — its `__source__ → __final__` projection
+   * (respecting the strategy's dedup semantics) WITHOUT the `INSERT` / `row_index`
+   * envelope and WITHOUT any target read. Fed to `writeOutputToTrident` →
+   * `facade.write({replace})` when the produced dataset is flipped to
+   * `iceberg_native` AND the target is empty (first deploy). Only replace-safe
+   * strategies implement it; merge / anti-join strategies (`append_new`) and
+   * re-deploys with prior rows are Tier B (2d.3) and omit it → the materialiser
+   * fails loud. Delta is never native here (full-rebuild-first).
+   */
+  computeReplaceSql?(ctx: WriteContext): { sql: string; params: unknown[] };
 }

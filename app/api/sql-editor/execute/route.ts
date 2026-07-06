@@ -40,6 +40,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
 import { resolveSqlSource, hydratedFrom, type SqlSourcePlan } from '@/lib/lakehouse/sql-source-hydration';
+import { qualifiedName } from '@/lib/warehouse/qualified-name';
 
 // ============================================================================
 // CONFIG
@@ -194,16 +195,14 @@ async function buildCatalog(userId: string): Promise<Map<string, DatasetCatalogE
     // `catalog.schema.tabla`. Se escribe entre comillas como UN identificador
     // (`FROM "main.default.a"`), así resuelve por la misma maquinaria que un nombre
     // pelado, pero con desambiguación por schema. Bare names siguen funcionando.
-    const sch = (ds as any).schemas;
-    const schemaName = Array.isArray(sch) ? sch[0]?.name : sch?.name;
-    const catRel = Array.isArray(sch) ? sch[0]?.catalogs : sch?.catalogs;
-    const catalogName = Array.isArray(catRel) ? catRel[0]?.name : catRel?.name;
-    if (catalogName && schemaName) {
-      const qn = `${catalogName}.${schemaName}`;
-      catalog.set(`${qn}.${ds.name}`.toLowerCase(), entry);
-      if (ds.display_name && ds.display_name !== ds.name) {
-        catalog.set(`${qn}.${ds.display_name}`.toLowerCase(), entry);
-      }
+    // La derivación del coordinate vive en el helper compartido del Warehouse.
+    const qn = qualifiedName(ds as any);
+    if (qn) {
+      catalog.set(qn.toLowerCase(), entry);
+      const qnDisplay = ds.display_name && ds.display_name !== ds.name
+        ? qualifiedName(ds as any, ds.display_name)
+        : null;
+      if (qnDisplay) catalog.set(qnDisplay.toLowerCase(), entry);
     }
   }
   return catalog;

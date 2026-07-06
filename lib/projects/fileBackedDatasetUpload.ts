@@ -36,7 +36,7 @@ import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 export type FileBackedKind = 'media_set' | 'unstructured_dataset';
 
 const BUCKET = 'project-files';
-const MAX_FILE_BYTES = 100 * 1024 * 1024; // 100 MB per item — mirrors the notebook upload cap.
+const MAX_FILE_BYTES = 250 * 1024 * 1024; // 250 MB per item (videos). Matches the proxy body cap in next.config.ts.
 
 const KIND_CFG: Record<FileBackedKind, { label: string; storagePrefix: string; autoName: boolean }> = {
   // A media set takes the file's name (single) or "Media set (N items)".
@@ -83,9 +83,23 @@ export async function handleFileBackedDatasetUpload(
     const parentId = (formData.get('parentId') as string) || null;
     const schemaLabel = (formData.get('schemaLabel') as string) || 'Multimodal';
     const multimodal = formData.get('multimodal') === 'true';
+    // Warehouse-native: created from the Warehouse Create menu (no Files
+    // satellite). `schemaId` is the chosen catalog.schema coordinate; omit → the
+    // `datasets_derive_schema` trigger fills main.default.
+    const schemaId = (formData.get('schemaId') as string) || null;
+    const warehouseNative = formData.get('warehouseNative') === 'true';
     const files = formData.getAll('file').filter((f): f is File => f instanceof File);
 
-    if (!projectId) {
+    // `datasets.project_id` is a NOT-NULL FK even for warehouse-native artifacts
+    // (only the project_files SATELLITE goes away). Legacy Files callers send it;
+    // a Warehouse caller may not → resolve the workspace's first project.
+    let resolvedProjectId = projectId;
+    if (!resolvedProjectId && warehouseNative) {
+      const { data: firstProj } = await supabaseRLS
+        .from('user_projects').select('id').order('created_at', { ascending: true }).limit(1).maybeSingle();
+      resolvedProjectId = (firstProj?.id as string) || '';
+    }
+    if (!resolvedProjectId) {
       return NextResponse.json({ error: 'projectId_required' }, { status: 400 });
     }
     if (files.length === 0) {
@@ -94,7 +108,7 @@ export async function handleFileBackedDatasetUpload(
     for (const f of files) {
       if (f.size > MAX_FILE_BYTES) {
         return NextResponse.json(
-          { error: 'file_too_large', message: `"${f.name}" exceeds the 100 MB per-item cap.` },
+          { error: 'file_too_large', message: `"${f.name}" exceeds the 250 MB per-item cap.` },
           { status: 413 },
         );
       }
@@ -117,35 +131,42 @@ export async function handleFileBackedDatasetUpload(
     const datasetId = randomUUID();
     const uploadedAt = new Date().toISOString();
 
-    // ── 1. project_files row (type=<kind>, VISIBLE) ──
-    const { data: fileRecord, error: fileErr } = await supabaseRLS
-      .from('project_files')
-      .insert({
-        project_id: projectId,
-        workspace_id: workspaceId,
-        created_by: userId,
-        parent_id: parentId,
-        name,
-        type: kind,
-        source_id: datasetId,
-        metadata: {
-          // No `service` key here on purpose — keeps the row out of the
-          // intermediate browse filter so the artifact is visible in Files.
-          [kind]: true,
-          schema_label: schemaLabel,
-          multimodal,
-          item_count: files.length,
-          dataset_id: datasetId,
-        },
-      })
-      .select()
-      .single();
+    // ── 1. project_files satellite (type=<kind>, VISIBLE) ──
+    // SKIPPED for warehouse-native artifacts — they live in the Warehouse only
+    // (addressed by datasets.schema_id), no Files presence. `fileRecord` stays
+    // null and datasets.file_id becomes NULL.
+    let fileRecord: { id: string } | null = null;
+    if (!warehouseNative) {
+      const { data, error: fileErr } = await supabaseRLS
+        .from('project_files')
+        .insert({
+          project_id: resolvedProjectId,
+          workspace_id: workspaceId,
+          created_by: userId,
+          parent_id: parentId,
+          name,
+          type: kind,
+          source_id: datasetId,
+          metadata: {
+            // No `service` key here on purpose — keeps the row out of the
+            // intermediate browse filter so the artifact is visible in Files.
+            [kind]: true,
+            schema_label: schemaLabel,
+            multimodal,
+            item_count: files.length,
+            dataset_id: datasetId,
+          },
+        })
+        .select()
+        .single();
 
-    if (fileErr || !fileRecord) {
-      return NextResponse.json(
-        { error: 'file_insert_failed', message: fileErr?.message },
-        { status: 500 },
-      );
+      if (fileErr || !data) {
+        return NextResponse.json(
+          { error: 'file_insert_failed', message: fileErr?.message },
+          { status: 500 },
+        );
+      }
+      fileRecord = data;
     }
 
     // ── 2. Backing datasets row (service=<kind>, file-backed) ──
@@ -155,8 +176,10 @@ export async function handleFileBackedDatasetUpload(
         id: datasetId,
         workspace_id: workspaceId,
         created_by: userId,
-        project_id: projectId,
-        file_id: fileRecord.id,
+        project_id: resolvedProjectId,
+        // NULL for warehouse-native (no satellite) — the artifact is addressed by
+        // schema_id, not a Files row.
+        file_id: fileRecord?.id ?? null,
         credential_id: null,
         service: kind,
         name,
@@ -169,10 +192,15 @@ export async function handleFileBackedDatasetUpload(
         content_type: 'file',
         storage_backend: 'supabase_storage',
         last_sync_at: uploadedAt,
+        // Chosen Warehouse coordinate (omit → trigger fills main.default).
+        ...(schemaId ? { schema_id: schemaId } : {}),
+        // Artifact config lives on the dataset now (the append flow reads it here
+        // when file_id is NULL) — the satellite is no longer its only home.
+        metadata: { [kind]: true, schema_label: schemaLabel, multimodal, item_count: files.length },
       });
 
     if (dsErr) {
-      await swallow(supabaseRLS.from('project_files').delete().eq('id', fileRecord.id));
+      if (fileRecord) await swallow(supabaseRLS.from('project_files').delete().eq('id', fileRecord.id));
       return NextResponse.json(
         { error: 'dataset_insert_failed', message: dsErr.message },
         { status: 500 },
@@ -223,7 +251,7 @@ export async function handleFileBackedDatasetUpload(
       // Clean up partial state — uploaded bytes + the dataset + the file row.
       if (uploadedPaths.length) await supabaseAdmin.storage.from(BUCKET).remove(uploadedPaths).catch(() => {});
       await swallow(supabaseAdmin.from('datasets').delete().eq('id', datasetId));
-      await swallow(supabaseRLS.from('project_files').delete().eq('id', fileRecord.id));
+      if (fileRecord) await swallow(supabaseRLS.from('project_files').delete().eq('id', fileRecord.id));
       return NextResponse.json(
         { error: 'upload_failed', message: err?.message ?? 'Upload failed' },
         { status: 500 },
@@ -246,7 +274,7 @@ export async function handleFileBackedDatasetUpload(
     if (txnErr || !txn) {
       await supabaseAdmin.storage.from(BUCKET).remove(uploadedPaths).catch(() => {});
       await swallow(supabaseAdmin.from('datasets').delete().eq('id', datasetId));
-      await swallow(supabaseRLS.from('project_files').delete().eq('id', fileRecord.id));
+      if (fileRecord) await swallow(supabaseRLS.from('project_files').delete().eq('id', fileRecord.id));
       return NextResponse.json(
         { error: 'transaction_open_failed', message: txnErr?.message },
         { status: 500 },
@@ -275,7 +303,7 @@ export async function handleFileBackedDatasetUpload(
       await swallow(supabaseAdmin.from('dataset_transactions').delete().eq('id', txn.id));
       await supabaseAdmin.storage.from(BUCKET).remove(uploadedPaths).catch(() => {});
       await swallow(supabaseAdmin.from('datasets').delete().eq('id', datasetId));
-      await swallow(supabaseRLS.from('project_files').delete().eq('id', fileRecord.id));
+      if (fileRecord) await swallow(supabaseRLS.from('project_files').delete().eq('id', fileRecord.id));
       return NextResponse.json(
         { error: 'manifest_rows_failed', message: rowsErr.message },
         { status: 500 },
@@ -330,7 +358,17 @@ export async function handleMediaSetCreate(request: NextRequest): Promise<NextRe
 
     const projectId = (body.projectId as string) || '';
     const parentId = (body.parentId as string) || null;
-    if (!projectId) return NextResponse.json({ error: 'projectId_required' }, { status: 400 });
+    // Warehouse-native (created from the Warehouse Create menu): no Files
+    // satellite; schemaId is the chosen catalog.schema (omit → main.default trigger).
+    const schemaId = (body.schemaId as string) || null;
+    const warehouseNative = body.warehouseNative === true;
+    let resolvedProjectId = projectId;
+    if (!resolvedProjectId && warehouseNative) {
+      const { data: firstProj } = await supabaseRLS
+        .from('user_projects').select('id').order('created_at', { ascending: true }).limit(1).maybeSingle();
+      resolvedProjectId = (firstProj?.id as string) || '';
+    }
+    if (!resolvedProjectId) return NextResponse.json({ error: 'projectId_required' }, { status: 400 });
 
     const name = ((body.name as string) || '').trim() || `Media set - ${new Date().toISOString()}`;
     const schemaType = (body.schemaType as string) || null;
@@ -351,36 +389,43 @@ export async function handleMediaSetCreate(request: NextRequest): Promise<NextRe
     const datasetId = randomUUID();
     const now = new Date().toISOString();
 
-    // ── 1. project_files row (type=media_set, VISIBLE) — carries the config ──
-    const { data: fileRecord, error: fileErr } = await supabaseRLS
-      .from('project_files')
-      .insert({
-        project_id: projectId,
-        workspace_id: workspaceId,
-        created_by: userId,
-        parent_id: parentId,
-        name,
-        type: 'media_set',
-        source_id: datasetId,
-        metadata: {
-          media_set: true,
-          schema_label: schemaLabel,
-          multimodal: false,
-          media_schema_type: schemaType,
-          primary_format: primaryFormat,
-          additional_formats: additionalFormats,
-          transaction_policy: transactionPolicy,
-          retention: { enabled: retentionEnabled, window: retentionWindow },
-          item_count: 0,
-          dataset_id: datasetId,
-          ...(mediaSync ? { media_sync: mediaSync } : {}),
-        },
-      })
-      .select()
-      .single();
+    // Shared wizard config — lives on the project_files satellite (legacy) OR on
+    // datasets.metadata (warehouse-native), read back by the append flow.
+    const artifactConfig: Record<string, unknown> = {
+      media_set: true,
+      schema_label: schemaLabel,
+      multimodal: false,
+      media_schema_type: schemaType,
+      primary_format: primaryFormat,
+      additional_formats: additionalFormats,
+      transaction_policy: transactionPolicy,
+      retention: { enabled: retentionEnabled, window: retentionWindow },
+      item_count: 0,
+      ...(mediaSync ? { media_sync: mediaSync } : {}),
+    };
 
-    if (fileErr || !fileRecord) {
-      return NextResponse.json({ error: 'file_insert_failed', message: fileErr?.message }, { status: 500 });
+    // ── 1. project_files satellite (type=media_set, VISIBLE) — SKIPPED for
+    //       warehouse-native (the config rides datasets.metadata instead). ──
+    let fileRecord: { id: string } | null = null;
+    if (!warehouseNative) {
+      const { data, error: fileErr } = await supabaseRLS
+        .from('project_files')
+        .insert({
+          project_id: resolvedProjectId,
+          workspace_id: workspaceId,
+          created_by: userId,
+          parent_id: parentId,
+          name,
+          type: 'media_set',
+          source_id: datasetId,
+          metadata: { ...artifactConfig, dataset_id: datasetId },
+        })
+        .select()
+        .single();
+      if (fileErr || !data) {
+        return NextResponse.json({ error: 'file_insert_failed', message: fileErr?.message }, { status: 500 });
+      }
+      fileRecord = data;
     }
 
     // ── 2. Backing datasets row (service=media_set, empty, file-backed) ──
@@ -390,8 +435,8 @@ export async function handleMediaSetCreate(request: NextRequest): Promise<NextRe
         id: datasetId,
         workspace_id: workspaceId,
         created_by: userId,
-        project_id: projectId,
-        file_id: fileRecord.id,
+        project_id: resolvedProjectId,
+        file_id: fileRecord?.id ?? null,
         credential_id: null,
         service: 'media_set',
         name,
@@ -404,10 +449,12 @@ export async function handleMediaSetCreate(request: NextRequest): Promise<NextRe
         content_type: 'file',
         storage_backend: 'supabase_storage',
         last_sync_at: now,
+        ...(schemaId ? { schema_id: schemaId } : {}),
+        metadata: artifactConfig,
       });
 
     if (dsErr) {
-      await swallow(supabaseRLS.from('project_files').delete().eq('id', fileRecord.id));
+      if (fileRecord) await swallow(supabaseRLS.from('project_files').delete().eq('id', fileRecord.id));
       return NextResponse.json({ error: 'dataset_insert_failed', message: dsErr.message }, { status: 500 });
     }
 
@@ -472,7 +519,7 @@ export async function handleFileBackedDatasetAppend(request: NextRequest): Promi
     for (const f of files) {
       if (f.size > MAX_FILE_BYTES) {
         return NextResponse.json(
-          { error: 'file_too_large', message: `"${f.name}" exceeds the 100 MB per-item cap.` },
+          { error: 'file_too_large', message: `"${f.name}" exceeds the 250 MB per-item cap.` },
           { status: 413 },
         );
       }
@@ -482,7 +529,7 @@ export async function handleFileBackedDatasetAppend(request: NextRequest): Promi
     // we touch it with the service-role client.
     const { data: ds, error: dsErr } = await supabaseRLS
       .from('datasets')
-      .select('id, service, file_id')
+      .select('id, service, file_id, metadata')
       .eq('id', datasetId)
       .single();
     if (dsErr || !ds) return NextResponse.json({ error: 'dataset_not_found' }, { status: 404 });
@@ -498,15 +545,20 @@ export async function handleFileBackedDatasetAppend(request: NextRequest): Promi
     // whose format matches its primary + additional input formats. null → no
     // constraint (multimodal media set / unstructured dataset / legacy set).
     let allowedExts: Set<string> | null = null;
+    // Config home: the project_files satellite (legacy) or datasets.metadata
+    // (warehouse-native, file_id NULL).
+    let meta: any = {};
     if (ds.file_id) {
       const { data: pf } = await supabaseAdmin
         .from('project_files').select('metadata').eq('id', ds.file_id).single();
-      const meta = (pf?.metadata as any) || {};
-      const tp = meta.transaction_policy;
-      policy = tp === 'transactional' ? 'transactional' : tp === 'transactionless' ? 'transactionless' : null;
-      if (meta.primary_format && !meta.multimodal) {
-        allowedExts = allowedExtsFor(meta.primary_format, meta.additional_formats);
-      }
+      meta = (pf?.metadata as any) || {};
+    } else {
+      meta = (ds.metadata as any) || {};
+    }
+    const tp = meta.transaction_policy;
+    policy = tp === 'transactional' ? 'transactional' : tp === 'transactionless' ? 'transactionless' : null;
+    if (meta.primary_format && !meta.multimodal) {
+      allowedExts = allowedExtsFor(meta.primary_format, meta.additional_formats);
     }
 
     // Per-file outcomes for the "Upload file" summary. Files that don't match the

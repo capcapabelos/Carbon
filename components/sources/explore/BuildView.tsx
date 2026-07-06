@@ -32,6 +32,10 @@ interface BuildViewProps {
   /** Headline shown above the raw log on a failed run when the error has no
    *  recognised code. Defaults to the table-export wording. */
   errorHeadline?: string;
+  /** Warehouse destination route (`catalog.schema`) the synced datasets land in.
+   *  When set, it replaces each job row's legacy project/files folder path.
+   *  Absent for non-sync builds (e.g. table exports to an external DB). */
+  warehousePath?: string | null;
 }
 
 const STATUS_COLORS: Record<string, string> = {
@@ -123,7 +127,7 @@ function CardHead({ title, badge, right }: { title: string; badge?: number; righ
   );
 }
 
-export default function BuildView({ build, onRebuild, onOpenDataset, onExplain, errorHeadline = 'Export failed' }: BuildViewProps) {
+export default function BuildView({ build, onRebuild, onOpenDataset, onExplain, errorHeadline = 'Export failed', warehousePath }: BuildViewProps) {
   const [explanation, setExplanation] = useState<string | null>(null);
   const [explaining, setExplaining] = useState(false);
   const [explainOpen, setExplainOpen] = useState(false);
@@ -249,13 +253,18 @@ export default function BuildView({ build, onRebuild, onOpenDataset, onExplain, 
             padding: '11px 20px', alignItems: 'center', fontSize: 13, color: 'var(--ws-text)',
             borderBottom: i === build.datasets.length - 1 ? 'none' : '1px solid var(--ws-border)',
           }}>
-            {/* Dataset name + path */}
-            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
-              <span style={{ fontWeight: 500, color: '#2d72d2', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ds.name}</span>
-              {ds.path && (
-                <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ds.path}</span>
-              )}
-            </div>
+            {/* Dataset name + Warehouse location (falls back to the job's own path) */}
+            {(() => {
+              const rowPath = warehousePath || ds.path;
+              return (
+                <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                  <span style={{ fontWeight: 500, color: '#2d72d2', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ds.name}</span>
+                  {rowPath && (
+                    <span style={{ fontSize: 11, color: 'var(--ws-text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: warehousePath ? "'Source Code Pro', 'SF Mono', Menlo, Consolas, monospace" : undefined }} title={rowPath}>{rowPath}</span>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Progress bar */}
             <div style={{ height: 6, borderRadius: 3, background: 'var(--ws-border)', overflow: 'hidden' }}>

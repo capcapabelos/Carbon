@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/node/graph/GraphToolbar.tsx — v2.1
+// components/workspace/tabs/lineage/graph/GraphToolbar.tsx — v2.1
 // Floating toolbar with Layout dropdown + Hide/Show links toggle.
 // Dark mode: all inline styles use var(--ws-*) tokens
 // ═══════════════════════════════════════════════════════════════════

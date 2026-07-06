@@ -57,11 +57,6 @@ import supabaseAdmin from '@/lib/db/client';
 import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
 import { from as copyFrom } from 'pg-copy-streams';
-import {
-  findOrphanCandidates,
-  rebirthOrphanInPlace,
-  deleteShadowDuplicate,
-} from '@/lib/datasets/orphan-rebirth';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
 import { ensurePrimaryKey, carryOverPrimaryKey } from '@/lib/schema/detectPrimaryKey';
 import { resolveDatasetRowSink, type DatasetRowSink } from '@/lib/lakehouse/write-router';
@@ -685,6 +680,12 @@ export class DatasetWriter {
   // tables land under the chosen catalog.schema. Null → the DB trigger
   // `warehouse_dataset_schema()` assigns the workspace's `main.default`.
   private warehouseSchemaId: string | null = null;
+  // Effective target schema for dataset identity/dedup: warehouseSchemaId, or
+  // the workspace's `main.default` when the source chose no destination.
+  // Resolved once (lazily), then cached. This is the `schema_id` half of the
+  // `(workspace, schema_id, name)` Warehouse coordinate that keys datasets.
+  private targetSchemaId: string | null = null;
+  private targetSchemaResolved = false;
   private datasetCache: Map<string, DatasetMeta> = new Map();
 
   constructor(
@@ -749,6 +750,48 @@ export class DatasetWriter {
     }
     this.workspaceId = owned.workspace_id as string;
     return this.workspaceId;
+  }
+
+  /**
+   * Resolves and caches the effective target schema for this writer's datasets:
+   *   1. `warehouseSchemaId` (the source's chosen catalog.schema), if set.
+   *   2. Otherwise the workspace's canonical `main.default` schema.
+   * Returns null only if `main.default` can't be resolved (it is seeded per
+   * workspace, so this should not happen); the caller then dedups by name alone
+   * and lets the DB trigger assign the default at insert time.
+   */
+  private async ensureTargetSchemaId(): Promise<string | null> {
+    if (this.targetSchemaResolved) return this.targetSchemaId;
+    this.targetSchemaResolved = true;
+
+    if (this.warehouseSchemaId) {
+      this.targetSchemaId = this.warehouseSchemaId;
+      return this.targetSchemaId;
+    }
+
+    const workspaceId = await this.ensureWorkspaceId();
+    const { data: mainCat } = await supabaseAdmin
+      .from('catalogs')
+      .select('id')
+      .eq('workspace_id', workspaceId)
+      .eq('name', 'main')
+      .maybeSingle();
+    if (mainCat?.id) {
+      const { data: defSchema } = await supabaseAdmin
+        .from('schemas')
+        .select('id')
+        .eq('catalog_id', mainCat.id as string)
+        .eq('name', 'default')
+        .maybeSingle();
+      this.targetSchemaId = (defSchema?.id as string) ?? null;
+    }
+    if (!this.targetSchemaId) {
+      workerLogger.warn(
+        { workspaceId, service: this.serviceType },
+        `⚠️ [DatasetWriter] Could not resolve main.default schema — dedup will fall back to name-only`,
+      );
+    }
+    return this.targetSchemaId;
   }
 
   // ============================================================================
@@ -1224,6 +1267,41 @@ export class DatasetWriter {
     return data.schema as ColumnSchema[];
   }
 
+  /**
+   * Adopt an existing dataset at the target Warehouse coordinate: re-point it
+   * to the current feeder (sync + credential) so future refreshes come from
+   * here, and let the normal row upsert refresh its data in place (same
+   * dataset_id → existing rows preserved). No folder move — the table lives in
+   * the Warehouse, not in Files. Returns + caches its meta. Shared by the
+   * lookup-hit path and the UNIQUE-conflict refetch path.
+   */
+  private async adoptCoordinate(
+    existing: { id: string; file_id: string | null; project_id: string | null; storage_backend: string | null },
+    datasetName: string,
+    contentType: 'table' | 'page' | 'file',
+    fileType: string,
+  ): Promise<DatasetMeta> {
+    const updates: Record<string, any> = { content_type: contentType };
+    if (this.syncFileId) updates.sync_file_id = this.syncFileId;
+    if (this.credentialId) updates.credential_id = this.credentialId;
+    await supabaseAdmin.from('datasets')
+      .update(updates)
+      .eq('id', existing.id).then(() => {});
+    if (existing.file_id) {
+      await supabaseAdmin.from('project_files')
+        .update({ type: fileType })
+        .eq('id', existing.file_id).then(() => {});
+    }
+    const meta: DatasetMeta = {
+      id: existing.id,
+      fileId: existing.file_id as string,
+      projectId: existing.project_id as string,
+      storageBackend: (existing.storage_backend || 'postgres') as DatasetMeta['storageBackend'],
+    };
+    this.datasetCache.set(datasetName, meta);
+    return meta;
+  }
+
   // ============================================================================
   // FIND OR CREATE DATASET
   //
@@ -1254,192 +1332,42 @@ export class DatasetWriter {
     const fileType = contentType === 'table' ? 'dataset' : contentType;
 
     // ──────────────────────────────────────────────────────────────────
-    // Capa 4 — Per-sync dataset isolation
+    // Warehouse-coordinate identity (post orphaned-paradigm retirement)
     //
-    // Lookup priority:
-    //   1. (user_id, sync_file_id, name)  ← strongest, only if syncFileId set
-    //   2. (user_id, credential_id, name) ← legacy, also doubles as orphan
-    //                                       adoption when syncFileId is set
-    //   3. (user_id, service, project, name) ← OAuth fallback (no credential)
+    // A synced table's identity is its Warehouse coordinate:
+    //     (workspace_id, schema_id, name)
+    // — NOT the source that fed it. So two syncs targeting the SAME
+    // catalog.schema with the same table name resolve to the SAME dataset
+    // (the second adopts + refreshes the first), while the same table in a
+    // DIFFERENT schema stays a distinct dataset. This replaces the old
+    // per-sync key + orphan rebirth/adoption: reconnecting a fresh source to
+    // feed an existing table now simply "syncs into the existing coordinate"
+    // (finds it, re-points ownership, refreshes its rows in place).
     //
-    // Why the orphan-adoption fallback: datasets created BEFORE this change
-    // have sync_file_id = NULL. The first sync that runs after the migration
-    // walks step 2, finds the orphan, and stamps sync_file_id on it (so the
-    // next run uses step 1 directly). Zero data loss, zero duplicates, zero
-    // backfill script needed.
+    // `targetSchemaId` is the source's chosen destination
+    // (warehouse_destination.schemaId) or the workspace's main.default.
     // ──────────────────────────────────────────────────────────────────
-    let existing: any = null;
-    let needsAdoption = false;
-    let didRebirth = false;
+    const workspaceId = await this.ensureWorkspaceId();
+    const targetSchemaId = await this.ensureTargetSchemaId();
 
-    if (this.syncFileId) {
-      // ── Step 1: strict per-sync lookup ──
-      const { data } = await supabaseAdmin.from('datasets')
-        .select('id, file_id, project_id, storage_backend, sync_file_id')
-        .eq('created_by', this.userId)
-        .eq('sync_file_id', this.syncFileId)
-        .eq('name', datasetName)
-        .maybeSingle();
-      existing = data;
-
-      // ── Step 1.5: SHADOW DUPLICATE DETECTION ──
-      // If step 1 found a match for this exact sync, an older orphaned
-      // dataset of the same logical identity may STILL exist as a left-over
-      // from a previous (broken) rebirth attempt. The current step 1 hit
-      // is then a "shadow duplicate" — the rebirth created a fresh row
-      // instead of refreshing the orphan.
-      //
-      // Recover by deleting the shadow (its dataset_rows are throwaway —
-      // the user's real data lives on the orphan) and reborning the orphan
-      // into the current sync. Subsequent sync passes hit step 1 cleanly
-      // because the orphan now carries this sync_file_id.
-      if (existing) {
-        const orphans = await findOrphanCandidates(
-          this.userId,
-          this.serviceType,
-          [datasetName],
-          { excludeSyncFileId: this.syncFileId },
-        );
-        const orphan = orphans.get(datasetName);
-        if (orphan) {
-          workerLogger.warn(
-            {
-              datasetName,
-              shadowId: existing.id,
-              shadowFileId: existing.file_id,
-              orphanId: orphan.id,
-              orphanFileId: orphan.file_id,
-            },
-            `🧹 [DatasetWriter] Shadow duplicate detected — cleaning up and reborning orphan`
-          );
-          await deleteShadowDuplicate(existing.id, existing.file_id);
-          await rebirthOrphanInPlace(orphan, {
-            newCredentialId: this.credentialId,
-            newSyncFileId: this.syncFileId,
-            newProjectId: this.projectId!,
-            newFolderId: this.folderId,
-            newServiceType: this.serviceType,
-            newFileType: fileType,
-          });
-          existing = {
-            id: orphan.id,
-            file_id: orphan.file_id,
-            project_id: this.projectId,
-            storage_backend: orphan.storage_backend || 'postgres',
-            sync_file_id: this.syncFileId,
-          };
-          didRebirth = true;
-        }
-      }
-
-      // ── Step 2 (only if step 1 missed): adopt an orphan from the same
-      //    credential that hasn't been claimed by any sync yet ──
-      if (!existing && this.credentialId) {
-        const { data: orphanRow } = await supabaseAdmin.from('datasets')
-          .select('id, file_id, project_id, storage_backend, sync_file_id')
-          .eq('created_by', this.userId)
-          .eq('credential_id', this.credentialId)
-          .eq('name', datasetName)
-          .is('sync_file_id', null)
-          .maybeSingle();
-        if (orphanRow) {
-          existing = orphanRow;
-          needsAdoption = true;
-        }
-      }
-
-      // ── Step 3 (only if steps 1+2 missed): REBIRTH ──
-      // The user reconnected the same source under a fresh credential and
-      // is now syncing the same logical table. Find the orphaned dataset
-      // by (user, service, name) and refresh it in place via the global
-      // utility. Identity key intentionally excludes credential_id —
-      // see lib/datasets/orphan-rebirth.ts for the detection rules.
-      if (!existing) {
-        const orphans = await findOrphanCandidates(
-          this.userId,
-          this.serviceType,
-          [datasetName],
-          { excludeSyncFileId: this.syncFileId },
-        );
-        const orphan = orphans.get(datasetName);
-        if (orphan) {
-          await rebirthOrphanInPlace(orphan, {
-            newCredentialId: this.credentialId,
-            newSyncFileId: this.syncFileId,
-            newProjectId: this.projectId!,
-            newFolderId: this.folderId,
-            newServiceType: this.serviceType,
-            newFileType: fileType,
-          });
-          existing = {
-            id: orphan.id,
-            file_id: orphan.file_id,
-            project_id: this.projectId,
-            storage_backend: orphan.storage_backend || 'postgres',
-            sync_file_id: this.syncFileId,
-          };
-          didRebirth = true;
-        }
-      }
-    } else if (this.credentialId) {
-      // Legacy DB-service path (no sync file)
-      const { data } = await supabaseAdmin.from('datasets')
-        .select('id, file_id, project_id, storage_backend, sync_file_id')
-        .eq('created_by', this.userId)
-        .eq('credential_id', this.credentialId)
-        .eq('name', datasetName)
-        .maybeSingle();
-      existing = data;
-    } else {
-      // OAuth path (no credential)
-      const { data } = await supabaseAdmin.from('datasets')
-        .select('id, file_id, project_id, storage_backend, sync_file_id')
-        .eq('created_by', this.userId)
-        .eq('service', this.serviceType)
-        .eq('name', datasetName)
-        .eq('project_id', this.projectId!)
-        .maybeSingle();
-      existing = data;
-    }
+    let lookup = supabaseAdmin.from('datasets')
+      .select('id, file_id, project_id, storage_backend, sync_file_id')
+      .eq('workspace_id', workspaceId)
+      .eq('name', datasetName);
+    lookup = targetSchemaId
+      ? lookup.eq('schema_id', targetSchemaId)
+      : lookup.is('schema_id', null);
+    // order+limit(1) (not maybeSingle): until the UNIQUE(workspace,schema_id,name)
+    // index lands (a later phase), a coordinate may still hold pre-existing
+    // duplicates; take the freshest and refresh it rather than erroring.
+    const { data: existingRows } = await lookup
+      .order('updated_at', { ascending: false })
+      .limit(1);
+    const existing = (existingRows && existingRows[0]) || null;
 
     if (existing) {
-      // Rebirth path already updated datasets + project_files + metadata
-      // via the global utility. Only the content_type backfill is left.
-      if (didRebirth) {
-        await supabaseAdmin.from('datasets')
-          .update({ content_type: contentType })
-          .eq('id', existing.id).then(() => {});
-      } else {
-        // Standard path (strict match or step 2 adoption).
-        const updates: Record<string, any> = { content_type: contentType };
-        if (needsAdoption && this.syncFileId) {
-          updates.sync_file_id = this.syncFileId;
-          workerLogger.info(
-            { datasetName, datasetId: existing.id, syncFileId: this.syncFileId },
-            `🪪 [DatasetWriter] Adopted orphan dataset → ${datasetName}`
-          );
-        }
-        await supabaseAdmin.from('datasets')
-          .update(updates)
-          .eq('id', existing.id).then(() => {});
-        await supabaseAdmin.from('project_files')
-          .update({ type: fileType })
-          .eq('id', existing.file_id).then(() => {});
-      }
-
-      const meta: DatasetMeta = {
-        id: existing.id,
-        fileId: existing.file_id,
-        // After rebirth the dataset belongs to the current project, not
-        // its original one (relevant for cross-project rebirths).
-        projectId: didRebirth ? this.projectId! : existing.project_id,
-        storageBackend: existing.storage_backend || 'postgres',
-      };
-      this.datasetCache.set(datasetName, meta);
-      return meta;
+      return this.adoptCoordinate(existing, datasetName, contentType, fileType);
     }
-
-    const workspaceId = await this.ensureWorkspaceId();
 
     // ── Create project_file ──
     const { data: file, error: fileErr } = await supabaseAdmin
@@ -1492,12 +1420,12 @@ export class DatasetWriter {
       column_count: seedCols.length,
       content_type: contentType,
       storage_backend: 'postgres', // Default — future: auto-select
-      // Warehouse placement: the source's chosen catalog.schema (resolved from
-      // the credential in ensureWorkspaceId above). NULL → the DB trigger
-      // `warehouse_dataset_schema()` assigns the workspace's `main.default`.
+      // Warehouse placement: the resolved target coordinate schema (same one
+      // the lookup above deduped by). NULL only if main.default couldn't be
+      // resolved → the DB trigger `warehouse_dataset_schema()` assigns it.
       // Non-null is respected verbatim by that trigger, and drives born-in-place
       // of the Iceberg namespace on the first native snapshot.
-      schema_id: this.warehouseSchemaId,
+      schema_id: targetSchemaId,
     };
     if (foreignKeys !== undefined) {
       insertPayload.foreign_keys = foreignKeys;
@@ -1510,8 +1438,32 @@ export class DatasetWriter {
       .single();
 
     if (dsErr) {
-      // Rollback file creation
+      // Rollback the just-created file.
       await supabaseAdmin.from('project_files').delete().eq('id', file!.id);
+      // Coordinate race: a concurrent writer created the same
+      // (workspace_id, schema_id, name) between our lookup and INSERT, and the
+      // partial UNIQUE (idx_datasets_source_coordinate) rejected ours. Refetch
+      // the winner and adopt it instead of failing the sync.
+      if ((dsErr as any).code === '23505') {
+        let refetch = supabaseAdmin.from('datasets')
+          .select('id, file_id, project_id, storage_backend, sync_file_id')
+          .eq('workspace_id', workspaceId)
+          .eq('name', datasetName);
+        refetch = targetSchemaId
+          ? refetch.eq('schema_id', targetSchemaId)
+          : refetch.is('schema_id', null);
+        const { data: winnerRows } = await refetch
+          .order('updated_at', { ascending: false })
+          .limit(1);
+        const winner = (winnerRows && winnerRows[0]) || null;
+        if (winner) {
+          workerLogger.info(
+            { datasetName, winnerId: winner.id, syncFileId: this.syncFileId },
+            `🤝 [DatasetWriter] Coordinate race — adopting concurrently-created ${datasetName}`,
+          );
+          return this.adoptCoordinate(winner, datasetName, contentType, fileType);
+        }
+      }
       throw new Error(`Dataset creation failed: ${dsErr.message}`);
     }
 

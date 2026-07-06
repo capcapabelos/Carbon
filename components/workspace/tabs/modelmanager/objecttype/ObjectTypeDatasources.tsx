@@ -5,11 +5,10 @@ import React, { useState, useEffect, useCallback } from 'react';
 import styles from './objecttype.module.css';
 import type { ObjectTypeData, PropertyData } from './ObjectTypeView';
 import DatasetPreview from './DatasetPreview';
-import FileBrowserModal, { type BrowsedItem } from '../FileBrowserModal';
+import WarehousePickerModal, { type WarehousePick } from '@/components/workspace/shared/WarehousePickerModal';
 import MapPrimaryKeyModal from './MapPrimaryKeyModal';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import { renderIconByName } from './IconColorPicker';
-import OrphanIndicator from '@/components/sources/OrphanIndicator';
 
 interface Props {
   objectType: ObjectTypeData;
@@ -26,13 +25,6 @@ interface LinkedDataset {
   dataset_name: string | null;
   source_service: string | null;
   priority: number;
-  /**
-   * Lifecycle state of the linked `datasets` row, joined in by /api/model.
-   * 'orphaned' means the original source was permanently disconnected and
-   * the dataset is now read-only — surface a warning indicator next to the
-   * row name so the user knows it can no longer be refreshed.
-   */
-  dataset_status?: string | null;
 }
 
 export default function ObjectTypeDatasources({ objectType, properties, userId, onDatasetLinked }: Props) {
@@ -66,15 +58,15 @@ export default function ObjectTypeDatasources({ objectType, properties, userId, 
   // After user picks a dataset from FileBrowser:
   // - If the OT already has datasets + PK → show MapPrimaryKeyModal
   // - Otherwise → link directly
-  const handleBrowseSelect = useCallback(async (items: BrowsedItem[]) => {
-    if (items.length === 0) { setShowBrowser(false); return; }
-    const item = items[0];
-    const dsId = item.sourceId || item.id;
-    const dsName = item.displayName || item.name;
+  const handleBrowseSelect = useCallback(async (picks: WarehousePick[]) => {
+    if (picks.length === 0) { setShowBrowser(false); return; }
+    const pick = picks[0];
+    const dsId = pick.datasetId;        // datasets.id — the facade key
+    const dsName = pick.displayName;
     setShowBrowser(false);
 
-    // Reject if this dataset is already linked (check both id and sourceId)
-    if (datasets.some(d => d.dataset_id === dsId || d.dataset_id === item.id || d.dataset_id === item.sourceId)) return;
+    // Already linked? (belt-and-suspenders — excluded leaves are non-selectable)
+    if (datasets.some(d => d.dataset_id === dsId)) return;
 
     // If OT already has at least one dataset and a PK, prompt for key column mapping
     if (hasPK && datasets.length > 0) {
@@ -84,7 +76,7 @@ export default function ObjectTypeDatasources({ objectType, properties, userId, 
 
     // Otherwise link directly (first dataset, no PK to map yet)
     await linkDataset(dsId, dsName, null);
-  }, [hasPK, datasets.length]);
+  }, [hasPK, datasets]);
 
   // Core link function
   const linkDataset = useCallback(async (datasetId: string, datasetName: string, keyColumn: string | null) => {
@@ -197,7 +189,6 @@ export default function ObjectTypeDatasources({ objectType, properties, userId, 
                 <div className={styles.dsInfo}>
                   <div className={styles.dsName} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     {ds.dataset_name || 'Dataset'}
-                    <OrphanIndicator orphaned={ds.dataset_status === 'orphaned'} size={12} />
                   </div>
                   <div className={styles.dsMeta}>
                     {ds.source_service || 'dataset'}
@@ -233,14 +224,12 @@ export default function ObjectTypeDatasources({ objectType, properties, userId, 
       </div>
 
       {showBrowser && (
-        <FileBrowserModal
-          userId={userId}
+        <WarehousePickerModal
           mode="single"
           title="Link a dataset"
           confirmLabel="Link dataset"
-          selectableTypes={['dataset', 'file']}
+          selectableTypes={['dataset']}
           excludeIds={datasets.map(d => d.dataset_id)}
-          blockNonOntologyDatasets
           onConfirm={handleBrowseSelect}
           onClose={() => setShowBrowser(false)}
         />

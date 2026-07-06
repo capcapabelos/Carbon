@@ -92,20 +92,44 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { data, error } = await supabase
+    // Explicit find-then-write instead of a DB-level upsert: `user_credentials`
+    // no longer carries a UNIQUE(created_by, service_type, credential_type)
+    // constraint (Data Gateway sources need several rows per service_type),
+    // so "one credential per (service, credential_type)" for this legacy
+    // canvas CRUD is now an application-level invariant enforced here,
+    // ordered by most-recently-updated in case of pre-existing duplicates.
+    const { data: existing } = await supabase
       .from('user_credentials')
-      .upsert({
-        workspace_id: workspaceId,
-        created_by: userId,
-        service_type: serviceType,
-        credential_type: credentialType,
-        encrypted_data: credentials,
-        updated_at: new Date().toISOString(),
-      }, {
-        onConflict: 'created_by,service_type,credential_type',
-      })
-      .select('id, service_type, credential_type, created_at, updated_at')
-      .single();
+      .select('id')
+      .eq('created_by', userId)
+      .eq('service_type', serviceType)
+      .eq('credential_type', credentialType)
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    const { data, error } = existing
+      ? await supabase
+          .from('user_credentials')
+          .update({
+            encrypted_data: credentials,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', existing.id)
+          .select('id, service_type, credential_type, created_at, updated_at')
+          .single()
+      : await supabase
+          .from('user_credentials')
+          .insert({
+            workspace_id: workspaceId,
+            created_by: userId,
+            service_type: serviceType,
+            credential_type: credentialType,
+            encrypted_data: credentials,
+            updated_at: new Date().toISOString(),
+          })
+          .select('id, service_type, credential_type, created_at, updated_at')
+          .single();
 
     if (error) {
       throw error;

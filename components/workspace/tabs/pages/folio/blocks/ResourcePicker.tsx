@@ -17,7 +17,7 @@ import React, { useState, useCallback, useEffect, useRef } from 'react';
 import styles from './resourcePicker.module.css';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
-import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
+import LineageIcon from '@/components/workspace/shared/LineageIcon';
 
 // ============================================================================
 // TYPES
@@ -69,7 +69,7 @@ const RP_ICONS: Record<string, { bp: string; color: string }> = {
 };
 
 function TypeIcon({ type, size = 18 }: { type: string; size?: number }) {
-  if (type === 'graph') return <CanvasIcon size={size} />;
+  if (type === 'graph') return <LineageIcon size={size} />;
   const cfg = RP_ICONS[type] || { bp: 'document', color: '#78909C' };
   return <>{renderIconByName(cfg.bp, size, cfg.color)}</>;
 }

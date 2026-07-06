@@ -11,7 +11,6 @@ import { STATUS_DEFS, findStatusDef, StatusBadge, ObjectTypeStatusIcon } from '.
 import DarkTooltip from '../../../shared/DarkTooltip';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
-import OrphanIndicator from '@/components/sources/OrphanIndicator';
 
 // ═══════════════════════════════════════════════════
 // PROPS
@@ -535,7 +534,6 @@ export default function ObjectTypeOverview({
               <span className={styles.ovMetaValue} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 {renderDatasetIcon(14)}
                 {objectType.dataset_name}
-                <OrphanIndicator orphaned={objectType.source_dataset_status === 'orphaned'} size={12} />
               </span>
             </div>
           )}

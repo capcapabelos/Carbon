@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/node/graph/ColorEditorPanel.tsx
+// components/workspace/tabs/lineage/graph/ColorEditorPanel.tsx
 // Full color editor — name + SV square + hue slider + hex/RGB inputs
 // + preset palette. Used to create a new color group or edit an
 // existing one, in place of the simple swatch popover.

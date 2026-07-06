@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/node/graph/AddObjectsModal.tsx
+// components/workspace/tabs/lineage/graph/AddObjectsModal.tsx
 // Node-style "Add objects" modal
 //
 // Left panel:  Object types with checkbox + count + bar indicator

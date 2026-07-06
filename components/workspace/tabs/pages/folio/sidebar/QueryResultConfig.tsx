@@ -1,10 +1,14 @@
 'use client';
-import React, { useState, useEffect } from 'react';
-import { useUser } from '@clerk/nextjs';
+import React, { useState } from 'react';
+import WarehousePickerModal, {
+  type WarehousePick,
+} from '@/components/workspace/shared/WarehousePickerModal';
 import styles from './sidebar.module.css';
 
 export interface QueryResultSettings {
+  /** datasets.id — the Warehouse facade key the block reads by. */
   datasetId: string;
+  /** Qualified `catalog.schema.table` for display (falls back to name). */
   datasetName: string;
   maxRows: number;
   autoRefresh: boolean;
@@ -16,15 +20,8 @@ interface QueryResultConfigProps {
   onChange: (settings: QueryResultSettings) => void;
 }
 
-interface DatasetOption {
-  id: string;
-  name: string;
-}
-
 export default function QueryResultConfig({ settings, onChange }: QueryResultConfigProps) {
-  const { user } = useUser();
-  const [datasets, setDatasets] = useState<DatasetOption[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const current: QueryResultSettings = {
     datasetId: settings?.datasetId || '',
@@ -38,46 +35,42 @@ export default function QueryResultConfig({ settings, onChange }: QueryResultCon
     onChange({ ...current, ...patch });
   };
 
-  // Fetch user's datasets
-  useEffect(() => {
-    if (!user?.id) return;
-    setLoading(true);
-    fetch(`/api/omni-search?userId=${user.id}&q=.&limit=20`)
-      .then(res => res.json())
-      .then(data => {
-        const files = (data.files || []).filter((f: any) => f.type === 'dataset');
-        setDatasets(files.map((f: any) => ({ id: f.id, name: f.name })));
-      })
-      .catch(err => console.error('[QueryResultConfig] Error fetching datasets:', err))
-      .finally(() => setLoading(false));
-  }, [user?.id]);
+  // Warehouse pick → store the real datasets.id (facade key) + the qualified
+  // `catalog.schema.table` for display. Replaces the legacy omni-search picker
+  // which addressed by project_files.id (Files-plane).
+  const handlePick = (picks: WarehousePick[]) => {
+    const p = picks[0];
+    if (p) update({ datasetId: p.datasetId, datasetName: p.qualifiedName || p.displayName });
+    setPickerOpen(false);
+  };
 
   return (
     <div className={styles.configGroup}>
-      {/* Dataset Picker */}
+      {/* Dataset Picker — Warehouse (catalog.schema.table → datasetId) */}
       <div className={styles.field}>
         <label className={styles.label}>Dataset</label>
-        {loading ? (
-          <div style={{ fontSize: 12, color: 'var(--ws-text-tertiary)', padding: '8px 0' }}>Loading datasets…</div>
-        ) : (
-          <select
-            className={styles.select}
-            value={current.datasetId}
-            onChange={(e) => {
-              const ds = datasets.find(d => d.id === e.target.value);
-              update({
-                datasetId: e.target.value,
-                datasetName: ds?.name || '',
-              });
-            }}
-          >
-            <option value="">— Select a dataset —</option>
-            {datasets.map(ds => (
-              <option key={ds.id} value={ds.id}>{ds.name}</option>
-            ))}
-          </select>
-        )}
+        <button
+          type="button"
+          className={styles.select}
+          style={{ textAlign: 'left', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+          onClick={() => setPickerOpen(true)}
+          title={current.datasetName || 'Select a dataset from the Data lake'}
+        >
+          {current.datasetId
+            ? current.datasetName || 'Dataset'
+            : 'Select dataset from the Data lake'}
+        </button>
       </div>
+
+      {pickerOpen && (
+        <WarehousePickerModal
+          mode="single"
+          title="Select a dataset for this block"
+          selectableTypes={['dataset']}
+          onConfirm={handlePick}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
 
       {/* Max Rows */}
       <div className={styles.field}>

@@ -641,7 +641,7 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
         const display = schema ? `"${schema}"."${table}"` : table;
         ws.navigateTo({
           type: 'graph',
-          label: 'Canvas',
+          label: 'Lineage',
           deepState: {
             graphData: {
               name: `Explore: ${display}`,

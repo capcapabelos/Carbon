@@ -11,7 +11,6 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useWorkspace, type TabType } from './WorkspaceShell';
 import { Search } from 'lucide-react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
-import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import { FileTypeIcon } from '@/components/workspace/tabs/projects/FileTypeIcon';
 
 // ═══════════════════════════════════════════════════════════════════
@@ -502,19 +501,6 @@ export default function GlobalSearchModal({ open, onClose }: { open: boolean; on
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 13, fontWeight: 500, color: t.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 6 }}>
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.name}</span>
-                        {/* Orphan badge — only fires for dataset/sync file rows
-                            whose project_files.metadata.orphaned is true. The
-                            shared component returns null otherwise so the
-                            other categories (apps, object types, etc.) stay
-                            cost-free. */}
-                        <OrphanIndicator
-                          orphaned={
-                            item.category === 'file' &&
-                            (item.path === 'dataset' || item.path === 'sync') &&
-                            item.metadata?.orphaned === true
-                          }
-                          size={11}
-                        />
                         {item.subtitle && item.badge !== 'Pages' && <span style={{ fontWeight: 400, marginLeft: 6, fontSize: 11, color: t.textTertiary }}>{item.subtitle}</span>}
                       </div>
                       {/* Page content snippet — rendered as a second line with

@@ -81,4 +81,29 @@ export async function apply(ctx: WriteContext): Promise<WriteResult> {
   return { rowsWritten, rowsSkipped: 0, rowsPreserved: 0 };
 }
 
-export const appendAlwaysStrategy: WriteStrategy = { apply };
+/**
+ * 2d.2 replace-first compute: the same `__source__ → __final__` projection as
+ * `apply`, but emitting one `data jsonb` per row (no INSERT, no row_index, no
+ * target read, no delta — a native output is full-rebuild). append_always adds
+ * no dedup, so this is the plain projection. Only invoked on an EMPTY target
+ * (first deploy), where an append degenerates to a replace.
+ */
+export function computeReplaceSql(ctx: WriteContext): { sql: string; params: unknown[] } {
+  const { sourceDatasetId, sourceTable, upstreamSchema, output } = ctx;
+  const sourceProjections = upstreamSchema.map((c) => sourceProjection(c)).join(',\n    ');
+  const outputProjections = buildOutputProjection(upstreamSchema, output);
+  const sql =
+    `WITH __source__ AS (\n` +
+    `  SELECT\n    ${sourceProjections}\n` +
+    `  FROM ${sourceTable}\n` +
+    `  WHERE dataset_id = $1\n` +
+    `),\n` +
+    `__final__ AS (\n` +
+    `  SELECT\n    ${outputProjections}\n` +
+    `  FROM __source__\n` +
+    `)\n` +
+    `SELECT to_jsonb(__final__.*) AS data FROM __final__`;
+  return { sql, params: [sourceDatasetId] };
+}
+
+export const appendAlwaysStrategy: WriteStrategy = { apply, computeReplaceSql };

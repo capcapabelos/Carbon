@@ -31,13 +31,6 @@ export interface ObjectTypeData {
   status: string;
   dataset_id?: string;
   dataset_name?: string;
-  /**
-   * Lifecycle state of the primary source dataset (datasets.status),
-   * resolved by /api/model when objectTypeId is present. 'orphaned' means
-   * the original source has been permanently disconnected — surface a
-   * warning indicator next to the dataset name in the overview.
-   */
-  source_dataset_status?: string | null;
   source_service?: string;
   primary_key_column?: string;
   title_column?: string;
@@ -259,11 +252,10 @@ export default function ObjectTypeView({ objectTypeId, userId, onBack, initialOb
 
   // ── Cross-tab refetch on dataset rebirth ──
   // SourceDetailView dispatches `node:dataset-rebirth` after a successful
-  // sync run that refreshed an orphaned dataset. We pull a fresh copy of
-  // the object type so the linked dataset rows + the primary source dataset
-  // both shed their orphan badge in real-time, without forcing the user to
-  // re-navigate. The /api/model endpoint runs the canonical orphan enricher
-  // so the badge state is always coherent across tabs.
+  // sync run that refreshed a dataset. We pull a fresh copy of the object
+  // type so the linked dataset rows + the primary source dataset both
+  // reflect the new state in real-time, without forcing the user to
+  // re-navigate.
   useEffect(() => {
     const handler = () => { loadData(false); };
     window.addEventListener('node:dataset-rebirth', handler);

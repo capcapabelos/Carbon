@@ -32,11 +32,13 @@ import type { ReadMode } from '@/lib/pipelines/readMode';
 import { watermarkLowerBound, windowAllowsDelta } from '@/lib/pipelines/incremental';
 import { resolveStrategy } from './dataset-write-strategies';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
+import { writeOutputToTrident } from '@/lib/pipelines/native-output-write';
 import { lockDatasetForWrite } from '@/lib/pipelines/dataset-build-lock';
 import { resolvePipelineSource } from '@/lib/pipelines/source-resolver';
 import { mergeUpstreamProvenance } from '@/lib/lakehouse/item-consumption';
-import type { WriteResult } from './dataset-write-strategies/types';
+import type { WriteResult, WriteContext } from './dataset-write-strategies/types';
 import { validatePkColumns } from './dataset-write-strategies/pk-validation';
+import { WriteModeConfigError } from './dataset-write-strategies/errors';
 import { assertWorkspaceMatch } from './workspace-guards';
 import { reconcileDatasetSchema } from './schema-reconcile';
 import { runExpectations } from './expectations';
@@ -70,6 +72,10 @@ export interface DatasetOutputNodeSpec {
    *  expectation throws (rolling the output back). Empty / missing →
    *  no checks. See `lib/pipelines/dataExpectations.ts`. */
   expectations?: DataExpectation[];
+  /** Chosen Warehouse destination schema (catalog.schema coordinate) this
+   *  output lands under → stamped on `datasets.schema_id`. Null / missing →
+   *  the `datasets_derive_schema` trigger assigns the workspace's main.default. */
+  warehouseSchemaId?: string | null;
 }
 
 export interface MaterialiseDatasetOutputInput {
@@ -225,6 +231,17 @@ export async function materialiseDatasetOutput(
     if (!stillThere) producedDatasetId = null;
   }
   if (!producedDatasetId) {
+    // A NEW output dataset MUST declare where it lives in the Warehouse. No
+    // location set → fail the build for THIS output (tracked as a config-tier
+    // error the deploy panel surfaces with a "Select location" CTA) instead of
+    // silently defaulting to main.default. Re-deploys reuse the existing
+    // dataset's schema_id, so they never hit this path.
+    if (!output.warehouseSchemaId) {
+      throw new WriteModeConfigError(
+        'missing_warehouse_location',
+        `Output "${output.name}": no Warehouse location set. Open "Select location" and choose a catalog and schema where this dataset should live before deploying.`,
+      );
+    }
     producedDatasetId = await createOutputDataset(
       client, workspaceId, pipelineProjectId, sourceDataset, output, outputSchema, deployedBy,
       outputParentId,
@@ -330,26 +347,66 @@ export async function materialiseDatasetOutput(
   // ── Write seam — pipeline.output surface ──
   // Route the strategy's write through resolveDatasetRowSink so the pipeline output
   // is seam-covered + flippable. defaultMode=pg → sink.run() takes postgres() today.
-  // The iceberg arm for the deploy strategies (computeRows + facade.write) is 2d.3
-  // work (they are merge/append = Tier B); a flip resolves iceberg with no iceberg
-  // executor here → fail-loud (write-router), which is safe under defaultMode=pg.
+  // 2d.2 (replace-first): the iceberg arm materialises the output natively (R2 +
+  // Iceberg snapshot + PG metadata via facade.write) for the REPLACE-safe case
+  // only — a first deploy (empty target) with a replace/append strategy. Delta,
+  // append_new, and re-deploys with prior rows are merge/append-preservante =
+  // Tier B (2d.3) and fail loud (never a silent wrong write). All inert under
+  // defaultMode=pg until this dataset is flipped to iceberg_native (canary).
+  const strategyCtx: WriteContext = {
+    client,
+    targetDatasetId: producedDatasetId,
+    sourceDatasetId: output.sourceDatasetId,
+    sourceTable,
+    primaryKeys,
+    transactionId,
+    upstreamSchema,
+    outputSchema,
+    output,
+    sourceDelta,
+  };
   const sink = await resolveDatasetRowSink('pipeline.output', producedDatasetId, {
     workspaceId,
   });
-  const writeResult = await sink.run({
-    postgres: () =>
-      strategy.apply({
-        client,
-        targetDatasetId: producedDatasetId,
-        sourceDatasetId: output.sourceDatasetId,
-        sourceTable,
-        primaryKeys,
-        transactionId,
-        upstreamSchema,
-        outputSchema,
-        output,
-        sourceDelta,
-      }),
+  const writeResult = await sink.run<WriteResult>({
+    postgres: () => strategy.apply(strategyCtx),
+    iceberg: async (): Promise<WriteResult> => {
+      if (sourceDelta) {
+        throw new Error(
+          '[pipeline.output] native delta write not supported yet (full-rebuild-first) — ' +
+            'pin this dataset to pg or re-deploy in snapshot mode.',
+        );
+      }
+      const compute = strategy.computeReplaceSql?.(strategyCtx);
+      // Tier-B gate: a strategy with no replace-safe compute (append_new), OR a
+      // re-deploy whose target already holds rows (merge/append-preservante needs
+      // a target-read by the facade), is 2d.3. Probe the target row count.
+      // NB: reads dataset_rows — valid during the canary window (the flip doc
+      // mandates NOT draining dataset_rows until sustained parity, so it mirrors
+      // the native snapshot's row count). Revisit when Fase 5 drains it.
+      const priorRes = await client.query<{ n: string }>(
+        `SELECT count(*)::text AS n FROM dataset_rows WHERE dataset_id = $1`,
+        [producedDatasetId],
+      );
+      const hasPriorRows = parseInt(priorRes.rows[0]?.n ?? '0', 10) > 0;
+      if (!compute || hasPriorRows) {
+        throw new Error(
+          `[pipeline.output] write mode "${effectiveWriteMode}" native ` +
+            `${hasPriorRows ? 'with prior rows (merge/append-preservante)' : '(anti-join / merge)'} ` +
+            'is Tier B — deferred to 2d.3. Pin this dataset to pg.',
+        );
+      }
+      const rowsWritten = await writeOutputToTrident(client, {
+        datasetId: producedDatasetId,
+        workspaceId,
+        computeSql: compute.sql,
+        params: compute.params,
+        columns: outputSchema,
+        writeMode: 'replace',
+        sourceRefs: [{ datasetId: output.sourceDatasetId }],
+      });
+      return { rowsWritten, rowsSkipped: 0, rowsPreserved: 0 };
+    },
   });
   const durationMs = Math.round(performance.now() - t0);
 
@@ -597,6 +654,10 @@ export interface DatasetArtifactInput {
   service: string;
   metadata: Record<string, unknown>;
   schema: SchemaColumn[];
+  /** Warehouse coordinate to stamp on `datasets.schema_id`. When null /
+   *  omitted the row inserts with NULL schema_id and the
+   *  `datasets_derive_schema` trigger falls back to main.default. */
+  schemaId?: string | null;
 }
 
 /** Create the project_files satellite + datasets row for a produced
@@ -619,10 +680,10 @@ export async function createDatasetArtifact(
   const dsRes = await client.query<{ id: string }>(
     `INSERT INTO datasets
        (id, workspace_id, created_by, project_id, file_id, service,
-        name, display_name, schema, column_count, status)
-     VALUES (COALESCE($1, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $7, $8, $9, 'active')
+        name, display_name, schema, column_count, status, schema_id)
+     VALUES (COALESCE($1, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $7, $8, $9, 'active', $10)
      RETURNING id`,
-    [input.id ?? null, input.workspaceId, input.createdBy, input.projectId, fileId, input.service, input.name, JSON.stringify(input.schema), input.schema.length],
+    [input.id ?? null, input.workspaceId, input.createdBy, input.projectId, fileId, input.service, input.name, JSON.stringify(input.schema), input.schema.length, input.schemaId ?? null],
   );
   return { datasetId: dsRes.rows[0].id, fileId };
 }
@@ -637,31 +698,24 @@ async function createOutputDataset(
   deployedBy: string,
   outputParentId: string | null | undefined,
 ): Promise<string> {
-  // Three-tier parent + project resolution. The `project_id` MUST
-  // match the parent folder's project — otherwise the Files tab
-  // (which filters by project_id + parent_id) silently hides the
-  // row, even though it exists in BD and shows up in the Datasets
-  // tab (which only filters by project_id).
-  //   undefined → legacy default: parent = source dataset's parent,
-  //               project = source's project (outputs land next to
-  //               the dataset they were derived from).
-  //   uuid      → user picked a folder → parent = that folder,
-  //               project = pipeline's project (the folder was
-  //               validated against pipeline.project_id upstream).
-  //   null      → folder gone since the user picked it → parent
-  //               = project root, project = pipeline's project.
+  // Warehouse-paradigm placement. An output's canonical home is its Warehouse
+  // coordinate (`datasets.schema_id` → main.default, assigned by the
+  // `datasets_derive_schema` trigger — decoupled from projects). The
+  // project_files satellite is only a thin Files pointer, so it is owned by the
+  // PIPELINE that produced the output, NEVER dumped "next to the source dataset"
+  // (the retired legacy default route). `project_id` MUST match the parent
+  // folder's project or the Files tab hides the row.
+  //   string           → user picked a folder → parent = that folder, project =
+  //                       pipeline's project (validated against pipeline.project_id).
+  //   undefined / null → no folder picked (or the picked one is gone) → the
+  //                       pipeline's project ROOT. Matches the model-node
+  //                       materialiser (which already lands at pipelineProjectId/root).
   let parentId: string | null;
-  let projectId: string;
-  if (outputParentId === undefined) {
-    const sourceFileRes = await client.query<{ parent_id: string | null }>(
-      `SELECT parent_id FROM project_files WHERE id = $1`,
-      [source.file_id],
-    );
-    parentId = sourceFileRes.rows[0]?.parent_id ?? null;
-    projectId = source.project_id;
-  } else {
+  const projectId: string = pipelineProjectId;
+  if (typeof outputParentId === 'string') {
     parentId = outputParentId;
-    projectId = pipelineProjectId;
+  } else {
+    parentId = null;
   }
 
   console.log('[PipelineDeploy] createOutputDataset:', {
@@ -693,6 +747,10 @@ async function createOutputDataset(
       ...(provenance ? { provenance } : {}),
     },
     schema: outputSchema,
+    // Warehouse coordinate the user picked in "Select location" (or null →
+    // the trigger assigns main.default). This is the output's home in the
+    // Warehouse, independent of the Files satellite placement above.
+    schemaId: output.warehouseSchemaId ?? null,
   });
   return datasetId;
 }

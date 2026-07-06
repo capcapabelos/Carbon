@@ -1132,6 +1132,7 @@ const CONFIG_ERROR_LABEL: Record<string, string> = {
   missing_primary_keys:         'Pick a primary key',
   pk_column_not_in_projection:  'Primary key column missing',
   primary_key_column_changed:   'Primary key changed',
+  missing_warehouse_location:   'Select a Warehouse location',
 };
 
 // ── Expectation chips (data-expectation enforcement results) ──────

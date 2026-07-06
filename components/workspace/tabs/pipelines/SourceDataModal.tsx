@@ -534,9 +534,6 @@ function AboutPanel({
 }
 
 function StatusPill({ status, syncActive }: { status: string | null; syncActive: boolean }) {
-  if (status === 'orphaned') {
-    return <span className={`${styles.statusPill} ${styles.statusOrphan}`}>Orphaned</span>;
-  }
   if (status === 'syncing' || syncActive) {
     return <span className={`${styles.statusPill} ${styles.statusSyncing}`}>Syncing</span>;
   }

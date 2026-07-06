@@ -29,7 +29,12 @@ export type WriteModeConfigErrorCode =
    *  Historical objects would be orphaned from the new identity, so
    *  the deploy fails fast and the user is asked to either revert
    *  the pick or switch to snapshot_replace. */
-  | 'primary_key_column_changed';
+  | 'primary_key_column_changed'
+  /** Dataset output — a NEW output dataset was deployed with no Warehouse
+   *  location set ("Select location"). The build fails for that output
+   *  instead of silently defaulting to main.default, so the user decides
+   *  the catalog.schema the dataset lives under. */
+  | 'missing_warehouse_location';
 
 export class WriteModeConfigError extends Error {
   override readonly name = 'WriteModeConfigError';

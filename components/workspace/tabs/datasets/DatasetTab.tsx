@@ -33,7 +33,6 @@ import RowEditPanel from './RowEditPanel';
 import ColumnEditPanel from './ColumnEditPanel';
 import DatasetContextMenu from './DatasetContextMenu';
 import DropConfirmDialog from './DropConfirmDialog';
-import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import { BacklinksButton } from '@/components/workspace/shared/BacklinksButton';
 import s from './datasets.module.css';
 import AppTopBar from '@/components/workspace/shared/AppTopBar';
@@ -167,12 +166,6 @@ function Sidebar({ datasets, selected, search, loading, onSelect, onSearchChange
                   {renderIconByName('refresh', 10, '#d9822b')}
                 </span>
               )}
-              <OrphanIndicator
-                orphaned={ds.status === 'orphaned'}
-                size={11}
-                className={s.syncBadge}
-                title="Orphaned — source has been removed."
-              />
               {ds.status === 'syncing' && <span className={s.liveDot} />}
               <span className={s.itemDots} onClick={e => { e.stopPropagation(); setDsMenu({ x: e.clientX, y: e.clientY, ds }); }}>⋮</span>
             </button>
@@ -920,10 +913,8 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
 
   // ── Cross-tab refetch on dataset rebirth ──
   // SourceDetailView dispatches `node:dataset-rebirth` after a successful
-  // sync run that refreshed an orphaned dataset. We refresh the sidebar
-  // list so the orphan badge disappears in real-time without requiring
-  // a manual reload. The /api/datasets endpoint runs the canonical orphan
-  // enricher, so the new state is always coherent.
+  // sync run that refreshed a dataset. We refresh the sidebar list so the
+  // new state shows in real-time without requiring a manual reload.
   useEffect(() => {
     const handler = () => { fetchDatasets(); };
     window.addEventListener('node:dataset-rebirth', handler);

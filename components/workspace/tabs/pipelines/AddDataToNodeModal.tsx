@@ -12,6 +12,7 @@ import {
 } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import integrationsStyles from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import ConnectionDetailsStep from '@/components/sources/newsource/ConnectionDetailsStep';
+import WarehouseDestinationCard, { type WarehouseDestination } from '@/components/sources/newsource/WarehouseDestinationCard';
 import ExploreSource, { type SourceResource } from '@/components/sources/explore/ExploreSource';
 import styles from './addDataToNodeModal.module.css';
 import type { PipelineRow } from './PipelinesTab';
@@ -129,6 +130,11 @@ export default function AddDataToNodeModal({
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(initialIntegrationId ?? null);
   const [credentials, setCredentials] = useState<Record<string, any>>(initialCredentials ?? {});
+  // Warehouse destination (catalog + schema) where the synced tables land —
+  // persisted to credential.metadata.warehouse_destination at connect so the
+  // DatasetWriter stamps datasets.schema_id. Mirrors the new-source wizard so
+  // "Import data to Node" is warehouse-addressed, not defaulted to main.default.
+  const [warehouseDestination, setWarehouseDestination] = useState<WarehouseDestination | null>(null);
 
   // ── Explore-view state ────────────────────────────────
   const [credentialId, setCredentialId] = useState<string | null>(initialCredentialId ?? null);
@@ -254,6 +260,14 @@ export default function AddDataToNodeModal({
             credentials,
             sourceName,
             projectId: pipeline.project_id,
+            // Warehouse destination (catalog + schema) → the connect endpoint
+            // stamps credential.metadata.warehouse_destination so synced tables
+            // land under the chosen coordinate. Null → DatasetWriter falls back
+            // to main.default.
+            warehouseCatalogId: warehouseDestination?.catalogId || null,
+            warehouseSchemaId: warehouseDestination?.schemaId || null,
+            warehouseCatalogName: warehouseDestination?.catalogName || null,
+            warehouseSchemaName: warehouseDestination?.schemaName || null,
             // The connect endpoint creates the source file at the project
             // root when parentFolderId/folderPath are absent.
           }),
@@ -563,6 +577,17 @@ export default function AddDataToNodeModal({
                   onCredentialChange={handleCredentialChange}
                   userId={userId}
                 />
+                {/* Warehouse destination — where the synced tables land
+                    (catalog.schema). Only on a fresh connect; on a revisit the
+                    credential already carries its destination. */}
+                {!credentialId && (
+                  <div style={{ marginTop: 16 }}>
+                    <WarehouseDestinationCard
+                      value={warehouseDestination}
+                      onChange={setWarehouseDestination}
+                    />
+                  </div>
+                )}
               </div>
             </div>
 
@@ -576,9 +601,15 @@ export default function AddDataToNodeModal({
                 <span>Exit configuration</span>
               </button>
               <span className={styles.footerSpacer} />
+              {!credentialId && !(warehouseDestination?.catalogId && warehouseDestination?.schemaId) && (
+                <span className={styles.footerHint} style={{ marginRight: 12 }}>
+                  Pick a Warehouse destination to continue
+                </span>
+              )}
               <button
                 type="button"
-                className={styles.confirmBtn}
+                className={`${styles.confirmBtn} ${!credentialId && !(warehouseDestination?.catalogId && warehouseDestination?.schemaId) ? styles.confirmBtnDisabled : ''}`}
+                disabled={!credentialId && !(warehouseDestination?.catalogId && warehouseDestination?.schemaId)}
                 onClick={handleExploreAndCreate}
               >
                 <ChevronsRight size={13} />

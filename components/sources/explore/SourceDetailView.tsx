@@ -43,7 +43,6 @@ import WebhooksTab from './WebhooksTab';
 import { sourceSupportsCdc } from '@/lib/cdc/source-profiles';
 import { DatasetDetailView } from './actions';
 import type { DatasetInfo } from './actions';
-import OrphanIndicator from '@/components/sources/OrphanIndicator';
 
 // ============================================================================
 // CONSTANTS
@@ -228,6 +227,15 @@ export default function SourceDetailView({
     folderName?: string;
     projectName?: string;
   } | null>(null);
+
+  // Warehouse destination coordinate (catalog.schema) this source's synced
+  // datasets land in — resolved from /api/projects?scope=source_by_credential.
+  // Drives the BuildView Jobs rows, showing the Warehouse route instead of the
+  // legacy project/files folder path.
+  const [warehouseDest, setWarehouseDest] = useState<{ catalogName: string | null; schemaName: string | null } | null>(null);
+  const warehousePath = warehouseDest?.catalogName && warehouseDest?.schemaName
+    ? `${warehouseDest.catalogName}.${warehouseDest.schemaName}`
+    : null;
 
   // Update output folder — persist to credential metadata or api_connections
   const handleOutputFolderChange = useCallback(async (folder: { projectId: string; folderId: string; folderPath: string; folderName?: string; projectName?: string }) => {
@@ -631,6 +639,12 @@ export default function SourceDetailView({
         );
         if (srcResp.ok && !cancelled) {
           const data = await srcResp.json();
+          if (data.warehouseDestination) {
+            setWarehouseDest({
+              catalogName: data.warehouseDestination.catalogName ?? null,
+              schemaName: data.warehouseDestination.schemaName ?? null,
+            });
+          }
           if (data.source) {
             const meta = data.source.metadata || {};
             setSourceFileMetadata(meta);
@@ -787,48 +801,12 @@ export default function SourceDetailView({
     catch { /* keep prior list */ }
   }, []);
 
-  // ── Dataset orphan flags by name ──
-  // Map of dataset.name → status === 'orphaned'. Lets the Overview "Batch
-  // syncs" table render the OrphanIndicator next to the dataset column.
-  // Filtered by SERVICE (not credential) so the check survives rebirth —
-  // a reborn dataset has a fresh credential_id but the same service+name.
-  // The /api/datasets endpoint runs enrichDatasetsWithOrphanFlag on every
-  // response so the flag is self-healing even if the disconnect path
-  // failed to write `status` for any reason.
-  const [datasetOrphanByName, setDatasetOrphanByName] = useState<Map<string, boolean>>(new Map());
-
-  const refreshDatasetOrphanFlags = useCallback(async () => {
-    if (!userId) return;
-    const service = integration.id;
-    if (!service) return;
-    try {
-      const resp = await fetch(
-        `/api/datasets?service=${encodeURIComponent(service)}&limit=500`
-      );
-      if (!resp.ok) return;
-      const data = await resp.json();
-      const next = new Map<string, boolean>();
-      for (const d of (data?.datasets ?? []) as Array<{ name?: string; status?: string }>) {
-        if (d?.name) next.set(d.name, d.status === 'orphaned');
-      }
-      setDatasetOrphanByName(next);
-    } catch {
-      // Silent — the indicator just won't show. The data is correct
-      // anywhere else in the app where the enricher already runs.
-    }
-  }, [userId, integration.id]);
-
-  // Initial load + refetch whenever the syncs list changes (e.g. after a
-  // sync run completes) or when another tab dispatches the rebirth event.
+  // Refetch the sync files list when another tab dispatches the rebirth event.
   useEffect(() => {
-    refreshDatasetOrphanFlags();
-  }, [refreshDatasetOrphanFlags, existingSyncFiles]);
-
-  useEffect(() => {
-    const handler = () => { refreshDatasetOrphanFlags(); refreshSyncFiles(); };
+    const handler = () => { refreshSyncFiles(); };
     window.addEventListener('node:dataset-rebirth', handler);
     return () => window.removeEventListener('node:dataset-rebirth', handler);
-  }, [refreshDatasetOrphanFlags, refreshSyncFiles]);
+  }, [refreshSyncFiles]);
 
   // ============================================================================
   // REFRESH RESOURCES
@@ -1089,9 +1067,9 @@ export default function SourceDetailView({
     if (success) {
       onSyncComplete?.();
       // Broadcast: any other view that displays datasets (ObjectTypeView,
-      // DatasetTab, DatasetDetailView, etc.) should refetch so the orphan
-      // badge clears in place when a sync rebirths an orphaned dataset.
-      // Listening side is decoupled — each view subscribes individually.
+      // DatasetTab, DatasetDetailView, etc.) should refetch to reflect the
+      // freshly synced data. Listening side is decoupled — each view
+      // subscribes individually.
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('node:dataset-rebirth'));
       }
@@ -1381,7 +1359,6 @@ export default function SourceDetailView({
                         <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden', color: 'var(--ws-text)' }}>
                           {renderDatasetIcon(14, 'var(--ws-text-secondary)')}
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{truncateSyncName(sync.name)}</span>
-                          <OrphanIndicator orphaned={datasetOrphanByName.get(sync.name) === true} size={11} />
                         </span>
 
                         {/* Build status */}
@@ -2027,6 +2004,7 @@ export default function SourceDetailView({
           <BuildView
             build={build}
             onOpenDataset={handleOpenDataset}
+            warehousePath={warehousePath}
             errorHeadline="Sync failed"
             onExplain={async (err) => {
               const resp = await fetch('/api/syncs/explain', {

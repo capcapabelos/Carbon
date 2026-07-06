@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/node/graph/GraphEditor.tsx — v8
+// components/workspace/tabs/lineage/graph/LineageEditor.tsx — v8
 //
 // v8 changes:
 //   - SaveToProjectModal integration: "Save" opens modal when graph
@@ -24,13 +24,12 @@ import type { AddObjectsResult } from './AddObjectsModal';
 import CreateLinkModal from './links/CreateLinkModal';
 import type { LinkSourceNode, CreateLinkResult } from './links/CreateLinkModal';
 import { BP, renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
-import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
+import LineageIcon from '@/components/workspace/shared/LineageIcon';
 import AppTopBar, { TopBarButton } from '@/components/workspace/shared/AppTopBar';
 import ArtifactBreadcrumb from '@/components/workspace/shared/ArtifactBreadcrumb';
 import SaveToProjectModal, { type SaveResult } from './SaveToProjectModal';
 import DarkTooltip from '@/components/workspace/shared/DarkTooltip';
 import ShareResourceModal from '@/components/workspace/shared/ShareResourceModal';
-import { ORPHAN_ORANGE } from '@/components/sources/OrphanIndicator';
 import { resolveColor, isCamoColor, getCamoRectSvg } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import { getModelIconPath } from '@/components/workspace/tabs/studio/modelIcons';
@@ -769,18 +768,6 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
     );
   }
 
-  // ── Orphan flag for sync/dataset artifacts ──
-  // Set by /api/integrations/[service]/disconnect → orphanSourceArtifacts.
-  // For datasets the source of truth is `datasets.status === 'orphaned'`,
-  // for syncs it's `project_files.metadata.orphaned === true`. Both are
-  // hydrated above into the artifact's metadata so we can read them in
-  // a single check here. Color comes from the canonical OrphanIndicator
-  // export so the SVG inline icon matches every other orphan badge in
-  // the app exactly — no drift possible.
-  const isOrphaned =
-    (node.type === 'dataset' && node.metadata?.status === 'orphaned') ||
-    (node.type === 'sync' && node.metadata?.orphaned === true);
-
   // ── Single-band card for other artifact types (credential, dataset, etc.) ──
   return (
     <g style={{ transform: `translate(${x}px, ${y}px)`, opacity: groupOpacity }}
@@ -827,20 +814,6 @@ function LineageArtifactElement({ node, isSelected, onSelect, onDragStart, onCon
           <text x={textX + 22} y={13} fontSize={9} fill={subtitleColor} fontFamily="inherit" fontWeight={500}>
             {subtitle}
           </text>
-        )}
-        {/* Orphan indicator — small BP warning-sign in the top-right of the
-            card, only on dataset/sync artifacts that lost their source.
-            Pure SVG (no <foreignObject>) so it scales with the canvas zoom
-            and exports cleanly. */}
-        {isOrphaned && (
-          <g transform={`translate(${W / 2 - 18}, ${-H / 2 + 4})`}>
-            <title>Orphaned — source has been removed.</title>
-            <svg width={12} height={12} viewBox="0 0 16 16" fill={ORPHAN_ORANGE}>
-              {(BP['warning-sign'] || []).map((d: string, i: number) => (
-                <path key={i} d={d} fillRule="evenodd" />
-              ))}
-            </svg>
-          </g>
         )}
       </g>
 
@@ -2812,7 +2785,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
   return (
     <div className={styles.container}>
       <AppTopBar
-        iconNode={<CanvasIcon />}
+        iconNode={<LineageIcon />}
         iconColor="#C9A227"
         iconBg="rgba(255,196,0,0.12)"
         onIconClick={onBack}
@@ -2820,7 +2793,7 @@ export default function GraphEditor({ graph, userId, onBack, onSave, onMateriali
           <ArtifactBreadcrumb
             fileId={localFileId}
             name={graphName}
-            fallbackRoot="Canvas"
+            fallbackRoot="Lineage"
             onOpenInFiles={onOpenInFiles}
             onRootClick={onBack}
             onLeafDoubleClick={() => setIsEditingName(true)}

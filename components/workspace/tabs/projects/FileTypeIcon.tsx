@@ -33,7 +33,7 @@
 import React from 'react';
 import Image from 'next/image';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
-import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
+import LineageIcon from '@/components/workspace/shared/LineageIcon';
 import { getModelIconPath } from '@/components/workspace/tabs/studio/modelIcons';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { isIntermediateMetadata } from '@/lib/datasets/intermediate';
@@ -97,9 +97,9 @@ export function FileTypeIcon({ type, metadata, size = 18 }: FileTypeIconProps) {
     return <>{renderIconByName(metadata?.icon || 'graph', size, metadata?.color || '#2d72d2')}</>;
   }
 
-  // 3. Node graph editor (Canvas) — chrome-silver nodes + flat-yellow node.
+  // 3. Node graph editor (Lineage) — chrome-silver nodes + flat-yellow node.
   if (type === 'lineage') {
-    return <CanvasIcon size={size} />;
+    return <LineageIcon size={size} />;
   }
 
   // 4. Training runs and trained models use the brand SVG of the base model.

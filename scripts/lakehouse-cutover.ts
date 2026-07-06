@@ -41,7 +41,12 @@ interface DatasetMeta {
 // covers connector full_sync, incremental_sync (merge-on-read by PK), and file
 // ingest/parse — so whichever path runs next writes native, never the drained
 // dataset_rows. The poller skip-guard fires on ANY iceberg_native dataset flag.
-const CUTOVER_WRITERS = ['sync.full', 'sync.incremental', 'ingest.api', 'cdc.append'];
+// `pipeline.output` (2d.2) covers the transform/join/split Apply-path + the deploy
+// materialiser — its native write is triggered by a RE-DEPLOY / re-apply (not the
+// poller), so after `flip` the dataset must be re-deployed to emit the native
+// snapshot, then `verify`. Only the replace-safe (first-deploy / empty-target)
+// case writes native today; merge/append-preservante + delta fail loud (2d.3).
+const CUTOVER_WRITERS = ['sync.full', 'sync.incremental', 'ingest.api', 'cdc.append', 'pipeline.output'];
 
 async function loadFields(datasetId: string): Promise<IcebergField[]> {
   const { data, error } = await supabaseAdmin

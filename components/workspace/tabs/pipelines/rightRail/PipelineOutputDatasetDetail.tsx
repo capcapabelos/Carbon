@@ -7,7 +7,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, Crosshair, MoreHorizontal, Search, ChevronRight,
-  Check, X, GripVertical, Plus, Trash2, AlertCircle, AlertTriangle, FileText, ShieldCheck,
+  Check, X, GripVertical, Plus, Trash2, AlertCircle, AlertTriangle,
 } from 'lucide-react';
 import { renderIconByName } from '../../modelmanager/objecttype/IconColorPicker';
 import { PK_GOLD, TITLE_BLUE } from '../../modelmanager/objecttype/PropertyRoleBadges';
@@ -29,6 +29,7 @@ import {
 import { detectPrimaryKeyIndex } from '@/lib/schema/detectPrimaryKey';
 import { ConfigureWriteModePopover } from './ConfigureWriteModePopover';
 import { ConfigureExpectationsPopover } from './ConfigureExpectationsPopover';
+import { SelectLocationPopover } from './SelectLocationPopover';
 import { writeModeLabel } from '@/lib/pipelines/writeMode';
 import { summarizeExpectation } from '@/lib/pipelines/dataExpectations';
 import styles from './pipelineOutputDatasetDetail.module.css';
@@ -58,6 +59,8 @@ export function PipelineOutputDatasetDetail({ output, onBack }: Props) {
   const writeModeBtnRef = useRef<HTMLButtonElement>(null);
   const [expectationsOpen, setExpectationsOpen] = useState(false);
   const expectationsBtnRef = useRef<HTMLButtonElement>(null);
+  const [locationOpen, setLocationOpen] = useState(false);
+  const locationBtnRef = useRef<HTMLButtonElement>(null);
 
   // Persistence — read overrides + exclusions straight from the
   // canvas node via context, write through the same channel. The
@@ -246,7 +249,7 @@ export function PipelineOutputDatasetDetail({ output, onBack }: Props) {
                   aria-haspopup="dialog"
                   aria-expanded={writeModeOpen}
                 >
-                  <span className={styles.sectionIcon}><FileText size={13} /></span>
+                  <span className={styles.sectionIcon}>{renderIconByName('draw', 13)}</span>
                   <span className={`${styles.sectionLabel} ${isConfigured ? styles.sectionLabelConfigured : ''}`}>
                     {isConfigured ? writeModeLabel(output.writeMode) : 'Configure write mode'}
                   </span>
@@ -276,8 +279,34 @@ export function PipelineOutputDatasetDetail({ output, onBack }: Props) {
                   aria-haspopup="dialog"
                   aria-expanded={expectationsOpen}
                 >
-                  <span className={styles.sectionIcon}><ShieldCheck size={13} /></span>
+                  <span className={styles.sectionIcon}>{renderIconByName('shield', 13)}</span>
                   <span className={`${styles.sectionLabel} ${count > 0 ? styles.sectionLabelConfigured : ''}`}>
+                    {label}
+                  </span>
+                  <ChevronRight size={13} />
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* Warehouse location — pick the catalog.schema this output dataset
+              is saved under. Same state→label shift as the two sections above:
+              unset shows the call to action, configured shows the coordinate. */}
+          {(() => {
+            const dest = output.warehouseDestination;
+            const label = dest ? `${dest.catalogName}.${dest.schemaName}` : 'Select location';
+            return (
+              <div className={styles.section}>
+                <button
+                  ref={locationBtnRef}
+                  type="button"
+                  className={styles.sectionHeader}
+                  onClick={() => setLocationOpen((v) => !v)}
+                  aria-haspopup="dialog"
+                  aria-expanded={locationOpen}
+                >
+                  <span className={styles.sectionIcon}>{renderIconByName('cloud-server', 13)}</span>
+                  <span className={`${styles.sectionLabel} ${dest ? styles.sectionLabelConfigured : ''}`}>
                     {label}
                   </span>
                   <ChevronRight size={13} />
@@ -310,6 +339,14 @@ export function PipelineOutputDatasetDetail({ output, onBack }: Props) {
           columnsLoading={loading}
           onApply={(next) => update({ expectations: next })}
           onClose={() => setExpectationsOpen(false)}
+        />
+
+        <SelectLocationPopover
+          open={locationOpen}
+          anchorEl={locationBtnRef.current}
+          value={output.warehouseDestination}
+          onApply={(dest) => update({ warehouseDestination: dest ?? undefined })}
+          onClose={() => setLocationOpen(false)}
         />
 
         <div className={styles.columnsToolbar}>

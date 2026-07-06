@@ -1,5 +1,5 @@
 {
-  "name": "node",
+  "name": "IO",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -35,6 +35,7 @@
     "redis:flush-completed": "dotenv -e .env.local -- tsx scripts/flush-completed-jobs.ts",
     "check:sdk-spec": "tsx scripts/check-sdk-spec.ts",
     "check:pipeline-drift": "tsx scripts/check-spec-compiler-drift.ts",
+    "inspect:datasets": "dotenv -e .env.local -- tsx scripts/inspect-datasets.ts",
     "ml:ensure-buckets": "dotenv -e .env.local -- tsx scripts/ml/ensure-buckets.ts",
     "ml:smoke-materialize": "dotenv -e .env.local -- tsx scripts/ml/smoke-materialize.ts",
     "ml:smoke-train": "dotenv -e .env.local -- tsx scripts/ml/smoke-train.ts",

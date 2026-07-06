@@ -1,13 +1,13 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/node/NodeTab.tsx — v4 (scratch-first)
+// components/workspace/tabs/lineage/LineageTab.tsx — v4 (scratch-first)
 //
-// Canvas (data-lineage) entry, reworked to the Map pattern:
+// Lineage (data-lineage) entry, reworked to the Map pattern:
 //   • No home/landing. Entering the app always opens an EMPTY scratch
 //     canvas (just like the Map app's empty globe).
-//   • The scratch is ephemeral: it lives only in memory (GraphEditor's
+//   • The scratch is ephemeral: it lives only in memory (LineageEditor's
 //     autosave is suppressed via `ephemeral`), so leaving the app — which
 //     unmounts this tab — discards it. Re-entering starts blank.
-//   • "Save new…" (GraphEditor's top-bar button) creates the real `lineage`
+//   • "Save new…" (LineageEditor's top-bar button) creates the real `lineage`
 //     project_files artifact and adopts the canvas IN PLACE (no remount).
 //   • Reopening that artifact from Project & Files loads the exact instance.
 //
@@ -22,10 +22,10 @@ import { useUser } from '@clerk/nextjs';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { toast } from 'sonner';
 import styles from './node.module.css';
-import GraphEditor from './graph/GraphEditor';
+import LineageEditor from './graph/LineageEditor';
 import type { SaveResult } from './graph/SaveToProjectModal';
 import AppTopBar from '@/components/workspace/shared/AppTopBar';
-import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
+import LineageIcon from '@/components/workspace/shared/LineageIcon';
 
 interface NodeGraph {
   id: string; user_id: string; name: string; description: string;
@@ -37,7 +37,7 @@ interface NodeGraph {
 const emptyGraphData = () => ({ nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } });
 const newScratchId = () => `temp-scratch-${Date.now()}`;
 
-export default function NodeTab() {
+export default function LineageTab() {
   const { user } = useUser();
   const userId = user?.id || '';
   const ws = useWorkspace();
@@ -113,7 +113,7 @@ export default function NodeTab() {
           setActiveGraph(graph); setTempGraph(null); setSavedFileId(null); setOpenScheduleId(null);
           if (ds.linkBuilderMode) setDeepLinkBuilder({ mode: true, sourceNode: ds.linkBuilderSourceNode || null });
         } catch (err: any) {
-          console.error('[NodeTab] Deep nav graphId failed:', err);
+          console.error('[LineageTab] Deep nav graphId failed:', err);
           toast.error(`Failed to open graph: ${err.message}`);
         } finally { setBooting(false); }
       })();
@@ -130,7 +130,7 @@ export default function NodeTab() {
           const fres = await fetch(`/api/projects?scope=files_by_ids&ids=${encodeURIComponent(ds.graphFileId)}`);
           const fdata = fres.ok ? await fres.json() : { files: [] };
           const sourceId = fdata.files?.[0]?.source_id;
-          if (!sourceId) throw new Error('Canvas not found for this schedule');
+          if (!sourceId) throw new Error('Lineage not found for this schedule');
           const res = await fetch(`/api/node/graphs?id=${sourceId}`);
           if (!res.ok) throw new Error('Graph not found');
           const data = await res.json();
@@ -138,7 +138,7 @@ export default function NodeTab() {
           if (!graph) throw new Error('Graph data missing');
           setActiveGraph(graph); setTempGraph(null); setSavedFileId(ds.graphFileId); setOpenScheduleId(wantScheduleId);
         } catch (err: any) {
-          console.error('[NodeTab] Deep nav graphFileId failed:', err);
+          console.error('[LineageTab] Deep nav graphFileId failed:', err);
           toast.error(`Failed to open schedule's canvas: ${err.message}`);
         } finally { setBooting(false); }
       })();
@@ -227,7 +227,7 @@ export default function NodeTab() {
         if (!res.ok || cancelled) return;
         const data = await res.json();
         if (!cancelled && data?.file?.id) setSavedFileId(data.file.id);
-      } catch { /* leave null → breadcrumb falls back to "Canvas" */ }
+      } catch { /* leave null → breadcrumb falls back to "Lineage" */ }
     })();
     return () => { cancelled = true; };
   }, [activeGraph?.id, savedFileId, tempGraph, userId]);
@@ -261,14 +261,14 @@ export default function NodeTab() {
       key: `graph:${result.graphId}`,
       iconType: 'lineage',
       label: result.name,
-      path: `Canvas > ${result.name}`,
+      path: `Lineage > ${result.name}`,
       color: '#C9A227',
       nav: { viewType: 'graph', viewLabel: result.name, deepState: { graphId: result.graphId, graphName: result.name } },
     });
   }, [ws]);
 
   const NerveCenterTopNav = () => (
-    <AppTopBar iconNode={<CanvasIcon />} iconColor="#C9A227" iconBg="rgba(255,196,0,0.12)" title="Canvas" />
+    <AppTopBar iconNode={<LineageIcon />} iconColor="#C9A227" iconBg="rgba(255,196,0,0.12)" title="Lineage" />
   );
 
   // editorGraph: opened saved graph → link/schedule temp → ephemeral scratch.
@@ -295,7 +295,7 @@ export default function NodeTab() {
   }
 
   return (
-    <GraphEditor
+    <LineageEditor
       // Remount only on a genuinely new instance: a fresh scratch (Back / New /
       // +New bumps scratchId) or a different deep-link navigation (each mints a
       // new currentView.id). Save-new and temp→real promotion DON'T change this

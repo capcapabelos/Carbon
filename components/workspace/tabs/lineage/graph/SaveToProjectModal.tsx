@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/node/graph/SaveToProjectModal.tsx — v4.1
+// components/workspace/tabs/lineage/graph/SaveToProjectModal.tsx — v4.1
 //
 // Save modal for node graphs → project_files.
 // Uses ProjectLocationPicker for location selection.
@@ -14,7 +14,7 @@ import ProjectLocationPicker, { type LocationSelection } from '@/components/work
 import { useFavoriteLocation } from '@/components/workspace/tabs/projects/useFavoriteLocation';
 import { useCreateAutosave } from '@/lib/projects/useCreateAutosave';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
-import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
+import LineageIcon from '@/components/workspace/shared/LineageIcon';
 import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import m from '@/components/workspace/tabs/datasets/createDatasetModal.module.css';
@@ -194,7 +194,7 @@ export default function SaveToProjectModal({ userId, defaultName, graphId, graph
             <div className={m.field}>
               <label className={m.label}>File name</label>
               <div className={m.nameRow}>
-                <CanvasIcon size={16} />
+                <LineageIcon size={16} />
                 <input
                   ref={nameRef}
                   className={m.nameInput}

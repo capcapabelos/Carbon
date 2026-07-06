@@ -64,6 +64,17 @@ interface IntegrationStatusResponse {
   credentialId?: string;
 }
 
+// One entry per credential ROW, not per service_type — a user can have
+// several sources of the same type (e.g. two Postgres connections), each
+// with its own id and its own name (the source's project_files entry).
+export interface CredentialInstance {
+  id: string;
+  name: string;
+  connected: 'connected' | 'disconnected';
+  lastUsed: string | null;
+  credentialType?: string;
+}
+
 // ============================================================================
 // ROUTE HANDLER
 // ============================================================================
@@ -127,33 +138,72 @@ export async function GET(_request: Request) {
     // ================================================================
     // 2. FETCH CREDENTIAL SERVICES from user_credentials
     // ================================================================
+    // Ordered most-recent-first: a service_type can now have more than one
+    // row (multiple sources of the same type), so `allStatuses[serviceType]`
+    // below deterministically ends up holding the most recently updated one
+    // instead of whichever row the DB happened to return last.
     const { data: credentials, error: credError } = await supabase
       .from('user_credentials')
       .select('*')
       .eq('created_by', userId)
-      .in('service_type', CREDENTIAL_SERVICES);
+      .in('service_type', CREDENTIAL_SERVICES)
+      .order('updated_at', { ascending: false });
 
     if (credError) {
       console.error('[Status All] Error fetching credentials:', credError);
     }
 
+    // Fetch the real source name (project_files.name) for every credential —
+    // the UI must never fall back to a hardcoded "Data Gateway — <type>"
+    // label when the user gave the source its own name.
+    const credentialIds = (credentials || []).map(c => c.id);
+    const nameByCredentialId = new Map<string, string>();
+    if (credentialIds.length > 0) {
+      const { data: sourceFiles } = await supabase
+        .from('project_files')
+        .select('source_id, name')
+        .eq('type', 'source')
+        .eq('trash_status', 'active')
+        .in('source_id', credentialIds);
+      for (const f of sourceFiles || []) {
+        if (f.source_id && f.name) nameByCredentialId.set(f.source_id, f.name);
+      }
+    }
+
+    const credentialsByService: Record<string, CredentialInstance[]> = {};
+    const singleSlotAssigned = new Set<string>();
+
     for (const cred of credentials || []) {
       const serviceType = cred.service_type;
-      
+
       if (!CREDENTIAL_SERVICES.includes(serviceType)) continue;
 
       const hasCredentials = !!cred.encrypted_data;
-      
-      allStatuses[serviceType] = {
+
+      // Single-slot view (back-compat): first row per type wins, since the
+      // query above is ordered most-recent-first.
+      if (!singleSlotAssigned.has(serviceType)) {
+        singleSlotAssigned.add(serviceType);
+        allStatuses[serviceType] = {
+          connected: hasCredentials ? 'connected' : 'disconnected',
+          lastUsed: cred.updated_at ? new Date(cred.updated_at).toISOString() : null,
+          expiresAt: null,
+          credentialType: cred.credential_type,
+          credentialId: cred.id,
+        };
+      }
+
+      // Multi-instance view: one entry per credential row.
+      (credentialsByService[serviceType] ||= []).push({
+        id: cred.id,
+        name: nameByCredentialId.get(cred.id) || '',
         connected: hasCredentials ? 'connected' : 'disconnected',
         lastUsed: cred.updated_at ? new Date(cred.updated_at).toISOString() : null,
-        expiresAt: null,
         credentialType: cred.credential_type,
-        credentialId: cred.id,
-      };
+      });
     }
 
-    return NextResponse.json(allStatuses);
+    return NextResponse.json({ ...allStatuses, credentialsByService });
 
   } catch (error: any) {
     console.error('[Status All] General error:', error);

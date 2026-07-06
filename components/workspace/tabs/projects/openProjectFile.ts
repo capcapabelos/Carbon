@@ -100,7 +100,6 @@ export function openProjectFile(file: OpenableFile, deps: OpenProjectFileDeps): 
 
     // ── Sync → Data Gateway ▸ Edit syncs, focused on this sync ──
     case 'sync': {
-      if (meta.orphaned) return 'unsupported'; // read-only orphan, nothing to open
       const credentialId = meta.credentialId || file.source_id;
       const service = meta.service;
       if (!credentialId || !service) return fail('Sync is missing its credential or service reference.');
@@ -126,10 +125,10 @@ export function openProjectFile(file: OpenableFile, deps: OpenProjectFileDeps): 
       return 'opened';
     }
 
-    // ── Lineage (Canvas) → Node Graph Editor (viewType 'graph') ──
+    // ── Lineage → Node Graph Editor (viewType 'graph') ──
     case 'lineage': {
       const nodeGraphId = file.source_id || meta.node_graph_id;
-      if (!nodeGraphId) return fail('Canvas reference not found — missing node_graph_id.');
+      if (!nodeGraphId) return fail('Lineage reference not found — missing node_graph_id.');
       const ds = { graphId: nodeGraphId, graphName: file.name };
       navigateTo({ type: 'graph', label: file.name, deepState: ds });
       track('lineage', 'graphs', ds);

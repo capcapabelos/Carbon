@@ -22,13 +22,15 @@
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { validateCatalog, compileCatalog } from '@/lib/graphs/persistence';
-import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import {
   DATASET_TYPES as CANONICAL_TYPES,
   normalizeDbType,
   getTypeMeta,
   type BaseTypeEntry,
 } from '@/lib/types/base-types';
+import WarehousePickerModal, {
+  type WarehousePick,
+} from '@/components/workspace/shared/WarehousePickerModal';
 import styles from './graphBuildSidebar.module.css';
 
 // ─── Types ────────────────────────────────────────────────────────
@@ -140,10 +142,9 @@ export interface GraphBuildSidebarProps {
   /** Identity needed to talk to /api/graphs and /api/datasets. */
   userId?: string | null;
   graphId?: string | null;
-  /** Resolved credential_id for this graph. Owned by the canvas so
-   *  the build sidebar doesn't need to fetch it separately — avoids
-   *  stale-credential bugs when the data source changes while the
-   *  sidebar is already mounted. */
+  /** @deprecated Retained for prop-compat with the canvas. Node/edge
+   *  dataset binding no longer scopes to a credential — datasets are
+   *  picked cross-catalog from the Warehouse (Data lake). */
   credentialId?: string | null;
   /** Catalog compilation status. Drives the status badge. */
   catalogStatus?: import('@/lib/graphs/catalog-types').CatalogStatus;
@@ -186,15 +187,14 @@ const TYPE_GROUPS: { group: string; types: BaseTypeEntry[] }[] = [];
   }
 }
 
-// Minimal shape of /api/datasets response rows — we render the name
-// and we use `schema` to drive the property-mapping menu.
-interface DatasetRow {
-  id: string;
-  name: string;
-  display_name: string | null;
-  schema: ColumnDef[] | null;
-  /** Set to 'orphaned' by the disconnect pipeline when the source is removed. */
-  status?: string | null;
+// Resolved metadata for the dataset a node/edge is bound to. The binding key
+// is `datasetId` (the facade key); we resolve it → its column `schema` (drives
+// the property mapper) + its qualified `catalog.schema.table` (for display),
+// server-resolved fresh via GET /api/datasets?datasetId=…
+interface BoundDatasetMeta {
+  schema: ColumnDef[];
+  qualifiedName: string | null;
+  displayName: string;
 }
 
 type Tab = 'properties' | 'constraints' | 'indexes';
@@ -208,7 +208,6 @@ export default function GraphBuildSidebar({
   onUpdate,
   userId,
   graphId,
-  credentialId,
   catalogStatus = 'draft',
   catalogDiagnostics = [],
   selectionValidated = false,
@@ -260,52 +259,75 @@ export default function GraphBuildSidebar({
       })
     : [];
 
-  // credentialId is now received as a prop from the canvas, which
-  // seeds it from hydrate (loadGraph) and keeps it in sync via the
-  // DataSource sidebar's onSourceChange callback.
+  // ── Warehouse dataset binding ─────────────────────────────────
+  // The node/edge is bound to a Warehouse dataset picked from the
+  // WarehousePickerModal (catalog.schema.table → datasetId, the facade
+  // key). The legacy credential-scoped `/api/datasets?credentialId` list is
+  // SUPPRESSED — datasets are addressed cross-catalog from the Data lake, not
+  // from whichever credential the graph happens to be bound to.
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [datasetMeta, setDatasetMeta] = useState<BoundDatasetMeta | null>(null);
+  const [datasetLoading, setDatasetLoading] = useState(false);
+  const [datasetError, setDatasetError] = useState<string | null>(null);
 
-  // ── Fetch datasets for the bound credential ───────────────────
-  const [datasets, setDatasets] = useState<DatasetRow[]>([]);
-  const [datasetsLoading, setDatasetsLoading] = useState(false);
-  const [datasetsError, setDatasetsError] = useState<string | null>(null);
-
+  // Resolve the bound datasetId → its column schema + qualified coordinate.
+  // The single-dataset endpoint server-resolves the coordinate fresh, so the
+  // displayed `catalog.schema.table` never goes stale if the table is moved.
+  const boundDatasetId = selection?.datasetId ?? null;
   useEffect(() => {
-    if (!userId || !credentialId) {
-      setDatasets([]);
-      setDatasetsError(null);
+    if (!boundDatasetId) {
+      setDatasetMeta(null);
+      setDatasetError(null);
       return;
     }
     let cancelled = false;
-    setDatasetsLoading(true);
-    setDatasetsError(null);
-    fetch(
-      `/api/datasets?&credentialId=${encodeURIComponent(
-        credentialId,
-      )}`,
-    )
+    setDatasetLoading(true);
+    setDatasetError(null);
+    fetch(`/api/datasets?datasetId=${encodeURIComponent(boundDatasetId)}`)
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
       })
       .then((data) => {
         if (cancelled) return;
-        const list: DatasetRow[] = Array.isArray(data?.datasets)
-          ? data.datasets
-          : [];
-        setDatasets(list);
+        const ds = data?.dataset;
+        setDatasetMeta({
+          schema: Array.isArray(ds?.schema) ? ds.schema : [],
+          qualifiedName: data?.qualifiedName ?? null,
+          displayName: ds?.display_name || ds?.name || '',
+        });
       })
       .catch((err) => {
         if (cancelled) return;
-        setDatasetsError(err?.message || 'Failed to load datasets');
-        setDatasets([]);
+        setDatasetError(err?.message || 'Failed to load dataset');
+        setDatasetMeta(null);
       })
       .finally(() => {
-        if (!cancelled) setDatasetsLoading(false);
+        if (!cancelled) setDatasetLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [userId, credentialId]);
+  }, [boundDatasetId]);
+
+  // On pick: bind the new datasetId (clearing the stale property mapping) and
+  // optimistically show the qualified name until the by-id fetch resolves the
+  // column schema.
+  const handlePickDataset = useCallback(
+    (picks: WarehousePick[]) => {
+      const p = picks[0];
+      if (p) {
+        onUpdate({ datasetId: p.datasetId, properties: [] });
+        setDatasetMeta({
+          schema: [],
+          qualifiedName: p.qualifiedName,
+          displayName: p.displayName,
+        });
+      }
+      setPickerOpen(false);
+    },
+    [onUpdate],
+  );
 
   // ── Map-properties menu state ────────────────────────────────
   // Open/close + a draft Set of selected column names. The draft is
@@ -352,13 +374,9 @@ export default function GraphBuildSidebar({
     new Set(),
   );
 
-  // Resolve the selected dataset from the in-memory list — that's
-  // where its `schema` (column list) lives.
-  const selectedDataset =
-    selection?.datasetId != null
-      ? datasets.find((d) => d.id === selection.datasetId) ?? null
-      : null;
-  const datasetColumns = selectedDataset?.schema ?? [];
+  // The bound dataset's column list drives the property mapper. It comes
+  // from the by-id resolution (datasetMeta), not a credential-scoped list.
+  const datasetColumns = datasetMeta?.schema ?? [];
 
   // Reset the menu whenever selection or dataset changes underneath
   // the open menu so the user never sees stale columns from another
@@ -372,13 +390,6 @@ export default function GraphBuildSidebar({
     if (!selection) return;
     if (labelDraft === selection.label) return;
     onUpdate({ label: labelDraft });
-  };
-
-  const handleDatasetChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
-    const value = event.target.value || null;
-    // Picking a new table invalidates the previous property mapping —
-    // clear it in the same patch so we never persist orphan columns.
-    onUpdate({ datasetId: value, properties: [] });
   };
 
   const toggleMapMenu = () => {
@@ -830,13 +841,8 @@ export default function GraphBuildSidebar({
                 <label
                   className={styles.fieldLabel}
                   htmlFor="bs-dataset"
-                  style={{ display: 'flex', alignItems: 'center', gap: 6 }}
                 >
                   Dataset
-                  <OrphanIndicator
-                    orphaned={selectedDataset?.status === 'orphaned'}
-                    size={12}
-                  />
                 </label>
                 {/* Select + Map properties button row. The wrapper
                     is the anchor for the floating menu — the menu
@@ -845,39 +851,31 @@ export default function GraphBuildSidebar({
                     section content out of the way. */}
                 <div className={styles.rowWrap} ref={mapMenuWrapRef}>
                   <div className={styles.row}>
-                    <select
+                    <button
+                      type="button"
                       id="bs-dataset"
                       className={`${styles.select} ${validated && !selection.datasetId ? styles.inputError : ''}`}
-                      value={selection.datasetId ?? ''}
-                      onChange={handleDatasetChange}
-                      disabled={
-                        !credentialId ||
-                        datasetsLoading ||
-                        datasets.length === 0
+                      style={{
+                        textAlign: 'left',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        cursor: 'pointer',
+                      }}
+                      onClick={() => setPickerOpen(true)}
+                      title={
+                        datasetMeta?.qualifiedName ||
+                        'Select a dataset from the Data lake'
                       }
                     >
-                      <option value="">
-                        {!credentialId
-                          ? 'No data source bound'
-                          : datasetsLoading
-                          ? 'Loading datasets…'
-                          : datasets.length === 0
-                          ? 'No datasets available'
-                          : 'Select table'}
-                      </option>
-                      {datasets.map((d) => {
-                        // Native <option> can't render icons, so we annotate
-                        // orphaned datasets in the label so the user can still
-                        // see they're read-only at a glance.
-                        const label = d.display_name || d.name;
-                        const isOrphaned = d.status === 'orphaned';
-                        return (
-                          <option key={d.id} value={d.id}>
-                            {isOrphaned ? `${label} (orphaned)` : label}
-                          </option>
-                        );
-                      })}
-                    </select>
+                      {datasetLoading
+                        ? 'Loading…'
+                        : selection.datasetId
+                        ? datasetMeta?.qualifiedName ||
+                          datasetMeta?.displayName ||
+                          'Dataset'
+                        : 'Select dataset from the Data lake'}
+                    </button>
                     <button
                       type="button"
                       className={styles.actionBtn}
@@ -968,8 +966,26 @@ export default function GraphBuildSidebar({
                     Must be specified
                   </div>
                 )}
-                {datasetsError && (
-                  <div className={styles.errorText}>{datasetsError}</div>
+                {datasetError && (
+                  <div className={styles.errorText}>{datasetError}</div>
+                )}
+
+                {/* ── Warehouse dataset picker ─────────────────── */}
+                {/* catalog.schema.table → datasetId (the facade key).
+                    Portals to <body>, so it renders correctly from
+                    inside the drawer. */}
+                {pickerOpen && (
+                  <WarehousePickerModal
+                    mode="single"
+                    title={
+                      selection.kind === 'edge'
+                        ? 'Select a dataset for this relationship'
+                        : 'Select a dataset for this node'
+                    }
+                    selectableTypes={['dataset']}
+                    onConfirm={handlePickDataset}
+                    onClose={() => setPickerOpen(false)}
+                  />
                 )}
 
                 {/* ── No-properties banner (nodes only) ──────────

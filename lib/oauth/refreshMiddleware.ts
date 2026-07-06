@@ -326,6 +326,14 @@ async function readCredential(
   serviceType:     string,
   credentialType?: string,
 ): Promise<{ row: CredentialRow | null; error: string | null }> {
+  // A user can now have several credentials of the same (service_type,
+  // credential_type) — e.g. two sources of the same OAuth-refreshable
+  // service. Nothing upstream of this function passes a credentialId, so
+  // both lookups below order by most-recently-updated and warn instead of
+  // either erroring (old .maybeSingle() on >1 row) or picking at random.
+  // Full fix = thread an explicit credentialId through the callers
+  // (tracked separately, not done yet).
+
   // 1. Exact match (serviceType + credentialType)
   if (credentialType) {
     const { data, error } = await supabase
@@ -334,11 +342,17 @@ async function readCredential(
       .eq('created_by', userId)
       .eq('service_type', serviceType)
       .eq('credential_type', credentialType)
-      .maybeSingle();
+      .order('updated_at', { ascending: false })
+      .limit(2);
     if (error) {
       return { row: null, error: `Database read error: ${error.message}` };
     }
-    if (data) return { row: data as CredentialRow, error: null };
+    if (data && data.length > 0) {
+      if (data.length > 1) {
+        console.warn(`[refreshMiddleware] Ambiguous resolution for ${serviceType}/${credentialType}: ${data.length}+ matching credentials, using most recently updated (id=${data[0].id})`);
+      }
+      return { row: data[0] as CredentialRow, error: null };
+    }
   }
 
   // 2. Fallback: any credential for this service
@@ -347,13 +361,16 @@ async function readCredential(
     .select('id, encrypted_data')
     .eq('created_by', userId)
     .eq('service_type', serviceType)
-    .limit(1)
-    .maybeSingle();
+    .order('updated_at', { ascending: false })
+    .limit(2);
 
   if (error) {
     return { row: null, error: `Database read error: ${error.message}` };
   }
-  return { row: (data as CredentialRow | null), error: null };
+  if (data && data.length > 1) {
+    console.warn(`[refreshMiddleware] Ambiguous resolution for ${serviceType} (fallback): ${data.length}+ matching credentials, using most recently updated (id=${data[0].id})`);
+  }
+  return { row: (data?.[0] as CredentialRow | undefined) ?? null, error: null };
 }
 
 async function persistCredential(

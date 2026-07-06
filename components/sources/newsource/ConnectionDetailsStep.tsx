@@ -46,6 +46,9 @@ function getVisibleCredentialFields(
     'requestTimeout', 'tdsVersion', 'customEndpoints', 'temporaryCredentials',
     // S3 — used by canvas executors, not surfaced in the source wizard form.
     'forcePathStyle', 'ignoreSSLIssues',
+    // Postgres — the structured host/port/database/user/password fields cover
+    // the source wizard flow; the URI shortcut stays canvas-only.
+    'connectionString',
   ]);
 
   return fields.filter(field => {

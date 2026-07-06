@@ -36,6 +36,7 @@ import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
 import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
 import { resolveSqlSource, hydratedFrom } from '@/lib/lakehouse/sql-source-hydration';
+import { qualifiedName } from '@/lib/warehouse/qualified-name';
 
 // ============================================================================
 // CONFIG
@@ -305,7 +306,7 @@ async function executeQueryDataset(
     // Build catalog
     const { data: dsData } = await supabaseRLS
       .from('datasets')
-      .select('id, name, display_name, schema')
+      .select('id, name, display_name, schema, schemas(name, catalogs(name))')
       .order('updated_at', { ascending: false })
       .limit(500);
 
@@ -321,6 +322,18 @@ async function executeQueryDataset(
       catalog.set(ds.name.toLowerCase(), entry);
       if (ds.display_name && ds.display_name.toLowerCase() !== ds.name.toLowerCase()) {
         catalog.set(ds.display_name.toLowerCase(), entry);
+      }
+      // Warehouse addressing: register the qualified `catalog.schema.table` key
+      // too (written quoted as ONE identifier, `FROM "main.default.a"`), so a
+      // dashboard SQL query disambiguates by schema. Mirrors the SQL editor's
+      // buildCatalog; bare names keep working.
+      const qn = qualifiedName(ds as any);
+      if (qn) {
+        catalog.set(qn.toLowerCase(), entry);
+        const qnDisplay = ds.display_name && ds.display_name !== ds.name
+          ? qualifiedName(ds as any, ds.display_name)
+          : null;
+        if (qnDisplay) catalog.set(qnDisplay.toLowerCase(), entry);
       }
     }
 

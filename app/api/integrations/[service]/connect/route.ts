@@ -792,16 +792,21 @@ export async function POST(
     // Encrypt and save
     const encryptedData = encryptCredentials(credentials);
 
+    // Plain INSERT, not upsert-by-type: this route only ever runs for NEW
+    // sources (SourceDetailView skips it entirely when existingCredentialId
+    // is set), so every call must create its own credential row — a user
+    // can have any number of sources of the same service_type (e.g. two
+    // Postgres connections), each with its own id and name.
     const { data: credential, error: dbError } = await supabaseAdmin
       .from('user_credentials')
-      .upsert({
+      .insert({
         workspace_id: workspaceId,
         created_by: userId,
         service_type: service,
         credential_type: config.credentialType,
         encrypted_data: encryptedData,
         updated_at: new Date().toISOString(),
-      }, { onConflict: 'created_by,service_type' })
+      })
       .select('id')
       .single();
 

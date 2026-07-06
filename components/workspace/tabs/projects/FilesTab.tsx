@@ -25,7 +25,6 @@ import styles from './projects.module.css';
 import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import ProjectDetailView from './ProjectDetailView';
 import type { Project, ProjectFile } from './ProjectDetailView';
-import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import { FileTypeIcon } from './FileTypeIcon';
 import FileContextMenu from './FileContextMenu';
 import type { ContextAction, ContextMenuFile } from './FileContextMenu';
@@ -188,7 +187,7 @@ export default function FilesTab() {
     // `errored` guards against a double toast: the dispatcher already
     // surfaces a reason via onError for missing-ref cases, so the generic
     // fallback below only fires for the silent 'unsupported' paths
-    // (orphaned sync, an unknown/sub-artifact type).
+    // (an unknown/sub-artifact type).
     let errored = false;
     const result = openProjectFile(
       { id: s.fileId, type: s.type, name: s.name, source_id: s.sourceId, url: s.url, project_id: s.projectId, metadata: s.metadata },
@@ -604,17 +603,6 @@ export default function FilesTab() {
                           <div className={styles.searchDropdownItemInfo}>
                             <div className={styles.searchDropdownItemName} style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
-                              {/* Orphan badge — fires only for dataset/sync rows
-                                  whose project_files.metadata.orphaned is true.
-                                  The shared component returns null for everything
-                                  else, so non-file rows stay cost-free. */}
-                              <OrphanIndicator
-                                orphaned={
-                                  (item.type === 'dataset' || item.type === 'sync') &&
-                                  item.metadata?.orphaned === true
-                                }
-                                size={11}
-                              />
                             </div>
                             <div className={styles.searchDropdownItemPath}>{item.path}</div>
                           </div>

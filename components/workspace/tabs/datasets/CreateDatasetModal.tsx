@@ -34,11 +34,17 @@ interface Props {
   initialProjectId?: string;
   initialFolderId?: string | null;
   initialFolderName?: string | null;
+  /** Create the dataset WAREHOUSE-NATIVE: no project_files satellite, landing in
+   *  a chosen catalog.schema (datasets.schema_id). Swaps the Files location
+   *  picker for a Warehouse destination selector. Default: legacy Files path. */
+  warehouseNative?: boolean;
   onCreated: (dataset: { id: string; name: string; fileId: string }) => void;
   onClose: () => void;
 }
 
-export default function CreateDatasetModal({ userId, initialName, initialDesc, initialProjectId, initialFolderId, initialFolderName, onCreated, onClose }: Props) {
+interface WhDestination { schemaId: string; label: string }
+
+export default function CreateDatasetModal({ userId, initialName, initialDesc, initialProjectId, initialFolderId, initialFolderName, warehouseNative, onCreated, onClose }: Props) {
   const [name, setName] = useState(initialName || '');
   const [desc, setDesc] = useState(initialDesc || '');
   const [location, setLocation] = useState<LocationSelection | null>(() =>
@@ -54,10 +60,39 @@ export default function CreateDatasetModal({ userId, initialName, initialDesc, i
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  // ── Warehouse-native destination (warehouseNative mode) ──
+  // Flattened catalog.schema options from /api/dataspace/catalog; the dataset
+  // lands in the chosen schema (schema_id). Defaults to main.default.
+  const [whDestinations, setWhDestinations] = useState<WhDestination[]>([]);
+  const [schemaId, setSchemaId] = useState<string | null>(null);
+
   const { favorite } = useFavoriteLocation(userId);
   // Favorite only fills the slot when nothing was seeded from +New and the
-  // user hasn't picked a location yet.
-  useEffect(() => { if (favorite && !location) setLocation(favorite); }, [favorite, location]);
+  // user hasn't picked a location yet. (Files path only.)
+  useEffect(() => { if (!warehouseNative && favorite && !location) setLocation(favorite); }, [warehouseNative, favorite, location]);
+
+  // Load Warehouse destinations (warehouse-native mode only).
+  useEffect(() => {
+    if (!warehouseNative) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await fetch('/api/dataspace/catalog', { cache: 'no-store' });
+        const d = await r.json();
+        const cats: any[] = Array.isArray(d?.catalogs) ? d.catalogs : [];
+        const flat: WhDestination[] = [];
+        for (const c of cats) for (const s of (c.schemas || [])) flat.push({ schemaId: s.id, label: `${c.name}.${s.name}` });
+        if (cancelled) return;
+        setWhDestinations(flat);
+        // Default to main.default (the canonical home), else the first schema.
+        const def = flat.find((f) => f.label === 'main.default') || flat[0] || null;
+        setSchemaId((prev) => prev ?? def?.schemaId ?? null);
+      } catch {
+        if (!cancelled) setWhDestinations([]);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [warehouseNative]);
 
   const { markDone } = useCreateAutosave({
     enabled: name.trim().length > 0 && !!location?.projectId,
@@ -67,7 +102,7 @@ export default function CreateDatasetModal({ userId, initialName, initialDesc, i
     folderId: location?.folderId ?? null,
   });
 
-  const canSave = name.trim().length > 0 && location !== null && !saving;
+  const canSave = name.trim().length > 0 && (warehouseNative || location !== null) && !saving;
   const savingRef = useRef(false);
 
   const handleClose = useCallback(() => {
@@ -76,29 +111,40 @@ export default function CreateDatasetModal({ userId, initialName, initialDesc, i
   }, [markDone, onClose]);
 
   const handleSave = useCallback(async () => {
-    if (savingRef.current || !location || !name.trim()) return;
+    if (savingRef.current || !name.trim() || (!warehouseNative && !location)) return;
     savingRef.current = true;
     setSaving(true);
     try {
+      const payload = warehouseNative
+        ? {
+            userId,
+            name: name.trim(),
+            displayName: name.trim(),
+            service: 'postgres',
+            schema: [],
+            warehouseNative: true,
+            ...(schemaId ? { schemaId } : {}),   // omit → trigger fills main.default
+          }
+        : {
+            userId,
+            projectId: location!.projectId,
+            folderId: location!.folderId || null,
+            name: name.trim(),
+            displayName: name.trim(),
+            service: 'postgres',
+            schema: [],
+          };
       const resp = await fetch('/api/datasets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId,
-          projectId: location.projectId,
-          folderId: location.folderId || null,
-          name: name.trim(),
-          displayName: name.trim(),
-          service: 'postgres',
-          schema: [],
-        }),
+        body: JSON.stringify(payload),
       });
       if (resp.ok) {
         const data = await resp.json();
         const ds = data.dataset;
         if (ds) {
           markDone();
-          onCreated({ id: ds.id, name: ds.name, fileId: ds.file_id });
+          onCreated({ id: ds.id, name: ds.name, fileId: ds.file_id || '' });
         }
       }
     } catch (err) {
@@ -106,7 +152,7 @@ export default function CreateDatasetModal({ userId, initialName, initialDesc, i
       savingRef.current = false;
       setSaving(false);
     }
-  }, [canSave, name, desc, location, userId, onCreated]);
+  }, [canSave, name, desc, location, warehouseNative, schemaId, userId, onCreated, markDone]);
 
   return (
     <>
@@ -153,29 +199,56 @@ export default function CreateDatasetModal({ userId, initialName, initialDesc, i
               />
             </div>
 
-            {/* Location */}
-            <div className={m.field}>
-              <label className={m.label}>Location</label>
-              <div className={m.locationRow}>
-                <div className={m.locationSelector} onClick={() => setShowLocationPicker(true)}>
-                  {location ? (
-                    <>
-                      <FolderChipIcon folderId={location.folderId} />
-                      <span className={m.locationText}>{location.folderPath}</span>
-                    </>
-                  ) : (
-                    <span className={m.locationPlaceholder}>Select a location…</span>
-                  )}
-                  <svg width={12} height={12} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ marginLeft: 'auto', flexShrink: 0 }}>
-                    <path d="M3 4.5l3 3 3-3" />
-                  </svg>
-                </div>
-                <button className={m.browseBtn} onClick={() => setShowLocationPicker(true)}>
-                  Browse
-                  <svg width={10} height={10} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M3 4.5l3 3 3-3" /></svg>
-                </button>
+            {/* Location (Files) or Warehouse destination (warehouse-native) */}
+            {warehouseNative ? (
+              <div className={m.field}>
+                <label className={m.label}>Warehouse destination</label>
+                <select
+                  value={schemaId ?? ''}
+                  onChange={(e) => setSchemaId(e.target.value || null)}
+                  style={{
+                    width: '100%', padding: '9px 11px', fontSize: 13, fontFamily: 'inherit',
+                    color: 'var(--ws-text, #1c2127)', background: 'var(--ws-bg-elevated, #fff)',
+                    border: '1px solid var(--ws-border, #dce0e5)', borderRadius: 4, cursor: 'pointer',
+                  }}
+                >
+                  {whDestinations.length === 0 ? (
+                    <option value="">main.default</option>
+                  ) : whDestinations.map((d) => (
+                    <option key={d.schemaId} value={d.schemaId}>{d.label}</option>
+                  ))}
+                </select>
+                <span style={{ display: 'block', marginTop: 6, fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)' }}>
+                  Lands in the Warehouse as{' '}
+                  <code style={{ fontFamily: 'ui-monospace, Menlo, monospace' }}>
+                    {(whDestinations.find((d) => d.schemaId === schemaId)?.label) || 'main.default'}.{name.trim() || 'name'}
+                  </code>
+                </span>
               </div>
-            </div>
+            ) : (
+              <div className={m.field}>
+                <label className={m.label}>Location</label>
+                <div className={m.locationRow}>
+                  <div className={m.locationSelector} onClick={() => setShowLocationPicker(true)}>
+                    {location ? (
+                      <>
+                        <FolderChipIcon folderId={location.folderId} />
+                        <span className={m.locationText}>{location.folderPath}</span>
+                      </>
+                    ) : (
+                      <span className={m.locationPlaceholder}>Select a location…</span>
+                    )}
+                    <svg width={12} height={12} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ marginLeft: 'auto', flexShrink: 0 }}>
+                      <path d="M3 4.5l3 3 3-3" />
+                    </svg>
+                  </div>
+                  <button className={m.browseBtn} onClick={() => setShowLocationPicker(true)}>
+                    Browse
+                    <svg width={10} height={10} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M3 4.5l3 3 3-3" /></svg>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Footer */}

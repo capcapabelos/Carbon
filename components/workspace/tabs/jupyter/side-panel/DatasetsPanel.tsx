@@ -17,9 +17,9 @@ import {
   Table2, Check, FileText, FileCode2, ArrowLeft, FilePlus2,
 } from 'lucide-react';
 import { useUser } from '@clerk/nextjs';
-import FileBrowserModal, {
-  type BrowsedItem,
-} from '@/components/workspace/tabs/modelmanager/FileBrowserModal';
+import WarehousePickerModal, {
+  type WarehousePick,
+} from '@/components/workspace/shared/WarehousePickerModal';
 import CreateDatasetModal from '@/components/workspace/tabs/datasets/CreateDatasetModal';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import Tooltip from '@/components/ui/Tooltip';
@@ -952,6 +952,28 @@ function ImportDatasetView({
   const [cellMenuOpen, setCellMenuOpen] = useState(false);
   const runBtnRef = useRef<HTMLButtonElement | null>(null);
 
+  // Warehouse destination for the uploaded dataset (catalog.schema → schema_id).
+  // Fed by /api/dataspace/catalog; defaults to main.default.
+  const [whDestinations, setWhDestinations] = useState<{ schemaId: string; label: string }[]>([]);
+  const [schemaId, setSchemaId] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await fetch('/api/dataspace/catalog', { cache: 'no-store' });
+        const d = await r.json();
+        const cats: any[] = Array.isArray(d?.catalogs) ? d.catalogs : [];
+        const flat: { schemaId: string; label: string }[] = [];
+        for (const c of cats) for (const s of (c.schemas || [])) flat.push({ schemaId: s.id, label: `${c.name}.${s.name}` });
+        if (cancelled) return;
+        setWhDestinations(flat);
+        const def = flat.find((f) => f.label === 'main.default') || flat[0] || null;
+        setSchemaId((prev) => prev ?? def?.schemaId ?? null);
+      } catch { if (!cancelled) setWhDestinations([]); }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
   const isImported = phase === 'imported';
   const isUploading = phase === 'uploading';
 
@@ -973,6 +995,7 @@ function ImportDatasetView({
     const fd = new FormData();
     fd.append('file', file);
     fd.append('alias', alias);
+    if (schemaId) fd.append('schemaId', schemaId);
 
     try {
       const res = await fetch(
@@ -1083,6 +1106,24 @@ function ImportDatasetView({
           <p className={sp.importHelp}>
             After running the snippet in your notebook, this is the alias
             referenced by <span className={sp.codeChip}>Dataset.get(&quot;…&quot;)</span>.
+          </p>
+
+          <span className={sp.importLabel} style={{ marginTop: 12 }}>Warehouse destination</span>
+          <select
+            className={sp.importInput}
+            value={schemaId ?? ''}
+            onChange={(e) => setSchemaId(e.target.value || null)}
+            disabled={isUploading || isImported}
+          >
+            {whDestinations.length === 0 ? (
+              <option value="">main.default</option>
+            ) : whDestinations.map((d) => (
+              <option key={d.schemaId} value={d.schemaId}>{d.label}</option>
+            ))}
+          </select>
+          <p className={sp.importHelp}>
+            The file lands in the Warehouse under this{' '}
+            <span className={sp.codeChip}>catalog.schema</span>.
           </p>
 
           {!aliasShape && alias.length > 0 && (
@@ -1601,11 +1642,10 @@ export default function DatasetsPanel({ notebookId }: RailPanelBodyProps) {
     setWritingToDataset(null);
   }, []);
 
-  const handleWorkspacePicked = useCallback(async (picked: BrowsedItem[]) => {
+  const handleWorkspacePicked = useCallback(async (picks: WarehousePick[]) => {
     setPickerOpen(false);
-    if (picked.length === 0) return;
-    const dsItem = picked[0];
-    const datasetId = dsItem.sourceId || dsItem.id;
+    if (picks.length === 0) return;
+    const datasetId = picks[0].datasetId;   // datasets.id — the facade key
     if (!datasetId || !notebookId) return;
 
     setError(null);
@@ -1858,14 +1898,13 @@ export default function DatasetsPanel({ notebookId }: RailPanelBodyProps) {
         onChange={handleFilesSelected}
       />
 
-      {/* Workspace file picker — reuses Model Manager's modal. */}
+      {/* Workspace dataset picker — the Warehouse tree (catalog › schema › table). */}
       {pickerOpen && userId && (
-        <FileBrowserModal
-          userId={userId}
+        <WarehousePickerModal
           mode="single"
           title="Pull a dataset into this notebook"
           confirmLabel="Pull"
-          selectableTypes={['dataset']}
+          selectableTypes={['dataset', 'unstructured_dataset']}
           onConfirm={handleWorkspacePicked}
           onClose={() => setPickerOpen(false)}
         />
@@ -1875,6 +1914,7 @@ export default function DatasetsPanel({ notebookId }: RailPanelBodyProps) {
       {creatingDataset && userId && (
         <CreateDatasetModal
           userId={userId}
+          warehouseNative
           onCreated={handleDatasetCreated}
           onClose={() => setCreatingDataset(false)}
         />

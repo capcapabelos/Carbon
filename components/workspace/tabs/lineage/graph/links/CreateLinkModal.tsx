@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/node/graph/links/CreateLinkModal.tsx
+// components/workspace/tabs/lineage/graph/links/CreateLinkModal.tsx
 //
 // Three-step modal for creating links between objects:
 //   Step 1: Choose a link type (existing or create new)

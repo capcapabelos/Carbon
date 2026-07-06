@@ -7,10 +7,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronUp, Plus } from 'lucide-react';
-import type { ColorGroup } from '@/components/workspace/tabs/node/graph/ColorGroupEditor';
+import type { ColorGroup } from '@/components/workspace/tabs/lineage/graph/ColorGroupEditor';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
-import ColorEditorPanel from '@/components/workspace/tabs/node/graph/ColorEditorPanel';
-import graphStyles from '@/components/workspace/tabs/node/graph/graph.module.css';
+import ColorEditorPanel from '@/components/workspace/tabs/lineage/graph/ColorEditorPanel';
+import graphStyles from '@/components/workspace/tabs/lineage/graph/graph.module.css';
 import styles from './pipelineLegend.module.css';
 
 export type { ColorGroup };

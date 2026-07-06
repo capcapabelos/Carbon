@@ -1,0 +1,37 @@
+-- 20261238_datasets_drop_legacy_unique_name.sql
+-- ═══════════════════════════════════════════════════════════════════
+-- Retire the legacy per-source uniqueness on datasets.
+--
+-- `idx_datasets_unique_name` — UNIQUE (created_by, credential_id, name)
+-- WHERE credential_id IS NOT NULL — encodes the OLD identity model:
+-- "one dataset per (user, credential, name)". That model is superseded by
+-- the Warehouse-coordinate identity `(workspace_id, schema_id, name)`
+-- enforced by idx_datasets_source_coordinate (migration 20261237).
+--
+-- The two are INCOMPATIBLE the moment a source's destination schema
+-- changes: the coordinate index says "new (schema_id) → new dataset is
+-- allowed", while the legacy index rejects the INSERT because
+-- (created_by, credential_id, name) already exists in a DIFFERENT schema.
+-- The writer's adopt-on-conflict recovery only heals the coordinate index
+-- (it refetches by the new coordinate), so it can't find the cross-schema
+-- row and the sync dies with:
+--   "Dataset creation failed: duplicate key value violates unique
+--    constraint idx_datasets_unique_name"
+-- (observed: source moved from main.default → main.test; re-sync of
+-- `animal_events` crashed).
+--
+-- This is the datasets counterpart of the pipelines/notebooks retirement
+-- done in 20261117_artifact_name_unique_per_folder.sql. 20261237 added the
+-- coordinate index but never dropped this predecessor — this closes that gap.
+--
+-- The non-unique companion idx_datasets_user_credential_name
+-- (created_by, credential_id, name) is intentionally LEFT IN PLACE — it is a
+-- plain lookup index, not a uniqueness constraint, and is harmless.
+--
+-- Idempotent. Rollback (NOT recommended — reintroduces the crash):
+--   CREATE UNIQUE INDEX idx_datasets_unique_name
+--     ON public.datasets (created_by, credential_id, name)
+--     WHERE credential_id IS NOT NULL;
+-- ═══════════════════════════════════════════════════════════════════
+
+DROP INDEX IF EXISTS public.idx_datasets_unique_name;

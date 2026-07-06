@@ -945,6 +945,51 @@
   cursor: not-allowed;
 }
 
+/* ── Compact, square wizard variant — object type + link type wizards ──
+   Scoped under .wizCompact so the shared wiz-, ds-, def-, props- and
+   location- classes (also used by the other modelmanager wizards) keep
+   their normal look everywhere else. */
+
+.wizModal.wizCompact {
+  height: 520px;
+  max-height: 82vh;
+  border-radius: 2px;
+}
+
+.wizCompact .wizHeaderClose,
+.wizCompact .wizFooterBtn,
+.wizCompact .dsSelectedCard,
+.wizCompact .dsChangeBtn,
+.wizCompact .dsBrowseBtn,
+.wizCompact .defIconPicker,
+.wizCompact .defInput,
+.wizCompact .defTextarea,
+.wizCompact .defAiSuggestion,
+.wizCompact .propsTable,
+.wizCompact .propsColNameEditable,
+.wizCompact .propsTypeBadge,
+.wizCompact .propsRoleBadge,
+.wizCompact .propsSelect,
+.wizCompact .locationDisplay,
+.wizCompact .locationBrowseBtn,
+.wizCompact .locationPermissions {
+  border-radius: 2px;
+}
+
+/* ── Square-corner variant, original size — action type wizard.
+   It embeds the mapping-canvas shell (a node-based editor), which needs
+   the extra height the other wizards were shrunk out of — so this one
+   only squares the corners and keeps the default .wizModal footprint. */
+
+.wizModal.wizSquare {
+  border-radius: 2px;
+}
+
+.wizSquare .wizHeaderClose,
+.wizSquare .wizFooterBtn {
+  border-radius: 2px;
+}
+
 /* ============================================================================
    STEP 1 — Data Source
    ============================================================================ */

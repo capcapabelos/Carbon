@@ -78,6 +78,9 @@ export interface CompiledEdgeLabel {
   canvasEdgeId: string;
   label: string;
   datasetId: string | null;
+  /** Qualified `catalog.schema.table` for display; null when no dataset
+   *  is bound (or it isn't placed in the catalog hierarchy yet). */
+  datasetName?: string | null;
   sourceLabelId: string;
   sourceLabel: string;
   targetLabelId: string;

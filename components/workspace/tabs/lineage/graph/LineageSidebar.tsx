@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════
-// components/workspace/tabs/node/graph/LineageSidebar.tsx
+// components/workspace/tabs/lineage/graph/LineageSidebar.tsx
 //
 // Right-side panel listing lineage-capable item categories.
 // Opened from the Data Lineage button in GraphToolbar.
@@ -9,11 +9,10 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import styles from './graph.module.css';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
-import CanvasIcon from '@/components/workspace/shared/CanvasIcon';
+import LineageIcon from '@/components/workspace/shared/LineageIcon';
 import { resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { FileTypeIcon } from '@/components/workspace/tabs/projects/FileTypeIcon';
 import { SERVICE_ICON_MAP } from '@/lib/nodes/service-utils';
-import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import { useWorkspace, RecentItemIcon, RECENT_COLORS, type RecentItem } from '@/components/workspace/WorkspaceShell';
 
 // ─────────────────────────────────────────────────────────────────
@@ -35,9 +34,18 @@ interface DatasetRecord {
   column_count: number | null;
   created_at: string | null;
   credential_id: string | null;
-  /** Set to 'orphaned' by the disconnect pipeline when the source is removed. */
-  status?: string | null;
 }
+
+// ── Warehouse catalog tree (mirror of GET /api/dataspace/catalog) — the
+// Datasets category is sourced from the Warehouse (catalog → schema → leaf),
+// not the flat /api/datasets list. A leaf's `id` IS datasets.id (facade key). ──
+interface WhLeaf {
+  id: string; name: string; display_name?: string | null; service?: string;
+  row_count?: number | null; column_count?: number | null;
+}
+interface WhSchema { id: string; name: string; datasets?: WhLeaf[]; volumes?: WhLeaf[]; unstructuredDatasets?: WhLeaf[] }
+interface WhCatalog { id: string; name: string; schemas: WhSchema[] }
+interface WhFlatLeaf { leaf: WhLeaf; kind: 'table' | 'volume' | 'unstructured' }
 
 interface ObjectTypeRecord {
   id: string;
@@ -92,6 +100,7 @@ const CATEGORIES: LineageCategory[] = [
   { id: 'object_types', label: 'Object Types',    icon: 'cube' },
   { id: 'action_types', label: 'Action Types',    icon: 'take-action' },
   { id: 'data_sources', label: 'Data Sources',    icon: 'data-cloud' },
+  { id: 'warehouse',    label: 'Warehouse',       icon: 'cloud-server' },
   { id: 'datasets',     label: 'Datasets',        icon: 'th' },
   { id: 'projects',     label: 'All projects',    icon: 'projects' },
   { id: 'recent_files', label: 'Recent files',    icon: 'history' },
@@ -174,7 +183,7 @@ function resolveModelIcon(provider?: string, baseModel?: string): string | null 
 }
 
 function FileIcon({ type, size = 16 }: { type: string; size?: number }) {
-  if (type === 'graph') return <CanvasIcon size={size} />;
+  if (type === 'graph') return <LineageIcon size={size} />;
   const cfg = FILE_TYPE_ICONS[type] || { bp: 'document', color: '#78909C' };
   return <>{renderIconByName(cfg.bp, size, cfg.color)}</>;
 }
@@ -185,6 +194,14 @@ function SourceIcon({ serviceType, size = 16 }: { serviceType: string; size?: nu
     return <img src={src} alt="" width={size} height={size} style={{ objectFit: 'contain', borderRadius: 2 }} />;
   }
   return <>{renderIconByName('data-cloud', size, SRC_COLOR)}</>;
+}
+
+/** Warehouse leaf icon by kind — table (green th) / volume (purple box) /
+ *  unstructured (grey th), matching the WarehouseTab canon. */
+function leafKindIcon(kind: 'table' | 'volume' | 'unstructured', size = 16): React.ReactNode {
+  if (kind === 'volume') return renderIconByName('box', size, '#a371f7');
+  if (kind === 'unstructured') return renderIconByName('th', size, '#8A9BA8');
+  return renderIconByName('th', size, DS_COLOR);
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -230,7 +247,7 @@ function recentToLineage(r: RecentItem): LineageItemSelection | null {
       const id = ds.actionTypeId;
       return id ? { type: 'action_type', id, name, icon: r.iconName || 'take-action', color: r.color || '#E07B39' } : null;
     }
-    // Canvas / Graphs artifacts (iconType 'lineage' / 'graph') are intentionally
+    // Lineage / Graphs artifacts (iconType 'lineage' / 'graph') are intentionally
     // NOT addable to a canvas, so they never become selectable recents.
     default:
       return null;
@@ -284,9 +301,20 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
 
   // ── Dataset state ──
+  // `datasets` (flat /api/datasets) is retained ONLY for the Data Sources
+  // category's per-credential dataset count; the Datasets category itself now
+  // renders the Warehouse catalog tree below.
   const [datasets, setDatasets] = useState<DatasetRecord[]>([]);
   const [loadingDatasets, setLoadingDatasets] = useState(false);
   const [dsSearch, setDsSearch] = useState('');
+
+  // ── Warehouse catalog tree (feeds the Datasets category) ──
+  const [catalogTree, setCatalogTree] = useState<WhCatalog[]>([]);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [treeExpanded, setTreeExpanded] = useState<Set<string>>(new Set());
+  const toggleTree = useCallback((id: string) => {
+    setTreeExpanded(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  }, []);
 
   // ── Object type state ──
   const [objectTypes, setObjectTypes] = useState<ObjectTypeRecord[]>([]);
@@ -328,6 +356,28 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
       setLoadingDatasets(false);
     }
   }, [userId]);
+
+  // ── Fetch the Warehouse catalog tree (Datasets category) ──
+  const fetchCatalog = useCallback(async () => {
+    setLoadingCatalog(true);
+    try {
+      const res = await fetch('/api/dataspace/catalog', { cache: 'no-store' });
+      if (res.ok) {
+        const json = await res.json();
+        const tree: WhCatalog[] = Array.isArray(json?.catalogs) ? json.catalogs : [];
+        setCatalogTree(tree);
+        // Open the first catalog + its first schema so the tree isn't blank.
+        const ex = new Set<string>();
+        const c0 = tree[0];
+        if (c0) { ex.add(c0.id); if (c0.schemas[0]) ex.add(c0.schemas[0].id); }
+        setTreeExpanded(ex);
+      }
+    } catch (err) {
+      console.error('[LineageSidebar] fetch catalog:', err);
+    } finally {
+      setLoadingCatalog(false);
+    }
+  }, []);
 
   // ── Fetch object types ──
   const fetchObjectTypes = useCallback(async () => {
@@ -493,14 +543,17 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
   }, [fetchProjFiles]);
 
   useEffect(() => {
-    if (activeCategory === 'datasets' && datasets.length === 0) fetchDatasets();
+    if (activeCategory === 'datasets') {
+      if (datasets.length === 0) fetchDatasets();      // flat list → Data Sources count
+      if (catalogTree.length === 0) fetchCatalog();    // Warehouse tree → the render
+    }
     if (activeCategory === 'object_types' && objectTypes.length === 0) fetchObjectTypes();
     if (activeCategory === 'data_sources' && credentials.length === 0) fetchCredentials();
     if (activeCategory === 'action_types' && actionTypes.length === 0) fetchActionTypes();
     if (activeCategory === 'projects' && projects.length === 0) fetchProjects();
     if (activeCategory === 'recent_files' && recentsDeep === null) fetchRecentsDeep();
     if (activeCategory === 'favorites' && favorites.length === 0) fetchFavorites();
-  }, [activeCategory, datasets.length, fetchDatasets, objectTypes.length, fetchObjectTypes, credentials.length, fetchCredentials, actionTypes.length, fetchActionTypes, projects.length, fetchProjects, recentsDeep, fetchRecentsDeep, favorites.length, fetchFavorites]);
+  }, [activeCategory, datasets.length, fetchDatasets, catalogTree.length, fetchCatalog, objectTypes.length, fetchObjectTypes, credentials.length, fetchCredentials, actionTypes.length, fetchActionTypes, projects.length, fetchProjects, recentsDeep, fetchRecentsDeep, favorites.length, fetchFavorites]);
 
   // Reset when closed
   useEffect(() => {
@@ -515,6 +568,22 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
       d.service.toLowerCase().includes(q),
     );
   }, [datasets, dsSearch]);
+
+  // Warehouse tree filtered by the dataset search: catalogs → schemas → leaves
+  // (tables + volumes + unstructured), keeping only branches with matches.
+  const filteredCatalog = useMemo(() => {
+    const q = dsSearch.trim().toLowerCase();
+    const leavesOf = (s: WhSchema): WhFlatLeaf[] => {
+      const out: WhFlatLeaf[] = [];
+      for (const l of s.datasets || []) out.push({ leaf: l, kind: 'table' });
+      for (const l of s.volumes || []) out.push({ leaf: l, kind: 'volume' });
+      for (const l of s.unstructuredDatasets || []) out.push({ leaf: l, kind: 'unstructured' });
+      return q ? out.filter(fl => (fl.leaf.display_name || fl.leaf.name).toLowerCase().includes(q)) : out;
+    };
+    return catalogTree
+      .map(c => ({ cat: c, schemas: c.schemas.map(s => ({ sch: s, leaves: leavesOf(s) })).filter(x => (q ? x.leaves.length > 0 : true)) }))
+      .filter(x => (q ? x.schemas.length > 0 : true));
+  }, [catalogTree, dsSearch]);
 
   const filteredObjectTypes = useMemo(() => {
     if (!otSearch) return objectTypes;
@@ -973,38 +1042,76 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
           />
         </div>
 
-        {/* List */}
+        {/* Warehouse tree: catalog → schema → dataset (the coordinate the canvas
+            node is addressed by; a leaf's id IS datasets.id, the facade key). */}
         <div className={styles.lineageSidebarBody}>
-          {loadingDatasets ? (
+          {loadingCatalog ? (
             <div className={styles.lineageSidebarEmpty}>
               <div className={styles.spinner} style={{ width: 18, height: 18, borderWidth: 2 }} />
-              <span>Loading datasets...</span>
+              <span>Loading Warehouse...</span>
             </div>
-          ) : filteredDatasets.length === 0 ? (
+          ) : filteredCatalog.length === 0 ? (
             <div className={styles.lineageSidebarEmpty}>
               {renderIconByName('th', 28, 'var(--ws-text-quaternary, #c9d1d9)')}
-              <span>{dsSearch ? 'No datasets match your search' : 'No datasets found'}</span>
+              <span>{dsSearch ? 'No datasets match your search' : 'No datasets in the Warehouse'}</span>
             </div>
           ) : (
-            filteredDatasets.map(ds => (
-              <button key={ds.id} className={styles.lineageItemRow} onClick={() => onSelectItem?.({ type: 'dataset', id: ds.id, name: ds.display_name || ds.name, icon: 'th', color: DS_COLOR, meta: { service: ds.service, row_count: ds.row_count, column_count: ds.column_count, credential_id: ds.credential_id } })}>
-                <div className={styles.lineageItemIcon} style={{ background: `${DS_COLOR}14` }}>
-                  {renderIconByName('th', 16, DS_COLOR)}
+            filteredCatalog.map(({ cat, schemas }) => {
+              const catOpen = treeExpanded.has(cat.id) || !!dsSearch;
+              return (
+                <div key={cat.id}>
+                  <button className={styles.lineageItemRow} onClick={() => toggleTree(cat.id)}>
+                    <svg className={styles.lineageCategoryChevron} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" style={{ transform: catOpen ? 'rotate(90deg)' : 'none', flexShrink: 0 }}><path d="M6 4l4 4-4 4" /></svg>
+                    <div className={styles.lineageItemIcon} style={{ background: '#a0522d14' }}>{renderIconByName('cubes', 16, '#a0522d')}</div>
+                    <div className={styles.lineageItemInfo}><div className={styles.lineageItemName}>{cat.name}</div></div>
+                  </button>
+                  {catOpen && schemas.map(({ sch, leaves }) => {
+                    const scOpen = treeExpanded.has(sch.id) || !!dsSearch;
+                    return (
+                      <div key={sch.id}>
+                        <button className={styles.lineageItemRow} style={{ paddingLeft: 26 }} onClick={() => toggleTree(sch.id)}>
+                          <svg className={styles.lineageCategoryChevron} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" style={{ transform: scOpen ? 'rotate(90deg)' : 'none', flexShrink: 0 }}><path d="M6 4l4 4-4 4" /></svg>
+                          <div className={styles.lineageItemIcon} style={{ background: 'var(--ws-bg-hover, rgba(127,127,127,0.1))' }}>{renderIconByName('curly-braces', 16, 'var(--ws-text-secondary, #8b949e)')}</div>
+                          <div className={styles.lineageItemInfo}>
+                            <div className={styles.lineageItemName}>{sch.name}</div>
+                            <div className={styles.lineageItemMeta}>{leaves.length} {leaves.length === 1 ? 'item' : 'items'}</div>
+                          </div>
+                        </button>
+                        {scOpen && leaves.map(({ leaf, kind }) => (
+                          <button
+                            key={leaf.id}
+                            className={styles.lineageItemRow}
+                            style={{ paddingLeft: 44 }}
+                            onClick={() => onSelectItem?.({
+                              type: 'dataset', id: leaf.id, name: leaf.display_name || leaf.name,
+                              icon: 'th', color: DS_COLOR,
+                              meta: {
+                                service: leaf.service, row_count: leaf.row_count, column_count: leaf.column_count,
+                                catalog: cat.name, schema: sch.name, qualifiedName: `${cat.name}.${sch.name}.${leaf.name}`,
+                              },
+                            })}
+                          >
+                            <div className={styles.lineageItemIcon} style={{ background: `${DS_COLOR}14` }}>{leafKindIcon(kind)}</div>
+                            <div className={styles.lineageItemInfo}>
+                              <div className={styles.lineageItemName}>{leaf.display_name || leaf.name}</div>
+                              <div className={styles.lineageItemMeta}>
+                                {leaf.service && leaf.service !== 'manual' ? leaf.service : 'Uploaded'}
+                                {leaf.row_count != null && ` · ${leaf.row_count.toLocaleString()} rows`}
+                                {leaf.column_count != null && ` · ${leaf.column_count} cols`}
+                              </div>
+                            </div>
+                            <svg className={styles.lineageCategoryChevron} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" style={{ flexShrink: 0 }}><path d="M6 4l4 4-4 4" /></svg>
+                          </button>
+                        ))}
+                        {scOpen && leaves.length === 0 && (
+                          <div className={styles.lineageItemMeta} style={{ padding: '6px 12px 6px 44px' }}>Empty</div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-                <div className={styles.lineageItemInfo}>
-                  <div className={styles.lineageItemName} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    {ds.display_name || ds.name}
-                    <OrphanIndicator orphaned={ds.status === 'orphaned'} size={11} />
-                  </div>
-                  <div className={styles.lineageItemMeta}>
-                    {ds.service !== 'manual' ? ds.service : 'Uploaded'}
-                    {ds.row_count != null && ` · ${ds.row_count.toLocaleString()} rows`}
-                    {ds.column_count != null && ` · ${ds.column_count} cols`}
-                  </div>
-                </div>
-                <svg className={styles.lineageCategoryChevron} width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M6 4l4 4-4 4" /></svg>
-              </button>
-            ))
+              );
+            })
           )}
         </div>
       </div>
@@ -1122,8 +1229,8 @@ export default function LineageSidebar({ open, onClose, userId, onSelectItem }: 
     );
   }
 
-  // ═══ SHARED (stub) — content lands in a follow-up iteration ═══
-  if (activeCategory === 'shared') {
+  // ═══ WAREHOUSE / SHARED (stubs) — content lands in a follow-up iteration ═══
+  if (activeCategory === 'warehouse' || activeCategory === 'shared') {
     const cat = CATEGORIES.find(c => c.id === activeCategory)!;
     return (
       <div className={styles.lineageSidebar} style={animStyle}>

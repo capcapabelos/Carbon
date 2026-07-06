@@ -20,7 +20,6 @@ import styles from './actions.module.css';
 import RawPreviewModal from './RawPreviewModal';
 import SchemaTableView from './SchemaTableView';
 import DatasetImpactPanel from './DatasetImpactPanel';
-import OrphanIndicator from '@/components/sources/OrphanIndicator';
 import SchemaColumnList from '@/components/shared/SchemaColumnList';
 
 // ============================================================================
@@ -341,10 +340,9 @@ export default function DatasetDetailView({
 
   // ── Cross-tab refresh on rebirth ──
   // SourceDetailView dispatches `node:dataset-rebirth` after a successful
-  // sync run that refreshed an orphaned dataset. We re-trigger the fetch by
-  // bumping a counter that the page-fetch effect depends on. The result:
-  // the orphan badge in the title clears in real-time without needing the
-  // user to navigate away and back.
+  // sync run that refreshed a dataset. We re-trigger the fetch by bumping a
+  // counter that the page-fetch effect depends on, so the dataset record
+  // refreshes in real-time without needing the user to navigate away and back.
   const [rebirthTick, setRebirthTick] = useState(0);
   useEffect(() => {
     const handler = () => setRebirthTick(t => t + 1);
@@ -475,7 +473,6 @@ export default function DatasetDetailView({
                   <path d="M10 2v3h3" />
                 </svg>
                 {fileName}
-                <OrphanIndicator orphaned={dsRecord?.status === 'orphaned'} size={12} />
               </div>
 
               <div className={styles.dsSidebarTabs}>
