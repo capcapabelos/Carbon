@@ -6,7 +6,8 @@ import { PURPOSES, getPurpose, type MLPurpose } from './mlPurposes';
 import type { CreatedMLModel } from './CreateMLModelModal';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
-import FileBrowserModal, { type BrowsedItem } from '@/components/workspace/tabs/modelmanager/FileBrowserModal';
+import { type BrowsedItem } from '@/components/workspace/tabs/modelmanager/FileBrowserModal';
+import WarehousePickerModal, { type WarehousePick } from '@/components/workspace/shared/WarehousePickerModal';
 import TrainingDatasetCard, { DEFAULT_COLUMN_MAPPING, type ColumnMapping } from './TrainingDatasetCard';
 import TrainingConfigStep, {
   DEFAULT_FORECAST_CONFIG,
@@ -150,6 +151,44 @@ function hydrateTabularConfig<T extends RegressionTrainingConfig | Classificatio
     hyperparameters: raw.hyperparameters ?? defaults.hyperparameters,
     ...('predictProbabilities' in defaults ? { predictProbabilities: raw.predict_probabilities ?? (defaults as any).predictProbabilities } : {}),
   } as T;
+}
+
+// ── Warehouse picker ↔ wizard dataset adapters ──
+// The wizard keeps its dataset state BrowsedItem-shaped (threaded through
+// TrainingDatasetCard, the saved-config snapshot, and MLModelOverview's
+// display), but the picker itself now resolves against the Warehouse
+// catalog.schema tree instead of Project & Files. `.id` becomes the
+// canonical `datasets.id` (the facade key every reader already accepts —
+// createTrainingRunV2 resolves it directly with no file-id fallback
+// needed), and `.projectName` becomes the `catalog.schema` coordinate.
+function pickToBrowsedItem(pick: WarehousePick): BrowsedItem {
+  return {
+    id: pick.datasetId,
+    name: pick.name,
+    displayName: pick.displayName,
+    type: pick.type === 'media_set' ? 'media_set' : 'dataset',
+    projectId: '',
+    projectName: pick.projectName,
+    sourceId: pick.datasetId,
+    metadata: pick.metadata ?? null,
+  };
+}
+
+function browsedItemToPick(item: BrowsedItem): WarehousePick {
+  const [catalog, schema] = (item.projectName || '').split('.');
+  return {
+    datasetId: item.id,
+    id: item.id,
+    sourceId: item.id,
+    name: item.name,
+    displayName: item.displayName || item.name,
+    type: item.type === 'media_set' ? 'media_set' : 'dataset',
+    catalog: catalog || '',
+    schema: schema || '',
+    qualifiedName: item.projectName ? `${item.projectName}.${item.name}` : item.name,
+    projectName: item.projectName,
+    metadata: item.metadata ?? null,
+  };
 }
 
 export default function MLModelWizard({
@@ -589,10 +628,9 @@ export default function MLModelWizard({
         />
       )}
 
-      {/* ── Dataset picker (datasets-only, single select) ── */}
+      {/* ── Dataset picker — the Warehouse catalog.schema tree (datasets-only, single select) ── */}
       {pickerOpen && (
-        <FileBrowserModal
-          userId={userId}
+        <WarehousePickerModal
           mode="single"
           title={
             pickerOpen === 'train'
@@ -608,14 +646,15 @@ export default function MLModelWizard({
           }
           initialSelection={
             pickerOpen === 'train'
-              ? (trainingDataset ? [trainingDataset] : [])
-              : (testDataset ? [testDataset] : [])
+              ? (trainingDataset ? [browsedItemToPick(trainingDataset)] : [])
+              : (testDataset ? [browsedItemToPick(testDataset)] : [])
           }
-          onConfirm={(items) => {
-            const picked = items[0];
+          onConfirm={(picks) => {
+            const picked = picks[0];
             if (picked) {
-              if (pickerOpen === 'train') setTrainingDataset(picked);
-              else setTestDataset(picked);
+              const item = pickToBrowsedItem(picked);
+              if (pickerOpen === 'train') setTrainingDataset(item);
+              else setTestDataset(item);
             }
             setPickerOpen(null);
           }}

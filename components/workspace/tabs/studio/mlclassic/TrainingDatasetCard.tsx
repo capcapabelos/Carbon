@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import type { BrowsedItem } from '@/components/workspace/tabs/modelmanager/FileBrowserModal';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
-import FolderChipIcon from '@/components/workspace/shared/FolderChipIcon';
 import { normalizeDbType } from '@/lib/types/base-types';
 import type { MLPurpose } from './mlPurposes';
 import { PopoverMenu } from './wizardPopover';
@@ -345,9 +344,11 @@ export default function TrainingDatasetCard({
 
   // Fetch dataset schema when a dataset is selected.
   //
-  // BrowsedItem.id is the project_files row id. We first resolve the dataset
-  // row via `GET /api/datasets?fileId=…`, then prefer the canonical effective
-  // schema (which respects upstream transform output for artifact datasets).
+  // dataset.id is now the Warehouse `datasets.id` (the picker hands that
+  // over directly), so the primary lookup addresses it straight — no more
+  // resolving through a project_files row. Falls back to the legacy
+  // `?fileId=` lookup for datasets picked before this migration, whose
+  // saved snapshot still carries a project_files id.
   useEffect(() => {
     if (!dataset) {
       setColumns([]);
@@ -360,7 +361,8 @@ export default function TrainingDatasetCard({
 
     (async () => {
       try {
-        const r1 = await fetch(`/api/datasets?fileId=${encodeURIComponent(dataset.id)}`, { signal: ac.signal });
+        let r1 = await fetch(`/api/datasets?datasetId=${encodeURIComponent(dataset.id)}`, { signal: ac.signal });
+        if (!r1.ok) r1 = await fetch(`/api/datasets?fileId=${encodeURIComponent(dataset.id)}`, { signal: ac.signal });
         if (!r1.ok) throw new Error(`lookup failed (${r1.status})`);
         const d1 = await r1.json();
         const datasetId: string | undefined = d1?.dataset?.id;
@@ -407,12 +409,15 @@ export default function TrainingDatasetCard({
     ? 'Input dataset with time series data used for training. The model will hold out the latest 20% of each time series as a validation window for evaluation.'
     : 'Input dataset for training. If no testing dataset is provided, 20% of this dataset will be held out as a test dataset for evaluation.';
 
+  // dataset.projectName is the Warehouse `catalog.schema` coordinate for
+  // picks made post-migration; `folderPath` is kept only for datasets
+  // selected before the Warehouse picker existed.
   const datasetPath = dataset
     ? (() => {
         const meta = dataset.metadata as any;
         const folderPath = meta?.folderPath || meta?.folder_path;
         if (folderPath) return folderPath;
-        return `/${dataset.projectName}`;
+        return dataset.projectName || '';
       })()
     : '';
 
@@ -434,7 +439,7 @@ export default function TrainingDatasetCard({
             <div className={s.datasetRow}>
               <span className={s.datasetEmpty}>No dataset selected.</span>
               <button type="button" className={s.chooseDatasetBtn} onClick={onChooseDataset}>
-                <FolderChipIcon size={14} />
+                {renderDatasetIcon(14)}
                 Choose dataset
               </button>
             </div>

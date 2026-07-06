@@ -2,14 +2,16 @@
 /**
  * Data Source Selector — Dataset picker for training data.
  *
- * Picks from the user's real datasets (/api/datasets).
- * Fully autonomous component with inline styles.
+ * Picks from the Warehouse catalog.schema tree via WarehousePickerModal —
+ * the same browser every other building block uses to address datasets,
+ * instead of a bespoke flat `/api/datasets` list.
  */
 
 'use client';
 
-import React, { useState, useCallback, useEffect, CSSProperties } from 'react';
+import React, { useState, useCallback, useMemo, CSSProperties } from 'react';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import WarehousePickerModal, { type WarehousePick } from '@/components/workspace/shared/WarehousePickerModal';
 
 // ============================================================================
 // TYPES
@@ -32,222 +34,154 @@ interface DataSourceSelectorProps {
   singleSelect?: boolean;
 }
 
-interface DatasetInfo {
-  id: string; name: string; display_name: string; service: string;
-  row_count: number; column_count: number; status: string; updated_at: string;
+// ============================================================================
+// WAREHOUSE PICK ADAPTERS
+// ============================================================================
+
+function pickToSource(p: WarehousePick): SelectedDataSource {
+  return {
+    id: p.datasetId,
+    name: p.displayName,
+    type: 'dataset',
+    sourceType: 'dataset',
+    count: p.rowCount ?? 0,
+    meta: { columns: p.columnCount, catalog: p.catalog, schema: p.schema },
+  };
+}
+
+function sourceToPick(s: SelectedDataSource): WarehousePick {
+  const catalog = s.meta?.catalog || '';
+  const schema = s.meta?.schema || '';
+  const projectName = catalog && schema ? `${catalog}.${schema}` : '';
+  return {
+    datasetId: s.id,
+    id: s.id,
+    sourceId: s.id,
+    name: s.name,
+    displayName: s.name,
+    type: 'dataset',
+    catalog,
+    schema,
+    qualifiedName: projectName ? `${projectName}.${s.name}` : s.name,
+    projectName,
+    rowCount: s.count,
+    columnCount: s.meta?.columns,
+  };
 }
 
 // ============================================================================
-// INLINE STYLES
+// INLINE STYLES — mirrors modelmanager's SelectDataStep (.dsBrowseBtn /
+// .adSelectedList*) so every Warehouse-picker entry point looks the same.
 // ============================================================================
 
 const S: Record<string, CSSProperties> = {
-  root: {
-    display: 'flex', flexDirection: 'column',
-    border: '1px solid rgba(255,255,255,0.06)', borderRadius: 8,
-    background: 'var(--ws-bg-elevated, #1a1c20)', overflow: 'hidden',
+  browseBtn: {
+    display: 'inline-flex', alignItems: 'center', gap: 8,
+    padding: '10px 16px', borderRadius: 3,
+    border: '1px solid var(--ws-border)',
+    background: 'var(--ws-bg-elevated)', color: 'var(--ws-text)',
+    fontSize: 13, fontWeight: 500, fontFamily: 'inherit', cursor: 'pointer',
   },
-  header: {
-    display: 'flex', alignItems: 'center', gap: 8,
-    padding: '10px 14px',
-    borderBottom: '1px solid rgba(255,255,255,0.06)',
-    background: 'rgba(0,0,0,0.15)',
+  selectedList: {
+    border: '1px solid var(--ws-border)', borderRadius: 4,
+    overflow: 'hidden', marginTop: 12,
   },
-  headerLabel: {
-    fontSize: 12, fontWeight: 600, color: 'rgba(255,255,255,0.45)',
-    textTransform: 'uppercase' as const, letterSpacing: '0.5px',
+  selectedListHeader: {
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+    padding: '8px 14px', fontSize: 11.5, fontWeight: 600,
+    color: 'var(--ws-text-secondary)', background: 'var(--ws-bg-subtle)',
+    borderBottom: '1px solid var(--ws-border-subtle)',
   },
-  headerCount: {
-    padding: '1px 7px', fontSize: 10, fontWeight: 600,
-    color: '#2D8659', background: 'rgba(45,134,89,0.12)', borderRadius: 8,
-  },
-  searchBar: {
-    display: 'flex', alignItems: 'center', gap: 8,
-    padding: '8px 14px', borderBottom: '1px solid rgba(255,255,255,0.04)',
-  },
-  searchInput: {
-    flex: 1, background: 'none', border: 'none', outline: 'none',
-    color: 'var(--ws-text, #e0e0e0)', fontSize: 12.5, fontFamily: 'inherit',
-  },
-  list: {
-    flex: 1, overflowY: 'auto' as const, padding: '4px 0',
-    minHeight: 200, maxHeight: 340,
+  selectedListTotal: {
+    fontWeight: 400, color: 'var(--ws-text-quaternary)',
   },
   item: {
     display: 'flex', alignItems: 'center', gap: 10,
-    padding: '10px 14px', cursor: 'pointer',
-    transition: 'background 0.08s', borderBottom: '1px solid rgba(255,255,255,0.025)',
-  },
-  itemActive: {
-    background: 'rgba(45,134,89,0.06)',
-  },
-  check: {
-    width: 18, height: 18, borderRadius: 4, flexShrink: 0,
-    borderWidth: '1.5px', borderStyle: 'solid', borderColor: 'var(--ws-border-strong, rgba(255,255,255,0.15))',
-    display: 'flex', alignItems: 'center', justifyContent: 'center',
-    transition: 'all 0.12s',
-  },
-  checkActive: {
-    background: '#2D8659', borderColor: '#2D8659',
+    padding: '8px 14px',
+    borderBottom: '1px solid var(--ws-border-subtle)',
   },
   itemIcon: {
     flexShrink: 0, display: 'flex', alignItems: 'center',
   },
   itemInfo: {
-    flex: 1, display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0,
+    flex: 1, display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0,
   },
   itemName: {
-    fontSize: 12.5, fontWeight: 500, color: 'var(--ws-text, #e0e0e0)',
+    fontSize: 12.5, fontWeight: 500, color: 'var(--ws-text)',
     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const,
   },
   itemMeta: {
-    fontSize: 11, color: 'rgba(255,255,255,0.25)', lineHeight: '1.3',
+    fontSize: 10.5, color: 'var(--ws-text-quaternary)',
   },
-  loading: {
+  itemRemoveBtn: {
     display: 'flex', alignItems: 'center', justifyContent: 'center',
-    gap: 10, padding: '48px 16px', fontSize: 12,
-    color: 'rgba(255,255,255,0.35)',
-  },
-  empty: {
-    padding: '48px 16px', textAlign: 'center' as const,
-    fontSize: 12.5, color: 'rgba(255,255,255,0.25)', lineHeight: '1.6',
-  },
-  summary: {
-    display: 'flex', alignItems: 'center', gap: 10,
-    padding: '10px 14px',
-    borderTop: '1px solid rgba(255,255,255,0.06)',
-    background: 'rgba(45,134,89,0.04)',
-  },
-  summaryCount: {
-    fontSize: 12, fontWeight: 600, color: '#2D8659',
-  },
-  summaryDetail: {
-    flex: 1, fontSize: 11.5, color: 'rgba(255,255,255,0.3)',
-  },
-  summaryClear: {
-    padding: '3px 10px', fontSize: 11, fontFamily: 'inherit', fontWeight: 500,
-    color: 'rgba(255,255,255,0.35)', background: 'none',
-    border: '1px solid rgba(255,255,255,0.08)', borderRadius: 4,
-    cursor: 'pointer',
-  },
-  spinner: {
-    width: 16, height: 16, borderRadius: '50%',
-    border: '2px solid rgba(255,255,255,0.06)',
-    borderTopColor: '#2D8659',
-    animation: 'dss-spin 0.6s linear infinite',
+    width: 22, height: 22, border: 'none', background: 'none', borderRadius: 3,
+    color: 'var(--ws-text-quaternary)', cursor: 'pointer', flexShrink: 0,
   },
 };
-
-const SPINNER_CSS = `@keyframes dss-spin { to { transform: rotate(360deg); } }`;
 
 // ============================================================================
 // COMPONENT
 // ============================================================================
 
-export default function DataSourceSelector({ userId, selected, onSelectionChange, singleSelect }: DataSourceSelectorProps) {
-  const [datasets, setDatasets] = useState<DatasetInfo[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [isLoaded, setIsLoaded] = useState(false);
-  const [search, setSearch] = useState('');
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
+export default function DataSourceSelector({ selected, onSelectionChange, singleSelect }: DataSourceSelectorProps) {
+  const [pickerOpen, setPickerOpen] = useState(false);
 
-  // ── Fetch datasets ──
-  const fetchDatasets = useCallback(async () => {
-    if (isLoaded || isLoading) return;
-    setIsLoading(true);
-    try {
-      const r = await fetch(`/api/datasets?limit=200`);
-      if (r.ok) {
-        const d = await r.json();
-        setDatasets((d.datasets || []).filter((ds: any) => ds.status !== 'trashed'));
-      }
-    } catch { /* silent */ }
-    finally { setIsLoading(false); setIsLoaded(true); }
-  }, [userId, isLoaded, isLoading]);
+  const initialSelection = useMemo(() => selected.map(sourceToPick), [selected]);
 
-  useEffect(() => { if (!isLoaded) fetchDatasets(); }, [isLoaded, fetchDatasets]);
-
-  // ── Selection ──
-  const toggle = useCallback((item: SelectedDataSource) => {
-    const exists = selected.find(s => s.id === item.id);
-    if (exists) onSelectionChange(selected.filter(s => s.id !== item.id));
-    else onSelectionChange(singleSelect ? [item] : [...selected, item]);
-  }, [selected, onSelectionChange, singleSelect]);
-
-  const isSel = (id: string) => selected.some(s => s.id === id);
-
-  const filtered = search
-    ? datasets.filter(d => d.name.toLowerCase().includes(search.toLowerCase()) || d.display_name?.toLowerCase().includes(search.toLowerCase()))
-    : datasets;
+  const remove = useCallback((id: string) => {
+    onSelectionChange(selected.filter(s => s.id !== id));
+  }, [selected, onSelectionChange]);
 
   const totalRows = selected.reduce((sum, s) => sum + s.count, 0);
 
   return (
-    <div style={S.root}>
-      <style>{SPINNER_CSS}</style>
+    <>
+      {/* Browse button — same entry point as the modelmanager Warehouse pickers */}
+      <button style={S.browseBtn} onClick={() => setPickerOpen(true)}>
+        {renderDatasetIcon(16)}
+        {selected.length > 0 ? 'Add or remove datasets' : 'Select datasets from the Warehouse'}
+      </button>
 
-      {/* ── Header ── */}
-      <div style={S.header}>
-        <span style={{ display: 'flex' }}>{renderDatasetIcon(15)}</span>
-        <span style={S.headerLabel}>Datasets</span>
-        {selected.length > 0 && <span style={S.headerCount}>{selected.length}</span>}
-      </div>
-
-      {/* ── Search ── */}
-      <div style={S.searchBar}>
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ opacity: 0.3 }}>
-          <circle cx="7" cy="7" r="5" /><path d="M11 11l3 3" />
-        </svg>
-        <input style={S.searchInput} placeholder="Search datasets…" value={search} onChange={e => setSearch(e.target.value)} />
-      </div>
-
-      {/* ── List ── */}
-      <div style={S.list}>
-        {isLoading ? (
-          <div style={S.loading}><div style={S.spinner} /> Loading datasets…</div>
-        ) : filtered.length === 0 ? (
-          <div style={S.empty}>
-            {search ? `No datasets matching "${search}"` : 'No datasets found. Upload data from the Files tab.'}
-          </div>
-        ) : filtered.map(ds => {
-          const sel = isSel(ds.id);
-          const hovered = hoveredId === ds.id;
-          return (
-            <div
-              key={ds.id}
-              style={{ ...S.item, ...(sel ? S.itemActive : {}), ...(hovered && !sel ? { background: 'rgba(255,255,255,0.02)' } : {}) }}
-              onMouseEnter={() => setHoveredId(ds.id)}
-              onMouseLeave={() => setHoveredId(null)}
-              onClick={() => toggle({
-                id: ds.id,
-                name: ds.display_name || ds.name,
-                type: 'dataset',
-                sourceType: 'dataset',
-                count: ds.row_count || 0,
-                meta: { columns: ds.column_count, service: ds.service },
-              })}
-            >
-              <div style={{ ...S.check, ...(sel ? S.checkActive : {}) }}>
-                {sel && <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="#fff" strokeWidth="2.5"><path d="M4 8l3 3 5-6" /></svg>}
-              </div>
-              <div style={S.itemIcon}>{renderDatasetIcon(18)}</div>
-              <div style={S.itemInfo}>
-                <span style={S.itemName}>{ds.display_name || ds.name}</span>
-                <span style={S.itemMeta}>{(ds.row_count || 0).toLocaleString()} rows · {ds.column_count || 0} columns · {ds.service}</span>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* ── Selection summary ── */}
+      {/* Selected list */}
       {selected.length > 0 && (
-        <div style={S.summary}>
-          <span style={S.summaryCount}>{selected.length} dataset{selected.length > 1 ? 's' : ''}</span>
-          <span style={S.summaryDetail}>{totalRows.toLocaleString()} rows total</span>
-          <button style={S.summaryClear} onClick={() => onSelectionChange([])}>Clear</button>
+        <div style={S.selectedList}>
+          <div style={S.selectedListHeader}>
+            <span>{selected.length} dataset{selected.length !== 1 ? 's' : ''} selected</span>
+            <span style={S.selectedListTotal}>{totalRows.toLocaleString()} rows total</span>
+          </div>
+          {selected.map(ds => {
+            const fqn = ds.meta?.catalog && ds.meta?.schema ? `${ds.meta.catalog}.${ds.meta.schema}` : null;
+            return (
+              <div key={ds.id} style={S.item}>
+                <div style={S.itemIcon}>{renderDatasetIcon(14)}</div>
+                <div style={S.itemInfo}>
+                  <span style={S.itemName}>{ds.name}</span>
+                  <span style={S.itemMeta}>
+                    {ds.count.toLocaleString()} rows{ds.meta?.columns ? ` · ${ds.meta.columns} columns` : ''}{fqn ? ` · ${fqn}` : ''}
+                  </span>
+                </div>
+                <button style={S.itemRemoveBtn} onClick={() => remove(ds.id)} aria-label={`Remove ${ds.name}`}>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
-    </div>
+
+      {/* Warehouse picker modal */}
+      {pickerOpen && (
+        <WarehousePickerModal
+          mode={singleSelect ? 'single' : 'multi'}
+          title="Select training data"
+          confirmLabel="Add datasets"
+          selectableTypes={['dataset']}
+          initialSelection={initialSelection}
+          onConfirm={(picks) => { onSelectionChange(picks.map(pickToSource)); setPickerOpen(false); }}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
+    </>
   );
 }
