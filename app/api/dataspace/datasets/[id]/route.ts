@@ -16,7 +16,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { requirePermission } from '@/lib/graphs/auth';
-import { asTier, canPromote, isTier, tierRank, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
+import { tierOrNull, canPromote, isTier, tierRank, tierRankOrBase, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
 
 const MAX_LEN = 2000;
 
@@ -46,13 +46,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (readErr) return NextResponse.json({ error: 'dataset_read_failed', message: readErr.message }, { status: 500 });
     if (!cur) return NextResponse.json({ error: 'not_found' }, { status: 404 });
 
-    const current = asTier((cur as any).tier);
-    const goingUp = tierRank(target) > tierRank(current);
-    // Subir: solo de un escalón (canon medallion). Bajar/igual: permitido.
+    const current = tierOrNull((cur as any).tier);
+    const goingUp = tierRank(target) > tierRankOrBase(current);
+    // Subir: solo de un escalón (canon medallion; normal→bronze→silver→gold).
+    // Bajar/igual: permitido (corrección / un-tier).
     if (goingUp && !canPromote(current, target)) {
+      const fromLabel = current ? TIER_META[current].label : 'Normal';
       return NextResponse.json({
         error: 'illegal_promotion',
-        message: `No se puede saltar de ${TIER_META[current].label} a ${TIER_META[target].label}; promociona de escalón en escalón (pasa por Silver).`,
+        message: `No se puede saltar de ${fromLabel} a ${TIER_META[target].label}; promociona de escalón en escalón (pasa por Silver).`,
       }, { status: 409 });
     }
 

@@ -363,6 +363,7 @@ const C: Record<string, string> = {
   map: '#15803d',
   'object-explorer': '#6366f1',
   'warehouse': '#a0522d',
+  'sql-editor': '#8E8E93',
 };
 
 const VIEW_ICONS: Record<TabType, any> = {
@@ -400,7 +401,7 @@ const VIEW_LABELS: Record<TabType, string> = {
   map: 'Map',
   'object-explorer': 'Object Explorer',
   'media-set': 'Media set',
-  'warehouse': 'Warehouse',
+  'warehouse': 'Data Warehouse',
 };
 
 // ============================================================================
@@ -725,6 +726,7 @@ function ToolRail({
   onOpenTwin, onOpenStudio, onOpenDashboards,
   onOpenPages, onOpenDatasets, onOpenOrganization, onOpenJupyter,
   onOpenPipelines, onOpenMap, onOpenObjectExplorer, onOpenWarehouse,
+  onOpenSqlEditor,
   onToggleRecents, onOpenGlobalSearch, onOpenAskCiro,
   onOpenAppsModal, onOpenApp,
   onToggleFavorite,
@@ -750,6 +752,7 @@ function ToolRail({
   onOpenMap: () => void;
   onOpenObjectExplorer: () => void;
   onOpenWarehouse: () => void;
+  onOpenSqlEditor: () => void;
   onToggleRecents: () => void;
   onOpenGlobalSearch: () => void;
   onOpenAskCiro: () => void;
@@ -877,7 +880,9 @@ function ToolRail({
         <Label text="Files" />
         <Btn label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} noActiveBg customIcon={<BpIcon name="folder-open" size={18} color={currentView.type === 'files' ? C.files : undefined} />} />
         {/* ── Fixed: Warehouse (the source of truth over the data lake) — sits right under Files ── */}
-        <Btn label="Warehouse" active={currentView.type === 'warehouse'} color={C['warehouse']} onClick={onOpenWarehouse} noActiveBg customIcon={<BpIcon name="cloud-server" size={18} color={currentView.type === 'warehouse' ? C['warehouse'] : undefined} />} />
+        <Btn label="Data Warehouse" active={currentView.type === 'warehouse'} color={C['warehouse']} onClick={onOpenWarehouse} noActiveBg customIcon={<BpIcon name="cloud-server" size={18} color={currentView.type === 'warehouse' ? C['warehouse'] : undefined} />} />
+        {/* ── Fixed: SQL Editor (workspace-level query surface) — sits right under Warehouse ── */}
+        <Btn label="SQL Editor" active={currentView.type === 'sql-editor'} color={C['sql-editor']} onClick={onOpenSqlEditor} noActiveBg customIcon={<BpIcon name="console" size={18} color={currentView.type === 'sql-editor' ? C['sql-editor'] : undefined} />} />
         {/* ── Applications button (3×3 grid icon) ── */}
         <Btn label="Applications" active={false} color="#8E8E93" onClick={onOpenAppsModal} customIcon={<BpIcon name="layout-grid" size={18} />} />
         <Div />
@@ -1272,7 +1277,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openPipelines    = useCallback(() => navigateTo({ id: 'pipelines', type: 'pipelines', label: 'Data Pipeline' }), [navigateTo]);
   const openMap          = useCallback(() => navigateTo({ id: 'map', type: 'map', label: 'Map' }), [navigateTo]);
   const openObjectExplorer = useCallback(() => navigateTo({ id: 'object-explorer', type: 'object-explorer', label: 'Object Explorer' }), [navigateTo]);
-  const openWarehouse      = useCallback(() => navigateTo({ id: 'warehouse', type: 'warehouse', label: 'Warehouse' }), [navigateTo]);
+  const openWarehouse      = useCallback(() => navigateTo({ id: 'warehouse', type: 'warehouse', label: 'Data Warehouse' }), [navigateTo]);
   const openHome = useCallback(() => {
   setCurrentView({ ...HOME_VIEW });
   setActivePanel(null);
@@ -1341,7 +1346,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     <WorkspaceContext.Provider value={value}>
       <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}@keyframes wsRecentsIn{from{opacity:0;transform:translateX(-6px) scale(0.97)}to{opacity:1;transform:translateX(0) scale(1)}}`}</style>
       <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
-        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onOpenJupyter={openJupyter} onOpenPipelines={openPipelines} onOpenMap={openMap} onOpenObjectExplorer={openObjectExplorer} onOpenWarehouse={openWarehouse} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
+        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onOpenJupyter={openJupyter} onOpenPipelines={openPipelines} onOpenMap={openMap} onOpenObjectExplorer={openObjectExplorer} onOpenWarehouse={openWarehouse} onOpenSqlEditor={openSqlEditor} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
         <div style={{ marginLeft: railW, flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? panelW : 0 }}>
           <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets' || currentView.type === 'map' || currentView.type === 'object-explorer' || currentView.type === 'media-set' || currentView.type === 'warehouse') ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}

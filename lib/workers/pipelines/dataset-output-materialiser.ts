@@ -36,7 +36,7 @@ import { writeOutputToTrident } from '@/lib/pipelines/native-output-write';
 import { lockDatasetForWrite } from '@/lib/pipelines/dataset-build-lock';
 import { resolvePipelineSource } from '@/lib/pipelines/source-resolver';
 import { mergeUpstreamProvenance } from '@/lib/lakehouse/item-consumption';
-import { asTier, inheritedTier, type DatasetTier } from '@/lib/datasets/tier';
+import { tierOrNull, inheritedTier, type DatasetTier } from '@/lib/datasets/tier';
 import type { WriteResult, WriteContext } from './dataset-write-strategies/types';
 import { validatePkColumns } from './dataset-write-strategies/pk-validation';
 import { WriteModeConfigError } from './dataset-write-strategies/errors';
@@ -660,9 +660,9 @@ export interface DatasetArtifactInput {
    *  omitted the row inserts with NULL schema_id and the
    *  `datasets_derive_schema` trigger falls back to main.default. */
   schemaId?: string | null;
-  /** Medallion tier of the produced dataset. When null / omitted the DB
-   *  DEFAULT ('bronze') applies. Derived outputs pass the inherited tier
-   *  so a silver/gold source isn't silently demoted to bronze. SSOT:
+  /** Medallion tier of the produced dataset, or null (untiered/normal) —
+   *  the default: a derivation of normal data stays normal. Derived outputs
+   *  pass the inherited tier so a silver/gold source keeps its tier. SSOT:
    *  lib/datasets/tier.ts. */
   tier?: DatasetTier | null;
 }
@@ -688,7 +688,7 @@ export async function createDatasetArtifact(
     `INSERT INTO datasets
        (id, workspace_id, created_by, project_id, file_id, service,
         name, display_name, schema, column_count, status, schema_id, tier)
-     VALUES (COALESCE($1, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $7, $8, $9, 'active', $10, COALESCE($11, 'bronze'))
+     VALUES (COALESCE($1, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $7, $8, $9, 'active', $10, $11)
      RETURNING id`,
     [input.id ?? null, input.workspaceId, input.createdBy, input.projectId, fileId, input.service, input.name, JSON.stringify(input.schema), input.schema.length, input.schemaId ?? null, input.tier ?? null],
   );
@@ -741,10 +741,10 @@ async function createOutputDataset(
   const provenance = await mergeUpstreamProvenance([{ datasetId: source.id }]);
 
   // Medallion: el output HEREDA el tier del source (derivar limpia/transforma,
-  // no degrada la calidad). Un solo source aquí → inheritedTier = el del source;
-  // el helper generaliza a joins/splits multi-source (max del rank). El usuario
-  // puede promover explícitamente después (F2). SSOT: lib/datasets/tier.ts.
-  const tier = inheritedTier([asTier(source.tier)]);
+  // no cambia la capa). Un source NORMAL (untiered) → output normal; un source
+  // con tier lo propaga. El helper generaliza a joins/splits multi-source (max
+  // del rank). El usuario puede promover/tier-ar después. SSOT: lib/datasets/tier.ts.
+  const tier = inheritedTier([tierOrNull(source.tier)]);
 
   const { datasetId } = await createDatasetArtifact(client, {
     workspaceId,

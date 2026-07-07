@@ -10,7 +10,7 @@
 //   <TierBadge tier="gold" dot />        → solo el punto de color (compacto)
 // ─────────────────────────────────────────────────────────────────
 import React from 'react';
-import { asTier, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
+import { tierOrNull, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
 
 export default function TierBadge({
   tier,
@@ -18,7 +18,7 @@ export default function TierBadge({
   size = 11,
   style,
 }: {
-  /** Tier del dataset. Se normaliza defensivamente (null/legacy → bronze). */
+  /** Tier del dataset. Untiered/normal (null) → no renderiza nada. */
   tier: DatasetTier | string | null | undefined;
   /** Solo el punto de color, sin label — para filas muy densas. */
   dot?: boolean;
@@ -26,7 +26,8 @@ export default function TierBadge({
   size?: number;
   style?: React.CSSProperties;
 }) {
-  const t = asTier(tier);
+  const t = tierOrNull(tier);
+  if (!t) return null; // dataset normal (sin capa) → sin badge
   const { color, label, description } = TIER_META[t];
   const dotEl = (
     <span

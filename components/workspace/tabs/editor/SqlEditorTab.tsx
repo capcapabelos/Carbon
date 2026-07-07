@@ -20,10 +20,49 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import Editor, { Monaco, OnMount } from '@monaco-editor/react';
 import type { editor as MonacoEditor } from 'monaco-editor';
+import {
+  Table2, Columns3, Filter, RefreshCw, Play,
+  ArrowUp, ArrowDown, ArrowUpDown, Eye, EyeOff, Copy, Check,
+} from 'lucide-react';
+import { useUser } from '@clerk/nextjs';
 import { useWorkspace } from '../../WorkspaceShell';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
+import AppTopBar from '@/components/workspace/shared/AppTopBar';
+import WarehouseCatalogSidebar from '@/components/workspace/shared/WarehouseCatalogSidebar';
+import TypeBadge from '@/components/workspace/shared/TypeBadge';
 import styles from './SqlEditorTab.module.css';
+
+/** Join class names, filtering falsy — matches the DatasetTab console pattern. */
+function cx(...args: (string | false | null | undefined)[]) { return args.filter(Boolean).join(' '); }
+
+/** Infer a column's base type from its result values (query results carry no schema). */
+function inferColumnType(rows: Record<string, any>[], col: string): string {
+  for (const row of rows) {
+    const v = row[col];
+    if (v === null || v === undefined) continue;
+    if (typeof v === 'boolean') return 'boolean';
+    if (typeof v === 'number') return Number.isInteger(v) ? 'integer' : 'decimal';
+    if (typeof v === 'object') return 'json';
+    if (typeof v === 'string') {
+      if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(v)) return 'timestamp';
+      if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return 'date';
+      if (/^-?\d+$/.test(v)) return 'integer';
+      if (/^-?\d+\.\d+$/.test(v)) return 'decimal';
+    }
+    return 'string';
+  }
+  return 'string';
+}
+
+/** Render a result cell — null/boolean/number/json get a distinct treatment. */
+function renderResultCell(val: any) {
+  if (val === null || val === undefined) return <span className={styles.seCellNull}>NULL</span>;
+  if (typeof val === 'boolean') return <span className={styles.seCellBool}>{val ? 'true' : 'false'}</span>;
+  if (typeof val === 'number') return <span className={styles.seCellNumber}>{val}</span>;
+  if (typeof val === 'object') return <span className={styles.seCellJson}>{JSON.stringify(val)}</span>;
+  return <>{String(val)}</>;
+}
 
 // ============================================================================
 // TYPES
@@ -316,10 +355,17 @@ function isUpdateWithoutWhere(sql: string): boolean {
 // COMPONENT
 // ============================================================================
 
+// Clave de persistencia del texto del query — sobrevive a refrescos/navegación.
+const QUERY_STORAGE_KEY = 'sql-editor:query';
+
 export default function SqlEditorTab() {
   const ws = useWorkspace();
   const { darkMode } = useDarkMode();
-  const userId = (ws.currentView as any)?.userId || '';
+  // El userId sale de Clerk (fuente real de auth), no de la vista — el shell
+  // navega a 'sql-editor' sin userId, así que currentView.userId iba vacío y el
+  // endpoint rechazaba con "userId and query are required".
+  const { user } = useUser();
+  const userId = user?.id || (ws.currentView as any)?.userId || '';
 
   // Track as recent on mount
   useEffect(() => {
@@ -338,9 +384,20 @@ export default function SqlEditorTab() {
 
   // State
   const [mode, setMode] = useState<EditorMode>('sql');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    try { return localStorage.getItem(QUERY_STORAGE_KEY) || ''; } catch { return ''; }
+  });
   const [isRunning, setIsRunning] = useState(false);
   const [result, setResult] = useState<QueryResult | null>(null);
+
+  // Results toolbar — calqued from the Datasets tab console (DatasetTab.tsx)
+  const [resultTab, setResultTab] = useState<'data' | 'schema'>('data');
+  const [filterSearch, setFilterSearch] = useState('');
+  const [hiddenCols, setHiddenCols] = useState<Set<string>>(new Set());
+  const [showColMenu, setShowColMenu] = useState(false);
+  const [sortCol, setSortCol] = useState<string | null>(null);
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
   // Schema sidebar
   const [schemaGroups, setSchemaGroups] = useState<SchemaGroup[]>([]);
@@ -511,6 +568,10 @@ export default function SqlEditorTab() {
 
     setIsRunning(true);
     setResult(null);
+    setResultTab('data');
+    setFilterSearch('');
+    setHiddenCols(new Set());
+    setSortCol(null);
 
     // Clear error markers
     if (editorRef.current && monacoRef.current) {
@@ -579,6 +640,13 @@ export default function SqlEditorTab() {
         const rows = data.data || [];
         const cols = rows.length > 0 ? Object.keys(rows[0]) : [];
         setResult({ columns: cols, rows, rowCount: data.totalRows || rows.length, executionTimeMs: execTime, message: rows.length === 0 ? 'OK — 0 rows returned.' : undefined });
+
+        // Un DDL (RENAME) mutó el Warehouse → avisa al árbol + sidebars para que
+        // re-fetcheen sin recargar la página. Escuchado por WarehouseTab y
+        // WarehouseCatalogSidebar.
+        if (data.ddl) {
+          try { window.dispatchEvent(new CustomEvent('warehouse:changed')); } catch { /* SSR / no window */ }
+        }
       }
     } catch (err: any) {
       setResult({ columns: [], rows: [], rowCount: 0, executionTimeMs: Date.now() - start, error: err.message });
@@ -637,6 +705,53 @@ export default function SqlEditorTab() {
     })).filter(g => g.items.length > 0);
   }, [schemaGroups, schemaSearch]);
 
+  // ── Results toolbar derived state ──
+  const handleSort = (col: string) => {
+    if (sortCol === col) setSortDir(d => (d === 'asc' ? 'desc' : 'asc'));
+    else { setSortCol(col); setSortDir('asc'); }
+  };
+  const toggleCol = (col: string) => setHiddenCols(prev => {
+    const next = new Set(prev);
+    if (next.has(col)) next.delete(col); else next.add(col);
+    return next;
+  });
+
+  const sortedRows = useMemo(() => {
+    if (!result || !sortCol) return result?.rows ?? [];
+    const rows = [...result.rows];
+    rows.sort((a, b) => {
+      const av = a[sortCol], bv = b[sortCol];
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      if (typeof av === 'number' && typeof bv === 'number') return sortDir === 'asc' ? av - bv : bv - av;
+      const cmp = String(av).localeCompare(String(bv));
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+    return rows;
+  }, [result, sortCol, sortDir]);
+
+  const filteredRows = useMemo(() => {
+    if (!filterSearch.trim()) return sortedRows;
+    const q = filterSearch.toLowerCase();
+    return sortedRows.filter(row => Object.values(row).some(v => v != null && String(v).toLowerCase().includes(q)));
+  }, [sortedRows, filterSearch]);
+
+  const visibleCols = useMemo(() => (result?.columns ?? []).filter(c => !hiddenCols.has(c)), [result, hiddenCols]);
+
+  // Copia el resultado visible como TSV (header + filas) — pega limpio en Sheets/Excel.
+  const [copied, setCopied] = useState(false);
+  const copyOutput = useCallback(async () => {
+    if (!result || result.error || filteredRows.length === 0) return;
+    const header = visibleCols.join('\t');
+    const body = filteredRows.map(r => visibleCols.map(c => (r[c] == null ? '' : String(r[c]))).join('\t')).join('\n');
+    try {
+      await navigator.clipboard.writeText(`${header}\n${body}`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch { /* clipboard bloqueado */ }
+  }, [result, filteredRows, visibleCols]);
+
   // ── Insert into editor ──
   const insertAtCursor = (text: string) => {
     if (!editorRef.current) return;
@@ -652,156 +767,37 @@ export default function SqlEditorTab() {
     editor.focus();
   };
 
-  // ── Placeholder ──
-  const placeholder = mode === 'cypher'
-    ? 'MATCH (ot:ObjectType {userId: $userId})\nRETURN ot.name, ot.objectCount\nORDER BY ot.objectCount DESC\nLIMIT 20'
-    : mode === 'external'
-      ? 'SELECT * FROM customers\nWHERE created_at > \'2025-01-01\'\nLIMIT 100'
-      : '-- Query your datasets using SQL\n-- Tables are your dataset names\nSELECT *\nFROM "my_dataset"\nWHERE column_name = \'value\'\nLIMIT 100';
-
   // ============================================================================
   // RENDER
   // ============================================================================
 
   return (
-    <div className={styles.seContainer}>
-      {/* ── Toolbar ── */}
-      <div className={styles.seToolbar}>
-        <div className={styles.seToolbarTitle}>
-          <svg className={styles.seToolbarTitleIcon} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
-          </svg>
-          SQL Editor
-        </div>
-        <div className={styles.seToolbarSep} />
-
-        <div className={styles.seModeSelector}>
-          {(['sql', 'cypher', 'external'] as EditorMode[]).map(m => (
-            <button key={m} className={`${styles.seModeBtn} ${mode === m ? styles.seModeBtnActive : ''}`} onClick={() => setMode(m)}>
-              {m === 'sql' ? 'SQL' : m === 'cypher' ? 'Cypher' : 'External DB'}
-            </button>
-          ))}
-        </div>
-
-        {mode === 'external' && (
-          <>
-            <div className={styles.seToolbarSep} />
-            <select className={styles.seConnectionSelect} value={selectedConnection} onChange={e => setSelectedConnection(e.target.value)}>
-              <option value="">Select connection…</option>
-              {connections.map(c => <option key={c.id} value={c.id}>{c.name} ({c.service})</option>)}
-            </select>
-          </>
-        )}
-
-        <div className={styles.seToolbarRight}>
-          <button className={styles.seToolbarBtn} onClick={() => {
-            if (editorRef.current) editorRef.current.getAction('editor.action.formatDocument')?.run();
-          }}>
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M2 4h12M4 8h8M6 12h4" />
-            </svg>
-            Format
-          </button>
-          <button className={`${styles.seRunBtn} ${isRunning ? styles.seRunBtnDisabled : ''}`} onClick={executeQuery} disabled={isRunning || !query.trim()}>
-            {isRunning ? (
-              <><div className={styles.seSpinner} /> Running…</>
-            ) : (
-              <>
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M4 2l10 6-10 6V2z" /></svg>
-                Run
-                <span className={styles.seShortcut}>⌘⏎</span>
-              </>
-            )}
-          </button>
-        </div>
-      </div>
-
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+      <AppTopBar icon="console" iconColor="#8E8E93" title="SQL Editor" strongBorder />
+      <div className={cx(styles.seContainer, darkMode && styles.dark)} style={{ flex: 1, minHeight: 0 }}>
       {/* ── Body ── */}
       <div className={styles.seBody}>
-        {/* Schema sidebar */}
-        <div className={styles.seSidebar}>
-          <div className={styles.seSidebarHeader}>
-            <span className={styles.seSidebarTitle}>
-              {mode === 'cypher' ? 'Graph Schema' : mode === 'external' ? 'Tables' : 'Catalog'}
-            </span>
-          </div>
-          <div className={styles.seSidebarSearch}>
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#6c7086" strokeWidth="1.5">
-              <circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" />
-            </svg>
-            <input className={styles.seSidebarSearchInput} type="text" placeholder="Search tables…" value={schemaSearch} onChange={e => setSchemaSearch(e.target.value)} />
-          </div>
-          <div className={styles.seSidebarContent}>
-            {schemaLoading ? (
-              <div style={{ padding: 20, textAlign: 'center' }}>
-                <div className={styles.seSpinner} style={{ margin: '0 auto 8px' }} />
-                <div style={{ fontSize: 11, color: '#45475a' }}>Loading catalog…</div>
-              </div>
-            ) : filteredGroups.length === 0 ? (
-              <div style={{ padding: 20, textAlign: 'center', color: '#45475a', fontSize: 12 }}>
-                {schemaSearch ? 'No matches' : 'No tables found'}
-              </div>
-            ) : (
-              filteredGroups.map(group => (
-                <div key={group.id} className={styles.seSchemaGroup}>
-                  <div className={styles.seSchemaGroupHeader} onClick={() => setExpandedGroups(prev => {
-                    const next = new Set(prev);
-                    next.has(group.id) ? next.delete(group.id) : next.add(group.id);
-                    return next;
-                  })}>
-                    <span className={`${styles.seSchemaGroupIcon} ${expandedGroups.has(group.id) ? styles.seSchemaGroupIconOpen : ''}`}>▸</span>
-                    <span>{group.icon} {group.label}</span>
-                    <span className={styles.seSchemaGroupBadge}>{group.items.length}</span>
-                  </div>
-                  {expandedGroups.has(group.id) && group.items.map(item => (
-                    <React.Fragment key={item.name}>
-                      <div className={styles.seSchemaItem}
-                        onClick={() => setExpandedItems(prev => {
-                          const next = new Set(prev);
-                          const key = `${group.id}:${item.name}`;
-                          next.has(key) ? next.delete(key) : next.add(key);
-                          return next;
-                        })}
-                        onDoubleClick={() => insertAtCursor(mode === 'cypher' ? item.name : `"${item.name}"`)}
-                        title="Double-click to insert"
-                      >
-                        <svg className={styles.seSchemaItemIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
-                          <rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2 6h12M6 3v10" />
-                        </svg>
-                        <span className={styles.seSchemaItemName}>{item.name}</span>
-                        {item.meta?.rowCount != null && <span className={styles.seSchemaItemType}>{item.meta.rowCount.toLocaleString()} rows</span>}
-                      </div>
-                      {expandedItems.has(`${group.id}:${item.name}`) && item.columns.map(col => (
-                        <div key={col.name} className={styles.seSchemaColumn}
-                          onDoubleClick={() => insertAtCursor(mode === 'cypher' ? col.name : `"${col.name}"`)}
-                          title="Double-click to insert"
-                        >
-                          <span className={styles.seSchemaColName}>{col.name}</span>
-                          <span className={styles.seSchemaColType}>{col.type}</span>
-                        </div>
-                      ))}
-                    </React.Fragment>
-                  ))}
-                </div>
-              ))
-            )}
-          </div>
-        </div>
+        {/* Warehouse catalog sidebar — the exact same tree as the Warehouse tab
+            (catalogs › schemas › datasets/volumes/unstructured). Double-click a
+            table to insert its qualified name into the editor. */}
+        <WarehouseCatalogSidebar
+          onPickTable={(fqn) => insertAtCursor(mode === 'cypher' ? fqn : `"${fqn}"`)}
+        />
 
         {/* Main area */}
         <div className={styles.seMain}>
           {/* Editor */}
           <div className={styles.seEditorPanel} style={editorHeight ? { flex: 'none', height: editorHeight } : undefined}>
-            <div className={styles.seEditorHeader}>
-              <button className={`${styles.seEditorTabBtn} ${styles.seEditorTabBtnActive}`}>Query 1</button>
-              <button className={styles.seEditorTabBtn}>+</button>
-            </div>
             <div className={styles.seEditorBody}>
               <Editor
                 theme={darkMode ? 'node-dark' : 'node-light'}
                 defaultLanguage={mode === 'cypher' ? 'cypher' : 'pgsql'}
-                defaultValue={placeholder}
-                onChange={(value) => setQuery(value || '')}
+                defaultValue={query}
+                onChange={(value) => {
+                  const v = value || '';
+                  setQuery(v);
+                  try { localStorage.setItem(QUERY_STORAGE_KEY, v); } catch { /* storage lleno / bloqueado */ }
+                }}
                 onMount={handleEditorMount}
                 beforeMount={(monaco) => {
                   defineThemes(monaco);
@@ -843,15 +839,55 @@ export default function SqlEditorTab() {
           {/* Resize handle */}
           <div className={styles.seResizeHandle} onMouseDown={handleResizeStart} />
 
-          {/* Results */}
+          {/* Results — toolbar + grid calqued from the Datasets tab console (DatasetTab.tsx) */}
           <div className={styles.seResultsPanel} style={editorHeight ? { flex: 1 } : { height: '40%' }}>
-            <div className={styles.seResultsHeader}>
-              <span className={styles.seResultsTitle}>Results</span>
-              {result && !result.error && (
-                <span className={styles.seResultsStats}>
-                  {result.rowCount.toLocaleString()} rows · {result.executionTimeMs}ms
-                </span>
+            <div className={styles.seResultsToolbar}>
+              <div className={styles.seResultsTabs}>
+                <button onClick={() => setResultTab('data')} className={cx(styles.seResultsTab, resultTab === 'data' && styles.seResultsTabActive)}>
+                  <Table2 size={13} />Result Table
+                </button>
+                {result && !result.error && result.columns.length > 0 && (
+                  <button onClick={() => setResultTab('schema')} className={cx(styles.seResultsTab, resultTab === 'schema' && styles.seResultsTabActive)}>
+                    <Columns3 size={13} />Schema
+                  </button>
+                )}
+              </div>
+              <div className={styles.seResultsSpacer} />
+              {resultTab === 'data' && result && !result.error && result.rows.length > 0 && (
+                <>
+                  <div className={styles.seResultsFilter}>
+                    <Filter size={12} className={styles.seResultsFilterIcon} />
+                    <input value={filterSearch} onChange={e => setFilterSearch(e.target.value)} placeholder="Filter all rows…" className={styles.seResultsFilterInput} />
+                  </div>
+                  <div style={{ position: 'relative' }}>
+                    <button onClick={e => { e.stopPropagation(); setShowColMenu(!showColMenu); }} className={styles.seResultsToolbarBtn}>
+                      <Columns3 size={13} />Columns
+                      {hiddenCols.size > 0 && <span style={{ fontSize: 10, color: '#2D8659', fontWeight: 600 }}>({visibleCols.length})</span>}
+                    </button>
+                    {showColMenu && (
+                      <div className={styles.seResultsColMenu} onClick={e => e.stopPropagation()}>
+                        {result.columns.map(col => (
+                          <button key={col} onClick={() => toggleCol(col)} className={cx(styles.seResultsColMenuItem, hiddenCols.has(col) && styles.seResultsColMenuItemHidden)}>
+                            {hiddenCols.has(col) ? <EyeOff size={12} /> : <Eye size={12} style={{ color: '#2D8659' }} />}{col}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <button onClick={executeQuery} className={cx(styles.seResultsToolbarBtn, styles.seResultsToolbarBtnIcon)} title="Refresh">
+                    <RefreshCw size={13} className={isRunning ? styles.seIconSpin : undefined} />
+                  </button>
+                  <button onClick={copyOutput} className={styles.seResultsToolbarBtn} title="Copiar resultado (TSV)">
+                    {copied ? <Check size={13} style={{ color: '#2D8659' }} /> : <Copy size={13} />}
+                    {copied ? 'Copied' : 'Copy'}
+                  </button>
+                  <div className={styles.seResultsRowBadge}>{filteredRows.length.toLocaleString()} rows</div>
+                  <span className={styles.seResultsMeta}>{result.executionTimeMs}ms</span>
+                </>
               )}
+              <button onClick={executeQuery} disabled={!query.trim() || isRunning} className={cx(styles.seResultsRunBtn, (!query.trim() || isRunning) && styles.seResultsRunBtnDisabled)}>
+                <Play size={10} />{isRunning ? 'Running…' : 'Run'}
+              </button>
             </div>
             <div className={styles.seResultsBody}>
               {!result && !isRunning && (
@@ -871,29 +907,41 @@ export default function SqlEditorTab() {
                   </div>
                 </div>
               )}
-              {isRunning && (
+              {isRunning && !result && (
                 <div className={styles.seResultsEmpty}>
                   <div className={styles.seSpinner} />
-                  <div style={{ color: '#6c7086', fontSize: 12 }}>Executing…</div>
+                  <div style={{ color: 'var(--ws-text-tertiary)', fontSize: 12 }}>Executing…</div>
                 </div>
               )}
               {result?.error && <div className={styles.seResultsError}>{result.error}</div>}
               {result && !result.error && result.rows.length === 0 && result.message && (
                 <div className={styles.seResultsSuccess}>{result.message}</div>
               )}
-              {result && !result.error && result.rows.length > 0 && (
-                <table className={styles.seResultsTable}>
+              {resultTab === 'data' && result && !result.error && filteredRows.length > 0 && (
+                <table className={styles.seResultsGrid}>
                   <thead><tr>
-                    <th style={{ width: 40, textAlign: 'center', color: '#45475a' }}>#</th>
-                    {result.columns.map(col => <th key={col}>{col}</th>)}
+                    <th className={styles.seResultsThRownum}>#</th>
+                    {visibleCols.map(col => (
+                      <th key={col} onClick={() => handleSort(col)} className={styles.seResultsTh}>
+                        <div className={styles.seResultsThInner}>
+                          <span className={styles.seResultsThName}>{col}</span>
+                          <TypeBadge type={inferColumnType(result.rows, col)} />
+                          <span className={cx(styles.seResultsThSort, sortCol === col && styles.seResultsThSortActive)}>
+                            {sortCol === col && sortDir === 'asc' ? <ArrowUp size={11} style={{ color: '#2D8659' }} /> :
+                             sortCol === col && sortDir === 'desc' ? <ArrowDown size={11} style={{ color: '#2D8659' }} /> :
+                             <ArrowUpDown size={11} />}
+                          </span>
+                        </div>
+                      </th>
+                    ))}
                   </tr></thead>
                   <tbody>
-                    {result.rows.map((row, i) => (
-                      <tr key={i}>
-                        <td style={{ textAlign: 'center', color: '#45475a' }}>{i + 1}</td>
-                        {result.columns.map(col => (
-                          <td key={col} title={row[col] != null ? String(row[col]) : ''}>
-                            {row[col] != null ? String(row[col]) : <span style={{ color: '#45475a', fontStyle: 'italic' }}>NULL</span>}
+                    {filteredRows.map((row, i) => (
+                      <tr key={i} className={cx(styles.seResultsTr, i % 2 !== 0 && styles.seResultsTrStripe)}>
+                        <td className={styles.seResultsTdRownum}>{i + 1}</td>
+                        {visibleCols.map(col => (
+                          <td key={col} className={styles.seResultsTd} title={row[col] != null ? String(row[col]) : ''}>
+                            <span className={styles.seResultsTdContent}>{renderResultCell(row[col])}</span>
                           </td>
                         ))}
                       </tr>
@@ -901,9 +949,28 @@ export default function SqlEditorTab() {
                   </tbody>
                 </table>
               )}
+              {resultTab === 'schema' && result && !result.error && (
+                <div className={styles.seSchemaView}>
+                  <div className={styles.seSchemaTitle}>Query result</div>
+                  <div className={styles.seSchemaSubtitle}>{result.columns.length} columns · {result.rowCount.toLocaleString()} rows</div>
+                  <div className={styles.seSchemaGridHeader}><span>Column</span><span>Type</span></div>
+                  {result.columns.map(col => (
+                    <div key={col} className={styles.seSchemaRow}>
+                      <span className={styles.seSchemaColName}>{col}</span>
+                      <TypeBadge type={inferColumnType(result.rows, col)} compact={false} />
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
+            {resultTab === 'data' && result && !result.error && filteredRows.length > 0 && (
+              <div className={styles.seResultsFooter}>
+                <span className={styles.seResultsFooterInfo}>Showing {filteredRows.length.toLocaleString()} of {result.rowCount.toLocaleString()} rows · {result.executionTimeMs}ms</span>
+              </div>
+            )}
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

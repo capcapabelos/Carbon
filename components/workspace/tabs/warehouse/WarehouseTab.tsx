@@ -15,7 +15,7 @@ import CreateMediaSetModal, { type MediaSetCreatePayload } from '@/components/wo
 import WarehouseDestinationCard, { type WarehouseDestination } from '@/components/sources/newsource/WarehouseDestinationCard';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { warehouseKind, warehouseKindToAssetKind } from '@/lib/datasets/warehouse-kind';
-import { asTier, nextTier, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
+import { tierOrNull, nextTier, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
 import TierBadge from '@/components/workspace/shared/TierBadge';
 import { toast } from 'sonner';
 
@@ -196,6 +196,14 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
   }, [deepState]);
 
   useEffect(() => { load(true); }, []); // eslint-disable-line
+
+  // Re-fetch cuando algo muta el Warehouse desde otra vista (p.ej. un RENAME
+  // en el SQL editor) — sin recargar la página y sin colapsar el árbol.
+  useEffect(() => {
+    const onChange = () => { load(false); };
+    window.addEventListener('warehouse:changed', onChange);
+    return () => window.removeEventListener('warehouse:changed', onChange);
+  }, [load]);
 
   // Al seleccionar → descriptor + historial (facade schemaOnly + ledger).
   useEffect(() => {
@@ -397,7 +405,7 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
   return (
     <div style={S.root}>
       <style>{DS_CSS}</style>
-      <AppTopBar icon="cloud-server" iconColor={ACCENT} title="Warehouse" strongBorder />
+      <AppTopBar icon="cloud-server" iconColor={ACCENT} title="Data Warehouse" strongBorder />
       <div style={S.container}>
         {/* ── ÁRBOL DEL CATÁLOGO ── */}
         <aside style={S.sidebar}>
@@ -452,12 +460,12 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
                         <span style={S.count}>{ds.length + vols.length + unstruct.length}</span>
                       </button>
                       {expanded.has(s.id) && ds.map((d) => {
-                        // El TIER colorea el icono de tabla (bronce/plata/oro) — el icono
-                        // dice "soy tabla", el color dice de qué capa. SSOT: TIER_META.
-                        const tier = asTier(d.tier);
+                        // El TIER colorea el icono de tabla (bronce/plata/oro). Sin tier
+                        // (normal) → verde por defecto. SSOT: TIER_META / tierOrNull.
+                        const tier = tierOrNull(d.tier);
                         return (
                         <button key={d.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 62, ...(selected?.id === d.id ? S.leafActive : {}) }} onClick={() => selectLeaf(d, cat.name, s.name)}>
-                          <DarkTooltip label={`Dataset · ${TIER_META[tier].label}`} style={{ cursor: 'inherit' }}><Bp name="th" size={14} color={TIER_META[tier].color} /></DarkTooltip>
+                          <DarkTooltip label={tier ? `Dataset · ${TIER_META[tier].label}` : 'Dataset'} style={{ cursor: 'inherit' }}><Bp name="th" size={14} color={tier ? TIER_META[tier].color : DATASET_COLOR} /></DarkTooltip>
                           <span style={S.nodeLabel}>{d.display_name || d.name}</span>
                         </button>
                         );
@@ -522,7 +530,7 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
           ) : !selected ? (
             <div style={S.emptyMain}>
               <Bp name="cloud-server" size={40} color="var(--ws-text-tertiary,#8b949e)" />
-              <div style={{ fontSize: 15, fontWeight: 600, marginTop: 14 }}>Warehouse</div>
+              <div style={{ fontSize: 15, fontWeight: 600, marginTop: 14 }}>Data Warehouse</div>
               <div style={{ fontSize: 12.5, color: 'var(--ws-text-tertiary,#8b949e)', marginTop: 6, maxWidth: 420, textAlign: 'center' }}>
                 Select a item to start exploring.
               </div>
@@ -893,9 +901,9 @@ function ItemDetail({ selected, path, descriptor, history, sample, sampleLoading
             <Bp
               name={whKind === 'volume' ? 'box' : 'th'}
               size={22}
-              // Para una tabla, el icono se pinta por TIER (bronce/plata/oro); volume y
-              // unstructured mantienen su color de kind. Espeja el árbol.
-              color={whKind === 'volume' ? VOLUME_COLOR : whKind === 'unstructured' ? UNSTRUCTURED_COLOR : TIER_META[asTier(selected.tier)].color}
+              // Para una tabla, el icono se pinta por TIER (bronce/plata/oro); sin tier
+              // (normal) → verde. Volume/unstructured mantienen su color de kind.
+              color={whKind === 'volume' ? VOLUME_COLOR : whKind === 'unstructured' ? UNSTRUCTURED_COLOR : (tierOrNull(selected.tier) ? TIER_META[tierOrNull(selected.tier)!].color : DATASET_COLOR)}
             />
             <h1 style={S.title}>{selected.display_name || selected.name}</h1>
             {whKind === 'table' && <TierBadge tier={selected.tier} />}
@@ -904,8 +912,10 @@ function ItemDetail({ selected, path, descriptor, history, sample, sampleLoading
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {(() => {
               // Promoción medallion: solo tablas, y solo si hay un tier superior.
+              // Estampa el tier directamente (la columna es el SSOT); un dataset
+              // normal → Bronze. La ruta SQL (RENAME bronze_*) es equivalente.
               if (whKind !== 'table') return null;
-              const up = nextTier(asTier(selected.tier));
+              const up = nextTier(tierOrNull(selected.tier));
               if (!up) return null;
               return (
                 <button

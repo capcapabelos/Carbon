@@ -12,7 +12,7 @@
 // es 'prefer' (avisa, no bloquea). Endurecer a 'require' es un cambio de
 // UNA línea aquí cuando el workspace tenga datos gold — sin tocar UI.
 // ─────────────────────────────────────────────────────────────────
-import { asTier, tierRank, TIER_META, type DatasetTier } from './tier';
+import { tierOrNull, tierRank, tierRankOrBase, TIER_META, type DatasetTier } from './tier';
 
 /** Servicios/consumidores de datos de la plataforma. */
 export type TierConsumer =
@@ -55,7 +55,8 @@ export function tierPolicy(consumer: TierConsumer | undefined): TierPolicy {
 export function isDatasetAllowed(consumer: TierConsumer | undefined, tier: DatasetTier | string | null | undefined): boolean {
   const p = tierPolicy(consumer);
   if (p.mode !== 'require') return true;
-  return tierRank(asTier(tier)) >= tierRank(p.tier);
+  // Untiered/normal ordena por debajo de bronze → no cumple un 'require'.
+  return tierRankOrBase(tierOrNull(tier)) >= tierRank(p.tier);
 }
 
 export type TierNoticeLevel = 'block' | 'caution';
@@ -70,10 +71,10 @@ export interface TierNotice {
 export function tierNotice(consumer: TierConsumer | undefined, tier: DatasetTier | string | null | undefined): TierNotice | null {
   const p = tierPolicy(consumer);
   if (p.mode === 'off') return null;
-  const t = asTier(tier);
-  if (tierRank(t) >= tierRank(p.tier)) return null; // tier suficiente
+  const t = tierOrNull(tier);
+  if (tierRankOrBase(t) >= tierRank(p.tier)) return null; // tier suficiente
   const want = TIER_META[p.tier].label;
-  const have = TIER_META[t].label;
+  const have = t ? TIER_META[t].label : 'Normal'; // untiered = "Normal"
   if (p.mode === 'require') {
     return { level: 'block', message: `Requiere ${want} — este dataset es ${have}` };
   }

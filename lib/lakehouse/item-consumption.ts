@@ -40,7 +40,7 @@
 // ============================================================================
 
 import supabaseAdmin from '@/lib/db/client';
-import { asTier } from '@/lib/datasets/tier';
+import { tierOrNull } from '@/lib/datasets/tier';
 import { resolveDatasetRowSource } from './read-router';
 import { resolveDatasetRowSink } from './write-router';
 import { icebergIdentityReady } from './freshness';
@@ -93,7 +93,7 @@ interface ResolvedItem {
   name: string | null;
   kind: string | null;         // project_files.type
   service: string | null;      // datasets.service
-  tier: DatasetTier;           // datasets.tier (medallion, normalizado)
+  tier: DatasetTier | null;    // datasets.tier (medallion; null = normal)
   schema: ItemSchemaColumn[];   // datasets.schema (SSOT)
   metadata: Record<string, unknown>; // project_files.metadata (carrier de gobernanza)
   namespace: string;
@@ -148,7 +148,7 @@ async function resolveIdentity(ref: ItemRef, opts?: LoadOpts): Promise<ResolvedI
     name: (ds.name as string) ?? null,
     kind,
     service: (ds.service as string) ?? null,
-    tier: asTier((ds as any).tier),
+    tier: tierOrNull((ds as any).tier),
     schema: (Array.isArray(ds.schema) ? ds.schema : []) as ItemSchemaColumn[],
     metadata,
     // W1.5-b: el namespace FÍSICO es per-dataset (`datasets.iceberg_namespace`, seteado al
@@ -498,7 +498,7 @@ async function buildHandle(
     workspaceId,
     name: item.name ?? undefined,
     kind: item.kind ?? undefined,
-    tier: item.tier,
+    tier: item.tier ?? undefined,
     namespace,
     schema,
     // Stat/puntero para ESTE acceso: del overlay si hay branch, si no de la base.

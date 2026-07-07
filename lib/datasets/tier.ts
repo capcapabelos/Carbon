@@ -6,19 +6,23 @@
 // `WarehouseKind` (lib/datasets/warehouse-kind.ts), which is the axis of
 // SHAPE (table / volume / unstructured).
 //
-// Key distinction from WarehouseKind: `kind` is DERIVED (never stored,
-// never changes — it's a function of the data's shape). `tier` is STORED
-// (column `datasets.tier`) because it is MUTABLE STATE — promotion
-// bronze→silver→gold IS the change of this field.
+// A dataset can be UNTIERED (tier = null): that is the NORMAL state of a
+// freshly ingested dataset (green in the Warehouse). The medallion only
+// applies once the USER opts a table in — by naming it `bronze_*` /
+// `silver_*` / `gold_*` via SQL (ALTER TABLE … RENAME / CREATE TABLE AS).
+// The name prefix is the user's GESTURE; the parsed value is stamped onto
+// the `datasets.tier` column, which stays the SSOT everything consumes
+// (badge, color, policy, inheritance) — so we never re-parse names at read
+// time and the naming convention can't drift from what's governed.
 //
-//   bronze  — raw from the source. Append-only, reproducible. Not cleaned.
+// Key distinction from WarehouseKind: `kind` is DERIVED (never stored,
+// never changes). `tier` is STORED (column `datasets.tier`, nullable)
+// because it is MUTABLE STATE — promotion IS the change of this field.
+//
+//   null    — untiered / normal. Raw ingested dataset. Green.
+//   bronze  — raw copy opted into the medallion. Append-only, reproducible.
 //   silver  — cleaned, validated, conformed. Enterprise view of the entity.
 //   gold    — curated, business-ready. Consumed by apps, ML, BI.
-//
-// Promotion between tiers is a PIPELINE (with quality gates), not an
-// arbitrary manual flag. This module only defines the type, its visual
-// identity (color) and its ordering — the semantics of "how you promote"
-// live in the pipeline layer.
 // ─────────────────────────────────────────────────────────────────
 
 export type DatasetTier = 'bronze' | 'silver' | 'gold';
@@ -30,8 +34,8 @@ export interface TierMeta {
   /** Human label, e.g. "Bronze". */
   label: string;
   /** Brand color of the tier. For `kind='table'` items this colors the
-   *  table icon in the Warehouse tree (see WarehouseTab). Provisional —
-   *  tuned against the dark surface canon at render time. */
+   *  table icon in the Warehouse tree (untiered tables keep the default
+   *  green). Provisional — tuned against the dark surface canon. */
   color: string;
   /** 0,1,2 — maturity rank, used by promotion gates. */
   rank: number;
@@ -44,7 +48,7 @@ export const TIER_META: Record<DatasetTier, TierMeta> = {
     label: 'Bronze',
     color: '#B87333',
     rank: 0,
-    description: 'Datos crudos del origen, sin limpiar. Append-only, reproducibles.',
+    description: 'Copia cruda del origen dentro del medallion. Append-only, reproducible.',
   },
   silver: {
     label: 'Silver',
@@ -60,43 +64,68 @@ export const TIER_META: Record<DatasetTier, TierMeta> = {
   },
 };
 
-/** Every dataset lands here on ingestion — the source of all reprocessing. */
-export const DEFAULT_TIER: DatasetTier = 'bronze';
+/** Prefijos de nombre que marcan la capa medallion (convención Databricks). */
+const TIER_NAME_PREFIX: Record<DatasetTier, RegExp> = {
+  bronze: /^bronze_/i,
+  silver: /^silver_/i,
+  gold: /^gold_/i,
+};
 
-/** Type guard for the DB/wire string. */
+/** Type guard for a concrete tier (the DB/wire string). Excludes null. */
 export function isTier(v: unknown): v is DatasetTier {
   return v === 'bronze' || v === 'silver' || v === 'gold';
 }
 
-/** Defensive normalizer for values read from the DB or wire — anything
- *  unrecognized (null, legacy rows, typo) falls back to bronze. */
-export function asTier(v: unknown): DatasetTier {
-  return isTier(v) ? v : DEFAULT_TIER;
+/** Normalize a DB/wire value to a tier OR null (untiered/normal). Anything
+ *  unrecognized (null, empty, legacy, typo) is treated as UNTIERED — the
+ *  normal state, NOT a silent bronze. This is the primary accessor. */
+export function tierOrNull(v: unknown): DatasetTier | null {
+  return isTier(v) ? v : null;
 }
 
-/** Maturity rank of a tier (0 = bronze … 2 = gold). */
+/** Derive the tier a table name implies by its prefix, or null when it
+ *  carries no recognized prefix (→ untiered/normal). This is how the SQL
+ *  gesture (`… RENAME TO bronze_x`) becomes the stamped tier. */
+export function tierFromName(name: string | null | undefined): DatasetTier | null {
+  if (!name) return null;
+  for (const t of TIER_ORDER) {
+    if (TIER_NAME_PREFIX[t].test(name)) return t;
+  }
+  return null;
+}
+
+/** Maturity rank of a tier (0 = bronze … 2 = gold). Untiered is below all. */
 export function tierRank(t: DatasetTier): number {
   return TIER_META[t].rank;
 }
 
-/** The next tier up, or null if already gold. */
-export function nextTier(t: DatasetTier): DatasetTier | null {
+/** Rank that orders untiered (null) below bronze. For gating comparisons. */
+export function tierRankOrBase(t: DatasetTier | null): number {
+  return t ? TIER_META[t].rank : -1;
+}
+
+/** The next tier up the ladder. Untiered (null) promotes into bronze;
+ *  gold is the top (→ null, nothing above). */
+export function nextTier(t: DatasetTier | null): DatasetTier | null {
+  if (t === null) return 'bronze';
   return TIER_ORDER[tierRank(t) + 1] ?? null;
 }
 
-/** Canonical promotion rule — only a single step up the ladder.
- *  Skipping a layer (bronze→gold) is disallowed by the medallion canon:
- *  data must pass through silver (cleaned) before gold (curated). */
-export function canPromote(from: DatasetTier, to: DatasetTier): boolean {
-  return tierRank(to) === tierRank(from) + 1;
+/** Canonical promotion rule — only a single step up the ladder (untiered→
+ *  bronze→silver→gold). Skipping a layer is disallowed by the medallion
+ *  canon: data must pass through silver before gold. */
+export function canPromote(from: DatasetTier | null, to: DatasetTier): boolean {
+  return tierRank(to) === tierRankOrBase(from) + 1;
 }
 
-/** Inheritance default for a derived dataset (pipeline output): the
- *  highest tier among its inputs. An output is only as trustworthy as
- *  its least-processed input… but we keep the *max* so a join of a gold
- *  and a silver doesn't silently demote to bronze — the pipeline can
- *  override explicitly. Empty inputs → bronze. */
-export function inheritedTier(inputs: readonly DatasetTier[]): DatasetTier {
-  if (inputs.length === 0) return DEFAULT_TIER;
-  return inputs.reduce((hi, t) => (tierRank(t) > tierRank(hi) ? t : hi), DEFAULT_TIER);
+/** Inheritance default for a derived dataset (pipeline output): the highest
+ *  tier among its inputs, or null (untiered) if none carry a tier — a
+ *  derivation of normal data stays normal; it doesn't invent bronze. The
+ *  pipeline can override explicitly. */
+export function inheritedTier(inputs: readonly (DatasetTier | null)[]): DatasetTier | null {
+  let hi: DatasetTier | null = null;
+  for (const t of inputs) {
+    if (t && tierRankOrBase(t) > tierRankOrBase(hi)) hi = t;
+  }
+  return hi;
 }

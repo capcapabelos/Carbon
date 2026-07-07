@@ -20,7 +20,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import TierBadge from '@/components/workspace/shared/TierBadge';
-import { asTier, type DatasetTier } from '@/lib/datasets/tier';
+import { tierOrNull, type DatasetTier } from '@/lib/datasets/tier';
 import { isDatasetAllowed, tierNotice, type TierConsumer } from '@/lib/datasets/tier-policy';
 import styles from './WarehousePickerModal.module.css';
 
@@ -152,7 +152,7 @@ function toPick(fl: FlatLeaf): WarehousePick {
     projectName: `${catalog}.${schema}`,
     columnCount: typeof leaf.column_count === 'number' ? leaf.column_count : undefined,
     rowCount: typeof leaf.row_count === 'number' ? leaf.row_count : undefined,
-    tier: kind === 'dataset' ? asTier(leaf.tier) : undefined,
+    tier: kind === 'dataset' ? (tierOrNull(leaf.tier) ?? undefined) : undefined,
     metadata: null,
   };
 }
