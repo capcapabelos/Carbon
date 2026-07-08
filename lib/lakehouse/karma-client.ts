@@ -52,7 +52,11 @@ export interface KarmaSqlResponse {
  *  isn't wired for this deployment (→ the caller keeps the PG path). */
 export function karmaSqlUrl(): string | null {
   const raw = process.env.KARMA_SQL_URL?.trim();
-  return raw ? raw.replace(/\/+$/, '') : null;
+  if (!raw) return null;
+  const trimmed = raw.replace(/\/+$/, '');
+  // Tolerate a scheme-less value (a bare host pasted into a deploy UI): fetch can't
+  // parse it and would silently fall back to PG. Default to https.
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
 }
 
 /** Is the Karma SQL engine wired for this deployment? */
