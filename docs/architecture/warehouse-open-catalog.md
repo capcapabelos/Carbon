@@ -59,6 +59,31 @@ que evita re-introducir lock-in.
 
 ---
 
+## 1.5 · La relación con los módulos: una singularidad, dos caras
+
+La pregunta "¿cómo se relaciona la singularidad con los módulos?" tiene una respuesta
+elegante: **la singularidad no se conecta a los módulos — expone UN contrato con dos caras,
+y todos son clientes.**
+
+- **Cara interna — la puerta** (`loadItemForConsumption` v1.1): los módulos de Carbon
+  (SQL Editor, Dashboards, Pipeline, SDK, Graph, ML) la consumen como clientes.
+- **Cara abierta — Iceberg REST + vending** (Lakekeeper): cualquier motor (Karma, Trino,
+  DuckDB, Spark, …) la consume por el estándar.
+- **Unificación:** la puerta **delega** la resolución física + el vending de credenciales a
+  la cara REST → el *mismo* contrato sirve a módulos internos y a motores externos. **Un
+  contrato, dos audiencias, una gobernanza** = la forma Unity Catalog, la semilla de Doberman.
+
+### Estado del seam en código (flip-ready, cotejado)
+- **El flip a REST ya existe:** `services/ml-runner/app/lakehouse/writer.py` `build_catalog`
+  tiene la rama `type='rest'` → `RestCatalog(Lakekeeper)`; `catalog_config_from_env` lee
+  `LAKEHOUSE_CATALOG_TYPE=rest` + `LAKEHOUSE_REST_URI` (+ `_WAREHOUSE`/`_TOKEN`/`_CREDENTIAL`).
+- **Vending desbloqueado por R2:** el bloqueo "access-delegation" era de la era **Supabase**
+  (sin STS). En **R2**, Lakekeeper `cloudflare-r2` vende creds scoped → gateado por
+  `LAKEHOUSE_REST_VENDING=1` (default off = metadata-only; on = la cara abierta *real*).
+- **Karma listo:** `crates/karma-parquet/src/rest.rs` `RestResolver` (feature `rest-catalog`)
+  consume Lakekeeper vía iceberg-rust (`connect`→`load_table`→`plan_files`→paths), sin
+  reimplementar Iceberg. Su swap en `karma-server` (MlRunnerResolver→RestResolver) es Punto 4.
+
 ## 2 · El catálogo técnico: **Lakekeeper** (recomendado)
 
 **Recomendación: adoptar Lakekeeper** como catálogo técnico Iceberg REST. La razón decisiva

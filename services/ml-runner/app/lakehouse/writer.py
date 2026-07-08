@@ -634,14 +634,15 @@ def build_catalog(config: dict[str, str], use_cache: bool = True) -> Any:
         s3fs.S3FileSystem._lakehouse_pathstyle = True
 
     # Client-managed S3 FileIO (PyArrow). PyArrow FileIO uses the AWS C++ SDK (NOT
-    # botocore), sidestepping the botocore>=1.36 aws-chunked checksum Supabase's S3
+    # botocore), sidestepping the botocore>=1.36 aws-chunked checksum the object-store
     # gateway rejects on PutObject AND DeleteObjects; it defaults to path-style for
-    # custom endpoints, which Supabase needs. Kept CLIENT-side even under REST: the
-    # P3 first cut is METADATA-ONLY REST (Lakekeeper governs the catalog, FileIO
-    # stays self-managed PyArrow) — Lakekeeper's access-delegation modes are both
-    # blocked against Supabase (vended-creds need an STS Supabase lacks;
-    # remote-signing is FsspecFileIO-only → re-enters the botocore bug). See
-    # C:\\Karma\\docs\\03-stage-0b-p3-rest-catalog-and-bench.md.
+    # custom endpoints. This is the DEFAULT for 'sql' and for metadata-only 'rest'.
+    #
+    # VENDING (H1): the old "access-delegation blocked" note was a SUPABASE-era
+    # conclusion (Supabase lacks STS). The warehouse is on R2 now, and Lakekeeper's
+    # `cloudflare-r2` credential type vends short-lived, prefix-scoped R2 creds — so
+    # vended-credentials ARE viable on R2. Gated by LAKEHOUSE_REST_VENDING=1 (default
+    # off = metadata-only client FileIO). See docs/architecture/warehouse-open-catalog.md.
     s3_props = {
         "s3.endpoint": config["s3.endpoint"],
         "s3.access-key-id": config["s3.access-key-id"],
@@ -653,16 +654,19 @@ def build_catalog(config: dict[str, str], use_cache: bool = True) -> Any:
     catalog: Any
     if catalog_type == "rest":
         # Lakekeeper Iceberg REST catalog. config['uri'] is the HTTPS Lakekeeper
-        # /catalog endpoint (NOT a Postgres DSN). Pin path-style explicitly —
-        # PyArrow ignores the s3fs monkeypatch above.
+        # /catalog endpoint (NOT a Postgres DSN).
         from pyiceberg.catalog.rest import RestCatalog
 
-        props = {
-            "uri": config["uri"],
-            "warehouse": config["warehouse"],
-            "s3.force-virtual-addressing": "false",
-            **s3_props,
-        }
+        props = {"uri": config["uri"], "warehouse": config["warehouse"]}
+        if config.get("rest_vending") == "1":
+            # H1 · vending: Lakekeeper vends per-table, prefix-scoped R2 creds
+            # (`cloudflare-r2`). Request delegation and let the vended creds drive FileIO
+            # — do NOT force client s3 creds (they'd override the vended ones).
+            props["header.X-Iceberg-Access-Delegation"] = "vended-credentials"
+        else:
+            # Metadata-only: Lakekeeper governs the catalog; FileIO stays client PyArrow.
+            props["s3.force-virtual-addressing"] = "false"
+            props.update(s3_props)
         for cfg_key in ("token", "credential", "oauth2-server-uri", "scope"):
             if config.get(cfg_key):
                 props[cfg_key] = config[cfg_key]
@@ -723,6 +727,9 @@ def catalog_config_from_env() -> dict[str, str]:
         rest_wh = os.environ.get("LAKEHOUSE_REST_WAREHOUSE")
         if rest_wh:
             config["warehouse"] = rest_wh
+        # H1 · vending gate (default off = metadata-only client FileIO). Set to "1" once
+        # Lakekeeper is configured with a `cloudflare-r2` credential to vend R2 creds.
+        config["rest_vending"] = os.environ.get("LAKEHOUSE_REST_VENDING", "0")
         for env_key, prop in (
             ("LAKEHOUSE_CATALOG_TOKEN", "token"),
             ("LAKEHOUSE_CATALOG_CREDENTIAL", "credential"),
