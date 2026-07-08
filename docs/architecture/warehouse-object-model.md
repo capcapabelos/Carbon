@@ -41,7 +41,9 @@ Notación: **canónico** = parte del modelo v1; **puente** = existe hoy pero se 
   `20261231:97`), `tier?` (medallion, `NULL`=untiered, `20261242:23-27`), **`iceberg_namespace`**
   (canónico `{catalog.slug}.{schema.slug}`; hoy `NULL`=legacy `'datasets'`, `20261233:38`),
   `description?`.
-- **Puente:** `project_id`, `file_id` (punteros legacy) — se retiran en D5.
+- **First-class (NO legacy):** `project_id`, `file_id` — el paradigma **project & files** es
+  una feature de primera clase de la plataforma, **ortogonal** a la coordenada del Warehouse
+  (`schema_id`): conviven, no se reemplazan. **No se retiran** (corregido en `20261249`).
 - **Invariantes:** exactamente **un** triple del tridente; columnas de identidad reservadas
   (`__row_index/__row_id/__created_at`).
 
@@ -113,7 +115,7 @@ Cada delta es una migración + (donde toca prod) un rollout canary por dataset.
 | **D2** | **`schema_id` NOT NULL** | nullable + siembra W0 inerte (`20261231:97,21-22`) → backfill total + `SET NOT NULL` | Backfill antes de la constraint (patrón `tier`). Todo dataset colocado. |
 | **D3** | **Namespace físico `{catalog.slug}.{schema.slug}`** | `iceberg_namespace` NULL=legacy `'datasets'` → re-catalogar **las ~82 tablas** | **El más delicado**: job que re-registra cada `ds_<uuid>` en el nuevo namespace (canary, por dataset); retira `'datasets'`. |
 | **D4** | **Introducir `Volume`** | `kind` file-backed → tabla `public.volumes` + migración de los media/unstructured | Nueva entidad; migrar punteros; ruta de acceso por la puerta. |
-| **D5** | **Retirar punteros legacy** | `datasets.project_id/file_id`, `schemas.legacy_project_id` → eliminados tras D2 | Fásico; solo cuando `schema_id` es autoritativo y nada lee los legacy. |
+| **D5** | **Retirar el bridge de siembra** | solo `schemas.legacy_project_id` (el puntero de la siembra W0 schema→project) → drenar cuando ya no se use | **NO incluye `datasets.project_id/file_id`** — esos son first-class (project & files), no se tocan. |
 | **D6** | **Unicidad de coordenada global** | `datasets_view_coordinate_unique` solo-vistas → índice sobre Table ∪ View ∪ Volume | Detecta colisiones existentes antes de aplicar. |
 
 **Orden sugerido:** D1 → D2 → (D6, D4 en paralelo) → D3 → D5. D3 es el trabajo pesado sobre
@@ -121,8 +123,9 @@ prod y se hace último, ya con la coordenada autoritativa.
 
 **Estado:**
 - **D1 ✅ escrito** — `supabase/migrations/20261245_datasets_contract_v1.sql`: versiona el
-  contrato de `datasets` vía COMMENT (declarativo, cero cambio de datos); marca
-  `project_id`/`file_id` como legacy (retiro D5).
+  contrato de `datasets` vía COMMENT (declarativo, cero cambio de datos). NOTA: D1
+  comentó `project_id`/`file_id` como "legacy" por error → **corregido en `20261249`**
+  (son first-class: paradigma project & files, no se retiran).
 - **D2 ✅ escrito** — `supabase/migrations/20261246_datasets_schema_id_not_null.sql`: re-seed
   `main`/`default` defensivo + endurece el trigger `warehouse_dataset_schema` (nunca deja NULL)
   + re-backfill + guarda fail-loud + FK `ON DELETE RESTRICT` + `schema_id SET NOT NULL`.
