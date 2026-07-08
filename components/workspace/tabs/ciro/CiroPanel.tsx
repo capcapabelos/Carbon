@@ -21,7 +21,7 @@ function timeGreeting(): string {
   return 'Buenas noches';
 }
 
-export default function CiroPanel({ darkMode = true, onClose }: { darkMode?: boolean; onClose?: () => void }) {
+export default function CiroPanel({ onClose }: { darkMode?: boolean; onClose?: () => void }) {
   // Resolve the display name exactly like the workspace home (dashboard/page.tsx).
   const { user, isLoaded } = useUser();
   const displayName = isLoaded
@@ -174,7 +174,7 @@ export default function CiroPanel({ darkMode = true, onClose }: { darkMode?: boo
   );
 
   return (
-    <div className={`${styles.root} ${darkMode ? styles.dark : styles.light}`}>
+    <div className={`${styles.root} ${styles.dark}`}>
       {/* ── Slim top bar: brand + new chat + close ── */}
       <div className={styles.topbar}>
         <div className={styles.brand}>

@@ -38,7 +38,7 @@ Detalle técnico del motor y su costura con **Karma**: [engine.md](engine.md).
 | # | Bloque | Estado | Doc |
 |---|---|---|---|
 | **1** | **Exploración y Análisis de Datos** | ✅ **Implementado** | [01-exploration-analysis.md](01-exploration-analysis.md) |
-| 2 | Desarrollo de Consultas | ⏳ Planificado | `02-query-development.md` |
+| **2** | **Desarrollo de Consultas** (lenguaje del Warehouse) | 🚧 **En construcción** | [02-query-development.md](02-query-development.md) |
 | 3 | Gestión de Objetos del Data Warehouse | ⏳ Planificado | `03-object-management.md` |
 | 4 | Operaciones de Datos (DML) | ⏳ Planificado | `04-dml.md` |
 | 5 | Consultas Parametrizadas | ⏳ Planificado | `05-parameterized-queries.md` |

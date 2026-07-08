@@ -129,7 +129,7 @@ export default function ApplicationsModal({
   return (
     <div
       ref={backdropRef}
-      className={`apps-modal-backdrop ${darkMode ? 'dark' : 'light'}`}
+      className="apps-modal-backdrop dark"
       onClick={(e) => {
         if (e.target === backdropRef.current) onClose();
       }}

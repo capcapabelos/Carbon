@@ -123,7 +123,7 @@ ORDER BY cantidad DESC;
 SELECT COUNT(*) AS total,
   ROUND(100.0*SUM(CASE WHEN especie_nombre_comun IS NULL THEN 1 ELSE 0 END)/COUNT(*),2) AS pct_especie_null,
   ROUND(100.0*SUM(CASE WHEN velocidad_promedio_kmh IS NULL THEN 1 ELSE 0 END)/COUNT(*),2) AS pct_vel_null
-FROM bronze_flujos WHERE _fivetran_deleted = false;
+FROM bronze_flujos;
 
 -- Unicidad: IDs duplicados
 SELECT id, COUNT(*) AS veces FROM bronze_flujos
@@ -142,7 +142,7 @@ WHERE NOT EXISTS (SELECT 1 FROM bronze_informes i WHERE i.especie = f.especie_no
 SELECT COUNT(DISTINCT especie_nombre_comun) AS unicos,
        MIN(LENGTH(especie_nombre_comun)) AS len_min,
        MAX(LENGTH(especie_nombre_comun)) AS len_max
-FROM bronze_flujos WHERE _fivetran_deleted = false;
+FROM bronze_flujos;
 ```
 
 ---
@@ -163,7 +163,7 @@ Soportado y nativo en Postgres (funciona sobre la CTE del motor):
 -- CTE + window (porcentaje del total)
 WITH stats AS (
   SELECT clima, COUNT(*) AS n
-  FROM bronze_flujos WHERE _fivetran_deleted = false GROUP BY clima
+  FROM bronze_flujos GROUP BY clima
 )
 SELECT clima, n, ROUND(100.0*n/SUM(n) OVER(), 2) AS pct
 FROM stats ORDER BY n DESC;
@@ -178,18 +178,26 @@ FROM stats ORDER BY n DESC;
 | Área | Funciones Spark traducidas |
 |---|---|
 | Tiempo actual | `CURRENT_TIMESTAMP()`, `CURRENT_DATE()`, `NOW()` |
-| Regex | `RLIKE` (→ `~`), `CAST(x AS STRING)` |
+| Regex | `RLIKE` (→ `~`), `REGEXP_EXTRACT(str,pat[,idx])`, `REGEXP_REPLACE(str,pat,repl)`, `CAST(x AS STRING)` |
+| Semi-estructurado (JSON) | `GET_JSON_OBJECT(col, '$.a.b')` (→ `(col)::jsonb #>> '{a,b}'`, retorno text) |
 | Cardinalidad | `APPROX_COUNT_DISTINCT(c[, err])` (→ exacto `COUNT(DISTINCT c)`) |
 | Aritmética de fecha | `DATE_ADD`, `DATE_SUB`, `ADD_MONTHS`, `MONTHS_BETWEEN`, `DATEDIFF(unit, a, b)` |
 | Epoch | `UNIX_TIMESTAMP`, `FROM_UNIXTIME` |
 | Partes de fecha | `DAYOFWEEK`, `WEEKOFYEAR`, `LAST_DAY`, `DATE_TRUNC`, `EXTRACT` |
 | Muestreo manual | `HASH()` (→ `hashtext()`) |
 
+> **Regex — matices** (paridad Spark): `REGEXP_REPLACE` reemplaza **todas** las
+> ocurrencias (flag `g`, como Spark) y traduce backrefs `$1`→`\1`.
+> `REGEXP_EXTRACT` usa el grupo `1` por defecto; `idx=0` = match completo; sin
+> match devuelve `''` (no NULL). El patrón puede llevar comas (`\d{1,3}`) sin
+> romperse. **JSON**: `GET_JSON_OBJECT` opera sobre columnas `Object`/`Array`/`Map`
+> (cast defensivo a jsonb); `explode`/`from_json`/`VARIANT` se difieren a Karma.
+
 ```sql
 SELECT especie_nombre_comun, fecha_avistamiento,
        DATEDIFF(day, fecha_avistamiento, CURRENT_TIMESTAMP()) AS dias
 FROM bronze_flujos
-WHERE _fivetran_deleted = false AND especie_cientifico RLIKE '^[SA]'
+WHERE especie_cientifico RLIKE '^[SA]'
 ORDER BY dias LIMIT 10;
 ```
 
@@ -201,6 +209,8 @@ ORDER BY dias LIMIT 10;
 | `DATE_FORMAT(d, 'yyyy-MM-dd')` | `to_char(d, 'YYYY-MM-DD')` |
 | `TABLESAMPLE (10 PERCENT)` | `WHERE random() < 0.1` |
 | `TABLESAMPLE (BUCKET …)` | `WHERE MOD(ABS(hashtext(id::text)), 100) < 10` |
+| `EXPLODE(arr)` | escribir a mano `CROSS JOIN LATERAL jsonb_array_elements(arr::jsonb)` |
+| `FROM_JSON(col, schema)` | `GET_JSON_OBJECT(col, '$.campo')` por campo (sin STRUCT tipado) |
 
 Estas son puro dialecto; cuando llegue Karma serán nativas (ver
 [engine.md §4](engine.md#4-costura-con-karma)).
@@ -252,6 +262,8 @@ EDA / CALIDAD    SELECT · COUNT · MIN/MAX/AVG/SUM/STDDEV · GROUP BY · HAVING
 AD-HOC           JOIN (INNER/LEFT/RIGHT/FULL/CROSS) · STRING_AGG · window OVER()
                  PERCENTILE_CONT WITHIN GROUP · WITH … (CTEs)
 DIALECTO         CURRENT_TIMESTAMP()/DATE() · RLIKE · APPROX_COUNT_DISTINCT
+                 REGEXP_EXTRACT(str,pat[,idx]) · REGEXP_REPLACE(str,pat,repl)
+                 GET_JSON_OBJECT(col,'$.a.b')
                  DATE_ADD/SUB · ADD_MONTHS · MONTHS_BETWEEN · DATEDIFF(unit,a,b)
                  UNIX_TIMESTAMP · FROM_UNIXTIME · DAYOFWEEK · WEEKOFYEAR · LAST_DAY
 TIERING          ALTER TABLE <t> RENAME TO bronze_|silver_|gold_<t>

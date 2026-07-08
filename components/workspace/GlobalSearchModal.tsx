@@ -7,7 +7,6 @@
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useUser } from '@clerk/nextjs';
-import { useDarkMode } from '@/context/DarkModeContext';
 import { useWorkspace, type TabType } from './WorkspaceShell';
 import { Search } from 'lucide-react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
@@ -100,7 +99,7 @@ const APPS: Array<{ id: string; name: string; desc: string; color: string; bpIco
 
 const T = (dark: boolean) => ({
   overlay:       dark ? 'rgba(0,0,0,0.55)'               : 'rgba(0,0,0,0.18)',
-  card:          dark ? 'linear-gradient(180deg, #0b1f3d 0%, #06142a 100%)' : '#ffffff',
+  card:          '#252d38',
   cardBorder:    dark ? 'rgba(255,255,255,0.08)'          : 'rgba(0,0,0,0.08)',
   cardShadow:    dark
     ? '0 24px 80px rgba(0,0,0,0.5), 0 0 1px rgba(255,255,255,0.1)'
@@ -125,10 +124,9 @@ const T = (dark: boolean) => ({
 
 export default function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { user } = useUser();
-  const { darkMode } = useDarkMode();
   const ws = useWorkspace();
   const userId = user?.id;
-  const t = T(darkMode);
+  const t = T(true);
 
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);

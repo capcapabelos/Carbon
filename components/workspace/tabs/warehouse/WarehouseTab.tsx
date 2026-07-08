@@ -5,8 +5,10 @@
 //   Detalle (der)= metadata/gobernanza de PG + sample data (bytes R2/Iceberg)
 // Consume la facade vía /api/dataspace/* → es el PRIMER puerto real del router.
 // ============================================================================
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { renderIconByName, renderDataTypeIcon } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { getTypeMeta, getTypeLabel, normalizeDbType } from '@/lib/types/base-types';
 import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import DarkTooltip from '@/components/workspace/shared/DarkTooltip';
 import CreateSchemaModal from '@/components/workspace/tabs/warehouse/CreateSchemaModal';
@@ -14,15 +16,25 @@ import UploadFilesModal from '@/components/workspace/tabs/projects/UploadFilesMo
 import CreateMediaSetModal, { type MediaSetCreatePayload } from '@/components/workspace/tabs/projects/CreateMediaSetModal';
 import WarehouseDestinationCard, { type WarehouseDestination } from '@/components/sources/newsource/WarehouseDestinationCard';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
+import { useOrganization } from '@clerk/nextjs';
 import { warehouseKind, warehouseKindToAssetKind } from '@/lib/datasets/warehouse-kind';
-import { tierOrNull, nextTier, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
+import { tierOrNull, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
 import TierBadge from '@/components/workspace/shared/TierBadge';
+import { PK_GOLD } from '@/components/workspace/tabs/modelmanager/objecttype/PropertyRoleBadges';
 import { toast } from 'sonner';
+import {
+  TreeGuides, TreeChevron, TreeChevronSpacer, TreeIcon, buildGuides, ancestorGuides, selectionStyle,
+  TREE_ROW_H,
+} from '@/components/workspace/shared/warehouseTree';
+import PipelineNodeContextMenu, { type PipelineContextMenuItem } from '@/components/workspace/tabs/pipelines/PipelineNodeContextMenu';
+import { createAnalysisNotebook } from '@/components/workspace/tabs/pipelines/analyzeInJupyter';
+import { downloadDatasetCsv } from '@/components/workspace/tabs/pipelines/downloadDatasetCsv';
 
 const ACCENT = '#a0522d';
 const VOLUME_COLOR = '#a371f7';
 const DATASET_COLOR = '#2D8659'; // verde reglamentario del dataset (mismo que la app Datasets)
 const UNSTRUCTURED_COLOR = '#8A9BA8'; // gris intermedio (mismo que Lineage/Files para unstructured)
+const VIEW_COLOR = '#58a6ff'; // vista (objeto del catálogo · SELECT almacenada)
 
 // Perfilado hairline — misma fórmula que la vista detallada del dataset
 // (DataAssetView.tsx) y AppTopBar.module.css .barStrong: un gris definido
@@ -39,7 +51,7 @@ interface DsItem {
   file_id?: string; updated_at?: string; created_at?: string; created_by?: string;
   description?: string | null;
 }
-interface SchemaNode { id: string; name: string; comment?: string | null; created_at?: string | null; owner?: string | null; datasets: DsItem[]; volumes: DsItem[]; unstructuredDatasets: DsItem[] }
+interface SchemaNode { id: string; name: string; comment?: string | null; created_at?: string | null; owner?: string | null; datasets: DsItem[]; volumes: DsItem[]; unstructuredDatasets: DsItem[]; views?: DsItem[] }
 interface CatalogNode { id: string; name: string; comment?: string | null; created_at?: string | null; owner?: string | null; schemas: SchemaNode[] }
 interface Share { id: string; counterparty?: string; asset_id?: string; state?: string; target_dataset_id?: string | null; created_at?: string }
 interface Catalog { catalogs: CatalogNode[]; shares: Share[] }
@@ -52,6 +64,15 @@ interface Descriptor {
 interface Txn { id: string; type: string; status: string; row_count?: number; size_bytes?: number; created_at?: string; committed_at?: string }
 type SelPath = { catalog: string; schema: string } | null;
 type CreateState = { type: 'catalog' } | { type: 'schema'; catalogId: string } | null;
+// Objetivo del menú contextual / hover preview del árbol — lo bastante para
+// construir el path cualificado y renderizar la card sin volver a buscar en
+// `catalog`. `itemKind` es la variante de hoja (view/table/volume/unstructured)
+// — el propio DsItem no la lleva; viene de en qué array del schema vivía.
+type LeafKind = 'view' | 'table' | 'volume' | 'unstructured';
+type CtxTarget =
+  | { kind: 'catalog'; cat: CatalogNode }
+  | { kind: 'schema'; cat: CatalogNode; schema: SchemaNode }
+  | { kind: 'item'; cat: CatalogNode; schema: SchemaNode; item: DsItem; itemKind: LeafKind };
 
 const TABS = ['Overview', 'Sample Data', 'Permissions', 'Details', 'History', 'Lineage', 'Insights', 'Quality'] as const;
 type Tab = typeof TABS[number];
@@ -63,8 +84,8 @@ const CREATE_MENU: CreateMenuItem[] = [
   // Push volumes into the Warehouse (moved here from Project & Files): a media set
   // or an unstructured dataset, both Warehouse-native (no Files satellite).
   { key: 'upload-files', label: 'Upload files', icon: 'cloud-upload' },
-  { key: 'create-media-set', label: 'Create a media set', icon: 'media' },
   { key: 'catalog', label: 'Create a catalog', icon: 'cubes' },
+  { key: 'schema', label: 'Create a schema', icon: 'curly-braces' },
   { key: 'external-location', label: 'Create an external location', icon: 'globe-network', soon: true },
   { key: 'volume', label: 'Create a volume', icon: 'box', soon: true },
   { key: 'credential', label: 'Create a credential', icon: 'key', soon: true },
@@ -84,6 +105,176 @@ const fmtBytes = (n?: number) => {
 };
 const fmtDate = (s?: string | null) => (s ? new Date(s).toLocaleString() : '—');
 const sourceLabel = (src?: string) => (src === 'iceberg' ? 'Iceberg · Lakekeeper → R2' : src === 'postgres' ? 'Postgres' : '—');
+
+// Icono/color/etiqueta de una hoja (view/table/volume/unstructured) — misma
+// regla que las filas del árbol (icon/color/label inline en el map de
+// `combined`), factorizada para que el hover preview no la duplique.
+function leafKindMeta(kind: LeafKind, tier: DatasetTier | null) {
+  return {
+    icon: kind === 'view' ? 'eye-open' : kind === 'volume' ? 'box' : 'th',
+    color: kind === 'view' ? VIEW_COLOR : kind === 'volume' ? VOLUME_COLOR
+      : kind === 'unstructured' ? UNSTRUCTURED_COLOR
+      : (tier ? TIER_META[tier].color : DATASET_COLOR),
+    label: kind === 'view' ? 'View' : kind === 'volume' ? 'Volume'
+      : kind === 'unstructured' ? 'Unstructured dataset'
+      : (tier ? `Dataset · ${TIER_META[tier].label}` : 'Dataset'),
+  };
+}
+
+// Aplana los 4 arrays de hojas de un schema (views/datasets/volumes/
+// unstructured) preservando su LeafKind — mismo shape que `combined` en el
+// árbol de la sidebar, reutilizado por el Home (favorites/recent items).
+function taggedLeaves(sc: SchemaNode): { d: DsItem; kind: LeafKind }[] {
+  return [
+    ...(sc.views ?? []).map((d): { d: DsItem; kind: LeafKind } => ({ d, kind: 'view' })),
+    ...sc.datasets.map((d): { d: DsItem; kind: LeafKind } => ({ d, kind: 'table' })),
+    ...sc.volumes.map((d): { d: DsItem; kind: LeafKind } => ({ d, kind: 'volume' })),
+    ...sc.unstructuredDatasets.map((d): { d: DsItem; kind: LeafKind } => ({ d, kind: 'unstructured' })),
+  ];
+}
+
+// ── Breadcrumb de las 3 vistas de detalle (catalog/schema/item) ─────────────
+// Un solo componente para las 3 — cada segmento salvo el último es un botón
+// (subraya + se pinta de azul en hover); el último (la página actual) es
+// texto plano. Raíz siempre "Warehouse Explorer" → goHome.
+type BreadcrumbItem = { label: string; onClick?: () => void };
+function Breadcrumb({ items }: { items: BreadcrumbItem[] }) {
+  return (
+    <div style={S.breadcrumb}>
+      {items.map((it, i) => (
+        <React.Fragment key={i}>
+          {i > 0 && <span style={S.breadcrumbSep}>›</span>}
+          {it.onClick ? (
+            <button type="button" className="ds-crumb" style={S.breadcrumbBtn} onClick={it.onClick}>{it.label}</button>
+          ) : (
+            <span style={S.breadcrumbCurrent}>{it.label}</span>
+          )}
+        </React.Fragment>
+      ))}
+    </div>
+  );
+}
+
+// ── Hover preview card (Databricks/Foundry-style) ───────────────────────────
+// Header icono+nombre+stat, lista de los primeros hijos (catalog→schemas,
+// schema→items) o el detalle de stats (item, es hoja). Portal a <body> +
+// position:fixed. Pico apuntando al centro vertical de la fila que disparó
+// el hover — mismo mecanismo que el caret del RecentsFlyout (WorkspaceShell):
+// cuadrado de 18px rotado 45°, con solo left+bottom border, cuyo fill tapa el
+// borde de la card en la unión para leerse como una sola pestaña continua.
+function HoverPreviewCard({ x, y, target, isFavorite, onToggleFavorite, onCopyPath, onMouseEnter, onMouseLeave }: {
+  x: number; y: number; target: CtxTarget;
+  isFavorite: boolean; onToggleFavorite: () => void; onCopyPath: () => void;
+  onMouseEnter: () => void; onMouseLeave: () => void;
+}) {
+  const CARD_W = 300;
+  const CARD_MAX_H = 340;
+  const CARET_INSET = 20;
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const left = Math.min(x + 10, vw - CARD_W - 8);
+  const top = Math.max(8, Math.min(y - CARET_INSET, vh - CARD_MAX_H - 8));
+  const caretTop = Math.max(CARET_INSET, Math.min(y - top, CARD_MAX_H - CARET_INSET));
+  const cardBg = 'var(--ws-bg, #0d1120)';
+  const outlineC = 'var(--border-color-light, rgba(255,255,255,0.08))';
+
+  let icon: string, color: string, title: string, subtitle: string;
+  let rows: { icon: string; color: string; label: string; meta: string }[] = [];
+  let moreCount = 0;
+  let stats: { k: string; v: string }[] | null = null;
+
+  if (target.kind === 'catalog') {
+    const { cat } = target;
+    icon = 'cubes'; color = ACCENT; title = cat.name;
+    subtitle = `Catalog · ${cat.schemas.length} schema${cat.schemas.length === 1 ? '' : 's'}`;
+    rows = cat.schemas.slice(0, 5).map((s) => {
+      const count = s.datasets.length + s.volumes.length + s.unstructuredDatasets.length + (s.views?.length ?? 0);
+      return { icon: 'curly-braces', color: ACCENT, label: s.name, meta: `${count} item${count === 1 ? '' : 's'}` };
+    });
+    moreCount = Math.max(0, cat.schemas.length - 5);
+  } else if (target.kind === 'schema') {
+    const { schema } = target;
+    const combined: { d: DsItem; kind: LeafKind }[] = [
+      ...(schema.views ?? []).map((d): { d: DsItem; kind: LeafKind } => ({ d, kind: 'view' })),
+      ...schema.datasets.map((d): { d: DsItem; kind: LeafKind } => ({ d, kind: 'table' })),
+      ...schema.volumes.map((d): { d: DsItem; kind: LeafKind } => ({ d, kind: 'volume' })),
+      ...schema.unstructuredDatasets.map((d): { d: DsItem; kind: LeafKind } => ({ d, kind: 'unstructured' })),
+    ];
+    icon = 'curly-braces'; color = ACCENT; title = schema.name;
+    subtitle = `Schema · ${combined.length} item${combined.length === 1 ? '' : 's'}`;
+    rows = combined.slice(0, 5).map(({ d, kind }) => {
+      const m = leafKindMeta(kind, kind === 'table' ? tierOrNull(d.tier) : null);
+      return { icon: m.icon, color: m.color, label: d.display_name || d.name, meta: m.label };
+    });
+    moreCount = Math.max(0, combined.length - 5);
+  } else {
+    const { item, itemKind } = target;
+    const tier = itemKind === 'table' ? tierOrNull(item.tier) : null;
+    const m = leafKindMeta(itemKind, tier);
+    icon = m.icon; color = m.color; title = item.display_name || item.name;
+    subtitle = m.label;
+    stats = [
+      { k: 'Rows', v: fmtNum(item.row_count) },
+      { k: 'Columns', v: fmtNum(item.column_count) },
+      { k: 'Size', v: fmtBytes(item.size_bytes) },
+      { k: 'Updated', v: fmtDate(item.updated_at) },
+    ];
+  }
+
+  return createPortal(
+    <div style={{ position: 'fixed', left, top, width: CARD_W, zIndex: 1400, pointerEvents: 'none' }}>
+      {/* Pico — sólido, encima de la card (z-index 3), su fill tapa el borde
+          izquierdo de la card en la unión para leer como una sola pestaña. */}
+      <div style={{
+        position: 'absolute', left: -7, top: caretTop - 9, width: 18, height: 18,
+        background: cardBg, borderLeft: `1px solid ${outlineC}`, borderBottom: `1px solid ${outlineC}`,
+        borderBottomLeftRadius: 1, transform: 'rotate(45deg)', zIndex: 3,
+      }} />
+      <div style={{ ...S.hoverCard, position: 'relative', zIndex: 2, pointerEvents: 'auto' }} onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
+        <div style={S.hoverHeader}>
+          <span style={{ ...S.hoverIconBlock, background: `${color}22` }}><TreeIcon name={icon} size={16} color={color} /></span>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={S.hoverTitle}>{title}</div>
+            <div style={S.hoverSubtitle}>{subtitle}</div>
+          </div>
+          <div style={S.hoverHeaderActions}>
+            <button type="button" className="ds-icon-btn" style={S.hoverIconBtn} title="Copy path" onClick={onCopyPath}>
+              <TreeIcon name="duplicate" size={13} color="var(--ws-text-tertiary, #8b949e)" />
+            </button>
+            <button type="button" className="ds-icon-btn" style={S.hoverIconBtn} title={isFavorite ? 'Remove from favorites' : 'Add to favorites'} onClick={onToggleFavorite}>
+              <TreeIcon name={isFavorite ? 'star' : 'star-empty'} size={14} color={isFavorite ? '#f0b429' : 'var(--ws-text-tertiary, #8b949e)'} />
+            </button>
+          </div>
+        </div>
+        {stats && (
+          <div style={S.hoverStats}>
+            {stats.map((st) => (
+              <div key={st.k} style={S.hoverStatRow}>
+                <span style={S.hoverStatK}>{st.k}</span>
+                <span style={S.hoverStatV}>{st.v}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {!stats && rows.length > 0 && (
+          <>
+            <div style={S.hoverDivider} />
+            {rows.map((r, i) => (
+              <div key={i} style={S.hoverRow}>
+                <TreeIcon name={r.icon} size={13} color={r.color} />
+                <span style={S.hoverRowLabel}>{r.label}</span>
+                <span style={S.hoverRowMeta}>{r.meta}</span>
+              </div>
+            ))}
+            {moreCount > 0 && <div style={S.hoverMore}>+{moreCount} more</div>}
+          </>
+        )}
+        {!stats && rows.length === 0 && <div style={S.hoverEmpty}>Vacío</div>}
+      </div>
+    </div>,
+    document.body,
+  );
+}
 
 // ── Descripción editable (Catalog / Schema / Item) — click para editar, blur
 // o Cmd/Ctrl+Enter para guardar, Escape para descartar. Reemplaza el
@@ -134,6 +325,9 @@ function EditableDescription({ value, onSave }: { value?: string | null; onSave:
 }
 
 export default function WarehouseTab({ deepState }: { deepState?: Record<string, any> }) {
+  const { organization: activeOrg } = useOrganization();
+  const orgLabel = activeOrg?.name || 'Personal';
+  const { navigateTo } = useWorkspace();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [selected, setSelected] = useState<DsItem | null>(null);
   const [selPath, setSelPath] = useState<SelPath>(null);
@@ -156,8 +350,141 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
   const [schemaModal, setSchemaModal] = useState<{ catalogId: string; catalogName: string; ownerEmail?: string | null; existingNames: string[] } | null>(null);
   const [schemaError, setSchemaError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
-  const plusRef = useRef<HTMLButtonElement>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; caretX: number } | null>(null);
+  // ── Menú contextual del árbol (click derecho en catalog/schema/item) ──
+  // Mismo renderer que el right-click del Pipeline Builder (PipelineNodeContextMenu):
+  // portal a <body>, posicionado en el cursor, flip automático de borde.
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; target: CtxTarget } | null>(null);
+  const openCtxMenu = (e: React.MouseEvent, target: CtxTarget) => {
+    e.preventDefault(); e.stopPropagation();
+    setHoverPreview(null);
+    setCtxMenu({ x: e.clientX, y: e.clientY, target });
+  };
+  const ctxPath = (t: CtxTarget) => t.kind === 'catalog' ? t.cat.name
+    : t.kind === 'schema' ? `${t.cat.name}.${t.schema.name}`
+    : `${t.cat.name}.${t.schema.name}.${t.item.name}`;
+  const ctxKindLabel = (t: CtxTarget) => t.kind === 'catalog' ? 'catalog' : t.kind === 'schema' ? 'schema' : 'item';
+
+  // ── Favoritos (warehouse_favorites, 20261244) — per-user-per-workspace,
+  // persistido server-side vía /api/dataspace/favorites. `favKey` es la clave
+  // local `${resource_type}:${resource_id}` usada para el Set en memoria.
+  const targetResource = (t: CtxTarget): { type: 'catalog' | 'schema' | 'dataset'; id: string } =>
+    t.kind === 'catalog' ? { type: 'catalog', id: t.cat.id }
+    : t.kind === 'schema' ? { type: 'schema', id: t.schema.id }
+    : { type: 'dataset', id: t.item.id };
+  const favKey = (r: { type: string; id: string }) => `${r.type}:${r.id}`;
+  const [favorites, setFavorites] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    fetch('/api/dataspace/favorites').then((r) => r.json()).then((d) => {
+      const favs = Array.isArray(d?.favorites) ? d.favorites : [];
+      setFavorites(new Set(favs.map((f: any) => `${f.resource_type}:${f.resource_id}`)));
+    }).catch(() => {});
+  }, []);
+  const toggleFavorite = (t: CtxTarget) => {
+    const r = targetResource(t);
+    const key = favKey(r);
+    const wasFav = favorites.has(key);
+    setFavorites((prev) => { const n = new Set(prev); wasFav ? n.delete(key) : n.add(key); return n; });
+    fetch('/api/dataspace/favorites', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ resourceType: r.type, resourceId: r.id }),
+    }).then((res) => res.json()).then((d) => {
+      if (typeof d?.favorited === 'boolean' && d.favorited === wasFav) {
+        // El servidor discrepa del optimista (carrera/estado previo) — corrige.
+        setFavorites((prev) => { const n = new Set(prev); d.favorited ? n.add(key) : n.delete(key); return n; });
+      }
+    }).catch(() => {
+      setFavorites((prev) => { const n = new Set(prev); wasFav ? n.add(key) : n.delete(key); return n; });
+      toast.error('No se pudo actualizar favoritos');
+    });
+  };
+
+  // ── Rename inline (catalog/schema/item) — mismo patrón visual que el input
+  // de "crear catalog" (S.inlineInput), persistido vía PATCH { name } contra
+  // el mismo endpoint que ya usa comment/description/tier. `renameKey` evita
+  // que una fila se confunda con otra: combina kind+id, no solo id (ids son
+  // uuid así que la colisión cross-kind es en la práctica imposible, pero es
+  // gratis ser explícito).
+  const renameKey = (t: CtxTarget) => `${t.kind}:${t.kind === 'catalog' ? t.cat.id : t.kind === 'schema' ? t.schema.id : t.item.id}`;
+  const renameOriginal = (t: CtxTarget) => t.kind === 'catalog' ? t.cat.name : t.kind === 'schema' ? t.schema.name : (t.item.display_name || t.item.name);
+  const renameUrl = (t: CtxTarget) => t.kind === 'catalog' ? `/api/dataspace/catalogs/${t.cat.id}`
+    : t.kind === 'schema' ? `/api/dataspace/schemas/${t.schema.id}`
+    : `/api/dataspace/datasets/${t.item.id}`;
+  const [renaming, setRenaming] = useState<{ target: CtxTarget; value: string; busy: boolean } | null>(null);
+  const startRename = (t: CtxTarget) => setRenaming({ target: t, value: renameOriginal(t), busy: false });
+  const cancelRename = () => setRenaming(null);
+  const commitRename = async () => {
+    if (!renaming || renaming.busy) return;
+    const { target: t, value } = renaming;
+    const name = value.trim();
+    if (!name || name === renameOriginal(t)) { setRenaming(null); return; }
+    setRenaming((r) => r ? { ...r, busy: true } : r);
+    try {
+      const res = await fetch(renameUrl(t), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({}));
+        toast.error(e?.message || 'No se pudo renombrar');
+        setRenaming((r) => r ? { ...r, busy: false } : r);
+        return;
+      }
+      setRenaming(null);
+      toast.success('Renombrado');
+      await load(false);
+    } catch {
+      toast.error('No se pudo renombrar');
+      setRenaming((r) => r ? { ...r, busy: false } : r);
+    }
+  };
+
+  const ctxMenuItems: PipelineContextMenuItem[] = ctxMenu ? [
+    // Solo catalog/schema son renombrables — un dataset/volume/unstructured
+    // vive de su coordenada (workspace_id, schema_id, name) referenciada
+    // desde fuera (SQL, pipelines, notebooks); su rename es la migración
+    // "cambiar el direccionamiento", no un simple UPDATE — fuera de alcance.
+    { id: 'rename', label: 'Rename', iconName: 'text-highlight', disabled: ctxMenu.target.kind === 'item' },
+    { id: 'copy-path', label: `Copy ${ctxKindLabel(ctxMenu.target)} path`, iconName: 'clipboard' },
+    {
+      id: 'favorite',
+      label: favorites.has(favKey(targetResource(ctxMenu.target))) ? 'Remove from favorites' : 'Add to favorites',
+      iconName: favorites.has(favKey(targetResource(ctxMenu.target))) ? 'star' : 'star-empty',
+    },
+  ] : [];
+  const onCtxAction = (id: string) => {
+    if (!ctxMenu) return;
+    const t = ctxMenu.target;
+    if (id === 'copy-path') {
+      navigator.clipboard.writeText(ctxPath(t)).then(() => toast.success('Path copiado')).catch(() => toast.error('No se pudo copiar el path'));
+    } else if (id === 'favorite') {
+      toggleFavorite(t);
+    } else if (id === 'rename') {
+      startRename(t);
+    }
+    setCtxMenu(null);
+  };
+
+  // ── Hover preview (Databricks/Foundry-style) — pasar el cursor sobre una fila
+  // del árbol muestra sus stats + primeros hijos, sin necesidad de seleccionarla.
+  // Delay de entrada (evita parpadeo al recorrer el árbol rápido) + delay corto
+  // de salida (evita parpadeo al cruzar el hueco entre la fila y la card).
+  const [hoverPreview, setHoverPreview] = useState<{ x: number; y: number; target: CtxTarget } | null>(null);
+  const hoverInTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverOutTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleHoverPreview = (e: React.MouseEvent, target: CtxTarget) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (hoverOutTimer.current) clearTimeout(hoverOutTimer.current);
+    if (hoverInTimer.current) clearTimeout(hoverInTimer.current);
+    // y = centro vertical de la fila — el pico de la card apunta justo ahí,
+    // igual que el caret del RecentsFlyout apunta al icono del rail.
+    hoverInTimer.current = setTimeout(() => setHoverPreview({ x: rect.right, y: rect.top + rect.height / 2, target }), 350);
+  };
+  const cancelHoverPreview = () => {
+    if (hoverInTimer.current) clearTimeout(hoverInTimer.current);
+    hoverOutTimer.current = setTimeout(() => setHoverPreview(null), 120);
+  };
+  useEffect(() => () => {
+    if (hoverInTimer.current) clearTimeout(hoverInTimer.current);
+    if (hoverOutTimer.current) clearTimeout(hoverOutTimer.current);
+  }, []);
   // ── Warehouse-native "Upload files" / "Create a media set" (moved from Files) ──
   // The Create menu sits at the org root, so the destination is NOT implied by
   // where the user clicked. A destination picker (catalog.schema) gates both
@@ -229,8 +556,39 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
   const toggle = (id: string) => setExpanded((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const q = search.trim().toLowerCase();
   const matchDs = (d: DsItem) => !q || (d.display_name || d.name).toLowerCase().includes(q);
-  const selectLeaf = (d: DsItem, catName: string, schemaName: string) => { setSelected(d); setSelectedCatalog(null); setSelectedSchema(null); setSelPath({ catalog: catName, schema: schemaName }); };
+  // "Reveal in tree" — cualquier navegación que abra un catalog/schema/item
+  // (desde el Home, el breadcrumb, o un deep-link) debe además abrir sus
+  // ancestros en el árbol de la sidebar; si no, la vista de detalle cambia
+  // pero el árbol se queda ciego a lo que hay seleccionado.
+  const revealInTree = (catalogId?: string, schemaId?: string) => {
+    setOpenOrg(true);
+    if (!catalogId && !schemaId) return;
+    setExpanded((p) => {
+      const n = new Set(p);
+      if (catalogId) n.add(catalogId);
+      if (schemaId) n.add(schemaId);
+      return n;
+    });
+  };
+  const selectLeaf = (d: DsItem, catName: string, schemaName: string) => {
+    setSelected(d); setSelectedCatalog(null); setSelectedSchema(null); setSelPath({ catalog: catName, schema: schemaName });
+    const cat = catalog?.catalogs.find((c) => c.name === catName);
+    const sc = cat?.schemas.find((s) => s.name === schemaName);
+    revealInTree(cat?.id, sc?.id);
+  };
   const allLeaves = (): DsItem[] => (catalog?.catalogs || []).flatMap((c) => c.schemas.flatMap((s) => [...s.datasets, ...s.volumes, ...s.unstructuredDatasets]));
+
+  // ── Navegación del breadcrumb (compartida por las 3 vistas de detalle) ──
+  const goHome = () => { setSelectedCatalog(null); setSelectedSchema(null); setSelected(null); setSelPath(null); };
+  const openCatalogByName = (name: string) => {
+    const cat = catalog?.catalogs.find((c) => c.name === name);
+    if (cat) { setSelectedCatalog(cat); setSelectedSchema(null); setSelected(null); setSelPath(null); revealInTree(cat.id); }
+  };
+  const openSchemaByName = (catName: string, schemaName: string) => {
+    const cat = catalog?.catalogs.find((c) => c.name === catName);
+    const sc = cat?.schemas.find((s) => s.name === schemaName);
+    if (cat && sc) { setSelectedSchema({ catalog: cat, schema: sc }); setSelectedCatalog(null); setSelected(null); setSelPath(null); revealInTree(cat.id, sc.id); }
+  };
 
   // ── Create catalog / schema (inline) ──
   const startCreate = (c: NonNullable<CreateState>) => {
@@ -272,9 +630,12 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
   };
 
   // ── Menú Create (dropdown fixed, para no recortarlo el overflow del árbol) ──
-  const openCreateMenu = () => {
-    const r = plusRef.current?.getBoundingClientRect();
-    if (r) setMenuPos({ top: r.bottom + 4, left: Math.max(8, r.right - 214) });
+  // Toma el rect del propio disparador (currentTarget) — así el mismo handler
+  // sirve para el botón "New" de la app top bar Y el "+New" del Home, sin
+  // necesitar un ref fijo por cada uno.
+  const openCreateMenu = (e: React.MouseEvent<HTMLElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setMenuPos({ top: r.bottom + 4, left: Math.max(8, r.right - 214), caretX: r.left + r.width / 2 });
     setMenuOpen(true);
   };
   // Pre-seed the destination from the selected schema (if any) so the picker
@@ -289,8 +650,14 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
   const menuAction = (key: string) => {
     setMenuOpen(false);
     if (key === 'catalog') startCreate({ type: 'catalog' });
+    else if (key === 'schema') {
+      // El menú vive ahora en la app top bar (fuera del árbol), sin contexto de
+      // fila — usa el catálogo seleccionado o, si no hay ninguno, el primero.
+      const cat = selectedCatalog || catalog?.catalogs?.[0];
+      if (cat) openSchemaModal(cat.id);
+      else toast.error('Crea un catálogo primero');
+    }
     else if (key === 'upload-files') openDestPicker('upload');
-    else if (key === 'create-media-set') openDestPicker('media-set');
     // los demás items son placeholders ("soon") hasta su fase — no-op por ahora.
   };
 
@@ -405,7 +772,16 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
   return (
     <div style={S.root}>
       <style>{DS_CSS}</style>
-      <AppTopBar icon="cloud-server" iconColor={ACCENT} title="Data Warehouse" strongBorder />
+      <AppTopBar
+        icon="cloud-server" iconColor={ACCENT} title="Data Warehouse" strongBorder
+        onIconClick={goHome}
+        right={
+          <button type="button" className="ds-share-btn" style={S.shareBtn} onClick={openCreateMenu}>
+            <Bp name="add" size={14} color="var(--ws-text-secondary, #c9d1d9)" />
+            <span>New</span>
+          </button>
+        }
+      />
       <div style={S.container}>
         {/* ── ÁRBOL DEL CATÁLOGO ── */}
         <aside style={S.sidebar}>
@@ -414,102 +790,137 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search tables…" style={S.search} />
           </div>
           <div style={S.tree}>
-            {/* My organization */}
-            <div style={S.rowFlex}>
-              <button className="ds-node" style={{ ...S.section, flex: 1 }} onClick={() => setOpenOrg((v) => !v)}>
-                <Bp name={openOrg ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
-                <DarkTooltip label="Organization" style={{ cursor: 'inherit' }}><Bp name="office" size={14} color="var(--ws-text-secondary,#c9d1d9)" /></DarkTooltip>
-                <span>My organization</span>
-              </button>
-              <button ref={plusRef} className="ds-icon-btn" title="Create" style={S.iconBtn} onClick={openCreateMenu}>
-                <Bp name="plus" size={13} color="var(--ws-text-tertiary,#8b949e)" />
-              </button>
-            </div>
+            {/* Organización activa (Clerk) */}
+            <button className="ds-node" style={S.section} onClick={() => setOpenOrg((v) => !v)}>
+              <TreeChevron open={openOrg} />
+              <DarkTooltip label="Organization" style={{ cursor: 'inherit' }}><TreeIcon name="office" size={14} color="var(--ws-text-secondary,#c9d1d9)" /></DarkTooltip>
+              <span style={S.nodeLabel}>{orgLabel}</span>
+            </button>
 
             {openOrg && creating?.type === 'catalog' && (
-              <div style={{ ...S.node, paddingLeft: 24 }}>
-                <Bp name="cubes" size={14} color="var(--ws-text-secondary, #c9d1d9)" />
+              <div style={S.node}>
+                <TreeGuides guides={buildGuides([], true)} />
+                <TreeChevronSpacer />
+                <TreeIcon name="cubes" size={14} color={ACCENT} />
                 <input autoFocus value={newName} disabled={busy} onChange={(e) => setNewName(e.target.value)} onKeyDown={onCreateKey} onBlur={cancelCreate} placeholder="catalog name…" style={S.inlineInput} />
               </div>
             )}
 
-            {openOrg && (catalog?.catalogs || []).map((cat) => (
+            {openOrg && (catalog?.catalogs || []).map((cat, ci) => {
+              const isLastCat = ci === (catalog?.catalogs.length ?? 1) - 1;
+              const catGuides = buildGuides([], isLastCat);
+              return (
               <div key={cat.id}>
-                <div style={S.rowFlex}>
-                  <button className="ds-node" style={{ ...S.node, flex: 1, paddingLeft: 24, ...(selectedCatalog?.id === cat.id ? S.leafActive : {}) }} onClick={() => { setSelectedCatalog(cat); setSelectedSchema(null); setSelected(null); setSelPath(null); toggle(cat.id); }}>
-                    <Bp name={expanded.has(cat.id) ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
-                    <DarkTooltip label="Catalog" style={{ cursor: 'inherit' }}><Bp name="cubes" size={14} color="var(--ws-text-secondary, #c9d1d9)" /></DarkTooltip>
+                <button className="ds-node" style={{ ...S.node, ...(selectedCatalog?.id === cat.id ? selectionStyle(ACCENT) : {}) }} onClick={() => { setSelectedCatalog(cat); setSelectedSchema(null); setSelected(null); setSelPath(null); toggle(cat.id); }} onContextMenu={(e) => openCtxMenu(e, { kind: 'catalog', cat })} onMouseEnter={(e) => scheduleHoverPreview(e, { kind: 'catalog', cat })} onMouseLeave={cancelHoverPreview}>
+                  <TreeGuides guides={catGuides} />
+                  <TreeChevron open={expanded.has(cat.id)} />
+                  <DarkTooltip label="Catalog" style={{ cursor: 'inherit' }}><TreeIcon name="cubes" color={ACCENT} /></DarkTooltip>
+                  {renaming && renameKey(renaming.target) === `catalog:${cat.id}` ? (
+                    <input autoFocus value={renaming.value} disabled={renaming.busy}
+                      onChange={(e) => setRenaming((r) => r ? { ...r, value: e.target.value } : r)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') cancelRename(); }}
+                      onBlur={commitRename} onClick={(e) => e.stopPropagation()} onFocus={(e) => e.target.select()}
+                      style={S.inlineInput} />
+                  ) : (
                     <span style={S.nodeLabel}>{cat.name}</span>
-                    <span style={S.count}>{cat.schemas.length}</span>
-                  </button>
-                  <button className="ds-icon-btn" title="Create schema" style={S.iconBtn} onClick={() => openSchemaModal(cat.id)}>
-                    <Bp name="plus" size={12} color="var(--ws-text-tertiary,#8b949e)" />
-                  </button>
-                </div>
+                  )}
+                </button>
 
-                {expanded.has(cat.id) && cat.schemas.map((s) => {
+                {expanded.has(cat.id) && cat.schemas.map((s, si) => {
+                  const isLastSchema = si === cat.schemas.length - 1;
+                  const schemaGuides = buildGuides([!isLastCat], isLastSchema);
                   const ds = s.datasets.filter(matchDs);
                   const vols = s.volumes.filter(matchDs);
                   const unstruct = s.unstructuredDatasets.filter(matchDs);
+                  const views = (s.views ?? []).filter(matchDs);
+                  const combined: { d: DsItem; kind: LeafKind }[] = [
+                    ...views.map((d): { d: DsItem; kind: LeafKind } => ({ d, kind: 'view' })),
+                    ...ds.map((d): { d: DsItem; kind: LeafKind } => ({ d, kind: 'table' })),
+                    ...vols.map((d): { d: DsItem; kind: LeafKind } => ({ d, kind: 'volume' })),
+                    ...unstruct.map((d): { d: DsItem; kind: LeafKind } => ({ d, kind: 'unstructured' })),
+                  ];
                   return (
                     <div key={s.id}>
-                      <button className="ds-node" style={{ ...S.node, paddingLeft: 42, ...(selectedSchema?.schema.id === s.id ? S.leafActive : {}) }} onClick={() => { setSelectedSchema({ catalog: cat, schema: s }); setSelectedCatalog(null); setSelected(null); setSelPath(null); toggle(s.id); }}>
-                        <Bp name={expanded.has(s.id) ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
-                        <DarkTooltip label="Schema" style={{ cursor: 'inherit' }}><Bp name="curly-braces" size={14} color="var(--ws-text-secondary, #c9d1d9)" /></DarkTooltip>
-                        <span style={S.nodeLabel}>{s.name}</span>
-                        <span style={S.count}>{ds.length + vols.length + unstruct.length}</span>
+                      <button className="ds-node" style={{ ...S.node, ...(selectedSchema?.schema.id === s.id ? selectionStyle(ACCENT) : {}) }} onClick={() => { setSelectedSchema({ catalog: cat, schema: s }); setSelectedCatalog(null); setSelected(null); setSelPath(null); toggle(s.id); }} onContextMenu={(e) => openCtxMenu(e, { kind: 'schema', cat, schema: s })} onMouseEnter={(e) => scheduleHoverPreview(e, { kind: 'schema', cat, schema: s })} onMouseLeave={cancelHoverPreview}>
+                        <TreeGuides guides={schemaGuides} />
+                        <TreeChevron open={expanded.has(s.id)} />
+                        <DarkTooltip label="Schema" style={{ cursor: 'inherit' }}><TreeIcon name="curly-braces" color="var(--ws-text-secondary, #c9d1d9)" /></DarkTooltip>
+                        {renaming && renameKey(renaming.target) === `schema:${s.id}` ? (
+                          <input autoFocus value={renaming.value} disabled={renaming.busy}
+                            onChange={(e) => setRenaming((r) => r ? { ...r, value: e.target.value } : r)}
+                            onKeyDown={(e) => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') cancelRename(); }}
+                            onBlur={commitRename} onClick={(e) => e.stopPropagation()} onFocus={(e) => e.target.select()}
+                            style={S.inlineInput} />
+                        ) : (
+                          <span style={S.nodeLabel}>{s.name}</span>
+                        )}
                       </button>
-                      {expanded.has(s.id) && ds.map((d) => {
+                      {expanded.has(s.id) && combined.map(({ d, kind }, li) => {
+                        const isLastLeaf = li === combined.length - 1;
+                        const leafGuides = buildGuides([!isLastCat, !isLastSchema], isLastLeaf);
+                        const isSel = selected?.id === d.id;
                         // El TIER colorea el icono de tabla (bronce/plata/oro). Sin tier
                         // (normal) → verde por defecto. SSOT: TIER_META / tierOrNull.
-                        const tier = tierOrNull(d.tier);
+                        const tier = kind === 'table' ? tierOrNull(d.tier) : null;
+                        const icon = kind === 'view' ? 'eye-open' : kind === 'volume' ? 'box' : 'th';
+                        const color = kind === 'view' ? (isSel ? ACCENT : VIEW_COLOR)
+                          : kind === 'volume' ? (isSel ? ACCENT : VOLUME_COLOR)
+                          : kind === 'unstructured' ? UNSTRUCTURED_COLOR
+                          : (tier ? TIER_META[tier].color : DATASET_COLOR);
+                        const label = kind === 'view' ? 'View' : kind === 'volume' ? 'Volume'
+                          : kind === 'unstructured' ? 'Unstructured dataset'
+                          : (tier ? `Dataset · ${TIER_META[tier].label}` : 'Dataset');
                         return (
-                        <button key={d.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 62, ...(selected?.id === d.id ? S.leafActive : {}) }} onClick={() => selectLeaf(d, cat.name, s.name)}>
-                          <DarkTooltip label={tier ? `Dataset · ${TIER_META[tier].label}` : 'Dataset'} style={{ cursor: 'inherit' }}><Bp name="th" size={14} color={tier ? TIER_META[tier].color : DATASET_COLOR} /></DarkTooltip>
-                          <span style={S.nodeLabel}>{d.display_name || d.name}</span>
-                        </button>
+                          <button key={d.id} className="ds-node" style={{ ...S.leaf, ...(isSel ? selectionStyle(ACCENT) : {}) }} onClick={() => selectLeaf(d, cat.name, s.name)} onContextMenu={(e) => openCtxMenu(e, { kind: 'item', cat, schema: s, item: d, itemKind: kind })} onMouseEnter={(e) => scheduleHoverPreview(e, { kind: 'item', cat, schema: s, item: d, itemKind: kind })} onMouseLeave={cancelHoverPreview}>
+                            <TreeGuides guides={leafGuides} />
+                            <TreeChevronSpacer />
+                            <DarkTooltip label={label} style={{ cursor: 'inherit' }}><TreeIcon name={icon} color={color} /></DarkTooltip>
+                            <span style={S.nodeLabel}>{d.display_name || d.name}</span>
+                          </button>
                         );
                       })}
-                      {expanded.has(s.id) && vols.map((d) => (
-                        <button key={d.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 62, ...(selected?.id === d.id ? S.leafActive : {}) }} onClick={() => selectLeaf(d, cat.name, s.name)}>
-                          <DarkTooltip label="Volume" style={{ cursor: 'inherit' }}><Bp name="box" size={14} color={selected?.id === d.id ? ACCENT : VOLUME_COLOR} /></DarkTooltip>
-                          <span style={S.nodeLabel}>{d.display_name || d.name}</span>
-                        </button>
-                      ))}
-                      {expanded.has(s.id) && unstruct.map((d) => (
-                        <button key={d.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 62, ...(selected?.id === d.id ? S.leafActive : {}) }} onClick={() => selectLeaf(d, cat.name, s.name)}>
-                          <DarkTooltip label="Unstructured dataset" style={{ cursor: 'inherit' }}><Bp name="th" size={14} color={UNSTRUCTURED_COLOR} /></DarkTooltip>
-                          <span style={S.nodeLabel}>{d.display_name || d.name}</span>
-                        </button>
-                      ))}
-                      {expanded.has(s.id) && !ds.length && !vols.length && !unstruct.length && (
-                        <div style={{ ...S.emptyHint, paddingLeft: 62 }}>Vacío</div>
+                      {expanded.has(s.id) && combined.length === 0 && (
+                        <div style={S.emptyRow}>
+                          <TreeGuides guides={ancestorGuides([!isLastCat, !isLastSchema])} />
+                          <TreeChevronSpacer />
+                          <span style={S.emptyHintInline}>Vacío</span>
+                        </div>
                       )}
                     </div>
                   );
                 })}
                 {expanded.has(cat.id) && !cat.schemas.length && (
-                  <div style={{ ...S.emptyHint, paddingLeft: 42 }}>Sin schemas</div>
+                  <div style={S.emptyRow}>
+                    <TreeGuides guides={ancestorGuides([!isLastCat])} />
+                    <TreeChevronSpacer />
+                    <span style={S.emptyHintInline}>Sin schemas</span>
+                  </div>
                 )}
               </div>
-            ))}
+              );
+            })}
 
             {/* Shares received (EDC) */}
             <button className="ds-node" style={{ ...S.section, marginTop: 6 }} onClick={() => setOpenShares((v) => !v)}>
-              <Bp name={openShares ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
-              <DarkTooltip label="Shares" style={{ cursor: 'inherit' }}><Bp name="import" size={14} color={ACCENT} /></DarkTooltip>
+              <TreeChevron open={openShares} />
+              <DarkTooltip label="Shares" style={{ cursor: 'inherit' }}><TreeIcon name="import" size={14} color="var(--ws-text-secondary,#c9d1d9)" /></DarkTooltip>
               <span>Shares received</span>
-              <span style={S.count}>{catalog?.shares?.length ?? 0}</span>
             </button>
-            {openShares && (catalog?.shares || []).map((s) => (
-              <button key={s.id} className="ds-node" style={{ ...S.leaf, paddingLeft: 24 }}
-                onClick={() => { const t = s.target_dataset_id; if (t) { setSelectedCatalog(null); setSelectedSchema(null); setSelected(allLeaves().find((d) => d.id === t) || { id: t, name: s.asset_id || 'shared' }); setSelPath({ catalog: 'Shares received', schema: s.counterparty || 'partner' }); } }}
-                title={s.counterparty || ''}>
-                <DarkTooltip label="Shared table" style={{ cursor: 'inherit' }}><Bp name="th" size={14} color="var(--ws-text-tertiary,#8b949e)" /></DarkTooltip>
-                <span style={S.nodeLabel}>{s.asset_id || s.id.slice(0, 8)}</span>
-                <span style={{ ...S.stateDot, background: s.state === 'COMPLETED' || s.state === 'LANDED' ? '#3fb950' : '#d29922' }} />
-              </button>
-            ))}
+            {openShares && (catalog?.shares || []).map((s, si) => {
+              const isLastShare = si === (catalog?.shares?.length ?? 1) - 1;
+              const shareGuides = buildGuides([], isLastShare);
+              return (
+                <button key={s.id} className="ds-node" style={S.leaf}
+                  onClick={() => { const t = s.target_dataset_id; if (t) { setSelectedCatalog(null); setSelectedSchema(null); setSelected(allLeaves().find((d) => d.id === t) || { id: t, name: s.asset_id || 'shared' }); setSelPath({ catalog: 'Shares received', schema: s.counterparty || 'partner' }); } }}
+                  title={s.counterparty || ''}>
+                  <TreeGuides guides={shareGuides} />
+                  <TreeChevronSpacer />
+                  <DarkTooltip label="Shared table" style={{ cursor: 'inherit' }}><TreeIcon name="th" color="var(--ws-text-tertiary,#8b949e)" /></DarkTooltip>
+                  <span style={S.nodeLabel}>{s.asset_id || s.id.slice(0, 8)}</span>
+                  <span style={{ ...S.stateDot, background: s.state === 'COMPLETED' || s.state === 'LANDED' ? '#3fb950' : '#d29922' }} />
+                </button>
+              );
+            })}
             {openShares && !(catalog?.shares?.length) && (
               <div style={S.emptyHint}>Sin assets consumidos todavía</div>
             )}
@@ -519,24 +930,34 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
         {/* ── DETALLE DEL ITEM ── */}
         <main style={S.main}>
           {selectedSchema ? (
-            <SchemaDetail catalog={selectedSchema.catalog} schema={selectedSchema.schema} onSelectItem={selectLeaf} onSaveComment={saveSchemaComment} />
+            <SchemaDetail catalog={selectedSchema.catalog} schema={selectedSchema.schema} onSelectItem={selectLeaf} onSaveComment={saveSchemaComment} onGoHome={goHome} onOpenCatalog={openCatalogByName} />
           ) : selectedCatalog ? (
             <CatalogDetail
               catalog={selectedCatalog}
               onCreateSchema={(cid) => openSchemaModal(cid)}
-              onOpenSchema={(cat, sc) => { setSelectedSchema({ catalog: cat, schema: sc }); setSelectedCatalog(null); }}
+              onOpenSchema={(cat, sc) => { setSelectedSchema({ catalog: cat, schema: sc }); setSelectedCatalog(null); revealInTree(cat.id, sc.id); }}
               onSaveComment={saveCatalogComment}
+              onGoHome={goHome}
             />
           ) : !selected ? (
-            <div style={S.emptyMain}>
-              <Bp name="cloud-server" size={40} color="var(--ws-text-tertiary,#8b949e)" />
-              <div style={{ fontSize: 15, fontWeight: 600, marginTop: 14 }}>Data Warehouse</div>
-              <div style={{ fontSize: 12.5, color: 'var(--ws-text-tertiary,#8b949e)', marginTop: 6, maxWidth: 420, textAlign: 'center' }}>
-                Select a item to start exploring.
-              </div>
-            </div>
+            <WarehouseHome
+              catalog={catalog}
+              favorites={favorites}
+              onOpenCatalog={(cat) => { setSelectedCatalog(cat); setSelectedSchema(null); setSelected(null); setSelPath(null); revealInTree(cat.id); }}
+              onOpenSchema={(cat, sc) => { setSelectedSchema({ catalog: cat, schema: sc }); setSelectedCatalog(null); setSelected(null); setSelPath(null); revealInTree(cat.id, sc.id); }}
+              onOpenItem={selectLeaf}
+              onNewCatalog={() => startCreate({ type: 'catalog' })}
+              onNewSchema={() => {
+                const cat = selectedCatalog || catalog?.catalogs?.[0];
+                if (cat) openSchemaModal(cat.id); else toast.error('Crea un catálogo primero');
+              }}
+              onUpload={() => openDestPicker('upload')}
+              onNewMediaSet={() => openDestPicker('media-set')}
+              onOpenSqlEditor={() => navigateTo({ id: 'sql-editor', type: 'sql-editor', label: 'SQL Editor' })}
+              onOpenCreateMenu={openCreateMenu}
+            />
           ) : (
-            <ItemDetail selected={selected} path={selPath} descriptor={descriptor} history={history} sample={sample} sampleLoading={sampleLoading} tab={tab} setTab={setTab} onSaveDescription={saveItemDescription} onPromote={promoteItem} />
+            <ItemDetail selected={selected} path={selPath} descriptor={descriptor} history={history} sample={sample} sampleLoading={sampleLoading} tab={tab} setTab={setTab} onSaveDescription={saveItemDescription} onPromote={promoteItem} onGoHome={goHome} onOpenCatalog={openCatalogByName} onOpenSchema={openSchemaByName} />
           )}
         </main>
       </div>
@@ -545,6 +966,7 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
       {menuOpen && menuPos && (
         <>
           <div style={S.menuBackdrop} onClick={() => setMenuOpen(false)} />
+          <div style={{ ...S.menuCaret, top: menuPos.top - 7, left: Math.max(10, Math.min(menuPos.caretX - menuPos.left - 7, 214 - 10)) }} />
           <div style={{ ...S.menu, top: menuPos.top, left: menuPos.left }}>
             <button className="ds-menu-item" style={S.menuItem} onClick={() => menuAction('add-data')}>
               <Bp name="cloud-upload" size={14} color="var(--ws-text-secondary,#c9d1d9)" />
@@ -573,6 +995,27 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
           error={schemaError}
           onCancel={() => { if (!busy) { setSchemaModal(null); setSchemaError(null); } }}
           onSubmit={submitSchema}
+        />
+      )}
+
+      {/* ── Menú contextual (click derecho en catalog/schema/item) ── */}
+      <PipelineNodeContextMenu
+        open={!!ctxMenu}
+        position={ctxMenu ? { x: ctxMenu.x, y: ctxMenu.y } : { x: 0, y: 0 }}
+        items={ctxMenuItems}
+        onAction={onCtxAction}
+        onClose={() => setCtxMenu(null)}
+      />
+
+      {/* ── Hover preview (pasar el cursor sobre catalog/schema/item) ── */}
+      {hoverPreview && !ctxMenu && (
+        <HoverPreviewCard
+          x={hoverPreview.x} y={hoverPreview.y} target={hoverPreview.target}
+          isFavorite={favorites.has(favKey(targetResource(hoverPreview.target)))}
+          onToggleFavorite={() => toggleFavorite(hoverPreview.target)}
+          onCopyPath={() => navigator.clipboard.writeText(ctxPath(hoverPreview.target)).then(() => toast.success('Path copiado')).catch(() => toast.error('No se pudo copiar el path'))}
+          onMouseEnter={() => { if (hoverOutTimer.current) clearTimeout(hoverOutTimer.current); }}
+          onMouseLeave={cancelHoverPreview}
         />
       )}
 
@@ -639,13 +1082,219 @@ export default function WarehouseTab({ deepState }: { deepState?: Record<string,
   );
 }
 
+// ── Home del Warehouse (VS Code/Microsoft Start-page style) ─────────────────
+// Reemplaza el empty-state genérico cuando no hay nada seleccionado: barra
+// de búsqueda grande con dropdown propio (Chrome-omnibox style — NO filtra
+// la sidebar, tiene su propio índice plano de catalog/schema/item), task bar
+// de acciones rápidas, y dos columnas (Favorites / Recent items) resueltas
+// desde el árbol ya cargado — sin pedir nada nuevo al servidor.
+const TASKBAR_ITEMS = (h: {
+  onNewCatalog: () => void; onNewSchema: () => void; onUpload: () => void; onNewMediaSet: () => void; onOpenSqlEditor: () => void;
+}) => [
+  { key: 'catalog', label: 'New catalog', icon: 'cubes', onClick: h.onNewCatalog },
+  { key: 'schema', label: 'New schema', icon: 'curly-braces', onClick: h.onNewSchema },
+  { key: 'upload', label: 'Upload files', icon: 'cloud-upload', onClick: h.onUpload },
+  { key: 'media-set', label: 'Create a media set', icon: 'media', onClick: h.onNewMediaSet },
+  { key: 'sql', label: 'SQL Editor', icon: 'console', onClick: h.onOpenSqlEditor },
+];
+
+function WarehouseHome({ catalog, favorites, onOpenCatalog, onOpenSchema, onOpenItem, onNewCatalog, onNewSchema, onUpload, onNewMediaSet, onOpenSqlEditor, onOpenCreateMenu }: {
+  catalog: Catalog | null;
+  favorites: Set<string>;
+  onOpenCatalog: (cat: CatalogNode) => void;
+  onOpenSchema: (cat: CatalogNode, schema: SchemaNode) => void;
+  onOpenItem: (d: DsItem, catName: string, schemaName: string) => void;
+  onNewCatalog: () => void; onNewSchema: () => void; onUpload: () => void; onNewMediaSet: () => void; onOpenSqlEditor: () => void;
+  onOpenCreateMenu: (e: React.MouseEvent<HTMLElement>) => void;
+}) {
+  type HomeRow = { key: string; icon: string; color: string; label: string; meta: string; onClick: () => void };
+
+  // ── Búsqueda propia del Home (Chrome-omnibox style) — YA NO reutiliza el
+  // `search` de la sidebar (esa mezcla era la "imprecisión": tipear en el
+  // Home filtraba un árbol que ni siquiera se ve desde aquí). Autocompleta
+  // en un dropdown propio, sobre un índice plano de catalog+schema+item.
+  const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!searchOpen) return;
+    const onDown = (e: MouseEvent) => { if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) setSearchOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSearchOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [searchOpen]);
+
+  const searchIndex = useMemo(() => {
+    const idx: (HomeRow & { kindLabel: string })[] = [];
+    for (const cat of catalog?.catalogs ?? []) {
+      idx.push({ key: `c:${cat.id}`, icon: 'cubes', color: ACCENT, label: cat.name, meta: 'Catalog', kindLabel: 'Catalog', onClick: () => onOpenCatalog(cat) });
+      for (const sc of cat.schemas) {
+        idx.push({ key: `s:${sc.id}`, icon: 'curly-braces', color: 'var(--ws-text-secondary, #c9d1d9)', label: sc.name, meta: cat.name, kindLabel: 'Schema', onClick: () => onOpenSchema(cat, sc) });
+        for (const { d, kind } of taggedLeaves(sc)) {
+          const m = leafKindMeta(kind, kind === 'table' ? tierOrNull(d.tier) : null);
+          idx.push({ key: `i:${d.id}`, icon: m.icon, color: m.color, label: d.display_name || d.name, meta: `${cat.name}.${sc.name}`, kindLabel: m.label, onClick: () => onOpenItem(d, cat.name, sc.name) });
+        }
+      }
+    }
+    return idx;
+  }, [catalog, onOpenCatalog, onOpenSchema, onOpenItem]);
+
+  const q = query.trim().toLowerCase();
+  const searchResults = q ? searchIndex.filter((r) => r.label.toLowerCase().includes(q)).slice(0, 8) : [];
+
+  const favoriteRows: HomeRow[] = [];
+  for (const key of favorites) {
+    const [type, id] = key.split(':');
+    if (type === 'catalog') {
+      const cat = catalog?.catalogs.find((c) => c.id === id);
+      if (cat) favoriteRows.push({ key, icon: 'cubes', color: ACCENT, label: cat.name, meta: 'Catalog', onClick: () => onOpenCatalog(cat) });
+    } else if (type === 'schema') {
+      outer: for (const cat of catalog?.catalogs ?? []) {
+        for (const sc of cat.schemas) {
+          // Schema es "chrome" neutro — el color se reserva para la hoja
+          // (tier/volume/unstructured), igual que en el árbol de la sidebar.
+          if (sc.id === id) { favoriteRows.push({ key, icon: 'curly-braces', color: 'var(--ws-text-secondary, #c9d1d9)', label: sc.name, meta: cat.name, onClick: () => onOpenSchema(cat, sc) }); break outer; }
+        }
+      }
+    } else {
+      outer2: for (const cat of catalog?.catalogs ?? []) {
+        for (const sc of cat.schemas) {
+          const found = taggedLeaves(sc).find((x) => x.d.id === id);
+          if (found) {
+            const { d, kind } = found;
+            const m = leafKindMeta(kind, kind === 'table' ? tierOrNull(d.tier) : null);
+            favoriteRows.push({ key, icon: m.icon, color: m.color, label: d.display_name || d.name, meta: `${cat.name}.${sc.name}`, onClick: () => onOpenItem(d, cat.name, sc.name) });
+            break outer2;
+          }
+        }
+      }
+    }
+  }
+
+  // "Relevant items" = most recently updated across the whole tree — sort by
+  // a real timestamp (not the formatted label), then take the top 8. Icon/
+  // color propagan por kind real (view/volume/unstructured/tier), igual que
+  // el árbol — no todo es "th" verde.
+  const recentRanked: { ts: number; row: HomeRow }[] = [];
+  for (const cat of catalog?.catalogs ?? []) {
+    for (const sc of cat.schemas) {
+      for (const { d, kind } of taggedLeaves(sc)) {
+        const tier = kind === 'table' ? tierOrNull(d.tier) : null;
+        const m = leafKindMeta(kind, tier);
+        const stamp = d.updated_at || d.created_at;
+        recentRanked.push({
+          ts: stamp ? new Date(stamp).getTime() : 0,
+          row: {
+            key: d.id, icon: m.icon, color: m.color,
+            label: d.display_name || d.name, meta: `${cat.name}.${sc.name} · ${fmtDate(stamp)}`,
+            onClick: () => onOpenItem(d, cat.name, sc.name),
+          },
+        });
+      }
+    }
+  }
+  const topRecent = recentRanked.sort((a, b) => b.ts - a.ts).slice(0, 8).map((x) => x.row);
+
+  return (
+    <div style={S.home}>
+      <div style={S.homeHeader}>
+        <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: '-0.02em' }}>Data Warehouse</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button type="button" className="ds-topbar-new-btn" style={S.topBarNewBtn} title="Coming soon">
+            <Bp name="shield" size={13} color="var(--ws-text-secondary, #c9d1d9)" />
+            Índex
+          </button>
+          <button type="button" className="ds-topbar-new-btn" style={S.topBarNewBtn} title="Coming soon">
+            <Bp name="people" size={13} color="var(--ws-text-secondary, #c9d1d9)" />
+            Share
+          </button>
+          <button type="button" className="ds-create-schema-btn" style={S.createSchemaBtn} onClick={onOpenCreateMenu}>
+            <Bp name="plus" size={13} color="#fff" />
+            New
+          </button>
+        </div>
+      </div>
+
+      <div ref={searchBoxRef} style={S.homeSearchBox}>
+        <div style={S.homeSearchWrap}>
+          <Bp name="search" size={14} color="var(--ws-text-tertiary, #8b949e)" />
+          <input
+            value={query}
+            onChange={(e) => { setQuery(e.target.value); setSearchOpen(true); }}
+            onFocus={() => setSearchOpen(true)}
+            placeholder="Search catalogs, schemas, tables…"
+            style={S.homeSearchInput}
+          />
+        </div>
+        {searchOpen && q && (
+          <div style={S.homeSearchDropdown}>
+            {searchResults.length === 0 ? (
+              <div style={S.homeEmpty}>Sin resultados para “{query}”.</div>
+            ) : searchResults.map((r) => (
+              <button key={r.key} className="ds-home-row" style={S.homeSearchRow} onClick={() => { r.onClick(); setSearchOpen(false); setQuery(''); }}>
+                <Bp name={r.icon} size={14} color={r.color} />
+                <span style={S.homeCardLabel}>{r.label}</span>
+                <span style={S.homeSearchKind}>{r.kindLabel}</span>
+                <span style={S.homeCardMeta}>{r.meta}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div style={S.homeTaskbar}>
+        {TASKBAR_ITEMS({ onNewCatalog, onNewSchema, onUpload, onNewMediaSet, onOpenSqlEditor }).map((it) => (
+          <button key={it.key} className="ds-home-task" style={S.homeTaskBtn} onClick={it.onClick}>
+            <Bp name={it.icon} size={13} color="var(--ws-text-secondary,#c9d1d9)" />
+            {it.label}
+          </button>
+        ))}
+      </div>
+
+      <div style={S.homeGrid}>
+        <div style={S.homeCol}>
+          <div style={S.homeColTitle}><Bp name="star" size={12} color="#f0b429" /> Favorites</div>
+          <div style={S.homeCard}>
+            {favoriteRows.length === 0 ? (
+              <div style={S.homeEmpty}>No favorites.</div>
+            ) : favoriteRows.map((r) => (
+              <button key={r.key} className="ds-home-row" style={S.homeCardRow} onClick={r.onClick}>
+                <Bp name={r.icon} size={14} color={r.color} />
+                <span style={S.homeCardLabel}>{r.label}</span>
+                <span style={S.homeCardMeta}>{r.meta}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div style={S.homeCol}>
+          <div style={S.homeColTitle}><Bp name="history" size={12} color="var(--ws-text-tertiary,#8b949e)" /> Recent items</div>
+          <div style={S.homeCard}>
+            {topRecent.length === 0 ? (
+              <div style={S.homeEmpty}>Sin datos todavía — crea un catalog para empezar.</div>
+            ) : topRecent.map((r) => (
+              <button key={r.key} className="ds-home-row" style={S.homeCardRow} onClick={r.onClick}>
+                <Bp name={r.icon} size={14} color={r.color} />
+                <span style={S.homeCardLabel}>{r.label}</span>
+                <span style={S.homeCardMeta}>{r.meta}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Vista detalle del SCHEMA (Databricks-style: header + object-type pills + tabla) ──
 const SCHEMA_OBJ_TYPES = ['Tables', 'Volumes', 'Unstructured', 'Models', 'Functions', 'Services', 'Connections'] as const;
-function SchemaDetail({ catalog, schema, onSelectItem, onSaveComment }: {
+function SchemaDetail({ catalog, schema, onSelectItem, onSaveComment, onGoHome, onOpenCatalog }: {
   catalog: CatalogNode;
   schema: SchemaNode;
   onSelectItem: (d: DsItem, catName: string, schemaName: string) => void;
   onSaveComment: (catalogId: string, schemaId: string, comment: string | null) => Promise<void>;
+  onGoHome: () => void;
+  onOpenCatalog: (catalogName: string) => void;
 }) {
   const [stab, setStab] = useState<'Overview' | 'Permissions' | 'Details'>('Overview');
   const [obj, setObj] = useState<string>('Tables');
@@ -665,7 +1314,11 @@ function SchemaDetail({ catalog, schema, onSelectItem, onSaveComment }: {
   return (
     <div style={S.detail}>
       <div style={S.detailHead}>
-        <div style={S.breadcrumb}>Catalog Explorer&nbsp;›&nbsp;{catalog.name}&nbsp;›&nbsp;<span style={{ color: 'var(--ws-text,#f5f5f7)' }}>{schema.name}</span></div>
+        <Breadcrumb items={[
+          { label: 'Warehouse Explorer', onClick: onGoHome },
+          { label: catalog.name, onClick: () => onOpenCatalog(catalog.name) },
+          { label: schema.name },
+        ]} />
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginTop: 8 }}>
           <div style={{ ...S.titleRow, marginTop: 0 }}>
             <Bp name="curly-braces" size={22} color="var(--ws-text-secondary, #c9d1d9)" />
@@ -752,11 +1405,12 @@ function SchemaDetail({ catalog, schema, onSelectItem, onSaveComment }: {
 }
 
 // ── Vista detalle del CATÁLOGO (Databricks-style: header + tabs + schemas + rail) ──
-function CatalogDetail({ catalog, onCreateSchema, onOpenSchema, onSaveComment }: {
+function CatalogDetail({ catalog, onCreateSchema, onOpenSchema, onSaveComment, onGoHome }: {
   catalog: CatalogNode;
   onCreateSchema: (catalogId: string) => void;
   onOpenSchema: (catalog: CatalogNode, schema: SchemaNode) => void;
   onSaveComment: (catalogId: string, comment: string | null) => Promise<void>;
+  onGoHome: () => void;
 }) {
   const CTABS = ['Overview', 'Permissions', 'Details'] as const;
   const [ctab, setCtab] = useState<typeof CTABS[number]>('Overview');
@@ -764,7 +1418,10 @@ function CatalogDetail({ catalog, onCreateSchema, onOpenSchema, onSaveComment }:
   return (
     <div style={S.detail}>
       <div style={S.detailHead}>
-        <div style={S.breadcrumb}>Catalog Explorer&nbsp;›&nbsp;<span style={{ color: 'var(--ws-text,#f5f5f7)' }}>{catalog.name}</span></div>
+        <Breadcrumb items={[
+          { label: 'Warehouse Explorer', onClick: onGoHome },
+          { label: catalog.name },
+        ]} />
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginTop: 8 }}>
           <div style={{ ...S.titleRow, marginTop: 0 }}>
             <Bp name="cubes" size={22} color="var(--ws-text-secondary, #c9d1d9)" />
@@ -850,13 +1507,18 @@ function CatalogDetail({ catalog, onCreateSchema, onOpenSchema, onSaveComment }:
 }
 
 // ── Vista detalle ────────────────────────────────────────────────────────────
-function ItemDetail({ selected, path, descriptor, history, sample, sampleLoading, tab, setTab, onSaveDescription, onPromote }: {
+function ItemDetail({ selected, path, descriptor, history, sample, sampleLoading, tab, setTab, onSaveDescription, onPromote, onGoHome, onOpenCatalog, onOpenSchema }: {
   selected: DsItem; path: SelPath; descriptor: Descriptor | null; history: Txn[];
   sample: { rows: any[]; source: string; schema: SchemaCol[] } | null; sampleLoading: boolean;
   tab: Tab; setTab: (t: Tab) => void;
   onSaveDescription: (itemId: string, description: string | null) => Promise<void>;
   onPromote: (itemId: string, to: DatasetTier) => Promise<void>;
+  onGoHome: () => void;
+  onOpenCatalog: (catalogName: string) => void;
+  onOpenSchema: (catalogName: string, schemaName: string) => void;
 }) {
+  const { organization: activeOrg } = useOrganization();
+  const orgLabel = activeOrg?.name || 'Personal';
   const gov = descriptor?.governance;
   const prov = gov?.provenance;
   const counterparty = prov?.counterparty;
@@ -884,18 +1546,104 @@ function ItemDetail({ selected, path, descriptor, history, sample, sampleLoading
       mediaSetName: tableName, datasetId: selected.id,
       // Ruta del Warehouse (org › catalog › schema › item) — para que la vista completa
       // muestre el direccionamiento del Warehouse, no el path de Files.
-      warehouseCrumb: path ? ['My organization', path.catalog, path.schema, tableName] : undefined,
+      warehouseCrumb: path ? [orgLabel, path.catalog, path.schema, tableName] : undefined,
     },
   });
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [actionsPos, setActionsPos] = useState<{ top: number; left: number; caretX: number }>({ top: 0, left: 0, caretX: 0 });
+
+  // ── "Actions" — MISMAS entradas que el Actions de la vista Preview
+  // (DataAssetView ▸ handleActionMenu), 1:1, gateadas por el mismo assetKind.
+  // Reemplaza los botones sueltos Preview/Promote — Preview y Promote pasan
+  // a vivir aquí como entradas más, junto al resto.
+  const assetKind = warehouseKindToAssetKind(whKind);
+  const actionItems: PipelineContextMenuItem[] = [
+    { id: 'preview', label: 'Preview', iconName: 'eye-open' },
+    { id: 'sql-console', label: 'SQL Console', iconName: 'console' },
+    { id: 'analyze-jupyter', label: 'Analyze in Jupyter', iconName: 'chart' },
+    { id: 'download-csv', label: 'Download as CSV', iconName: 'download' },
+    // Promover un dataset estructurado a un object type — solo datasets; un
+    // volume/unstructured no tiene schema que modelar.
+    ...(assetKind === 'dataset' ? [{ id: 'create-object-type', label: 'Create object type', iconName: 'new-object' }] : []),
+    { id: 'new-pipeline', label: 'Create new pipeline', iconName: 'flow-branch' },
+    // Ver en el canvas de lineage — kinds tabulares únicamente (un volume no
+    // tiene artefacto schema-shaped con el que sembrar el nodo).
+    ...(assetKind === 'dataset' || assetKind === 'unstructured_dataset'
+      ? [{ id: 'see-in-lineage', label: 'See in lineage', iconName: 'data-lineage' }]
+      : []),
+  ];
+  const handleAction = async (id: string) => {
+    setActionsOpen(false);
+    switch (id) {
+      case 'preview':
+        openPreview();
+        break;
+      case 'sql-console':
+        navigateTo({ id: 'sql-editor', type: 'sql-editor', label: 'SQL Editor' });
+        break;
+      case 'analyze-jupyter': {
+        const target = await createAnalysisNotebook(selected.id, tableName);
+        if (target) navigateTo({ type: 'jupyter', label: target.label, deepState: { notebookId: target.notebookId, defaultTabPath: target.defaultTabPath } });
+        break;
+      }
+      case 'download-csv':
+        void downloadDatasetCsv(selected.id, tableName);
+        break;
+      case 'create-object-type':
+        navigateTo({
+          type: 'model', label: 'Ontology Manager',
+          deepState: {
+            createObjectTypeSource: {
+              sourceId: selected.id, sourceName: tableName, sourceIcon: whKind === 'volume' ? 'box' : 'th',
+              sourceService: selected.service || 'dataset', datasetId: selected.id, datasetName: tableName,
+            },
+          },
+        });
+        break;
+      case 'new-pipeline': {
+        const seedDatasetNode = whKind === 'unstructured'
+          ? { id: selected.file_id ?? selected.id, type: 'media_set', position: { x: 120, y: 120 }, data: { name: tableName, kind: 'unstructured', imported: true, producedDatasetId: selected.id, schema: schema.map((c) => ({ name: c.name, type: c.type, nullable: c.nullable ?? true })), createdAt: selected.created_at } }
+          : { id: selected.file_id ?? selected.id, type: 'dataset', position: { x: 120, y: 120 }, data: { schema: path?.schema, table: path ? tableName : tableName, columnCount: schema.length || selected.column_count || undefined, datasetId: selected.id } };
+        navigateTo({ type: 'pipelines', label: 'Pipeline', deepState: { create: 'pipeline', seedDatasetNode } });
+        break;
+      }
+      case 'see-in-lineage': {
+        const display = path ? `"${path.schema}"."${tableName}"` : tableName;
+        navigateTo({
+          type: 'graph', label: 'Lineage',
+          deepState: {
+            graphData: {
+              name: `Explore: ${display}`,
+              nodes: [{
+                id: `node-${selected.id}-${Date.now()}`,
+                objectId: selected.id, objectTypeId: '', objectTypeName: display,
+                color: whKind === 'unstructured' ? UNSTRUCTURED_COLOR : DATASET_COLOR,
+                icon: whKind === 'unstructured' ? 'th' : 'th',
+                label: display,
+                properties: { datasetId: selected.id, table: tableName, schema: path?.schema, columnCount: schema.length || selected.column_count },
+                x: 0, y: 0, isLineageMode: true,
+              }],
+              edges: [], viewport: { x: 0, y: 0, zoom: 1 },
+            },
+          },
+        });
+        break;
+      }
+    }
+  };
 
   return (
     <div style={S.detail}>
       {/* Header + tabs */}
       <div style={S.detailHead}>
-        <div style={S.breadcrumb}>
-          {path ? <>{path.catalog}&nbsp;›&nbsp;{path.schema}&nbsp;›&nbsp;</> : null}
-          <span style={{ color: 'var(--ws-text,#f5f5f7)' }}>{selected.display_name || selected.name}</span>
-        </div>
+        <Breadcrumb items={[
+          { label: 'Warehouse Explorer', onClick: onGoHome },
+          ...(path ? [
+            { label: path.catalog, onClick: () => onOpenCatalog(path.catalog) },
+            { label: path.schema, onClick: () => onOpenSchema(path.catalog, path.schema) },
+          ] : []),
+          { label: selected.display_name || selected.name },
+        ]} />
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginTop: 8 }}>
           <div style={{ ...S.titleRow, marginTop: 0 }}>
             <Bp
@@ -910,30 +1658,34 @@ function ItemDetail({ selected, path, descriptor, history, sample, sampleLoading
             {counterparty && <span style={S.contractPill} title={`Importado bajo contrato de ${counterparty}`}><Bp name="lock" size={11} color="#3fb950" />&nbsp;Bajo contrato</span>}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {(() => {
-              // Promoción medallion: solo tablas, y solo si hay un tier superior.
-              // Estampa el tier directamente (la columna es el SSOT); un dataset
-              // normal → Bronze. La ruta SQL (RENAME bronze_*) es equivalente.
-              if (whKind !== 'table') return null;
-              const up = nextTier(tierOrNull(selected.tier));
-              if (!up) return null;
-              return (
-                <button
-                  style={S.promoteBtn}
-                  title={`Promover a ${TIER_META[up].label} — ${TIER_META[up].description}`}
-                  onClick={() => { onPromote(selected.id, up).catch(() => {}); }}
-                >
-                  <Bp name="arrow-up" size={12} color={TIER_META[up].color} />
-                  &nbsp;Promover a {TIER_META[up].label}
-                </button>
-              );
-            })()}
-            <button style={S.primaryBtn} onClick={openPreview}>Preview</button>
+            <button
+              type="button" className="ds-share-btn" style={S.shareBtn}
+              onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setActionsPos({ top: r.bottom + 4, left: Math.max(8, r.right - 214), caretX: r.left + r.width / 2 }); setActionsOpen((v) => !v); }}
+            >
+              <Bp name="take-action" size={14} color="var(--ws-text-secondary, #c9d1d9)" />
+              <span>Actions</span>
+              <Bp name="chevron-down" size={12} color="var(--ws-text-secondary, #c9d1d9)" />
+            </button>
           </div>
         </div>
-        <div style={S.fqnRow}>
-          <code style={S.fqnCode} title="Click para copiar el nombre cualificado" onClick={() => { try { navigator.clipboard?.writeText(fqn); } catch {} }}>{fqn}</code>
-        </div>
+
+        {/* Actions dropdown — mismas entradas 1:1 que el Actions de la vista
+            Preview (DataAssetView), mismo patrón que el "New" del Home/topbar
+            (S.menu, position:fixed, sin portal). */}
+        {actionsOpen && (
+          <>
+            <div style={S.menuBackdrop} onClick={() => setActionsOpen(false)} />
+            <div style={{ ...S.menuCaret, top: actionsPos.top - 7, left: Math.max(10, Math.min(actionsPos.caretX - actionsPos.left - 7, 214 - 10)) }} />
+            <div style={{ ...S.menu, top: actionsPos.top, left: actionsPos.left }}>
+              {actionItems.map((it) => (
+                <button key={it.id} className="ds-menu-item" style={S.menuItem} onClick={() => handleAction(it.id)}>
+                  <Bp name={it.iconName!} size={14} color="var(--ws-text-secondary,#c9d1d9)" />
+                  <span style={{ flex: 1 }}>{it.label}</span>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
         <div style={S.tabs}>
           {TABS.map((t) => (
             <button key={t} onClick={() => setTab(t)} className="ds-tab" style={{ ...S.tab, ...(tab === t ? S.tabActive : {}) }}>{t}</button>
@@ -1034,13 +1786,28 @@ function SchemaTable({ schema }: { schema: SchemaCol[] }) {
   return (
     <div style={S.tableWrap}>
       <table style={S.table}>
-        <thead><tr><th style={S.th}>Column</th><th style={S.th}>Type</th><th style={S.th}>Key</th><th style={S.th}>Nullable</th></tr></thead>
+        <thead><tr><th style={S.th}>Column</th><th style={S.th}>Type</th><th style={S.th}>Tags</th><th style={S.th}>Key</th><th style={S.th}>Nullable</th></tr></thead>
         <tbody>
           {schema.map((c) => (
             <tr key={c.name} className="ds-tr">
               <td style={{ ...S.td, fontWeight: 500 }}>{c.name}</td>
-              <td style={{ ...S.td, color: 'var(--ws-text-secondary,#c9d1d9)' }}>{c.type || 'string'}</td>
-              <td style={S.td}>{c.isPrimaryKey ? <span style={S.pk}>PK</span> : ''}</td>
+              <td style={{ ...S.td, color: 'var(--ws-text-secondary,#c9d1d9)' }}>
+                {(() => {
+                  // El tooltip cuelga SOLO del icono (no del texto) — así su
+                  // flechita queda centrada con el icono, no con todo el ancho
+                  // de "icono + nombre" (que es lo que hace TypeBadge por defecto).
+                  const canonical = normalizeDbType(c.type || 'string');
+                  const meta = getTypeMeta(canonical);
+                  return (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <DarkTooltip label={getTypeLabel(canonical)}>{renderDataTypeIcon(canonical, 13, meta.color)}</DarkTooltip>
+                      <span>{c.type || 'string'}</span>
+                    </span>
+                  );
+                })()}
+              </td>
+              <td style={{ ...S.td, color: 'var(--ws-text-tertiary,#8b949e)' }}>—</td>
+              <td style={S.td}>{c.isPrimaryKey && <DarkTooltip label="Primary key"><Bp name="key" size={13} color={PK_GOLD} /></DarkTooltip>}</td>
               <td style={{ ...S.td, color: 'var(--ws-text-tertiary,#8b949e)' }}>{c.nullable === false ? 'not null' : 'nullable'}</td>
             </tr>
           ))}
@@ -1093,23 +1860,83 @@ const S: Record<string, React.CSSProperties> = {
   sidebar: { width: 300, flexShrink: 0, background: 'var(--ws-chrome, #252d38)', borderRight: LINE, display: 'flex', flexDirection: 'column', minHeight: 0 },
   searchWrap: { margin: '10px 12px 6px', display: 'flex', alignItems: 'center', gap: 6, background: 'var(--ws-bg, rgba(0,0,0,0.2))', border: '1px solid var(--ws-border, rgba(255,255,255,0.06))', borderRadius: 6, padding: '3px 8px', flexShrink: 0 },
   search: { flex: 1, background: 'transparent', border: 'none', outline: 'none', color: 'inherit', fontSize: 11.5, padding: '1px 0' },
-  tree: { flex: 1, overflowY: 'auto', padding: '4px 6px 12px' },
-  rowFlex: { display: 'flex', alignItems: 'center' },
-  iconBtn: { background: 'transparent', border: 'none', cursor: 'pointer', padding: '4px 8px', display: 'flex', alignItems: 'center', flexShrink: 0, borderRadius: 6 },
-  inlineInput: { flex: 1, background: 'var(--ws-bg, rgba(0,0,0,0.25))', border: `1px solid ${ACCENT}66`, borderRadius: 5, color: 'inherit', fontSize: 12, padding: '3px 6px', outline: 'none' },
-  section: { display: 'flex', alignItems: 'center', gap: 7, width: '100%', background: 'transparent', border: 'none', color: 'var(--ws-text, #f5f5f7)', fontSize: 12, fontWeight: 700, padding: '7px 8px', cursor: 'pointer', textAlign: 'left', letterSpacing: '-0.01em' },
-  node: { display: 'flex', alignItems: 'center', gap: 7, width: '100%', background: 'transparent', border: 'none', color: 'var(--ws-text-secondary, #c9d1d9)', fontSize: 12.5, padding: '5px 8px', cursor: 'pointer', textAlign: 'left', borderRadius: 6 },
-  leaf: { display: 'flex', alignItems: 'center', gap: 7, width: '100%', background: 'transparent', border: 'none', color: 'var(--ws-text-secondary, #c9d1d9)', fontSize: 12.5, padding: '5px 8px', cursor: 'pointer', textAlign: 'left', borderRadius: 6 },
-  leafActive: { background: `${ACCENT}22`, color: 'var(--ws-text, #f5f5f7)', fontWeight: 600 },
-  nodeLabel: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 },
+  tree: { flex: 1, overflowY: 'auto', padding: '4px 0 12px' },
+  // Estilo "rename-in-place" de VS Code/Explorer: caja recta (sin radius),
+  // borde azul de foco de 1px, fondo casi idéntico al de la fila (no una
+  // caja oscura aparte) — se lee como "este texto se volvió editable", no
+  // como un input nuevo insertado en la fila.
+  inlineInput: { flex: 1, background: 'var(--ws-bg, rgba(0,0,0,0.35))', border: `1px solid ${VIEW_COLOR}`, borderRadius: 0, color: 'inherit', fontSize: 12.5, padding: '1px 4px', outline: 'none', margin: '0 8px 0 2px' },
+  // Botón "New" de la app top bar — mismo tratamiento ghost/bordered que
+  // .mmTopBarNewBtn del Model Manager (Ontology Manager), reemplaza los "+"
+  // que antes vivían hardcodeados dentro del árbol.
+  topBarNewBtn: { display: 'flex', alignItems: 'center', gap: 5, height: 30, padding: '0 12px', border: '1px solid var(--ws-border, rgba(255,255,255,0.12))', borderRadius: 4, background: 'var(--ws-bg, rgba(0,0,0,0.2))', fontSize: 12, fontWeight: 500, color: 'var(--ws-text, #f5f5f7)', cursor: 'pointer' },
+  section: { display: 'flex', alignItems: 'center', gap: 4, width: '100%', height: TREE_ROW_H, background: 'transparent', border: 'none', color: 'var(--ws-text, #f5f5f7)', fontSize: 12, fontWeight: 700, padding: '0 8px', cursor: 'pointer', textAlign: 'left', letterSpacing: '-0.01em' },
+  node: { display: 'flex', alignItems: 'center', gap: 4, width: '100%', height: TREE_ROW_H, background: 'transparent', border: 'none', color: 'var(--ws-text-secondary, #c9d1d9)', fontSize: 12.5, padding: '0 8px', cursor: 'pointer', textAlign: 'left' },
+  leaf: { display: 'flex', alignItems: 'center', gap: 4, width: '100%', height: TREE_ROW_H, background: 'transparent', border: 'none', color: 'var(--ws-text-secondary, #c9d1d9)', fontSize: 12.5, padding: '0 8px', cursor: 'pointer', textAlign: 'left' },
+  nodeLabel: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1, marginLeft: 2 },
   count: { fontSize: 10.5, color: 'var(--ws-text-tertiary, #8b949e)', fontWeight: 600 },
   stateDot: { width: 7, height: 7, borderRadius: '50%', flexShrink: 0 },
   emptyHint: { fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)', padding: '10px 14px' },
+  emptyRow: { display: 'flex', alignItems: 'center', height: TREE_ROW_H, width: '100%', padding: '0 8px' },
+  emptyHintInline: { fontSize: 11.5, fontStyle: 'italic', color: 'var(--ws-text-tertiary, #8b949e)', marginLeft: 2 },
+  // Hover preview card — misma superficie/hairline/radius que el menú
+  // contextual (pipelineNodeContextMenu.module.css .menu), sin interacción
+  // (pointerEvents:'none' en el wrapper — es solo lectura, no roba el hover
+  // de la fila que la disparó).
+  hoverCard: { background: 'var(--ws-bg, #0d1120)', border: '1px solid var(--border-color-light, rgba(255,255,255,0.08))', borderRadius: 2, boxShadow: '0 4px 8px rgba(0,0,0,0.16), 0 12px 24px rgba(0,0,0,0.24)', padding: '12px 12px 8px', backdropFilter: 'blur(12px)' },
+  hoverHeader: { display: 'flex', alignItems: 'flex-start', gap: 9 },
+  hoverHeaderActions: { display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 },
+  hoverIconBtn: { background: 'transparent', border: 'none', cursor: 'pointer', padding: 5, display: 'flex', alignItems: 'center', borderRadius: 2 },
+  hoverIconBlock: { display: 'flex', alignItems: 'center', justifyContent: 'center', width: 30, height: 30, borderRadius: 2, flexShrink: 0 },
+  hoverTitle: { fontSize: 13, fontWeight: 700, color: 'var(--ws-text, #f5f5f7)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+  hoverSubtitle: { fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)', marginTop: 2 },
+  hoverDivider: { height: 1, background: 'var(--border-color-light, rgba(255,255,255,0.08))', margin: '10px 0 4px' },
+  hoverRow: { display: 'flex', alignItems: 'center', gap: 7, padding: '8px 0' },
+  hoverRowLabel: { fontSize: 12, color: 'var(--ws-text-secondary, #c9d1d9)', flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+  hoverRowMeta: { fontSize: 10.5, color: 'var(--ws-text-tertiary, #8b949e)', flexShrink: 0 },
+  hoverMore: { fontSize: 10.5, color: 'var(--ws-text-tertiary, #8b949e)', fontStyle: 'italic', padding: '8px 0' },
+  hoverEmpty: { fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)', fontStyle: 'italic', padding: '10px 0 4px' },
+  hoverStats: { marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--border-color-light, rgba(255,255,255,0.08))' },
+  hoverStatRow: { display: 'flex', justifyContent: 'space-between', padding: '6px 0' },
+  hoverStatK: { fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)' },
+  hoverStatV: { fontSize: 11.5, color: 'var(--ws-text-secondary, #c9d1d9)', fontWeight: 500 },
   main: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', background: 'var(--ws-canvas, #0d1120)' },
-  emptyMain: { flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' },
+  // ── Home del Warehouse (VS Code/Microsoft Start-page style) ──
+  home: { flex: 1, overflow: 'auto', padding: '48px 40px', maxWidth: 1120, margin: '0 auto', width: '100%' },
+  homeHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', textAlign: 'left', marginTop: 10 },
+  // Wrapper con position:relative — ancla el dropdown (position:absolute)
+  // justo debajo, sin portal: vive dentro del Home, así que un click fuera
+  // de este bloque (o Escape) lo cierra sin pelearse con el z-index de otros
+  // overlays (context menu / hover preview) que sí son portales a <body>.
+  homeSearchBox: { position: 'relative', margin: '24px 0 0' },
+  homeSearchWrap: { display: 'flex', alignItems: 'center', gap: 8, background: 'var(--ws-bg, rgba(0,0,0,0.2))', border: '1px solid var(--ws-border, rgba(255,255,255,0.08))', borderRadius: 2, padding: '9px 12px' },
+  homeSearchInput: { flex: 1, background: 'transparent', border: 'none', outline: 'none', color: 'inherit', fontSize: 13 },
+  // Dropdown estilo Chrome-omnibox/Microsoft: card flotante, misma superficie
+  // que el context menu (blur + sombra en capas), resultados con icono real
+  // por kind + etiqueta de tipo + ruta — no un filtro ciego del árbol.
+  homeSearchDropdown: { position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0, zIndex: 50, background: 'var(--ws-bg, #0d1120)', border: '1px solid var(--border-color-light, rgba(255,255,255,0.08))', borderRadius: 2, boxShadow: '0 4px 8px rgba(0,0,0,0.16), 0 12px 24px rgba(0,0,0,0.24)', backdropFilter: 'blur(12px)', maxHeight: 360, overflowY: 'auto', padding: 4 },
+  homeSearchRow: { display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '8px 10px', background: 'transparent', border: 'none', borderRadius: 2, color: 'var(--ws-text, #f5f5f7)', fontSize: 12.5, cursor: 'pointer', textAlign: 'left' },
+  homeSearchKind: { fontSize: 10, color: 'var(--ws-text-tertiary, #8b949e)', border: '1px solid var(--ws-border, rgba(255,255,255,0.1))', borderRadius: 4, padding: '1px 6px', flexShrink: 0, whiteSpace: 'nowrap' },
+  homeTaskbar: { display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 18 },
+  homeTaskBtn: { display: 'flex', alignItems: 'center', gap: 6, padding: '7px 12px', border: '1px solid var(--ws-border, rgba(255,255,255,0.1))', borderRadius: 2, background: 'transparent', color: 'var(--ws-text-secondary, #c9d1d9)', fontSize: 12, fontWeight: 500, cursor: 'pointer' },
+  homeGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, marginTop: 36 },
+  homeCol: { minWidth: 0 },
+  homeColTitle: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: 'var(--ws-text-tertiary, #8b949e)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 8 },
+  homeCard: { border: LINE, borderRadius: 2, overflow: 'hidden' },
+  homeCardRow: { display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '8px 12px', background: 'transparent', border: 'none', borderBottom: LINE, color: 'var(--ws-text, #f5f5f7)', fontSize: 12.5, cursor: 'pointer', textAlign: 'left' },
+  homeCardLabel: { flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+  homeCardMeta: { fontSize: 11, color: 'var(--ws-text-tertiary, #8b949e)', flexShrink: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 160 },
+  homeEmpty: { fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)', fontStyle: 'italic', padding: '12px 14px', lineHeight: 1.5 },
   detail: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' },
   detailHead: { padding: '16px 24px 0', background: 'var(--ws-chrome, #252d38)', borderBottom: LINE, flexShrink: 0 },
-  breadcrumb: { fontSize: 11.5, color: 'var(--ws-text-tertiary, #8b949e)' },
+  // Un poco más grande que el resto de metadata (13 vs ~11.5) — es
+  // navegación, no un dato secundario; jerarquía: root apagado → hoja actual
+  // en texto pleno. Segmentos clicables (ds-crumb) suben a azul + underline
+  // en hover (DS_CSS), calcando el patrón de la vista del dataset.
+  breadcrumb: { display: 'flex', alignItems: 'center', fontSize: 13, color: 'var(--ws-text-tertiary, #8b949e)' },
+  breadcrumbSep: { margin: '0 6px', color: 'var(--ws-text-tertiary, #8b949e)', opacity: 0.6 },
+  breadcrumbBtn: { background: 'transparent', border: 'none', padding: 0, margin: 0, font: 'inherit', color: 'inherit', cursor: 'pointer' },
+  breadcrumbCurrent: { color: 'var(--ws-text, #f5f5f7)', fontWeight: 500 },
   titleRow: { display: 'flex', alignItems: 'center', gap: 10, marginTop: 8 },
   title: { fontSize: 20, fontWeight: 700, margin: 0, letterSpacing: '-0.02em' },
   contractPill: { display: 'inline-flex', alignItems: 'center', fontSize: 10.5, fontWeight: 600, color: '#3fb950', border: '1px solid #3fb95055', borderRadius: 6, padding: '2px 7px' },
@@ -1117,7 +1944,6 @@ const S: Record<string, React.CSSProperties> = {
   tab: { background: 'transparent', border: 'none', borderBottom: '2px solid transparent', color: 'var(--ws-text-tertiary, #8b949e)', fontSize: 12.5, fontWeight: 500, padding: '7px 11px', cursor: 'pointer' },
   tabActive: { color: 'var(--ws-text, #f5f5f7)', borderBottom: `2px solid ${ACCENT}` },
   primaryBtn: { background: ACCENT, color: '#fff', border: 'none', borderRadius: 7, fontSize: 12, fontWeight: 600, padding: '7px 14px', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 },
-  promoteBtn: { display: 'inline-flex', alignItems: 'center', background: 'transparent', color: 'var(--ws-text-secondary,#c9d1d9)', border: LINE, borderRadius: 7, fontSize: 12, fontWeight: 600, padding: '6px 12px', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 },
   // More actions — kebab (tres puntitos verticales), mismo tratamiento ghost
   // que los iconBtn del árbol (fondo transparente, hairline hover vía ds-icon-btn).
   moreBtn: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 30, height: 30, background: 'transparent', border: 'none', borderRadius: 6, cursor: 'pointer', flexShrink: 0 },
@@ -1127,7 +1953,7 @@ const S: Record<string, React.CSSProperties> = {
   shareBtn: { display: 'inline-flex', alignItems: 'center', gap: 6, border: 'none', background: 'none', padding: '0 4px', height: 30, cursor: 'pointer', fontSize: 13, fontWeight: 500, color: 'var(--ws-text-secondary, #c9d1d9)', fontFamily: 'inherit', transition: 'color 0.12s' },
   // Create schema — misma forma/color que el CTA "New source" de Data Gateway
   // (.newSourceBtn en integrations.module.css): verde sólido, radius 3, denso.
-  createSchemaBtn: { display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 14px', borderRadius: 3, border: 'none', background: '#238551', color: '#fff', fontSize: 12.5, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer', whiteSpace: 'nowrap', transition: 'background 0.15s ease', flexShrink: 0 },
+  createSchemaBtn: { display: 'inline-flex', alignItems: 'center', gap: 5, height: 30, padding: '0 14px', borderRadius: 3, border: 'none', background: '#238551', color: '#fff', fontSize: 12.5, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer', whiteSpace: 'nowrap', transition: 'background 0.15s ease', flexShrink: 0 },
   pillRow: { display: 'flex', gap: 6, marginTop: 16, flexWrap: 'wrap' },
   pill: { display: 'inline-flex', alignItems: 'center', gap: 6, background: 'var(--ws-bg, rgba(0,0,0,0.2))', border: '1px solid var(--ws-border, rgba(255,255,255,0.08))', borderRadius: 7, color: 'var(--ws-text-secondary, #c9d1d9)', fontSize: 12, fontWeight: 500, padding: '5px 10px', cursor: 'pointer' },
   pillActive: { background: `${ACCENT}22`, borderColor: `${ACCENT}66`, color: 'var(--ws-text, #f5f5f7)' },
@@ -1137,17 +1963,20 @@ const S: Record<string, React.CSSProperties> = {
   content: { flex: 1, minWidth: 0, overflow: 'auto', padding: '18px 24px' },
   sectionLabel: { fontSize: 12, fontWeight: 700, color: 'var(--ws-text, #f5f5f7)', letterSpacing: '-0.01em' },
   desc: { fontSize: 13, lineHeight: 1.6, color: 'var(--ws-text-secondary, #c9d1d9)', margin: '8px 0 0', maxWidth: 720, cursor: 'text', borderRadius: 6, padding: '2px 6px', marginLeft: -6 },
-  descInput: { fontSize: 13, lineHeight: 1.6, color: 'var(--ws-text, #f5f5f7)', fontFamily: 'inherit', margin: '8px 0 0', width: '100%', maxWidth: 720, background: 'var(--ws-bg, rgba(0,0,0,0.2))', border: `1px solid ${ACCENT}66`, borderRadius: 6, padding: '6px 8px', outline: 'none', resize: 'vertical' },
+  // Mismo tratamiento "rename-in-place" de VS Code que S.inlineInput (recto,
+  // borde azul de foco, sin caja oscura de más) — la descripción se edita
+  // con el mismo lenguaje visual que renombrar catalog/schema.
+  descInput: { fontSize: 13, lineHeight: 1.6, color: 'var(--ws-text, #f5f5f7)', fontFamily: 'inherit', margin: '8px 0 0', width: '100%', maxWidth: 720, background: 'var(--ws-bg, rgba(0,0,0,0.35))', border: `1px solid ${VIEW_COLOR}`, borderRadius: 0, padding: '6px 8px', outline: 'none', resize: 'vertical' },
   code: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 11.5, background: 'var(--ws-bg, rgba(0,0,0,0.2))', padding: '1px 5px', borderRadius: 4 },
-  fqnRow: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 7 },
-  fqnCode: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 12, color: 'var(--ws-text-secondary, #c9d1d9)', background: 'var(--ws-bg, rgba(0,0,0,0.2))', border: '1px solid var(--ws-border, rgba(255,255,255,0.06))', borderRadius: 6, padding: '3px 9px', cursor: 'pointer' },
   sqlBox: { fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 12.5, color: 'var(--ws-text, #f5f5f7)', background: 'var(--ws-bg, rgba(0,0,0,0.25))', border: '1px solid var(--ws-border, rgba(255,255,255,0.08))', borderRadius: 8, padding: '10px 12px', marginBottom: 12, overflowX: 'auto', whiteSpace: 'nowrap' },
   sqlKw: { color: ACCENT, fontWeight: 700 },
-  tableWrap: { marginTop: 10, border: LINE, borderRadius: 8, overflow: 'auto', maxHeight: '100%' },
+  // Compartida por CatalogDetail (tabla de schemas) y SchemaTable (columnas
+  // del dataset, junto al botón Preview) — mismo componente visual en las
+  // 3 vistas de detalle del namespacing. Bordes casi cuadrados.
+  tableWrap: { marginTop: 10, border: LINE, borderRadius: 2, overflow: 'auto', maxHeight: '100%' },
   table: { width: '100%', borderCollapse: 'collapse', fontSize: 12.5 },
   th: { textAlign: 'left', padding: '9px 12px', fontSize: 11, fontWeight: 600, color: 'var(--ws-text-tertiary, #8b949e)', borderBottom: LINE, background: 'var(--ws-chrome, #252d38)', position: 'sticky', top: 0, whiteSpace: 'nowrap' },
   td: { padding: '8px 12px', borderBottom: LINE, whiteSpace: 'nowrap' },
-  pk: { fontSize: 9.5, fontWeight: 700, color: ACCENT, border: `1px solid ${ACCENT}55`, borderRadius: 4, padding: '1px 4px' },
   srcBadge: { fontSize: 10.5, fontWeight: 600, color: ACCENT, background: `${ACCENT}18`, borderRadius: 5, padding: '2px 7px' },
   kvGrid: { display: 'grid', gridTemplateColumns: '1fr', gap: 0, maxWidth: 640 },
   kv: { display: 'flex', padding: '9px 0', borderBottom: LINE },
@@ -1166,10 +1995,17 @@ const S: Record<string, React.CSSProperties> = {
   aboutVal: { fontSize: 11.5, color: 'var(--ws-text-secondary, #c9d1d9)' },
   govBadge: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--ws-text-secondary, #c9d1d9)', background: '#3fb95012', border: '1px solid #3fb95033', borderRadius: 7, padding: '8px 10px', lineHeight: 1.4 },
   tag: { fontSize: 10.5, color: 'var(--ws-text-secondary, #c9d1d9)', background: 'var(--ws-bg, rgba(0,0,0,0.2))', border: '1px solid var(--ws-border, rgba(255,255,255,0.06))', borderRadius: 5, padding: '2px 7px' },
-  menu: { position: 'fixed', minWidth: 214, background: 'var(--ws-chrome, #252d38)', border: '1px solid var(--ws-border-strong, rgba(255,255,255,0.12))', borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,0.45)', padding: 4, zIndex: 1000 },
+  // Calcado de pipelineNodeContextMenu.module.css .menu/.item — el mismo
+  // right-click menu del Pipeline Builder, para que "New" y "Actions" (ambos
+  // comparten este mismo estilo) dejen de leerse como un dropdown aparte.
+  menu: { position: 'fixed', minWidth: 214, background: 'var(--ws-bg, #0d1120)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 6, boxShadow: '0 0 0 1px rgba(255,255,255,0.03), 0 4px 8px rgba(0,0,0,0.3), 0 12px 24px rgba(0,0,0,0.4)', backdropFilter: 'blur(12px)', padding: 5, zIndex: 1000 },
   menuBackdrop: { position: 'fixed', inset: 0, zIndex: 999 },
-  menuItem: { display: 'flex', alignItems: 'center', gap: 9, width: '100%', background: 'transparent', border: 'none', color: 'var(--ws-text, #f5f5f7)', fontSize: 12.5, padding: '7px 9px', cursor: 'pointer', textAlign: 'left', borderRadius: 6, whiteSpace: 'nowrap' },
-  menuDivider: { height: 1, background: 'var(--ws-border, rgba(255,255,255,0.08))', margin: '4px 2px' },
+  menuItem: { display: 'flex', alignItems: 'center', gap: 9, width: '100%', background: 'transparent', border: 'none', color: 'var(--ws-text, #f5f5f7)', fontSize: 13, fontWeight: 500, padding: '6px 11px', cursor: 'pointer', textAlign: 'left', borderRadius: 4, whiteSpace: 'nowrap', transition: 'all 0.15s ease' },
+  menuDivider: { height: 1, background: 'var(--border-color-light, rgba(255,255,255,0.08))', margin: '5px 4px' },
+  // Pico — mismo mecanismo que el caret del RecentsFlyout/HoverPreviewCard,
+  // pero apuntando HACIA ARRIBA (el trigger está encima del menú, no al
+  // lado): cuadrado rotado 45° con solo top+left border visibles.
+  menuCaret: { position: 'absolute', width: 14, height: 14, background: 'var(--ws-bg, #0d1120)', borderTop: '1px solid var(--border-color-light, rgba(255,255,255,0.08))', borderLeft: '1px solid var(--border-color-light, rgba(255,255,255,0.08))', transform: 'rotate(45deg)', zIndex: 1001 },
   soonTag: { fontSize: 8.5, fontWeight: 700, letterSpacing: '0.03em', textTransform: 'uppercase', color: 'var(--ws-text-tertiary, #8b949e)', border: '1px solid var(--ws-border, rgba(255,255,255,0.12))', borderRadius: 4, padding: '1px 4px' },
 };
 
@@ -1177,8 +2013,19 @@ const DS_CSS = `
 .ds-node:hover { background: rgba(255,255,255,0.06) !important; }
 .ds-desc-edit:hover { background: rgba(255,255,255,0.06) !important; }
 .ds-icon-btn:hover { background: rgba(255,255,255,0.08) !important; }
-.ds-menu-item:hover { background: rgba(255,255,255,0.07) !important; }
+.ds-topbar-new-btn:hover { background: rgba(255,255,255,0.08) !important; }
+.ds-home-task:hover { background: rgba(255,255,255,0.06) !important; border-color: var(--ws-text-tertiary, rgba(255,255,255,0.2)) !important; }
+.ds-home-row:hover { background: rgba(255,255,255,0.05) !important; }
+.ds-crumb:hover { color: ${VIEW_COLOR} !important; text-decoration: underline; }
+.ds-menu-item:hover { background: rgba(255,255,255,0.08) !important; }
 .ds-tab:hover { color: var(--ws-text, #f5f5f7) !important; }
+/* Zebra — mismo token que el grid de Preview (DataAssetView.tsx): filas
+   pares con --ws-canvas-stripe, impares con el --ws-canvas base. Un solo
+   selector cubre las 3 tablas compartidas (SchemaTable / CatalogDetail /
+   SchemaDetail, todas className="ds-tr"). El hover gana por especificidad
+   de orden (declarado después). */
+.ds-tr td { background: var(--ws-canvas, #0d1120); }
+.ds-tr:nth-child(even) td { background: var(--ws-canvas-stripe, #12182a); }
 .ds-tr:hover td { background: rgba(255,255,255,0.03); }
 .ds-share-btn:hover { color: var(--ws-text, #f5f5f7) !important; }
 .ds-create-schema-btn:hover { background: #1c6e42 !important; }

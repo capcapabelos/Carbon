@@ -40,8 +40,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
 import { resolveSqlSource, hydratedFrom, type SqlSourcePlan } from '@/lib/lakehouse/sql-source-hydration';
+import { tryKarmaSql } from '@/lib/lakehouse/karma-sql';
 import { qualifiedName, datasetCoordinate } from '@/lib/warehouse/qualified-name';
 import { tierFromName, tierOrNull, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
+import { rewriteDialect } from '@/lib/warehouse/query/dialect';
 
 // ============================================================================
 // CONFIG
@@ -59,6 +61,9 @@ interface DatasetCatalogEntry {
   name: string;
   display_name: string;
   schema: Array<{ name: string; type: string; nullable?: boolean }>;
+  /** Presente sii la entrada es una VISTA (objeto del catálogo) — su SELECT
+   *  almacenada. El motor la expande a una CTE en vez de hidratar filas. */
+  viewSql?: string;
 }
 
 // ============================================================================
@@ -123,103 +128,9 @@ function extractCteNames(sql: string): Set<string> {
   return names;
 }
 
-/** Split the comma-separated args of a call whose `(` is at `open`, respecting
- *  nested parens. Returns the arg strings + index just after the matching `)`. */
-function splitCallArgs(sql: string, open: number): { args: string[]; end: number } | null {
-  let depth = 0; const args: string[] = []; let cur = '';
-  for (let i = open; i < sql.length; i++) {
-    const ch = sql[i];
-    if (ch === '(') { depth++; if (depth === 1) continue; }
-    else if (ch === ')') { depth--; if (depth === 0) { args.push(cur); return { args, end: i + 1 }; } }
-    else if (ch === ',' && depth === 1) { args.push(cur); cur = ''; continue; }
-    cur += ch;
-  }
-  return null;
-}
-
-/** Translate Databricks `DATEDIFF` → Postgres. 3-arg `DATEDIFF(unit, start,
- *  end)` → per-unit expression; 2-arg `DATEDIFF(end, start)` → day diff. Unknown
- *  units fall back to day. Balanced-paren arg parsing. */
-function rewriteDatediff(sql: string): string {
-  const re = /\bDATEDIFF\s*\(/gi;
-  let out = ''; let last = 0; let m: RegExpExecArray | null;
-  while ((m = re.exec(sql)) !== null) {
-    const open = m.index + m[0].length - 1;
-    const parsed = splitCallArgs(sql, open);
-    if (!parsed) continue;
-    const args = parsed.args.map(a => a.trim());
-    let repl: string | null = null;
-    if (args.length === 3) {
-      const unit = args[0].replace(/^['"]|['"]$/g, '').toLowerCase();
-      const a = `(${args[1]})`, b = `(${args[2]})`;
-      const ageMonths = `(EXTRACT(YEAR FROM age(${b}::timestamp, ${a}::timestamp))*12 + EXTRACT(MONTH FROM age(${b}::timestamp, ${a}::timestamp)))`;
-      switch (unit) {
-        case 'day': case 'days': repl = `(${b}::date - ${a}::date)`; break;
-        case 'week': case 'weeks': repl = `((${b}::date - ${a}::date)/7)`; break;
-        case 'month': case 'months': repl = ageMonths; break;
-        case 'quarter': case 'quarters': repl = `FLOOR(${ageMonths}/3)`; break;
-        case 'year': case 'years': repl = `EXTRACT(YEAR FROM age(${b}::timestamp, ${a}::timestamp))`; break;
-        default: repl = `(${b}::date - ${a}::date)`;
-      }
-    } else if (args.length === 2) {
-      repl = `((${args[0]})::date - (${args[1]})::date)`;
-    }
-    if (repl == null) continue;
-    out += sql.slice(last, m.index) + repl;
-    last = parsed.end;
-    re.lastIndex = parsed.end;
-  }
-  return out + sql.slice(last);
-}
-
-/** Generic call rewriter: replace `NAME(args…)` (balanced parens) with the
- *  output of `transform(args)`. Returns the SQL unchanged where transform → null. */
-function rewriteFuncCall(sql: string, name: string, transform: (args: string[]) => string | null): string {
-  const re = new RegExp(`\\b${name}\\s*\\(`, 'gi');
-  let out = ''; let last = 0; let m: RegExpExecArray | null;
-  while ((m = re.exec(sql)) !== null) {
-    const open = m.index + m[0].length - 1;
-    const parsed = splitCallArgs(sql, open);
-    if (!parsed) continue;
-    const args = parsed.args.map(a => a.trim());
-    const repl = transform(args);
-    if (repl == null) continue;
-    out += sql.slice(last, m.index) + repl;
-    last = parsed.end;
-    re.lastIndex = parsed.end;
-  }
-  return out + sql.slice(last);
-}
-
-/** Spark→Postgres dialect shim (Puesto 4, Nivel 1). Traducciones de sintaxis/
- *  nombres — NO cómputo. Los casos fiddly (PIVOT, DATE_FORMAT, TABLESAMPLE) se
- *  dejan a Karma con equivalente PG documentado. Orden importa: primero las
- *  formas simples (para que un `UNIX_TIMESTAMP(CURRENT_TIMESTAMP())` se resuelva
- *  anidado), luego las llamadas con args. */
-function rewriteDialect(sql: string): string {
-  let s = sql;
-  // Formas simples (regex directo)
-  s = s.replace(/\bCURRENT_TIMESTAMP\s*\(\s*\)/gi, 'now()');
-  s = s.replace(/\bCURRENT_DATE\s*\(\s*\)/gi, 'CURRENT_DATE');
-  s = s.replace(/\bRLIKE\b/gi, '~');
-  s = s.replace(/\bAS\s+STRING\b/gi, 'AS text');
-  s = s.replace(/\bAS\s+INT\b/gi, 'AS integer');
-  s = s.replace(/\bAS\s+DOUBLE\b/gi, 'AS double precision');
-  // Llamadas con args (paréntesis balanceados)
-  s = rewriteDatediff(s);
-  s = rewriteFuncCall(s, 'APPROX_COUNT_DISTINCT', a => `COUNT(DISTINCT ${a[0]})`); // exacto; ignora error-rate
-  s = rewriteFuncCall(s, 'DATE_ADD', a => `((${a[0]})::date + (${a[1]}))`);
-  s = rewriteFuncCall(s, 'DATE_SUB', a => `((${a[0]})::date - (${a[1]}))`);
-  s = rewriteFuncCall(s, 'ADD_MONTHS', a => `((${a[0]})::date + ((${a[1]}) * interval '1 month'))::date`);
-  s = rewriteFuncCall(s, 'MONTHS_BETWEEN', a => `(EXTRACT(YEAR FROM age((${a[0]})::timestamp,(${a[1]})::timestamp))*12 + EXTRACT(MONTH FROM age((${a[0]})::timestamp,(${a[1]})::timestamp)))`);
-  s = rewriteFuncCall(s, 'UNIX_TIMESTAMP', a => (!a[0] ? `EXTRACT(EPOCH FROM now())` : `EXTRACT(EPOCH FROM (${a[0]})::timestamp)`));
-  s = rewriteFuncCall(s, 'FROM_UNIXTIME', a => `to_timestamp(${a[0]})`);
-  s = rewriteFuncCall(s, 'DAYOFWEEK', a => `EXTRACT(DOW FROM (${a[0]})::timestamp)`);
-  s = rewriteFuncCall(s, 'WEEKOFYEAR', a => `EXTRACT(WEEK FROM (${a[0]})::timestamp)`);
-  s = rewriteFuncCall(s, 'LAST_DAY', a => `(date_trunc('month',(${a[0]})::date) + interval '1 month - 1 day')::date`);
-  s = rewriteFuncCall(s, 'HASH', a => `hashtext((${a[0]})::text)`);
-  return s;
-}
+// El shim de dialecto Spark→Postgres (`rewriteDialect` + JSON/regex/fecha) vive
+// en `@/lib/warehouse/query/dialect` — módulo puro, testeado y DESECHABLE cuando
+// llegue Karma (se borra entero, no se migra). Ver el import arriba.
 
 /** Assemble engine CTEs with the user's SQL, MERGING into the user's own WITH
  *  when present (so `WITH userCte AS (...)` doesn't collide with a second WITH).
@@ -253,6 +164,22 @@ function isReadOnly(sql: string): boolean {
     return true;
   }
   return false;
+}
+
+/** Separa un prefijo `EXPLAIN [ANALYZE] [VERBOSE] [(opciones…)]` del cuerpo
+ *  SELECT/WITH. Postgres exige que EXPLAIN preceda a la sentencia COMPLETA
+ *  (incluido el `WITH` que antepone el motor), así que lo arrancamos ANTES de
+ *  traducir el cuerpo y lo re-anteponemos al SQL final. Devuelve null si no es un
+ *  EXPLAIN de un SELECT/WITH (cualquier otra cosa cae al gate read-only). En
+ *  modo interno la transacción es READ ONLY, así que un `EXPLAIN ANALYZE` sobre
+ *  un SELECT es seguro (no escribe). */
+function extractExplainPrefix(sql: string): { prefix: string; rest: string } | null {
+  const m = sql.match(/^\s*EXPLAIN\b(?:\s+ANALYZE\b)?(?:\s+VERBOSE\b)?\s*(?:\([^)]*\))?\s*/i);
+  if (!m) return null;
+  const rest = sql.slice(m[0].length).trim();
+  // Solo se explica un SELECT/WITH; si no, no es nuestro caso.
+  if (!/^(?:SELECT|WITH)\b/i.test(rest)) return null;
+  return { prefix: m[0].trim(), rest };
 }
 
 /** Strip surrounding double-quotes + whitespace from an identifier token. */
@@ -393,7 +320,7 @@ function jsonbCast(colType: string): string {
 async function buildCatalog(userId: string): Promise<Map<string, DatasetCatalogEntry>> {
   const { data, error } = await supabaseAdmin
     .from('datasets')
-    .select('id, name, display_name, schema, schema_id, schemas(name, catalogs(name))')
+    .select('id, name, display_name, schema, schema_id, view_definition, schemas(name, catalogs(name))')
     .eq('created_by', userId)
     .order('updated_at', { ascending: false })
     .limit(500);
@@ -408,6 +335,7 @@ async function buildCatalog(userId: string): Promise<Map<string, DatasetCatalogE
       name: ds.name,
       display_name: ds.display_name || ds.name,
       schema: (ds.schema || []) as any[],
+      ...(ds.view_definition ? { viewSql: ds.view_definition as string } : {}),
     };
     catalog.set(ds.name.toLowerCase(), entry);
     if (ds.display_name && ds.display_name.toLowerCase() !== ds.name.toLowerCase()) {
@@ -507,6 +435,147 @@ async function handleRenameDataset(
 }
 
 /**
+ * Curated Warehouse DDL: `CREATE [OR REPLACE] [TEMP] VIEW [IF NOT EXISTS] <ref>
+ * AS <select>`. Una vista es un OBJETO DEL CATÁLOGO — una fila de `datasets` con
+ * `view_definition` (su SELECT). Devuelve null cuando no es esta forma. TEMP/
+ * TEMPORARY se acepta pero se persiste como vista de catálogo (no hay sesión; su
+ * alcance es el usuario, como el resto de la consola).
+ */
+function parseCreateView(sql: string): { name: string; body: string; orReplace: boolean; ifNotExists: boolean } | null {
+  const m = sql.match(/^\s*CREATE\s+(OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+)?VIEW\s+(IF\s+NOT\s+EXISTS\s+)?([\s\S]+?)\s+AS\s+([\s\S]+?)\s*;?\s*$/i);
+  if (!m) return null;
+  // La ref puede ser cualificada (catalog.schema.vista) o llevar lista de columnas
+  // `(a,b)` (no soportada) — quédate con el último segmento como NOMBRE.
+  const rawRef = m[3].trim().replace(/\s*\([^)]*\)\s*$/, '');
+  const name = rawRef.split('.').map(unquoteIdent).filter(Boolean).pop() ?? '';
+  const body = m[4].trim();
+  if (!name || !body) return null;
+  return { name, body, orReplace: !!m[1], ifNotExists: !!m[2] };
+}
+
+/** Curated DDL: `DROP VIEW [IF EXISTS] <ref>`. */
+function parseDropView(sql: string): { ref: string; ifExists: boolean } | null {
+  const m = sql.match(/^\s*DROP\s+VIEW\s+(IF\s+EXISTS\s+)?([\s\S]+?)\s*;?\s*$/i);
+  if (!m) return null;
+  const ref = unquoteIdent(m[2].trim());
+  return ref ? { ref, ifExists: !!m[1] } : null;
+}
+
+/**
+ * Ejecuta `CREATE [OR REPLACE] VIEW` contra el Warehouse. Valida que el cuerpo es
+ * un SELECT read-only y que sus tablas resuelven (fases ①②), coloca la vista en la
+ * MISMA coordenada que su primera fuente (workspace/schema/project heredados —
+ * `project_id` es NOT NULL), y persiste la fila `datasets` con `view_definition`.
+ * Unicidad de coordenada a nivel app (los NULL de schema_id son distintos en el
+ * índice único). Tenencia por `created_by`.
+ */
+async function handleCreateView(
+  userId: string,
+  parsed: { name: string; body: string; orReplace: boolean; ifNotExists: boolean },
+): Promise<{ success: true; data: any[] } | { success: false; error: string }> {
+  const { name, body, orReplace, ifNotExists } = parsed;
+
+  // ② Validación: solo SELECT read-only; sin information_schema (aún).
+  if (!isReadOnly(stripSqlComments(body))) {
+    return { success: false, error: 'A view body must be a read-only SELECT.' };
+  }
+  if (referencesInfoSchema(body)) {
+    return { success: false, error: 'A view cannot reference information_schema yet.' };
+  }
+
+  // ① Resolver: cada tabla/vista referenciada debe existir; la primera fija el hogar.
+  const catalog = await buildCatalog(userId);
+  let processed = rewriteDottedFromRefs(body);
+  processed = rewriteDialect(processed);
+  const cteNames = extractCteNames(processed);
+  const refs = extractTableNames(processed).filter(t => !cteNames.has(t.toLowerCase()));
+  if (refs.length === 0) {
+    return { success: false, error: 'A view must reference at least one Warehouse table or view.' };
+  }
+  for (const r of refs) {
+    if (!resolveCatalogRef(catalog, r)) {
+      return { success: false, error: `View references unknown table or view "${r}".` };
+    }
+  }
+  const home = resolveCatalogRef(catalog, refs[0])!;
+  const { data: homeDs, error: homeErr } = await supabaseAdmin
+    .from('datasets')
+    .select('workspace_id, schema_id, project_id')
+    .eq('id', home.id)
+    .maybeSingle();
+  if (homeErr) return { success: false, error: homeErr.message };
+  if (!homeDs) return { success: false, error: 'Could not resolve a home schema for the view.' };
+
+  // Unicidad de coordenada (workspace, schema_id, name). Detecta también si el
+  // nombre ya lo ocupa una TABLA (no reemplazable por una vista).
+  let sibQ = supabaseAdmin
+    .from('datasets')
+    .select('id, name, view_definition')
+    .eq('created_by', userId);
+  sibQ = homeDs.schema_id ? sibQ.eq('schema_id', homeDs.schema_id) : sibQ.is('schema_id', null);
+  const { data: sibs, error: sibErr } = await sibQ;
+  if (sibErr) return { success: false, error: sibErr.message };
+  const existing = (sibs ?? []).find((s: any) => (s.name ?? '').toLowerCase() === name.toLowerCase());
+
+  if (existing) {
+    if (existing.view_definition == null) {
+      return { success: false, error: `A table named "${name}" already exists in this schema.` };
+    }
+    if (ifNotExists) return { success: true, data: [{ action: 'CREATE VIEW', name, status: 'exists (unchanged)' }] };
+    if (!orReplace) return { success: false, error: `A view named "${name}" already exists. Use CREATE OR REPLACE VIEW.` };
+    const { error: updErr } = await supabaseAdmin
+      .from('datasets')
+      .update({ view_definition: body, display_name: name })
+      .eq('id', existing.id)
+      .eq('created_by', userId);
+    if (updErr) return { success: false, error: updErr.message };
+    return { success: true, data: [{ action: 'CREATE OR REPLACE VIEW', name }] };
+  }
+
+  // ③ Persistir la fila-vista, co-ubicada con su fuente (hereda workspace/schema/project).
+  const { error: insErr } = await supabaseAdmin
+    .from('datasets')
+    .insert({
+      workspace_id: homeDs.workspace_id,
+      created_by: userId,
+      project_id: homeDs.project_id,
+      file_id: null,
+      service: 'view',
+      content_type: 'view',
+      name,
+      display_name: name,
+      view_definition: body,
+      schema: [],
+      column_count: 0,
+      tier: null,
+      ...(homeDs.schema_id ? { schema_id: homeDs.schema_id } : {}),
+    });
+  if (insErr) return { success: false, error: insErr.message };
+  return { success: true, data: [{ action: 'CREATE VIEW', name }] };
+}
+
+/** Ejecuta `DROP VIEW [IF EXISTS]`. Solo borra objetos-vista (nunca tablas). */
+async function handleDropView(
+  userId: string,
+  parsed: { ref: string; ifExists: boolean },
+): Promise<{ success: true; data: any[] } | { success: false; error: string }> {
+  const catalog = await buildCatalog(userId);
+  const entry = resolveCatalogRef(catalog, parsed.ref);
+  if (!entry || !entry.viewSql) {
+    if (parsed.ifExists) return { success: true, data: [{ action: 'DROP VIEW', view: parsed.ref, status: 'not found (skipped)' }] };
+    return { success: false, error: entry ? `"${parsed.ref}" is not a view (only DROP VIEW is supported).` : `View "${parsed.ref}" not found.` };
+  }
+  const { error } = await supabaseAdmin
+    .from('datasets')
+    .delete()
+    .eq('id', entry.id)
+    .eq('created_by', userId)
+    .not('view_definition', 'is', null);
+  if (error) return { success: false, error: error.message };
+  return { success: true, data: [{ action: 'DROP VIEW', view: entry.name }] };
+}
+
+/**
  * Execute a curated DESCRIBE against the metadata plane (PG + the transactions
  * ledger). No data is touched — this reads the three warehouse pillars:
  * schema/tier/row_count (PG), namespace/location (Lakekeeper), history (ledger).
@@ -542,7 +611,7 @@ async function handleDescribe(
   // ── DESCRIBE [TABLE] [EXTENDED] → schema (+ detail rows) ──
   const { data: ds, error } = await supabaseAdmin
     .from('datasets')
-    .select('id, name, service, tier, row_count, size_bytes, schema, iceberg_namespace, created_by, created_at, schemas(name, catalogs(name))')
+    .select('id, name, service, tier, row_count, size_bytes, schema, iceberg_namespace, view_definition, created_by, created_at, schemas(name, catalogs(name))')
     .eq('id', entry.id)
     .maybeSingle();
   if (error) return { success: false, error: error.message };
@@ -554,6 +623,26 @@ async function handleDescribe(
     data_type: c.type ?? 'string',
     nullable: c.nullable === false ? 'NOT NULL' : '',
   }));
+
+  // ── Una VISTA muestra sus columnas (si las hay) + su texto SQL (# View Text) ──
+  const viewSql = (ds as any).view_definition as string | null;
+  if (viewSql) {
+    const vcoord = datasetCoordinate(ds as any);
+    const vrow = (col_name: string, data_type: any) => ({ col_name, data_type: data_type == null ? '' : String(data_type), nullable: '' });
+    return { success: true, data: [
+      ...cols,
+      vrow('', ''),
+      vrow('# View Information', ''),
+      vrow('Catalog', vcoord?.catalog ?? ''),
+      vrow('Schema', vcoord?.schema ?? ''),
+      vrow('View', (ds as any).name),
+      vrow('Type', 'VIEW'),
+      vrow('Owner', (ds as any).created_by),
+      vrow('Created', (ds as any).created_at),
+      vrow('# View Text', ''),
+      vrow(viewSql, ''),
+    ] };
+  }
 
   if (parsed.kind === 'table') return { success: true, data: cols };
 
@@ -593,6 +682,7 @@ interface WhRow {
   size_bytes: number | null; service: string | null; owner: string | null;
   created_at: string | null; namespace: string | null; schema: any[];
   catalog: string; schemaName: string;
+  isView: boolean; viewDefinition: string | null;
 }
 
 /** The user's warehouse as flat rows (dataset + its catalog/schema names).
@@ -601,7 +691,7 @@ interface WhRow {
 async function fetchUserWarehouse(userId: string): Promise<WhRow[]> {
   const { data, error } = await supabaseAdmin
     .from('datasets')
-    .select('id, name, display_name, tier, row_count, size_bytes, service, created_by, created_at, iceberg_namespace, schema, schemas(name, catalogs(name))')
+    .select('id, name, display_name, tier, row_count, size_bytes, service, created_by, created_at, iceberg_namespace, schema, view_definition, schemas(name, catalogs(name))')
     .eq('created_by', userId)
     .order('name', { ascending: true });
   if (error || !data) return [];
@@ -613,6 +703,7 @@ async function fetchUserWarehouse(userId: string): Promise<WhRow[]> {
       created_at: ds.created_at ?? null, namespace: ds.iceberg_namespace ?? null,
       schema: Array.isArray(ds.schema) ? ds.schema : [],
       catalog: coord?.catalog ?? 'main', schemaName: coord?.schema ?? 'default',
+      isView: ds.view_definition != null, viewDefinition: ds.view_definition ?? null,
     };
   });
 }
@@ -629,7 +720,7 @@ function parseInLike(s: string): { catalog?: string; schema?: string; like?: str
 
 /** Curated `SHOW SCHEMAS|TABLES [EXTENDED] [IN …] [LIKE …]` and
  *  `SHOW TABLE EXTENDED IN … LIKE …`. Returns null when it isn't a SHOW. */
-function parseShow(sql: string): { kind: 'schemas' | 'tables' | 'table_extended'; catalog?: string; schema?: string; like?: string; extended: boolean } | null {
+function parseShow(sql: string): { kind: 'schemas' | 'tables' | 'table_extended' | 'views'; catalog?: string; schema?: string; like?: string; extended: boolean } | null {
   const m = sql.match(/^\s*SHOW\s+(.+?)\s*;?\s*$/is);
   if (!m) return null;
   const rest = m[1].trim();
@@ -640,6 +731,8 @@ function parseShow(sql: string): { kind: 'schemas' | 'tables' | 'table_extended'
   }
   const sch = rest.match(/^(?:SCHEMAS|DATABASES)\b\s*(EXTENDED\b)?\s*(.*)$/i);
   if (sch) { const il = parseInLike(sch[2] || ''); return { kind: 'schemas', catalog: il.catalog, like: il.like, extended: !!sch[1] }; }
+  const vw = rest.match(/^VIEWS\b\s*(.*)$/i);
+  if (vw) { const il = parseInLike(vw[1] || ''); return { kind: 'views', ...il, extended: false }; }
   const tbl = rest.match(/^TABLES\b\s*(EXTENDED\b)?\s*(.*)$/i);
   if (tbl) { const il = parseInLike(tbl[2] || ''); return { kind: tbl[1] ? 'table_extended' : 'tables', ...il, extended: !!tbl[1] }; }
   return null;
@@ -647,7 +740,7 @@ function parseShow(sql: string): { kind: 'schemas' | 'tables' | 'table_extended'
 
 async function handleShow(
   userId: string,
-  p: { kind: 'schemas' | 'tables' | 'table_extended'; catalog?: string; schema?: string; like?: string; extended: boolean },
+  p: { kind: 'schemas' | 'tables' | 'table_extended' | 'views'; catalog?: string; schema?: string; like?: string; extended: boolean },
 ): Promise<{ success: true; data: any[] } | { success: false; error: string }> {
   const wh = await fetchUserWarehouse(userId);
   const like = p.like ? globToRegex(p.like) : null;
@@ -672,8 +765,22 @@ async function handleShow(
     return { success: true, data: list.map(s => p.extended ? { catalog: s.catalog, schema: s.schema, num_tables: s.num_tables } : { catalog: s.catalog, schema: s.schema }) };
   }
 
-  // tables / table_extended
-  let rows = wh.filter(r => (!catFilter || r.catalog.toLowerCase() === catFilter) && (!schFilter || r.schemaName.toLowerCase() === schFilter));
+  // ── SHOW VIEWS — solo objetos-vista, con un preview de su definición ──
+  if (p.kind === 'views') {
+    let vrows = wh.filter(r => r.isView
+      && (!catFilter || r.catalog.toLowerCase() === catFilter)
+      && (!schFilter || r.schemaName.toLowerCase() === schFilter));
+    if (like) vrows = vrows.filter(r => like.test(r.name));
+    return { success: true, data: vrows.map(r => ({
+      database: `${r.catalog}.${r.schemaName}`, viewName: r.name, isTemporary: false,
+      definition: (r.viewDefinition ?? '').replace(/\s+/g, ' ').slice(0, 200),
+    })) };
+  }
+
+  // tables / table_extended — EXCLUYE vistas (una vista no es una tabla).
+  let rows = wh.filter(r => !r.isView
+    && (!catFilter || r.catalog.toLowerCase() === catFilter)
+    && (!schFilter || r.schemaName.toLowerCase() === schFilter));
   if (like) rows = rows.filter(r => like.test(r.name));
   if (p.kind === 'table_extended') {
     return { success: true, data: rows.map(r => ({
@@ -725,11 +832,14 @@ async function buildInfoSchemaRows(userId: string): Promise<any[]> {
 }
 
 /**
- * Translate a user-facing SQL query into a real query against dataset_rows.
- *
- * Strategy: For single-table queries, we rewrite to query dataset_rows directly
- * with JSONB operators. For multi-table (JOINs), we use CTEs to create virtual
- * tables from each dataset, then let Postgres handle the JOIN.
+ * Traduce el SQL del usuario a una query real RESOLVIENDO cada nombre
+ * referenciado (fase ①) a su CTE:
+ *   · tabla base → CTE sobre `dataset_rows` (o fuente hidratada por la facade).
+ *   · VISTA (objeto del catálogo) → se EXPANDE: su SELECT se traduce por el mismo
+ *     pipeline y se resuelven recursivamente las tablas de dentro (orden
+ *     topológico: dependencias primero). Guard de ciclos entre vistas + tope de
+ *     profundidad.
+ * Todas las CTEs se fusionan (motor primero) con el SQL del usuario.
  */
 async function translateQuery(
   sql: string,
@@ -737,135 +847,84 @@ async function translateQuery(
   catalog: Map<string, DatasetCatalogEntry>,
   limit: number,
 ): Promise<{ translatedSql: string; params: any[]; error?: string }> {
+  const ctes: string[] = [];
+  const params: any[] = [];
+  const emitted = new Set<string>();   // refs (lowercased) ya convertidos en CTE
+  const MAX_VIEW_DEPTH = 12;
 
-  // Resolve all table names to datasets
-  const resolved: Array<{ userTable: string; dataset: DatasetCatalogEntry }> = [];
-  for (const table of tableNames) {
-    const ds = catalog.get(table.toLowerCase());
-    if (!ds) {
-      return {
-        translatedSql: '',
-        params: [],
-        error: `Table "${table}" not found. Available tables: ${Array.from(catalog.values()).map(d => d.display_name).slice(0, 20).join(', ')}`,
-      };
+  const available = () => Array.from(catalog.values()).map(d => d.display_name).slice(0, 20).join(', ');
+
+  // Expande un nombre referenciado a su CTE. `path` = pila de vistas en expansión
+  // (para detectar ciclos). Devuelve un mensaje de error, o null si todo OK.
+  const expand = async (ref: string, path: string[]): Promise<string | null> => {
+    const key = ref.toLowerCase();
+    if (emitted.has(key)) return null;
+    const entry = catalog.get(key);
+    if (!entry) return `Table or view "${ref}" not found. Available tables: ${available()}`;
+
+    // ── VISTA → expandir a CTE con su SELECT traducida ──
+    if (entry.viewSql) {
+      if (path.includes(key)) return `View "${ref}" has a cyclic definition.`;
+      if (path.length >= MAX_VIEW_DEPTH) return `View nesting too deep (> ${MAX_VIEW_DEPTH}) at "${ref}".`;
+      let body = rewriteDottedFromRefs(entry.viewSql);
+      body = rewriteDialect(body);
+      const innerCtes = extractCteNames(body);
+      const innerTables = extractTableNames(body).filter(t => !innerCtes.has(t.toLowerCase()));
+      for (const t of innerTables) {
+        const err = await expand(t, [...path, key]);
+        if (err) return err;
+      }
+      // La CTE de la vista va DESPUÉS de sus dependencias (una CTE solo ve las
+      // anteriores en Postgres).
+      ctes.push(`${qIdent(ref)} AS (\n${body}\n)`);
+      emitted.add(key);
+      return null;
     }
-    resolved.push({ userTable: table, dataset: ds });
+
+    // ── Tabla base → CTE sobre la fuente resuelta por la facade ──
+    const plan = await resolveSqlSource(entry.id, 'sql-editor.query', null);
+    params.push(plan.param);
+    ctes.push(baseCteString(ref, entry.schema, plan, params.length));
+    emitted.add(key);
+    return null;
+  };
+
+  for (const t of tableNames) {
+    const err = await expand(t, []);
+    if (err) return { translatedSql: '', params: [], error: err };
   }
 
-  // Resolve each referenced dataset's SQL source through the Data Space facade
-  // (native → hydrate to inline jsonb; PG mode=off → no-op, keep dataset_rows).
-  // Parallel — independent per dataset. Throws (native > cap) bubble to POST.
-  const plans = await Promise.all(
-    resolved.map(r => resolveSqlSource(r.dataset.id, 'sql-editor.query', null)),
-  );
-
-  // ── Single table: direct rewrite ──
-  if (resolved.length === 1) {
-    const { dataset, userTable } = resolved[0];
-    return buildSingleTableQuery(sql, userTable, dataset, plans[0], limit);
-  }
-
-  // ── Multi-table: CTE approach ──
-  return buildMultiTableQuery(sql, resolved, plans, limit);
+  return { translatedSql: mergeWithCtes(ctes, ensureLimit(sql, limit)), params };
 }
 
 /**
- * Single-table query: rewrite column references to JSONB operators.
+ * CTE de una tabla base: extrae cada columna del JSONB `data` con su cast. La
+ * fuente (`dataset_rows` PG o `jsonb_to_recordset` hidratado) la decide la facade
+ * vía `plan`; los extracts son idénticos en ambas. `$paramPos` liga el id del
+ * dataset o el JSON de filas.
  */
-function buildSingleTableQuery(
-  sql: string,
-  userTable: string,
-  dataset: DatasetCatalogEntry,
+function baseCteString(
+  name: string,
+  schema: DatasetCatalogEntry['schema'],
   plan: SqlSourcePlan,
-  limit: number,
-): { translatedSql: string; params: any[] } {
-
-  const schemaMap = new Map((dataset.schema || []).map(c => [c.name.toLowerCase(), c]));
-
-  // Build column extraction: SELECT data->>'col' as col, ...
-  // For jsonb types use -> (returns jsonb directly) instead of ->> (returns text)
-  // NULLIF guards against empty strings that fail numeric/date casts
-  const colExtracts = (dataset.schema || []).map(col => {
+  paramPos: number,
+): string {
+  const colExtracts = (schema || []).map(col => {
     const key = sLit(col.name);
     const alias = qIdent(col.name);
     const cast = jsonbCast(col.type);
-    if (cast === '::jsonb') {
-      return `data->'${key}' AS ${alias}`;
-    }
-    if (cast) {
-      return `NULLIF(data->>'${key}', '')${cast} AS ${alias}`;
-    }
+    if (cast === '::jsonb') return `data->'${key}' AS ${alias}`;
+    if (cast) return `NULLIF(data->>'${key}', '')${cast} AS ${alias}`;
     return `data->>'${key}' AS ${alias}`;
   });
-
-  // CTE: virtual table with all columns extracted. FROM resolves through the Data
-  // Space facade — `dataset_rows` for a PG source (mode=off default), or an inline
-  // `jsonb_to_recordset` for a hydrated native source (same `data`/`row_index`
-  // columns → the extracts are identical). $1 binds the dataset id or the rows JSON.
   const from = plan.kind === 'hydrated'
-    ? hydratedFrom(1)
+    ? hydratedFrom(paramPos)
     : `FROM dataset_rows
-  WHERE dataset_id = $1`;
-  const cteBody = `${qIdent(userTable)} AS (
+  WHERE dataset_id = $${paramPos}`;
+  return `${qIdent(name)} AS (
   SELECT row_index, ${colExtracts.join(', ')}
   ${from}
 )`;
-
-  const userSql = ensureLimit(sql, limit);
-
-  return {
-    translatedSql: mergeWithCtes([cteBody], userSql),
-    params: [plan.param],
-  };
-}
-
-/**
- * Multi-table query (JOINs): one CTE per table, then user's SQL on top.
- */
-function buildMultiTableQuery(
-  sql: string,
-  resolved: Array<{ userTable: string; dataset: DatasetCatalogEntry }>,
-  plans: SqlSourcePlan[],
-  limit: number,
-): { translatedSql: string; params: any[] } {
-
-  const ctes: string[] = [];
-  const params: any[] = [];
-
-  resolved.forEach(({ userTable, dataset }, i) => {
-    const colExtracts = (dataset.schema || []).map(col => {
-      const key = sLit(col.name);
-      const alias = qIdent(col.name);
-      const cast = jsonbCast(col.type);
-      if (cast === '::jsonb') {
-        return `data->'${key}' AS ${alias}`;
-      }
-      if (cast) {
-        return `NULLIF(data->>'${key}', '')${cast} AS ${alias}`;
-      }
-      return `data->>'${key}' AS ${alias}`;
-    });
-
-    // Bind this source's param ($n) then build its FROM through the facade —
-    // `dataset_rows` for PG, inline `jsonb_to_recordset` for a hydrated native.
-    params.push(plans[i].param);
-    const from = plans[i].kind === 'hydrated'
-      ? hydratedFrom(params.length)
-      : `FROM dataset_rows
-  WHERE dataset_id = $${params.length}`;
-
-    ctes.push(`${qIdent(userTable)} AS (
-  SELECT row_index, ${colExtracts.join(', ')}
-  ${from}
-)`);
-  });
-
-  const userSql = ensureLimit(sql, limit);
-
-  return {
-    translatedSql: mergeWithCtes(ctes, userSql),
-    params,
-  };
 }
 
 // ============================================================================
@@ -1010,6 +1069,37 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    // Curated Warehouse DDL: CREATE [OR REPLACE] VIEW … AS SELECT — persiste una
+    // VISTA como objeto del catálogo (fila `datasets` con `view_definition`). Debe
+    // interceptarse ANTES del gate read-only (CREATE es un write). El `ddl` en la
+    // respuesta dispara `warehouse:changed` en el cliente para refrescar el árbol.
+    const createView = parseCreateView(internalQuery);
+    if (createView) {
+      const r = await handleCreateView(userId, createView);
+      const execTime = Date.now() - start;
+      if (!r.success) {
+        return NextResponse.json({ success: false, error: r.error, executionTimeMs: execTime }, { status: 400 });
+      }
+      return NextResponse.json({
+        success: true, data: r.data, totalRows: r.data.length,
+        executionTimeMs: execTime, mode: 'internal', ddl: 'create_view',
+      });
+    }
+
+    // Curated Warehouse DDL: DROP VIEW [IF EXISTS] — borra la fila-vista.
+    const dropView = parseDropView(internalQuery);
+    if (dropView) {
+      const r = await handleDropView(userId, dropView);
+      const execTime = Date.now() - start;
+      if (!r.success) {
+        return NextResponse.json({ success: false, error: r.error, executionTimeMs: execTime }, { status: 400 });
+      }
+      return NextResponse.json({
+        success: true, data: r.data, totalRows: r.data.length,
+        executionTimeMs: execTime, mode: 'internal', ddl: 'drop_view',
+      });
+    }
+
     // Curated metadata command: DESCRIBE [TABLE|EXTENDED] / DESCRIBE HISTORY —
     // answered from the metadata plane (schema/tier/row_count + ledger), not run
     // as SQL. Anything else falls through to the query engine below.
@@ -1050,13 +1140,21 @@ export async function POST(request: NextRequest) {
       }, { status: 403 });
     }
 
+    // EXPLAIN (Bloque 2): Postgres exige que preceda a la sentencia COMPLETA
+    // —incluido el `WITH` que antepone el motor—, así que separamos aquí el
+    // prefijo y trabajamos con el cuerpo SELECT/WITH; `withExplain` lo re-antepone
+    // al SQL YA traducido, tanto en el camino information_schema como en el normal.
+    const explain = extractExplainPrefix(internalQuery);
+    const selectBody = explain ? explain.rest : internalQuery;
+    const withExplain = (finalSql: string) => (explain ? `${explain.prefix} ${finalSql}` : finalSql);
+
     // information_schema.columns — tabla VIRTUAL consultable (buscar columnas en
     // N tablas). Se detecta ANTES del rewrite de FQN (que si no reduciría
     // `workspace.information_schema.columns` → `columns`). Se sirve como una CTE
     // desde jsonb_to_recordset (parametrizada, read-only). Self-contained: no se
     // mezcla con tablas reales del warehouse (todavía).
-    if (referencesInfoSchema(internalQuery)) {
-      let q = rewriteInfoSchemaRefs(internalQuery);
+    if (referencesInfoSchema(selectBody)) {
+      let q = rewriteInfoSchemaRefs(selectBody);
       q = rewriteDialect(q);
       const isCtes = extractCteNames(q);
       const others = extractTableNames(q).filter(t => {
@@ -1068,11 +1166,11 @@ export async function POST(request: NextRequest) {
       }
       const infoRows = await buildInfoSchemaRows(userId);
       const infoCte = `"information_schema.columns" AS (SELECT * FROM jsonb_to_recordset($1::jsonb) AS __is(table_catalog text, table_schema text, table_name text, column_name text, data_type text, ordinal_position int, is_nullable text, column_default text))`;
-      const finalSql = mergeWithCtes([infoCte], ensureLimit(q, limit));
+      const finalSql = withExplain(mergeWithCtes([infoCte], ensureLimit(q, limit)));
       try {
         const { rows } = await executeReadOnlyQuery(finalSql, [JSON.stringify(infoRows)]);
         const execTime = Date.now() - start;
-        return NextResponse.json({ success: true, data: rows, totalRows: rows.length, executionTimeMs: execTime, mode: 'internal', infoSchema: true });
+        return NextResponse.json({ success: true, data: rows, totalRows: rows.length, executionTimeMs: execTime, mode: 'internal', infoSchema: true, explain: !!explain });
       } catch (e: any) {
         const execTime = Date.now() - start;
         return NextResponse.json({ success: false, error: e?.message ?? 'information_schema query failed', executionTimeMs: execTime }, { status: 400 });
@@ -1091,7 +1189,7 @@ export async function POST(request: NextRequest) {
     // 2. Preprocess for Databricks parity (Puesto 2):
     //    · FQN `catalog.schema.table` → bare (Postgres can't parse unquoted 3-part)
     //    · DATEDIFF y otras funciones Databricks → equivalentes Postgres
-    let processed = rewriteDottedFromRefs(internalQuery);
+    let processed = rewriteDottedFromRefs(selectBody);
     processed = rewriteDialect(processed);
 
     // 3. Detect warehouse tables — EXCLUYENDO los CTE del propio usuario
@@ -1105,6 +1203,40 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
 
+    // 4a. Seam swap (Build 5): serve from the **Karma engine** when every referenced
+    //     table is Iceberg-native (SAME freshness/reader-flag gate as the PG hydrate
+    //     path). Any miss — a view, an unknown/PG-sourced table, EXPLAIN, a disabled
+    //     engine, or a Karma error — returns null and falls through to the Postgres
+    //     shim below. Inert unless KARMA_SQL_URL is set (no behaviour change). Karma
+    //     gets the RAW user SQL (native dialect + FQN), not the shim-rewritten one.
+    if (!explain) {
+      const karma = await tryKarmaSql({
+        sql: selectBody,
+        tables: tableNames.map(t => {
+          const ds = catalog.get(t.toLowerCase());
+          return { name: t, datasetId: ds?.id ?? null, isView: !!ds?.viewSql };
+        }),
+        limit,
+        userId,
+      });
+      if (karma) {
+        return NextResponse.json({
+          success: true,
+          data: karma.rows,
+          totalRows: karma.rows.length,
+          executionTimeMs: Date.now() - start,
+          mode: 'internal',
+          engine: 'karma',
+          columns: karma.columns,
+          explain: false,
+          tablesResolved: tableNames.map(t => {
+            const ds = catalog.get(t.toLowerCase());
+            return { userTable: t, datasetId: ds?.id, datasetName: ds?.display_name };
+          }),
+        });
+      }
+    }
+
     // 4. Translate query (async: resolves each dataset's source via the facade)
     const { translatedSql, params, error: translateErr } = await translateQuery(
       processed, tableNames, catalog, limit,
@@ -1114,9 +1246,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: translateErr }, { status: 400 });
     }
 
-    // 4. Execute translated query via direct pg pool
+    // 4. Execute translated query via direct pg pool (EXPLAIN re-antepuesto al SQL
+    //    completo — ver `withExplain`).
     try {
-      const { rows } = await executeReadOnlyQuery(translatedSql, params);
+      const { rows } = await executeReadOnlyQuery(withExplain(translatedSql), params);
       const execTime = Date.now() - start;
 
       return NextResponse.json({
@@ -1125,6 +1258,7 @@ export async function POST(request: NextRequest) {
         totalRows: rows.length,
         executionTimeMs: execTime,
         mode: 'internal',
+        explain: !!explain,
         tablesResolved: tableNames.map(t => {
           const ds = catalog.get(t.toLowerCase());
           return { userTable: t, datasetId: ds?.id, datasetName: ds?.display_name };

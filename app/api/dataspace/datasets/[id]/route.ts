@@ -71,6 +71,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   // ── description ─────────────────────────────────────────────────────
+  // (rename de dataset/volume/unstructured NO soportado a propósito — un
+  // item vive de su coordenada workspace_id/schema_id/name referenciada
+  // desde fuera (SQL, pipelines, notebooks); solo catalog/schema son
+  // renombrables hoy — ver catalogs/[id] y schemas/[id].)
   if (!Object.prototype.hasOwnProperty.call(body, 'description')) {
     return NextResponse.json({ error: 'bad_request', message: 'description or tier is required' }, { status: 400 });
   }

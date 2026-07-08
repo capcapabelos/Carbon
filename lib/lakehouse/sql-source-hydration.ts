@@ -107,3 +107,29 @@ export async function resolveSqlSource(
   }
   return { kind: 'hydrated', param: JSON.stringify(rows) };
 }
+
+/**
+ * ¿La fuente de un dataset es Iceberg-nativa? — el **gate del seam Karma** (Build 5).
+ * A diferencia de `resolveSqlSource`, NO hidrata (no hace `stream()`): solo consulta
+ * el veredicto de la facade. Respeta EXACTAMENTE el mismo oráculo de frescura +
+ * reader-flags que decide si `resolveSqlSource` devuelve `hydrated` (Iceberg), así que
+ * el gate de Karma nunca diverge del gate del path PG. Fail-safe: cualquier hipo de la
+ * facade → `false` (→ el caller cae al path PG), como el resto de los readers Stage-0b.
+ */
+export async function isIcebergSource(
+  datasetId: string,
+  readerId: string,
+  workspaceId: string | null,
+): Promise<boolean> {
+  try {
+    const handle = await loadItemForConsumption(
+      { datasetId },
+      'stream',
+      { readerId, workspaceId },
+      { workspaceId },
+    );
+    return handle.freshness.source === 'iceberg';
+  } catch {
+    return false;
+  }
+}

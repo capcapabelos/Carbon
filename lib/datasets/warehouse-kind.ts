@@ -13,11 +13,14 @@
 // (Unstructured), which are otherwise both content_type='file'.
 // ─────────────────────────────────────────────────────────────────
 
-export type WarehouseKind = 'table' | 'volume' | 'unstructured';
+export type WarehouseKind = 'table' | 'volume' | 'unstructured' | 'view';
 
 export function warehouseKind(
-  d: { service?: string | null; content_type?: string | null },
+  d: { service?: string | null; content_type?: string | null; view_definition?: string | null },
 ): WarehouseKind {
+  // A view is a stored SELECT (a `datasets` row with `view_definition`); it
+  // outranks every other axis (a view is never a table/volume/unstructured).
+  if (d.view_definition != null || d.service === 'view' || d.content_type === 'view') return 'view';
   // A media gallery is a Volume regardless of content_type.
   if (d.service === 'media_set') return 'volume';
   // Any file-shaped dataset (or the explicit raw-dataset service) is unstructured.

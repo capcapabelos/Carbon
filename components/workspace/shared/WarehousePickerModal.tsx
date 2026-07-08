@@ -19,8 +19,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
-import TierBadge from '@/components/workspace/shared/TierBadge';
-import { tierOrNull, type DatasetTier } from '@/lib/datasets/tier';
+import { tierOrNull, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
 import { isDatasetAllowed, tierNotice, type TierConsumer } from '@/lib/datasets/tier-policy';
 import styles from './WarehousePickerModal.module.css';
 
@@ -123,11 +122,15 @@ const KIND_LABEL: Record<WarehouseLeafKind, string> = {
   unstructured_dataset: 'Raw dataset',
 };
 
-/** Icon + colour per leaf kind — matches WarehouseTab / AddDataModal canon. */
-function leafIcon(kind: WarehouseLeafKind, size = 16): React.ReactNode {
+/** Icon + colour per leaf kind — matches WarehouseTab / AddDataModal canon.
+ *  Tables carry their medallion tier as the ICON colour itself (bronze/
+ *  silver/gold); untiered/normal tables keep the default green. No separate
+ *  dot badge — the icon color IS the tier indicator. */
+function leafIcon(kind: WarehouseLeafKind, tier?: DatasetTier | string | null, size = 16): React.ReactNode {
   if (kind === 'media_set') return renderIconByName('box', size, '#a371f7');
   if (kind === 'unstructured_dataset') return renderIconByName('th', size, '#8A9BA8');
-  return renderIconByName('th', size, '#2D8659');
+  const t = tierOrNull(tier);
+  return renderIconByName('th', size, t ? TIER_META[t].color : '#2D8659');
 }
 
 const ChevronRight = () => (
@@ -335,12 +338,16 @@ export default function WarehousePickerModal({
             {isSel && <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round"><polyline points="20 6 9 17 4 12" /></svg>}
           </span>
         )}
-        <span className={styles.fbRowIcon}>{leafIcon(kind)}</span>
+        <span
+          className={styles.fbRowIcon}
+          title={kind === 'dataset' && tierOrNull(leaf.tier) ? `${TIER_META[tierOrNull(leaf.tier)!].label} — ${TIER_META[tierOrNull(leaf.tier)!].description}` : undefined}
+        >
+          {leafIcon(kind, leaf.tier)}
+        </span>
         <div className={styles.fbRowInfo}>
           <span className={styles.fbRowName}>{leaf.display_name || leaf.name}</span>
           {showPath && <span className={styles.fbRowPath}>{fl.catalog}.{fl.schema}</span>}
         </div>
-        {kind === 'dataset' && <TierBadge tier={leaf.tier} dot style={{ marginRight: 2 }} />}
         {excluded ? (
           <span className={styles.fbRowType}>Already added</span>
         ) : notice ? (
@@ -415,7 +422,7 @@ export default function WarehousePickerModal({
           <div className={styles.fbPills}>
             {selectionArray.map((p) => (
               <span key={p.datasetId} className={styles.fbPill}>
-                <span className={styles.fbPillIcon}>{leafIcon(p.type, 12)}</span>
+                <span className={styles.fbPillIcon}>{leafIcon(p.type, p.tier, 12)}</span>
                 <span className={styles.fbPillName}>{p.displayName}</span>
                 <button type="button" className={styles.fbPillX} onClick={() => removeSelected(p.datasetId)}>
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">

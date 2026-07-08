@@ -555,7 +555,7 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
     // Explore in the data-lineage canvas — tabular kinds only (a media set has
     // no schema-shaped artifact to seed the lineage node with).
     ...(kind === 'dataset' || kind === 'unstructured_dataset'
-      ? [{ id: 'explore-canvas', label: 'Explore in canvas', iconName: 'data-lineage' }]
+      ? [{ id: 'explore-canvas', label: 'See in lineage', iconName: 'data-lineage' }]
       : []),
   ];
   const handleActionMenu = async (id: string) => {

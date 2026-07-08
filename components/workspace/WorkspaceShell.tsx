@@ -863,7 +863,7 @@ function ToolRail({
   const Label = ({ text }: { text: string }) => { if (!expanded) return null; return <div style={{ fontSize: 9.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'rgba(255,255,255,0.2)', padding: '8px 18px 4px', userSelect: 'none' }}>{text}</div>; };
 
   return (
-    <aside style={{ width: railW, height: '100vh', position: 'fixed', top: 0, left: 0, display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', justifyContent: 'space-between', padding: '10px 0 12px', zIndex: 200, background: 'linear-gradient(180deg, #0b1f3d 0%, #06142a 100%)', borderRight: '1px solid rgba(255,255,255,0.07)', boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.04)', transition: `width 0.25s ${EASE}`, overflow: 'hidden' }}>
+    <aside style={{ width: railW, height: '100vh', position: 'fixed', top: 0, left: 0, display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', justifyContent: 'space-between', padding: '10px 0 12px', zIndex: 200, background: '#252d38', borderRight: '1px solid rgba(255,255,255,0.07)', boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.04)', transition: `width 0.25s ${EASE}`, overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: expanded ? 'flex-end' : 'center', padding: expanded ? '2px 16px 0 0' : '2px 0 0', marginBottom: 2 }}>
         <img src="/logos/logo.svg" alt="Node" style={{ width: 22, height: 22, objectFit: 'contain', filter: 'brightness(0) invert(1)' }} />
       </div>
@@ -1381,7 +1381,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
           </div>
         </div>
         {hasPanel && (
-          <div style={{ position: 'fixed', top: 0, right: 0, width: panelW, height: '100vh', background: activePanel === 'ciro' ? (darkMode ? '#262624' : '#FAF9F5') : 'linear-gradient(180deg, var(--ws-panel-bg), var(--ws-panel-bg-end))', backdropFilter: activePanel === 'ciro' ? 'none' : 'blur(40px) saturate(180%)', borderLeft: `1px solid ${activePanel === 'ciro' ? (darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.08)') : darkMode ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.04)'}`, boxShadow: darkMode ? '-4px 0 24px rgba(0,0,0,0.28)' : '-4px 0 24px rgba(0,0,0,0.08)', zIndex: 150, display: 'flex', flexDirection: 'column', animation: `wsSlideIn 0.2s ${EASE}` }}>
+          <div style={{ position: 'fixed', top: 0, right: 0, width: panelW, height: '100vh', background: activePanel === 'ciro' ? '#252d38' : 'linear-gradient(180deg, var(--ws-panel-bg), var(--ws-panel-bg-end))', backdropFilter: activePanel === 'ciro' ? 'none' : 'blur(40px) saturate(180%)', borderLeft: `1px solid ${activePanel === 'ciro' ? 'rgba(255,255,255,0.07)' : darkMode ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.04)'}`, boxShadow: darkMode ? '-4px 0 24px rgba(0,0,0,0.28)' : '-4px 0 24px rgba(0,0,0,0.08)', zIndex: 150, display: 'flex', flexDirection: 'column', animation: `wsSlideIn 0.2s ${EASE}` }}>
             {activePanel === 'ciro' ? (
               <CiroPanel darkMode={darkMode} onClose={() => setActivePanel(null)} />
             ) : (

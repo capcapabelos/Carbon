@@ -56,23 +56,41 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
 
   let body: any = {};
   try { body = await req.json(); } catch { /* body vacío → validación abajo */ }
-  if (!Object.prototype.hasOwnProperty.call(body, 'comment')) {
-    return NextResponse.json({ error: 'bad_request', message: 'comment is required (use null to clear)' }, { status: 400 });
+  const hasName = Object.prototype.hasOwnProperty.call(body, 'name');
+  const hasComment = Object.prototype.hasOwnProperty.call(body, 'comment');
+  if (!hasName && !hasComment) {
+    return NextResponse.json({ error: 'bad_request', message: 'name or comment is required' }, { status: 400 });
   }
-  const comment = typeof body.comment === 'string' && body.comment.trim() ? body.comment.trim() : null;
-  if (comment && comment.length > MAX_LEN) {
-    return NextResponse.json({ error: 'bad_request', message: `comment too long (max ${MAX_LEN})` }, { status: 400 });
+
+  const patch: Record<string, unknown> = {};
+  if (hasComment) {
+    const comment = typeof body.comment === 'string' && body.comment.trim() ? body.comment.trim() : null;
+    if (comment && comment.length > MAX_LEN) {
+      return NextResponse.json({ error: 'bad_request', message: `comment too long (max ${MAX_LEN})` }, { status: 400 });
+    }
+    patch.comment = comment;
+  }
+  if (hasName) {
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name) return NextResponse.json({ error: 'bad_request', message: 'name cannot be empty' }, { status: 400 });
+    if (name.length > 128) return NextResponse.json({ error: 'bad_request', message: 'name too long (max 128)' }, { status: 400 });
+    patch.name = name;
   }
 
   const { data, error } = await supabaseRLS
     .from('schemas')
-    .update({ comment })
+    .update(patch)
     .eq('id', id)
     .eq('workspace_id', workspaceId)
     .select('id, name, comment')
     .maybeSingle();
 
-  if (error) return NextResponse.json({ error: 'schema_update_failed', message: error.message }, { status: 500 });
+  if (error) {
+    if (error.code === '23505') {
+      return NextResponse.json({ error: 'name_in_use', message: `Schema "${(patch as any).name}" ya existe en este catalog` }, { status: 409 });
+    }
+    return NextResponse.json({ error: 'schema_update_failed', message: error.message }, { status: 500 });
+  }
   if (!data) return NextResponse.json({ error: 'not_found' }, { status: 404 });
   return NextResponse.json(data);
 }

@@ -11,19 +11,29 @@
 // volumes/unstructured keep their kind color. `onPickTable` fires with the
 // fully-qualified `catalog.schema.table` on double-click (the SQL console
 // resolves that FQN) — single click just selects.
+//
+// The tree itself (guides/chevron/selection) is drawn with the shared
+// primitives in warehouseTree.tsx — connector lines run from each catalog/
+// schema down through its children, so nesting reads as a real hierarchy
+// instead of an indented list.
 // ═══════════════════════════════════════════════════════════════════
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import { useOrganization } from '@clerk/nextjs';
 import DarkTooltip from '@/components/workspace/shared/DarkTooltip';
 import { tierOrNull, TIER_META } from '@/lib/datasets/tier';
+import {
+  TreeGuides, TreeChevron, TreeChevronSpacer, TreeIcon, buildGuides, ancestorGuides, selectionStyle,
+  TREE_ROW_H, TREE_ROW_CSS, type GuideVariant,
+} from '@/components/workspace/shared/warehouseTree';
 
 // ── Colors (mirror WarehouseTab) ─────────────────────────────────────
 const ACCENT = '#a0522d';
 const DATASET_COLOR = '#2D8659';       // normal/untiered table
 const VOLUME_COLOR = '#a371f7';
 const UNSTRUCTURED_COLOR = '#8A9BA8';
+const VIEW_COLOR = '#58a6ff';          // view (catalog object · stored SELECT)
 const HAIRLINE = 'color-mix(in srgb, var(--ws-text-tertiary) 60%, transparent)';
 const LINE = `1px solid ${HAIRLINE}`;
 
@@ -33,12 +43,11 @@ export interface WhLeaf {
   content_type?: string | null; tier?: string | null;
   row_count?: number; column_count?: number;
 }
-interface WhSchema { id: string; name: string; datasets: WhLeaf[]; volumes: WhLeaf[]; unstructuredDatasets: WhLeaf[] }
+interface WhSchema { id: string; name: string; datasets: WhLeaf[]; volumes: WhLeaf[]; unstructuredDatasets: WhLeaf[]; views?: WhLeaf[] }
 interface WhCatalog { id: string; name: string; schemas: WhSchema[] }
 
-function Bp({ name, size = 14, color = 'currentColor' }: { name: string; size?: number; color?: string }) {
-  return <>{renderIconByName(name, size, color) ?? <span style={{ width: size, height: size, display: 'inline-block' }} />}</>;
-}
+type LeafKind = 'table' | 'view' | 'volume' | 'unstructured';
+type CombinedLeaf = { l: WhLeaf; kind: LeafKind };
 
 export interface PickedTable {
   datasetId: string; name: string; catalog: string; schema: string; qualifiedName: string;
@@ -52,6 +61,8 @@ export default function WarehouseCatalogSidebar({
   onPickTable?: (qualifiedName: string, item: PickedTable) => void;
   width?: number;
 }) {
+  const { organization: activeOrg } = useOrganization();
+  const orgLabel = activeOrg?.name || 'Personal';
   const [catalogs, setCatalogs] = useState<WhCatalog[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -100,25 +111,30 @@ export default function WarehouseCatalogSidebar({
 
   const S = useMemo(() => makeStyles(width), [width]);
 
-  const leafRow = (cat: WhCatalog, sch: WhSchema, l: WhLeaf, kind: 'table' | 'volume' | 'unstructured') => {
+  const leafRow = (cat: WhCatalog, sch: WhSchema, l: WhLeaf, kind: LeafKind, guides: GuideVariant[]) => {
     const tier = kind === 'table' ? tierOrNull(l.tier) : null;
     const color = kind === 'volume' ? VOLUME_COLOR
       : kind === 'unstructured' ? UNSTRUCTURED_COLOR
+      : kind === 'view' ? VIEW_COLOR
       : (tier ? TIER_META[tier].color : DATASET_COLOR);
-    const icon = kind === 'volume' ? 'box' : 'th';
+    const icon = kind === 'volume' ? 'box' : kind === 'view' ? 'eye-open' : 'th';
     const label = kind === 'volume' ? 'Volume'
       : kind === 'unstructured' ? 'Unstructured dataset'
+      : kind === 'view' ? 'View'
       : tier ? `Dataset · ${TIER_META[tier].label}` : 'Dataset';
+    const isSelected = selectedId === l.id;
     return (
       <button
         key={l.id}
-        className="wcs-node"
-        style={{ ...S.leaf, paddingLeft: 62, ...(selectedId === l.id ? S.leafActive : {}) }}
+        className="wtree-row"
+        style={{ ...S.leaf, ...(isSelected ? selectionStyle(ACCENT) : {}) }}
         onClick={() => setSelectedId(l.id)}
         onDoubleClick={() => pick(cat, sch, l)}
         title="Doble clic para insertar en la consulta"
       >
-        <DarkTooltip label={label} style={{ cursor: 'inherit' }}><Bp name={icon} size={14} color={color} /></DarkTooltip>
+        <TreeGuides guides={guides} />
+        <TreeChevronSpacer />
+        <DarkTooltip label={label} style={{ cursor: 'inherit' }}><TreeIcon name={icon} color={color} /></DarkTooltip>
         <span style={S.nodeLabel}>{l.display_name || l.name}</span>
       </button>
     );
@@ -126,62 +142,85 @@ export default function WarehouseCatalogSidebar({
 
   return (
     <aside style={S.sidebar}>
-      <style>{WCS_CSS}</style>
+      <style>{TREE_ROW_CSS}</style>
       <div style={S.searchWrap}>
-        <Bp name="search" size={12} color="var(--ws-text-tertiary, #8b949e)" />
+        <TreeIcon name="search" size={12} color="var(--ws-text-tertiary, #8b949e)" />
         <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search tables…" style={S.search} />
       </div>
       <div style={S.tree}>
-        {/* My organization — same root the Warehouse tree shows */}
-        <button className="wcs-node" style={S.section} onClick={() => setOpenOrg((v) => !v)}>
-          <Bp name={openOrg ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
-          <DarkTooltip label="Organization" style={{ cursor: 'inherit' }}><Bp name="office" size={14} color="var(--ws-text-secondary,#c9d1d9)" /></DarkTooltip>
-          <span>My organization</span>
+        {/* Organización activa (Clerk) — mismo root que el árbol de WarehouseTab */}
+        <button className="wtree-row" style={S.section} onClick={() => setOpenOrg((v) => !v)}>
+          <TreeChevron open={openOrg} />
+          <DarkTooltip label="Organization" style={{ cursor: 'inherit' }}><TreeIcon name="office" size={14} color="var(--ws-text-secondary,#c9d1d9)" /></DarkTooltip>
+          <span style={S.nodeLabel}>{orgLabel}</span>
         </button>
 
         {openOrg && loading && <div style={S.emptyHint}>Loading Warehouse…</div>}
         {openOrg && !loading && catalogs.length === 0 && <div style={S.emptyHint}>No catalogs in the Warehouse.</div>}
 
-        {openOrg && catalogs.map((cat) => (
-          <div key={cat.id}>
-            <button className="wcs-node" style={{ ...S.node, paddingLeft: 24 }} onClick={() => toggle(cat.id)}>
-              <Bp name={expanded.has(cat.id) ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
-              <DarkTooltip label="Catalog" style={{ cursor: 'inherit' }}><Bp name="cubes" size={14} color="var(--ws-text-secondary, #c9d1d9)" /></DarkTooltip>
-              <span style={S.nodeLabel}>{cat.name}</span>
-              <span style={S.count}>{cat.schemas.length}</span>
-            </button>
-            {expanded.has(cat.id) && cat.schemas.map((s) => {
-              const ds = s.datasets.filter(matchLeaf);
-              const vols = s.volumes.filter(matchLeaf);
-              const uns = s.unstructuredDatasets.filter(matchLeaf);
-              return (
-                <div key={s.id}>
-                  <button className="wcs-node" style={{ ...S.node, paddingLeft: 42 }} onClick={() => toggle(s.id)}>
-                    <Bp name={expanded.has(s.id) ? 'chevron-down' : 'chevron-right'} size={12} color="var(--ws-text-tertiary,#8b949e)" />
-                    <DarkTooltip label="Schema" style={{ cursor: 'inherit' }}><Bp name="curly-braces" size={14} color="var(--ws-text-secondary, #c9d1d9)" /></DarkTooltip>
-                    <span style={S.nodeLabel}>{s.name}</span>
-                    <span style={S.count}>{ds.length + vols.length + uns.length}</span>
-                  </button>
-                  {expanded.has(s.id) && (
-                    <>
-                      {ds.map((l) => leafRow(cat, s, l, 'table'))}
-                      {vols.map((l) => leafRow(cat, s, l, 'volume'))}
-                      {uns.map((l) => leafRow(cat, s, l, 'unstructured'))}
-                      {!ds.length && !vols.length && !uns.length && <div style={{ ...S.emptyHint, paddingLeft: 62 }}>Vacío</div>}
-                    </>
-                  )}
+        {openOrg && catalogs.map((cat, ci) => {
+          const isLastCat = ci === catalogs.length - 1;
+          const catGuides = buildGuides([], isLastCat);
+          return (
+            <div key={cat.id}>
+              <button className="wtree-row" style={S.node} onClick={() => toggle(cat.id)}>
+                <TreeGuides guides={catGuides} />
+                <TreeChevron open={expanded.has(cat.id)} />
+                <DarkTooltip label="Catalog" style={{ cursor: 'inherit' }}><TreeIcon name="cubes" color={ACCENT} /></DarkTooltip>
+                <span style={S.nodeLabel}>{cat.name}</span>
+              </button>
+
+              {expanded.has(cat.id) && cat.schemas.length === 0 && (
+                <div style={S.emptyRow}>
+                  <TreeGuides guides={ancestorGuides([!isLastCat])} />
+                  <TreeChevronSpacer />
+                  <span style={S.emptyHintInline}>Sin schemas</span>
                 </div>
-              );
-            })}
-            {expanded.has(cat.id) && !cat.schemas.length && <div style={{ ...S.emptyHint, paddingLeft: 42 }}>Sin schemas</div>}
-          </div>
-        ))}
+              )}
+
+              {expanded.has(cat.id) && cat.schemas.map((s, si) => {
+                const isLastSchema = si === cat.schemas.length - 1;
+                const schemaGuides = buildGuides([!isLastCat], isLastSchema);
+                const ds = s.datasets.filter(matchLeaf);
+                const views = (s.views ?? []).filter(matchLeaf);
+                const vols = s.volumes.filter(matchLeaf);
+                const uns = s.unstructuredDatasets.filter(matchLeaf);
+                const combined: CombinedLeaf[] = [
+                  ...ds.map((l): CombinedLeaf => ({ l, kind: 'table' })),
+                  ...views.map((l): CombinedLeaf => ({ l, kind: 'view' })),
+                  ...vols.map((l): CombinedLeaf => ({ l, kind: 'volume' })),
+                  ...uns.map((l): CombinedLeaf => ({ l, kind: 'unstructured' })),
+                ];
+                return (
+                  <div key={s.id}>
+                    <button className="wtree-row" style={S.node} onClick={() => toggle(s.id)}>
+                      <TreeGuides guides={schemaGuides} />
+                      <TreeChevron open={expanded.has(s.id)} />
+                      <DarkTooltip label="Schema" style={{ cursor: 'inherit' }}><TreeIcon name="curly-braces" color="var(--ws-text-secondary, #c9d1d9)" /></DarkTooltip>
+                      <span style={S.nodeLabel}>{s.name}</span>
+                    </button>
+                    {expanded.has(s.id) && combined.length === 0 && (
+                      <div style={S.emptyRow}>
+                        <TreeGuides guides={ancestorGuides([!isLastCat, !isLastSchema])} />
+                        <TreeChevronSpacer />
+                        <span style={S.emptyHintInline}>Vacío</span>
+                      </div>
+                    )}
+                    {expanded.has(s.id) && combined.map((entry, li) => {
+                      const isLastLeaf = li === combined.length - 1;
+                      const guides = buildGuides([!isLastCat, !isLastSchema], isLastLeaf);
+                      return leafRow(cat, s, entry.l, entry.kind, guides);
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
       </div>
     </aside>
   );
 }
-
-const WCS_CSS = `.wcs-node:hover { background: rgba(255,255,255,0.06) !important; }`;
 
 function makeStyles(width: number): Record<string, React.CSSProperties> {
   return {
@@ -189,12 +228,12 @@ function makeStyles(width: number): Record<string, React.CSSProperties> {
     searchWrap: { margin: '10px 12px 6px', display: 'flex', alignItems: 'center', gap: 6, background: 'var(--ws-bg, rgba(0,0,0,0.2))', border: '1px solid var(--ws-border, rgba(255,255,255,0.06))', borderRadius: 6, padding: '3px 8px', flexShrink: 0 },
     search: { flex: 1, background: 'transparent', border: 'none', outline: 'none', color: 'inherit', fontSize: 11.5, padding: '1px 0' },
     tree: { flex: 1, overflowY: 'auto', padding: '4px 0', minHeight: 0 },
-    section: { display: 'flex', alignItems: 'center', gap: 7, width: '100%', background: 'transparent', border: 'none', color: 'var(--ws-text, #f5f5f7)', fontSize: 12, fontWeight: 700, padding: '7px 8px', cursor: 'pointer', textAlign: 'left', letterSpacing: '-0.01em' },
-    node: { display: 'flex', alignItems: 'center', gap: 7, width: '100%', background: 'transparent', border: 'none', color: 'var(--ws-text-secondary, #c9d1d9)', fontSize: 12.5, padding: '5px 8px', cursor: 'pointer', textAlign: 'left', borderRadius: 6 },
-    leaf: { display: 'flex', alignItems: 'center', gap: 7, width: '100%', background: 'transparent', border: 'none', color: 'var(--ws-text-secondary, #c9d1d9)', fontSize: 12.5, padding: '5px 8px', cursor: 'pointer', textAlign: 'left', borderRadius: 6 },
-    leafActive: { background: `${ACCENT}22`, color: 'var(--ws-text, #f5f5f7)', fontWeight: 600 },
-    nodeLabel: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 },
-    count: { fontSize: 10.5, color: 'var(--ws-text-tertiary, #8b949e)', fontWeight: 600 },
-    emptyHint: { fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)', padding: '10px 14px' },
+    section: { display: 'flex', alignItems: 'center', gap: 4, width: '100%', height: TREE_ROW_H, background: 'transparent', border: 'none', color: 'var(--ws-text, #f5f5f7)', fontSize: 12, fontWeight: 700, padding: '0 8px', cursor: 'pointer', textAlign: 'left', letterSpacing: '-0.01em' },
+    node: { display: 'flex', alignItems: 'center', gap: 4, width: '100%', height: TREE_ROW_H, background: 'transparent', border: 'none', color: 'var(--ws-text-secondary, #c9d1d9)', fontSize: 12.5, padding: '0 8px', cursor: 'pointer', textAlign: 'left' },
+    leaf: { display: 'flex', alignItems: 'center', gap: 4, width: '100%', height: TREE_ROW_H, background: 'transparent', border: 'none', color: 'var(--ws-text-secondary, #c9d1d9)', fontSize: 12.5, padding: '0 8px', cursor: 'pointer', textAlign: 'left' },
+    nodeLabel: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1, marginLeft: 2 },
+    emptyHint: { fontSize: 12, color: 'var(--ws-text-tertiary, #8b949e)', padding: '6px 8px' },
+    emptyRow: { display: 'flex', alignItems: 'center', height: TREE_ROW_H, width: '100%', padding: '0 8px' },
+    emptyHintInline: { fontSize: 11.5, fontStyle: 'italic', color: 'var(--ws-text-tertiary, #8b949e)', marginLeft: 2 },
   };
 }

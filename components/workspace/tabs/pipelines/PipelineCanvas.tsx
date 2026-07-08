@@ -188,7 +188,7 @@ interface Props {
     sourceId: string; sourceName: string; sourceIcon: string;
     sourceService: string; datasetId: string; datasetName: string;
   }) => void;
-  /** Artifact menu ▸ Actions ▸ Explore in canvas — opens the data-lineage
+  /** Artifact menu ▸ Actions ▸ See in lineage — opens the data-lineage
    *  canvas as an unsaved scratch sheet with this dataset placed as a node. */
   onExploreInCanvas?: (dataset: { datasetId: string; table: string; schema?: string; columnCount?: number }) => void;
   /** Artifact menu ▸ Actions ▸ Train in Training Studio — opens the Studio's
@@ -4133,7 +4133,7 @@ function PipelineCanvasInner({ pipeline, autoOpenUpload, autoOpenManualTable, on
       if (datasetId) void downloadDatasetCsv(datasetId, d?.table ?? d?.name ?? 'dataset');
       return;
     }
-    // Actions ▸ Explore in canvas → open the data-lineage canvas as an unsaved
+    // Actions ▸ See in lineage → open the data-lineage canvas as an unsaved
     // sheet with this dataset placed as a node.
     if (itemId === 'explore-canvas') {
       const node = nodesRef.current.find((n) => n.id === nodeId);

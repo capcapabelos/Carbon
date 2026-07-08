@@ -189,7 +189,7 @@ export default function PipelinesTab({ deepState }: Props) {
     });
   }, [navigateTo]);
 
-  // Artifact menu ▸ Actions ▸ Explore in canvas → open the data-lineage canvas
+  // Artifact menu ▸ Actions ▸ See in lineage → open the data-lineage canvas
   // (type 'graph') as an UNSAVED temp sheet seeded with this dataset as a node.
   // NodeTab consumes deepState.graphData → a `temp-` graph (no persisted row;
   // it stays unsaved until the user explicitly Saves to a project). The seed

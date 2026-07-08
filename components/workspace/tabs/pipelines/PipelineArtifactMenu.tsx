@@ -130,7 +130,7 @@ const DATASET_ACTIONS: { id: string; label: string; iconName: string }[] = [
   { id: 'create-pipeline',   label: 'Create new pipeline',     iconName: 'flow-branch' },
   { id: 'create-object-type', label: 'Create new object type', iconName: 'cube-add' },
   { id: 'download-csv',      label: 'Download as CSV',         iconName: 'download' },
-  { id: 'explore-canvas',    label: 'Explore in canvas',       iconName: 'data-lineage' },
+  { id: 'explore-canvas',    label: 'See in lineage',          iconName: 'data-lineage' },
   { id: 'train-studio',      label: 'Train in Training Studio', iconName: 'predictive-analysis' },
 ];
 
