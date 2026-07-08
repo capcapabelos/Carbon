@@ -27,7 +27,7 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from .writer import build_catalog, catalog_config_from_env
+from .writer import build_catalog, catalog_config_from_env, resolve_existing_identifier
 
 ROW_INDEX_COL = "__row_index"
 ROW_ID_COL = "__row_id"
@@ -125,7 +125,7 @@ def _read_arrow(
     order_by_row_index: bool = False,
 ) -> pa.Table:
     catalog = build_catalog(catalog_config_from_env())
-    identifier = _table_identifier(namespace, dataset_id)
+    identifier = resolve_existing_identifier(catalog, namespace, dataset_id) or _table_identifier(namespace, dataset_id)
     table = catalog.load_table(identifier)
 
     have_identity = ROW_INDEX_COL in set(table.schema().column_names)
@@ -227,7 +227,7 @@ def _aggregate_distinct_values(
     (Karma territory). Raises on a missing column → the Node router falls back to PG.
     """
     catalog = build_catalog(catalog_config_from_env())
-    identifier = _table_identifier(namespace, dataset_id)
+    identifier = resolve_existing_identifier(catalog, namespace, dataset_id) or _table_identifier(namespace, dataset_id)
     table = catalog.load_table(identifier)
 
     if column not in set(table.schema().column_names):

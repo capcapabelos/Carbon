@@ -40,7 +40,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
 import { resolveSqlSource, hydratedFrom, type SqlSourcePlan } from '@/lib/lakehouse/sql-source-hydration';
-import { tryKarmaSql } from '@/lib/lakehouse/karma-sql';
 import { qualifiedName, datasetCoordinate } from '@/lib/warehouse/qualified-name';
 import { tierFromName, tierOrNull, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
 import { rewriteDialect } from '@/lib/warehouse/query/dialect';
@@ -1201,40 +1200,6 @@ export async function POST(request: NextRequest) {
         success: false,
         error: `Could not identify a warehouse table in the query. Available tables: ${Array.from(catalog.values()).map(d => d.display_name).slice(0, 15).join(', ')}`,
       }, { status: 400 });
-    }
-
-    // 4a. Seam swap (Build 5): serve from the **Karma engine** when every referenced
-    //     table is Iceberg-native (SAME freshness/reader-flag gate as the PG hydrate
-    //     path). Any miss — a view, an unknown/PG-sourced table, EXPLAIN, a disabled
-    //     engine, or a Karma error — returns null and falls through to the Postgres
-    //     shim below. Inert unless KARMA_SQL_URL is set (no behaviour change). Karma
-    //     gets the RAW user SQL (native dialect + FQN), not the shim-rewritten one.
-    if (!explain) {
-      const karma = await tryKarmaSql({
-        sql: selectBody,
-        tables: tableNames.map(t => {
-          const ds = catalog.get(t.toLowerCase());
-          return { name: t, datasetId: ds?.id ?? null, isView: !!ds?.viewSql };
-        }),
-        limit,
-        userId,
-      });
-      if (karma) {
-        return NextResponse.json({
-          success: true,
-          data: karma.rows,
-          totalRows: karma.rows.length,
-          executionTimeMs: Date.now() - start,
-          mode: 'internal',
-          engine: 'karma',
-          columns: karma.columns,
-          explain: false,
-          tablesResolved: tableNames.map(t => {
-            const ds = catalog.get(t.toLowerCase());
-            return { userTable: t, datasetId: ds?.id, datasetName: ds?.display_name };
-          }),
-        });
-      }
     }
 
     // 4. Translate query (async: resolves each dataset's source via the facade)

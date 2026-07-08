@@ -34,7 +34,7 @@ from ..lakehouse.ingest_service import (
     stage_lakehouse_parquet,
 )
 from ..lakehouse.register_service import register_all
-from ..lakehouse.plan_files_service import plan_files as plan_files_service
+from ..lakehouse.namespace_migration_service import migrate_native_namespace
 from ..lakehouse.read_service import (
     aggregate_distinct_values,
     ndjson_lines,
@@ -467,6 +467,24 @@ async def get_lakehouse_verify(request: Request, dataset_id: str | None = None) 
     return await verify_datasets(pg, namespace, ids)
 
 
+class LakehouseMigrateNamespaceRequest(BaseModel):
+    dataset_id: str
+    target_namespace: str
+    dry_run: bool = False
+
+
+@router.post("/lakehouse/migrate-namespace", dependencies=[Depends(require_token)])
+async def post_lakehouse_migrate_namespace(body: LakehouseMigrateNamespaceRequest) -> dict:
+    """D3.1 — re-catalog a dataset's native table to its canonical namespace
+    `{catalog.slug}.{schema.slug}` (physical-namespace migration). Pure catalog op
+    (data stays in R2); idempotent; `dry_run` plans without mutating. Paired with the
+    resilient resolution (D3.0) so reads/writes stay zero-downtime. The Node driver
+    computes `target_namespace` and stamps `datasets.iceberg_namespace` on success."""
+    return await asyncio.to_thread(
+        migrate_native_namespace, body.dataset_id, body.target_namespace, body.dry_run
+    )
+
+
 class LakehouseFilterPredicate(BaseModel):
     """One pushed-down predicate. `value` is unused for is_null/not_null."""
 
@@ -488,19 +506,6 @@ class LakehouseReadRequest(BaseModel):
     filters: list[LakehouseFilterPredicate] | None = None
     after_row_index: int | None = None
     order_by_row_index: bool = False
-
-
-class LakehousePlanFilesRequest(BaseModel):
-    dataset_id: str
-    namespace: str = "datasets"
-
-
-@router.post("/lakehouse/plan-files", dependencies=[Depends(require_token)])
-async def post_lakehouse_plan_files(body: LakehousePlanFilesRequest) -> dict:
-    """Resolve a dataset to its current snapshot's data-file object paths — the catalog
-    binding for the **Karma** native engine. PyIceberg plans the files; Karma reads them
-    from R2 with its own zone-map/bloom pruning. Only paths cross the boundary."""
-    return await plan_files_service(body.namespace, body.dataset_id)
 
 
 @router.post("/lakehouse/read", dependencies=[Depends(require_token)])

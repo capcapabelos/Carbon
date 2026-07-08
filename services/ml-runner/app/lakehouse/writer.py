@@ -107,7 +107,7 @@ def write_overwrite(
 ) -> SyncResult:
     """Publish the table as a new snapshot (full overwrite)."""
     _ensure_namespace(catalog, namespace)
-    identifier = f"{namespace}.ds_{dataset_id.replace('-', '')}"
+    identifier = resolve_existing_identifier(catalog, namespace, dataset_id) or native_table_identifier(namespace, dataset_id)
 
     if catalog.table_exists(identifier):
         table = catalog.load_table(identifier)
@@ -259,7 +259,7 @@ def write_snapshot(
     lost (irrelevant for a dataset being cut over to iceberg_native).
     """
     _ensure_namespace(catalog, namespace)
-    identifier = f"{namespace}.ds_{dataset_id.replace('-', '')}"
+    identifier = resolve_existing_identifier(catalog, namespace, dataset_id) or native_table_identifier(namespace, dataset_id)
 
     recreated = False
     if catalog.table_exists(identifier):
@@ -318,7 +318,7 @@ def write_append(
     continue from the current table total, matching the PG sink's MAX(row_index)+ord
     so the changelog stays a monotonic, ordered stream across batches."""
     _ensure_namespace(catalog, namespace)
-    identifier = f"{namespace}.ds_{dataset_id.replace('-', '')}"
+    identifier = resolve_existing_identifier(catalog, namespace, dataset_id) or native_table_identifier(namespace, dataset_id)
 
     if catalog.table_exists(identifier):
         table = catalog.load_table(identifier)
@@ -372,7 +372,7 @@ def write_upsert(
     if not primary_key:
         raise ValueError("upsert requires a non-empty primary_key (the dataset has no PK)")
     _ensure_namespace(catalog, namespace)
-    identifier = f"{namespace}.ds_{dataset_id.replace('-', '')}"
+    identifier = resolve_existing_identifier(catalog, namespace, dataset_id) or native_table_identifier(namespace, dataset_id)
 
     if not catalog.table_exists(identifier):
         # Nothing to merge against yet — the delta IS the initial content.
@@ -417,6 +417,33 @@ def native_table_identifier(namespace: str, dataset_id: str) -> str:
     """The catalog identifier for a dataset's native table — the single formula the
     single-shot writers inline. Extracted so the chunked path can't drift from it."""
     return f"{namespace}.ds_{dataset_id.replace('-', '')}"
+
+
+# The namespace every native table was born in, pre-D3 (the physical-namespace
+# migration to {catalog.slug}.{schema.slug}, docs/architecture/warehouse-object-model.md).
+# During D3 a table may live at its canonical namespace OR still at this legacy one —
+# `datasets.iceberg_namespace` (PG) and the catalog can disagree across the rename
+# window. Resolving over both keeps reads from 404-ing and single-shot writes from
+# FORKING (creating a second table) during that window (D3.0).
+LEGACY_NATIVE_NAMESPACE = "datasets"
+
+
+def resolve_existing_identifier(catalog: Any, namespace: str, dataset_id: str) -> str | None:
+    """The identifier where the dataset's native table ACTUALLY exists — the requested
+    `namespace` if present, else the legacy namespace — or None if it exists at neither
+    (a table to be created, which is then born at the requested namespace). D3-safe."""
+    ident = native_table_identifier(namespace, dataset_id)
+    if catalog.table_exists(ident):
+        return ident
+    # D3.0 fallback across the rename window. Retired (D3.2) WITHOUT a redeploy by
+    # setting LAKEHOUSE_LEGACY_NAMESPACE_FALLBACK=0 once every table has been migrated
+    # to its canonical namespace (scripts/migrate-warehouse-namespace.ts). Default on.
+    fallback_on = os.environ.get("LAKEHOUSE_LEGACY_NAMESPACE_FALLBACK", "1") != "0"
+    if fallback_on and namespace != LEGACY_NATIVE_NAMESPACE:
+        legacy = native_table_identifier(LEGACY_NATIVE_NAMESPACE, dataset_id)
+        if catalog.table_exists(legacy):
+            return legacy
+    return None
 
 
 @_serialized

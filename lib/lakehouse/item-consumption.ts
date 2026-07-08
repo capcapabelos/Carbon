@@ -75,6 +75,7 @@ import type {
   AggResult,
   WriteRequest,
   CommitResult,
+  ContractVersion,
 } from './consumption-contract';
 
 /** Cap de seguridad del fallback PG cuando queda un post-filtro/aggregate en JS (los
@@ -85,6 +86,10 @@ const PG_FALLBACK_CAP = 100_000;
 const PG_STREAM_PAGE = 1_000;
 
 const DEFAULT_NAMESPACE = process.env.LAKEHOUSE_NAMESPACE || 'datasets';
+
+/** Versión del contrato de la puerta (congelado — A2). Espeja el tipo
+ *  `ContractVersion`; todo cambio de forma del `ItemRef`/`DatasetHandle` la sube. */
+export const DOOR_CONTRACT_VERSION: ContractVersion = 'v1.1';
 
 // ── Resolución de identidad LÓGICA → dataset + descriptor base ──────────────────
 interface ResolvedItem {

@@ -36,6 +36,13 @@ import type { IcebergFilter, DistinctValue } from './read-client';
 import type { Freshness } from './reader-flags';
 import type { DatasetTier } from '@/lib/datasets/tier';
 
+// ── Versión del contrato de la puerta (congelado — A2) ──────────────────────────
+/** La versión del contrato de consumo (la puerta). Congelada en `v1.1`: branchId
+ *  (Lazy-COW) + paginación posicional. Todo cambio de FORMA del `ItemRef` /
+ *  `DatasetHandle` sube esta versión. Ancla runtime: `DOOR_CONTRACT_VERSION` en
+ *  `item-consumption.ts`. Ver docs/architecture/warehouse-compact-unit.md (A2). */
+export type ContractVersion = 'v1.1';
+
 // ── Fila / valor ──────────────────────────────────────────────────────────────
 /** Una fila de negocio (identidad reservada __row_index/__row_id ya estampada por
  *  el escritor y, salvo `includeIdentity`, retirada en la lectura). */
