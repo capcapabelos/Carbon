@@ -34,6 +34,7 @@ from ..lakehouse.ingest_service import (
     stage_lakehouse_parquet,
 )
 from ..lakehouse.register_service import register_all
+from ..lakehouse.plan_files_service import plan_files as plan_files_service
 from ..lakehouse.read_service import (
     aggregate_distinct_values,
     ndjson_lines,
@@ -487,6 +488,19 @@ class LakehouseReadRequest(BaseModel):
     filters: list[LakehouseFilterPredicate] | None = None
     after_row_index: int | None = None
     order_by_row_index: bool = False
+
+
+class LakehousePlanFilesRequest(BaseModel):
+    dataset_id: str
+    namespace: str = "datasets"
+
+
+@router.post("/lakehouse/plan-files", dependencies=[Depends(require_token)])
+async def post_lakehouse_plan_files(body: LakehousePlanFilesRequest) -> dict:
+    """Resolve a dataset to its current snapshot's data-file object paths — the catalog
+    binding for the **Karma** native engine. PyIceberg plans the files; Karma reads them
+    from R2 with its own zone-map/bloom pruning. Only paths cross the boundary."""
+    return await plan_files_service(body.namespace, body.dataset_id)
 
 
 @router.post("/lakehouse/read", dependencies=[Depends(require_token)])
