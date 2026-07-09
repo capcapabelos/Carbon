@@ -55,9 +55,11 @@ Lo único que aún la mantiene viva es el tool de adopción one-shot
 La eliminación física de la rama + del DSN `iceberg_catalog` Postgres se hará al
 desmantelar ese Postgres.
 
-- **Vending** (`LAKEHOUSE_REST_VENDING`): la var está SETEADA en Railway; su
-  valor (0/1) lo dice `GET /lakehouse/config` → campo `vending`. (Pendiente de
-  leer y anotar aquí.)
+- **Vending (`LAKEHOUSE_REST_VENDING`): OFF** — `/lakehouse/config` → `vending:false`
+  (2026-07-09). Prod corre **metadata-only**: Lakekeeper gobierna el catálogo pero el
+  FileIO usa la **llave R2 estática** (`LAKEHOUSE_S3_*`), NO creds vendidas. GAP vs
+  SOTA: para vender (dejar de repartir la llave completa al cómputo) → `LAKEHOUSE_REST_VENDING=1`
+  tras confirmar el storage profile `cloudflare-r2` de Lakekeeper. El layout ya lo soporta (abajo).
 - El **layout de tablas** pone `data/` y `metadata/` bajo un prefijo único por
   tabla (`s3://lakehouse/warehouse/<ns>/ds_<uuid>/…`) → un cred R2 scoped a la
   tabla cubre ambos (validado en `writer.py:494`).
@@ -80,12 +82,18 @@ Endpoints que disparan el tridente en el ml-runner: `POST /lakehouse/sync`
 Una sola FORMA de runtime (`rest`→Lakekeeper); dev/prod se separan por **namespace**,
 no por otra config. Convención en el warehouse `lakehouse`:
 
-| Namespace | Uso | Escribe |
+| Namespace | Uso | Datasets (2026-07-09) |
 |---|---|---|
-| **`main.default`** | **PROD** — el estado real | prod |
-| **`main.test`** | **DEV / PRUEBAS** (el sufijo `-test` a nivel de catálogo) | dev |
+| **`main.default`** | **PROD** — el estado real | **78** |
+| **`main.test`** | **DEV / PRUEBAS** (el sufijo `-test` a nivel de catálogo) | **6** |
 | `bench` | instrumentación (latency bench) | tooling |
-| `datasets` | **LEGACY pre-D3** (congelado; se retira con D3.2 / `LAKEHOUSE_LEGACY_NAMESPACE_FALLBACK=0`) | nadie nuevo |
+| `datasets` | **LEGACY pre-D3** (congelado; se retira con D3.2) | — |
+| `<NULL>` | sin `iceberg_namespace` (PG-only / no materializadas) | **13** |
+
+La convención **ya es real en los datos** (78 prod / 6 dev). ⚠️ **Trampa latente:** el
+env de prod es `LAKEHOUSE_NAMESPACE=datasets` (fallback plano legacy), no `main.default`
+— una escritura sin namespace resuelto caería en `datasets`. FIX (1 env-var en Railway):
+**`LAKEHOUSE_NAMESPACE=main.default`**. El estado real se ve en `/lakehouse/config`.
 
 - **Dev/pruebas** = mismo Lakekeeper, `LAKEHOUSE_NAMESPACE=main.test` → aislado de
   prod, cero infra nueva. Nunca mezclar en `main.default`.
