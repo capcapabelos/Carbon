@@ -660,9 +660,18 @@ def build_catalog(config: dict[str, str], use_cache: bool = True) -> Any:
         props = {"uri": config["uri"], "warehouse": config["warehouse"]}
         if config.get("rest_vending") == "1":
             # H1 · vending: Lakekeeper vends per-table, prefix-scoped R2 creds
-            # (`cloudflare-r2`). Request delegation and let the vended creds drive FileIO
-            # — do NOT force client s3 creds (they'd override the vended ones).
+            # (`cloudflare-r2`). Request delegation; the VENDED access-key/secret drive
+            # AUTH — do NOT set client s3.access-key-id/secret (they'd override vending).
+            # BUT still force the PyArrow C++ FileIO + endpoint/region/path-style: those
+            # are CLIENT config the catalog does NOT return, and without py-io-impl
+            # pyiceberg falls back to the botocore FileIO whose aws-chunked checksum R2
+            # rejects on CreateMultipartUpload (HTTP 400) — same reason the metadata-only
+            # path pins PyArrow. Verified: vended writes 500'd on multipart without this.
             props["header.X-Iceberg-Access-Delegation"] = "vended-credentials"
+            props["py-io-impl"] = "pyiceberg.io.pyarrow.PyArrowFileIO"
+            props["s3.endpoint"] = config["s3.endpoint"]
+            props["s3.region"] = config.get("s3.region", "us-east-1")
+            props["s3.force-virtual-addressing"] = "false"
         else:
             # Metadata-only: Lakekeeper governs the catalog; FileIO stays client PyArrow.
             props["s3.force-virtual-addressing"] = "false"
