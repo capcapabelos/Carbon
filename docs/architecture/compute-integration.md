@@ -112,6 +112,14 @@ Cinco componentes nombrados. El acople **es** estos cinco, no un `if` en un rout
 ```
 
 ### (1) Compute Gateway — el choke-point compartido
+
+> **Nombre canónico: `Junction`** (2026-07-09). El Compute Gateway ES el ROUTER de
+> Carbon — el Furnace-equivalente (plan↔ejecución desacoplado, cómputo plural). Al
+> construirlo (F1) la pieza se llama `Junction` (`lib/compute/gateway.ts`). NO es el
+> catálogo (eso es Doberman/Lakekeeper) ni un motor (Karma va detrás). Se rechazó
+> "Índex" por colisión con `karma-index` (el subsistema de pruning) y por difuminar
+> router-vs-catálogo.
+
 **El hallazgo del mapa de Carbon:** el read-compute está **disperso** (SQL Editor,
 Dashboards y Pipeline tienen cada uno su propio traductor JSONB→SQL paralelo), pero la
 resolución de *fuente* ya **converge** en el oráculo de frescura + reader-flags

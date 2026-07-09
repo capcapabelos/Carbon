@@ -63,6 +63,8 @@ Es decir: **B1 y B2 se cierran cambiando el `writeMode` hardcodeado `'replace'` 
 
 ## 4. B4 delta nativo
 
+> **📄 Entregable de espectro completo: [2d3-b4-delta-native.md](2d3-b4-delta-native.md)** (2026-07-09) — los dos ejes ortogonales (READ de la ventana = ledger PG, difícil; WRITE = ya hecho por B1/B2/B3), el espectro del read (A interim PG / B native-scan / C Karma), los cambios mínimos (delta-aware `computeReplaceSql` + quitar 1 throw), la asunción `dataset_rows`-no-drenado, y el plan de canary. Recomendación: opción A ahora.
+
 El delta hoy fuerza PG (`sourceDelta` → throw). El compute delta ya narra su source por `sourceTable` (linchpin) y la ventana `(low,high]`. Nativizarlo = correr ese mismo compute-de-ventana y aplicarlo con el write-mode de la estrategia:
 
 - delta sobre `snapshot_replace` → `upsert` (las filas de la ventana mergean por PK).
