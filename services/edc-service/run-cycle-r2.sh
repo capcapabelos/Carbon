@@ -4,14 +4,14 @@
 #   source = MinIO/provider-src   →   destino = R2 (prefijo scratch dataspace-inbox/)
 #
 # Reutiliza el stack S3 ya levantado (run `docker compose up -d --build` antes).
-# Lee credenciales de services/ml-runner/.env.lakehouse (o $ENVFILE) y NO las
+# Lee credenciales de la raíz .env.local (o $ENVFILE) y NO las
 # imprime: sólo aterrizan en out/ (gitignored) y en variables en memoria.
 # Verifica con aws-cli y BORRA el objeto de prueba al terminar (R2 impoluto).
 # =============================================================================
 set -uo pipefail
 cd "$(dirname "$0")"
 
-ENVFILE="${ENVFILE:-../ml-runner/.env.lakehouse}"
+ENVFILE="${ENVFILE:-../../.env.local}"
 CONSUMER="http://localhost:29193/management/v3"
 PROVIDER="http://localhost:19193/management/v3"
 CT='content-type: application/json'

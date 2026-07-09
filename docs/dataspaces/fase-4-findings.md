@@ -2,6 +2,8 @@
 
 > Ejecutado el 2026-07-03. Approach: [fase-4-approach.md](fase-4-approach.md)
 > **Resumen:** el eslabón nuevo de Fase 4 (aterrizar un Parquet de R2 como **dataset Iceberg gobernado y legible**) está **verificado en vivo** contra R2 + Lakekeeper + Supabase reales. El auto-chain completo (transfer EDC → landing) queda con **un edge por rematar** (el transfer R2→R2) documentado abajo.
+>
+> ⚠️ **HISTÓRICO (spike Fase 4, 2026-07-03).** El runtime real hoy = `rest`→Lakekeeper (ver [../INFRA.md](../INFRA.md)). El ml-runner "slim" (`main_lakehouse.py` / `Dockerfile.lakehouse`) y el spike SQLite (`iceberg_spike.py`) fueron **retirados**; las creds EDC ahora salen de `.env.local`. Este doc queda solo como registro histórico.
 
 ---
 

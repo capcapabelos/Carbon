@@ -451,6 +451,20 @@ async def get_lakehouse_health() -> dict:
     return await asyncio.to_thread(check_health)
 
 
+@router.get("/lakehouse/config", dependencies=[Depends(require_token)])
+async def get_lakehouse_config() -> dict:
+    """Self-describing runtime MODE (non-secret) — the single source of truth for
+    which catalog this ml-runner actually runs against.
+
+    One authed call answers sql-vs-rest, which Lakekeeper host, warehouse,
+    vending on/off, namespace and auth mode — no Railway dashboard, no guessing
+    from repo defaults. See docs/INFRA.md.
+    """
+    from ..lakehouse.writer import catalog_mode_report
+
+    return catalog_mode_report()
+
+
 @router.get("/lakehouse/verify", dependencies=[Depends(require_token)])
 async def get_lakehouse_verify(request: Request, dataset_id: str | None = None) -> dict:
     """Shadow verification (Phase 3): compare each Iceberg table's row count to

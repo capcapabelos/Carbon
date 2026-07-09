@@ -2,6 +2,8 @@
 
 > **Resultado: ✅ transferencia S3→S3 (MinIO) y ✅ MONEY SHOT contra R2 REAL, ambas verificadas.** El data plane S3 de EDC escribe en el R2 del lakehouse bajo contrato. Nuestro **launcher propio** compila y arranca.
 > Ejecutado el 2026-07-02. Approach: [fase-2-approach.md](fase-2-approach.md) · Arnés: [`services/edc-service/`](../../services/edc-service/)
+>
+> ⚠️ **HISTÓRICO (spike Fase 2, 2026-07-02).** Runtime real hoy = `rest`→Lakekeeper (ver [../INFRA.md](../INFRA.md)). Las creds R2 de los scripts EDC ahora salen de `.env.local` (no de `.env.lakehouse`, retirado). Registro histórico.
 
 ---
 

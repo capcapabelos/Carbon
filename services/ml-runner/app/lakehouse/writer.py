@@ -740,3 +740,50 @@ def catalog_config_from_env() -> dict[str, str]:
             if val:
                 config[prop] = val
     return config
+
+
+def catalog_mode_report() -> dict[str, Any]:
+    """Non-secret summary of the ACTIVE lakehouse catalog mode.
+
+    The single source of truth for "what catalog does this runtime actually use".
+    Reads the same env as catalog_config_from_env() but returns only NON-SECRET
+    facts (hosts, names, booleans) — never keys, secrets or full DSNs. One call
+    (GET /lakehouse/config) answers sql-vs-rest, which Lakekeeper, warehouse,
+    vending on/off and auth mode, so nobody has to read the Railway dashboard or
+    guess from repo defaults. See docs/INFRA.md.
+    """
+    from urllib.parse import urlparse
+
+    def _host(url: str | None) -> str | None:
+        if not url:
+            return None
+        try:
+            return urlparse(url).netloc or None
+        except Exception:  # noqa: BLE001
+            return None
+
+    catalog_type = os.environ.get("LAKEHOUSE_CATALOG_TYPE", "sql").lower()
+    report: dict[str, Any] = {
+        "catalog_type": catalog_type,
+        "warehouse": os.environ.get("LAKEHOUSE_WAREHOUSE"),
+        "namespace": os.environ.get("LAKEHOUSE_NAMESPACE"),
+        "legacy_namespace_fallback": os.environ.get("LAKEHOUSE_LEGACY_NAMESPACE_FALLBACK"),
+        "s3_endpoint_host": _host(os.environ.get("LAKEHOUSE_S3_ENDPOINT")),
+    }
+    if catalog_type == "rest":
+        report["rest_uri_host"] = _host(os.environ.get("LAKEHOUSE_REST_URI"))
+        report["rest_warehouse"] = os.environ.get("LAKEHOUSE_REST_WAREHOUSE")
+        report["vending"] = os.environ.get("LAKEHOUSE_REST_VENDING", "0") == "1"
+        if os.environ.get("LAKEHOUSE_CATALOG_OAUTH2_SERVER_URI"):
+            report["auth"] = "oidc"
+            report["oauth2_server_host"] = _host(
+                os.environ.get("LAKEHOUSE_CATALOG_OAUTH2_SERVER_URI")
+            )
+        elif os.environ.get("LAKEHOUSE_CATALOG_TOKEN"):
+            report["auth"] = "token"
+        else:
+            report["auth"] = "none"
+    else:
+        uri = os.environ.get("LAKEHOUSE_CATALOG_URI", "")
+        report["catalog_uri_scheme"] = uri.split("://", 1)[0] if "://" in uri else None
+    return report

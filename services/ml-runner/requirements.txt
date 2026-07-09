@@ -85,6 +85,4 @@ shap==0.48.0
 # path-style Supabase S3 endpoint; sql-postgres backs the persistent catalog.
 # No [pyarrow] extra — pyarrow is already pinned above (18.1.0). Pin pyiceberg
 # exactly once the first py3.12 deploy confirms the pyiceberg↔pyarrow combo.
-# (Local spike deps — duckdb, python-dotenv, sql-sqlite — live in
-#  scripts/requirements-spike.txt, not here.)
 pyiceberg[s3fs,sql-postgres]>=0.8,<1.0

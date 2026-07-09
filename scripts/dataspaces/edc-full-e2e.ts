@@ -4,7 +4,7 @@
  * COMPLETED → land → dataset Iceberg gobernado → read-back (legible) → limpieza.
  *
  * Requiere: EDC stack up + ml-runner (localhost:8000) + Redis + Supabase.
- * Ejecutar: dotenv -e .env.local -e services/ml-runner/.env.lakehouse -- tsx ...
+ * Ejecutar: dotenv -e .env.local -- tsx ...
  *           con E2E_SRC_KEY / E2E_DST_KEY en el entorno (los pone el orquestador bash).
  */
 import { edcExecutor } from '../../lib/executors/services/edc.executor';

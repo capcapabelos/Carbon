@@ -7,7 +7,7 @@
  *   mergeUpstreamProvenance() (propagación) → limpieza.
  *
  * Correr:
- *   npx dotenv -e .env.local -e services/ml-runner/.env.lakehouse -- tsx scripts/dataspaces/facade-smoke.ts
+ *   npx dotenv -e .env.local -- tsx scripts/dataspaces/facade-smoke.ts
  */
 import supabaseAdmin from '../../lib/db/client';
 import { workerDb } from '../../lib/db/worker-pool';

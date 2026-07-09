@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 cd "$(dirname "$0")"
-ENVFILE="${ENVFILE:-../ml-runner/.env.lakehouse}"
+ENVFILE="${ENVFILE:-../../.env.local}"
 get(){ grep -E "^$1=" "$ENVFILE"|head -1|cut -d= -f2-|tr -d '"'|tr -d "'"; }
 EP=$(get LAKEHOUSE_S3_ENDPOINT); K=$(get LAKEHOUSE_S3_ACCESS_KEY_ID); S=$(get LAKEHOUSE_S3_SECRET_ACCESS_KEY)
 R=$(get LAKEHOUSE_S3_REGION); R=${R:-auto}
