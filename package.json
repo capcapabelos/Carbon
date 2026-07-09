@@ -35,6 +35,7 @@
     "redis:flush-completed": "dotenv -e .env.local -- tsx scripts/flush-completed-jobs.ts",
     "check:sdk-spec": "tsx scripts/check-sdk-spec.ts",
     "check:pipeline-drift": "tsx scripts/check-spec-compiler-drift.ts",
+    "canary:pipeline-output": "dotenv -e .env.local -- tsx scripts/dataspaces/pipeline-output-canary.ts",
     "inspect:datasets": "dotenv -e .env.local -- tsx scripts/inspect-datasets.ts",
     "ml:ensure-buckets": "dotenv -e .env.local -- tsx scripts/ml/ensure-buckets.ts",
     "ml:smoke-materialize": "dotenv -e .env.local -- tsx scripts/ml/smoke-materialize.ts",

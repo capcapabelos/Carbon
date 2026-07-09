@@ -69,7 +69,10 @@ Igual que el linchpin READ tuvo que rutarse antes de que el pipeline pudiera fli
 - **2a — Quick win: `manual.table` → nativo** ✅ (2026-07-03). Flip `defaultMode pg→iceberg_native`. La ruta ya escribía nativo en sink iceberg (`writeIcebergNativeSnapshot` replace post-commit); su consumidor primario (pipelines vía el source-resolver del linchpin) maneja el source nativo. Reversible + pinnable por dataset.
 - **2b — Fase D (gobernanza), paralelo, barato** ✅ (2026-07-03). `mergeUpstreamProvenance` cableado en los chokepoints de derivación (`createOutputDataset` del pipeline output + `createTransformOutputDataset` + `createJoinOutputDataset`) → el output hereda la procedencia del source (counterparty/edc/upstream lineage) en vez de solo `source_dataset_id`. La gobernanza deja de evaporarse en la derivación.
 - **2c — El GATE real (readers analytics) ✅ CERRADO (2026-07-04):** los couplings de miedo (objects_resolved, ledger, downstream) ya estaban resueltos. Migrados: `graph.kuzu` (`kuzuFacadeRead`) + `dashboards.aggregate` REFERENCE (native → `stream()` + `aggregateInMemory`) (2026-07-03); `datasets.export.legacy` + `model.schema.infer` (facade `read`/`stream` + descriptor `rowCount`); `sql-editor` + `dashboards.aggregate` QUERY (live-SQL → **hydrate-to-inline-jsonb**, `lib/lakehouse/sql-source-hydration.ts`) (2026-07-04). **Prerequisito de flipear `pipeline.output` = SATISFECHO** — todos los readers analytics son source-respecting; ya no hace falta canary por-dataset evitándolos.
-- **2d — `pipeline.output` nativo (el proyecto grande, tras 2c):** re-arquitectura escalonada compute (PG) → `facade.write({replace})` → ml-runner → Iceberg. **Replace-first** (ml-runner posee row_index; transform/join/split/pure-replace mapean limpio; diferir append + merge-preservante). Requiere: write-intent ledger, lectura del target por la facade en los merges, delta nativo, pairing all-or-nothing. Canary por dataset. **→ APPROACH DE ESPECTRO COMPLETO (5 auditorías, corrige suposiciones de este doc): [2d-pipeline-output-flip.md](2d-pipeline-output-flip.md).** Ojo P0 bloqueante auditado: (1) `pipeline.expectations` NO-EXEC validaría en falso · (2) `model-node-materialiser` lee su source crudo · (3) builds NO serializados por dataset · (4) fuga de transform-paths sin seam · (5) delta aplica sobre `dataset_rows` (mixed-mode lee 0 en silencio).
+- **2d — `pipeline.output` nativo (el proyecto grande, tras 2c):** re-arquitectura escalonada compute (PG) → `facade.write({replace})` → ml-runner → Iceberg. **Replace-first** (ml-runner posee row_index; transform/join/split/pure-replace mapean limpio; diferir append + merge-preservante). **→ APPROACH DE ESPECTRO COMPLETO (5 auditorías): [2d-pipeline-output-flip.md](2d-pipeline-output-flip.md).**
+  - **2d.1 ✅ (P0 + Apply-path):** los 5 P0 bloqueantes cerrados (expectations source-respecting, model-node source→linchpin, build-lock, count-ratchet, transform-paths seam) + el brazo iceberg del **Apply-path completo** (transform/join/split) escribiendo el tridente vía `writeOutputToTrident`; `maxMode pg→iceberg_native`; deploy source-respecting (`sourceTable` por el linchpin).
+  - **2d.2 ✅ (deploy replace-safe + canary):** el deploy materialiser tiene brazo iceberg REPLACE-safe (`computeReplaceSql` por estrategia, solo primer-deploy con target vacío) → `writeOutputToTrident`. **Canary VERDE E2E** (`scripts/dataspaces/pipeline-output-canary.ts`, `npm run canary:pipeline-output`) contra infra viva en `main.test`: default-safe + flip + write nativo + control-plane + **paridad PG↔Iceberg exacta**. defaultMode SIGUE pg (flip opt-in por-dataset).
+  - **2d.3 / Tier B ▶️ SIGUIENTE — [2d3-tier-b-approach.md](2d3-tier-b-approach.md):** lo diferido (fail-loud hoy): `append_new` (anti-join por PK), `snapshot_replace` preservante + `append_always` en re-deploy (merge/append = **target-read por la facade**), delta nativo, y el write-arm del **model-node** (`__source_row_key`).
 - **2e — Diferido a Karma:** `ingest.stream` (staging-append: buffer batches → un snapshot en commit) · `row.edit` (point-DELETE: sin primitiva Iceberg → merge-on-read delete / mutations-as-log). Clamp PG, documentado. **No** forzar Iceberg.
 
 ---
@@ -80,12 +83,14 @@ Igual que el linchpin READ tuvo que rutarse antes de que el pipeline pudiera fli
 HECHO   ├─ Tier 1 (sync/cdc/ingest.api) nativo
         ├─ 2a manual.table → nativo (flip)
         ├─ 2b Fase D (propagación de gobernanza en los chokepoints)
-        └─ 2c readers analytics → facade (kuzu, dashboards ref+QUERY, export.legacy,
-                 schema.infer, sql-editor) — el GATE cerrado; ya no hay gate inerte
+        ├─ 2c readers analytics → facade (kuzu, dashboards ref+QUERY, export.legacy,
+        │        schema.infer, sql-editor) — el GATE cerrado; ya no hay gate inerte
+        ├─ 2d.1 P0 (×5) + Apply-path nativo (transform/join/split) + maxMode iceberg_native
+        └─ 2d.2 deploy replace-safe + CANARY VERDE E2E (main.test, paridad PG↔Iceberg)
 
 SIGUIENTE
-        └─ 2d pipeline.output nativo (replace-first, write-intent ledger, target-read por facade)
-                 · camino PLANO: todos los readers son source-respecting
+        └─ 2d.3 / Tier B → target-read por facade: append_new (anti-join), snapshot_replace
+                 preservante + append_always (re-deploy), delta nativo, model-node write-arm
 
 DIFERIDO (Karma)
         ├─ 2e ingest.stream (staging-append)

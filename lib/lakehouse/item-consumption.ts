@@ -604,7 +604,7 @@ async function buildHandle(
         // Frontera del Paso 6 — no reimplementamos DatasetWriter aquí.
         postgres: () => {
           throw new Error(
-            `[item-consumption] write() para el writer "${principal.portId}" resolvió a PG-sink: ` +
+            `[item-consumption] write() para el writer "${writerId}" resolvió a PG-sink: ` +
               `las escrituras vía PG aún no se enrutan por la facade (Fase 2 · paso 6). ` +
               `Usa el writer existente o flipea el dataset a iceberg_native.`,
           );

@@ -4,7 +4,7 @@
 >
 > **Estados:** `FACADE` = usa `loadItemForConsumption` (paradigma pleno) · `SEAM` = usa `resolveDatasetRowSource/Sink` (enchufe a nivel seam, correcto pero no facade) · `DORMANT` = cableado al seam, executor Iceberg listo, en modo gated · `NO-EXEC` = registrado en el seam pero sin executor Iceberg → siempre PG · `RAW-PG` = habla PG crudo, **bypass** del Data Space · `N/A` = no aplica (file-backed / control-plane).
 >
-> Actualizado 2026-07-04. **2c CERRADO** — todos los readers analytics (incl. los de baja prio y los de live-SQL) rutan por la facade; el camino queda PLANO para el flip global de `pipeline.output` (2d).
+> Actualizado 2026-07-09. **2c CERRADO** — todos los readers analytics (incl. los de baja prio y los de live-SQL) rutan por la facade; el camino queda PLANO para el flip global de `pipeline.output` (2d). **2d.1/2d.2 HECHOS:** el brazo iceberg del Apply-path (transform/join/split) + el deploy replace-puro escriben el tridente nativo; **canary VERDE E2E** (`scripts/dataspaces/pipeline-output-canary.ts`, `npm run canary:pipeline-output`, en `main.test`, paridad PG↔Iceberg). **SIGUIENTE = 2d.3 / Tier B** — ver [2d3-tier-b-approach.md](2d3-tier-b-approach.md).
 
 ---
 
@@ -42,8 +42,8 @@
 | `cdc.append` | **CDC syncs** (4 conectores) | 🟢 SEAM (iceberg_native default) | Ya enchufado (`cdc/sink.ts`). Append-only. Facade `.write()` espera **paso 6**. |
 | (native) | **EDC landing** | 🟢 nativo | `writeIcebergNativeFromParquet` siempre R2. |
 | (facade native) | **Facade `write()` (rows/parquet)** | ✅ FACADE (solo iceberg) | Verificado E2E. PG-sink **LANZA** (frontera del paso 6). |
-| `pipeline.output` | Pipeline / model outputs (deploy materialiser + model-node) | 🟢 SEAM (pg clamp) | maxMode=pg. El WRITE ya va por `resolveDatasetRowSink('pipeline.output')` (clamp PG hoy). Input facade-routed (linchpin); el **model-node source read** ahora también por el linchpin (P0.2, 2026-07-04). Falta el brazo **iceberg** (2d.1). Approach: [2d-pipeline-output-flip.md](2d-pipeline-output-flip.md). |
-| — (transform-paths) | transform/join/split/runtime outputs | 🟢 SEAM (pg clamp) | **P0.3 (2026-07-04):** los 4 INSERT rutados por `resolveDatasetRowSink('pipeline.output')` (antes `INSERT INTO dataset_rows` directo). PG clamp hoy, flippable en 2d.1 (split lanza si una rama se flipea — dual-target). La procedencia SÍ se propaga (Fase D). |
+| `pipeline.output` | Pipeline / model outputs (deploy materialiser + model-node) | 🟢 **SEAM (maxMode iceberg_native, defaultMode pg)** | **2d.1b:** `maxMode pg→iceberg_native` (canary opt-in por flag). **2d.2:** el deploy materialiser tiene brazo iceberg REPLACE-safe (`computeReplaceSql` por estrategia → `writeOutputToTrident`) para primer-deploy con target vacío; delta/append_new/re-deploy-con-filas = **fail-loud "2d.3"**. **Canary VERDE E2E** (2026-07-09). Model-node = fail-loud (2d.3). Approach siguiente: [2d3-tier-b-approach.md](2d3-tier-b-approach.md). |
+| — (transform-paths) | transform/join/split/runtime outputs | ✅ **SEAM (Apply-path nativo, 2d.1b/c)** | Los INSERT van por `resolveDatasetRowSink('pipeline.output')`. El brazo iceberg del **Apply-path completo** (transform/join/split) escribe el tridente vía `writeOutputToTrident` (replace; split dual-target = 2 writes nativos). Flippable por-dataset; PG default. La procedencia se propaga (Fase D). |
 | `manual.table` | Tabla manual | ✅ **nativo (default)** | Paso 6 · 2a (2026-07-03): `defaultMode=iceberg_native`. La ruta escribe `writeIcebergNativeSnapshot(replace)`. Hereda el gate system-wide `objects_resolved` (2c); reversible + pinnable. |
 | `ingest.stream` · `row.edit` | streaming / edición punto | 🔴 RAW-PG (diferido → Karma) | sin primitiva Iceberg (streaming open/commit, point-DELETE) → 2e/Karma. Clamp PG. |
 | `dataset.manifest` | **Media sets** (manifiesto) | ⚪ N/A (PG por diseño) | file-backed; los manifiestos son control-plane, NO van a Iceberg. |

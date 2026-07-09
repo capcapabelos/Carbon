@@ -141,7 +141,7 @@ const EXEMPT_BASELINE: Record<string, number> = {
   'app/api/projects/route.ts': 3,
   'app/api/sdk/v1/datasets/[nameOrId]/files/route.ts': 1,
   'app/api/sdk/v1/datasets/[nameOrId]/files/upload/route.ts': 5,
-  'app/api/sql-editor/execute/route.ts': 3,
+  'app/api/sql-editor/execute/route.ts': 2,
   'lib/datasets/delete-dataset.ts': 1,
   'lib/graphs/ir-lowering-sql.ts': 1,
   'lib/graphs/pg-edge-resolver.ts': 4,
@@ -157,6 +157,11 @@ const EXEMPT_BASELINE: Record<string, number> = {
   'lib/workers/cdc/sink.ts': 2,
   'lib/workers/iceberg/sync-worker.ts': 1,
   'lib/workers/pipelines/checkpoint-ephemeral.ts': 4,
+  // Seam-aware (calls resolveDatasetRowSink for pipeline.output); the 1 raw access
+  // is the deliberate target row-count probe (2d.1d deploy source-respecting) that
+  // decides replace-pure vs Tier-B merge/append — valid during the canary window
+  // (the flip doc mandates NOT draining dataset_rows until sustained parity).
+  'lib/workers/pipelines/dataset-output-materialiser.ts': 1,
   'lib/workers/pipelines/dataset-write-strategies/append-always.ts': 2,
   'lib/workers/pipelines/dataset-write-strategies/append-new.ts': 3,
   'lib/workers/pipelines/dataset-write-strategies/snapshot-replace.ts': 3,
