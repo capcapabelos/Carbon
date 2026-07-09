@@ -116,7 +116,7 @@ export async function POST(
     const rowCount = rows.length;
     // ── Stage 1 Fase 4 write seam — manual.table surface ──
     // Hand-authored rows are a REPLACE. PG path: DELETE+INSERT in the txn.
-    // Iceberg path (flippable via writer-flags): keep artifact/metadata in the PG
+    // Iceberg path (flippable via port-registry): keep artifact/metadata in the PG
     // txn, then write one replace snapshot to the lakehouse AFTER commit (so
     // writeIcebergNativeSnapshot's separate connection sees the committed dataset).
     const sink = await resolveDatasetRowSink('manual.table', producedDatasetId, {

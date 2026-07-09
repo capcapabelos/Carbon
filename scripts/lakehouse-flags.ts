@@ -14,7 +14,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { supabaseAdmin } from '@/lib/db/client';
-import { READER_REGISTRY } from '@/lib/lakehouse/reader-flags';
+import { READER_REGISTRY } from '@/lib/lakehouse/port-registry';
 
 const MODES = ['off', 'shadow', 'iceberg', 'iceberg_only'];
 

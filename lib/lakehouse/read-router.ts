@@ -13,10 +13,13 @@
 // is flipped via lakehouse_read_flags.
 
 import {
-  READER_REGISTRY,
+  getReaderSpec,
+  makeFlagLoader,
+  pickPortMode,
   type ReadMode,
   type Freshness,
-} from './reader-flags';
+  type FlagRow,
+} from './port-registry';
 import { icebergFreshness, type IcebergFreshness } from './freshness';
 
 export interface ResolveOpts {
@@ -26,15 +29,9 @@ export interface ResolveOpts {
   freshness?: Freshness;
 }
 
-interface FlagRow {
-  mode: ReadMode;
-  scope_workspace_id: string | null;
-  scope_dataset_id: string | null;
-}
-
 /** Injectable seams for testing (defaults hit Supabase + the oracle). */
 export interface RouterDeps {
-  loadFlags?: (readerId: string) => Promise<FlagRow[]>;
+  loadFlags?: (readerId: string) => Promise<FlagRow<ReadMode>[]>;
   getFreshness?: (datasetId: string) => Promise<IcebergFreshness>;
 }
 
@@ -66,54 +63,12 @@ export interface DatasetRowSource {
   run<T>(executors: ReadExecutors<T>): Promise<T>;
 }
 
-// Flags change only by operational UPDATE, so a short TTL cache keeps the
-// per-read overhead near zero. A flip takes effect within the TTL.
-const FLAG_CACHE_TTL_MS = 10_000;
-const flagCache = new Map<string, { at: number; flags: FlagRow[] }>();
-
-async function defaultLoadFlags(readerId: string): Promise<FlagRow[]> {
-  const now = Date.now();
-  const cached = flagCache.get(readerId);
-  if (cached && now - cached.at < FLAG_CACHE_TTL_MS) return cached.flags;
-
-  // Lazy import so this module is unit-testable without Supabase env vars.
-  const mod = await import('@/lib/db/client');
-  const supabaseAdmin = (mod as any).supabaseAdmin ?? (mod as any).default;
-  const { data, error } = await supabaseAdmin
-    .from('lakehouse_read_flags')
-    .select('mode, scope_workspace_id, scope_dataset_id')
-    .eq('reader_id', readerId);
-  if (error) {
-    console.warn(
-      `[read-router] flag load failed for "${readerId}": ${error.message} — using registry default`,
-    );
-    return cached?.flags ?? [];
-  }
-  const flags = (data ?? []) as FlagRow[];
-  flagCache.set(readerId, { at: now, flags });
-  return flags;
-}
-
-/** Most specific scope wins: dataset > workspace > global > registry default. */
-function pickMode(
-  flags: FlagRow[],
-  datasetId: string,
-  workspaceId: string | null,
-  fallback: ReadMode,
-): ReadMode {
-  const ds = flags.find((f) => f.scope_dataset_id === datasetId);
-  if (ds) return ds.mode;
-  if (workspaceId) {
-    const ws = flags.find(
-      (f) => f.scope_dataset_id == null && f.scope_workspace_id === workspaceId,
-    );
-    if (ws) return ws.mode;
-  }
-  const global = flags.find(
-    (f) => f.scope_dataset_id == null && f.scope_workspace_id == null,
-  );
-  return global?.mode ?? fallback;
-}
+// Loader de flags con cache TTL — máquina compartida en port-registry.
+const defaultLoadFlags = makeFlagLoader<ReadMode>(
+  'lakehouse_read_flags',
+  'reader_id',
+  'read-router',
+);
 
 /**
  * Resolve the read source for a reader+dataset.
@@ -137,10 +92,10 @@ export async function resolveDatasetRowSource(
   opts: ResolveOpts = {},
   deps: RouterDeps = {},
 ): Promise<DatasetRowSource> {
-  const spec = READER_REGISTRY[readerId];
+  const spec = getReaderSpec(readerId);
   if (!spec) {
     throw new Error(
-      `[read-router] unknown readerId "${readerId}" — register it in lib/lakehouse/reader-flags.ts`,
+      `[read-router] unknown readerId "${readerId}" — register it in lib/lakehouse/port-registry.ts`,
     );
   }
 
@@ -149,7 +104,7 @@ export async function resolveDatasetRowSource(
   const freshness = opts.freshness ?? spec.freshness;
 
   const flags = await loadFlags(readerId);
-  const mode = pickMode(flags, datasetId, opts.workspaceId ?? null, spec.defaultMode);
+  const mode = pickPortMode(flags, datasetId, opts.workspaceId ?? null, spec.defaultMode);
 
   let source: 'postgres' | 'iceberg' = 'postgres';
   let caughtUp = false;

@@ -16,7 +16,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { supabaseAdmin } from '@/lib/db/client';
-import { WRITER_REGISTRY, rankSinkMode, type SinkMode } from '@/lib/lakehouse/writer-flags';
+import { WRITER_REGISTRY, rankSinkMode, type SinkMode } from '@/lib/lakehouse/port-registry';
 
 const MODES: SinkMode[] = ['pg', 'dual', 'iceberg_native'];
 

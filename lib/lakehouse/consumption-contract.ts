@@ -29,11 +29,11 @@
 
 // ── Vocabularios reusados del substrato (re-export para import único) ──────────
 export type { FilterOp, IcebergFilter, DistinctValue } from './read-client';
-export type { Freshness } from './reader-flags';
+export type { Freshness } from './port-registry';
 export type { DatasetTier } from '@/lib/datasets/tier';
 
 import type { IcebergFilter, DistinctValue } from './read-client';
-import type { Freshness } from './reader-flags';
+import type { Freshness } from './port-registry';
 import type { DatasetTier } from '@/lib/datasets/tier';
 
 // ── Versión del contrato de la puerta (congelado — A2) ──────────────────────────
@@ -79,16 +79,16 @@ export type ItemRef =
   | { workspaceId: string; nameOrId: string; namespace?: string; branchId?: string };
 
 // ── Quién consume (para gate de política/modo/frescura) ────────────────────────
-/** Los registries de reader (reader-flags) y writer (writer-flags) son namespaces
+/** Los registries de reader (port-registry) y writer (port-registry) son namespaces
  *  DISJUNTOS. Un puerto de solo-lectura da `readerId` (o `portId`); uno de
  *  solo-escritura da `writerId` (o `portId`); uno read+write da ambos. `portId` es
  *  la conveniencia cuando el mismo id sirve para su intención. */
 export interface Principal {
   /** Id por defecto para reader y writer cuando el puerto usa el mismo. */
   portId?: string;
-  /** Id del reader (reader-flags) — resuelve la fuente de lectura. Default: portId. */
+  /** Id del reader (port-registry) — resuelve la fuente de lectura. Default: portId. */
   readerId?: string;
-  /** Id del writer (writer-flags) — resuelve el sink. Default: portId. */
+  /** Id del writer (port-registry) — resuelve el sink. Default: portId. */
   writerId?: string;
   workspaceId?: string | null;
   userId?: string | null;

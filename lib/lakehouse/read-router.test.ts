@@ -1,7 +1,7 @@
 // lib/lakehouse/read-router.test.ts
 import { describe, it, expect } from 'vitest';
 import { resolveDatasetRowSource, type RouterDeps } from './read-router';
-import type { ReadMode } from './reader-flags';
+import type { ReadMode } from './port-registry';
 import type { IcebergFreshness } from './freshness';
 
 const DS = '00000000-0000-0000-0000-000000000001';

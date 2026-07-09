@@ -60,7 +60,7 @@ import { from as copyFrom } from 'pg-copy-streams';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
 import { ensurePrimaryKey, carryOverPrimaryKey } from '@/lib/schema/detectPrimaryKey';
 import { resolveDatasetRowSink, type DatasetRowSink } from '@/lib/lakehouse/write-router';
-import { writerIdForWriteMode } from '@/lib/lakehouse/writer-flags';
+import { writerIdForWriteMode } from '@/lib/lakehouse/port-registry';
 import { writeIcebergNativeSnapshot } from '@/lib/lakehouse/iceberg-native-write';
 
 // ============================================================================

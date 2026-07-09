@@ -180,7 +180,7 @@ export async function materialiseModelOutput(args: MaterialiseModelArgs): Promis
 
   // ── Stage 1 Fase 0 write seam — pipeline.output surface (model node) ──
   // The model output is a dataset_rows write; route it through the seam so it is
-  // flippable. maxMode='pg' (writer-flags.ts) keeps it on Postgres today.
+  // flippable. maxMode='pg' (port-registry.ts) keeps it on Postgres today.
   const sink = await resolveDatasetRowSink('pipeline.output', producedDatasetId, {
     workspaceId,
   });

@@ -1,7 +1,7 @@
 // lib/lakehouse/write-router.test.ts
 import { describe, it, expect } from 'vitest';
 import { resolveDatasetRowSink, type SinkRouterDeps } from './write-router';
-import type { SinkMode } from './writer-flags';
+import type { SinkMode } from './port-registry';
 
 const DS = '00000000-0000-0000-0000-000000000001';
 const DS2 = '00000000-0000-0000-0000-000000000002';

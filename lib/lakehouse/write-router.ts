@@ -16,7 +16,7 @@
 //     the source of truth. So iceberg_native is fail-LOUD, like iceberg_only on
 //     the read side.
 //
-// Modes (lib/lakehouse/writer-flags.ts):
+// Modes (lib/lakehouse/port-registry.ts):
 //   pg              → PostgresBackend, exactly as today.
 //   dual            → Postgres-authoritative. In P1 behaves as `pg` at the
 //                     writer (the async poller mirror already runs globally under
@@ -31,26 +31,23 @@
 // iceberg branch in production.
 
 import {
-  WRITER_REGISTRY,
+  getWriterSpec,
   clampSinkMode,
   rankSinkMode,
+  makeFlagLoader,
+  pickPortMode,
   type SinkMode,
-} from './writer-flags';
+  type FlagRow,
+} from './port-registry';
 
 export interface ResolveSinkOpts {
   /** Workspace scope for flag resolution (workspace-scoped overrides). */
   workspaceId?: string | null;
 }
 
-interface FlagRow {
-  mode: SinkMode;
-  scope_workspace_id: string | null;
-  scope_dataset_id: string | null;
-}
-
 /** Injectable seam for testing (default hits Supabase). */
 export interface SinkRouterDeps {
-  loadFlags?: (writerId: string) => Promise<FlagRow[]>;
+  loadFlags?: (writerId: string) => Promise<FlagRow<SinkMode>[]>;
 }
 
 export interface WriteExecutors<T> {
@@ -77,54 +74,12 @@ export interface DatasetRowSink {
   run<T>(executors: WriteExecutors<T>): Promise<T>;
 }
 
-// Flags change only by operational UPDATE, so a short TTL cache keeps the
-// per-write overhead near zero. A flip takes effect within the TTL.
-const FLAG_CACHE_TTL_MS = 10_000;
-const flagCache = new Map<string, { at: number; flags: FlagRow[] }>();
-
-async function defaultLoadFlags(writerId: string): Promise<FlagRow[]> {
-  const now = Date.now();
-  const cached = flagCache.get(writerId);
-  if (cached && now - cached.at < FLAG_CACHE_TTL_MS) return cached.flags;
-
-  // Lazy import so this module is unit-testable without Supabase env vars.
-  const mod = await import('@/lib/db/client');
-  const supabaseAdmin = (mod as any).supabaseAdmin ?? (mod as any).default;
-  const { data, error } = await supabaseAdmin
-    .from('lakehouse_write_flags')
-    .select('mode, scope_workspace_id, scope_dataset_id')
-    .eq('writer_id', writerId);
-  if (error) {
-    console.warn(
-      `[write-router] flag load failed for "${writerId}": ${error.message} — using registry default`,
-    );
-    return cached?.flags ?? [];
-  }
-  const flags = (data ?? []) as FlagRow[];
-  flagCache.set(writerId, { at: now, flags });
-  return flags;
-}
-
-/** Most specific scope wins: dataset > workspace > global > registry default. */
-function pickMode(
-  flags: FlagRow[],
-  datasetId: string,
-  workspaceId: string | null,
-  fallback: SinkMode,
-): SinkMode {
-  const ds = flags.find((f) => f.scope_dataset_id === datasetId);
-  if (ds) return ds.mode;
-  if (workspaceId) {
-    const ws = flags.find(
-      (f) => f.scope_dataset_id == null && f.scope_workspace_id === workspaceId,
-    );
-    if (ws) return ws.mode;
-  }
-  const global = flags.find(
-    (f) => f.scope_dataset_id == null && f.scope_workspace_id == null,
-  );
-  return global?.mode ?? fallback;
-}
+// Loader de flags con cache TTL — máquina compartida en port-registry.
+const defaultLoadFlags = makeFlagLoader<SinkMode>(
+  'lakehouse_write_flags',
+  'writer_id',
+  'write-router',
+);
 
 /**
  * Resolve the write sink for a writer+dataset.
@@ -142,16 +97,16 @@ export async function resolveDatasetRowSink(
   opts: ResolveSinkOpts = {},
   deps: SinkRouterDeps = {},
 ): Promise<DatasetRowSink> {
-  const spec = WRITER_REGISTRY[writerId];
+  const spec = getWriterSpec(writerId);
   if (!spec) {
     throw new Error(
-      `[write-router] unknown writerId "${writerId}" — register it in lib/lakehouse/writer-flags.ts`,
+      `[write-router] unknown writerId "${writerId}" — register it in lib/lakehouse/port-registry.ts`,
     );
   }
 
   const loadFlags = deps.loadFlags ?? defaultLoadFlags;
   const flags = await loadFlags(writerId);
-  const requestedMode = pickMode(
+  const requestedMode = pickPortMode(
     flags,
     datasetId,
     opts.workspaceId ?? null,
