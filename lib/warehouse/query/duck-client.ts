@@ -1,0 +1,143 @@
+// lib/warehouse/query/duck-client.ts
+//
+// Cliente Node de duck-server (el motor DuckDB del Warehouse). Firma un JWT de
+// workspace (HS256, DUCK_JWT_SECRET) por request, POSTea el SQL YA CUALIFICADO
+// (ver fqn.ts) a `/query`, y adapta el JSON tipado al envelope del SQL Editor.
+//
+// Tipos: duck-server devuelve columns:[{name,type,nullable}] con el tipo lógico
+// derivado del schema Arrow, y BIGINT/DECIMAL/binary serializados como string
+// (precisión). El OVERLAY semántico de los 12 JSON_ENCODED (Object/Map/Array/…)
+// se aplica aquí, contra `datasets.schema`, reusando iceberg-decode.ts — el
+// MISMO decodificador que read-client usa para NDJSON (no duplicar semántica).
+
+import jwt from 'jsonwebtoken';
+
+import { decodeIcebergRow, type SchemaColumn } from '../../types/iceberg-decode';
+
+export interface DuckColumn {
+  name: string;
+  /** Tipo lógico BASE_TYPE (Long/String/Double/Timestamp/…). */
+  type: string;
+  nullable: boolean;
+}
+
+export interface DuckQueryResult {
+  columns: DuckColumn[];
+  rows: Record<string, unknown>[];
+  rowCount: number;
+  totalRows: number;
+  truncated: boolean;
+}
+
+export interface DuckErrorInfo {
+  status: number;
+  message: string;
+  errorType?: string;
+  line?: number | null;
+  detail?: string;
+}
+
+/** Falla estructurada de duck-server (para el marker Monaco del editor). */
+export class DuckQueryError extends Error {
+  constructor(public readonly info: DuckErrorInfo) {
+    super(info.message);
+    this.name = 'DuckQueryError';
+  }
+}
+
+const duckUrl = (): string => (process.env.DUCK_SERVER_URL ?? '').replace(/\/$/, '');
+const jwtSecret = (): string => process.env.DUCK_JWT_SECRET ?? '';
+const JWT_TTL_SECONDS = 120;
+
+/** Firma el JWT de workspace que duck-server valida (require_principal). Vacío
+ *  si no hay secreto (dev/red privada abierta). */
+export function signWorkspaceToken(workspaceId: string, subject?: string): string {
+  const secret = jwtSecret();
+  if (!secret) return '';
+  return jwt.sign(
+    { workspace_id: workspaceId, sub: subject ?? '' },
+    secret,
+    { algorithm: 'HS256', expiresIn: JWT_TTL_SECONDS },
+  );
+}
+
+export interface DuckQueryOpts {
+  /** SQL YA CUALIFICADO (FROM lake.<ns>.ds_<id>). El caller pre-cualifica. */
+  sql: string;
+  workspaceId: string;
+  subject?: string;
+  maxRows?: number;
+  /** `datasets.schema` para decodificar los 12 tipos complejos (JSON→objeto). */
+  overlaySchema?: SchemaColumn[];
+  /** Abre DML (F4). Default false → duck-server rechaza no-lectura. */
+  allowWrites?: boolean;
+  signal?: AbortSignal;
+}
+
+/** Ejecuta una query en duck-server y devuelve filas tipadas + decodificadas. */
+export async function duckQuery(opts: DuckQueryOpts): Promise<DuckQueryResult> {
+  const url = duckUrl();
+  if (!url) throw new Error('DUCK_SERVER_URL no configurada');
+
+  const token = signWorkspaceToken(opts.workspaceId, opts.subject);
+  const res = await fetch(`${url}/query`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({
+      sql: opts.sql,
+      format: 'json',
+      max_rows: opts.maxRows,
+      allow_writes: opts.allowWrites ?? false,
+    }),
+    signal: opts.signal,
+  });
+
+  if (!res.ok) {
+    let detail: unknown;
+    try {
+      detail = ((await res.json()) as { detail?: unknown }).detail;
+    } catch {
+      /* respuesta no-JSON */
+    }
+    throw new DuckQueryError(toErrorInfo(detail, res.status));
+  }
+
+  const body = (await res.json()) as {
+    columns: DuckColumn[];
+    rows: Record<string, unknown>[];
+    row_count: number;
+    total_rows: number;
+    truncated: boolean;
+  };
+
+  let rows = body.rows;
+  if (opts.overlaySchema && opts.overlaySchema.length > 0) {
+    const schema = opts.overlaySchema;
+    rows = rows.map((r) => decodeIcebergRow(r, schema));
+  }
+
+  return {
+    columns: body.columns,
+    rows,
+    rowCount: body.row_count,
+    totalRows: body.total_rows,
+    truncated: body.truncated,
+  };
+}
+
+function toErrorInfo(detail: unknown, status: number): DuckErrorInfo {
+  if (detail && typeof detail === 'object') {
+    const d = detail as Record<string, unknown>;
+    return {
+      status,
+      message: typeof d.message === 'string' ? d.message : `duck-server ${status}`,
+      errorType: typeof d.error_type === 'string' ? d.error_type : undefined,
+      line: typeof d.line === 'number' ? d.line : null,
+      detail: typeof d.detail === 'string' ? d.detail : undefined,
+    };
+  }
+  return { status, message: typeof detail === 'string' ? detail : `duck-server ${status}` };
+}

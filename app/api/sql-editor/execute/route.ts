@@ -43,6 +43,9 @@ import { resolveSqlSource, hydratedFrom, type SqlSourcePlan } from '@/lib/lakeho
 import { qualifiedName, datasetCoordinate } from '@/lib/warehouse/qualified-name';
 import { tierFromName, tierOrNull, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
 import { rewriteDialect } from '@/lib/warehouse/query/dialect';
+import { datasetFqn } from '@/lib/warehouse/query/fqn';
+import { runReadShadow } from '@/lib/warehouse/query/shadow';
+import type { DuckRef } from '@/lib/warehouse/query/pre-qualify';
 
 // ============================================================================
 // CONFIG
@@ -63,6 +66,9 @@ interface DatasetCatalogEntry {
   /** Presente sii la entrada es una VISTA (objeto del catálogo) — su SELECT
    *  almacenada. El motor la expande a una CTE en vez de hidratar filas. */
   viewSql?: string;
+  /** F1.1 — coordenada física para pre-cualificar hacia duck-server. */
+  iceberg_namespace?: string | null;
+  workspace_id?: string | null;
 }
 
 // ============================================================================
@@ -319,7 +325,7 @@ function jsonbCast(colType: string): string {
 async function buildCatalog(userId: string): Promise<Map<string, DatasetCatalogEntry>> {
   const { data, error } = await supabaseAdmin
     .from('datasets')
-    .select('id, name, display_name, schema, schema_id, view_definition, schemas(name, catalogs(name))')
+    .select('id, name, display_name, schema, schema_id, iceberg_namespace, workspace_id, view_definition, schemas(name, catalogs(name))')
     .eq('created_by', userId)
     .order('updated_at', { ascending: false })
     .limit(500);
@@ -334,6 +340,8 @@ async function buildCatalog(userId: string): Promise<Map<string, DatasetCatalogE
       name: ds.name,
       display_name: ds.display_name || ds.name,
       schema: (ds.schema || []) as any[],
+      iceberg_namespace: (ds as any).iceberg_namespace ?? null,
+      workspace_id: (ds as any).workspace_id ?? null,
       ...(ds.view_definition ? { viewSql: ds.view_definition as string } : {}),
     };
     catalog.set(ds.name.toLowerCase(), entry);
@@ -1216,6 +1224,26 @@ export async function POST(request: NextRequest) {
     try {
       const { rows } = await executeReadOnlyQuery(withExplain(translatedSql), params);
       const execTime = Date.now() - start;
+
+      // F1.1 read-shadow (INERTE salvo SQL_EDITOR_DUCK_SHADOW=1): ejecuta el
+      // mismo SELECT en duck-server (pre-cualificado) y diffea vs PG, logueando
+      // la divergencia SIN afectar la respuesta. Gatea el flip F3. Skip vistas
+      // (aún no pre-cualificables) y try/catch total (nunca rompe el editor).
+      if (process.env.SQL_EDITOR_DUCK_SHADOW === '1') {
+        const refs: DuckRef[] = [];
+        let wsId: string | null = null;
+        let hasView = false;
+        for (const t of tableNames) {
+          const ds = catalog.get(t.toLowerCase());
+          if (!ds) continue;
+          if (ds.viewSql) { hasView = true; break; }
+          refs.push({ token: t, fqn: datasetFqn('lake', ds.iceberg_namespace ?? null, ds.id), schema: ds.schema });
+          wsId = wsId ?? ds.workspace_id ?? null;
+        }
+        if (!hasView) {
+          await runReadShadow({ selectBody, refs, workspaceId: wsId, pgRows: rows, maxRows: limit }).catch(() => {});
+        }
+      }
 
       return NextResponse.json({
         success: true,
