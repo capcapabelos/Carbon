@@ -131,8 +131,9 @@ prod y se hace último, ya con la coordenada autoritativa.
   + re-backfill + guarda fail-loud + FK `ON DELETE RESTRICT` + `schema_id SET NOT NULL`.
   Verificado sin regresión: `datasets.workspace_id` es NO ACTION (borrar workspace ya exige
   borrar datasets antes → el RESTRICT nunca choca con el cascade), y no hay path de borrado
-  directo de schema. Idempotente; rollback en la cabecera. **Pendiente:** aplicar por el
-  pipeline de migraciones (canary), no aplicado a prod.
+  directo de schema. Idempotente; rollback en la cabecera. **✅ APLICADO a prod
+  (2026-07-08)** — prod tenía 0 `schema_id` NULL → aplicó limpio; verificado post-apply
+  (`attnotnull=true`).
 - **D4 ✅ escrito** — `supabase/migrations/20261247_warehouse_volumes.sql`: introduce la tabla
   `volumes` (átomo Volume) bajo Schema — slug identifier-safe (trigger + `warehouse_slugify`),
   unicidad `(schema_id, lower(name))` y `(schema_id, slug)`, RLS por workspace, FK `schema_id`
@@ -143,12 +144,20 @@ prod y se hace último, ya con la coordenada autoritativa.
   - **D6a ✅ escrito** — `supabase/migrations/20261248_warehouse_coordinate_namespace.sql`:
     guarda cross-átomo `Volume ↔ Table/View` (trigger en `volumes`) + auditoría no-bloqueante
     de colisiones de `datasets` (cuantifica D6b). Lado datasets→volume diferido a D4-b.
-  - **D6b ⏳ diferido (requiere decisión)** — unicidad GLOBAL de `datasets` (Table ∪ View):
-    exige **dedup de los nombres ad-hoc duplicados** + **política de nombres única al crear**
-    (pipeline outputs). No se fuerza sin esa decisión para no romper datos/flujos vivos.
+  - **D6b ✅ HECHO + APLICADO a prod (2026-07-08)** — `supabase/migrations/20261250_datasets_coordinate_unique.sql`:
+    (1) **dedup** de las 23 filas ad-hoc duplicadas (`credential_id NULL`; conserva la más
+    antigua por grupo, sufija el resto con fragmento del `id` — la clave estable `datasetId`
+    no se toca); (2) **política de nombre en la capa de datos** — trigger `datasets_name_unique`
+    (BEFORE INSERT/UPDATE, corre tras `datasets_derive_schema`) que resuelve una colisión al
+    próximo `base (N)` libre en la coordenada → **una puerta**, cubre las ~10 rutas de INSERT
+    sin tocarlas; (3) índice `UNIQUE datasets_coordinate_unique (workspace_id, schema_id,
+    lower(name))` (backstop del invariante); (4) drop de los parciales subsumidos
+    (`idx_datasets_source_coordinate`, `datasets_view_coordinate_unique`). Medido: 7 grupos → 0.
+    Trigger verificado end-to-end (colisión forzada → `… (2)`, rollback).
 
-> **Nota a la invariante 1 (§4):** la unicidad de coordenada global es el *objetivo*; hoy es
-> parcial (source-fed + vistas + guarda cross-átomo). D6b la completa tras el dedup.
+> **Nota a la invariante 1 (§4):** ✅ la unicidad de coordenada global (Table ∪ View) está
+> **completa y aplicada** (índice `datasets_coordinate_unique` + trigger de nombre). El lado
+> `datasets↔volume` de la guarda llega con D4-b (cuando se poblen `volumes`).
 - **D3 → partido** (`iceberg_namespace` SÍ se consume en el hot path: facade `item-consumption.ts:162`,
   writer `iceberg-native-write.ts:133` — cambiarlo sin re-catalogar rompe reads/writes):
   - **D3.0 ✅ hecho** — resolución **resiliente** en el ml-runner (`resolve_existing_identifier`
