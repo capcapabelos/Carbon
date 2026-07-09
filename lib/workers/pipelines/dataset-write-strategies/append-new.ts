@@ -133,18 +133,25 @@ export function computeReplaceSql(ctx: WriteContext): { sql: string; params: unk
   const { sourceDatasetId, sourceTable, upstreamSchema, output } = ctx;
   const sourceProjections = upstreamSchema.map((c) => sourceProjection(c)).join(',\n    ');
   const outputProjections = buildOutputProjection(upstreamSchema, output);
+  // 2d.3 B4: narra el compute a la ventana delta `(low,high]` (incremental) — mirror
+  // de `apply`; bounds $2/$3. El anti-join contra los PKs del target (buildAppendNewFilter)
+  // se aplica DESPUÉS sobre las filas de la ventana → solo se appendean las de PK nuevo.
+  const sourceDeltaSql = ctx.sourceDelta ? `\n    AND ${deltaPredicate('$1', '$2', '$3')}` : '';
   const sql =
     `WITH __source__ AS (\n` +
     `  SELECT\n    ${sourceProjections}\n` +
     `  FROM ${sourceTable}\n` +
-    `  WHERE dataset_id = $1\n` +
+    `  WHERE dataset_id = $1${sourceDeltaSql}\n` +
     `),\n` +
     `__final__ AS (\n` +
     `  SELECT\n    ${outputProjections}\n` +
     `  FROM __source__\n` +
     `)\n` +
     `SELECT to_jsonb(__final__.*) AS data FROM __final__`;
-  return { sql, params: [sourceDatasetId] };
+  return {
+    sql,
+    params: ctx.sourceDelta ? [sourceDatasetId, ctx.sourceDelta.low, ctx.sourceDelta.high] : [sourceDatasetId],
+  };
 }
 
 // 2d.3 B3: a native re-deploy anti-joins the compute against the target's existing

@@ -375,12 +375,14 @@ export async function materialiseDatasetOutput(
   const writeResult = await sink.run<WriteResult>({
     postgres: () => strategy.apply(strategyCtx),
     iceberg: async (): Promise<WriteResult> => {
-      if (sourceDelta) {
-        throw new Error(
-          '[pipeline.output] native delta write not supported yet (full-rebuild-first) — ' +
-            'pin this dataset to pg or re-deploy in snapshot mode.',
-        );
-      }
+      // 2d.3 B4: el delta nativo (opción A) — el compute narra su source a la ventana
+      // `(low,high]` (computeReplaceSql delta-aware, vía strategyCtx.sourceDelta) y el
+      // dispatch de re-deploy lo aplica (upsert/append/append_new). `windowAllowsDelta`
+      // garantiza que ningún SNAPSHOT entra en la ventana → el delta es aditivo → seguro.
+      // ASUNCIÓN (TODO Fase 5): el read de la ventana sigue en dataset_rows (el ledger es
+      // PG; source-resolver fuerza PG para delta) → correcto mientras el SOURCE no se
+      // drene; al drenar hará falta el read nativo de la ventana (Iceberg incremental
+      // scan) o Karma. Ver docs/architecture/2d3-b4-delta-native.md.
       const compute = strategy.computeReplaceSql?.(strategyCtx);
       if (!compute) {
         throw new Error(

@@ -24,6 +24,7 @@ import supabaseAdmin from '../../lib/db/client';
 import { workerDb } from '../../lib/db/worker-pool';
 import { createDatasetArtifact } from '../../lib/workers/pipelines/dataset-output-materialiser';
 import { writeOutputToTrident, buildAppendNewFilter } from '../../lib/pipelines/native-output-write';
+import { deltaPredicate } from '../../lib/pipelines/incremental';
 import { loadItemForConsumption } from '../../lib/lakehouse/item-consumption';
 import { resolveDatasetRowSink } from '../../lib/lakehouse/write-router';
 import { icebergFreshness } from '../../lib/lakehouse/freshness';
@@ -95,6 +96,7 @@ async function main() {
   let sourceId = ''; let sourceFile = '';
   let outId = ''; let outFile = '';       // el output PINNED (canary → Iceberg)
   let ctrlId = ''; let ctrlFile = '';     // el output CONTROL (sin flag → PG-sink → throw)
+  let deltaOutId = ''; let deltaFile = ''; // el output de DELTA (B4)
 
   try {
     // ── SETUP ───────────────────────────────────────────────────────────────────
@@ -336,18 +338,69 @@ async function main() {
     assert(afterNew.rows.some((r) => r.name === 'IVAN') && afterNew.rows.some((r) => r.name === 'JUDY'),
       'append_new: las filas nuevas (IVAN, JUDY) presentes');
 
-    console.log('\n\x1b[32m========== CANARY 2d.2+2d.3 ✓ — pipeline.output NATIVO E2E (default-safe + flip + replace + control-plane + paridad + TIER B upsert/append/append_new) ==========\x1b[0m');
+    // ── 5d. B4 · DELTA nativo (opción A): la ventana `(low,high]` del ledger PG narra el
+    // compute → solo las filas de la 2ª txn del source entran al output nativo. ──
+    step('5d. B4 · delta nativo — la ventana del ledger PG narra el compute');
+    // 2ª txn en el source (committed_at posterior) con 2 filas nuevas (ids 11,12).
+    const { data: srcTxn1 } = await supabaseAdmin
+      .from('dataset_transactions').select('committed_at').eq('id', srcTxn.id).maybeSingle();
+    const low = srcTxn1!.committed_at as string;
+    const high = new Date(Date.now() + 60_000).toISOString();
+    const { data: srcTxn2 } = await supabaseAdmin
+      .from('dataset_transactions')
+      .insert({ dataset_id: sourceId, type: 'APPEND', status: 'committed', row_count: 2, committed_at: high })
+      .select('id').single();
+    await workerDb.withClient(async (c) => {
+      const deltaRows = [{ id: 11, name: 'ken', score: 11.5 }, { id: 12, name: 'liz', score: 12.5 }];
+      for (let i = 0; i < deltaRows.length; i++) {
+        await c.query(`INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data) VALUES ($1, $2, $3, $4)`,
+          [sourceId, srcTxn2!.id, SOURCE_ROWS.length + i, JSON.stringify(deltaRows[i])]);
+      }
+    });
+    // Output de delta: fresco, pinneado a iceberg_native en main.test.
+    const dOut = await workerDb.withClient((c) => createDatasetArtifact(c, {
+      workspaceId: ws.id, projectId: proj.id, createdBy: 'po-canary', parentId: null,
+      name: `__po_canary_delta_${stamp}`, service: 'po_canary', schema: OUT_SCHEMA as any,
+      metadata: { source: 'po_canary_delta' },
+    }));
+    deltaOutId = dOut.datasetId; deltaFile = dOut.fileId;
+    await supabaseAdmin.from('datasets').update({ iceberg_namespace: TEST_NAMESPACE }).eq('id', deltaOutId);
+    await supabaseAdmin.from('lakehouse_write_flags').insert({
+      writer_id: 'pipeline.output', mode: 'iceberg_native', scope_workspace_id: null,
+      scope_dataset_id: deltaOutId, note: `2d.3 B4 canary ${stamp}`, updated_by: 'po-canary',
+    });
+    // Compute delta: proyección + el `deltaPredicate` del ledger (bounds $2/$3) → SOLO la
+    // ventana (srcTxn2 = ids 11,12), no las 5 de srcTxn1. Es lo que hace computeReplaceSql
+    // delta-aware con sourceDelta (aquí a mano para ejercer la ventana E2E).
+    const deltaSql = `SELECT jsonb_build_object('id',(data->>'id')::int,'name',upper(data->>'name'),'score',(data->>'score')::float8) AS data
+      FROM dataset_rows WHERE dataset_id = $1 AND ${deltaPredicate('$1', '$2', '$3')}`;
+    const deltaWritten = await workerDb.withClient((c) => writeOutputToTrident(c, {
+      datasetId: deltaOutId, workspaceId: ws.id, columns: OUT_SCHEMA, writeMode: 'replace',
+      computeSql: deltaSql, params: [sourceId, low, high], sourceRefs: [{ datasetId: sourceId }],
+    }));
+    info(`delta CommitResult.rows = ${deltaWritten}`);
+    const dH = await loadItemForConsumption({ datasetId: deltaOutId }, 'read', { readerId: 'dataspace.preview', workspaceId: ws.id });
+    const afterDelta = await dH.read({ limit: 100 });
+    const dIds = afterDelta.rows.map((r) => Number(r.id)).sort((a, b) => a - b);
+    console.log('    output delta (ids):', JSON.stringify(dIds));
+    assert(afterDelta.rows.length === 2, `DELTA OK — solo la ventana (srcTxn2) entró → 2 filas (fue ${afterDelta.rows.length})`);
+    assert(dIds.join(',') === '11,12', `delta: exactamente {11,12}; las 5 de srcTxn1 NO entraron (fue {${dIds.join(',')}})`);
+    assert(afterDelta.rows.some((r) => r.name === 'KEN') && afterDelta.rows.some((r) => r.name === 'LIZ'),
+      'delta: filas de la ventana (KEN, LIZ) presentes y uppercased');
+
+    console.log('\n\x1b[32m========== CANARY 2d.2+2d.3 ✓ — pipeline.output NATIVO E2E (default-safe + flip + replace + control-plane + paridad + TIER B upsert/append/append_new/delta) ==========\x1b[0m');
   } finally {
     // ── LIMPIEZA ─────────────────────────────────────────────────────────────────
     step('Limpieza');
-    await supabaseAdmin.from('lakehouse_write_flags').delete().eq('scope_dataset_id', outId).eq('writer_id', 'pipeline.output');
-    for (const id of [sourceId, outId, ctrlId]) {
+    const flagIds = [outId, deltaOutId].filter(Boolean);
+    if (flagIds.length) await supabaseAdmin.from('lakehouse_write_flags').delete().in('scope_dataset_id', flagIds).eq('writer_id', 'pipeline.output');
+    for (const id of [sourceId, outId, ctrlId, deltaOutId]) {
       if (!id) continue;
       await supabaseAdmin.from('dataset_rows').delete().eq('dataset_id', id);
       await supabaseAdmin.from('iceberg_sync_log').delete().eq('dataset_id', id);
       await supabaseAdmin.from('dataset_transactions').delete().eq('dataset_id', id);
     }
-    for (const [id, file] of [[sourceId, sourceFile], [outId, outFile], [ctrlId, ctrlFile]] as const) {
+    for (const [id, file] of [[sourceId, sourceFile], [outId, outFile], [ctrlId, ctrlFile], [deltaOutId, deltaFile]] as const) {
       if (id) await supabaseAdmin.from('datasets').delete().eq('id', id);
       if (file) await supabaseAdmin.from('project_files').delete().eq('id', file);
     }

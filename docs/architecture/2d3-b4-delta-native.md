@@ -3,6 +3,8 @@
 > **Entregable de approach (2026-07-09).** El caso B4 de [2d3-tier-b-approach.md](2d3-tier-b-approach.md): un pipeline **incremental** (`readMode=incremental`) cuyo OUTPUT es nativo. Hoy el brazo iceberg del deploy **lanza** `native delta write not supported (full-rebuild-first)` → todo output incremental cae a PG. Grounded en `lib/pipelines/incremental.ts`, `source-resolver.ts`, las estrategias, y el dispatch B1/B2/B3 ya cerrado.
 >
 > **Tesis del doc:** B4 es **más pequeño de lo que parece en código** pero merece el espectro completo porque el delta tiene una asimetría real — la VENTANA es un concepto del ledger PG, la APLICACIÓN ya es nativa. Separar los dos ejes es todo el diseño.
+>
+> **✅ IMPLEMENTADO (opción A, 2026-07-09) — canary §5d verde E2E.** `computeReplaceSql` delta-aware en las 3 estrategias (`snapshot-replace`/`append-always`/`append-new`: `AND ${deltaPredicate('$1','$2','$3')}` cuando `ctx.sourceDelta`) + throw del brazo iceberg retirado. El dispatch de re-deploy aplica la ventana (upsert/append/append_new). Verificado: source en 2 txns, la ventana `(srcTxn1, srcTxn2]` deja entrar SOLO la 2ª txn al output nativo. Asunción `dataset_rows`-no-drenado documentada como `TODO(Fase 5)` (§5), guard NO añadido (sería conservador en la ventana canary).
 
 ---
 

@@ -8,7 +8,8 @@
 > - **probe #0:** first-vs-re-deploy por el **oráculo de frescura** (`icebergFreshness.hasSucceededSnapshot`, ya NO lee `dataset_rows` → materialiser a 0 accesos crudos).
 > - **B1/B2:** `WriteStrategy.nativeReplayMode` (`snapshot_replace`/`default`→`upsert`, `append_always`→`append`); ml-runner mergea server-side, sin target-read.
 > - **B3 `append_new`:** `WriteStrategy.nativeAppendNew` + `buildAppendNewFilter` (native-output-write.ts) — **anti-join client-side leyendo los PKs del target POR LA FACADE** (`handle.stream({columns:[pk]})`, set acotado al cap) + `rowFilter` en `writeOutputToTrident` → `append` solo los nuevos. Opción (A) del §3 elegida.
-> - **Verificado E2E** (canary §5a/b/c): upsert (merge por PK, `row_count`=total post-merge) + append (acumula) + append_new (6/8 existentes saltados, 9/10 añadidos, sin duplicar PK). **RESTA:** B4 delta nativo, B5 model-node (§4/§5 abajo).
+> - **B4 `delta nativo` (opción A):** `computeReplaceSql` delta-aware en las 3 estrategias (añade `AND ${deltaPredicate('$1','$2','$3')}` cuando `ctx.sourceDelta`, mirror de `apply`) + quitar el throw del brazo iceberg. El dispatch de re-deploy (upsert/append/append_new) aplica la ventana; `windowAllowsDelta` garantiza que es aditiva. Asunción documentada (`TODO Fase 5`): el read de la ventana sigue en `dataset_rows` (ledger PG). Ver [2d3-b4-delta-native.md](2d3-b4-delta-native.md).
+> - **Verificado E2E** (canary §5a/b/c/d): upsert + append + append_new + **delta** (ventana del ledger PG narra el compute → solo la 2ª txn del source entra, no la 1ª). **RESTA:** B5 model-node (§5 abajo).
 
 ---
 
@@ -21,7 +22,7 @@ Del gate en `dataset-output-materialiser.ts` (brazo `iceberg:` de `sink.run`) y 
 | ~~B1~~ ✅ | **`snapshot_replace` re-deploy** | ~~`hasPriorRows`~~ → `upsert` nativo | ✅ merge-por-PK preservante (ml-runner `upsert`) |
 | ~~B2~~ ✅ | **`append_always` re-deploy** | ~~`hasPriorRows`~~ → `append` nativo | ✅ append acumulativo (ml-runner `append`) |
 | ~~B3~~ ✅ | **`append_new`** | ~~sin `computeReplaceSql`~~ → anti-join + `append` | ✅ anti-join client-side (PKs del target por facade) + append |
-| B4 | **delta nativo** (`sourceDelta`) | `throw 'full-rebuild-first'` | aplicar la ventana `(low,high]` al compute nativo |
+| ~~B4~~ ✅ | **delta nativo** (`sourceDelta`) | ~~throw~~ → compute delta-aware + dispatch | ✅ opción A (read ventana=PG, write=re-deploy dispatch); asunción `dataset_rows`-no-drenado (`TODO Fase 5`) |
 | B5 | **model-node** (2 `sink.run`) | fail-loud en ambos | write nativo con correlación `__source_row_key` |
 
 **El probe del gate es el bug latente #0.** El gate decide first-deploy vs Tier-B con:

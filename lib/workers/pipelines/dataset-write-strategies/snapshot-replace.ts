@@ -198,11 +198,16 @@ export function computeReplaceSql(ctx: WriteContext): { sql: string; params: unk
   const sourceProjections = upstreamSchema.map((c) => sourceProjection(c)).join(',\n    ');
   const outputProjections = buildOutputProjection(upstreamSchema, output);
   const pkIdents = pkIdentList(pkCols);
+  // 2d.3 B4: narra el compute a la ventana delta `(low,high]` cuando el build es
+  // incremental (mirror de `apply`; aquí los bounds son $2/$3 porque el compute solo
+  // lleva [source] de prefijo). El write mode del re-deploy (upsert) mergea las filas
+  // de la ventana por PK — el delta es aditivo (garantía windowAllowsDelta).
+  const sourceDeltaSql = ctx.sourceDelta ? `\n    AND ${deltaPredicate('$1', '$2', '$3')}` : '';
   const sql =
     `WITH __source__ AS (\n` +
     `  SELECT\n    row_index AS "__src_row_index__",\n    ${sourceProjections}\n` +
     `  FROM ${sourceTable}\n` +
-    `  WHERE dataset_id = $1\n` +
+    `  WHERE dataset_id = $1${sourceDeltaSql}\n` +
     `),\n` +
     `__final__ AS (\n` +
     `  SELECT\n    "__src_row_index__",\n    ${outputProjections}\n` +
@@ -214,7 +219,10 @@ export function computeReplaceSql(ctx: WriteContext): { sql: string; params: unk
     `  ORDER BY ${pkIdents}, "__src_row_index__" DESC\n` +
     `)\n` +
     `SELECT (to_jsonb(__new_deduped__.*) - '__src_row_index__') AS data FROM __new_deduped__`;
-  return { sql, params: [sourceDatasetId] };
+  return {
+    sql,
+    params: ctx.sourceDelta ? [sourceDatasetId, ctx.sourceDelta.low, ctx.sourceDelta.high] : [sourceDatasetId],
+  };
 }
 
 // 2d.3: a native re-deploy merges by PK (update matched + insert new + keep the
