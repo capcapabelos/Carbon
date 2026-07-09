@@ -1,0 +1,95 @@
+# SQL Editor → DuckDB: retiro del shim legacy + DML tipado e2e
+
+> **Plan de migración (2026-07-09).** Síntesis de un workflow de 8 lectores sobre el subsistema SQL Editor. Objetivo del owner: **retirar por completo la escritura/lectura legacy del SQL Editor y adoptar DuckDB (duck-server, vivo en `duck-production-ef4a.up.railway.app`) en todo su espectro — escrituras sólidas sobre el Warehouse, SQL sólido y TIPADO, verificado E2E.** Cruzar con: [duckdbengine.md](duckdbengine.md) · [compute-integration.md](compute-integration.md) (Junction). Memoria: [[duckdb-engine-decision]], [[warehouse-sql-query]], [[facade-contract-review]].
+
+## 0 · El diagnóstico (una línea)
+Hoy el SQL Editor **no tiene motor**: el modo `internal` traduce Spark→Postgres por regex (`dialect.ts`) y ejecuta un CTE sobre `dataset_rows.data` **JSONB** (`translateQuery`/`baseCteString`/`jsonbCast`), sirviendo un `information_schema`/SHOW/DESCRIBE **falsos** sintetizados desde la tabla PG `datasets`. **El Warehouse real (Iceberg/R2/Lakekeeper) nunca se toca**, y el **tipo se pierde por el cable** (la respuesta son filas sin schema; el frontend re-infiere por `Object.keys(rows[0])`). duck-server ya lee Iceberg real vía Arrow, pero es un ejecutor delgado (sin tipos-en-JSON, sin errores estructurados, sin resolución de nombre lógico, sin identidad/workspace, guard read-only).
+
+## 1 · Arquitectura objetivo
+```
+SqlEditorTab / SqlConsoleDock
+      │  POST /api/sql-editor/execute   (la route CONSERVA su rol de puerta PDP/PEP + emisor del envelope)
+      ▼
+  clasificador (resuelve/valida — fase durable)
+      │
+      ▼
+  JUNCTION (lib/compute/gateway.ts — semilla = la facade loadItemForConsumption)
+      │
+      ▼
+  duck-server  POST /query  (Arrow IPC TIPADO)
+      │
+      ▼
+  Lakekeeper (Iceberg REST)  →  R2
+```
+- **La route deja de ser motor**; sigue siendo la puerta (gobernanza) y el traductor del envelope `{success,data,totalRows,executionTimeMs,columns[],...}`.
+- **Lectura:** la route resuelve el nombre lógico → coordenada física (`iceberg_namespace` desde `datasets.schema_id`), DuckDB scanea Iceberg y devuelve Arrow con schema; la route decodifica Arrow→filas + `columns:[{name,type}]`.
+- **Metadata:** `information_schema`/SHOW/DESCRIBE del catálogo REAL vía `duckdb_tables()`/`duckdb_columns()` (el catálogo REST **no** expone `information_schema` — duck-server shimea su FORMA). Tier (`datasets.tier`) y DESCRIBE HISTORY (`dataset_transactions`) siguen PG-sourced y se fusionan.
+- **Escritura:** el gate read-only se **abre solo para DML ruteado por la puerta**, ejecutado por duck-server **envuelto en `withNativeControlPlane`** (ledger `dataset_transactions` → DML → commit ledger + `iceberg_sync_log` + stats de `datasets`). Gobernanza (RLS/workspace/purpose) enforced aguas arriba, **nunca** en un path directo UI→duck-server.
+
+## 2 · Fases (inert-first: shadow → flip → retire)
+
+| Fase | Meta | Riesgo clave |
+|---|---|---|
+| **F1.0 · Contrato duck-server + cliente Node** (inerte) | Dar a duck-server lo que el editor necesita ANTES de enrutar tráfico: **columnas tipadas**, **errores estructurados**, **resolución de nombre**, **claim de workspace**. + `lib/warehouse/query/duck-client.ts` (fetch Arrow). Cero cambio observable. | Claim de workspace no firmado = **IDOR** (Bearer compartido, sin identidad de caller). |
+| **F1.1 · Read-shadow + harness diferencial** | Cablear el SELECT internal a duck-server **EN SOMBRA** (ejecuta ambos, sirve PG, diffea) + construir la red de paridad **que hoy NO existe**. Extraer helpers durables de `route.ts` a `classify.ts`/`catalog.ts` para testear. | Sin harness el flip va a ciegas sobre divergencias Spark↔DuckDB. |
+| **F2 · information_schema / SHOW / DESCRIBE reales** | Servir el catálogo desde DuckDB/Lakekeeper (arregla `character_maximum_length` de raíz); fusionar lo que solo vive en PG (tier, history). | El catálogo REST no expone `information_schema`; tipos Iceberg pueden dar `NULL` en precision. |
+| **F3 · Flip read + tipado + retiro del shim** | DuckDB autoritativo en lecturas; respuesta con tipos reales; **borrar** `dialect.ts` + translator JSONB + info_schema sintetizado. | El tipado depende del path Arrow; retirar sin paridad completa rompe queries. |
+| **F4 · DML gobernado (la bestia)** | Abrir el gate para DML por la puerta; reconciliar con el write-terrain Tier B; read-your-writes. | **Split-brain** ledger↔commit-Iceberg; CTAS huérfano; pérdida de tier/lineage. |
+| **F5 · Junction formal + retiro del stub PG** | El editor deja de tener lógica de motor; llama a Junction; se elimina el WRITE legacy (`item-consumption.ts:605-611` THROW). | Consolidar sin contrato Junction claro reintroduce doble fuente de verdad. |
+
+## 3 · Retire list (lo que se elimina, con refs)
+- **`lib/warehouse/query/dialect.ts`** — archivo entero (Spark→PG). Y su call-sites en `route.ts:45,488,869,1157,1192`.
+- **`lib/warehouse/query/dialect.test.ts`** — entero (pinnea salida PG de un módulo que se borra; NO portar).
+- **`route.ts:843-897`** `translateQuery` · **`:905-927`** `baseCteString` (el core del shim: `data->>'col'::cast FROM dataset_rows`) · **`:299-310`** `jsonbCast`.
+- **`route.ts:77-105`** `extractTableNames` + **`:113-118`** `rewriteDottedFromRefs` + **`:137-146`** `mergeWithCtes` (munging regex).
+- **`route.ts:1155-1177`** rama `information_schema` + **`:813-831`** `buildInfoSchemaRows` (las 8 columnas fijas → bug `character_maximum_length`).
+- **`route.ts:175-182`** `extractExplainPrefix` (DuckDB tiene su EXPLAIN).
+- **`route.ts:151-166`** `isReadOnly` + **`:1135-1140`** — **NO se borra: se ABRE en F4** para DML gobernado.
+- **`lib/lakehouse/sql-source-hydration.ts`** — rama hidratada inline-jsonb (la facade como puerta sobrevive; la materialización a jsonb no).
+- **`item-consumption.ts:605-611`** — el THROW del PG-sink en `write()` (WRITE legacy del Paso 6) → ruta compute/Junction.
+- **UI:** `SqlEditorTab.tsx:40-56 inferColumnType` + `:641 Object.keys` y `SqlConsoleDock.tsx:166` → degradan a fallback tras `data.columns` tipadas.
+
+## 4 · Plan de tipado (el "SQL tipado")
+Cadena canónica **sin vocabulario paralelo** — todo desemboca en el mismo set BASE_TYPE:
+1. **Inverso Arrow→BASE_TYPE:** crear `arrowTypeToBaseType(field)` **co-ubicado en `lib/types/iceberg-types.ts`** junto a `BASE_TYPE_TO_ICEBERG`, para que los dos sentidos no diverjan. Consistente con `arrow_type_for_iceberg` (ml-runner `types.py`) → round-trip `BASE_TYPE→Iceberg→Arrow→BASE_TYPE` estable, con test.
+2. **Overlay semántico (crítico):** los **12 JSON_ENCODED** (Object/Map/Array/Vector/TimeSeries/GeoPoint/…/Media) se serializan a Iceberg `string` y vuelven como Arrow `Utf8`. El schema Arrow da el tipo físico pero no distingue String real de Object aplanado → **fusionar el schema Arrow con `datasets.schema` por nombre de columna** para decode (`decodeIcebergRow`) + label. En el MISMO lugar que `read-client` ya lo hace para NDJSON.
+3. **Canal de schema:** añadir `columns:[{name,type}]` al envelope; el UI consume el tipo real (`Object.keys`/`inferColumnType` = fallback). `TypeBadge` sigue por `normalizeDbType` pero alimentado por tipo real.
+4. **Precisión:** `DECIMAL`/`BIGINT` > `Number.MAX_SAFE_INTEGER` → **string tipado** (evita pérdida silenciosa); `renderResultCell` decide por tipo declarado, no por `typeof`.
+5. **Dependencia dura:** el tipado sólido **solo** existe por el path Arrow (`format=arrow`). El JSON lossy (solo `column_names`) no sirve.
+
+## 5 · Plan de gobernanza (sin bypass)
+La puerta (`loadItemForConsumption`/Junction) es el **único PDP/PEP**; no hay ruta directa UI→duck-server. Reconciliación con el **write-terrain Tier B**: factorizar `withNativeControlPlane` (`iceberg-native-write.ts:155`) para que el paso DATA-plane sea **pluggable** al brazo "duck-server ejecuta el DML". Bundle atómico preservado: ledger open → duck DML (commit Iceberg) → commit ledger → `iceberg_sync_log succeeded`+snapshot (alimenta el oráculo de frescura; sin él los reads STRICT sirven stale) → update `datasets` (row_count/size/schema/PK/schema_version). Invariantes: **unicidad de coordenada** (workspace,schema_id,name) → un CTAS **mint-ea `datasets` y reserva la coordenada ANTES del write físico**; **tier** medallón vía `tierFromName`; **lineage** derivando `sourceRefs` del FROM/USING → `mergeUpstreamProvenance` + arista con el nodo Warehouse. Credencial: llaves R2 estáticas interim (vending roto #792); slot gobernado = norte.
+
+## 6 · Plan E2E (hoy = CERO)
+**No hay NI UN test que ejerza `route.ts` o corra SQL real asertando resultados.** El único test pinneado (`dialect.test.ts`) es de un módulo que se **borra** = falsa cobertura. Harness, en orden:
+1. **Extracción** helpers de `route.ts` → `classify.ts`/`catalog.ts` → `classify.test.ts` (resolución de nombres, gate, EXPLAIN, LIMIT).
+2. **Diferencial** (la red ausente): `scripts/duckdb/f1-differential-parity.ts` — diffea PG-shim↔duck-server por query (filas, orden, NULLs, casts, `DAYOFWEEK` 0/1-based, `REGEXP_EXTRACT` ''vs NULL, `DATEDIFF` por unidad). **Gate del flip F3.**
+3. **E2E tipado:** `scripts/duckdb/f1-sql-editor-harness.ts` — SELECT tipado + round-trip Arrow→BASE_TYPE + overlay de los 12 complejos, en `main.test` del Lakekeeper de prod (patrón = `pipeline-output-canary.ts`).
+4. **info_schema real** (`character_maximum_length` funciona).
+5. **DML (F4):** `scripts/duckdb/f4-dml-harness.ts` — cada verbo, `rows_affected`/`snapshot_id`, read-your-writes, tier, mint de `datasets`, MoR positional-delete.
+
+## 7 · Top riesgos (con mitigación)
+1. **Split-brain PG-ledger ↔ commit-Iceberg** — un snapshot DuckDB committeado NO es reversible desde PG. → `reconcile-from-catalog` (sweep que lee el snapshot real y repara el ledger) o compensación idempotente. **Owner de la frontera atómica a decidir.**
+2. **Divergencia semántica silenciosa** Spark/PG↔DuckDB. → harness diferencial gatea el flip F3 ANTES de borrar `dialect.ts`.
+3. **Doble fuente de verdad de nombres** (`datasets` vs Lakekeeper). → un solo owner de la resolución nombre→FQN + un SSOT del catálogo.
+4. **IDOR de workspace** — duck-server sin identidad corre cualquier SQL sobre TODO el catálogo. → claim firmado / header de confianza solo desde el tier Node.
+5. **Tipado depende de Arrow** — si UI/Junction consume JSON lossy, el tipo se pierde. → Arrow como path preferente; fijarlo en el contrato de Junction.
+6. Precisión numérica (BIGINT/DECIMAL) · Overlay semántico ignorado · Pérdida de tier/lineage · Vending roto (#792) · Posicionamiento de error tras rewrite.
+
+## 8 · Decisiones abiertas (del owner, antes de implementar)
+1. **Auth duck-server:** ¿JWT firmado de workspace, mTLS, o `X-Workspace-Id` de confianza del tier Node? (hoy Bearer compartido, sin identidad → riesgo IDOR).
+2. **Resolución nombre-lógico→FQN (el linchpin):** ¿Node pre-cualifica el FROM (reescribe a `iceberg_namespace`) o duck-server bindea? → define qué se retira de `route.ts` y el SSOT del catálogo.
+3. **DML: directo vs control-plane** + **quién posee la frontera atómica** (reconcile-from-catalog vs compensación) cuando el commit Iceberg tiene éxito pero el update PG falla.
+4. **Transporte:** ¿UI/Junction consume Arrow directo, o Node adapta a `{success,data,columns,...}`? → define si el tipado va en JSON y si los edits de UI son aditivos.
+5. **Alcance del retiro del dialecto:** hard-delete en F3 respaldado por el harness, o shim mínimo hasta cerrar paridad.
+6. **CTAS e identidad · Tier (PG vs propiedades Iceberg) · Vistas (Iceberg nativa vs objeto-catálogo PG) · Multi-statement transaccional · DESCRIBE HISTORY · Nivel de test** — decisiones de F2/F4 (se cierran al llegar).
+
+## 9 · Estado de implementación
+**Decisiones §8.1-8.4 cerradas (2026-07-09):** secuencia = harness-first (F1.0+F1.1) → checkpoint; FQN = **Node pre-cualifica** (`datasets` = SSOT); auth = **JWT de workspace firmado**; transporte = **Node adapta → envelope** (hop duck→Node en JSON tipado con BIGINT/DECIMAL como string; Arrow queda canónico para Junction/UI-directo).
+
+- **F1.0 · contrato duck-server** — ✅ **HECHO + verificado local (2026-07-09):** `/query` devuelve `columns:[{name,type,nullable}]` (tipo lógico desde el schema Arrow vía `pa_type_to_logical`), BIGINT/DECIMAL/binary serializados como **string** (precisión), errores **estructurados** (`{error_type,message,line,detail}`), y **auth JWT de workspace** (`require_principal`: JWT firmado → Bearer estático → abierto). Commit en `feat/duck-server`. Falta el redeploy con `DUCK_JWT_SECRET` seteado en Railway (Duck + tier Node) para activar el JWT — inerte hasta que la route llame.
+- **F1.0 · cliente Node** — ⏳ siguiente: `lib/warehouse/query/duck-client.ts` (fetch JSON tipado + firma JWT) + overlay semántico de los 12 JSON_ENCODED vía `iceberg-decode.ts`.
+- **F1.1 · read-shadow + harness diferencial** — ⏳ pendiente: extraer `classify.ts`/`catalog.ts` de `route.ts`, rama shadow, `scripts/duckdb/f1-differential-parity.ts` + `f1-sql-editor-harness.ts`.
+
+---
+*Plan vivo. Siguiente = cliente Node (duck-client + overlay) y el harness diferencial (F1.1) — hoy no hay red de seguridad; el flip/retiro (F3) NO arranca hasta que el harness esté verde.*

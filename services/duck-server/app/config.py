@@ -19,9 +19,15 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # ── Auth (opcional en F1) ───────────────────────────────────
-    # Bearer compartido con el tier Node/Next. Si es None → auth deshabilitada
-    # (servicio privado en la red de Railway). Setéalo para exponerlo con llave.
+    # ── Auth ────────────────────────────────────────────────────
+    # Orden de enforcement (el primero seteado gana):
+    #   1) DUCK_JWT_SECRET → exige un JWT de workspace firmado por el tier Node
+    #      (HS256), con claim `workspace_id`. Es el modo de producción (decisión
+    #      2026-07-09: JWT firmado, el editor pre-cualifica y la puerta es Node).
+    #   2) DUCK_SERVER_TOKEN → Bearer estático compartido (dev/interim).
+    #   3) ninguno → abierto (solo red privada / local).
+    duck_jwt_secret: str | None = None
+    duck_jwt_algorithm: str = "HS256"
     duck_server_token: str | None = None
 
     # ── Catálogo Lakekeeper (Iceberg REST) ──────────────────────

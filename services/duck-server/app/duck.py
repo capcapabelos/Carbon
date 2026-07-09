@@ -16,6 +16,7 @@ import re
 import threading
 
 import duckdb
+import pyarrow as pa
 
 from .config import Settings
 
@@ -23,6 +24,63 @@ logger = logging.getLogger(__name__)
 
 _EXTENSIONS = ("iceberg", "httpfs", "icu")
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+# ── Arrow physical type → logical BASE_TYPE (espejo INVERSO de
+# lib/types/iceberg-types.ts BASE_TYPE_TO_ICEBERG + ml-runner types.py). El
+# segundo elemento = string-encode (evita pérdida de precisión JS > 2^53 en
+# int64/decimal). Debe NO divergir del mapa canónico — lo cubre el harness F1.1.
+def pa_type_to_logical(t: "pa.DataType") -> "tuple[str, bool]":
+    if pa.types.is_boolean(t):
+        return ("Boolean", False)
+    if pa.types.is_int64(t) or pa.types.is_uint64(t):
+        return ("Long", True)          # string-encode: fuera del rango seguro JS
+    if pa.types.is_integer(t):
+        return ("Integer", False)
+    if pa.types.is_float32(t):
+        return ("Float", False)
+    if pa.types.is_float64(t):
+        return ("Double", False)
+    if pa.types.is_decimal(t):
+        return ("Decimal", True)       # string-encode: precisión exacta
+    if pa.types.is_date(t):
+        return ("Date", False)
+    if pa.types.is_time(t):
+        return ("Time", False)
+    if pa.types.is_timestamp(t):
+        return ("Timestamp", False)    # ISO via json default=str
+    if pa.types.is_binary(t) or pa.types.is_large_binary(t):
+        return ("Binary", True)
+    if pa.types.is_list(t) or pa.types.is_large_list(t):
+        return ("Array", False)
+    if pa.types.is_struct(t):
+        return ("Object", False)
+    if pa.types.is_map(t):
+        return ("Map", False)
+    # string/large_string y todo lo demás. OJO: los 12 BASE_TYPES complejos
+    # (Object/Map/Array/geo/media…) llegan como string (Stage 0a) → el OVERLAY
+    # semántico contra datasets.schema lo hace Node (iceberg-decode.ts).
+    return ("String", False)
+
+
+_LINE_RE = re.compile(r"LINE (\d+):")
+
+
+def parse_duck_error(exc: Exception) -> dict:
+    """Excepción DuckDB → error estructurado para el marker Monaco del editor."""
+    msg = str(exc)
+    line = None
+    m = _LINE_RE.search(msg)
+    if m:
+        try:
+            line = int(m.group(1))
+        except ValueError:
+            line = None
+    return {
+        "error_type": type(exc).__name__,
+        "message": msg.splitlines()[0][:500] if msg else "query_failed",
+        "line": line,
+        "detail": msg[:2000],
+    }
 
 
 def _lit(value: str) -> str:
@@ -99,6 +157,33 @@ class DuckEngine:
         """Ejecuta SQL y devuelve un pyarrow.Table (duckdb→arrow, sin pytz)."""
         with self._lock:
             return self._con.execute(sql).fetch_arrow_table()
+
+    def query_typed(self, sql: str, cap: int) -> "tuple[list[dict], list[dict], int, bool]":
+        """Ejecuta SQL → (columns[{name,type,nullable}], rows, total, truncated).
+        Tipos lógicos desde el schema Arrow; int64/decimal/binary se serializan
+        como string (precisión). El overlay de los 12 tipos complejos lo hace Node.
+        """
+        with self._lock:
+            tbl = self._con.execute(sql).fetch_arrow_table()
+        total = tbl.num_rows
+        truncated = total > cap
+        if truncated:
+            tbl = tbl.slice(0, cap)
+        columns: list[dict] = []
+        str_cols: list[str] = []
+        for field in tbl.schema:
+            logical, as_str = pa_type_to_logical(field.type)
+            columns.append({"name": field.name, "type": logical, "nullable": field.nullable})
+            if as_str:
+                str_cols.append(field.name)
+        rows = tbl.to_pylist()
+        if str_cols:
+            for r in rows:
+                for name in str_cols:
+                    v = r.get(name)
+                    if v is not None:
+                        r[name] = str(v)
+        return columns, rows, total, truncated
 
     def list_schemas(self) -> list[str]:
         with self._lock:
