@@ -36,6 +36,8 @@ import { writeOutputToTrident } from '@/lib/pipelines/native-output-write';
 import { lockDatasetForWrite } from '@/lib/pipelines/dataset-build-lock';
 import { resolvePipelineSource } from '@/lib/pipelines/source-resolver';
 import { mergeUpstreamProvenance } from '@/lib/lakehouse/item-consumption';
+import { icebergFreshness } from '@/lib/lakehouse/freshness';
+import type { WriteMode as NativeWriteMode } from '@/lib/lakehouse/consumption-contract';
 import { tierOrNull, inheritedTier, type DatasetTier } from '@/lib/datasets/tier';
 import type { WriteResult, WriteContext } from './dataset-write-strategies/types';
 import { validatePkColumns } from './dataset-write-strategies/pk-validation';
@@ -380,23 +382,39 @@ export async function materialiseDatasetOutput(
         );
       }
       const compute = strategy.computeReplaceSql?.(strategyCtx);
-      // Tier-B gate: a strategy with no replace-safe compute (append_new), OR a
-      // re-deploy whose target already holds rows (merge/append-preservante needs
-      // a target-read by the facade), is 2d.3. Probe the target row count.
-      // NB: reads dataset_rows — valid during the canary window (the flip doc
-      // mandates NOT draining dataset_rows until sustained parity, so it mirrors
-      // the native snapshot's row count). Revisit when Fase 5 drains it.
-      const priorRes = await client.query<{ n: string }>(
-        `SELECT count(*)::text AS n FROM dataset_rows WHERE dataset_id = $1`,
-        [producedDatasetId],
-      );
-      const hasPriorRows = parseInt(priorRes.rows[0]?.n ?? '0', 10) > 0;
-      if (!compute || hasPriorRows) {
+      if (!compute) {
+        // append_new: anti-join against the target's existing PKs — needs a
+        // target-PK read by the facade. Still 2d.3 (B3).
         throw new Error(
-          `[pipeline.output] write mode "${effectiveWriteMode}" native ` +
-            `${hasPriorRows ? 'with prior rows (merge/append-preservante)' : '(anti-join / merge)'} ` +
-            'is Tier B — deferred to 2d.3. Pin this dataset to pg.',
+          `[pipeline.output] write mode "${effectiveWriteMode}" native (anti-join) ` +
+            'is Tier B — deferred to 2d.3 (append_new needs a target-PK read). Pin this dataset to pg.',
         );
+      }
+      // Probe #0 — first-deploy vs re-deploy by the FRESHNESS ORACLE (a succeeded
+      // native snapshot), NOT count(*) dataset_rows: a drained native target reads
+      // as 0 there → would silently REPLACE the accumulated history. The oracle is
+      // also correct across the pg→native flip (no native snapshot yet ⇒ replace
+      // baseline). This arm no longer touches dataset_rows.
+      const fresh = await icebergFreshness(producedDatasetId);
+      let nativeMode: NativeWriteMode = 'replace';
+      if (fresh.hasSucceededSnapshot) {
+        // Re-deploy: preserve/merge with the existing native snapshot via the
+        // strategy's native replay mode (ml-runner merges server-side).
+        if (!strategy.nativeReplayMode) {
+          throw new Error(
+            `[pipeline.output] re-deploy of write mode "${effectiveWriteMode}" native ` +
+              'is Tier B — no native replay semantics yet. Pin this dataset to pg.',
+          );
+        }
+        if (strategy.nativeReplayMode === 'upsert' && primaryKeys.length === 0) {
+          // `default` allows no PK; a merge without a key can't preserve — fail
+          // loud rather than silently overwrite what the user meant to keep.
+          throw new Error(
+            `[pipeline.output] re-deploy of "${effectiveWriteMode}" native needs a primary key ` +
+              'to merge (upsert) but none is set — Tier B. Pin this dataset to pg or set a PK.',
+          );
+        }
+        nativeMode = strategy.nativeReplayMode;
       }
       const rowsWritten = await writeOutputToTrident(client, {
         datasetId: producedDatasetId,
@@ -404,9 +422,11 @@ export async function materialiseDatasetOutput(
         computeSql: compute.sql,
         params: compute.params,
         columns: outputSchema,
-        writeMode: 'replace',
+        writeMode: nativeMode,
         sourceRefs: [{ datasetId: output.sourceDatasetId }],
       });
+      // rowsPreserved/Skipped aren't observable from the native side (ml-runner
+      // merges server-side); rowsWritten is the CommitResult count.
       return { rowsWritten, rowsSkipped: 0, rowsPreserved: 0 };
     },
   });

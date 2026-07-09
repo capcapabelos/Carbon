@@ -106,4 +106,6 @@ export function computeReplaceSql(ctx: WriteContext): { sql: string; params: unk
   return { sql, params: [sourceDatasetId] };
 }
 
-export const appendAlwaysStrategy: WriteStrategy = { apply, computeReplaceSql };
+// 2d.3: a native re-deploy accumulates onto the existing snapshot — the `append`
+// primitive (no dedup, no PK, ml-runner continues row_index from the table total).
+export const appendAlwaysStrategy: WriteStrategy = { apply, computeReplaceSql, nativeReplayMode: 'append' };

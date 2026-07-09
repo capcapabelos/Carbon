@@ -23,4 +23,8 @@ export const defaultStrategy: WriteStrategy = {
   // 2d.2: `default` is a permanent alias to snapshot_replace, so its native
   // replace-first compute is the same PK-dedup projection.
   computeReplaceSql: snapshotReplaceCompute,
+  // 2d.3: and its native re-deploy is the same PK merge (upsert). NB: `default`
+  // does NOT require PKs (writeMode.ts), so the materialiser guards upsert on a
+  // non-empty PK and stays fail-loud when a default output has none.
+  nativeReplayMode: 'upsert',
 };

@@ -99,4 +99,16 @@ export interface WriteStrategy {
    * fails loud. Delta is never native here (full-rebuild-first).
    */
   computeReplaceSql?(ctx: WriteContext): { sql: string; params: unknown[] };
+  /**
+   * 2d.3 (Tier B): the Iceberg write-mode to use when the produced dataset is
+   * native AND already holds a succeeded snapshot (a RE-DEPLOY). ml-runner
+   * merges server-side, so no target read in Node:
+   *   'upsert' — merge by PK (snapshot_replace / default preservante: update
+   *              matched + insert new + KEEP the rest). Needs a primary key.
+   *   'append' — append rows (append_always: the log only grows).
+   * Absent → the strategy has no native re-deploy semantics yet (append_new =
+   * anti-join by existing PK, needs a target-PK read) → the materialiser stays
+   * fail-loud. On a FIRST deploy (empty target) every strategy uses 'replace'.
+   */
+  nativeReplayMode?: 'upsert' | 'append';
 }

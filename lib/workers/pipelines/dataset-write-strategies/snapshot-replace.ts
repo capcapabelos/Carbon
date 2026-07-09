@@ -217,4 +217,7 @@ export function computeReplaceSql(ctx: WriteContext): { sql: string; params: unk
   return { sql, params: [sourceDatasetId] };
 }
 
-export const snapshotReplaceStrategy: WriteStrategy = { apply, computeReplaceSql };
+// 2d.3: a native re-deploy merges by PK (update matched + insert new + keep the
+// rest) — exactly the merge-on-read `upsert` primitive. The compute already
+// DISTINCT ON (pk) dedups the new batch, so ml-runner receives unique PKs.
+export const snapshotReplaceStrategy: WriteStrategy = { apply, computeReplaceSql, nativeReplayMode: 'upsert' };

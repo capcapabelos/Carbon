@@ -250,7 +250,54 @@ async function main() {
     assert(Array.isArray(prov?.sourceDatasetIds) && prov.sourceDatasetIds.includes(sourceId),
       'gobernanza propagada al ledger — metadata.provenance.sourceDatasetIds incluye el source');
 
-    console.log('\n\x1b[32m========== CANARY 2d.2 ✓ — pipeline.output NATIVO E2E (default-safe + flip + write + control-plane + paridad) ==========\x1b[0m');
+    // ── 5. TIER B (2d.3) — RE-DEPLOY nativo: upsert (merge por PK) + append (acumular) ──
+    // El output ya tiene un snapshot nativo (el replace de §2 = 4 filas, ids 2..5).
+    // Ejerce los dos write-modes que el materialiser despacha en re-deploy (§ gate por
+    // oráculo de frescura): snapshot_replace→upsert, append_always→append. ml-runner
+    // mergea server-side (sin target-read en Node) — misma ruta que sync.incremental/append.
+    step('5. TIER B · re-deploy nativo — upsert (merge por PK) + append (acumular)');
+
+    // 5a · UPSERT: actualiza id=2 (BOB→BOBBY/9.5) + inserta id=6 (FRANK/6.25); 3/4/5 preservados.
+    // NB: scores float32-EXACTOS (n.5/n.25) — 'Float' se materializa a Iceberg float32, así
+    // que un valor no representable (p.ej. 9.9→9.8999996) divergiría del double de PG. Ese es
+    // un matiz de fidelidad de tipo (Float=32-bit honra el tipo), no de la semántica de merge.
+    const upsertSql = `SELECT jsonb_build_object('id', v.id, 'name', v.name, 'score', v.score) AS data
+      FROM (VALUES (2::int,'BOBBY',9.5::float8),(6::int,'FRANK',6.25::float8)) AS v(id, name, score)`;
+    const upsertRows = await workerDb.withClient((c) => writeOutputToTrident(c, {
+      datasetId: outId, workspaceId: ws.id, columns: OUT_SCHEMA, writeMode: 'upsert',
+      computeSql: upsertSql, params: [],
+    }));
+    info(`upsert CommitResult.rows = ${upsertRows}`);
+    const upH = await loadItemForConsumption({ datasetId: outId }, 'read', { readerId: 'dataspace.preview', workspaceId: ws.id });
+    const afterUpsert = await upH.read({ limit: 100 });
+    const expectedUpsert = [
+      { id: 2, name: 'BOBBY', score: 9.5 }, { id: 3, name: 'CAROL', score: 3.5 },
+      { id: 4, name: 'DAVE', score: 4.5 }, { id: 5, name: 'EVE', score: 5.5 }, { id: 6, name: 'FRANK', score: 6.25 },
+    ];
+    console.log('    tras upsert:', JSON.stringify(afterUpsert.rows));
+    assert(eqMultiset(multiset(expectedUpsert), multiset(afterUpsert.rows)),
+      'UPSERT OK — merge por PK: id=2 actualizado + id=6 insertado + 3/4/5 preservados (5 filas)');
+    const { data: dsUp } = await supabaseAdmin.from('datasets').select('row_count').eq('id', outId).maybeSingle();
+    assert(dsUp?.row_count === 5, `datasets.row_count=5 tras upsert — ml-runner devuelve el TOTAL post-merge (fue ${dsUp?.row_count})`);
+
+    // 5b · APPEND: acumula id=7 (GRACE) + id=8 (HANK) sin dedup → 7 filas.
+    const appendSql = `SELECT jsonb_build_object('id', v.id, 'name', v.name, 'score', v.score) AS data
+      FROM (VALUES (7::int,'GRACE',7.5::float8),(8::int,'HANK',8.5::float8)) AS v(id, name, score)`;
+    const appendRows = await workerDb.withClient((c) => writeOutputToTrident(c, {
+      datasetId: outId, workspaceId: ws.id, columns: OUT_SCHEMA, writeMode: 'append',
+      computeSql: appendSql, params: [],
+    }));
+    info(`append CommitResult.rows = ${appendRows}`);
+    const apH = await loadItemForConsumption({ datasetId: outId }, 'read', { readerId: 'dataspace.preview', workspaceId: ws.id });
+    const afterAppend = await apH.read({ limit: 100 });
+    console.log('    tras append (ids):', JSON.stringify(afterAppend.rows.map((r) => r.id).sort()));
+    assert(afterAppend.rows.length === 7, `APPEND OK — acumuló 2 sobre 5 → 7 filas (fue ${afterAppend.rows.length})`);
+    assert(afterAppend.rows.some((r) => r.name === 'GRACE') && afterAppend.rows.some((r) => r.name === 'HANK'),
+      'append: las 2 filas nuevas (GRACE/HANK) presentes');
+    const { data: dsAp } = await supabaseAdmin.from('datasets').select('row_count').eq('id', outId).maybeSingle();
+    assert(dsAp?.row_count === 7, `datasets.row_count=7 tras append (fue ${dsAp?.row_count})`);
+
+    console.log('\n\x1b[32m========== CANARY 2d.2+2d.3 ✓ — pipeline.output NATIVO E2E (default-safe + flip + replace + control-plane + paridad + TIER B upsert/append) ==========\x1b[0m');
   } finally {
     // ── LIMPIEZA ─────────────────────────────────────────────────────────────────
     step('Limpieza');

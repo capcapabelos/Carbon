@@ -157,11 +157,9 @@ const EXEMPT_BASELINE: Record<string, number> = {
   'lib/workers/cdc/sink.ts': 2,
   'lib/workers/iceberg/sync-worker.ts': 1,
   'lib/workers/pipelines/checkpoint-ephemeral.ts': 4,
-  // Seam-aware (calls resolveDatasetRowSink for pipeline.output); the 1 raw access
-  // is the deliberate target row-count probe (2d.1d deploy source-respecting) that
-  // decides replace-pure vs Tier-B merge/append — valid during the canary window
-  // (the flip doc mandates NOT draining dataset_rows until sustained parity).
-  'lib/workers/pipelines/dataset-output-materialiser.ts': 1,
+  // NB: dataset-output-materialiser.ts no longer appears here — 2d.3 replaced its
+  // target-count probe (count(*) FROM dataset_rows) with the freshness oracle
+  // (icebergFreshness), so the iceberg arm no longer touches dataset_rows at all.
   'lib/workers/pipelines/dataset-write-strategies/append-always.ts': 2,
   'lib/workers/pipelines/dataset-write-strategies/append-new.ts': 3,
   'lib/workers/pipelines/dataset-write-strategies/snapshot-replace.ts': 3,
