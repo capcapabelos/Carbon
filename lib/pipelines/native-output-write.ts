@@ -45,6 +45,10 @@ export interface NativeOutputWrite {
   writeMode: WriteMode;
   /** Datasets fuente → la facade propaga su gobernanza (Fase D) al output. */
   sourceRefs?: ItemRef[];
+  /** 2d.3 B3 (append_new): predicado para DESCARTAR filas del compute antes del write
+   *  — el anti-join contra los PKs ya existentes del target (leídos por la facade vía
+   *  `buildAppendNewFilter`). Ausente → se escriben todas. Se aplica tras el cap. */
+  rowFilter?: (row: Row) => boolean;
 }
 
 /**
@@ -65,7 +69,10 @@ export async function writeOutputToTrident(client: PoolClient, w: NativeOutputWr
         `(dataset ${w.datasetId}). Sube PIPELINE_OUTPUT_NATIVE_MAX_ROWS o espera al compute streaming de Karma.`,
     );
   }
-  const rows: Row[] = res.rows.map((r) => (r.data ?? {}) as Row);
+  // El cap acota el COMPUTE; el rowFilter (anti-join de append_new) reduce después.
+  const rows: Row[] = res.rows
+    .map((r) => (r.data ?? {}) as Row)
+    .filter(w.rowFilter ?? (() => true));
   async function* iter(): AsyncGenerator<Row> {
     for (const r of rows) yield r;
   }
@@ -85,4 +92,40 @@ export async function writeOutputToTrident(client: PoolClient, w: NativeOutputWr
     metadata: { service: 'pipeline', origin: 'pipeline_output' },
   });
   return commit.rows;
+}
+
+/** Clave canónica NULL-safe de la tupla PK de una fila — espeja el `IS NOT DISTINCT
+ *  FROM` de append_new (NULL matchea NULL). Consistente entre el read del target
+ *  (Iceberg) y el compute (PG): mismos nombres de columna, mismos valores. */
+function pkKey(row: Row, pkCols: string[]): string {
+  return JSON.stringify(pkCols.map((c) => (row[c] ?? null)));
+}
+
+/**
+ * 2d.3 B3 — el anti-join de `append_new`, LEYENDO los PKs existentes del target
+ * NATIVO POR LA FACADE (no `dataset_rows` drenado). Devuelve un `rowFilter` que
+ * descarta las filas del compute cuyo PK ya vive en el target → solo se appendean
+ * los nuevos. El set de PKs se streamea acotado en memoria (hasta el cap; un target
+ * mayor lanza claro — el anti-join a escala lo subsume Karma / una primitiva runner).
+ */
+export async function buildAppendNewFilter(
+  datasetId: string,
+  pkCols: string[],
+  workspaceId: string | null,
+): Promise<(row: Row) => boolean> {
+  const handle = await loadItemForConsumption(
+    { datasetId }, 'read', { readerId: 'dataspace.preview', workspaceId },
+  );
+  const existing = new Set<string>();
+  let n = 0;
+  for await (const row of handle.stream({ columns: pkCols })) {
+    if (++n > NATIVE_WRITE_MAX_ROWS) {
+      throw new Error(
+        `[pipeline.output] append_new nativo: el set de PKs del target supera el cap de ` +
+          `${NATIVE_WRITE_MAX_ROWS} (dataset ${datasetId}). Pinéalo a pg o espera a Karma.`,
+      );
+    }
+    existing.add(pkKey(row, pkCols));
+  }
+  return (row: Row) => !existing.has(pkKey(row, pkCols));
 }

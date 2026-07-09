@@ -120,4 +120,34 @@ export async function apply(ctx: WriteContext): Promise<WriteResult> {
   };
 }
 
-export const appendNewStrategy: WriteStrategy = { apply };
+/**
+ * 2d.3 B3 native compute: the plain `__source__ → __final__` projection (one
+ * `data jsonb` per row, NO dedup, NO target read) — identical in shape to
+ * append_always's. The anti-join against the target's EXISTING PKs is NOT done
+ * here: the materialiser reads the target PKs through the facade and drops the
+ * colliding rows via a `rowFilter` before the append (see `nativeAppendNew`).
+ * On a FIRST deploy (empty target) there is nothing to anti-join, so this is a
+ * clean replace of the new rows.
+ */
+export function computeReplaceSql(ctx: WriteContext): { sql: string; params: unknown[] } {
+  const { sourceDatasetId, sourceTable, upstreamSchema, output } = ctx;
+  const sourceProjections = upstreamSchema.map((c) => sourceProjection(c)).join(',\n    ');
+  const outputProjections = buildOutputProjection(upstreamSchema, output);
+  const sql =
+    `WITH __source__ AS (\n` +
+    `  SELECT\n    ${sourceProjections}\n` +
+    `  FROM ${sourceTable}\n` +
+    `  WHERE dataset_id = $1\n` +
+    `),\n` +
+    `__final__ AS (\n` +
+    `  SELECT\n    ${outputProjections}\n` +
+    `  FROM __source__\n` +
+    `)\n` +
+    `SELECT to_jsonb(__final__.*) AS data FROM __final__`;
+  return { sql, params: [sourceDatasetId] };
+}
+
+// 2d.3 B3: a native re-deploy anti-joins the compute against the target's existing
+// PKs (read via the facade) and appends only the new ones — the materialiser owns
+// the target-PK read + rowFilter (buildAppendNewFilter). Requires a primary key.
+export const appendNewStrategy: WriteStrategy = { apply, computeReplaceSql, nativeAppendNew: true };

@@ -4,7 +4,11 @@
 >
 > **Estado de entrada (2d.2 CERRADO):** el brazo iceberg del deploy escribe nativo SOLO en el caso replace-puro (primer deploy, target vacío, estrategia con `computeReplaceSql`). Verificado por el canary VERDE E2E (`scripts/dataspaces/pipeline-output-canary.ts`). Todo lo demás **lanza "Tier B — deferred to 2d.3"** — nunca un write silencioso incorrecto. `defaultMode=pg` → todo inerte hasta el flip por-dataset.
 >
-> **🟢 PROGRESO 2d.3 (2026-07-09) — SLICE 1 CERRADO (probe #0 + B1 + B2):** el probe first-vs-re-deploy migró al **oráculo de frescura** (`icebergFreshness.hasSucceededSnapshot`, ya NO lee `dataset_rows` → el materialiser cae a 0 accesos crudos en el ratchet); el `WriteStrategy` declara `nativeReplayMode` (`snapshot_replace`/`default`→`upsert`, `append_always`→`append`); el materialiser despacha el write-mode nativo en re-deploy con guard PK-para-upsert. **Verificado E2E** (canary §5): upsert merge por PK (update matched + insert new + preserve, `row_count` = total post-merge) + append acumulativo. **RESTA:** B3 `append_new` (anti-join), B4 delta nativo, B5 model-node (§3/§4/§5 abajo).
+> **🟢 PROGRESO 2d.3 (2026-07-09) — SLICE 1 (probe#0 + B1 + B2) + SLICE 2 (B3) CERRADOS:**
+> - **probe #0:** first-vs-re-deploy por el **oráculo de frescura** (`icebergFreshness.hasSucceededSnapshot`, ya NO lee `dataset_rows` → materialiser a 0 accesos crudos).
+> - **B1/B2:** `WriteStrategy.nativeReplayMode` (`snapshot_replace`/`default`→`upsert`, `append_always`→`append`); ml-runner mergea server-side, sin target-read.
+> - **B3 `append_new`:** `WriteStrategy.nativeAppendNew` + `buildAppendNewFilter` (native-output-write.ts) — **anti-join client-side leyendo los PKs del target POR LA FACADE** (`handle.stream({columns:[pk]})`, set acotado al cap) + `rowFilter` en `writeOutputToTrident` → `append` solo los nuevos. Opción (A) del §3 elegida.
+> - **Verificado E2E** (canary §5a/b/c): upsert (merge por PK, `row_count`=total post-merge) + append (acumula) + append_new (6/8 existentes saltados, 9/10 añadidos, sin duplicar PK). **RESTA:** B4 delta nativo, B5 model-node (§4/§5 abajo).
 
 ---
 
@@ -16,7 +20,7 @@ Del gate en `dataset-output-materialiser.ts` (brazo `iceberg:` de `sink.run`) y 
 |---|---|---|---|
 | ~~B1~~ ✅ | **`snapshot_replace` re-deploy** | ~~`hasPriorRows`~~ → `upsert` nativo | ✅ merge-por-PK preservante (ml-runner `upsert`) |
 | ~~B2~~ ✅ | **`append_always` re-deploy** | ~~`hasPriorRows`~~ → `append` nativo | ✅ append acumulativo (ml-runner `append`) |
-| B3 | **`append_new`** | sin `computeReplaceSql` (anti-join) | insertar SOLO filas con PK nuevo (skip colisiones) |
+| ~~B3~~ ✅ | **`append_new`** | ~~sin `computeReplaceSql`~~ → anti-join + `append` | ✅ anti-join client-side (PKs del target por facade) + append |
 | B4 | **delta nativo** (`sourceDelta`) | `throw 'full-rebuild-first'` | aplicar la ventana `(low,high]` al compute nativo |
 | B5 | **model-node** (2 `sink.run`) | fail-loud en ambos | write nativo con correlación `__source_row_key` |
 

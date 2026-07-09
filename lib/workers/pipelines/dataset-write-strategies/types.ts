@@ -111,4 +111,13 @@ export interface WriteStrategy {
    * fail-loud. On a FIRST deploy (empty target) every strategy uses 'replace'.
    */
   nativeReplayMode?: 'upsert' | 'append';
+  /**
+   * 2d.3 B3: when true, a native re-deploy must ANTI-JOIN the compute against the
+   * target's existing PKs (read via the facade) and then `append` only the rows
+   * whose PK isn't already present — `append_new`. The materialiser reads the
+   * target PKs through the door and filters the batch before the write. A FIRST
+   * deploy (empty target) skips the anti-join (every row is new → replace).
+   * Mutually exclusive with `nativeReplayMode`; requires a primary key.
+   */
+  nativeAppendNew?: boolean;
 }

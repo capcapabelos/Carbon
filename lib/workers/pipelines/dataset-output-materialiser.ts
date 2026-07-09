@@ -32,12 +32,12 @@ import type { ReadMode } from '@/lib/pipelines/readMode';
 import { watermarkLowerBound, windowAllowsDelta } from '@/lib/pipelines/incremental';
 import { resolveStrategy } from './dataset-write-strategies';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
-import { writeOutputToTrident } from '@/lib/pipelines/native-output-write';
+import { writeOutputToTrident, buildAppendNewFilter } from '@/lib/pipelines/native-output-write';
 import { lockDatasetForWrite } from '@/lib/pipelines/dataset-build-lock';
 import { resolvePipelineSource } from '@/lib/pipelines/source-resolver';
 import { mergeUpstreamProvenance } from '@/lib/lakehouse/item-consumption';
 import { icebergFreshness } from '@/lib/lakehouse/freshness';
-import type { WriteMode as NativeWriteMode } from '@/lib/lakehouse/consumption-contract';
+import type { WriteMode as NativeWriteMode, Row } from '@/lib/lakehouse/consumption-contract';
 import { tierOrNull, inheritedTier, type DatasetTier } from '@/lib/datasets/tier';
 import type { WriteResult, WriteContext } from './dataset-write-strategies/types';
 import { validatePkColumns } from './dataset-write-strategies/pk-validation';
@@ -383,11 +383,8 @@ export async function materialiseDatasetOutput(
       }
       const compute = strategy.computeReplaceSql?.(strategyCtx);
       if (!compute) {
-        // append_new: anti-join against the target's existing PKs — needs a
-        // target-PK read by the facade. Still 2d.3 (B3).
         throw new Error(
-          `[pipeline.output] write mode "${effectiveWriteMode}" native (anti-join) ` +
-            'is Tier B — deferred to 2d.3 (append_new needs a target-PK read). Pin this dataset to pg.',
+          `[pipeline.output] write mode "${effectiveWriteMode}" has no native compute — Tier B. Pin this dataset to pg.`,
         );
       }
       // Probe #0 — first-deploy vs re-deploy by the FRESHNESS ORACLE (a succeeded
@@ -397,24 +394,32 @@ export async function materialiseDatasetOutput(
       // baseline). This arm no longer touches dataset_rows.
       const fresh = await icebergFreshness(producedDatasetId);
       let nativeMode: NativeWriteMode = 'replace';
+      let rowFilter: ((row: Row) => boolean) | undefined;
       if (fresh.hasSucceededSnapshot) {
-        // Re-deploy: preserve/merge with the existing native snapshot via the
-        // strategy's native replay mode (ml-runner merges server-side).
-        if (!strategy.nativeReplayMode) {
+        // Re-deploy: preserve/merge with the existing native snapshot.
+        if (strategy.nativeAppendNew) {
+          // B3: anti-join the compute against the target's EXISTING PKs (read via
+          // the facade → the target-read that stays native) and append only the new
+          // ones. append_new always has a PK (writeModeRequiresPrimaryKeys).
+          rowFilter = await buildAppendNewFilter(producedDatasetId, primaryKeys, workspaceId);
+          nativeMode = 'append';
+        } else if (strategy.nativeReplayMode) {
+          // ml-runner merges server-side: upsert (merge by PK) or append (accumulate).
+          if (strategy.nativeReplayMode === 'upsert' && primaryKeys.length === 0) {
+            // `default` allows no PK; a merge without a key can't preserve — fail
+            // loud rather than silently overwrite what the user meant to keep.
+            throw new Error(
+              `[pipeline.output] re-deploy of "${effectiveWriteMode}" native needs a primary key ` +
+                'to merge (upsert) but none is set — Tier B. Pin this dataset to pg or set a PK.',
+            );
+          }
+          nativeMode = strategy.nativeReplayMode;
+        } else {
           throw new Error(
             `[pipeline.output] re-deploy of write mode "${effectiveWriteMode}" native ` +
               'is Tier B — no native replay semantics yet. Pin this dataset to pg.',
           );
         }
-        if (strategy.nativeReplayMode === 'upsert' && primaryKeys.length === 0) {
-          // `default` allows no PK; a merge without a key can't preserve — fail
-          // loud rather than silently overwrite what the user meant to keep.
-          throw new Error(
-            `[pipeline.output] re-deploy of "${effectiveWriteMode}" native needs a primary key ` +
-              'to merge (upsert) but none is set — Tier B. Pin this dataset to pg or set a PK.',
-          );
-        }
-        nativeMode = strategy.nativeReplayMode;
       }
       const rowsWritten = await writeOutputToTrident(client, {
         datasetId: producedDatasetId,
@@ -423,6 +428,7 @@ export async function materialiseDatasetOutput(
         params: compute.params,
         columns: outputSchema,
         writeMode: nativeMode,
+        rowFilter,
         sourceRefs: [{ datasetId: output.sourceDatasetId }],
       });
       // rowsPreserved/Skipped aren't observable from the native side (ml-runner

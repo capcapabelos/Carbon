@@ -23,7 +23,7 @@
 import supabaseAdmin from '../../lib/db/client';
 import { workerDb } from '../../lib/db/worker-pool';
 import { createDatasetArtifact } from '../../lib/workers/pipelines/dataset-output-materialiser';
-import { writeOutputToTrident } from '../../lib/pipelines/native-output-write';
+import { writeOutputToTrident, buildAppendNewFilter } from '../../lib/pipelines/native-output-write';
 import { loadItemForConsumption } from '../../lib/lakehouse/item-consumption';
 import { resolveDatasetRowSink } from '../../lib/lakehouse/write-router';
 import { icebergFreshness } from '../../lib/lakehouse/freshness';
@@ -315,7 +315,28 @@ async function main() {
     const { data: dsAp } = await supabaseAdmin.from('datasets').select('row_count').eq('id', outId).maybeSingle();
     assert(dsAp?.row_count === 7, `datasets.row_count=7 tras append (fue ${dsAp?.row_count})`);
 
-    console.log('\n\x1b[32m========== CANARY 2d.2+2d.3 ✓ — pipeline.output NATIVO E2E (default-safe + flip + replace + control-plane + paridad + TIER B upsert/append) ==========\x1b[0m');
+    // 5c · APPEND_NEW (B3, anti-join POR LA FACADE): lee los PKs existentes del target
+    // nativo por la puerta (buildAppendNewFilter) y appendea solo los nuevos. Target =
+    // ids {2..8}; batch {6,8,9,10} → 6/8 existen (skip), 9/10 nuevos (append) → 9 filas.
+    const antiJoin = await buildAppendNewFilter(outId, ['id'], ws.id);
+    const appendNewSql = `SELECT jsonb_build_object('id', v.id, 'name', v.name, 'score', v.score) AS data
+      FROM (VALUES (6::int,'FRANK2',6.25::float8),(8::int,'HANK2',8.5::float8),(9::int,'IVAN',9.5::float8),(10::int,'JUDY',10.5::float8)) AS v(id, name, score)`;
+    const newRows = await workerDb.withClient((c) => writeOutputToTrident(c, {
+      datasetId: outId, workspaceId: ws.id, columns: OUT_SCHEMA, writeMode: 'append',
+      computeSql: appendNewSql, params: [], rowFilter: antiJoin,
+    }));
+    info(`append_new CommitResult.rows = ${newRows}`);
+    const anH = await loadItemForConsumption({ datasetId: outId }, 'read', { readerId: 'dataspace.preview', workspaceId: ws.id });
+    const afterNew = await anH.read({ limit: 100 });
+    const ids = afterNew.rows.map((r) => Number(r.id)).sort((a, b) => a - b);
+    console.log('    tras append_new (ids):', JSON.stringify(ids));
+    assert(afterNew.rows.length === 9, `APPEND_NEW OK — 6/8 existentes saltados + 9/10 añadidos → 9 filas (fue ${afterNew.rows.length})`);
+    assert(ids.filter((x) => x === 6).length === 1 && ids.filter((x) => x === 8).length === 1,
+      'append_new: los PKs existentes (6,8) NO se duplicaron (anti-join correcto)');
+    assert(afterNew.rows.some((r) => r.name === 'IVAN') && afterNew.rows.some((r) => r.name === 'JUDY'),
+      'append_new: las filas nuevas (IVAN, JUDY) presentes');
+
+    console.log('\n\x1b[32m========== CANARY 2d.2+2d.3 ✓ — pipeline.output NATIVO E2E (default-safe + flip + replace + control-plane + paridad + TIER B upsert/append/append_new) ==========\x1b[0m');
   } finally {
     // ── LIMPIEZA ─────────────────────────────────────────────────────────────────
     step('Limpieza');
