@@ -35,17 +35,33 @@ Los tres tenían el **mismo bug latente**: una columna referenciada sin alias qu
 un OUT param de `RETURNS TABLE` → `variable_conflict=error` (PG14+) revienta el RPC en runtime.
 Las dos `rebind_*` eran latentes (sólo disparan si se invoca el rebind de ontología); ya no.
 
-### ⏸️ NO aplicado — decisión del owner (migraciones de FEATURE, no bugfixes)
+### ⏸️ CERRADO como DIFERIDO (migraciones de FEATURE, no bugfixes) — revisado 2026-07-09
 
-Aplicarlas tiene efectos de producto / requiere unidades completas + backfills:
+Decisión (dueño): las suites de feature están ausentes **a propósito** en esta BD; sólo
+reconciliamos bugfixes. Estas dos NO son bugfixes → se difieren, deben aterrizar CON su
+contraparte de código de app, no sueltas:
 
-- **`20261228_objects_base_properties`** — falta la columna `objects.base_properties` y las
-  funciones `fn_instantiate_links_for_new_objects` / `fn_instantiate_links_for_type` siguen
-  leyendo de `dr.data` (fuente vieja) en vez de `base_properties`. Es una **unidad** (columna +
-  backfill + funciones); aplicarla a medias rompe. Aplicar sólo si esta BD debe soportar
-  `objects.base_properties`.
-- **`20260626_property_resolution_events`** — `acknowledge_schema_dependency` vivo es una versión
-  más simple/vieja que la del repo. Cambia comportamiento; sin mapear callers, no se toca.
+- **`20261228_objects_base_properties`** — feature "decouple ontology from dataset_rows"
+  (Stage 1 · Fase 3 · Track A). Añade `objects.base_properties` (+backfill) y reescribe
+  `objects_resolved` + `fn_instantiate_links_*` para leer de `base_properties` en vez de
+  `dr.data`. **Acoplada al código de app**: los sync writers (objects.sync + handleBulkCreate)
+  deben poblar `base_properties` desde Iceberg. Aplicar sólo la mitad-BD haría que los objetos
+  nuevos creados por el código actual (que aún lee dr.data) caigan al fallback `o.properties`
+  → divergencia. Aterriza CON el trabajo de decoupling de ontología (parte del lakehouse
+  activo), no ahora. Estado vivo: columna ausente, funciones leen `dr.data` (consistente).
+
+- **`20260626_property_resolution_events`** — feature "BindingTimeline" (Phase C): log
+  append-only `property_resolution_events` + RPCs `rebind`/`acknowledge` que insertan eventos.
+  Estado vivo: la **tabla existe** (0 filas) pero los RPCs NO loguean eventos (mitad aplicada).
+  Suite de ontología dormida → diferido. **OJO — conflicto de linaje** (bugfix latente, NO
+  aplicar 20260626 tal cual): el `rebind_object_type_property` de 20260626 está SIN aliasear
+  (tiene el bug de columna ambigua) y el de 20260634 (ya aplicado, aliaseado) DROPPEÓ el INSERT
+  de eventos. O sea el cuerpo canónico del repo (20260634, el último) perdió el logging de
+  'rebound' que 20260626 agregaba. Si algún día se activa BindingTimeline aquí, `rebind` necesita
+  un cuerpo FUSIONADO = aliaseado (20260634) **+** el INSERT de eventos (20260626); ninguna
+  migración lo tiene hoy. Aplicar 20260626 crudo re-introduciría el ambiguous-column que
+  acabamos de cerrar. (Verificado: aplicar 20260634 NO regresó el logging — el vivo estaba en el
+  base 20260625 sin INSERT, 0 filas.)
 
 ### ⏸️ Suites de FEATURE ausentes por completo (dormidas en este entorno)
 
