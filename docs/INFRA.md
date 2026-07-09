@@ -55,11 +55,16 @@ Lo único que aún la mantiene viva es el tool de adopción one-shot
 La eliminación física de la rama + del DSN `iceberg_catalog` Postgres se hará al
 desmantelar ese Postgres.
 
-- **Vending (`LAKEHOUSE_REST_VENDING`): OFF** — `/lakehouse/config` → `vending:false`
-  (2026-07-09). Prod corre **metadata-only**: Lakekeeper gobierna el catálogo pero el
-  FileIO usa la **llave R2 estática** (`LAKEHOUSE_S3_*`), NO creds vendidas. GAP vs
-  SOTA: para vender (dejar de repartir la llave completa al cómputo) → `LAKEHOUSE_REST_VENDING=1`
-  tras confirmar el storage profile `cloudflare-r2` de Lakekeeper. El layout ya lo soporta (abajo).
+- **Vending (`LAKEHOUSE_REST_VENDING`): OFF — y debe seguir OFF (diferido).** Prod corre
+  **metadata-only**: Lakekeeper gobierna el catálogo, el FileIO usa la llave R2 estática
+  (`LAKEHOUSE_S3_*`). Se probó `=1` (2026-07-09) y **rompió READS y WRITES**: R2 rechaza
+  las creds que vende Lakekeeper (writes → `CreateMultipartUpload` 400; reads → `HeadObject`
+  400). Causa: la temp-cred de R2 no concede multipart ([lakekeeper#1630](https://github.com/lakekeeper/lakekeeper/issues/1630);
+  la Temp-Credentials API de R2 aún no soporta `actions`) + probable storage-profile sin R2
+  Admin token válido; los overrides de cliente son **inertes** (el config del catálogo manda).
+  **Ruta SOTA (diferida, con las escrituras) = REMOTE-SIGNING** — Lakekeeper firma cada request
+  con creds plenas (incluido multipart); requiere `FsspecFileIO` + `s3.signer`, NO
+  vended-credentials. Interim actual = llaves estáticas (funciona).
 - El **layout de tablas** pone `data/` y `metadata/` bajo un prefijo único por
   tabla (`s3://lakehouse/warehouse/<ns>/ds_<uuid>/…`) → un cred R2 scoped a la
   tabla cubre ambos (validado en `writer.py:494`).
