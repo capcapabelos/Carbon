@@ -87,8 +87,8 @@ Notación: **canónico** = parte del modelo v1; **puente** = existe hoy pero se 
 | Volume | prefijo R2 (ficheros) | — | fila `volumes` + metadata |
 
 **Serialización de escritura (invariante 4):** toda escritura de Table commitea por el
-**CAS atómico del catálogo** (hoy SqlCatalog/PG; abierto en el Punto 2). Fail-loud, sin
-fallback silencioso (`write-router.ts:11-17`).
+**CAS atómico del catálogo** (prod: **Lakekeeper Iceberg REST**, `type=rest`; SqlCatalog
+retirado, P2.5). Fail-loud, sin fallback silencioso (`write-router.ts:11-17`).
 
 ---
 

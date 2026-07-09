@@ -1,5 +1,7 @@
 # Carbon Compute Integration — acoplar Karma como plano de cómputo de primera clase
 
+> ⚠️ **PARCIALMENTE OBSOLETO (predata 2026-07-09).** Estado real y vigente: [`docs/INFRA.md`](../INFRA.md). El hop `/lakehouse/plan-files` está **suprimido**; catálogo activo = Lakekeeper (`type=rest`); el vending **`vended` está ROTO sobre R2 → ruta = remote-signing**. El acople de Karma sigue siendo implementación de cero. Queda como registro de diseño.
+
 > **Estado:** spec de diseño (v0). Reemplaza el *seam* de estrés Build 5 (suprimido).
 > **Alcance:** el acople de LECTURA/cómputo (quién ejecuta el `SELECT`/agregación).
 > Ortogonal al write-path 2d.1 (dónde aterrizan las filas). Comparten catálogo y gate

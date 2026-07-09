@@ -1,5 +1,7 @@
 # Programa de unificación del Warehouse — los 5 puntos
 
+> ⚠️ **PARCIALMENTE OBSOLETO (predata 2026-07-09).** Estado real y vigente: [`docs/INFRA.md`](../INFRA.md). Correcciones: **catálogo activo = Lakekeeper (`type=rest`); SqlCatalog RETIRADO** (P2.5); el vending **`vended` está ROTO sobre R2 → ruta = remote-signing**; el hop `/lakehouse/plan-files` fue **suprimido**. Queda como registro de diseño.
+
 > **Qué es esto.** El plan de trabajo que deriva de [`warehouse-as-narrow-waist.md`](warehouse-as-narrow-waist.md):
 > el punto único de la plataforma es el **catálogo/formato (la cintura estrecha)**, no un
 > motor; el cómputo es plural. Este documento desarrolla los **5 puntos** de ese plan — qué

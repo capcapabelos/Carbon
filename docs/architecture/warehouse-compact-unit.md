@@ -1,5 +1,7 @@
 # El Warehouse como unidad compacta de primera clase (Punto 1)
 
+> ⚠️ **PARCIALMENTE OBSOLETO (predata 2026-07-09).** Estado real y vigente: [`docs/INFRA.md`](../INFRA.md). Correcciones: **catálogo activo = Lakekeeper (`type=rest`); SqlCatalog RETIRADO** (P2.5); el modelo de credencial **`vended` está ROTO sobre R2 → la ruta es remote-signing** (no vended). Queda como registro de diseño.
+
 > **Entregable del Punto 1** de [`warehouse-unification-program.md`](warehouse-unification-program.md).
 > **Objetivo:** convertir el Warehouse de una estructura *implícita* (repartida entre
 > `datasets`, `dataset_rows`, la facade, los routers, el ml-runner) en una **unidad compacta

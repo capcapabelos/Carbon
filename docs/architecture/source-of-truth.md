@@ -1,5 +1,7 @@
 # 🎯 Fuente de Verdad — Building blocks como consumidores puros del dataspace intrínseco
 
+> ⚠️ **PARCIALMENTE OBSOLETO (predata 2026-07-09).** Estado real de la infra: [`docs/INFRA.md`](../INFRA.md). El framing "PG fuera" es aspiracional: hoy el read está mayormente por la facade pero el write sigue en PG (legacy/diferido). Catálogo activo = Lakekeeper (`type=rest`). Queda como registro de diseño.
+
 > **Documento de arquitectura (approach del desacoplamiento).** Objetivo: que **cada building block** de Carbon (pipelines, notebooks, ontología, training studio, apps, dashboards, exports, ML) sea un **consumidor puro** de una **única fuente de verdad** — sin lógica de datos por-bloque, sin pérdida de datos, coherente en **todo el ciclo de vida** del dato (entrada → derivación → salida).
 >
 > Todo lo de "estado actual" está **verificado contra el código** (2026-07-03), no es aspiración. Companion: [../dataspaces/VALUE.md](../dataspaces/VALUE.md).

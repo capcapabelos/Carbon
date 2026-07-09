@@ -1,5 +1,7 @@
 # Runbook · P2.1 — Stand-up de Lakekeeper (la cara abierta del contrato)
 
+> ⚠️ **DESACTUALIZADO (predata 2026-07-09).** El stand-up **YA está HECHO**: Lakekeeper vivo, prod en `type=rest`. Estado real: [`docs/INFRA.md`](../INFRA.md). Correcciones: SqlCatalog RETIRADO (P2.5, el rollback a `=sql` ya no aplica); el vending **`vended` está ROTO sobre R2 → ruta = remote-signing** (no vended-credentials). Queda como registro histórico.
+
 > **Iteración P2.1** de [`warehouse-open-catalog.md`](../architecture/warehouse-open-catalog.md)
 > (H1 · Abrir el contrato). Levanta **Lakekeeper** como el catálogo técnico Iceberg REST
 > sobre R2 — la **cara abierta** de la singularidad. Alcance completo: componentes, fases,

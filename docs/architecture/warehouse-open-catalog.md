@@ -1,5 +1,7 @@
 # Punto 2 — El catálogo como contrato abierto (Iceberg REST + credential vending)
 
+> ⚠️ **PARCIALMENTE OBSOLETO (predata 2026-07-09).** Estado real y vigente: [`docs/INFRA.md`](../INFRA.md). Correcciones respecto a este doc: **catálogo activo = Lakekeeper (`type=rest`); SqlCatalog RETIRADO** como modo de runtime (P2.5); el vending **`vended` está ROTO sobre R2 → la ruta SOTA es remote-signing** (no vended-credentials; lakekeeper#1630); el hop `/lakehouse/plan-files` fue **suprimido**. Queda como registro de diseño.
+
 > **Entregable del Punto 2** de [`warehouse-unification-program.md`](warehouse-unification-program.md).
 > Convierte la puerta de la unidad compacta (Punto 1) en una **interfaz estándar**: la
 > **Iceberg REST Catalog spec** + **credential vending**. Cualquier motor (incl. Karma)

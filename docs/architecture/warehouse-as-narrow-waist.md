@@ -1,5 +1,7 @@
 # El Warehouse como cintura estrecha — la naturaleza del plano de datos y el rol de Karma
 
+> ⚠️ **PARCIALMENTE OBSOLETO (predata 2026-07-09).** Estado real y vigente: [`docs/INFRA.md`](../INFRA.md). Correcciones: **catálogo activo = Lakekeeper (`type=rest`); SqlCatalog RETIRADO** como modo de runtime (P2.5); el vending **`vended` está ROTO sobre R2 → ruta = remote-signing**. Queda como registro de diseño.
+
 > **La pregunta:** hoy cada módulo habla con el Warehouse de forma fragmentada. La solución
 > es unificar en un punto único. ¿Ese punto único es **un motor de cómputo** por el que
 > pasen todas las lecturas/escrituras de todos los módulos — o eso es sobre-centralizar?

@@ -1,5 +1,7 @@
 # 🧭 Warehouse · W1.5 — Re-enraizado FÍSICO del namespace Iceberg (Approach)
 
+> ⚠️ **PARCIALMENTE OBSOLETO (predata 2026-07-09).** Estado real y vigente: [`docs/INFRA.md`](../INFRA.md). El namespace físico ya está mayormente en canónico (78 tablas en `main.default`). Correcciones: **catálogo activo = Lakekeeper (`type=rest`); SqlCatalog RETIRADO** (P2.5). Queda como registro de diseño.
+
 > **Approach de la Fase W1.5.** Padre: [warehouse-reorg.md](warehouse-reorg.md). Sigue a W1 (re-enraizado lógico, hecho). Aquí movemos el namespace **físico** de las tablas Iceberg de `datasets.*` a `catalog.schema.*` en Lakekeeper.
 >
 > **Estrategia elegida (2026-07-04): Born-in-place + barrido.** El resolver deriva `catalog.schema` ya → todo write nativo NACE en su namespace correcto; barrido metadata-only del puñado de tablas `datasets.*` existentes. **No se mueve dos veces** (coordina con el write nativo de 2d, casi por estrenar).

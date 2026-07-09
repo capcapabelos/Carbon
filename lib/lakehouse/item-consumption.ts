@@ -24,7 +24,7 @@
 //   ✅ Escritura NATIVA (rows → snapshot, parquet → from-parquet) + PROPAGACIÓN de
 //      gobernanza desde `sourceRefs` al metadata del ledger.
 //   ✅ Hidratación de gobernanza (read-side) desde project_files.metadata + service.
-//   ✅ Slot de credencial 'proxied' (vending real = último paso, no cambia contrato).
+//   ✅ Slot de credencial 'proxied' (inerte; target cara abierta = remote-signing, NO vended).
 //   ✅ v1.1 — BRANCHES (Lazy-COW): `ItemRef.branchId` resuelve el overlay de una
 //      branch (dataset_branch_rows, plano PG; las branches no viven en Iceberg) con
 //      herencia transparente de la base; + PAGINACIÓN POSICIONAL (`PageQuery.offset`,
@@ -512,7 +512,7 @@ async function buildHandle(
     branchId: branchId ?? null,
     freshness,
     governance: hydrateGovernance(item.service, item.metadata),
-    credential: { kind: 'proxied' }, // vending real = último paso; el slot ya existe
+    credential: { kind: 'proxied' }, // inerte; target de la cara abierta = remote-signing (NO vended, roto en R2). Ver docs/INFRA.md
   };
 
   const readSource = () => {
@@ -648,7 +648,7 @@ async function buildHandle(
 /**
  * LA PUERTA. Resuelve identidad + puntero + modo + frescura + gobernanza desde el
  * tridente (R2 + Lakekeeper + PG) y devuelve un handle listo para consumir.
- * `intent` documenta el propósito (y escalará el scoping del credential vending);
+ * `intent` documenta el propósito (y escalará el scoping de remote-signing en la cara abierta);
  * hoy la resolución de lectura es eager (para el veredicto de frescura) y la de
  * escritura es lazy (dentro de write()).
  */

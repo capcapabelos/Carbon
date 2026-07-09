@@ -140,15 +140,18 @@ export interface GovernanceBlock {
   schemaVersionId?: string;
 }
 
-// ── Credencial (vending-ready; hoy 'proxied', mañana 'vended' por Lakekeeper) ───
+// ── Credencial (delegación de acceso; hoy 'proxied', futuro 'remote-signing') ───
 /** Slot de credencial reservado desde el día 1. Hoy los puertos internos usan un
- *  handle 'proxied' (ninguna llave se filtra). Cuando Lakekeeper venda tokens R2
- *  cortos path-scoped, los puertos externos/SDK reciben {snapshot, credencial}
- *  por el MISMO contrato — sin cambiar nada más. */
+ *  handle 'proxied' (ninguna llave se filtra al cómputo). El target para la cara
+ *  abierta sobre R2 es 'remote-signing' (Lakekeeper firma cada request con creds
+ *  plenas, incl. multipart) — NO vended-credentials, que se probó ROTO sobre R2
+ *  (2026-07-09: las temp-creds R2 no conceden multipart; lakekeeper#1630). Ver
+ *  docs/INFRA.md. Hoy el slot es INERTE (ningún consumidor lo lee): es la reserva
+ *  del contrato para cuando aterrice remote-signing en la cara abierta de compute. */
 export interface CredentialSlot {
-  kind: 'proxied' | 'vended';
-  token?: string;
-  expiresAt?: string;
+  kind: 'proxied' | 'remote-signing';
+  /** Endpoint del firmador (Lakekeeper) — sólo en 'remote-signing'. */
+  signerUri?: string;
   scopePath?: string;
 }
 
@@ -181,7 +184,7 @@ export interface DatasetDescriptor {
   freshness: FreshnessVerdict;
   /** Gobernanza/procedencia hidratada de project_files.metadata (propagada). */
   governance: GovernanceBlock;
-  /** Slot opcional; vacío hasta que aterrice el vending de Lakekeeper. */
+  /** Slot opcional; vacío hasta que aterrice remote-signing (cara abierta de compute). */
   credential?: CredentialSlot;
 }
 

@@ -1,5 +1,7 @@
 # 💎 VALUE — Qué aporta el módulo conector gobernado (y dónde vive la gobernanza)
 
+> ⚠️ **Nota (2026-07-09):** el framing "PG fuera" es aspiracional — hoy el read está mayormente por la facade pero el write sigue en PG (legacy/diferido). Estado real de la infra: [`docs/INFRA.md`](../INFRA.md).
+
 > **Documento de paradigma.** El [README.md](README.md) tiene la visión + roadmap; los `fase-*-findings.md` tienen el estado operativo. Este documento responde a dos preguntas afiladas:
 > 1. **¿Qué valor _raw_ (marginal) aporta el conector respecto a no tenerlo en absoluto?**
 > 2. **¿Dónde persiste la gobernanza a lo largo de _todo_ el pipeline** — para poder _usarla_ (linaje, trazabilidad), no dejarla como proceso backend?

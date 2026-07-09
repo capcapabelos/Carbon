@@ -1,5 +1,7 @@
 # 🪨 La Piedra Fundamental — El Dataspace como Router Global
 
+> ⚠️ **PARCIALMENTE OBSOLETO (predata 2026-07-09).** Estado real y vigente: [`docs/INFRA.md`](../INFRA.md). Corrección clave para este doc: el modelo de credencial **`vended` está ROTO sobre R2 → la ruta es remote-signing** (no vended-credentials). Catálogo activo = Lakekeeper (`type=rest`). Queda como registro de diseño.
+
 > **El fundamento común del que cuelga todo.** Un único **router de datos gobernado** (la fuente de verdad) al que **cada building block y cada recurso de Carbon se enchufa como un puerto**, limpio y trazable. Sin lógica de datos por-bloque, sin pérdida de datos, coherente en todo el ciclo de vida.
 >
 > Diseño validado contra la industria (Unity Catalog, Snowflake Polaris, Iceberg REST spec, Palantir Foundry, data mesh) y grounded en el substrato **verificado** de Carbon (2026-07-03). Approach/fases: [source-of-truth.md](source-of-truth.md) · valor/gobernanza: [../dataspaces/VALUE.md](../dataspaces/VALUE.md).
