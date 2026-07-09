@@ -23,8 +23,9 @@
 import supabaseAdmin from '../../lib/db/client';
 import { workerDb } from '../../lib/db/worker-pool';
 import { createDatasetArtifact } from '../../lib/workers/pipelines/dataset-output-materialiser';
-import { writeOutputToTrident, buildAppendNewFilter } from '../../lib/pipelines/native-output-write';
+import { writeOutputToTrident, buildAppendNewFilter, writeRowsToTrident } from '../../lib/pipelines/native-output-write';
 import { deltaPredicate } from '../../lib/pipelines/incremental';
+import { SOURCE_ROW_KEY } from '../../lib/ml/inference/predictionOutput';
 import { loadItemForConsumption } from '../../lib/lakehouse/item-consumption';
 import { resolveDatasetRowSink } from '../../lib/lakehouse/write-router';
 import { icebergFreshness } from '../../lib/lakehouse/freshness';
@@ -97,6 +98,7 @@ async function main() {
   let outId = ''; let outFile = '';       // el output PINNED (canary → Iceberg)
   let ctrlId = ''; let ctrlFile = '';     // el output CONTROL (sin flag → PG-sink → throw)
   let deltaOutId = ''; let deltaFile = ''; // el output de DELTA (B4)
+  let modelOutId = ''; let modelFile = ''; // el output de MODEL-NODE (B5)
 
   try {
     // ── SETUP ───────────────────────────────────────────────────────────────────
@@ -388,19 +390,56 @@ async function main() {
     assert(afterDelta.rows.some((r) => r.name === 'KEN') && afterDelta.rows.some((r) => r.name === 'LIZ'),
       'delta: filas de la ventana (KEN, LIZ) presentes y uppercased');
 
-    console.log('\n\x1b[32m========== CANARY 2d.2+2d.3 ✓ — pipeline.output NATIVO E2E (default-safe + flip + replace + control-plane + paridad + TIER B upsert/append/append_new/delta) ==========\x1b[0m');
+    // ── 5e. B5 · model-node nativo: CORRELACIÓN (__source_row_index__ como columna, porque
+    // ml-runner posee row_index) + ACUMULACIÓN (2 ventanas → UN solo replace). Simula el
+    // loop de predicciones del model-node con writeRowsToTrident (filas en memoria). ──
+    step('5e. B5 · model-node nativo — correlación por columna + acumulación por ventanas');
+    const dModel = await workerDb.withClient((c) => createDatasetArtifact(c, {
+      workspaceId: ws.id, projectId: proj.id, createdBy: 'po-canary', parentId: null,
+      name: `__po_canary_model_${stamp}`, service: 'po_canary',
+      schema: [{ name: 'prediction', type: 'Double', nullable: true }, { name: SOURCE_ROW_KEY, type: 'Integer', nullable: false }] as any,
+      metadata: { source: 'po_canary_model' },
+    }));
+    modelOutId = dModel.datasetId; modelFile = dModel.fileId;
+    await supabaseAdmin.from('datasets').update({ iceberg_namespace: TEST_NAMESPACE }).eq('id', modelOutId);
+    await supabaseAdmin.from('lakehouse_write_flags').insert({
+      writer_id: 'pipeline.output', mode: 'iceberg_native', scope_workspace_id: null,
+      scope_dataset_id: modelOutId, note: `2d.3 B5 canary ${stamp}`, updated_by: 'po-canary',
+    });
+    // 2 ventanas con srcKeys NO contiguos (10,20,30 | 40,50) → un replace per-window dejaría
+    // solo {40,50}; el buffer+single-replace deja las 5, y la correlación va en la columna.
+    const MODEL_SCHEMA = [
+      { name: 'prediction', type: 'Double', nullable: true },
+      { name: SOURCE_ROW_KEY, type: 'Integer', nullable: false },
+    ];
+    const win1 = [10, 20, 30].map((k) => ({ prediction: k / 100, [SOURCE_ROW_KEY]: k }));
+    const win2 = [40, 50].map((k) => ({ prediction: k / 100, [SOURCE_ROW_KEY]: k }));
+    const modelWritten = await writeRowsToTrident({
+      datasetId: modelOutId, workspaceId: ws.id, columns: MODEL_SCHEMA,
+      rows: [...win1, ...win2], writeMode: 'replace', sourceRefs: [{ datasetId: sourceId }],
+    });
+    info(`model CommitResult.rows = ${modelWritten}`);
+    const mH = await loadItemForConsumption({ datasetId: modelOutId }, 'read', { readerId: 'dataspace.preview', workspaceId: ws.id });
+    const afterModel = await mH.read({ limit: 100 });
+    const mKeys = afterModel.rows.map((r) => Number(r[SOURCE_ROW_KEY])).sort((a, b) => a - b);
+    console.log('    model output (__source_row_index__):', JSON.stringify(mKeys));
+    assert(afterModel.rows.length === 5, `B5 ACUMULACIÓN — las 2 ventanas en un snapshot → 5 filas (fue ${afterModel.rows.length})`);
+    assert(mKeys.join(',') === '10,20,30,40,50', `B5 CORRELACIÓN — __source_row_index__ preservado {10..50} tras el round-trip nativo (fue {${mKeys.join(',')}})`);
+    assert(afterModel.rows.every((r) => r.prediction != null), 'B5: cada fila lleva su predicción');
+
+    console.log('\n\x1b[32m========== CANARY 2d.2+2d.3 ✓ — pipeline.output NATIVO E2E (default-safe + flip + replace + control-plane + paridad + TIER B upsert/append/append_new/delta/model) ==========\x1b[0m');
   } finally {
     // ── LIMPIEZA ─────────────────────────────────────────────────────────────────
     step('Limpieza');
-    const flagIds = [outId, deltaOutId].filter(Boolean);
+    const flagIds = [outId, deltaOutId, modelOutId].filter(Boolean);
     if (flagIds.length) await supabaseAdmin.from('lakehouse_write_flags').delete().in('scope_dataset_id', flagIds).eq('writer_id', 'pipeline.output');
-    for (const id of [sourceId, outId, ctrlId, deltaOutId]) {
+    for (const id of [sourceId, outId, ctrlId, deltaOutId, modelOutId]) {
       if (!id) continue;
       await supabaseAdmin.from('dataset_rows').delete().eq('dataset_id', id);
       await supabaseAdmin.from('iceberg_sync_log').delete().eq('dataset_id', id);
       await supabaseAdmin.from('dataset_transactions').delete().eq('dataset_id', id);
     }
-    for (const [id, file] of [[sourceId, sourceFile], [outId, outFile], [ctrlId, ctrlFile], [deltaOutId, deltaFile]] as const) {
+    for (const [id, file] of [[sourceId, sourceFile], [outId, outFile], [ctrlId, ctrlFile], [deltaOutId, deltaFile], [modelOutId, modelFile]] as const) {
       if (id) await supabaseAdmin.from('datasets').delete().eq('id', id);
       if (file) await supabaseAdmin.from('project_files').delete().eq('id', file);
     }

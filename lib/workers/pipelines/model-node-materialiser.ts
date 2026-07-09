@@ -42,6 +42,7 @@ import {
 } from '@/lib/ml/inference/predictionOutput';
 import { createDatasetArtifact } from './dataset-output-materialiser';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
+import { writeRowsToTrident } from '@/lib/pipelines/native-output-write';
 import { lockDatasetForWrite } from '@/lib/pipelines/dataset-build-lock';
 
 interface SchemaColumn {
@@ -184,6 +185,12 @@ export async function materialiseModelOutput(args: MaterialiseModelArgs): Promis
   const sink = await resolveDatasetRowSink('pipeline.output', producedDatasetId, {
     workspaceId,
   });
+  // 2d.3 B5: en native el write es UNO solo (replace) tras el loop — bufferea cada
+  // ventana con la correlación source↔predicción como columna explícita
+  // (__source_row_index__, porque ml-runner posee row_index); en PG el loop INSERTA
+  // per-window (row_index = source key) exactamente como hoy.
+  const isNative = sink.sink === 'iceberg';
+  const nativeBuffer: Array<Record<string, unknown>> = [];
 
   // ── 5. Windowed predict + write ──────────────────────────────────
   // __source__ projects the upstream columns the input mapping references;
@@ -244,27 +251,25 @@ export async function materialiseModelOutput(args: MaterialiseModelArgs): Promis
     // column is written. `__k` (source key) + `__d` (prediction data) are
     // transport-only wrappers unpacked by the INSERT.
     const predRows = extractOutputRows(response, outputColumns);
-    const dataBatch = predRows.map((pr, i) => ({ __k: srcKeys[i], __d: pr }));
 
     await sink.run({
-      postgres: () =>
-        client.query(
+      postgres: () => {
+        // PG: la correlación cabalga el row_index (output.row_index = source key).
+        const dataBatch = predRows.map((pr, i) => ({ __k: srcKeys[i], __d: pr }));
+        return client.query(
           `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)\n` +
           `   SELECT $1, $2, (elem->>'__k')::int, elem->'__d'\n` +
           `     FROM jsonb_array_elements($3::jsonb) AS t(elem)`,
           [producedDatasetId, transactionId, JSON.stringify(dataBatch)],
-        ),
-      // 2d.2: model-node native write is deferred to 2d.3. The source↔prediction
-      // correlation rides the reused source row_index (ml-runner owns __row_index
-      // natively, so it can't be supplied) — it needs an explicit __source_row_key
-      // data column + single-replace accumulation across windows (§9 open). Fail
-      // loud so a premature flip is caught; inert under defaultMode=pg.
-      iceberg: () => {
-        throw new Error(
-          '[pipeline.output] model-node native write deferred to 2d.3 — the source↔prediction ' +
-            'correlation needs an explicit __source_row_key column (ml-runner owns __row_index) and ' +
-            'single-replace accumulation across windows. Pin this predictions dataset to pg.',
         );
+      },
+      // 2d.3 B5: native no puede fijar row_index (ml-runner lo posee) → la correlación
+      // va como columna explícita __source_row_index__; y un replace per-window borraría
+      // todo menos la última ventana → bufferea aquí y haz UN solo replace tras el loop.
+      iceberg: async () => {
+        for (let i = 0; i < predRows.length; i++) {
+          nativeBuffer.push({ ...predRows[i], [SOURCE_ROW_KEY]: srcKeys[i] });
+        }
       },
     });
 
@@ -273,13 +278,31 @@ export async function materialiseModelOutput(args: MaterialiseModelArgs): Promis
     if (rows.length < WINDOW_SIZE) break;
   }
 
-  // ── 6. Finalise the dataset row ──────────────────────────────────
+  // ── 6. Native single-replace (B5): UN solo write del buffer acumulado ─────────────
+  // La correlación va como columna explícita → el schema nativo añade __source_row_index__.
+  const finalSchema: SchemaColumn[] = isNative
+    ? [...outputSchema, { name: SOURCE_ROW_KEY, type: 'Integer', nullable: false }]
+    : outputSchema;
+  if (isNative) {
+    // Acumulación: todas las ventanas en un snapshot (un replace per-window borraría
+    // todo menos la última). withNativeControlPlane es all-or-nothing → atómico.
+    written = await writeRowsToTrident({
+      datasetId: producedDatasetId,
+      workspaceId,
+      columns: finalSchema,
+      rows: nativeBuffer,
+      writeMode: 'replace',
+      sourceRefs: [{ datasetId: sourceDatasetId }],
+    });
+  }
+
+  // ── 6b. Finalise the dataset row ─────────────────────────────────
   await client.query(
     `UPDATE datasets
         SET schema = $2, column_count = $3, row_count = $4, status = 'active',
             sync_error = NULL, last_sync_at = now()
       WHERE id = $1`,
-    [producedDatasetId, JSON.stringify(outputSchema), outputSchema.length, written],
+    [producedDatasetId, JSON.stringify(finalSchema), finalSchema.length, written],
   );
 
   workerLogger.info(
@@ -327,13 +350,10 @@ async function ensureProducedDataset(args: EnsureArgs): Promise<string> {
       await reuseSink.run({
         postgres: () =>
           client.query(`DELETE FROM dataset_rows WHERE dataset_id = $1`, [modelNode.producedDatasetId]),
-        // 2d.2: model-node native write deferred to 2d.3 (see the per-window write
-        // arm below). Fail loud on a premature flip; inert under defaultMode=pg.
-        iceberg: () => {
-          throw new Error(
-            '[pipeline.output] model-node native write deferred to 2d.3 — pin this predictions dataset to pg.',
-          );
-        },
+        // 2d.3 B5: native → no-op. El replace del write nativo (un solo write tras el
+        // loop, en materialiseModelNode) subsume el truncate — sobrescribe el snapshot
+        // entero. Sin borrado separado.
+        iceberg: async () => { /* no-op — el replace final subsume el truncate */ },
       });
       return modelNode.producedDatasetId;
     }

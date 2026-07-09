@@ -9,7 +9,10 @@
 > - **B1/B2:** `WriteStrategy.nativeReplayMode` (`snapshot_replace`/`default`→`upsert`, `append_always`→`append`); ml-runner mergea server-side, sin target-read.
 > - **B3 `append_new`:** `WriteStrategy.nativeAppendNew` + `buildAppendNewFilter` (native-output-write.ts) — **anti-join client-side leyendo los PKs del target POR LA FACADE** (`handle.stream({columns:[pk]})`, set acotado al cap) + `rowFilter` en `writeOutputToTrident` → `append` solo los nuevos. Opción (A) del §3 elegida.
 > - **B4 `delta nativo` (opción A):** `computeReplaceSql` delta-aware en las 3 estrategias (añade `AND ${deltaPredicate('$1','$2','$3')}` cuando `ctx.sourceDelta`, mirror de `apply`) + quitar el throw del brazo iceberg. El dispatch de re-deploy (upsert/append/append_new) aplica la ventana; `windowAllowsDelta` garantiza que es aditiva. Asunción documentada (`TODO Fase 5`): el read de la ventana sigue en `dataset_rows` (ledger PG). Ver [2d3-b4-delta-native.md](2d3-b4-delta-native.md).
-> - **Verificado E2E** (canary §5a/b/c/d): upsert + append + append_new + **delta** (ventana del ledger PG narra el compute → solo la 2ª txn del source entra, no la 1ª). **RESTA:** B5 model-node (§5 abajo).
+> - **B5 `model-node`:** `writeRowsToTrident` (nuevo, hermano en-memoria de `writeOutputToTrident`) + el loop bufferea las ventanas → UN solo `replace` (acumulación) + la correlación source↔predicción va como columna explícita `__source_row_index__` (ml-runner posee `row_index`) + truncate-on-reuse native → no-op. Ver [2d3-b5-model-node.md](2d3-b5-model-node.md).
+> - **Verificado E2E** (canary §5a-e): upsert + append + append_new + delta + **model** (2 ventanas → 1 snapshot, `__source_row_index__` preservado).
+>
+> **🎉 TIER B CERRADO (2026-07-09).** `pipeline.output` nativo cubre el espectro completo del deploy + model-node: primer-deploy (replace) + re-deploy (upsert/append/anti-join) + delta (incremental) + model (predicciones). `defaultMode=pg` → todo opt-in por-dataset (canary). Diferido a Karma/Fase 5: read nativo de la ventana delta (B4 §5), unificación de la correlación model (B5 §5).
 
 ---
 
@@ -23,7 +26,7 @@ Del gate en `dataset-output-materialiser.ts` (brazo `iceberg:` de `sink.run`) y 
 | ~~B2~~ ✅ | **`append_always` re-deploy** | ~~`hasPriorRows`~~ → `append` nativo | ✅ append acumulativo (ml-runner `append`) |
 | ~~B3~~ ✅ | **`append_new`** | ~~sin `computeReplaceSql`~~ → anti-join + `append` | ✅ anti-join client-side (PKs del target por facade) + append |
 | ~~B4~~ ✅ | **delta nativo** (`sourceDelta`) | ~~throw~~ → compute delta-aware + dispatch | ✅ opción A (read ventana=PG, write=re-deploy dispatch); asunción `dataset_rows`-no-drenado (`TODO Fase 5`) |
-| B5 | **model-node** (2 `sink.run`) | fail-loud en ambos | write nativo con correlación `__source_row_key` |
+| ~~B5~~ ✅ | **model-node** (2 `sink.run`) | ~~fail-loud~~ → buffer + single replace + `__source_row_index__` col | ✅ correlación por columna + acumulación por ventanas + truncate→no-op |
 
 **El probe del gate es el bug latente #0.** El gate decide first-deploy vs Tier-B con:
 

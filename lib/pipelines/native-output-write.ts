@@ -94,6 +94,51 @@ export async function writeOutputToTrident(client: PoolClient, w: NativeOutputWr
   return commit.rows;
 }
 
+export interface NativeRowsWrite {
+  datasetId: string;
+  workspaceId: string | null;
+  columns: ItemSchemaColumn[];
+  /** Las filas de negocio en memoria (SIN identidad reservada — ml-runner la estampa). */
+  rows: Row[];
+  writeMode: WriteMode;
+  sourceRefs?: ItemRef[];
+  metadata?: Record<string, unknown>;
+}
+
+/**
+ * 2d.3 B5 — escribe filas EN MEMORIA al tridente vía `facade.write()`. Hermano de
+ * `writeOutputToTrident` para productores cuyo output NO es un compute SQL (p.ej. el
+ * model-node: las predicciones de ml-runner acumuladas por ventanas → UN solo replace,
+ * un snapshot). Acota al cap interino. Devuelve el count del CommitResult.
+ */
+export async function writeRowsToTrident(w: NativeRowsWrite): Promise<number> {
+  if (w.rows.length > NATIVE_WRITE_MAX_ROWS) {
+    throw new Error(
+      `[pipeline.output] el write nativo en memoria supera el cap de ${NATIVE_WRITE_MAX_ROWS} filas ` +
+        `(dataset ${w.datasetId}). Sube PIPELINE_OUTPUT_NATIVE_MAX_ROWS o espera al streaming de Karma.`,
+    );
+  }
+  const rows = w.rows;
+  async function* iter(): AsyncGenerator<Row> {
+    for (const r of rows) yield r;
+  }
+  const handle = await loadItemForConsumption(
+    { datasetId: w.datasetId },
+    'write',
+    { writerId: 'pipeline.output', workspaceId: w.workspaceId },
+    { writeMode: w.writeMode, workspaceId: w.workspaceId },
+  );
+  const commit = await handle.write({
+    kind: 'rows',
+    columns: w.columns,
+    rows: iter(),
+    writeMode: w.writeMode,
+    sourceRefs: w.sourceRefs,
+    metadata: w.metadata ?? { service: 'pipeline', origin: 'model_predictions' },
+  });
+  return commit.rows;
+}
+
 /** Clave canónica NULL-safe de la tupla PK de una fila — espeja el `IS NOT DISTINCT
  *  FROM` de append_new (NULL matchea NULL). Consistente entre el read del target
  *  (Iceberg) y el compute (PG): mismos nombres de columna, mismos valores. */
