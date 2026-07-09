@@ -74,7 +74,7 @@ Usuario → SQL Editor (UI)
 
 ## 4 · El spec de integración (qué se construye)
 
-1. **Deployment de DuckDB (DECISIÓN ABIERTA — §7):** o (a) **servicio dedicado** tipo `karma-server` (un "duck-server" en Railway/on-prem, el SQL Editor le llama por HTTP/Arrow-Flight) — separación limpia, escala aparte; o (b) **embebido in-process** (`@duckdb/node-api`) en el tier Next.js — más simple, acopla al web tier. **Recomendación inicial: servicio dedicado** (espeja el patrón karma-server, aísla el motor, encaja con Junction como router de servicios).
+1. **Deployment de DuckDB (RESUELTA 2026-07-09 → servicio dedicado):** un **"duck-server"** que espeja `karma-server` (Railway/on-prem, el SQL Editor le llama por HTTP/Arrow-Flight) — separación limpia, escala aparte, **aísla el binario nativo del serverless de Vercel** (donde chocaría con límites de tamaño/cold-start), y encaja con Junction como router de servicios. Descartado el embebido in-process (`@duckdb/node-api` en Next) por acoplar el motor al web tier. **F0 es agnóstico** (smoke por script); el servicio se materializa en F1+.
 2. **Catalog binding:** DuckDB `ATTACH` al Lakekeeper REST (`LAKEHOUSE_REST_URI`, auth OIDC keycloak) + creds R2 (§7 vending). Reemplaza el `information_schema` sintetizado por el real.
 3. **Read path:** el SELECT interno del SQL Editor → DuckDB (SQL Iceberg real). **Retirar el shim** `dialect.ts` + hydrate-to-inline-jsonb + el `information_schema` a mano.
 4. **Write path (lo nuevo):** habilitar `CTAS`/`INSERT`/`MERGE`/`UPDATE`/`DELETE` en el editor → DuckDB. Reutiliza/converge con el write-terrain (§6). El gate read-only (`route.ts:1135`) se abre para DML gobernado.
@@ -85,8 +85,10 @@ Usuario → SQL Editor (UI)
 
 ## 5 · Fases (rollout seguro, inert-first)
 
-- **F0 · Stand up DuckDB + attach Lakekeeper (inerte):** servicio/embebido que adjunta el catálogo y lee 1 tabla Iceberg de R2. Smoke: `SELECT count(*)` sobre una tabla real. Cero cambio en el editor.
-- **F1 · Read shadow:** el SQL Editor internal-mode enruta el SELECT a DuckDB **en sombra** (diff vs el path JSONB actual) — como el harness diferencial que se pidió para Karma. Gate por-query.
+- **F0 · Stand up DuckDB + attach Lakekeeper (inerte): ✅ VERDE (2026-07-09, DuckDB 1.5.4).** Script `scripts/duckdb/f0-smoke.sql` + runner `f0_smoke.py`. Validado contra el Lakekeeper de prod: `ATTACH` OK (OIDC keycloak) · 23 tablas · `lake.bench.ds_*` → 1.500 filas y `SELECT *` devolvió **data real de R2 con creds estáticas, sin 403** (workaround al vending confirmado). **Hallazgos (aplican a fases siguientes):** (a) un catálogo Iceberg REST adjunto **NO expone `information_schema`** → la introspección real (F2) va por **`duckdb_tables()`/`duckdb_columns()`**; (b) namespaces Lakekeeper = **schemas planos** (`bench`/`datasets`/`main`), no `main.default`; (c) **`LOAD icu` obligatorio** (las `ds_*` llevan `__created_at TIMESTAMPTZ`); (d) materializar tz a Python pide `pytz` → el **duck-server debe devolver Arrow**; (e) **`count(*)` es metadata Iceberg** (no prueba read de datos) — el `SELECT *` sí. Cero cambio en el editor.
+- **F1 · duck-server + read shadow:**
+  - **Vehículo ✅ CONSTRUIDO Y VALIDADO (2026-07-09):** `services/duck-server/` — servicio FastAPI (lean, espeja ml-runner) que reutiliza el setup DuckDB de F0. Endpoints `/health` (+`?deep=1`), `POST /query` (→ **Arrow IPC**, guard read-only, `allow_writes` para F4), `/tables`, `/config`. Probado localmente contra el Lakekeeper de prod: los 4 endpoints verdes, data real vía Arrow (sin pytz), write-guard bloquea CREATE/DROP con 400. Extensiones pre-descargadas en la imagen (Dockerfile). **Pendiente deploy:** pushear la carpeta (destraba el "root directory" de Railway) + set Root Directory `services/duck-server` + env `LAKEHOUSE_*` (reference vars de ml-runner).
+  - **Read shadow (sub-paso siguiente):** el SQL Editor internal-mode enruta el SELECT a duck-server **en sombra** (diff vs el path JSONB actual) — como el harness diferencial que se pidió para Karma. Gate por-query.
 - **F2 · `information_schema`/`SHOW` reales:** servir el catálogo desde DuckDB/Lakekeeper → **arregla el bug de `character_maximum_length`** de raíz (deja de ser un shim).
 - **F3 · Flip read:** DuckDB pasa a autoritativo en lecturas; **retirar el shim** `dialect.ts` + hydrate + info_schema sintetizado.
 - **F4 · DML (la bestia):** habilitar `CTAS`/`INSERT`/`MERGE`/`UPDATE`/`DELETE` gobernado. Converger con el write-terrain (§6).
@@ -103,8 +105,8 @@ Usuario → SQL Editor (UI)
 
 ## 7 · Decisiones abiertas / riesgos (para el siguiente chat)
 
-1. **Deployment:** servicio dedicado (duck-server) vs embebido in-process. *(Rec: servicio, espeja karma-server.)*
-2. **Creds R2 para DuckDB:** vending OFF hoy (ml-runner usa llaves R2 estáticas). DuckDB necesita creds R2 → ¿llaves estáticas (interim, funciona) o vended por Lakekeeper (`cloudflare-r2`, SOTA)? Ver [[openface-sota-lakekeeper]].
+1. **Deployment: RESUELTA 2026-07-09 → servicio dedicado (duck-server)**, espeja `karma-server`. Refuerzo sobre la rec original: el **binario nativo de DuckDB no encaja en el serverless de Vercel** (tamaño/cold-start) → el embebido queda descartado. F0 es agnóstico (script); el servicio llega en F1+.
+2. **Creds R2: RESUELTA 2026-07-09 → llaves estáticas interim; vending diferido como norte.** ⚠️ **Hallazgo (deep-research 2026-07-09):** DuckDB **NO consume bien el credential-vending de Lakekeeper hoy** — con `ACCESS_DELEGATION_MODE=vended_credentials` la metadata carga pero **leer los data files da 403**, porque DuckDB reutiliza las creds *scoped al `metadata_path`* para el `data_path` sin re-pedir creds de datos (PyIceberg sí lo hace bien). Bug activo/sin fix: [duckdb-iceberg #792](https://github.com/duckdb/duckdb-iceberg/issues/792) (scope metadata≠data), [#670](https://github.com/duckdb/duckdb-iceberg/issues/670) (remote-signing, abierto sin milestone), [duckdb #19185](https://github.com/duckdb/duckdb/discussions/19185). El release v1.5.3 (may-2026) NO lo toca. ⇒ **F0 usa las `LAKEHOUSE_S3_*` estáticas** que ml-runner ya usa (DuckDB sí lee data con SECRET s3 + `ACCESS_DELEGATION_MODE none`). El **vending SOTA** ([[openface-sota-lakekeeper]]) queda **gated en #792/#670**; re-validar cada release DuckDB. (Ojo: el R2 Data Catalog *nativo* de Cloudflare sí vende OK con DuckDB≥1.4, pero **no es nuestro catálogo** — usamos Lakekeeper por soberanía + OIDC/OpenFGA.)
 3. **Merge-on-read only:** sin copy-on-write → positional-deletes se acumulan → **compactación** obligatoria (F6). A ≤50M manejable.
 4. **Single-node:** techo si algún día >100M/distribuido (ahí Trino/StarRocks). Fuera de scope mid-market.
 5. **Substrait débil en DuckDB:** tensión con Junction-Substrait. Junction habla Arrow/ADBC a DuckDB, Substrait a Karma. Definir el contrato de Junction para 2 dialectos de plan.
@@ -120,9 +122,9 @@ Usuario → SQL Editor (UI)
 
 **Decisión de este handoff:** Karma=read, **DuckDB=cómputo+escritura al 100%**, detrás de Junction. El SQL Editor → motor real.
 
-**Primer paso concreto:** **F0** — parar un DuckDB (servicio o embebido) que `ATTACH` al Lakekeeper vivo (`heroic-victory-production-41dd…/catalog`, warehouse `lakehouse`, OIDC keycloak) con creds R2, y hacer un smoke `SELECT count(*)` sobre una tabla real (p.ej. `main.default.ds_<uuid>`). Eso valida catalog-binding + R2 + DML-capable engine en nuestra infra antes de tocar el editor.
+**F0 ✅ VERDE (2026-07-09, DuckDB 1.5.4):** `ATTACH` al Lakekeeper vivo (`heroic-victory-production-41dd…/catalog`, warehouse `lakehouse`, OIDC keycloak) con creds R2 estáticas + `ACCESS_DELEGATION_MODE none`, y **lectura real de R2** (23 tablas; `lake.bench.ds_*` → 1.500 filas vía `SELECT *`, sin 403). Artefacto: `scripts/duckdb/f0-smoke.sql` + `f0_smoke.py`. Los 5 hallazgos en §5.
 
-**Antes de F0, decidir §7.1 (deployment) y §7.2 (creds R2).** Todo lo demás deriva.
+**§7.1/§7.2 RESUELTAS.** **F1 duck-server ✅ CONSTRUIDO+VALIDADO local (2026-07-09):** `services/duck-server/` (FastAPI, `/query`→Arrow, guard read-only, `/tables`, `/config`, `/health`) probado contra prod. **SIGUIENTE:** (1) **deploy** — commit+push la carpeta a una rama (destraba el root-dir de Railway) → set Root Directory `services/duck-server` + env `LAKEHOUSE_*`; (2) **read-shadow** — cablear el SELECT internal-mode del SQL Editor a duck-server en sombra (diff vs JSONB).
 
 **Punteros:** este doc · el research (chat / `tasks/wgvqiwi6i.output`) · `compute-integration.md` (Junction/gateway) · `app/api/sql-editor/execute/route.ts` (el shim a retirar) · `lib/warehouse/query/dialect.ts` (a borrar en F3) · [[karma-engine-repo]] (Karma re-scope a lectura) · [[warehouse-narrow-waist]] (por qué cómputo plural).
 

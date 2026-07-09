@@ -1,0 +1,55 @@
+"""Settings — validadas al boot vía pydantic-settings (fail-fast).
+
+Los LAKEHOUSE_* son REQUERIDOS: sin catálogo no hay motor, así que un deploy
+mal configurado falla al arrancar, no en la primera query. `DUCK_SERVER_TOKEN`
+es opcional en F1 (servicio privado); si se setea, `/query` exige Bearer.
+"""
+
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # ── Auth (opcional en F1) ───────────────────────────────────
+    # Bearer compartido con el tier Node/Next. Si es None → auth deshabilitada
+    # (servicio privado en la red de Railway). Setéalo para exponerlo con llave.
+    duck_server_token: str | None = None
+
+    # ── Catálogo Lakekeeper (Iceberg REST) ──────────────────────
+    lakehouse_rest_uri: str = Field(...)                     # …/catalog
+    lakehouse_rest_warehouse: str = "lakehouse"
+    lakehouse_catalog_oauth2_server_uri: str = Field(...)    # token endpoint keycloak
+    lakehouse_catalog_credential: str = Field(...)           # "<client-id>:<client-secret>"
+    lakehouse_catalog_scope: str = "openid"
+
+    # ── R2 (S3-compat) — creds ESTÁTICAS interim ────────────────
+    # El vending Lakekeeper→DuckDB está roto (duckdb-iceberg #792) → estáticas +
+    # ACCESS_DELEGATION_MODE 'none'. Ver duckdbengine.md §7.2.
+    lakehouse_s3_endpoint: str = Field(...)                  # https://<acct>.r2.cloudflarestorage.com
+    lakehouse_s3_access_key_id: str = Field(...)
+    lakehouse_s3_secret_access_key: str = Field(...)
+    lakehouse_s3_region: str = "auto"
+
+    # ── Motor ───────────────────────────────────────────────────
+    catalog_alias: str = "lake"          # cómo se llama el catálogo adjunto en SQL
+    port: int = 8000
+    log_level: str = "INFO"
+    max_query_rows: int = 100_000        # tope de filas devueltas por /query
+    # Directorio de extensiones DuckDB pre-instaladas en la imagen (Dockerfile).
+    # None → default (~/.duckdb) con auto-descarga (dev local).
+    duckdb_extension_dir: str | None = None
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Accessor memoizado. Los tests lo sobreescriben vía env antes del 1er call."""
+    return Settings()
