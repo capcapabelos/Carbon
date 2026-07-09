@@ -1,5 +1,11 @@
 """Register existing SqlCatalog tables into the REST catalog (Stage 0b · P3 · A3).
 
+⚠️ LEGACY / one-shot ya consumido (P2.5). Las 84 tablas ya están en Lakekeeper y
+prod corre type='rest'. Este tool es "romper cristal" para re-adoptar y es el ÚNICO
+que aún fuerza type='sql' (lo que mantiene viva la rama SqlCatalog de build_catalog).
+No es régimen permanente; se elimina al desmantelar el Postgres iceberg_catalog.
+Ver docs/INFRA.md.
+
 ADOPTION (Iceberg register-table), not migration: links each table's existing
 metadata.json — written by the PyIceberg SqlCatalog — into the Lakekeeper REST
 catalog. No data/metadata rewrite.

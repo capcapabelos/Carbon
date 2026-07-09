@@ -1,12 +1,12 @@
 # INFRA · Topología del runtime (única fuente de verdad)
 
-> **Por qué existe este fichero.** El repo NO es el runtime desplegado. Los
-> *defaults* del código (p.ej. `LAKEHOUSE_CATALOG_TYPE` default `sql` en
-> `writer.py`) y lo committeado (docker-compose sin vars lakehouse) **no
-> reflejan prod** — prod se configura con env vars en Railway, invisibles al
-> repo. Leer solo el repo lleva a conclusiones falsas ("Lakekeeper no está en
-> pie"). Este doc declara **qué corre dónde y en qué modo**. Se actualiza cuando
-> cambia la topología.
+> **Por qué existe este fichero.** El repo NO es el runtime desplegado: prod se
+> configura con env vars en Railway, invisibles al repo. Leer solo el repo (o los
+> *defaults* del código, o lo committeado como docker-compose sin vars lakehouse)
+> lleva a conclusiones falsas ("Lakekeeper no está en pie"). Este doc declara
+> **qué corre dónde y en qué modo**; se actualiza cuando cambia la topología.
+> (P2.5: los defaults de catálogo del código ya se alinearon a `rest` para no
+> mentir — pero la verdad sigue siendo el runtime, no el default: `/lakehouse/config`.)
 
 ## Regla de oro (para no volver a confundirse)
 
@@ -44,8 +44,16 @@ curl -sS https://heroic-victory-production-41dd.up.railway.app/health
 ## ml-runner: el catálogo
 
 **PROD corre `LAKEHOUSE_CATALOG_TYPE=rest` → Lakekeeper** (confirmado por las env
-vars de Railway + `/health` en vivo). El SqlCatalog quedó **dormante**. El
-contrato completo de env está en [`services/ml-runner/.env.example`](../services/ml-runner/.env.example).
+vars de Railway + `/health` en vivo). El contrato completo de env está en
+[`services/ml-runner/.env.example`](../services/ml-runner/.env.example).
+
+**P2.5 · SqlCatalog RETIRADO como modo de runtime.** El default del código se
+alineó a `rest` (3 sitios en `writer.py`), y la rama `SqlCatalog` de `build_catalog`
+quedó como `elif` **LEGACY** con `else: raise` (fail-loud ante un type desconocido).
+Lo único que aún la mantiene viva es el tool de adopción one-shot
+(`register_service.py` / `scripts/register_tables.py`, ya consumido = break-glass).
+La eliminación física de la rama + del DSN `iceberg_catalog` Postgres se hará al
+desmantelar ese Postgres.
 
 - **Vending** (`LAKEHOUSE_REST_VENDING`): la var está SETEADA en Railway; su
   valor (0/1) lo dice `GET /lakehouse/config` → campo `vending`. (Pendiente de
@@ -69,12 +77,24 @@ Endpoints que disparan el tridente en el ml-runner: `POST /lakehouse/sync`
 
 ## Dev vs prod (política: prod = verdad, dev por namespace)
 
-- **Prod** = única fuente de verdad de estado. Escribe en el namespace
-  **`main.default`**.
-- **Dev / pruebas** = el mismo Lakekeeper, namespace **`main.test`** (ya existe)
-  → aislado, cero infra nueva, misma FORMA de config (`type=rest`).
-- **NO** hay tres formas de runtime. Una sola forma (`rest`→Lakekeeper),
-  distinta solo en valores.
+Una sola FORMA de runtime (`rest`→Lakekeeper); dev/prod se separan por **namespace**,
+no por otra config. Convención en el warehouse `lakehouse`:
+
+| Namespace | Uso | Escribe |
+|---|---|---|
+| **`main.default`** | **PROD** — el estado real | prod |
+| **`main.test`** | **DEV / PRUEBAS** (el sufijo `-test` a nivel de catálogo) | dev |
+| `bench` | instrumentación (latency bench) | tooling |
+| `datasets` | **LEGACY pre-D3** (congelado; se retira con D3.2 / `LAKEHOUSE_LEGACY_NAMESPACE_FALLBACK=0`) | nadie nuevo |
+
+- **Dev/pruebas** = mismo Lakekeeper, `LAKEHOUSE_NAMESPACE=main.test` → aislado de
+  prod, cero infra nueva. Nunca mezclar en `main.default`.
+- **Ojo (no es solo el default):** el namespace de escritura se resuelve del
+  **`datasets.iceberg_namespace`** del dataset (born-in-place D3), no de un default
+  de código; `'datasets'` es fallback de último recurso. Por eso la separación
+  dev/test se hace por env explícito (`main.test`), **NO** cambiando ese default
+  (redirigiría datasets legacy no-pinneados al namespace de test).
+- **¿En qué namespace estoy?** `GET /lakehouse/config` → campo `namespace`.
 
 ### Decoys retirados ✅ (2026-07-09)
 

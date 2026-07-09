@@ -101,7 +101,10 @@ El flip es **reversible** (volver a `sql`).  `LAKEHOUSE_REST_VENDING` se deja en
 
 1. **SqlCatalog read-only** mientras se registra en Lakekeeper — dos catálogos, una copia de
    datos en R2.
-2. **Flip por env**, reversible: `LAKEHOUSE_CATALOG_TYPE=rest` → si algo falla, `=sql`.
+2. **Flip por env** (✅ HECHO en prod): `LAKEHOUSE_CATALOG_TYPE=rest`. ⚠️ P2.5: el
+   rollback a `=sql` ya NO es válido — la fuente de verdad de metadata está en
+   Lakekeeper; volver a SqlCatalog leería punteros rancios. Rollback real =
+   revert/redeploy a un snapshot previo, no re-apuntar al SqlCatalog.
 3. **Vending gateado**: `LAKEHOUSE_REST_VENDING=0` primero (Lakekeeper gobierna metadata,
    FileIO sigue client-side PyArrow — el modo probado), luego `1` (creds vendidas) tras el smoke.
 4. **Escrituras**: mantener el commit por el catálogo actual hasta estabilizar la lectura;

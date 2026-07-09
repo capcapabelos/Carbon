@@ -1,5 +1,9 @@
 """Register Stage 0a Iceberg tables into a Lakekeeper REST catalog (Stage 0b · P3 · A3).
 
+⚠️ LEGACY / one-shot ya consumido (P2.5) — CLI hermano de register_service.py. Las
+84 tablas ya están en Lakekeeper; prod corre type='rest'. Break-glass para re-adoptar;
+único (con register_service) que fuerza type='sql'. Ver docs/INFRA.md.
+
 ADOPTION, not migration: links the metadata.json files the SqlCatalog already wrote
 into the REST catalog via the Iceberg register-table op — no data/metadata rewrite,
 no file copy. Iceberg table identity is a single metadata pointer; this just points

@@ -601,7 +601,7 @@ def build_catalog(config: dict[str, str], use_cache: bool = True) -> Any:
     shared _catalog_cache — used by the bench's cold mode so it never evicts the
     catalog out from under concurrent production reads.
     """
-    catalog_type = config.get("type", "sql")
+    catalog_type = config.get("type", "rest")
     cache_key = f"{catalog_type}|{config['uri']}|{config['warehouse']}"
     if use_cache:
         cached = _catalog_cache.get(cache_key)
@@ -671,12 +671,21 @@ def build_catalog(config: dict[str, str], use_cache: bool = True) -> Any:
             if config.get(cfg_key):
                 props[cfg_key] = config[cfg_key]
         catalog = RestCatalog("lakehouse", **props)
-    else:
-        # SqlCatalog: config['uri'] is the writable iceberg_catalog Postgres DSN.
+    elif catalog_type == "sql":
+        # SqlCatalog — LEGACY (retirado como modo de runtime, P2.5). Prod corre
+        # 'rest' (Lakekeeper). Esta rama solo la mantiene viva el tool de adopción
+        # one-shot (register_service / scripts/register_tables), que fuerza
+        # type='sql' para leer el catálogo ORIGEN durante la ventana de coexistencia.
+        # NO es un modo de runtime; se elimina al desmantelar el Postgres
+        # iceberg_catalog. Ver docs/INFRA.md.
         from pyiceberg.catalog.sql import SqlCatalog
 
         props = {"uri": config["uri"], "warehouse": config["warehouse"], **s3_props}
         catalog = SqlCatalog("lakehouse", **props)
+    else:
+        raise RuntimeError(
+            f"LAKEHOUSE_CATALOG_TYPE desconocido: {catalog_type!r} (esperado 'rest' | 'sql')"
+        )
     if use_cache:
         _catalog_cache[cache_key] = catalog
     return catalog
@@ -693,7 +702,7 @@ def catalog_config_from_env() -> dict[str, str]:
               _SCOPE for auth. The S3_* vars stay required — the P3 first cut is
               METADATA-ONLY REST, so FileIO is still client-configured PyArrow.
     """
-    catalog_type = os.environ.get("LAKEHOUSE_CATALOG_TYPE", "sql").lower()
+    catalog_type = os.environ.get("LAKEHOUSE_CATALOG_TYPE", "rest").lower()
     missing = [
         k
         for k in (
@@ -762,7 +771,7 @@ def catalog_mode_report() -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             return None
 
-    catalog_type = os.environ.get("LAKEHOUSE_CATALOG_TYPE", "sql").lower()
+    catalog_type = os.environ.get("LAKEHOUSE_CATALOG_TYPE", "rest").lower()
     report: dict[str, Any] = {
         "catalog_type": catalog_type,
         "warehouse": os.environ.get("LAKEHOUSE_WAREHOUSE"),
