@@ -153,7 +153,7 @@ export const PORT_REGISTRY: Record<string, PortSpec> = {
   ),
   'model.objects.grid': reader(
     'model.objects.grid', 'STRICT', 'high',
-    'Object-type grid con keyset pagination (app/api/model/objects/route.ts) sobre la vista objects_resolved. DESACOPLADO de dataset_rows: desde la mig. 20261228 la vista lee objects.base_properties (denormalizado, Track A de objects.sync), NO hace ya LEFT JOIN dataset_rows → SEGURO para datasets nativos sin migración (base_properties vive en PG). El seam solo se usa en el path de bulk-create.',
+    'Bulk-create de objetos desde un dataset (app/api/model/objects/route.ts handleBulkCreate). MIGRADO a la facade loadItemForConsumption → read({limit,includeIdentity}); mapea {…cols,__row_id,__row_index}→{id,data} (el loop de creación queda intacto). Ahora funciona para datasets Iceberg-nativos (antes leía dataset_rows crudo → 0 filas si drenado). Nota: el GRID en sí (el GET) NO usa este puerto — lee la vista objects_resolved (plano ontología, base_properties denormalizado, mig. 20261228), correcto fuera de la facade de filas.',
   ),
   'graph.explorer.search': reader(
     'graph.explorer.search', 'STRICT', 'high',

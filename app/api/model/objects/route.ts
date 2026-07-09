@@ -24,7 +24,8 @@ import supabaseAdmin from '@/lib/db/client';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { generatePrimaryKey } from '@/lib/utils/primary-key';
-import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
+import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
+import { RESERVED_ROW_INDEX, RESERVED_ROW_ID } from '@/lib/types/iceberg-types';
 
 // ============================================================================
 // GET
@@ -265,23 +266,33 @@ async function handleBulkCreate(body: any, userId: string, workspaceId: string) 
   const { data: objectType } = await supabaseRLS
     .from('object_types').select('name, color, icon, primary_key_column, title_column').eq('id', objectTypeId).single();
 
-  // Read rows WITH their IDs so we can create references (new paradigm).
-  // dataset_rows is scoped via its parent dataset — RLS on datasets +
-  // dataset_rows policy handles tenant isolation.
-  const __src = await resolveDatasetRowSource('model.objects.grid', resolvedDatasetId, { workspaceId });
-  const { data: rows, error: rowsErr } = await __src.run({
-    postgres: () => supabaseRLS
-      .from('dataset_rows').select('id, data')
-      .eq('dataset_id', resolvedDatasetId)
-      .order('created_at', { ascending: true })
-      .limit(1000),
-  });
-
-  if (rowsErr) {
-    console.error('[Objects API] Bulk read error:', rowsErr);
+  // Read rows WITH their IDs (para crear referencias) por la facade
+  // loadItemForConsumption — UNA sola puerta: resuelve fuente (Iceberg-nativo /
+  // PG) + frescura + fallback. Así el bulk-create funciona también para datasets
+  // Iceberg-nativos (antes leía dataset_rows CRUDO → 0 filas si estaba drenado).
+  // includeIdentity conserva __row_id (el dataset_row_id de la referencia); la
+  // facade devuelve {…columnas, __row_id, __row_index} → lo mapeamos a {id, data}.
+  let rows: Array<{ id: string; data: Record<string, any> }>;
+  try {
+    const handle = await loadItemForConsumption(
+      { datasetId: resolvedDatasetId },
+      'read',
+      { readerId: 'model.objects.grid', workspaceId },
+      { workspaceId },
+    );
+    const page = await handle.read({ limit: 1000, includeIdentity: true });
+    rows = page.rows.map((r) => {
+      const data: Record<string, any> = { ...r };
+      const id = String(data[RESERVED_ROW_ID]);
+      delete data[RESERVED_ROW_INDEX];
+      delete data[RESERVED_ROW_ID];
+      return { id, data };
+    });
+  } catch (e) {
+    console.error('[Objects API] Bulk read error:', e);
     return NextResponse.json({ error: 'Failed to read dataset rows' }, { status: 500 });
   }
-  if (!rows || rows.length === 0) {
+  if (rows.length === 0) {
     return NextResponse.json({ error: 'Dataset has no rows' }, { status: 400 });
   }
 
