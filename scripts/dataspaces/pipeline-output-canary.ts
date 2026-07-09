@@ -214,6 +214,24 @@ async function main() {
     assert(dsStat?.row_count === 4, `datasets.row_count=4 (fue ${dsStat?.row_count})`);
     assert(dsStat?.iceberg_namespace === TEST_NAMESPACE, `namespace persistido = ${TEST_NAMESPACE} (fue ${dsStat?.iceberg_namespace})`);
 
+    // Schema versioning (Phase 2) — el native write emite v1 en dataset_schema_versions vía
+    // record_dataset_schema_version. Regresión guard: el RPC fallaba SILENCIOSO ("column
+    // reference version_number is ambiguous") por shadowing del OUT param, dejando el paso 5
+    // de withNativeControlPlane sin emitir versión (best-effort, no rollback). Verificamos el
+    // efecto de control-plane aquí porque el output se borra en la limpieza.
+    const { data: dsPtr } = await supabaseAdmin
+      .from('datasets').select('current_schema_version_id').eq('id', outId).maybeSingle();
+    assert(!!dsPtr?.current_schema_version_id,
+      'datasets.current_schema_version_id apunta a una versión (schema versioning corrió)');
+    const { data: schemaVer } = await supabaseAdmin
+      .from('dataset_schema_versions')
+      .select('version_number, origin, superseded_at')
+      .eq('id', dsPtr!.current_schema_version_id!).maybeSingle();
+    assert(schemaVer?.version_number === 1,
+      `dataset_schema_versions v1 emitida para el output (fue v${schemaVer?.version_number})`);
+    assert(schemaVer?.origin === 'sync', `la versión tiene origin=sync (fue ${schemaVer?.origin})`);
+    assert(schemaVer?.superseded_at === null, 'la v1 es el head vivo (superseded_at NULL)');
+
     // La invariante clave del nativo: el output vive SÓLO en Iceberg — 0 filas en PG.
     const { count: outPgRows } = await supabaseAdmin
       .from('dataset_rows').select('*', { count: 'exact', head: true }).eq('dataset_id', outId);
