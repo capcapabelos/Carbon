@@ -115,7 +115,10 @@ async def post_query(
     if body.shadow:
         pg_rows = body.shadow.get("pg_rows")
         pg_cols = body.shadow.get("pg_cols") or []
-        duck_cols = [c["name"] for c in columns]
+        # Excluye las columnas de identidad reservadas (__row_index/__row_id/
+        # __created_at): son artefactos del storage Iceberg que el shim PG no
+        # proyecta, no columnas de negocio → si no, todo SELECT * daría ok:false.
+        duck_cols = [c["name"] for c in columns if not c["name"].startswith("__")]
         only_duck = [c for c in duck_cols if c not in pg_cols]
         only_pg = [c for c in pg_cols if c not in duck_cols]
         duck_returned = len(rows)
