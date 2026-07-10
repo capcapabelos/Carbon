@@ -43,8 +43,9 @@ import { resolveSqlSource, hydratedFrom, type SqlSourcePlan } from '@/lib/lakeho
 import { qualifiedName, datasetCoordinate } from '@/lib/warehouse/qualified-name';
 import { tierFromName, tierOrNull, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
 import { rewriteDialect } from '@/lib/warehouse/query/dialect';
-import { datasetFqn } from '@/lib/warehouse/query/fqn';
+import { datasetFqn, datasetTableName } from '@/lib/warehouse/query/fqn';
 import { runReadShadow } from '@/lib/warehouse/query/shadow';
+import { duckColumns } from '@/lib/warehouse/query/metadata-client';
 import type { DuckRef } from '@/lib/warehouse/query/pre-qualify';
 
 // ============================================================================
@@ -696,7 +697,7 @@ interface WhRow {
   datasetId: string; name: string; tier: string | null; row_count: number | null;
   size_bytes: number | null; service: string | null; owner: string | null;
   created_at: string | null; namespace: string | null; schema: any[];
-  catalog: string; schemaName: string;
+  catalog: string; schemaName: string; workspaceId: string | null;
   isView: boolean; viewDefinition: string | null;
 }
 
@@ -706,7 +707,7 @@ interface WhRow {
 async function fetchUserWarehouse(userId: string): Promise<WhRow[]> {
   const { data, error } = await supabaseAdmin
     .from('datasets')
-    .select('id, name, display_name, tier, row_count, size_bytes, service, created_by, created_at, iceberg_namespace, schema, view_definition, schemas(name, catalogs(name))')
+    .select('id, name, display_name, tier, row_count, size_bytes, service, created_by, created_at, iceberg_namespace, workspace_id, schema, view_definition, schemas(name, catalogs(name))')
     .eq('created_by', userId)
     .order('name', { ascending: true });
   if (error || !data) return [];
@@ -716,6 +717,7 @@ async function fetchUserWarehouse(userId: string): Promise<WhRow[]> {
       datasetId: ds.id, name: ds.name, tier: ds.tier ?? null, row_count: ds.row_count ?? null,
       size_bytes: ds.size_bytes ?? null, service: ds.service ?? null, owner: ds.created_by ?? null,
       created_at: ds.created_at ?? null, namespace: ds.iceberg_namespace ?? null,
+      workspaceId: ds.workspace_id ?? null,
       schema: Array.isArray(ds.schema) ? ds.schema : [],
       catalog: coord?.catalog ?? 'main', schemaName: coord?.schema ?? 'default',
       isView: ds.view_definition != null, viewDefinition: ds.view_definition ?? null,
@@ -828,9 +830,39 @@ function rewriteInfoSchemaRefs(sql: string): string {
  *  usuario. Tipos en MAYÚSCULAS (acerca a los filtros estilo Databricks). */
 async function buildInfoSchemaRows(userId: string): Promise<any[]> {
   const wh = await fetchUserWarehouse(userId);
+
+  // F2 · metadata REAL de duck-server (character_maximum_length / numeric_precision
+  // / numeric_scale) — best-effort. `data_type` se mantiene como el BASE_TYPE
+  // (compatibilidad: no divergir de lo que consumen los filtros del editor); solo
+  // ENRIQUECEMOS con longitud/precisión reales del catálogo. Fallback total a null
+  // si no hay DUCK_SERVER_URL o la llamada falla. Clave: `${datasetId}::${col}`.
+  const real = new Map<string, { len: number | null; prec: number | null; scale: number | null }>();
+  const tables = wh.filter((t) => !t.isView && t.datasetId);
+  if (process.env.DUCK_SERVER_URL && tables.length > 0) {
+    try {
+      const fqns = tables.map((t) => datasetFqn('lake', t.namespace, t.datasetId));
+      const ws = tables.find((t) => t.workspaceId)?.workspaceId ?? 'infoschema';
+      const cols = await duckColumns(fqns, ws);
+      const physToId = new Map(tables.map((t) => [datasetTableName(t.datasetId), t.datasetId]));
+      for (const c of cols) {
+        const dsId = physToId.get(c.table_name);
+        if (dsId) {
+          real.set(`${dsId}::${c.column_name}`, {
+            len: c.character_maximum_length ?? null,
+            prec: c.numeric_precision ?? null,
+            scale: c.numeric_scale ?? null,
+          });
+        }
+      }
+    } catch {
+      /* degradar a null — el bug (columna inexistente) queda arreglado igual */
+    }
+  }
+
   const rows: any[] = [];
   for (const t of wh) {
     t.schema.forEach((c: any, i: number) => {
+      const r = real.get(`${t.datasetId}::${c.name}`);
       rows.push({
         table_catalog: t.catalog,
         table_schema: t.schemaName,
@@ -840,6 +872,9 @@ async function buildInfoSchemaRows(userId: string): Promise<any[]> {
         ordinal_position: i + 1,
         is_nullable: c.nullable === false ? 'NO' : 'YES',
         column_default: null,
+        character_maximum_length: r?.len ?? null,
+        numeric_precision: r?.prec ?? null,
+        numeric_scale: r?.scale ?? null,
       });
     });
   }
@@ -1180,7 +1215,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ success: false, error: `Joining information_schema with warehouse tables isn't supported yet — query information_schema.columns on its own. (Detected: ${others.join(', ')})` }, { status: 400 });
       }
       const infoRows = await buildInfoSchemaRows(userId);
-      const infoCte = `"information_schema.columns" AS (SELECT * FROM jsonb_to_recordset($1::jsonb) AS __is(table_catalog text, table_schema text, table_name text, column_name text, data_type text, ordinal_position int, is_nullable text, column_default text))`;
+      const infoCte = `"information_schema.columns" AS (SELECT * FROM jsonb_to_recordset($1::jsonb) AS __is(table_catalog text, table_schema text, table_name text, column_name text, data_type text, ordinal_position int, is_nullable text, column_default text, character_maximum_length int, numeric_precision int, numeric_scale int))`;
       const finalSql = withExplain(mergeWithCtes([infoCte], ensureLimit(q, limit)));
       try {
         const { rows } = await executeReadOnlyQuery(finalSql, [JSON.stringify(infoRows)]);
