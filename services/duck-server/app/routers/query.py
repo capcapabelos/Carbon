@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from .. import __version__
 from ..arrow import table_to_ipc
 from ..auth import Principal, require_principal
 from ..duck import parse_duck_error
@@ -169,6 +170,7 @@ async def get_config(request: Request, principal: Principal = Depends(require_pr
     schemas = await asyncio.to_thread(engine.list_schemas)
     return {
         "engine": "duckdb",
+        "service_version": __version__,
         "duckdb_version": engine.duckdb_version,
         "catalog_alias": engine.alias,
         "warehouse": settings.lakehouse_rest_warehouse,
