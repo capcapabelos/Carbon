@@ -21,27 +21,25 @@ from pydantic import BaseModel, Field
 from .. import __version__
 from ..arrow import table_to_ipc
 from ..auth import Principal, require_principal
-from ..duck import parse_duck_error
+from ..duck import (
+    classify_statement,
+    extract_write_target,
+    is_read_only,
+    parse_duck_error,
+    write_target_matches,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-# Verbos cuyo primer token consideramos lectura pura.
-_READ_VERBS = {
-    "SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXPLAIN",
-    "PRAGMA", "TABLE", "VALUES", "SUMMARIZE", "FROM",
-}
-
 
 def _first_keyword(sql: str) -> str:
-    s = re.sub(r"--[^\n]*", " ", sql)              # comentarios de línea
-    s = re.sub(r"/\*.*?\*/", " ", s, flags=re.S)   # comentarios de bloque
+    """Solo para el MENSAJE de error write_blocked (la DECISIÓN read/write la toma
+    el clasificador robusto `classify_statement`, que pela EXPLAIN/ANALYZE + CTEs)."""
+    s = re.sub(r"--[^\n]*", " ", sql)
+    s = re.sub(r"/\*.*?\*/", " ", s, flags=re.S)
     m = re.match(r"[A-Za-z_]+", s.strip())
     return m.group(0).upper() if m else ""
-
-
-def _is_read_only(sql: str) -> bool:
-    return _first_keyword(sql) in _READ_VERBS
 
 
 def _engine(request: Request):
@@ -63,6 +61,11 @@ class QueryRequest(BaseModel):
     # honra en el write-path (allow_writes=true). El caller gobernado lo deriva de
     # la coordenada del dataset destino.
     ensure_namespace: str | None = None
+    # F4.2 — destino de escritura AUTORIZADO fuera-de-banda por Node (FQN físico).
+    # Si va, el DML DEBE escribir exactamente esa tabla (deny-by-default de
+    # tenencia); un target distinto → 403. Requerido en modo estricto
+    # (DUCK_REQUIRE_WRITE_TARGET).
+    write_target: str | None = None
     # Read-shadow (F1.1): {pg_rows:int, pg_cols:[str], label?:str}. Si va,
     # logueamos el diff PG↔DuckDB aquí (Railway) tras ejecutar. No altera nada.
     shadow: dict | None = None
@@ -80,7 +83,9 @@ async def post_query(
     sql = body.sql.strip().rstrip(";").strip()
     if ";" in sql:
         raise HTTPException(status_code=400, detail="multiple_statements_not_allowed")
-    is_read = _is_read_only(sql)
+    # Clasificación ROBUSTA (no primer-keyword): pela EXPLAIN/ANALYZE + CTEs para
+    # que `WITH … INSERT …` y `EXPLAIN ANALYZE INSERT …` NO se cuelen como lectura.
+    is_read = is_read_only(sql)
     if not body.allow_writes and not is_read:
         raise HTTPException(
             status_code=400,
@@ -90,13 +95,26 @@ async def post_query(
             ),
         )
 
-    # ── WRITE path (F4.1) — DML/DDL gobernado. Solo se alcanza con allow_writes=true
-    #    (el guard de arriba rechaza writes sin él). Ejecuta engine.execute_write
-    #    (assegura namespace parent-first + retry OCC) y devuelve rows_affected.
-    #    INERTE en prod: la route Node aún no manda allow_writes. La gobernanza real
-    #    (RLS/purpose/tenencia + destino autorizado fuera-de-banda) vive aguas
-    #    arriba en Node; este servicio es el ejecutor.
+    # ── WRITE path (F4.1/F4.2) — DML/DDL gobernado. Solo con allow_writes=true.
+    #    Gobernanza real (RLS/purpose/tenencia) aguas arriba en Node; aquí el
+    #    ejecutor + la DEFENSA-EN-PROFUNDIDAD de tenencia (deny-by-default del
+    #    destino): con la god-key R2 compartida el object store no aísla tenants,
+    #    así que el DML solo puede escribir la tabla que Node autorizó fuera-de-banda.
     if body.allow_writes and not is_read:
+        if body.write_target:
+            if not write_target_matches(sql, body.write_target):
+                raise HTTPException(status_code=403, detail={
+                    "error_type": "write_target_mismatch",
+                    "message": "el DML no escribe la tabla autorizada (deny-by-default de tenencia)",
+                    "authorized": body.write_target,
+                    "target": extract_write_target(sql),
+                })
+        elif settings.duck_require_write_target:
+            raise HTTPException(status_code=403, detail={
+                "error_type": "write_target_required",
+                "message": "falta write_target (destino autorizado) — requerido en modo estricto",
+                "verb": _first_keyword(sql),
+            })
         try:
             result = await asyncio.to_thread(
                 engine.execute_write,

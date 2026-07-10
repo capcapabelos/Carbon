@@ -57,6 +57,12 @@ class Settings(BaseSettings):
     # (commit-uuid + read-back, F4.5).
     duck_write_max_retries: int = 0
     duck_write_retry_base_ms: int = 100  # backoff base (exponencial + jitter)
+    # F4.2 · deny-by-default de tenencia. Cuando True, un write DEBE traer
+    # `write_target` (destino autorizado fuera-de-banda) o se rechaza (403). Default
+    # False para no romper harnesses/probes; flipear a True cuando la route
+    # gobernada SIEMPRE mande el destino. (Si va write_target, se enforcea SIEMPRE,
+    # con o sin este flag.)
+    duck_require_write_target: bool = False
     # Directorio de extensiones DuckDB pre-instaladas en la imagen (Dockerfile).
     # None → default (~/.duckdb) con auto-descarga (dev local).
     duckdb_extension_dir: str | None = None

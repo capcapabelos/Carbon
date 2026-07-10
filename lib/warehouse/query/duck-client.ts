@@ -77,6 +77,9 @@ export interface DuckQueryOpts {
   /** F4.1 — namespace destino a asegurar (parent-first) antes de un CTAS. Solo se
    *  honra con allowWrites=true. */
   ensureNamespace?: string;
+  /** F4.2 — destino de escritura AUTORIZADO fuera-de-banda (FQN físico). duck-server
+   *  rechaza (403) si el DML escribe otra tabla (deny-by-default de tenencia). */
+  writeTarget?: string;
   /** Read-shadow (F1.1): si va, duck-server LOGuea el diff PG↔DuckDB en Railway
    *  (donde los logs se leen mejor que en Vercel). No altera la respuesta. */
   shadow?: { pgRows: number; pgCols: string[]; label?: string };
@@ -101,6 +104,7 @@ export async function duckQuery(opts: DuckQueryOpts): Promise<DuckQueryResult> {
       max_rows: opts.maxRows,
       allow_writes: opts.allowWrites ?? false,
       ...(opts.ensureNamespace ? { ensure_namespace: opts.ensureNamespace } : {}),
+      ...(opts.writeTarget ? { write_target: opts.writeTarget } : {}),
       ...(opts.shadow
         ? { shadow: { pg_rows: opts.shadow.pgRows, pg_cols: opts.shadow.pgCols, label: opts.shadow.label } }
         : {}),

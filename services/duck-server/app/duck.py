@@ -39,6 +39,257 @@ def _is_conflict(exc: Exception) -> bool:
     return bool(_CONFLICT_RE.search(str(exc)))
 
 
+# ── Clasificación read/write ROBUSTA (F4.2 · seguridad) ─────────────────────
+# El guard NO puede mirar solo el primer keyword: `WITH cte AS (...) INSERT INTO
+# t …` empieza por WITH pero ES un write, y `EXPLAIN ANALYZE INSERT …` EJECUTA el
+# INSERT. Un clasificador ingenuo dejaría escribir por el read-path, saltándose
+# allow_writes y el write-target. Aquí pelamos EXPLAIN/ANALYZE + la lista de CTEs
+# y clasificamos por el VERBO EFECTIVO del statement.
+
+# Verbos cuyo statement es LECTURA PURA (no muta ni exfiltra). Todo lo demás
+# (INSERT/UPDATE/DELETE/MERGE/CREATE/DROP/ALTER/TRUNCATE/COPY/ATTACH/…) = WRITE.
+_PURE_READ_VERBS = {
+    "SELECT", "VALUES", "FROM", "TABLE", "SHOW", "DESCRIBE", "DESC",
+    "SUMMARIZE", "PRAGMA",
+}
+
+
+def _clean_sql(sql: str) -> str:
+    """Un solo paso CONSCIENTE DE ESTADO que quita comentarios (bloque `/* */`
+    ANIDADOS + línea `--`) y colapsa literales de texto ('...') a '', PRESERVANDO
+    identificadores citados ("...") verbatim. Necesario porque DuckDB soporta
+    comentarios anidados (un regex non-greedy deja SQL colgando y oculta el verbo
+    real → bypass del clasificador y del extractor de target)."""
+    out: list[str] = []
+    i, n = 0, len(sql)
+    while i < n:
+        two = sql[i:i + 2]
+        if two == "--":                       # comentario de línea
+            j = sql.find("\n", i)
+            i = n if j < 0 else j
+            out.append(" ")
+            continue
+        if two == "/*":                        # comentario de bloque (anidado)
+            depth, i = 1, i + 2
+            while i < n and depth > 0:
+                t = sql[i:i + 2]
+                if t == "/*":
+                    depth += 1; i += 2
+                elif t == "*/":
+                    depth -= 1; i += 2
+                else:
+                    i += 1
+            out.append(" ")
+            continue
+        c = sql[i]
+        if c == "'":                           # literal de texto → ''
+            i += 1
+            while i < n:
+                if sql[i] == "'":
+                    if sql[i + 1:i + 2] == "'":
+                        i += 2; continue
+                    i += 1; break
+                i += 1
+            out.append("''")
+            continue
+        if c == '"':                           # identificador citado → verbatim
+            out.append('"'); i += 1
+            while i < n:
+                if sql[i] == '"':
+                    if sql[i + 1:i + 2] == '"':
+                        out.append('""'); i += 2; continue
+                    out.append('"'); i += 1; break
+                out.append(sql[i]); i += 1
+            continue
+        out.append(c); i += 1
+    return "".join(out)
+
+
+def _skip_parens(s: str, i: int) -> int:
+    """`s[i]` == '(' → índice justo tras el ')' que balancea. CONSCIENTE de
+    identificadores citados ("...") — un `)` dentro de `"a)b"` NO cierra."""
+    depth = 0
+    n = len(s)
+    while i < n:
+        c = s[i]
+        if c == '"':                           # saltar el identificador entero
+            i += 1
+            while i < n:
+                if s[i] == '"':
+                    if s[i + 1:i + 2] == '"':
+                        i += 2; continue
+                    i += 1; break
+                i += 1
+            continue
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return i
+
+
+# Verbos que, al inicio del CUERPO de un CTE, lo hacen data-modifying (Postgres
+# `WITH d AS (DELETE …) SELECT …`). DuckDB 1.5.4 los RECHAZA hoy, pero si alguna
+# vez soporta DML-en-CTE, el statement (top=SELECT) sería write disfrazado de read.
+_CTE_WRITE_VERBS = {"INSERT", "UPDATE", "DELETE", "MERGE"}
+
+
+def _peek_body_verb(s: str, open_idx: int) -> str:
+    """Primer keyword dentro de `(` en `open_idx`, saltando espacios y `(` anidados."""
+    j, n = open_idx + 1, len(s)
+    while j < n and (s[j].isspace() or s[j] == "("):
+        j += 1
+    vm = re.match(r"[A-Za-z_]+", s[j:])
+    return vm.group(0).upper() if vm else ""
+
+
+def _skip_with_ctes(s: str) -> "tuple[str, bool]":
+    """`s` empieza por WITH (ya stripped) → (resto TRAS la lista de CTEs posicionado
+    en el verbo real del statement, has_write_cte). `has_write_cte`=True si algún
+    cuerpo de CTE empieza por un verbo data-modifying → el caller clasifica write."""
+    m = re.match(r"\s*WITH\b\s*(?:RECURSIVE\b\s*)?", s, re.I)
+    if not m:
+        return s, False
+    i, n = m.end(), len(s)
+    has_write = False
+    while i < n:
+        nm = re.match(r'\s*(?:"[^"]*"|[A-Za-z_]\w*)\s*', s[i:])   # nombre de la CTE
+        if not nm:
+            break
+        i += nm.end()
+        if i < n and s[i] == "(":                                 # lista de columnas opcional
+            i = _skip_parens(s, i)
+        am = re.match(r"\s*AS\s+", s[i:], re.I)
+        if not am:
+            break
+        i += am.end()
+        mm = re.match(r"\s*(?:NOT\s+)?MATERIALIZED\s+", s[i:], re.I)  # [NOT] MATERIALIZED opcional
+        if mm:
+            i += mm.end()
+        pm = re.match(r"\s*\(", s[i:])                            # cuerpo de la CTE
+        if not pm:
+            break
+        i += pm.end() - 1
+        if _peek_body_verb(s, i) in _CTE_WRITE_VERBS:            # data-modifying CTE
+            has_write = True
+        i = _skip_parens(s, i)
+        cm = re.match(r"\s*,", s[i:])                             # ¿otra CTE?
+        if cm:
+            i += cm.end()
+            continue
+        break
+    return s[i:].lstrip(), has_write
+
+
+def classify_statement(sql: str) -> str:
+    """'read' | 'write'. Deny-by-default: verbo desconocido → 'write'.
+
+    Pela en BUCLE los envoltorios que NO cambian la naturaleza del statement
+    interno y clasifica por el VERBO EFECTIVO:
+      · EXPLAIN [ (opciones) | ANALYZE | VERBOSE ]  — CUALQUIER `EXPLAIN <write>` se
+        trata como write (conservador): `EXPLAIN (ANALYZE) DELETE` EJECUTA, y las
+        opciones parentizadas hacen inviable distinguir con seguridad si ejecuta →
+        no lo intentamos, clasificamos el interno.
+      · WITH <ctes> — un `WITH … INSERT` es write.
+    """
+    s = _clean_sql(sql).lstrip()
+    for _ in range(12):                        # cota anti-bucle
+        em = re.match(r"EXPLAIN\b", s, re.I)
+        if em:
+            s = s[em.end():].lstrip()
+            if s.startswith("("):              # EXPLAIN (opciones…) — saltar la lista
+                s = s[_skip_parens(s, 0):].lstrip()
+            else:                              # EXPLAIN ANALYZE/VERBOSE (palabras sueltas)
+                while True:
+                    wm = re.match(r"(?:ANALYZE|VERBOSE)\b\s*", s, re.I)
+                    if not wm:
+                        break
+                    s = s[wm.end():]
+            continue
+        if re.match(r"WITH\b", s, re.I):
+            nxt, has_write_cte = _skip_with_ctes(s)
+            if has_write_cte:
+                return "write"                 # CTE data-modifying (defensa a futuro)
+            if nxt != s:
+                s = nxt.lstrip()
+                continue
+        break
+    vm = re.match(r"[A-Za-z_]+", s)
+    verb = vm.group(0).upper() if vm else ""
+    return "read" if verb in _PURE_READ_VERBS else "write"
+
+
+def is_read_only(sql: str) -> bool:
+    return classify_statement(sql) == "read"
+
+
+# ── Enforcement del DESTINO de escritura (F4.2 · deny-by-default de tenencia) ─
+# Un statement DML escribe EXACTAMENTE una tabla (la que sigue al verbo); los
+# CTE/subqueries son solo lecturas. Acotar ese target cierra la escalada de
+# tenencia: Node autoriza el destino FUERA DE BANDA y aquí verificamos que el DML
+# no escriba otra tabla. NO sustituye la autorización de Node (workspace
+# ownership); es defensa-en-profundidad server-side (con la god-key R2 compartida
+# el object store no aísla tenants — la barrera es esta + la autorización aguas
+# arriba).
+
+_IDENT = r'(?:"[^"]*"|[A-Za-z_][A-Za-z0-9_$]*)'
+_FQN = rf"{_IDENT}(?:\.{_IDENT})*"
+_WRITE_TARGET_RE = re.compile(
+    rf"^\s*(?:"
+    rf"INSERT\s+(?:OR\s+\w+\s+)?INTO"
+    rf"|UPDATE"
+    rf"|DELETE\s+FROM"
+    rf"|MERGE\s+INTO"
+    rf"|CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+)?TABLE(?:\s+IF\s+NOT\s+EXISTS)?"
+    rf"|DROP\s+TABLE(?:\s+IF\s+EXISTS)?"
+    rf"|ALTER\s+TABLE"
+    rf"|TRUNCATE(?:\s+TABLE)?"
+    rf")\s+(?P<target>" + _FQN + r")",
+    re.I,
+)
+
+
+def extract_write_target(sql: str) -> "str | None":
+    """FQN de la tabla que ESCRIBE el DML (la que sigue al verbo). None si el verbo
+    no es un DML-con-target reconocido (COPY/ATTACH/…, o un write con prefijo
+    EXPLAIN/WITH) → el caller lo rechaza si exige target. Usa `_clean_sql` para que
+    un comentario anidado entre el verbo y el target no falsee el destino."""
+    m = _WRITE_TARGET_RE.match(_clean_sql(sql).lstrip())
+    return m.group("target").strip() if m else None
+
+
+def _split_fqn(fqn: str) -> "list[str]":
+    parts, cur, in_q = [], "", False
+    for ch in fqn:
+        if ch == '"':
+            in_q = not in_q
+            cur += ch
+        elif ch == "." and not in_q:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    parts.append(cur)
+    return parts
+
+
+def normalize_fqn(fqn: str) -> "tuple[str, ...]":
+    """Canonicaliza un FQN a tupla de partes (sin comillas, lower, sin espacios)
+    para comparar el target del DML vs el autorizado de forma robusta."""
+    return tuple(p.strip().strip('"').strip().lower() for p in _split_fqn(fqn))
+
+
+def write_target_matches(sql: str, authorized: str) -> bool:
+    """True sii el DML escribe EXACTAMENTE la tabla autorizada."""
+    target = extract_write_target(sql)
+    if target is None:
+        return False
+    return normalize_fqn(target) == normalize_fqn(authorized)
+
+
 def _extract_affected(cur: "duckdb.DuckDBPyConnection") -> "int | None":
     """Filas afectadas de un DML. DuckDB devuelve una única fila/columna con el
     Count para INSERT/UPDATE/DELETE (y las filas creadas para CTAS); DDL puro
