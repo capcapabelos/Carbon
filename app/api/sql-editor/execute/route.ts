@@ -344,22 +344,30 @@ async function buildCatalog(userId: string): Promise<Map<string, DatasetCatalogE
       workspace_id: (ds as any).workspace_id ?? null,
       ...(ds.view_definition ? { viewSql: ds.view_definition as string } : {}),
     };
-    catalog.set(ds.name.toLowerCase(), entry);
+    // Nombres DUPLICADOS (dos datasets con el mismo nombre — p.ej. la copia real
+    // + una de test/canary): gana el MÁS RECIENTE. Iteramos por updated_at DESC y
+    // NO sobreescribimos una clave ya puesta. (Antes el ÚLTIMO `set` — el más
+    // ANTIGUO — ganaba, resolviendo a la copia equivocada → COUNT=0 sobre una
+    // tabla con datos. Fix 2026-07-10.)
+    const put = (k: string) => {
+      const key = k.toLowerCase();
+      if (!catalog.has(key)) catalog.set(key, entry);
+    };
+    put(ds.name);
     if (ds.display_name && ds.display_name.toLowerCase() !== ds.name.toLowerCase()) {
-      catalog.set(ds.display_name.toLowerCase(), entry);
+      put(ds.display_name);
     }
     // W1.5 name-resolution: registra también el nombre CUALIFICADO del Warehouse
     // `catalog.schema.tabla`. Se escribe entre comillas como UN identificador
     // (`FROM "main.default.a"`), así resuelve por la misma maquinaria que un nombre
     // pelado, pero con desambiguación por schema. Bare names siguen funcionando.
-    // La derivación del coordinate vive en el helper compartido del Warehouse.
     const qn = qualifiedName(ds as any);
     if (qn) {
-      catalog.set(qn.toLowerCase(), entry);
+      put(qn);
       const qnDisplay = ds.display_name && ds.display_name !== ds.name
         ? qualifiedName(ds as any, ds.display_name)
         : null;
-      if (qnDisplay) catalog.set(qnDisplay.toLowerCase(), entry);
+      if (qnDisplay) put(qnDisplay);
     }
   }
   return catalog;
