@@ -1273,13 +1273,14 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
 
-    // ── F3 · FLIP de lectura a DuckDB (flag SQL_EDITOR_DUCK_READ, REVERSIBLE) ──
-    // Ejecuta el SELECT en duck-server (motor real sobre Iceberg) en vez del shim
-    // JSONB-sobre-PG, devolviendo filas + columnas TIPADAS. Fallback TOTAL al path
-    // PG de abajo si el flag está off, hay vistas/EXPLAIN, o duck falla — el shim
-    // NO se retira hasta que esto esté validado en prod. EXPLAIN usa el path PG por
-    // ahora (DuckDB tiene su propio EXPLAIN, se migra al retirar el shim).
-    if (!explain && ['1', 'true', 'yes', 'on'].includes((process.env.SQL_EDITOR_DUCK_READ ?? '').toLowerCase())) {
+    // ── F3-fin · DuckDB = path de lectura AUTORITATIVO (por DEFECTO) ──────────
+    // El SELECT interno se ejecuta en duck-server (motor real sobre Iceberg),
+    // devolviendo filas + columnas TIPADAS. Kill-switch: SQL_EDITOR_DUCK_READ=
+    // 0/false/off cae al shim PG. Fallback automático a PG si hay vistas/EXPLAIN
+    // o duck falla — el shim PG PERMANECE mientras vistas + EXPLAIN dependan de él
+    // (bloquean el borrado físico de dialect.ts/translateQuery; migrarlos a DuckDB
+    // es el paso previo al retiro total). Gate pasado: sweep 12/12 + diferencial.
+    if (!explain && !['0', 'false', 'off', 'no'].includes((process.env.SQL_EDITOR_DUCK_READ ?? '').toLowerCase())) {
       const { refs, workspaceId, hasView } = buildDuckRefs(tableNames, catalog);
       if (!hasView && refs.length > 0 && workspaceId) {
         try {
