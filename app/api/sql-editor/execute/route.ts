@@ -46,7 +46,8 @@ import { rewriteDialect } from '@/lib/warehouse/query/dialect';
 import { datasetFqn, datasetTableName } from '@/lib/warehouse/query/fqn';
 import { runReadShadow } from '@/lib/warehouse/query/shadow';
 import { duckColumns } from '@/lib/warehouse/query/metadata-client';
-import type { DuckRef } from '@/lib/warehouse/query/pre-qualify';
+import { duckQuery } from '@/lib/warehouse/query/duck-client';
+import { preQualifyForDuck, type DuckRef } from '@/lib/warehouse/query/pre-qualify';
 
 // ============================================================================
 // CONFIG
@@ -396,6 +397,25 @@ function resolveCatalogRef(catalog: Map<string, DatasetCatalogEntry>, ref: strin
     if (bare) entry = catalog.get(bare.toLowerCase());
   }
   return entry ?? null;
+}
+
+/** F3/F1.1 — resuelve los tokens de tabla detectados a `DuckRef` (FQN físico +
+ *  schema) para el flip de lectura y el shadow de DuckDB. `hasView=true` si algún
+ *  ref es una VISTA (aún no pre-cualificable) → el caller cae al path PG. */
+function buildDuckRefs(
+  tableNames: string[],
+  catalog: Map<string, DatasetCatalogEntry>,
+): { refs: DuckRef[]; workspaceId: string | null; hasView: boolean } {
+  const refs: DuckRef[] = [];
+  let workspaceId: string | null = null;
+  for (const t of tableNames) {
+    const ds = catalog.get(t.toLowerCase());
+    if (!ds) continue;
+    if (ds.viewSql) return { refs: [], workspaceId: null, hasView: true };
+    refs.push({ token: t, fqn: datasetFqn('lake', ds.iceberg_namespace ?? null, ds.id), schema: ds.schema });
+    workspaceId = workspaceId ?? ds.workspace_id ?? null;
+  }
+  return { refs, workspaceId, hasView: false };
 }
 
 async function handleRenameDataset(
@@ -1253,6 +1273,50 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
 
+    // ── F3 · FLIP de lectura a DuckDB (flag SQL_EDITOR_DUCK_READ, REVERSIBLE) ──
+    // Ejecuta el SELECT en duck-server (motor real sobre Iceberg) en vez del shim
+    // JSONB-sobre-PG, devolviendo filas + columnas TIPADAS. Fallback TOTAL al path
+    // PG de abajo si el flag está off, hay vistas/EXPLAIN, o duck falla — el shim
+    // NO se retira hasta que esto esté validado en prod. EXPLAIN usa el path PG por
+    // ahora (DuckDB tiene su propio EXPLAIN, se migra al retirar el shim).
+    if (!explain && ['1', 'true', 'yes', 'on'].includes((process.env.SQL_EDITOR_DUCK_READ ?? '').toLowerCase())) {
+      const { refs, workspaceId, hasView } = buildDuckRefs(tableNames, catalog);
+      if (!hasView && refs.length > 0 && workspaceId) {
+        try {
+          const { sql: duckSql, overlaySchema } = preQualifyForDuck(selectBody, refs);
+          const duck = await duckQuery({ sql: duckSql, workspaceId, maxRows: limit, overlaySchema });
+          // Ocultar las columnas de identidad reservadas (__row_index/__row_id/
+          // __created_at): el shim PG no las proyecta → paridad en `SELECT *`.
+          const cols = duck.columns.filter(c => !c.name.startsWith('__'));
+          const data = duck.rows.map(r => {
+            const o: Record<string, unknown> = {};
+            for (const c of cols) o[c.name] = (r as Record<string, unknown>)[c.name];
+            return o;
+          });
+          const execTime = Date.now() - start;
+          return NextResponse.json({
+            success: true,
+            data,
+            totalRows: data.length,
+            columns: cols, // [{name, type}] TIPADO desde el catálogo
+            executionTimeMs: execTime,
+            mode: 'internal',
+            engine: 'duckdb',
+            explain: false,
+            tablesResolved: tableNames.map(t => {
+              const ds = catalog.get(t.toLowerCase());
+              return { userTable: t, datasetId: ds?.id, datasetName: ds?.display_name };
+            }),
+          });
+        } catch (err: any) {
+          // Fallback al shim PG — nunca rompemos el editor durante el flip.
+          console.log('[sql-editor:duck-read] fallback→PG', JSON.stringify({
+            error: err?.info?.message ?? String(err), errorType: err?.info?.errorType,
+          }));
+        }
+      }
+    }
+
     // 4. Translate query (async: resolves each dataset's source via the facade)
     const { translatedSql, params, error: translateErr } = await translateQuery(
       processed, tableNames, catalog, limit,
@@ -1273,18 +1337,9 @@ export async function POST(request: NextRequest) {
       // la divergencia SIN afectar la respuesta. Gatea el flip F3. Skip vistas
       // (aún no pre-cualificables) y try/catch total (nunca rompe el editor).
       if (['1', 'true', 'yes', 'on'].includes((process.env.SQL_EDITOR_DUCK_SHADOW ?? '').toLowerCase())) {
-        const refs: DuckRef[] = [];
-        let wsId: string | null = null;
-        let hasView = false;
-        for (const t of tableNames) {
-          const ds = catalog.get(t.toLowerCase());
-          if (!ds) continue;
-          if (ds.viewSql) { hasView = true; break; }
-          refs.push({ token: t, fqn: datasetFqn('lake', ds.iceberg_namespace ?? null, ds.id), schema: ds.schema });
-          wsId = wsId ?? ds.workspace_id ?? null;
-        }
-        if (!hasView) {
-          await runReadShadow({ selectBody, refs, workspaceId: wsId, pgRows: rows, maxRows: limit }).catch(() => {});
+        const { refs, workspaceId, hasView } = buildDuckRefs(tableNames, catalog);
+        if (!hasView && refs.length > 0 && workspaceId) {
+          await runReadShadow({ selectBody, refs, workspaceId, pgRows: rows, maxRows: limit }).catch(() => {});
         }
       }
 
