@@ -106,6 +106,12 @@ const nextConfig: NextConfig = {
     // Used by `next build --webpack` (production). Kept as the known-good
     // build path; Turbopack ignores this block.
     webpack: (config) => {
+        // Vercel OOM fix: la caché persistente de webpack genera packs enormes
+        // (~1.5 GB entre server+client) que se retienen en memoria durante la
+        // compilación → SIGKILL del contenedor (Hobby ~8 GB). En Vercel cada build
+        // es fresco (la caché en disco no se reutiliza), así que desactivarla no
+        // cuesta velocidad y corta el pico de memoria. (2026-07-10)
+        config.cache = false;
         config.module.rules.push({
             test: /test\/.*\.js$/,
             use: "null-loader",
