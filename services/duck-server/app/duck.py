@@ -12,8 +12,10 @@ Cuando la concurrencia importe, migrar a cursor-por-query (con.cursor()).
 from __future__ import annotations
 
 import logging
+import random
 import re
 import threading
+import time
 
 import duckdb
 import pyarrow as pa
@@ -24,6 +26,35 @@ logger = logging.getLogger(__name__)
 
 _EXTENSIONS = ("iceberg", "httpfs", "icu")
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+# Errores de conflicto de concurrencia OPTIMISTA de Iceberg (el 2º commit sobre
+# la misma tabla). El retry gobernado (F4.1) solo reintenta ESTOS.
+_CONFLICT_RE = re.compile(
+    r"conflict|concurrent|commitfailed|already been updated|was updated|stale|\b409\b",
+    re.I,
+)
+
+
+def _is_conflict(exc: Exception) -> bool:
+    return bool(_CONFLICT_RE.search(str(exc)))
+
+
+def _extract_affected(cur: "duckdb.DuckDBPyConnection") -> "int | None":
+    """Filas afectadas de un DML. DuckDB devuelve una única fila/columna con el
+    Count para INSERT/UPDATE/DELETE (y las filas creadas para CTAS); DDL puro
+    (CREATE SCHEMA/DROP) no devuelve nada → None. bool se descarta (no es un count)."""
+    try:
+        fetched = cur.fetchall()
+    except Exception:  # noqa: BLE001 — un statement sin result set
+        return None
+    if (
+        len(fetched) == 1
+        and len(fetched[0]) == 1
+        and isinstance(fetched[0][0], int)
+        and not isinstance(fetched[0][0], bool)
+    ):
+        return int(fetched[0][0])
+    return None
 
 # ── Arrow physical type → logical BASE_TYPE (espejo INVERSO de
 # lib/types/iceberg-types.ts BASE_TYPE_TO_ICEBERG + ml-runner types.py). El
@@ -242,6 +273,68 @@ class DuckEngine:
                 names,
             ).fetchall()
         return [dict(zip(fields, r)) for r in rows]
+
+    # ── Escritura gobernada (F4.1) — INERTE salvo allow_writes=true por-request ──
+
+    def ensure_namespace(self, namespace: str) -> None:
+        """Crea el namespace destino (parent-first) si no existe. INERTE hasta que
+        el write-path lo pida (CTAS)."""
+        with self._lock:
+            self._ensure_namespace_locked(namespace)
+
+    def _ensure_namespace_locked(self, namespace: str) -> None:
+        # Parent-first (espeja ml-runner writer._ensure_namespace): crea cada
+        # prefijo del namespace multi-nivel. DuckDB mapea el identificador citado
+        # con puntos ("main.test") al namespace Iceberg multi-nivel (['main','test'])
+        # — verificado en el read-path (F1.1); IF NOT EXISTS lo hace idempotente.
+        parts = [p for p in namespace.split(".") if p]
+        if not parts:
+            return
+        for i in range(1, len(parts) + 1):
+            prefix = ".".join(parts[:i])
+            self._con.execute(f'CREATE SCHEMA IF NOT EXISTS {self._alias}."{prefix}"')
+
+    def execute_write(
+        self,
+        sql: str,
+        ensure_namespace: "str | None" = None,
+        max_retries: int = 0,
+        retry_base_ms: int = 100,
+    ) -> dict:
+        """Ejecuta un WRITE (DML/DDL) gobernado y devuelve {rows_affected}.
+
+        · `ensure_namespace`: asegura el namespace destino (parent-first) ANTES del
+          write — necesario para CTAS (el catálogo REST no lo autocrea; duck.py no
+          tenía equivalente a ml-runner `_ensure_namespace`).
+        · Reintenta SOLO conflictos OCC de Iceberg (optimistic concurrency: el 2º
+          commit sobre la misma tabla) con backoff exponencial + jitter, hasta
+          `max_retries`.
+
+        AVISO DE CORRECTITUD: un retry a ciegas de un DML NO idempotente ante un 409
+        FALSO-NEGATIVO (el commit aterrizó server-side pero se perdió la respuesta)
+        DUPLICARÍA el efecto. El caller gobernado debe emparejar el retry con
+        idempotencia (commit-uuid en el snapshot summary + read-back-on-ambiguous,
+        F4.5). Por eso `max_retries=0` por defecto (inerte)."""
+        with self._lock:
+            if ensure_namespace:
+                self._ensure_namespace_locked(ensure_namespace)
+            attempt = 0
+            while True:
+                try:
+                    cur = self._con.execute(sql)
+                    return {"rows_affected": _extract_affected(cur)}
+                except Exception as exc:  # noqa: BLE001
+                    if _is_conflict(exc) and attempt < max_retries:
+                        delay = (retry_base_ms / 1000.0) * (2 ** attempt) + random.uniform(
+                            0, retry_base_ms / 1000.0
+                        )
+                        logger.info(
+                            "write OCC conflict, retry %d/%d in %.3fs", attempt + 1, max_retries, delay
+                        )
+                        time.sleep(delay)
+                        attempt += 1
+                        continue
+                    raise
 
     def close(self) -> None:
         with self._lock:

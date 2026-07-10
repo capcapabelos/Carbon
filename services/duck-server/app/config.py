@@ -50,6 +50,13 @@ class Settings(BaseSettings):
     port: int = 8000
     log_level: str = "INFO"
     max_query_rows: int = 100_000        # tope de filas devueltas por /query
+    # ── Escritura gobernada (F4.1) — INERTE hasta que la route mande allow_writes ──
+    # Reintentos ante conflicto OCC de Iceberg (optimistic concurrency). 0 = sin
+    # retry (default seguro): un retry a ciegas de DML NO idempotente ante un 409
+    # falso-negativo duplicaría el efecto → subir solo emparejado con idempotencia
+    # (commit-uuid + read-back, F4.5).
+    duck_write_max_retries: int = 0
+    duck_write_retry_base_ms: int = 100  # backoff base (exponencial + jitter)
     # Directorio de extensiones DuckDB pre-instaladas en la imagen (Dockerfile).
     # None → default (~/.duckdb) con auto-descarga (dev local).
     duckdb_extension_dir: str | None = None

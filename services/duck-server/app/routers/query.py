@@ -59,6 +59,10 @@ class QueryRequest(BaseModel):
     format: Literal["json", "arrow"] = "json"
     max_rows: int | None = Field(default=None, ge=1)
     allow_writes: bool = False
+    # F4.1 — namespace destino a asegurar (parent-first) antes de un CTAS. Solo se
+    # honra en el write-path (allow_writes=true). El caller gobernado lo deriva de
+    # la coordenada del dataset destino.
+    ensure_namespace: str | None = None
     # Read-shadow (F1.1): {pg_rows:int, pg_cols:[str], label?:str}. Si va,
     # logueamos el diff PG↔DuckDB aquí (Railway) tras ejecutar. No altera nada.
     shadow: dict | None = None
@@ -76,7 +80,8 @@ async def post_query(
     sql = body.sql.strip().rstrip(";").strip()
     if ";" in sql:
         raise HTTPException(status_code=400, detail="multiple_statements_not_allowed")
-    if not body.allow_writes and not _is_read_only(sql):
+    is_read = _is_read_only(sql)
+    if not body.allow_writes and not is_read:
         raise HTTPException(
             status_code=400,
             detail=(
@@ -84,6 +89,31 @@ async def post_query(
                 "usa allow_writes=true para DML (camino gobernado, F4)"
             ),
         )
+
+    # ── WRITE path (F4.1) — DML/DDL gobernado. Solo se alcanza con allow_writes=true
+    #    (el guard de arriba rechaza writes sin él). Ejecuta engine.execute_write
+    #    (assegura namespace parent-first + retry OCC) y devuelve rows_affected.
+    #    INERTE en prod: la route Node aún no manda allow_writes. La gobernanza real
+    #    (RLS/purpose/tenencia + destino autorizado fuera-de-banda) vive aguas
+    #    arriba en Node; este servicio es el ejecutor.
+    if body.allow_writes and not is_read:
+        try:
+            result = await asyncio.to_thread(
+                engine.execute_write,
+                sql,
+                body.ensure_namespace,
+                settings.duck_write_max_retries,
+                settings.duck_write_retry_base_ms,
+            )
+        except Exception as err:  # noqa: BLE001
+            logger.info("write failed: %s", err)
+            raise HTTPException(status_code=400, detail=parse_duck_error(err)) from err
+        payload = {
+            "write": True,
+            "rows_affected": result.get("rows_affected"),
+            "workspace_id": principal.workspace_id,
+        }
+        return Response(content=json.dumps(payload, default=str), media_type="application/json")
 
     cap = min(body.max_rows or settings.max_query_rows, settings.max_query_rows)
 

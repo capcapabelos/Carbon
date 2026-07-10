@@ -27,6 +27,9 @@ export interface DuckQueryResult {
   rowCount: number;
   totalRows: number;
   truncated: boolean;
+  /** F4.1 — filas afectadas de un WRITE (allowWrites). null si el DDL no reporta
+   *  count; undefined en lecturas. */
+  rowsAffected?: number | null;
 }
 
 export interface DuckErrorInfo {
@@ -71,6 +74,9 @@ export interface DuckQueryOpts {
   overlaySchema?: SchemaColumn[];
   /** Abre DML (F4). Default false → duck-server rechaza no-lectura. */
   allowWrites?: boolean;
+  /** F4.1 — namespace destino a asegurar (parent-first) antes de un CTAS. Solo se
+   *  honra con allowWrites=true. */
+  ensureNamespace?: string;
   /** Read-shadow (F1.1): si va, duck-server LOGuea el diff PG↔DuckDB en Railway
    *  (donde los logs se leen mejor que en Vercel). No altera la respuesta. */
   shadow?: { pgRows: number; pgCols: string[]; label?: string };
@@ -94,6 +100,7 @@ export async function duckQuery(opts: DuckQueryOpts): Promise<DuckQueryResult> {
       format: 'json',
       max_rows: opts.maxRows,
       allow_writes: opts.allowWrites ?? false,
+      ...(opts.ensureNamespace ? { ensure_namespace: opts.ensureNamespace } : {}),
       ...(opts.shadow
         ? { shadow: { pg_rows: opts.shadow.pgRows, pg_cols: opts.shadow.pgCols, label: opts.shadow.label } }
         : {}),
@@ -112,25 +119,39 @@ export async function duckQuery(opts: DuckQueryOpts): Promise<DuckQueryResult> {
   }
 
   const body = (await res.json()) as {
-    columns: DuckColumn[];
-    rows: Record<string, unknown>[];
-    row_count: number;
-    total_rows: number;
-    truncated: boolean;
+    columns?: DuckColumn[];
+    rows?: Record<string, unknown>[];
+    row_count?: number;
+    total_rows?: number;
+    truncated?: boolean;
+    write?: boolean;
+    rows_affected?: number | null;
   };
 
-  let rows = body.rows;
+  // F4.1 — envelope de ESCRITURA (allowWrites): no trae filas, solo rows_affected.
+  if (body.write) {
+    return {
+      columns: [],
+      rows: [],
+      rowCount: 0,
+      totalRows: 0,
+      truncated: false,
+      rowsAffected: body.rows_affected ?? null,
+    };
+  }
+
+  let rows = body.rows ?? [];
   if (opts.overlaySchema && opts.overlaySchema.length > 0) {
     const schema = opts.overlaySchema;
     rows = rows.map((r) => decodeIcebergRow(r, schema));
   }
 
   return {
-    columns: body.columns,
+    columns: body.columns ?? [],
     rows,
-    rowCount: body.row_count,
-    totalRows: body.total_rows,
-    truncated: body.truncated,
+    rowCount: body.row_count ?? rows.length,
+    totalRows: body.total_rows ?? rows.length,
+    truncated: body.truncated ?? false,
   };
 }
 
