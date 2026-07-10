@@ -11,6 +11,7 @@ import styles from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import type { CredentialField } from '@/lib/nodes/credentials';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+import NetworkConnectivityCard, { type EgressPolicy } from './NetworkConnectivityCard';
 
 // ============================================================================
 // OAUTH SERVICE LIST
@@ -187,6 +188,8 @@ interface ConnectionDetailsStepProps {
   userId?: string;
   onOAuthInitiate?: () => void;
   oauthConnected?: boolean;
+  egressPolicies?: EgressPolicy[];
+  onEgressPoliciesChange?: (v: EgressPolicy[]) => void;
 }
 
 // ============================================================================
@@ -201,6 +204,8 @@ export default function ConnectionDetailsStep({
   userId,
   onOAuthInitiate,
   oauthConnected,
+  egressPolicies = [],
+  onEgressPoliciesChange,
 }: ConnectionDetailsStepProps) {
   const allFields = IntegrationRegistry.getCredentialFields(integrationId);
   const visibleFields = getVisibleCredentialFields(allFields, credentials);
@@ -496,6 +501,18 @@ export default function ConnectionDetailsStep({
     </div>
   );
 
+  // Network connectivity card — Foundry-style Egress Policies, shared across ALL
+  // source layouts (unlike the REST-API-only "egress domains" section further
+  // below). Governance/traceability only — never gates "Save and continue".
+  const networkConnectivityCard = onEgressPoliciesChange ? (
+    <NetworkConnectivityCard
+      integrationId={integrationId}
+      credentials={credentials}
+      value={egressPolicies}
+      onChange={onEgressPoliciesChange}
+    />
+  ) : null;
+
   // Data Protection card — shared between the JDBC layout and the default return.
   const dataProtectionCard = (
     <div className={styles.wizCard}>
@@ -784,6 +801,7 @@ export default function ConnectionDetailsStep({
           </p>
         </div>
 
+        {networkConnectivityCard}
         {dataProtectionCard}
       </div>
     );
@@ -989,6 +1007,7 @@ export default function ConnectionDetailsStep({
           </div>
         </div>
 
+        {networkConnectivityCard}
         {dataProtectionCard}
       </div>
     );
@@ -1333,6 +1352,7 @@ export default function ConnectionDetailsStep({
           </div>
         </div>
 
+        {networkConnectivityCard}
         {dataProtectionCard}
       </div>
     );
@@ -1458,6 +1478,7 @@ export default function ConnectionDetailsStep({
         </div>
       )}
 
+      {networkConnectivityCard}
       {dataProtectionCard}
     </div>
   );

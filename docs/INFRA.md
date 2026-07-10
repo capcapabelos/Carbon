@@ -39,7 +39,7 @@ curl -sS https://heroic-victory-production-41dd.up.railway.app/health
 | **Keycloak** | OIDC delante de Lakekeeper | vivo `charming-consideration-pro…` |
 | **karma-server** | motor SQL Rust (Karma) | vivo `karma-production-fbed…`; NO consume vended-creds aún (swap = implementación real, no un flip) |
 | **Postgres-wk_K**, **Redis** | soporte | vivos |
-| **Supabase** | control-plane (tabla `datasets`, `dataset_transactions`, RLS) | prod; el sello D2+D6b se aplicó aquí directo |
+| **Supabase** | control-plane (tabla `datasets`, `dataset_transactions`, RLS) | prod; sello D2+D6b aplicado aquí directo. **Sin tracker de migraciones → el schema vivo DERIVA de `supabase/migrations` y puede driftar**: léelo con `scripts/dataspaces/audit-migration-drift.ts`, no con los ficheros ([runbook](runbooks/controlplane-db-drift.md)) |
 
 ## ml-runner: el catálogo
 

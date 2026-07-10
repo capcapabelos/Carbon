@@ -43,6 +43,9 @@ import { resolveSqlSource, hydratedFrom, type SqlSourcePlan } from '@/lib/lakeho
 import { qualifiedName, datasetCoordinate } from '@/lib/warehouse/qualified-name';
 import { tierFromName, tierOrNull, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
 import { rewriteDialect } from '@/lib/warehouse/query/dialect';
+import { datasetFqn } from '@/lib/warehouse/query/fqn';
+import { runReadShadow } from '@/lib/warehouse/query/shadow';
+import type { DuckRef } from '@/lib/warehouse/query/pre-qualify';
 
 // ============================================================================
 // CONFIG
@@ -63,6 +66,9 @@ interface DatasetCatalogEntry {
   /** Presente sii la entrada es una VISTA (objeto del catálogo) — su SELECT
    *  almacenada. El motor la expande a una CTE en vez de hidratar filas. */
   viewSql?: string;
+  /** F1.1 — coordenada física para pre-cualificar hacia duck-server. */
+  iceberg_namespace?: string | null;
+  workspace_id?: string | null;
 }
 
 // ============================================================================
@@ -319,7 +325,7 @@ function jsonbCast(colType: string): string {
 async function buildCatalog(userId: string): Promise<Map<string, DatasetCatalogEntry>> {
   const { data, error } = await supabaseAdmin
     .from('datasets')
-    .select('id, name, display_name, schema, schema_id, view_definition, schemas(name, catalogs(name))')
+    .select('id, name, display_name, schema, schema_id, iceberg_namespace, workspace_id, view_definition, schemas(name, catalogs(name))')
     .eq('created_by', userId)
     .order('updated_at', { ascending: false })
     .limit(500);
@@ -334,24 +340,34 @@ async function buildCatalog(userId: string): Promise<Map<string, DatasetCatalogE
       name: ds.name,
       display_name: ds.display_name || ds.name,
       schema: (ds.schema || []) as any[],
+      iceberg_namespace: (ds as any).iceberg_namespace ?? null,
+      workspace_id: (ds as any).workspace_id ?? null,
       ...(ds.view_definition ? { viewSql: ds.view_definition as string } : {}),
     };
-    catalog.set(ds.name.toLowerCase(), entry);
+    // Nombres DUPLICADOS (dos datasets con el mismo nombre — p.ej. la copia real
+    // + una de test/canary): gana el MÁS RECIENTE. Iteramos por updated_at DESC y
+    // NO sobreescribimos una clave ya puesta. (Antes el ÚLTIMO `set` — el más
+    // ANTIGUO — ganaba, resolviendo a la copia equivocada → COUNT=0 sobre una
+    // tabla con datos. Fix 2026-07-10.)
+    const put = (k: string) => {
+      const key = k.toLowerCase();
+      if (!catalog.has(key)) catalog.set(key, entry);
+    };
+    put(ds.name);
     if (ds.display_name && ds.display_name.toLowerCase() !== ds.name.toLowerCase()) {
-      catalog.set(ds.display_name.toLowerCase(), entry);
+      put(ds.display_name);
     }
     // W1.5 name-resolution: registra también el nombre CUALIFICADO del Warehouse
     // `catalog.schema.tabla`. Se escribe entre comillas como UN identificador
     // (`FROM "main.default.a"`), así resuelve por la misma maquinaria que un nombre
     // pelado, pero con desambiguación por schema. Bare names siguen funcionando.
-    // La derivación del coordinate vive en el helper compartido del Warehouse.
     const qn = qualifiedName(ds as any);
     if (qn) {
-      catalog.set(qn.toLowerCase(), entry);
+      put(qn);
       const qnDisplay = ds.display_name && ds.display_name !== ds.name
         ? qualifiedName(ds as any, ds.display_name)
         : null;
-      if (qnDisplay) catalog.set(qnDisplay.toLowerCase(), entry);
+      if (qnDisplay) put(qnDisplay);
     }
   }
   return catalog;
@@ -1216,6 +1232,26 @@ export async function POST(request: NextRequest) {
     try {
       const { rows } = await executeReadOnlyQuery(withExplain(translatedSql), params);
       const execTime = Date.now() - start;
+
+      // F1.1 read-shadow (INERTE salvo SQL_EDITOR_DUCK_SHADOW=1): ejecuta el
+      // mismo SELECT en duck-server (pre-cualificado) y diffea vs PG, logueando
+      // la divergencia SIN afectar la respuesta. Gatea el flip F3. Skip vistas
+      // (aún no pre-cualificables) y try/catch total (nunca rompe el editor).
+      if (process.env.SQL_EDITOR_DUCK_SHADOW === '1') {
+        const refs: DuckRef[] = [];
+        let wsId: string | null = null;
+        let hasView = false;
+        for (const t of tableNames) {
+          const ds = catalog.get(t.toLowerCase());
+          if (!ds) continue;
+          if (ds.viewSql) { hasView = true; break; }
+          refs.push({ token: t, fqn: datasetFqn('lake', ds.iceberg_namespace ?? null, ds.id), schema: ds.schema });
+          wsId = wsId ?? ds.workspace_id ?? null;
+        }
+        if (!hasView) {
+          await runReadShadow({ selectBody, refs, workspaceId: wsId, pgRows: rows, maxRows: limit }).catch(() => {});
+        }
+      }
 
       return NextResponse.json({
         success: true,

@@ -1,0 +1,20 @@
+# Runtime deps del duck-server. Pinneadas para builds reproducibles.
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pydantic==2.10.5
+pydantic-settings==2.7.1
+
+# DuckDB — motor. Pin a 1.5.4 (validado en F0; DML Iceberg completo: MERGE en
+# 1.5.3). Re-validar catalog-binding/vending en cada bump (espacio vivo).
+duckdb==1.5.4
+
+# Arrow IPC de vuelta (fetch_arrow_table → stream). pyarrow trae su libarrow.
+pyarrow==18.1.0
+
+# tzdata — base de zonas para materializar TIMESTAMP WITH TIME ZONE a Python
+# vía arrow.to_pylist() en el slim (evita el fallo de pytz visto en F0).
+tzdata==2026.1
+
+# pyjwt — valida el JWT de workspace firmado por el tier Node (HS256). Mismo
+# pin que ml-runner. Ver app/auth.py.
+pyjwt==2.13.0

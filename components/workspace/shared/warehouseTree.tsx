@@ -18,8 +18,8 @@ import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objec
 
 export const TREE_ROW_H = 26;
 export const GUIDE_W = 16;
-const GUIDE_COLOR = 'color-mix(in srgb, var(--ws-text-secondary, #c9d1d9) 55%, transparent)';
-const GUIDE_W_PX = 1.5;
+const GUIDE_COLOR = 'color-mix(in srgb, var(--ws-text-secondary, #c9d1d9) 28%, transparent)';
+const GUIDE_W_PX = 1;
 
 /** One ancestor "slot" to the left of a row.
  *   line        — an ancestor branch still has siblings below it (runs straight through)
@@ -81,12 +81,12 @@ export function TreeChevron({ open, color }: { open: boolean; color?: string }) 
     <span
       style={{
         display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-        width: 14, height: 14, flexShrink: 0,
+        width: 18, height: 18, flexShrink: 0,
         transform: open ? 'rotate(90deg)' : 'rotate(0deg)',
         transition: 'transform 120ms ease',
       }}
     >
-      {renderIconByName('chevron-right', 10, color || 'var(--ws-text-tertiary, #8b949e)')}
+      {renderIconByName('chevron-right', 14, color || 'var(--ws-text-tertiary, #8b949e)')}
     </span>
   );
 }
@@ -94,7 +94,7 @@ export function TreeChevron({ open, color }: { open: boolean; color?: string }) 
 /** Matches TreeChevron's footprint on non-expandable (leaf) rows, so every
  * icon at the same depth lines up in one column regardless of expandability. */
 export function TreeChevronSpacer() {
-  return <span style={{ width: 14, height: 14, flexShrink: 0 }} />;
+  return <span style={{ width: 18, height: 18, flexShrink: 0 }} />;
 }
 
 export function TreeIcon({ name, size = 14, color = 'currentColor' }: { name: string; size?: number; color?: string }) {

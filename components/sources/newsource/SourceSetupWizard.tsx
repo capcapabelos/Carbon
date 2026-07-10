@@ -24,6 +24,7 @@ import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/regist
 import type { IntegrationDefinition } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
 import type { WarehouseDestination } from './WarehouseDestinationCard';
+import type { EgressPolicy } from './NetworkConnectivityCard';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 
 import OverviewStep from './OverviewStep';
@@ -65,6 +66,12 @@ export interface SourceConfig {
    * lives here, addressed as `catalog.schema.<table>`. Picked in Step 2.
    */
   warehouseDestination?: WarehouseDestination | null;
+  /**
+   * Network Egress Policies attached to this source's connection (Step 3,
+   * "Network connectivity" card) — governance/traceability only, doesn't
+   * gate the wizard.
+   */
+  egressPolicies?: EgressPolicy[];
   /** Returned from connect endpoint — the credential row id. */
   credentialId?: string | null;
   /** Returned from connect endpoint — the project_files row id of type='source'. */
@@ -165,6 +172,8 @@ export default function SourceSetupWizard({
   const [projectLocation, setProjectLocation] = useState<LocationSelection | null>(null);
   // Warehouse destination (catalog + schema) for the source's synced tables.
   const [warehouseDestination, setWarehouseDestination] = useState<WarehouseDestination | null>(null);
+  // Network Egress Policies attached to this connection (Step 3 card).
+  const [egressPolicies, setEgressPolicies] = useState<EgressPolicy[]>([]);
 
   // 🆕 v3: connecting state for the Explore button
   const [isConnecting, setIsConnecting] = useState(false);
@@ -192,6 +201,7 @@ export default function SourceSetupWizard({
             if (state.credentials) setCredentials(state.credentials);
             if (state.projectLocation) setProjectLocation(state.projectLocation);
             if (state.warehouseDestination) setWarehouseDestination(state.warehouseDestination);
+            if (Array.isArray(state.egressPolicies)) setEgressPolicies(state.egressPolicies);
           }
           sessionStorage.removeItem('sourceWizardState');
         }
@@ -207,9 +217,10 @@ export default function SourceSetupWizard({
         credentials,
         projectLocation,
         warehouseDestination,
+        egressPolicies,
       }));
     } catch {}
-  }, [integration.id, sourceName, credentials, projectLocation, warehouseDestination]);
+  }, [integration.id, sourceName, credentials, projectLocation, warehouseDestination, egressPolicies]);
 
   const currentIndex = STEPS.findIndex(s => s.id === currentStep);
   const isFirst = currentIndex === 0;
@@ -414,6 +425,7 @@ export default function SourceSetupWizard({
         credentials,
         projectLocation,
         warehouseDestination,
+        egressPolicies,
       });
       return;
     }
@@ -448,6 +460,9 @@ export default function SourceSetupWizard({
           warehouseSchemaId: warehouseDestination?.schemaId || null,
           warehouseCatalogName: warehouseDestination?.catalogName || null,
           warehouseSchemaName: warehouseDestination?.schemaName || null,
+          // Network Egress Policies attached to this connection — governance/
+          // traceability only (no live enforcement yet).
+          egressPolicyIds: egressPolicies.map((p) => p.id),
           allowUnverified,
         }),
       });
@@ -473,6 +488,7 @@ export default function SourceSetupWizard({
         credentials: effectiveCredentials,
         projectLocation,
         warehouseDestination,
+        egressPolicies,
         credentialId: data.credentialId || null,
         sourceFileId: data.sourceFileId || null,
       });
@@ -485,7 +501,7 @@ export default function SourceSetupWizard({
     } finally {
       setIsConnecting(false);
     }
-  }, [isOAuth, integration, sourceName, credentials, projectLocation, warehouseDestination, userId, onComplete, proceedUnverified, buildEffectiveCredentials]);
+  }, [isOAuth, integration, sourceName, credentials, projectLocation, warehouseDestination, egressPolicies, userId, onComplete, proceedUnverified, buildEffectiveCredentials]);
 
   const getContinueLabel = () => {
     switch (currentStep) {
@@ -576,8 +592,8 @@ export default function SourceSetupWizard({
                 className={styles.wizSidebarHelpAskBtn}
                 onClick={() => window.dispatchEvent(new CustomEvent('node:open-ciro'))}
               >
-                <img src="/logos/claude.svg" alt="" width={14} height={14} />
-                Ask Claude
+                <img src="/logos/doberman-orange.svg" alt="" width={14} height={14} />
+                Ask Dob
               </button>
             </div>
           </div>
@@ -603,6 +619,7 @@ export default function SourceSetupWizard({
                 credentials={credentials} onCredentialChange={handleCredentialChange}
                 userId={userId} onOAuthInitiate={handleOAuthInitiate}
                 oauthConnected={oauthConnected}
+                egressPolicies={egressPolicies} onEgressPoliciesChange={setEgressPolicies}
               />
             )}
             {currentStep === 'summary' && (
