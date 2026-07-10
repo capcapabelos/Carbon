@@ -31,6 +31,15 @@ export type IntegrationCategory =
   | 'spreadsheet'
   | 'other';
 
+/**
+ * Network Egress Policy connection types (Foundry-style), mirrors the
+ * `connection_type` CHECK constraint on the `egress_policies` table
+ * (supabase/migrations/20261252_egress_policies.sql). Kept as a plain
+ * string union here (no import from components/) to avoid registry.ts
+ * depending on UI code.
+ */
+export type EgressConnectionType = 'direct_connection' | 'agent_proxy' | 'private_link' | 'bucket_endpoint';
+
 export interface IntegrationDefinition {
   id: string;
   name: string;
@@ -47,6 +56,20 @@ export interface IntegrationDefinition {
   requiresSetup?: boolean;
   /** Renders under the "Protocol sources" section instead of the main grid. */
   isProtocol?: boolean;
+  /**
+   * Which Network Egress Policy types are realistic for THIS source, shown
+   * as enabled options in Step 3's "Policies" card (the rest render
+   * disabled — "próximamente"). Omit for the default: every source is at
+   * least reachable via 'direct_connection'.
+   *
+   * 'agent_proxy' is added only to sources that are commonly self-hosted /
+   * on-prem in practice (the classic case an Agent Proxy solves — Foundry
+   * can't reach a private network directly). 'private_link' / 'bucket_endpoint'
+   * aren't enabled anywhere yet: they need real vendor-specific VPC
+   * infrastructure we haven't built, unlike agent_proxy which is a pure
+   * governance/traceability tag today (see NetworkConnectivityCard.tsx).
+   */
+  supportedEgressPolicyTypes?: EgressConnectionType[];
 }
 
 // ============================================================================
@@ -84,10 +107,11 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     logo: '/logos/oracle.svg',
     category: 'database',
     type: 'polling',
-    credentialType: 'oracleDBApi',  
+    credentialType: 'oracleDBApi',
     connectPath: '/api/integrations/oracle/connect',
     queueName: 'oracle-polling',
     requiresSetup: true,
+    supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
   },
   {
     id: 'mysql',
@@ -100,6 +124,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     connectPath: '/api/integrations/mysql/connect',
     queueName: 'mysql-polling',
     requiresSetup: true,
+    supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
   },
   {
     id: 'postgresql',
@@ -112,6 +137,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     connectPath: '/api/integrations/postgresql/connect',
     queueName: 'postgresql-polling',
     requiresSetup: true,
+    supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
   },
   // (removed v6.0: Supabase — users with a Supabase project should connect
   //  via the PostgreSQL source using direct database credentials.)
@@ -126,6 +152,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     connectPath: '/api/integrations/sqlserver/connect',
     queueName: 'sqlserver-polling',
     requiresSetup: true,
+    supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
   },
   {
     id: 'dynamodb',
@@ -228,6 +255,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     credentialType: 'kafkaSource',
     connectPath: '/api/integrations/kafka/connect',
     requiresSetup: true,
+    supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
   },
 
   // WIDE-COLUMN STORE — Apache HBase
@@ -241,6 +269,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     credentialType: 'hbase',
     connectPath: '/api/integrations/hbase/connect',
     requiresSetup: true,
+    supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
   },
 
   // =========================================================================
@@ -260,6 +289,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     queueName: 'jdbc-polling',
     requiresSetup: true,
     isProtocol: true,
+    supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
   },
 
   // REST API — peticiones a endpoints REST arbitrarios
@@ -274,6 +304,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     connectPath: '/api/integrations/restapi/connect',
     requiresSetup: true,
     isProtocol: true,
+    supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
   },
 ];
 
@@ -340,6 +371,11 @@ class IntegrationRegistryClass {
     }
     
     return fields;
+  }
+
+  /** Which Egress Policy connection types are realistic for this source — see IntegrationDefinition.supportedEgressPolicyTypes. */
+  getSupportedEgressPolicyTypes(integrationId: string): EgressConnectionType[] {
+    return this.getById(integrationId)?.supportedEgressPolicyTypes ?? ['direct_connection'];
   }
 
   hasCredentialType(integrationId: string): boolean {

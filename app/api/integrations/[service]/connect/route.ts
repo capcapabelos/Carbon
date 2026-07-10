@@ -746,6 +746,10 @@ export async function POST(
       warehouseSchemaId,
       warehouseCatalogName,
       warehouseSchemaName,
+      // Network Egress Policies attached in Step 3's "Network connectivity"
+      // card — governance/traceability only (no live enforcement yet). IDs
+      // of already-created `egress_policies` rows to link via the join table.
+      egressPolicyIds,
       // The wizard's "continue without setting valid credentials" path: skip
       // the connection test and persist the source as UNVERIFIED (no live
       // preview until real credentials are added).
@@ -839,6 +843,27 @@ export async function POST(
           .eq('id', credential.id);
       } catch (whErr: any) {
         console.warn(`[API] ${service} connect — warehouse destination persist failed (non-fatal):`, whErr.message);
+      }
+    }
+
+    // ─── LINK Network Egress Policies to the credential ───────────────
+    // Governance/traceability only — no enforcement reads this yet.
+    // Best-effort: a failed link doesn't block the source from being created.
+    if (Array.isArray(egressPolicyIds) && egressPolicyIds.length > 0) {
+      try {
+        const rows = egressPolicyIds
+          .filter((id: any) => typeof id === 'string' && id)
+          .map((policyId: string) => ({
+            credential_id: credential.id,
+            policy_id: policyId,
+            workspace_id: workspaceId,
+            created_by: userId,
+          }));
+        if (rows.length > 0) {
+          await supabaseAdmin.from('credential_egress_policies').insert(rows);
+        }
+      } catch (epErr: any) {
+        console.warn(`[API] ${service} connect — egress policy link failed (non-fatal):`, epErr.message);
       }
     }
 

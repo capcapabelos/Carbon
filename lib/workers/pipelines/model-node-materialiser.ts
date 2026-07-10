@@ -252,7 +252,7 @@ export async function materialiseModelOutput(args: MaterialiseModelArgs): Promis
     // transport-only wrappers unpacked by the INSERT.
     const predRows = extractOutputRows(response, outputColumns);
 
-    await sink.run({
+    await sink.run<unknown>({
       postgres: () => {
         // PG: la correlación cabalga el row_index (output.row_index = source key).
         const dataBatch = predRows.map((pr, i) => ({ __k: srcKeys[i], __d: pr }));
@@ -347,7 +347,7 @@ async function ensureProducedDataset(args: EnsureArgs): Promise<string> {
       const reuseSink = await resolveDatasetRowSink('pipeline.output', modelNode.producedDatasetId, {
         workspaceId,
       });
-      await reuseSink.run({
+      await reuseSink.run<unknown>({
         postgres: () =>
           client.query(`DELETE FROM dataset_rows WHERE dataset_id = $1`, [modelNode.producedDatasetId]),
         // 2d.3 B5: native → no-op. El replace del write nativo (un solo write tras el
