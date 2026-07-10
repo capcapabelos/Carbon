@@ -1,0 +1,172 @@
+// lib/warehouse/query/duck-plan.test.ts
+// ═══════════════════════════════════════════════════════════════════
+// Builder del plan de lectura DuckDB (vistas → CTE, bases → FQN). Unit
+// puro sobre el SQL emitido (sin DB / sin duck-server) — es la red de
+// seguridad de la lógica de expansión que reemplaza al shim PG. La
+// paridad e2e sobre el motor real la da scripts/duckdb/f3-views-explain-harness.ts.
+// ═══════════════════════════════════════════════════════════════════
+
+import { describe, expect, it } from 'vitest';
+import { buildDuckReadPlan, duckExplainPrefix, type DuckCatalogEntry } from './duck-plan';
+
+/** Catálogo de prueba: bases + vistas, indexado por nombre lower-case. */
+function makeCatalog(entries: Record<string, DuckCatalogEntry>): Map<string, DuckCatalogEntry> {
+  const m = new Map<string, DuckCatalogEntry>();
+  for (const [k, v] of Object.entries(entries)) m.set(k.toLowerCase(), v);
+  return m;
+}
+
+const ventas: DuckCatalogEntry = {
+  id: '11111111-2222-3333-4444-555555555555',
+  schema: [{ name: 'importe', type: 'Double' }, { name: 'ciudad', type: 'String' }],
+  iceberg_namespace: 'main.default',
+  workspace_id: 'ws-1',
+};
+
+const clientes: DuckCatalogEntry = {
+  id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+  schema: [{ name: 'id', type: 'Long' }, { name: 'ciudad', type: 'String' }],
+  iceberg_namespace: null, // → namespace default 'datasets'
+  workspace_id: 'ws-1',
+};
+
+const fqnVentas = 'lake."main.default"."ds_11111111222233334444555555555555"';
+const fqnClientes = 'lake."datasets"."ds_aaaaaaaabbbbccccddddeeeeeeeeeeee"';
+
+describe('buildDuckReadPlan · tablas base', () => {
+  it('pre-cualifica el token base a su FQN física', () => {
+    const cat = makeCatalog({ ventas });
+    const r = buildDuckReadPlan('SELECT ciudad, importe FROM ventas WHERE importe > 10', cat);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql).toContain(`FROM ${fqnVentas}`);
+    expect(r.plan.sql).not.toMatch(/\bFROM ventas\b/);
+    expect(r.plan.workspaceId).toBe('ws-1');
+    expect(r.plan.hasViews).toBe(false);
+    expect(r.plan.overlaySchema.map(c => c.name)).toEqual(['importe', 'ciudad']);
+  });
+
+  it('resuelve el token cualificado y CITADO (main.default.ventas)', () => {
+    const cat = makeCatalog({ ventas, 'main.default.ventas': ventas });
+    const r = buildDuckReadPlan('SELECT * FROM "main.default.ventas"', cat);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql).toContain(fqnVentas);
+  });
+
+  it('colapsa un FQN Databricks SIN comillas (main.default.ventas) al bare resoluble', () => {
+    const cat = makeCatalog({ ventas });
+    const r = buildDuckReadPlan('SELECT * FROM main.default.ventas', cat);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql).toContain(fqnVentas);
+  });
+
+  it('error si la tabla no existe', () => {
+    const cat = makeCatalog({ ventas });
+    const r = buildDuckReadPlan('SELECT * FROM inexistente', cat);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error).toMatch(/inexistente/);
+  });
+
+  it('no trata un CTE del usuario como tabla del warehouse', () => {
+    const cat = makeCatalog({ ventas });
+    const r = buildDuckReadPlan('WITH t AS (SELECT * FROM ventas) SELECT * FROM t', cat);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql).toContain(fqnVentas);
+    // `t` NO se intenta resolver como tabla → no lanza "not found".
+  });
+});
+
+describe('buildDuckReadPlan · vistas', () => {
+  it('expande una vista simple a una CTE con la base FQN dentro', () => {
+    const vTop: DuckCatalogEntry = { id: 'v', viewSql: 'SELECT ciudad, importe FROM ventas WHERE importe > 100' };
+    const cat = makeCatalog({ ventas, v_top: vTop });
+    const r = buildDuckReadPlan('SELECT ciudad FROM v_top', cat);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    // CTE homónima antepuesta + base FQN dentro del cuerpo.
+    expect(r.plan.sql).toMatch(/^WITH "v_top" AS \(/);
+    expect(r.plan.sql).toContain(fqnVentas);
+    // El token de la vista se deja intacto en el SELECT exterior → resuelve a la CTE.
+    expect(r.plan.sql).toMatch(/FROM v_top\s*$/);
+    expect(r.plan.hasViews).toBe(true);
+    // La base aporta el workspace y el overlay.
+    expect(r.plan.workspaceId).toBe('ws-1');
+    expect(r.plan.overlaySchema.map(c => c.name)).toEqual(['importe', 'ciudad']);
+  });
+
+  it('expande vistas anidadas en orden topológico (dependencia primero)', () => {
+    const inner: DuckCatalogEntry = { id: 'vi', viewSql: 'SELECT * FROM ventas' };
+    const outer: DuckCatalogEntry = { id: 'vo', viewSql: 'SELECT ciudad FROM v_inner' };
+    const cat = makeCatalog({ ventas, v_inner: inner, v_outer: outer });
+    const r = buildDuckReadPlan('SELECT * FROM v_outer', cat);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const iInner = r.plan.sql.indexOf('"v_inner" AS (');
+    const iOuter = r.plan.sql.indexOf('"v_outer" AS (');
+    expect(iInner).toBeGreaterThanOrEqual(0);
+    expect(iOuter).toBeGreaterThanOrEqual(0);
+    expect(iInner).toBeLessThan(iOuter); // la dependencia se define ANTES
+    expect(r.plan.sql).toContain(fqnVentas);
+  });
+
+  it('detecta una definición cíclica de vistas', () => {
+    const a: DuckCatalogEntry = { id: 'a', viewSql: 'SELECT * FROM v_b' };
+    const b: DuckCatalogEntry = { id: 'b', viewSql: 'SELECT * FROM v_a' };
+    const cat = makeCatalog({ v_a: a, v_b: b });
+    const r = buildDuckReadPlan('SELECT * FROM v_a', cat);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error).toMatch(/cyclic/i);
+  });
+
+  it('emite una vista compartida (diamante) UNA sola vez', () => {
+    const base: DuckCatalogEntry = { id: 'vb', viewSql: 'SELECT * FROM ventas' };
+    const l: DuckCatalogEntry = { id: 'vl', viewSql: 'SELECT ciudad FROM v_base' };
+    const r_: DuckCatalogEntry = { id: 'vr', viewSql: 'SELECT importe FROM v_base' };
+    const cat = makeCatalog({ ventas, v_base: base, v_left: l, v_right: r_ });
+    const r = buildDuckReadPlan('SELECT * FROM v_left JOIN v_right ON true', cat);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const occurrences = r.plan.sql.match(/"v_base" AS \(/g) ?? [];
+    expect(occurrences.length).toBe(1);
+  });
+
+  it('propaga un error de tabla desconocida desde el cuerpo de la vista', () => {
+    const bad: DuckCatalogEntry = { id: 'vbad', viewSql: 'SELECT * FROM fantasma' };
+    const cat = makeCatalog({ v_bad: bad });
+    const r = buildDuckReadPlan('SELECT * FROM v_bad', cat);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error).toMatch(/fantasma/);
+  });
+
+  it('funde el overlay de un JOIN base+vista sin duplicar columnas homónimas', () => {
+    const vClientes: DuckCatalogEntry = { id: 'vc', viewSql: 'SELECT id, ciudad FROM clientes' };
+    const cat = makeCatalog({ ventas, clientes, v_clientes: vClientes });
+    const r = buildDuckReadPlan('SELECT * FROM ventas JOIN v_clientes ON ventas.ciudad = v_clientes.ciudad', cat);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql).toContain(fqnVentas);
+    expect(r.plan.sql).toContain(fqnClientes);
+    // `ciudad` aparece en ambas pero el overlay la lista una vez.
+    const names = r.plan.overlaySchema.map(c => c.name);
+    expect(names.filter(n => n === 'ciudad').length).toBe(1);
+  });
+});
+
+describe('duckExplainPrefix', () => {
+  it('EXPLAIN simple', () => {
+    expect(duckExplainPrefix('EXPLAIN')).toBe('EXPLAIN');
+  });
+  it('preserva ANALYZE', () => {
+    expect(duckExplainPrefix('EXPLAIN ANALYZE')).toBe('EXPLAIN ANALYZE');
+  });
+  it('descarta las opciones PG-específicas', () => {
+    expect(duckExplainPrefix('EXPLAIN (FORMAT JSON)')).toBe('EXPLAIN');
+    expect(duckExplainPrefix('EXPLAIN VERBOSE')).toBe('EXPLAIN');
+  });
+});

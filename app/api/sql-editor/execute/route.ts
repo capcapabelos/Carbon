@@ -39,15 +39,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
-import { resolveSqlSource, hydratedFrom, type SqlSourcePlan } from '@/lib/lakehouse/sql-source-hydration';
 import { qualifiedName, datasetCoordinate } from '@/lib/warehouse/qualified-name';
 import { tierFromName, tierOrNull, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
-import { rewriteDialect } from '@/lib/warehouse/query/dialect';
 import { datasetFqn, datasetTableName } from '@/lib/warehouse/query/fqn';
-import { runReadShadow } from '@/lib/warehouse/query/shadow';
 import { duckColumns } from '@/lib/warehouse/query/metadata-client';
 import { duckQuery } from '@/lib/warehouse/query/duck-client';
-import { preQualifyForDuck, type DuckRef } from '@/lib/warehouse/query/pre-qualify';
+import { buildDuckReadPlan, duckExplainPrefix } from '@/lib/warehouse/query/duck-plan';
+import { extractTableNames, extractCteNames, rewriteDottedFromRefs } from '@/lib/warehouse/query/sql-parse';
 
 // ============================================================================
 // CONFIG
@@ -77,67 +75,14 @@ interface DatasetCatalogEntry {
 // SQL PARSING HELPERS
 // ============================================================================
 
-/**
- * Extract table names from a simple SELECT query.
- * Handles: FROM "table", FROM table, JOIN "table", JOIN table
- * Does NOT handle subqueries or CTEs (future enhancement).
- */
-function extractTableNames(sql: string): string[] {
-  const tables: string[] = [];
-  const reserved = new Set(['SELECT', 'WHERE', 'ORDER', 'GROUP', 'HAVING', 'LIMIT', 'OFFSET', 'UNION', 'INTERSECT', 'EXCEPT', 'AS', 'ON', 'AND', 'OR', 'NOT', 'IN', 'EXISTS', 'BETWEEN', 'LIKE', 'IS', 'NULL', 'TRUE', 'FALSE', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'CROSS', 'FULL', 'NATURAL']);
-
-  let match;
-
-  // Schema-qualified quoted: FROM "public"."table_name"
-  const schemaQuoted = /(?:FROM|JOIN)\s+"[^"]*"\."([^"]+)"/gi;
-  while ((match = schemaQuoted.exec(sql)) !== null) {
-    const name = match[1].trim();
-    if (name && !tables.includes(name)) tables.push(name);
-  }
-
-  // Simple quoted: FROM "my table" (not preceded by "schema".)
-  const simpleQuoted = /(?:FROM|JOIN)\s+"([^"]+)"/gi;
-  while ((match = simpleQuoted.exec(sql)) !== null) {
-    const name = match[1].trim();
-    if (name && !tables.includes(name)) tables.push(name);
-  }
-
-  // Unquoted identifiers: FROM table_name
-  const unquoted = /(?:FROM|JOIN)\s+([a-zA-Z_]\w*)/gi;
-  while ((match = unquoted.exec(sql)) !== null) {
-    const name = match[1].trim();
-    if (!reserved.has(name.toUpperCase()) && !tables.includes(name)) tables.push(name);
-  }
-
-  return tables;
-}
-
-// ── Databricks-parity preprocessing (Puesto 2) ──────────────────────────────
-
-/** Rewrite `FROM/JOIN catalog.schema.table` (Databricks UNQUOTED FQN — not a
- *  valid Postgres identifier) to its bare last segment, which the catalog
- *  resolves. Bare names and whole-quoted FQNs (`"a.b.c"`) are left untouched.
- *  Only the table position right after FROM/JOIN is touched, never columns. */
-function rewriteDottedFromRefs(sql: string): string {
-  return sql.replace(/(\b(?:FROM|JOIN)\s+)([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)/gi, (_m, kw, ref) => {
-    const last = ref.split('.').pop();
-    return `${kw}${last}`;
-  });
-}
-
-/** Collect the user's own CTE names (`WITH a AS (...), b AS (...)`) so they're
- *  NOT treated as warehouse tables. Heuristic but covers the common shapes. */
-function extractCteNames(sql: string): Set<string> {
-  const names = new Set<string>();
-  const re = /(?:\bWITH\b|,)\s*(?:RECURSIVE\s+)?([A-Za-z_]\w*)\s+AS\s*\(/gi;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(sql)) !== null) names.add(m[1].toLowerCase());
-  return names;
-}
-
-// El shim de dialecto Spark→Postgres (`rewriteDialect` + JSON/regex/fecha) vive
-// en `@/lib/warehouse/query/dialect` — módulo puro, testeado y DESECHABLE cuando
-// llegue Karma (se borra entero, no se migra). Ver el import arriba.
+// `extractTableNames`, `rewriteDottedFromRefs` y `extractCteNames` (heurísticas
+// de parsing puras COMPARTIDAS con el builder de plan DuckDB) viven en
+// `@/lib/warehouse/query/sql-parse`. Ver el import arriba.
+//
+// El shim de dialecto Spark→Postgres (`dialect.ts`) y el traductor JSONB
+// (`translateQuery`/`baseCteString`/`jsonbCast`) fueron RETIRADOS en el
+// F3-RETIRO (2026-07-10): DuckDB habla SQL real sobre Iceberg. `mergeWithCtes`
+// y el path `information_schema` (sintético, self-contained) siguen en PG.
 
 /** Assemble engine CTEs with the user's SQL, MERGING into the user's own WITH
  *  when present (so `WITH userCte AS (...)` doesn't collide with a second WITH).
@@ -286,37 +231,6 @@ function ensureLimit(sql: string, limit: number): string {
   return `${clean} LIMIT ${limit}`;
 }
 
-/**
- * Wrap a name as a Postgres quoted identifier, doubling any embedded double
- * quotes. Without this, a column/table name that itself contains `"` (e.g. a
- * malformed-CSV header like `… "Mi Tienda" …`) closes the identifier early and
- * yields `syntax error at or near "…"`.
- */
-function qIdent(name: string): string {
-  return `"${name.replace(/"/g, '""')}"`;
-}
-
-/** Escape a value for use inside a single-quoted SQL string literal. */
-function sLit(name: string): string {
-  return name.replace(/'/g, "''");
-}
-
-/**
- * Get the JSONB cast for a column type.
- */
-function jsonbCast(colType: string): string {
-  const t = colType.toLowerCase();
-  if (t.includes('int') || t === 'bigint' || t === 'smallint' || t === 'short' || t === 'long') return '::bigint';
-  if (t.includes('numeric') || t.includes('decimal') || t.includes('float') || t.includes('double') || t === 'real') return '::numeric';
-  if (t === 'boolean' || t === 'bool') return '::boolean';
-  if (t === 'timestamp' || t === 'timestamptz' || t === 'datetime' || t.includes('timestamp')) return '::timestamp';
-  if (t === 'date') return '::date';
-  if (t === 'time') return '::time';
-  if (t === 'uuid' || t === 'guid') return '::uuid';
-  if (t === 'json' || t === 'jsonb' || t === 'object') return '::jsonb';
-  return '';
-}
-
 // ============================================================================
 // INTERNAL MODE: Dataset query translation
 // ============================================================================
@@ -397,25 +311,6 @@ function resolveCatalogRef(catalog: Map<string, DatasetCatalogEntry>, ref: strin
     if (bare) entry = catalog.get(bare.toLowerCase());
   }
   return entry ?? null;
-}
-
-/** F3/F1.1 — resuelve los tokens de tabla detectados a `DuckRef` (FQN físico +
- *  schema) para el flip de lectura y el shadow de DuckDB. `hasView=true` si algún
- *  ref es una VISTA (aún no pre-cualificable) → el caller cae al path PG. */
-function buildDuckRefs(
-  tableNames: string[],
-  catalog: Map<string, DatasetCatalogEntry>,
-): { refs: DuckRef[]; workspaceId: string | null; hasView: boolean } {
-  const refs: DuckRef[] = [];
-  let workspaceId: string | null = null;
-  for (const t of tableNames) {
-    const ds = catalog.get(t.toLowerCase());
-    if (!ds) continue;
-    if (ds.viewSql) return { refs: [], workspaceId: null, hasView: true };
-    refs.push({ token: t, fqn: datasetFqn('lake', ds.iceberg_namespace ?? null, ds.id), schema: ds.schema });
-    workspaceId = workspaceId ?? ds.workspace_id ?? null;
-  }
-  return { refs, workspaceId, hasView: false };
 }
 
 async function handleRenameDataset(
@@ -520,11 +415,12 @@ async function handleCreateView(
   }
 
   // ① Resolver: cada tabla/vista referenciada debe existir; la primera fija el hogar.
+  //    Solo se detectan los nombres (colapsando el FQN Databricks sin comillas); el
+  //    cuerpo se persiste VERBATIM y lo ejecuta DuckDB al consultar la vista.
   const catalog = await buildCatalog(userId);
-  let processed = rewriteDottedFromRefs(body);
-  processed = rewriteDialect(processed);
-  const cteNames = extractCteNames(processed);
-  const refs = extractTableNames(processed).filter(t => !cteNames.has(t.toLowerCase()));
+  const scanned = rewriteDottedFromRefs(body);
+  const cteNames = extractCteNames(scanned);
+  const refs = extractTableNames(scanned).filter(t => !cteNames.has(t.toLowerCase()));
   if (refs.length === 0) {
     return { success: false, error: 'A view must reference at least one Warehouse table or view.' };
   }
@@ -901,101 +797,12 @@ async function buildInfoSchemaRows(userId: string): Promise<any[]> {
   return rows;
 }
 
-/**
- * Traduce el SQL del usuario a una query real RESOLVIENDO cada nombre
- * referenciado (fase ①) a su CTE:
- *   · tabla base → CTE sobre `dataset_rows` (o fuente hidratada por la facade).
- *   · VISTA (objeto del catálogo) → se EXPANDE: su SELECT se traduce por el mismo
- *     pipeline y se resuelven recursivamente las tablas de dentro (orden
- *     topológico: dependencias primero). Guard de ciclos entre vistas + tope de
- *     profundidad.
- * Todas las CTEs se fusionan (motor primero) con el SQL del usuario.
- */
-async function translateQuery(
-  sql: string,
-  tableNames: string[],
-  catalog: Map<string, DatasetCatalogEntry>,
-  limit: number,
-): Promise<{ translatedSql: string; params: any[]; error?: string }> {
-  const ctes: string[] = [];
-  const params: any[] = [];
-  const emitted = new Set<string>();   // refs (lowercased) ya convertidos en CTE
-  const MAX_VIEW_DEPTH = 12;
-
-  const available = () => Array.from(catalog.values()).map(d => d.display_name).slice(0, 20).join(', ');
-
-  // Expande un nombre referenciado a su CTE. `path` = pila de vistas en expansión
-  // (para detectar ciclos). Devuelve un mensaje de error, o null si todo OK.
-  const expand = async (ref: string, path: string[]): Promise<string | null> => {
-    const key = ref.toLowerCase();
-    if (emitted.has(key)) return null;
-    const entry = catalog.get(key);
-    if (!entry) return `Table or view "${ref}" not found. Available tables: ${available()}`;
-
-    // ── VISTA → expandir a CTE con su SELECT traducida ──
-    if (entry.viewSql) {
-      if (path.includes(key)) return `View "${ref}" has a cyclic definition.`;
-      if (path.length >= MAX_VIEW_DEPTH) return `View nesting too deep (> ${MAX_VIEW_DEPTH}) at "${ref}".`;
-      let body = rewriteDottedFromRefs(entry.viewSql);
-      body = rewriteDialect(body);
-      const innerCtes = extractCteNames(body);
-      const innerTables = extractTableNames(body).filter(t => !innerCtes.has(t.toLowerCase()));
-      for (const t of innerTables) {
-        const err = await expand(t, [...path, key]);
-        if (err) return err;
-      }
-      // La CTE de la vista va DESPUÉS de sus dependencias (una CTE solo ve las
-      // anteriores en Postgres).
-      ctes.push(`${qIdent(ref)} AS (\n${body}\n)`);
-      emitted.add(key);
-      return null;
-    }
-
-    // ── Tabla base → CTE sobre la fuente resuelta por la facade ──
-    const plan = await resolveSqlSource(entry.id, 'sql-editor.query', null);
-    params.push(plan.param);
-    ctes.push(baseCteString(ref, entry.schema, plan, params.length));
-    emitted.add(key);
-    return null;
-  };
-
-  for (const t of tableNames) {
-    const err = await expand(t, []);
-    if (err) return { translatedSql: '', params: [], error: err };
-  }
-
-  return { translatedSql: mergeWithCtes(ctes, ensureLimit(sql, limit)), params };
-}
-
-/**
- * CTE de una tabla base: extrae cada columna del JSONB `data` con su cast. La
- * fuente (`dataset_rows` PG o `jsonb_to_recordset` hidratado) la decide la facade
- * vía `plan`; los extracts son idénticos en ambas. `$paramPos` liga el id del
- * dataset o el JSON de filas.
- */
-function baseCteString(
-  name: string,
-  schema: DatasetCatalogEntry['schema'],
-  plan: SqlSourcePlan,
-  paramPos: number,
-): string {
-  const colExtracts = (schema || []).map(col => {
-    const key = sLit(col.name);
-    const alias = qIdent(col.name);
-    const cast = jsonbCast(col.type);
-    if (cast === '::jsonb') return `data->'${key}' AS ${alias}`;
-    if (cast) return `NULLIF(data->>'${key}', '')${cast} AS ${alias}`;
-    return `data->>'${key}' AS ${alias}`;
-  });
-  const from = plan.kind === 'hydrated'
-    ? hydratedFrom(paramPos)
-    : `FROM dataset_rows
-  WHERE dataset_id = $${paramPos}`;
-  return `${qIdent(name)} AS (
-  SELECT row_index, ${colExtracts.join(', ')}
-  ${from}
-)`;
-}
+// El traductor legacy (Spark→PG + CTE sobre `dataset_rows.data` JSONB) —
+// `translateQuery`/`baseCteString`/`jsonbCast` + el shim de dialecto — fue
+// RETIRADO en el F3-RETIRO (2026-07-10). DuckDB es el motor de lectura único
+// (ver `buildDuckReadPlan` en lib/warehouse/query/duck-plan.ts y el read-path del
+// handler). La expansión de VISTAS ahora es una CTE DuckDB sobre Iceberg real, no
+// una reconstrucción desde JSONB.
 
 // ============================================================================
 // EXTERNAL MODE: Execute against user's connected database
@@ -1224,8 +1031,7 @@ export async function POST(request: NextRequest) {
     // desde jsonb_to_recordset (parametrizada, read-only). Self-contained: no se
     // mezcla con tablas reales del warehouse (todavía).
     if (referencesInfoSchema(selectBody)) {
-      let q = rewriteInfoSchemaRefs(selectBody);
-      q = rewriteDialect(q);
+      const q = rewriteInfoSchemaRefs(selectBody);
       const isCtes = extractCteNames(q);
       const others = extractTableNames(q).filter(t => {
         const low = t.toLowerCase();
@@ -1256,16 +1062,12 @@ export async function POST(request: NextRequest) {
       }, { status: 404 });
     }
 
-    // 2. Preprocess for Databricks parity (Puesto 2):
-    //    · FQN `catalog.schema.table` → bare (Postgres can't parse unquoted 3-part)
-    //    · DATEDIFF y otras funciones Databricks → equivalentes Postgres
-    let processed = rewriteDottedFromRefs(selectBody);
-    processed = rewriteDialect(processed);
-
-    // 3. Detect warehouse tables — EXCLUYENDO los CTE del propio usuario
-    //    (WITH x AS (...) … FROM x) para no intentar resolver `x` como tabla.
-    const cteNames = extractCteNames(processed);
-    const tableNames = extractTableNames(processed).filter(t => !cteNames.has(t.toLowerCase()));
+    // 2. Detect warehouse tables (nombres lógicos): colapsa el FQN Databricks sin
+    //    comillas al bare resoluble y EXCLUYE los CTE del propio usuario (WITH x AS
+    //    (...) … FROM x) para no tratar `x` como tabla.
+    const scanned = rewriteDottedFromRefs(selectBody);
+    const cteNames = extractCteNames(scanned);
+    const tableNames = extractTableNames(scanned).filter(t => !cteNames.has(t.toLowerCase()));
     if (tableNames.length === 0) {
       return NextResponse.json({
         success: false,
@@ -1273,94 +1075,71 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
 
-    // ── F3-fin · DuckDB = path de lectura AUTORITATIVO (por DEFECTO) ──────────
-    // El SELECT interno se ejecuta en duck-server (motor real sobre Iceberg),
-    // devolviendo filas + columnas TIPADAS. Kill-switch: SQL_EDITOR_DUCK_READ=
-    // 0/false/off cae al shim PG. Fallback automático a PG si hay vistas/EXPLAIN
-    // o duck falla — el shim PG PERMANECE mientras vistas + EXPLAIN dependan de él
-    // (bloquean el borrado físico de dialect.ts/translateQuery; migrarlos a DuckDB
-    // es el paso previo al retiro total). Gate pasado: sweep 12/12 + diferencial.
-    if (!explain && !['0', 'false', 'off', 'no'].includes((process.env.SQL_EDITOR_DUCK_READ ?? '').toLowerCase())) {
-      const { refs, workspaceId, hasView } = buildDuckRefs(tableNames, catalog);
-      if (!hasView && refs.length > 0 && workspaceId) {
-        try {
-          const { sql: duckSql, overlaySchema } = preQualifyForDuck(selectBody, refs);
-          const duck = await duckQuery({ sql: duckSql, workspaceId, maxRows: limit, overlaySchema });
-          // Ocultar las columnas de identidad reservadas (__row_index/__row_id/
-          // __created_at): el shim PG no las proyecta → paridad en `SELECT *`.
-          const cols = duck.columns.filter(c => !c.name.startsWith('__'));
-          const data = duck.rows.map(r => {
-            const o: Record<string, unknown> = {};
-            for (const c of cols) o[c.name] = (r as Record<string, unknown>)[c.name];
-            return o;
-          });
-          const execTime = Date.now() - start;
-          return NextResponse.json({
-            success: true,
-            data,
-            totalRows: data.length,
-            columns: cols, // [{name, type}] TIPADO desde el catálogo
-            executionTimeMs: execTime,
-            mode: 'internal',
-            engine: 'duckdb',
-            explain: false,
-            tablesResolved: tableNames.map(t => {
-              const ds = catalog.get(t.toLowerCase());
-              return { userTable: t, datasetId: ds?.id, datasetName: ds?.display_name };
-            }),
-          });
-        } catch (err: any) {
-          // Fallback al shim PG — nunca rompemos el editor durante el flip.
-          console.log('[sql-editor:duck-read] fallback→PG', JSON.stringify({
-            error: err?.info?.message ?? String(err), errorType: err?.info?.errorType,
-          }));
-        }
-      }
+    // ── DuckDB = MOTOR de lectura ÚNICO (SELECT · VISTAS · EXPLAIN, sobre Iceberg
+    //    real). El shim PG legacy (dialect.ts / translateQuery / baseCteString /
+    //    jsonbCast) fue RETIRADO — gate verde 2026-07-10
+    //    (scripts/duckdb/f3-views-explain-harness.ts: vistas anidadas/agregación +
+    //    EXPLAIN sobre el motor, paridad vista↔directo). Kill-switch retirado con
+    //    el shim: no hay a qué caer.
+    //   · VISTAS  → `buildDuckReadPlan` las EXPANDE a CTEs DuckDB (base→FQN física,
+    //               vista→CTE recursiva, orden topológico, guard ciclos/profundidad).
+    //   · EXPLAIN → prefijo NATIVO de DuckDB → plan REAL sobre Iceberg.
+    const planResult = buildDuckReadPlan(selectBody, catalog);
+    if (!planResult.ok) {
+      return NextResponse.json({
+        success: false, error: planResult.error, executionTimeMs: Date.now() - start,
+      }, { status: 400 });
     }
-
-    // 4. Translate query (async: resolves each dataset's source via the facade)
-    const { translatedSql, params, error: translateErr } = await translateQuery(
-      processed, tableNames, catalog, limit,
-    );
-
-    if (translateErr) {
-      return NextResponse.json({ success: false, error: translateErr }, { status: 400 });
+    const { plan } = planResult;
+    const workspaceId = plan.workspaceId;
+    if (!workspaceId) {
+      return NextResponse.json({
+        success: false,
+        error: 'Could not resolve a workspace for the referenced tables.',
+        executionTimeMs: Date.now() - start,
+      }, { status: 400 });
     }
-
-    // 4. Execute translated query via direct pg pool (EXPLAIN re-antepuesto al SQL
-    //    completo — ver `withExplain`).
     try {
-      const { rows } = await executeReadOnlyQuery(withExplain(translatedSql), params);
+      const duckSql = explain ? `${duckExplainPrefix(explain.prefix)} ${plan.sql}` : plan.sql;
+      const duck = await duckQuery({
+        sql: duckSql,
+        workspaceId,
+        maxRows: limit,
+        // EXPLAIN devuelve el plan (no filas de negocio) → sin overlay.
+        overlaySchema: explain ? [] : plan.overlaySchema,
+      });
+      // Ocultar las columnas de identidad reservadas (__row_index/__row_id/
+      // __created_at): paridad en `SELECT *`. (En EXPLAIN no hay cols `__`.)
+      const cols = duck.columns.filter(c => !c.name.startsWith('__'));
+      const data = duck.rows.map(r => {
+        const o: Record<string, unknown> = {};
+        for (const c of cols) o[c.name] = (r as Record<string, unknown>)[c.name];
+        return o;
+      });
       const execTime = Date.now() - start;
-
-      // F1.1 read-shadow (INERTE salvo SQL_EDITOR_DUCK_SHADOW=1): ejecuta el
-      // mismo SELECT en duck-server (pre-cualificado) y diffea vs PG, logueando
-      // la divergencia SIN afectar la respuesta. Gatea el flip F3. Skip vistas
-      // (aún no pre-cualificables) y try/catch total (nunca rompe el editor).
-      if (['1', 'true', 'yes', 'on'].includes((process.env.SQL_EDITOR_DUCK_SHADOW ?? '').toLowerCase())) {
-        const { refs, workspaceId, hasView } = buildDuckRefs(tableNames, catalog);
-        if (!hasView && refs.length > 0 && workspaceId) {
-          await runReadShadow({ selectBody, refs, workspaceId, pgRows: rows, maxRows: limit }).catch(() => {});
-        }
-      }
-
       return NextResponse.json({
         success: true,
-        data: rows,
-        totalRows: rows.length,
+        data,
+        totalRows: data.length,
+        columns: cols, // [{name, type}] TIPADO desde el schema Arrow
         executionTimeMs: execTime,
         mode: 'internal',
+        engine: 'duckdb',
         explain: !!explain,
         tablesResolved: tableNames.map(t => {
           const ds = catalog.get(t.toLowerCase());
           return { userTable: t, datasetId: ds?.id, datasetName: ds?.display_name };
         }),
       });
-    } catch (queryErr: any) {
+    } catch (err: any) {
+      // Error ESTRUCTURADO de duck-server (para el marker Monaco del editor).
+      const info = err?.info;
       const execTime = Date.now() - start;
       return NextResponse.json({
         success: false,
-        error: queryErr.message || 'Query execution failed',
+        error: info?.message ?? err?.message ?? 'Query execution failed',
+        errorType: info?.errorType,
+        line: info?.line ?? null,
         executionTimeMs: execTime,
       }, { status: 400 });
     }
