@@ -71,6 +71,9 @@ export interface DuckQueryOpts {
   overlaySchema?: SchemaColumn[];
   /** Abre DML (F4). Default false → duck-server rechaza no-lectura. */
   allowWrites?: boolean;
+  /** Read-shadow (F1.1): si va, duck-server LOGuea el diff PG↔DuckDB en Railway
+   *  (donde los logs se leen mejor que en Vercel). No altera la respuesta. */
+  shadow?: { pgRows: number; pgCols: string[]; label?: string };
   signal?: AbortSignal;
 }
 
@@ -91,6 +94,9 @@ export async function duckQuery(opts: DuckQueryOpts): Promise<DuckQueryResult> {
       format: 'json',
       max_rows: opts.maxRows,
       allow_writes: opts.allowWrites ?? false,
+      ...(opts.shadow
+        ? { shadow: { pg_rows: opts.shadow.pgRows, pg_cols: opts.shadow.pgCols, label: opts.shadow.label } }
+        : {}),
     }),
     signal: opts.signal,
   });

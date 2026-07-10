@@ -1237,7 +1237,7 @@ export async function POST(request: NextRequest) {
       // mismo SELECT en duck-server (pre-cualificado) y diffea vs PG, logueando
       // la divergencia SIN afectar la respuesta. Gatea el flip F3. Skip vistas
       // (aún no pre-cualificables) y try/catch total (nunca rompe el editor).
-      if (process.env.SQL_EDITOR_DUCK_SHADOW === '1') {
+      if (['1', 'true', 'yes', 'on'].includes((process.env.SQL_EDITOR_DUCK_SHADOW ?? '').toLowerCase())) {
         const refs: DuckRef[] = [];
         let wsId: string | null = null;
         let hasView = false;

@@ -58,6 +58,9 @@ class QueryRequest(BaseModel):
     format: Literal["json", "arrow"] = "json"
     max_rows: int | None = Field(default=None, ge=1)
     allow_writes: bool = False
+    # Read-shadow (F1.1): {pg_rows:int, pg_cols:[str], label?:str}. Si va,
+    # logueamos el diff PG↔DuckDB aquí (Railway) tras ejecutar. No altera nada.
+    shadow: dict | None = None
 
 
 @router.post("/query")
@@ -105,6 +108,33 @@ async def post_query(
     except Exception as err:  # noqa: BLE001
         logger.info("query failed (json): %s", err)
         raise HTTPException(status_code=400, detail=parse_duck_error(err)) from err
+
+    # Read-shadow: diffea contra el conteo/columnas PG que mandó Node y LOGuea
+    # aquí (Railway). Compara las filas DEVUELTAS (ambos capados por el mismo
+    # límite del editor), no `total` (evita falso-diff cuando hay auto-LIMIT).
+    if body.shadow:
+        pg_rows = body.shadow.get("pg_rows")
+        pg_cols = body.shadow.get("pg_cols") or []
+        duck_cols = [c["name"] for c in columns]
+        only_duck = [c for c in duck_cols if c not in pg_cols]
+        only_pg = [c for c in pg_cols if c not in duck_cols]
+        duck_returned = len(rows)
+        delta = (duck_returned - pg_rows) if isinstance(pg_rows, int) else None
+        ok = delta == 0 and not only_duck and not only_pg
+        logger.info(
+            "[shadow] %s",
+            json.dumps({
+                "label": body.shadow.get("label"),
+                "ok": ok,
+                "ws": principal.workspace_id,
+                "pg_rows": pg_rows,
+                "duck_rows": duck_returned,
+                "delta": delta,
+                "cols_only_duck": only_duck,
+                "cols_only_pg": only_pg,
+                "sql": sql[:200],
+            }),
+        )
 
     payload = {
         "columns": columns,           # [{name, type(BASE_TYPE lógico), nullable}]
