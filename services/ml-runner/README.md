@@ -2,7 +2,7 @@
 
 Node's classical-ML data plane. Runs the heavy lifting (snapshot
 materialization, model training, prediction, drift detection) on behalf
-of the Node workers.
+of the Node workers..
 
 The Node side never holds Supabase Storage credentials directly; it
 mints signed URLs and hands them to this service. Postgres reads are
