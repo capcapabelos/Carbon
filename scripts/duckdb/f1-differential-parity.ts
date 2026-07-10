@@ -97,6 +97,9 @@ async function checkOne(name: string): Promise<boolean> {
     const delta = duckN - pgN;
     const countOk = delta === 0;
     console.log(`    rows  PG=${pgN}  Duck=${duckN}  delta=${delta}  ${countOk ? '✓' : '✗'}`);
+    if (pgN === 0 && duckN > 0) {
+      console.log('      ⓘ PG vacío pero Iceberg tiene datos → probable copia de test/canary (namespace main.test), no divergencia de datos reales');
+    }
 
     const schemaCols = schema.map((c) => c.name);
     const missingInDuck = schemaCols.filter((c) => !duckCols.includes(c));

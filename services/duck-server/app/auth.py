@@ -47,7 +47,11 @@ async def require_principal(authorization: str | None = Header(default=None)) ->
     if s.duck_jwt_secret:
         token = _bearer(authorization)
         try:
-            claims = jwt.decode(token, s.duck_jwt_secret, algorithms=[s.duck_jwt_algorithm])
+            # leeway=60s: tolera clock-skew entre el tier Node (firma iat=now) y
+            # este server (Railway) — sin él, un iat "futuro" da 401 not-yet-valid.
+            claims = jwt.decode(
+                token, s.duck_jwt_secret, algorithms=[s.duck_jwt_algorithm], leeway=60
+            )
         except jwt.PyJWTError as err:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
