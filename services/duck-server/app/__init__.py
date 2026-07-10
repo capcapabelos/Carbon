@@ -5,4 +5,4 @@ lee/computa sobre Iceberg en R2. Espeja el patrón de services/ml-runner (FastAP
 bearer + Arrow). Ver docs/architecture/duckdbengine.md.
 """
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"

@@ -215,6 +215,34 @@ class DuckEngine:
             ).fetchone()
         return int(n)
 
+    def columns_for(self, fqns: "list[str]") -> "list[dict]":
+        """F2 · information_schema.columns REAL para las tablas dadas por FQN
+        (data_type + character_maximum_length + numeric_precision/scale + ...).
+        Carga cada tabla (LIMIT 0) porque el catálogo Iceberg REST es LAZY: no
+        aparece en information_schema hasta que se la toca. Devuelve filas con el
+        `table_name` FÍSICO (ds_<id>); Node re-etiqueta al nombre lógico."""
+        fields = [
+            "table_catalog", "table_schema", "table_name", "column_name",
+            "ordinal_position", "data_type", "character_maximum_length",
+            "numeric_precision", "numeric_scale", "is_nullable", "column_default",
+        ]
+        if not fqns:
+            return []
+        with self._lock:
+            names: list[str] = []
+            for fqn in fqns:
+                self._con.execute(f"SELECT * FROM {fqn} LIMIT 0")  # carga (lazy)
+                quoted = re.findall(r'"([^"]*)"', fqn)
+                names.append(quoted[-1] if quoted else fqn.split(".")[-1])
+            placeholders = ",".join(["?"] * len(names))
+            rows = self._con.execute(
+                f"SELECT {', '.join(fields)} FROM information_schema.columns "
+                f"WHERE table_name IN ({placeholders}) "
+                f"ORDER BY table_name, ordinal_position",
+                names,
+            ).fetchall()
+        return [dict(zip(fields, r)) for r in rows]
+
     def close(self) -> None:
         with self._lock:
             self._con.close()

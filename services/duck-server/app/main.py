@@ -20,6 +20,7 @@ from . import __version__
 from .config import get_settings
 from .duck import build_engine
 from .logging_setup import setup_logging
+from .routers import metadata as metadata_router
 from .routers import query as query_router
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="duck-server", version=__version__, lifespan=lifespan)
 app.include_router(query_router.router)
+app.include_router(metadata_router.router)
 
 
 @app.get("/health")
