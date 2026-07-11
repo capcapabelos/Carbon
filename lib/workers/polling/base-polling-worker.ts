@@ -61,6 +61,11 @@ import { workerLogger } from '@/lib/logger';
 import { normalizeDbType } from '@/lib/types/base-types';
 import { ensurePrimaryKey } from '@/lib/schema/detectPrimaryKey';
 import { PartitionPlan } from '@/lib/workers/polling/partition-plan';
+import {
+  resolveSelectedTables,
+  syncConfigEntryFor,
+  warehouseNameCollisions,
+} from '@/lib/workers/polling/table-selection';
 import { writeIcebergNativeFanout } from '@/lib/lakehouse/iceberg-native-write';
 import {
   insertPartitionPlan,
@@ -1025,8 +1030,14 @@ export abstract class BasePollingWorker {
    * (LIMITS.DEFAULT_ROWS_PER_TABLE = full table). Fase 4: NO server-imposed
    * maximum — the streaming fetch + chunked R2 writer make full-table syncs safe.
    */
-  private getTableRowLimit(tableName: string, syncConfig: Record<string, any>): number {
-    const configured = syncConfig?.[tableName]?.rowLimit;
+  private getTableRowLimit(
+    tableName: string,
+    syncConfig: Record<string, any>,
+    schema?: string | null,
+  ): number {
+    // Tolerate both keying conventions: qualified `schema.name` (new syncs) and
+    // bare `name` (legacy). Qualified wins when both are present.
+    const configured = syncConfigEntryFor(syncConfig, tableName, schema)?.rowLimit;
     return configured && configured > 0 ? configured : LIMITS.DEFAULT_ROWS_PER_TABLE;
   }
 
@@ -1177,14 +1188,52 @@ export abstract class BasePollingWorker {
     //   2. We need the live column info anyway for streaming fetch + schema inference
     // The cache becomes a side-effect of this sync (we refresh it below).
     const fullTables = await this.adapter.discoverTables();
-    const tableMap = new Map(fullTables.map(t => [t.tableName, t]));
-    const tablesToSync = selectedTables
-      .map(name => tableMap.get(name))
-      .filter((t): t is NonNullable<typeof t> => !!t);
+
+    // Resolve the picked references (qualified `schema.table` or bare legacy
+    // names) against everything discovered — across ALL schemas. This is what
+    // frees the worker from a single-schema assumption: a bare `orders` that
+    // lives only in `olist` now resolves correctly, and a qualified
+    // `olist.orders` matches exactly.
+    const resolution = resolveSelectedTables(
+      selectedTables,
+      fullTables.map(t => ({ name: t.tableName, schema: t.schema, src: t })),
+    );
+    const tablesToSync = resolution.matched.map(m => m.table.src);
+
+    // Surface anything we couldn't resolve — a not-found or ambiguous selection
+    // used to vanish silently. Ambiguous = a bare name present in >1 schema with
+    // no default-schema winner; the fix is to re-select it qualified.
+    if (resolution.unmatched.length > 0 || resolution.ambiguous.length > 0) {
+      workerLogger.warn(
+        {
+          userId, syncFileId,
+          unmatched: resolution.unmatched,
+          ambiguous: resolution.ambiguous,
+          schemasSeen: [...new Set(fullTables.map(t => t.schema))],
+        },
+        `⚠️ [${this.serviceType}] Could not resolve ${resolution.unmatched.length} selection(s) ` +
+        `and ${resolution.ambiguous.length} ambiguous — re-select them with an explicit schema.`
+      );
+    }
+
+    // Two source tables that resolve to the same bare name (different schemas)
+    // collide on the Warehouse coordinate (workspace, schema_id, name) and would
+    // clobber each other. Never silent — log it loudly.
+    for (const c of warehouseNameCollisions(resolution.matched)) {
+      workerLogger.warn(
+        { userId, syncFileId, table: c.name, schemas: c.schemas },
+        `⚠️ [${this.serviceType}] "${c.name}" selected from multiple schemas (${c.schemas.join(', ')}) — ` +
+        `they map to the same Warehouse table and will overwrite each other. Point one to a different destination schema.`
+      );
+    }
 
     if (tablesToSync.length === 0) {
       workerLogger.warn(
-        { userId, syncFileId, selectedTables, discoveredCount: fullTables.length },
+        {
+          userId, syncFileId, selectedTables,
+          discoveredCount: fullTables.length,
+          schemasSeen: [...new Set(fullTables.map(t => t.schema))],
+        },
         `⚠️ [${this.serviceType}] None of the selected tables exist in the live source. Skipping.`
       );
       // Still bump the credential heartbeat so the UI poll completes
@@ -1290,7 +1339,7 @@ export abstract class BasePollingWorker {
         // Sub-fase A.2: per-table duration tracking. Captured at the start
         // of each callback and reported in the result + log line.
         const tableStartedAt = Date.now();
-        const rowLimit = this.getTableRowLimit(tableInfo.tableName, syncConfig);
+        const rowLimit = this.getTableRowLimit(tableInfo.tableName, syncConfig, tableInfo.schema);
 
         // Capa 2: usar el helper compartido para resolver la mejor strategy.
         const resolved = this.adapter.resolveStreamingStrategy(tableInfo);
@@ -1693,8 +1742,18 @@ export abstract class BasePollingWorker {
       return this.handleFullSync(userId, connectionId, job);
     }
 
-    const tablesWithTimestamp = tables.filter(t =>
-      t.has_timestamp && t.timestamp_column && selectedTables.includes(t.name)
+    // Resolve the selection against the cached table list (which now spans all
+    // schemas after a multi-schema discovery). Using the same resolver as full
+    // sync means a bare `selectedTables.includes(t.name)` can no longer both
+    // (a) miss a table that lives in a non-default schema, nor (b) double-match
+    // the same bare name across two schemas.
+    const selectedFromCache = resolveSelectedTables(
+      selectedTables,
+      tables.map(t => ({ name: t.name, schema: t.schema, src: t })),
+    ).matched.map(m => m.table.src);
+
+    const tablesWithTimestamp = selectedFromCache.filter(t =>
+      t.has_timestamp && t.timestamp_column
     );
 
     if (tablesWithTimestamp.length === 0) {
@@ -1762,7 +1821,7 @@ export abstract class BasePollingWorker {
           return { tableName: tableMeta.name, changes: 0, skipped: true };
         }
 
-        const rowLimit = this.getTableRowLimit(tableMeta.name, syncConfig);
+        const rowLimit = this.getTableRowLimit(tableMeta.name, syncConfig, tableMeta.schema);
         const columns = tableMeta.columns || [];
         const schema = this.columnsToSchema(columns);
 

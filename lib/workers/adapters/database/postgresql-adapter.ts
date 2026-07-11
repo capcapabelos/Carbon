@@ -253,6 +253,15 @@ export class PostgreSQLAdapter extends BaseDatabaseAdapter {
     this.assertConnected();
     const tables: TableSchema[] = [];
 
+    // Multi-schema discovery. We deliberately do NOT pin to `this.targetSchema`:
+    // a source's tables can live in any schema (e.g. `olist.orders`), and the
+    // explorer already lets the user pick across schemas. Restricting discovery
+    // to one schema is exactly what made the worker skip syncs whose tables
+    // lived elsewhere ("None of the selected tables exist"). The selection
+    // resolver (table-selection.ts) maps the picked references — qualified or
+    // bare — onto whatever we return here, so returning ALL user schemas is
+    // both correct and matches the /tables API's inline discovery.
+    //
     // 500 row limit aligned with TABLES_SAFETY_LIMIT in
     // /api/integrations/[service]/tables. Users with very large DBs see all
     // their tables; the cap is just a sanity guard against runaway discovery
@@ -269,12 +278,11 @@ export class PostgreSQLAdapter extends BaseDatabaseAdapter {
           0
         ) AS estimated_rows
       FROM information_schema.tables t
-      WHERE t.table_schema = $1
+      WHERE t.table_schema NOT IN ('pg_catalog', 'information_schema')
         AND t.table_type = 'BASE TABLE'
       ORDER BY estimated_rows DESC NULLS LAST
       LIMIT 500
-      `,
-      [this.targetSchema]
+      `
     );
 
     // ──────────────────────────────────────────────────────────────────
@@ -303,6 +311,8 @@ export class PostgreSQLAdapter extends BaseDatabaseAdapter {
     // remains fully operational. The graph generator handles missing
     // FK info gracefully (disconnected nodes), so this is a clean
     // degradation path.
+    // Keyed by QUALIFIED `schema.table` (not bare) so two schemas that each
+    // have a table of the same name don't share FK metadata.
     let fkByTable = new Map<string, ForeignKey[]>();
     // Tracks whether the introspection query itself succeeded. We need
     // this separately from `fkByTable.size > 0` because a successful
@@ -318,6 +328,7 @@ export class PostgreSQLAdapter extends BaseDatabaseAdapter {
         `
         SELECT
           tc.constraint_name AS name,
+          tc.table_schema    AS table_schema,
           tc.table_name      AS table_name,
           kcu.column_name    AS column_name,
           ccu.table_schema   AS ref_schema,
@@ -332,14 +343,13 @@ export class PostgreSQLAdapter extends BaseDatabaseAdapter {
           ON ccu.constraint_name = tc.constraint_name
          AND ccu.table_schema    = tc.table_schema
         WHERE tc.constraint_type = 'FOREIGN KEY'
-          AND tc.table_schema    = $1
-        ORDER BY tc.table_name, tc.constraint_name, kcu.ordinal_position
-        `,
-        [this.targetSchema]
+          AND tc.table_schema NOT IN ('pg_catalog', 'information_schema')
+        ORDER BY tc.table_schema, tc.table_name, tc.constraint_name, kcu.ordinal_position
+        `
       );
 
       for (const row of fkResult.rows) {
-        const tableName = row.table_name as string;
+        const key = `${row.table_schema as string}.${row.table_name as string}`;
         const fk: ForeignKey = {
           name: row.name as string,
           column: row.column_name as string,
@@ -347,15 +357,14 @@ export class PostgreSQLAdapter extends BaseDatabaseAdapter {
           refTable: row.ref_table as string,
           refColumn: row.ref_column as string,
         };
-        const list = fkByTable.get(tableName);
+        const list = fkByTable.get(key);
         if (list) list.push(fk);
-        else fkByTable.set(tableName, [fk]);
+        else fkByTable.set(key, [fk]);
       }
 
       fkIntrospectionSucceeded = true;
       workerLogger.debug(
         {
-          schema: this.targetSchema,
           tablesWithFks: fkByTable.size,
           totalFks: fkResult.rows.length,
         },
@@ -367,7 +376,7 @@ export class PostgreSQLAdapter extends BaseDatabaseAdapter {
       // skip the FK column on update, preserving any prior value.
       fkByTable = new Map();
       workerLogger.warn(
-        { schema: this.targetSchema, error: err.message },
+        { error: err.message },
         `⚠️ [PostgreSQL] Foreign-key discovery failed — proceeding without FK metadata`
       );
     }
@@ -441,7 +450,7 @@ export class PostgreSQLAdapter extends BaseDatabaseAdapter {
         //     `undefined` so the writer skips the FK column and leaves
         //     prior metadata intact (graceful degradation).
         const tableForeignKeys: ForeignKey[] | undefined = fkIntrospectionSucceeded
-          ? (fkByTable.get(tableName) ?? [])
+          ? (fkByTable.get(`${tableSchema}.${tableName}`) ?? [])
           : undefined;
 
         tables.push({

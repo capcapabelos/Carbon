@@ -960,7 +960,12 @@ export default function SourceDetailView({
       if (integration.category === 'database') {
         const credentialId = credentialIdRef.current;
         if (!credentialId) throw new Error('Missing credentialId');
-        const tableNames = selectedResources.map(r => r.name);
+        // Send the SCHEMA-QUALIFIED reference (`schema.table`), not the bare
+        // name. The worker resolves these against multi-schema discovery, so a
+        // qualified ref is unambiguous even when the same table name exists in
+        // two schemas. `r.path` is `${schema}.${name}` for DB tables (falls back
+        // to the bare name only when the source didn't report a schema).
+        const tableNames = selectedResources.map(r => r.path || r.name);
 
         // Camino Z: PUT /tables creates a new project_files row of type='sync'
         // (no syncFileId in body → create). The server will derive outputFolder
