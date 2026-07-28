@@ -155,13 +155,28 @@ async function fetchCommittedSince(cursor: Cursor, limit: number): Promise<Ledge
             -- on its dataset_transactions row (atomic with the commit) and has ALREADY
             -- written its snapshot to R2, leaving dataset_rows EMPTY. The mirror must
             -- never re-publish such a txn — reading the empty dataset_rows would
-            -- overwrite the R2 snapshot with 0 rows. We SELECT the flag (not filter on
-            -- it) so these txns still advance the cursor; runIcebergSyncCycle drops them
-            -- before enqueue. sink lives on dataset_transactions only; sdk / pipeline
-            -- txns never match (always PG) → is_native=false.
+            -- overwrite the R2 snapshot with 0 rows.
+            --
+            -- ⚠️ La versión anterior solo miraba el sello de LA PROPIA txn, y razonaba:
+            -- "sink lives on dataset_transactions only; sdk / pipeline txns never match
+            -- (always PG)". Esa premisa era cierta al escribirla y dejó de serlo cuando
+            -- "manual.table" pasó a defaultMode=iceberg_native: su route inserta SIEMPRE
+            -- una fila en "pipeline_build_transactions" (tabla que ni siquiera TIENE
+            -- columna metadata donde estampar el sink), en ambos brazos. Resultado:
+            -- is_native=false → publishable → overwrite de 0 filas sobre una tabla con
+            -- datos. Mismo patrón latente en el canary de "pipeline.output".
+            --
+            -- El sello se busca ahora POR DATASET, no por txn: si un dataset ha escrito
+            -- nativo alguna vez, sus filas viven en R2 y el mirror PG→Iceberg no tiene
+            -- nada legítimo que publicar sobre él, venga la txn de la tabla que venga.
+            -- Sobre-aproximación DELIBERADA: el peor caso es dejar de espejar un dataset
+            -- (recuperable), frente a destruirlo (no recuperable).
+            --
+            -- Se SELECCIONA la bandera (no se filtra por ella) para que estas txns sigan
+            -- avanzando el cursor; runIcebergSyncCycle las descarta antes de encolar.
             EXISTS (
               SELECT 1 FROM dataset_transactions ndt
-               WHERE ndt.id = dt.transaction_id
+               WHERE ndt.dataset_id = dt.dataset_id
                  AND ndt.metadata->>'sink' = 'iceberg_native'
             ) AS is_native
        FROM dataset_transactions_all dt

@@ -68,6 +68,53 @@ async function pgRowCount(datasetId: string): Promise<number> {
   return Number(rows[0]?.count ?? 0);
 }
 
+/** Se lanza cuando publicar DESTRUIRÍA datos. Es un fallo deliberado y ruidoso. */
+export class DestructivePublishError extends Error {
+  readonly code = 'DESTRUCTIVE_PUBLISH';
+}
+
+/**
+ * GUARD ANTI-DESTRUCCIÓN — el candado que faltaba.
+ *
+ * `/lakehouse/sync` publica haciendo un **overwrite** de la tabla Iceberg con lo que
+ * haya en `dataset_rows`. Si `dataset_rows` está VACÍO pero el dataset dice tener
+ * filas, publicar no es un no-op: **borra el snapshot de R2**.
+ *
+ * Ese escenario no es teórico. Un dataset con sink `iceberg_native` deja
+ * `dataset_rows` vacío A PROPÓSITO (los datos viven en R2). El poller solo sabía
+ * reconocer ese caso si la txn estaba estampada en `dataset_transactions`; una txn
+ * nacida en `pipeline_build_transactions` (manual.table, pipeline.output) NO lleva
+ * ese sello — no existe ni la columna — así que colaba y se publicaba un overwrite
+ * de 0 filas sobre una tabla con datos.
+ *
+ * Este guard es DELIBERADAMENTE independiente del ledger: no pregunta de qué tabla
+ * vino la transacción ni qué sink declara. Pregunta lo único que importa —
+ * *¿destruiría esto datos?*— y por eso cubre también las variantes que aún no
+ * hemos encontrado. La comprobación de procedencia (`is_native` en el poller) es la
+ * corrección de correctitud; esto es la red que la sostiene si vuelve a fallar.
+ *
+ * Falla LOUD (marca el job failed) en vez de destruir en silencio: la asimetría
+ * read=fail-safe / write=fail-loud de la arquitectura.
+ */
+export async function assertPublishIsNotDestructive(datasetId: string): Promise<void> {
+  const pgRows = await pgRowCount(datasetId);
+  if (pgRows > 0) return; // hay algo que publicar: no puede destruir por vacío
+
+  const { rows } = await workerDb.query<{ row_count: number | null }>(
+    `SELECT row_count FROM datasets WHERE id = $1`,
+    [datasetId],
+  );
+  const declared = Number(rows[0]?.row_count ?? 0);
+  if (declared <= 0) return; // el dataset también dice estar vacío: publicar es no-op
+
+  throw new DestructivePublishError(
+    `publish abortado: dataset_rows está VACÍO pero datasets.row_count=${declared}. ` +
+      `Publicar haría un overwrite de 0 filas y BORRARÍA el snapshot de R2. ` +
+      `Causa típica: el dataset escribe iceberg_native (sus filas viven en R2, no en PG) ` +
+      `y una transacción sin el sello de sink llegó al mirror. Ver sync-poller.is_native.`,
+  );
+}
+
 async function callRunner(datasetId: string, fields: IcebergField[]): Promise<RunnerSyncResult> {
   const { url, token } = runnerConfig();
   const res = await fetch(`${url}/lakehouse/sync`, {
@@ -115,6 +162,11 @@ async function processJob(job: Job<IcebergSyncJobData>): Promise<void> {
   const { datasetId, pgTransactionId } = job.data;
   await markRunning(datasetId, pgTransactionId);
   try {
+    // ANTES de tocar el motor: ¿publicar destruiría datos? Va aquí y no en el
+    // poller a propósito — es la última barrera, y una barrera que solo protege
+    // el camino por el que llegó el bug conocido no protege del siguiente.
+    await assertPublishIsNotDestructive(datasetId);
+
     const fields = await loadSchema(datasetId);
     const result = await callRunner(datasetId, fields);
     await markSucceeded(datasetId, pgTransactionId, result);
@@ -142,6 +194,14 @@ async function processJob(job: Job<IcebergSyncJobData>): Promise<void> {
     );
   } catch (err: any) {
     await markFailed(datasetId, pgTransactionId, err?.message ?? String(err)).catch(() => {});
+    if (err instanceof DestructivePublishError) {
+      // No es un fallo transitorio: reintentar da exactamente lo mismo. Se registra
+      // como INCIDENTE para que se vea en el log operativo, no como ruido de retry.
+      workerLogger.error(
+        { datasetId, pgTransactionId },
+        `${LOG} 🛑 PUBLISH BLOQUEADO — habría borrado el snapshot de R2. ${err.message}`,
+      );
+    }
     throw err; // surface to BullMQ → retry (attempts:3); publish is idempotent
   }
 }
