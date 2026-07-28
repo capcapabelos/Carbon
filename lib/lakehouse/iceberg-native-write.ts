@@ -225,7 +225,19 @@ async function withNativeControlPlane(
       dataset_id: datasetId,
       type: writeMode === 'replace' ? 'SNAPSHOT' : 'APPEND',
       status: 'open',
-      metadata: { ...(opts.metadata ?? {}), sink: 'iceberg_native', write_mode: writeMode },
+      metadata: {
+        ...(opts.metadata ?? {}),
+        sink: 'iceberg_native',
+        write_mode: writeMode,
+        // JOP · ¿podrá `ratify` VERIFICAR esta escritura contra el catálogo?
+        // Se DECLARA aquí en vez de deducirse después de una fecha de corte, que
+        // sería frágil y silenciosamente errónea. Dos motivos para un `false`:
+        //   · un `upsert` no deja marca (pyiceberg no acepta snapshot_properties);
+        //   · una txn ANTERIOR a esta versión no lleva el campo → `undefined`, que
+        //     `ratify` trata como no-verificable. Es lo que impide que ratifique
+        //     como 'aborted' los snapshots escritos antes de que existiera la marca.
+        attributable: writeMode !== 'upsert',
+      },
     })
     .select('id')
     .single();
