@@ -554,6 +554,123 @@ async def post_lakehouse_operation_status(body: LakehouseOperationStatusRequest)
         "added_records": _sum("added-records"),
     }
 
+
+class LakehouseCompensateRequest(BaseModel):
+    dataset_id: str
+    operation_id: str
+    namespace: str | None = None
+    dry_run: bool = False
+
+
+@router.post("/lakehouse/compensate", dependencies=[Depends(require_token)])
+async def post_lakehouse_compensate(body: LakehouseCompensateRequest) -> dict:
+    """JOP · `compensate` — PRESERVA la posibilidad de deshacer. No deshace.
+
+    Esa distinción no es cautela retórica, es el suelo real del motor:
+      · pyiceberg NO expone `rollback_to_snapshot` ni `set_current_snapshot`
+        (verificado en su API doc, 2026-07-28): solo tags y branches.
+      · ml-runner NO tiene lectura por snapshot, así que tampoco se puede leer el
+        estado anterior para reescribirlo hacia delante.
+    Prometer un rollback con esas dos ausencias sería exactamente la clase de
+    mentira que este protocolo existe para quitar.
+
+    Lo que SÍ hace, y es lo que de verdad hace falta: **fija con un TAG el snapshot
+    ANTERIOR a la operación**, para que sobreviva a la expiración de snapshots y el
+    estado previo siga siendo recuperable. Sin eso, la ventana de recuperación se
+    cierra sola con el tiempo y en silencio.
+
+    REHÚSA si la operación ya no es el snapshot actual: alguien escribió después, y
+    compensar destruiría su trabajo. Es el mismo principio que el guard
+    anti-destrucción del mirror — una barrera que solo mira su propio caso no sirve.
+    """
+    from ..lakehouse.writer import (
+        build_catalog,
+        catalog_config_from_env,
+        find_operation_snapshot,
+        resolve_existing_identifier,
+        native_table_identifier,
+    )
+
+    namespace = body.namespace or os.environ.get("LAKEHOUSE_NAMESPACE", "datasets")
+    catalog = build_catalog(catalog_config_from_env())
+    identifier = (
+        resolve_existing_identifier(catalog, namespace, body.dataset_id)
+        or native_table_identifier(namespace, body.dataset_id)
+    )
+    if not catalog.table_exists(identifier):
+        return {"outcome": "not-found", "identifier": identifier, "reason": "la tabla no existe en el catálogo"}
+
+    table = catalog.load_table(identifier)
+    snap = find_operation_snapshot(table, body.operation_id)
+    if snap is None:
+        # Nada que compensar: la operación no llegó a commitear (o no dejó marca).
+        return {
+            "outcome": "nothing-to-compensate",
+            "identifier": identifier,
+            "reason": "ningún snapshot lleva esta operación",
+        }
+
+    current = table.current_snapshot()
+    current_id = getattr(current, "snapshot_id", None)
+    if current_id != snap.snapshot_id:
+        # Alguien escribió DESPUÉS. Fijar/retroceder aquí sacrificaría su commit.
+        return {
+            "outcome": "superseded",
+            "identifier": identifier,
+            "operation_snapshot_id": snap.snapshot_id,
+            "current_snapshot_id": current_id,
+            "reason": (
+                "la operación ya no es el snapshot actual: hubo escrituras posteriores. "
+                "Compensar aquí destruiría trabajo ajeno; hace falta una decisión humana."
+            ),
+        }
+
+    parent_id = getattr(snap, "parent_snapshot_id", None)
+    if parent_id is None:
+        # La operación CREÓ la tabla: el estado anterior es "no existía". No hay
+        # snapshot que fijar, y borrar la tabla es una decisión que no toma un
+        # compensador automático.
+        return {
+            "outcome": "no-prior-state",
+            "identifier": identifier,
+            "operation_snapshot_id": snap.snapshot_id,
+            "reason": "la operación creó la tabla: el estado previo es la no-existencia",
+        }
+
+    tag = f"carbon-precomp-{body.operation_id}"
+    if body.dry_run:
+        return {
+            "outcome": "would-pin",
+            "identifier": identifier,
+            "operation_snapshot_id": snap.snapshot_id,
+            "parent_snapshot_id": parent_id,
+            "tag": tag,
+        }
+
+    try:
+        table.manage_snapshots().create_tag(parent_id, tag).commit()
+    except Exception as err:  # noqa: BLE001 — se reporta, no se traga
+        return {
+            "outcome": "pin-failed",
+            "identifier": identifier,
+            "operation_snapshot_id": snap.snapshot_id,
+            "parent_snapshot_id": parent_id,
+            "tag": tag,
+            "reason": f"no se pudo fijar el tag: {err}",
+        }
+
+    return {
+        "outcome": "pinned",
+        "identifier": identifier,
+        "operation_snapshot_id": snap.snapshot_id,
+        "parent_snapshot_id": parent_id,
+        "tag": tag,
+        "reason": (
+            "el estado ANTERIOR queda fijado y recuperable. La reversión efectiva "
+            "requiere reescribirlo hacia delante (el motor no ofrece rollback)."
+        ),
+    }
+
 @router.get("/lakehouse/verify", dependencies=[Depends(require_token)])
 async def get_lakehouse_verify(request: Request, dataset_id: str | None = None) -> dict:
     """Shadow verification (Phase 3): compare each Iceberg table's row count to
