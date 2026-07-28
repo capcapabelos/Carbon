@@ -627,14 +627,23 @@ async def post_lakehouse_compensate(body: LakehouseCompensateRequest) -> dict:
 
     parent_id = getattr(snap, "parent_snapshot_id", None)
     if parent_id is None:
-        # La operación CREÓ la tabla: el estado anterior es "no existía". No hay
-        # snapshot que fijar, y borrar la tabla es una decisión que no toma un
-        # compensador automático.
+        # Sin padre = no hay estado anterior que fijar. DOS causas, y desde el
+        # catálogo son indistinguibles:
+        #   (a) la operación creó la tabla (el estado previo es la no-existencia);
+        #   (b) fue un `replace`, que en Carbon hace drop_table + create
+        #       (writer.py:open_or_create_native_table) ⇒ la tabla nace con UN solo
+        #       snapshot y SIN historia. Es el caso mayoritario: sync.full,
+        #       manual.table e ingest.api escriben así.
+        # En ambos, fijar es imposible. Para (b) además implica que estos datasets
+        # NO tienen time-travel: cada full sync borra el linaje.
         return {
             "outcome": "no-prior-state",
             "identifier": identifier,
             "operation_snapshot_id": snap.snapshot_id,
-            "reason": "la operación creó la tabla: el estado previo es la no-existencia",
+            "reason": (
+                "no hay snapshot anterior que fijar: o la operación creó la tabla, o fue "
+                "un replace (drop+create), que no deja historia"
+            ),
         }
 
     tag = f"carbon-precomp-{body.operation_id}"

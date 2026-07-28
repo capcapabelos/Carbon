@@ -178,8 +178,13 @@ export async function compensate(req: CompensateRequest): Promise<CompensationPl
       : outcome === 'superseded'
         ? 'DECISIÓN HUMANA: hubo escrituras posteriores; compensar destruiría trabajo ajeno'
         : outcome === 'no-prior-state'
-          ? 'la operación creó la tabla; revertir = borrarla, y eso no lo decide un compensador'
-          : strategy === 'reapply'
+        ? strategy === 'reapply'
+          ? 'RE-APLICAR. No hay estado previo que fijar — en Carbon un `replace` hace ' +
+            'drop_table + create (writer.py:open_or_create_native_table), así que la tabla ' +
+            'nace con UN solo snapshot y sin historia. La compensación es re-aplicar, y basta.'
+          : 'DECISIÓN HUMANA: no hay estado previo (la tabla nació con esta operación, o un ' +
+            '`replace` previo borró su historia) y el efecto no es idempotente.'
+        : strategy === 'reapply'
             ? 'RE-APLICAR la operación (es idempotente): deja el estado correcto sin deshacer nada'
             : `DECISIÓN HUMANA: efecto ${effect} no es idempotente y el motor no ofrece rollback. ` +
               `El estado previo queda fijado en el tag para recuperarlo a mano.`;
