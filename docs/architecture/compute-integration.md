@@ -1,6 +1,13 @@
 # Carbon Compute Integration — acoplar Karma como plano de cómputo de primera clase
 
-> ⚠️ **PARCIALMENTE OBSOLETO (predata 2026-07-09).** Estado real y vigente: [`docs/INFRA.md`](../INFRA.md). El hop `/lakehouse/plan-files` está **suprimido**; catálogo activo = Lakekeeper (`type=rest`); el vending **`vended` está ROTO sobre R2 → ruta = remote-signing**. El acople de Karma sigue siendo implementación de cero. Queda como registro de diseño.
+> ⚠️ **SUPERSEDED por [`junction.md`](junction.md) (2026-07-10) para la ARQUITECTURA de Junction.** Este doc queda como **registro de diseño del eje READ/Karma** (Photon/Substrait/equivalence-harness), pero su framing de gateway fue corregido:
+> - **Junction ES la facade evolucionada, UNA puerta** — NO un `lib/compute/gateway.ts` **nuevo** que envuelve la facade (como decía §1/§3). Un router delante de otro router es indirección sin responsabilidad.
+> - **Read y write NO son "ejes distintos"** (como decía §0/§3) — Junction los UNIFICA (Furnace hace ambos); el DML es eje unificado, ya no un no-goal de Karma.
+> - `reader-flags.ts` **se fusionó en `port-registry.ts`** (ya no es fichero vivo).
+> - `dialect.ts` + `translateQuery` **ya fueron BORRADOS** (F3-RETIRO, 2026-07); el "shim a retirar al final" ya no existe.
+> - El live-SQL entra por el **intent/peer `runQuery`** (ver junction-execution-map.md), no por un gateway que se sienta "encima" de la facade.
+>
+> **PARCIALMENTE OBSOLETO (predata 2026-07-09):** estado infra real = [`docs/INFRA.md`](../INFRA.md). El hop `/lakehouse/plan-files` está **suprimido**; catálogo activo = Lakekeeper (`type=rest`); el vending **`vended` está ROTO sobre R2 → ruta = remote-signing**. El acople de Karma sigue siendo implementación de cero.
 
 > **Estado:** spec de diseño (v0). Reemplaza el *seam* de estrés Build 5 (suprimido).
 > **Alcance:** el acople de LECTURA/cómputo (quién ejecuta el `SELECT`/agregación).
