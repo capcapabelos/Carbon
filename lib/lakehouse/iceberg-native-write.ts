@@ -149,10 +149,44 @@ async function resolveWriteNamespace(datasetId: string, requested: string): Prom
 /**
  * Run the native write control plane around a pluggable data-plane `ingest` step:
  * open the ledger → ingest → commit the ledger + iceberg_sync_log + dataset stats +
- * schema version. On any error the ledger txn is aborted and the error rethrown
- * (fail-loud; no Postgres fallback — split-brain avoidance). Keep the stats block in
- * sync with dataset-writer.ts:updateDatasetStats.
+ * schema version. Fail-loud; no Postgres fallback (split-brain avoidance). Keep the
+ * stats block in sync with dataset-writer.ts:updateDatasetStats.
+ *
+ * ESTADOS TERMINALES (reparación B1/B2, 2026-07-28):
+ *   · `committed` — el snapshot existe Y quedó registrado. Único desenlace feliz.
+ *   · `open`      — "NO LO SÉ". El snapshot puede existir (o existe seguro) pero el
+ *                   ledger no pudo apuntarlo. Se lanza; la txn queda pendiente de
+ *                   reconciliación contra el catálogo.
+ *   · `aborted`   — **esta función ya NO lo escribe nunca.** No puede: su `catch`
+ *                   cubre el data-plane y el registro, así que jamás está en
+ *                   posición de DEMOSTRAR que nada aterrizó. Ver §3 de
+ *                   docs/architecture/junction-b1b2-control-plane-repair.md.
  */
+/**
+ * Se lanza cuando el ledger no pudo registrar un HECHO que YA ocurrió en el
+ * catálogo. No es un fallo de escritura: los datos están. Es un fallo de
+ * CONTABILIDAD, y por eso la transacción queda `open` (= "no lo sé") en vez de
+ * `aborted` (= "no pasó"), que sería mentira.
+ */
+export class ControlPlaneUnrecordedError extends Error {
+  readonly code = 'CONTROL_PLANE_UNRECORDED';
+  constructor(readonly txnId: string, readonly step: string, cause: string) {
+    super(
+      `[iceberg-native] el snapshot SE COMMITEÓ pero el control-plane no pudo registrarlo ` +
+        `(paso: ${step}): ${cause}. La txn ${txnId} queda 'open' — pendiente de reconciliación. ` +
+        `NO reintentar a ciegas: los datos ya están escritos.`,
+    );
+    this.name = 'ControlPlaneUnrecordedError';
+  }
+}
+
+/** Incidente de control-plane: no es ruido de warn, es algo que alguien debe mirar. */
+function incident(txnId: string, step: string, detail: string): void {
+  console.error(
+    `[iceberg-native] 🛑 INCIDENTE control-plane · txn=${txnId} · paso=${step} · ${detail}`,
+  );
+}
+
 async function withNativeControlPlane(
   opts: NativeControlPlaneOptions,
   ingest: (fields: IcebergIngestField[], primaryKey: string[]) => Promise<NativeIngestOutcome>,
@@ -197,8 +231,18 @@ async function withNativeControlPlane(
 
     const now = new Date().toISOString();
 
+    // ══════════════════════════════════════════════════════════════════════
+    // ⚠️ FRONTERA IRREVERSIBLE — el snapshot YA EXISTE en R2 y en el catálogo.
+    // A partir de aquí NADA puede marcar esta transacción como 'aborted': lo
+    // único que puede fallar es REGISTRAR un hecho que ya ocurrió. Decir
+    // 'aborted' sería afirmar que no pasó, y sí pasó. Ver
+    // docs/architecture/junction-b1b2-control-plane-repair.md §3.
+    // ══════════════════════════════════════════════════════════════════════
+
     // 3. Commit the ledger txn.
-    await supabaseAdmin
+    //    Si falla, la txn se queda 'open' (= "no lo sé"), que es exactamente su
+    //    estado real: el snapshot está, el ledger no lo sabe.
+    const { error: commitErr } = await supabaseAdmin
       .from('dataset_transactions')
       .update({
         status: 'committed',
@@ -207,9 +251,17 @@ async function withNativeControlPlane(
         committed_at: now,
       })
       .eq('id', txnId);
+    if (commitErr) {
+      incident(txnId, 'commit-ledger', commitErr.message);
+      throw new ControlPlaneUnrecordedError(txnId, 'commit-ledger', commitErr.message);
+    }
 
     // 4. Record the snapshot so the freshness oracle reports caught-up.
-    await supabaseAdmin.from('iceberg_sync_log').insert({
+    //    LANZA si falla (decisión del owner, 2026-07-28): sin esta fila,
+    //    `iceberg_freshness` no puede reportar caught_up NUNCA para esta txn, así
+    //    que los lectores STRICT quedarían clavados en PG — que para un dataset
+    //    nativo está VACÍO. Devolver éxito propagaría una mentira de frescura.
+    const { error: logErr } = await supabaseAdmin.from('iceberg_sync_log').insert({
       dataset_id: datasetId,
       pg_transaction_id: txnId,
       workspace_id: workspaceId,
@@ -223,6 +275,10 @@ async function withNativeControlPlane(
       started_at: now,
       finished_at: now,
     });
+    if (logErr) {
+      incident(txnId, 'sync-log', logErr.message);
+      throw new ControlPlaneUnrecordedError(txnId, 'sync-log', logErr.message);
+    }
 
     // 5. Update dataset stats — mirrors DatasetWriter.updateDatasetStats so the native
     //    path preserves the SAME control-plane side effects as the PG path: PK
@@ -256,19 +312,33 @@ async function withNativeControlPlane(
     if (effectiveNamespace && effectiveNamespace !== DEFAULT_NAMESPACE) {
       updatePayload.iceberg_namespace = effectiveNamespace;
     }
-    await supabaseAdmin.from('datasets').update(updatePayload).eq('id', datasetId);
+    // Best-effort DE VERDAD (no afecta al oráculo ni a la ventana delta), pero ahora
+    // se COMPRUEBA y se registra en vez de desaparecer: unas stats desfasadas mienten
+    // a la UI y a todo consumidor de row_count.
+    const { error: statsErr } = await supabaseAdmin
+      .from('datasets')
+      .update(updatePayload)
+      .eq('id', datasetId);
+    if (statsErr) incident(txnId, 'dataset-stats', statsErr.message);
 
     // Schema versioning (Phase 2) — best-effort; the schema is already persisted, so a
     // failed version emit doesn't roll back the write (the RPC short-circuits when the
     // columns equal the current head, so a stable sync is a single jsonb-equality check).
     if (workspaceId) {
-      await recordSchemaVersion({
-        datasetId,
-        workspaceId,
-        columns: schemaCols as unknown as Array<Record<string, unknown>>,
-        origin: 'sync',
-        createdBy: null,
-      });
+      // Se AÍSLA: `recordSchemaVersion` es un RPC que LANZA (no error-return), y sin
+      // este aislamiento su throw caía en el catch de abajo — que marcaba la txn
+      // 'aborted' con el snapshot ya commiteado y las stats aplicadas. Ése era B2.
+      try {
+        await recordSchemaVersion({
+          datasetId,
+          workspaceId,
+          columns: schemaCols as unknown as Array<Record<string, unknown>>,
+          origin: 'sync',
+          createdBy: null,
+        });
+      } catch (err: any) {
+        incident(txnId, 'schema-version', err?.message ?? String(err));
+      }
     }
 
     return {
@@ -279,11 +349,30 @@ async function withNativeControlPlane(
       identifier: result.identifier,
     };
   } catch (err: any) {
-    await supabaseAdmin
-      .from('dataset_transactions')
-      .update({ status: 'aborted' })
-      .eq('id', txnId)
-      .then(() => {}, () => {}); // fire-and-forget — don't mask the original error
+    // ⚠️ ESTE CATCH YA NO ESCRIBE 'aborted'. Ésa era la forma exacta de B2.
+    //
+    // El catch cubre el data-plane Y el registro posterior, así que NO PUEDE
+    // DISTINGUIR "no aterrizó nada" de "aterrizó y no supe apuntarlo". Marcar
+    // 'aborted' era inferir un HECHO DEL MUNDO (¿existe el snapshot?) a partir del
+    // CONTROL-FLOW de este proceso (¿llegué al catch?) — y el control-flow no lo
+    // sabe. Sólo el catálogo lo sabe.
+    //
+    // Y aunque el fallo venga del propio `ingest`, tampoco se puede afirmar que no
+    // aterrizó: un timeout de red deja el commit en estado desconocido (es el
+    // `CommitStateUnknownException` de Delta, cuya regla es no limpiar y no
+    // reintentar a ciegas).
+    //
+    // Por tanto la txn se queda 'open' = "NO LO SÉ", que es la verdad. 'open' ya
+    // está fuera de `iceberg_freshness` (exige committed) y de la ventana delta
+    // (exige committed_at), así que un estado desconocido nunca sirve datos ni
+    // contamina un cálculo incremental. La reconciliación —preguntarle al catálogo
+    // qué pasó de verdad— es trabajo de JOP.
+    //
+    // Censo previo al arreglo (2026-07-28): 0 txns 'open' en el ledger ⇒ toda txn
+    // 'open' a partir de aquí es señal, no ruido.
+    if (!(err instanceof ControlPlaneUnrecordedError)) {
+      incident(txnId, 'data-plane', err?.message ?? String(err));
+    }
     throw err;
   }
 }
@@ -343,8 +432,12 @@ export async function writeIcebergNativeFanout(
       };
     });
   } catch (err: any) {
-    // Mark the dataset errored (parity with the sequential native path). The ledger txn
-    // is already aborted inside withNativeControlPlane; no partial snapshot was committed.
+    // Mark the dataset errored (parity with the sequential native path).
+    // ⚠️ La premisa anterior de este comentario ("la txn ya está aborted; no se
+    // commiteó ningún snapshot parcial") era FALSA y es lo que reparó B1/B2: la txn
+    // queda `open` (= no lo sé) precisamente porque un snapshot SÍ puede haberse
+    // commiteado. Marcar el dataset en error es correcto y sigue; lo que no se puede
+    // asumir es que no haya datos escritos.
     await supabaseAdmin
       .from('datasets')
       .update({ status: 'error', sync_error: err?.message?.substring(0, 500) })
