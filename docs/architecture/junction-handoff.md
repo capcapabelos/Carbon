@@ -100,18 +100,19 @@ Verificación de todo: tsc 0 + vitest verdes en cada paso (duck-plan 14/14, duck
 
 ## 7 · Cómo arrancar F4 al INSTANTE (el siguiente chat)
 
-**F4 = absorber el SQL Editor tras la puerta.** Es el primer consumidor REAL de todo lo construido en F1–F3: `runQuery` deja de ser un stub y despacha por `SqlEngineAdapter`.
+**⭐ ENTREGABLE COMPLETO: [junction-f4-sql-editor.md](junction-f4-sql-editor.md) — LEER ANTES DE TOCAR CÓDIGO.** Corrige el encuadre heredado, que estaba mal dimensionado.
 
-1. Leer [junction.md](junction.md) §8·F4 + [junction-f2-engine-adapter.md](junction-f2-engine-adapter.md) §2·bis (la forma del adapter) + [f4-governed-dml-approach.md](f4-governed-dml-approach.md) (el eje DML).
-2. **El bypass a cerrar (en el MISMO PR):** `app/api/sql-editor/execute/route.ts:1092` (`buildDuckReadPlan`) → `:1109` (`duckQuery` a pelo). Hoy alcanza DuckDB **fuera de la puerta**; un PDP que su mayor consumidor bypasea no es un punto de control. ⚠️ **Ese fichero tiene WIP del owner sin commitear** (§6) — coordinar antes de tocarlo.
-3. **Lo que `runQuery` tiene que componer** (nada nuevo: todo existe ya):
-   `classify_statement` (F4.2, read/write) → `CatalogBinding` de las N tablas (reusa `buildDuckReadPlan`/`fqn`/`resolveIdentity`, que ya producen FQN + overlay + workspaceId) → `GovernanceContext` → `getSqlEngine('duckdb')` → `adapter.runQuery(req)`.
-4. **El write-path de `runQuery` ES la capa Node de F4.2** (el ejecutor DML gobernado): `writeTarget` deny-by-default + el envelope de escritura que el adapter `duckdb` ya mapea.
-5. Retirar el `throw` de `JunctionNotWiredError` en `lib/compute/junction.ts`.
-6. Verificación: `NODE_OPTIONS=--max-old-space-size=8192 npx tsc --noEmit` + `npx vitest run lib/compute lib/lakehouse lib/warehouse`.
-7. Commitear SOLO los ficheros propios (§6: el WIP del owner sigue sin commitear).
+**El encuadre heredado ("su `duckQuery` a pelo pasa por `runQuery`") es engañoso.** La route son **1159 líneas** y eso es **una de SIETE ramas**: `external` (la BD del usuario, fuera de Junction) · `ALTER RENAME` · `CREATE/DROP VIEW` · `DESCRIBE` · `SHOW` (las cuatro = **CATÁLOGO**, y junction.md §0 dice que el catálogo NO es la puerta → **no deben ir por `runQuery`**) · `information_schema` (⚠️ **sigue ejecutando SQL en POSTGRES**, `:1052` — desmiente el "DuckDB = motor único" de los docs) · y por fin `buildDuckReadPlan`→`duckQuery` (`:1092`,`:1109`), **que es la única rama que absorbe `runQuery`**.
 
-**Antes de que F4 sirva tráfico:** correr el harness de F3 (§0, acción pendiente) — su whitelist es lo que hace determinista el capability-check.
+**F4 se PARTE, y solo la primera mitad es desbloqueable:**
+- **F4a · READ (desbloqueada, ~80% del valor).** `runQuery` deja de lanzar; la route sustituye SOLO su rama 7; se cierra el bypass en el mismo PR.
+- **F4b · WRITE (BLOQUEADA).** Prerequisito duro: cablear DuckDB como 4º data-plane de `withNativeControlPlane` (§5 pendientes). Sin eso, **cualquier** escritura por la puerta produce deriva de frescura.
+
+**Los 4 huecos reales que F4a debe resolver** (detalle en el entregable §2): dos clasificadores read/write y el de Node es el débil · la tenencia se resuelve por USUARIO pero se firma por WORKSPACE (una query cross-workspace se firma con uno y lee ambos) · `QueryResult` no transporta `tablesResolved` ni el error estructurado del que dependen **los markers de Monaco** · el write bloqueado.
+
+**3 decisiones del owner pendientes** (entregable §4): destino de `information_schema` · rechazar o no el cruce de workspaces · si se entrega F4a sola.
+
+⚠️ **Coordinación:** `app/api/sql-editor/execute/route.ts` tiene **WIP del owner sin commitear** (derivación de tier en `CREATE VIEW`). No colisiona con la rama 7, pero hay que commitear o rebasar antes de editarlo.
 
 Estado de decisiones del owner (todas cerradas): runQuery peer · home `lib/compute/` · GovernanceContext objeto nuevo · Lakekeeper=verdad física · F2 inert-first · rename postgres→pg. Filosofía del owner: **limpieza y escalabilidad DESDE EL FUNDAMENTO; construir la pieza UNA vez y reutilizarla; elegancia = requisito.**
 
