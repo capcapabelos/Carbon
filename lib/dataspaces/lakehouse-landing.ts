@@ -13,9 +13,10 @@ import {
 } from '@/lib/lakehouse/iceberg-native-write';
 import { inspectParquet } from '@/lib/lakehouse/parquet-ingest-client';
 import { createLogger } from '@/lib/logger';
+import { defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 
 const log = createLogger({ component: 'edc-landing' });
-const NAMESPACE = process.env.LAKEHOUSE_NAMESPACE || 'datasets';
+const NAMESPACE = defaultIcebergNamespace();
 
 export interface ConsumedTransferRow {
   id: string;

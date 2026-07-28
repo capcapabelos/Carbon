@@ -22,9 +22,10 @@ import { QUEUE_NAMES } from '@/lib/queues/definitions';
 import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
 import { resolveIcebergSchema, type IcebergField } from '@/lib/types/iceberg-types';
+import { defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 
 const LOG = '[IcebergSyncWorker]';
-const NAMESPACE = process.env.LAKEHOUSE_NAMESPACE || 'datasets';
+const NAMESPACE = defaultIcebergNamespace();
 
 export interface IcebergSyncJobData {
   datasetId: string;

@@ -78,6 +78,7 @@ import type {
   ContractVersion,
   RunQuery,
 } from './contract';
+import { defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 
 /** Cap de seguridad del fallback PG cuando queda un post-filtro/aggregate en JS (los
  *  substrings por columna se empujan a PG; el resto se filtra/cuenta en JS acotado a
@@ -86,7 +87,7 @@ const PG_FALLBACK_CAP = 100_000;
 /** Tamaño de página del stream PG (keyset por row_index → memory-bounded). */
 const PG_STREAM_PAGE = 1_000;
 
-const DEFAULT_NAMESPACE = process.env.LAKEHOUSE_NAMESPACE || 'datasets';
+const DEFAULT_NAMESPACE = defaultIcebergNamespace();
 
 /** Versión del contrato de la puerta (Junction). Espeja el tipo `ContractVersion`;
  *  todo cambio de FORMA de la puerta la sube. `v1.2` = + la 2ª entrada `runQuery`. */

@@ -34,6 +34,7 @@ import type { PartitionPlan } from '@/lib/workers/polling/partition-plan';
 import type { IcebergIngestField } from './ingest-client';
 import { ingestDatasetToIceberg } from './ingest-client';
 import { ingestParquetToIceberg } from './parquet-ingest-client';
+import { defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 
 export interface NativeWriteColumns {
   name: string;
@@ -102,7 +103,7 @@ interface NativeIngestOutcome {
 }
 
 // ── W1.5-b: physical namespace resolution (born-in-place) ──────────────────────
-const DEFAULT_NAMESPACE = process.env.LAKEHOUSE_NAMESPACE || 'datasets';
+const DEFAULT_NAMESPACE = defaultIcebergNamespace();
 
 /** Derive the target physical namespace `{catalog.slug}.{schema.slug}` from a dataset's
  *  schema_id, or null if unresolved. Only used at table BIRTH. */

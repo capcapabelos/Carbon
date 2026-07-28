@@ -8,6 +8,7 @@
 
 import { decodeIcebergRow, type SchemaColumn } from '@/lib/types/iceberg-decode';
 import { RESERVED_IDENTITY_NAMES, RESERVED_ROW_INDEX } from '@/lib/types/iceberg-types';
+import { defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 
 /** Predicate ops (Fase 2 WS3). `value` is unused for is_null/not_null. Most push
  *  down to the Iceberg row_filter; `contains` (case-insensitive substring, Fase 4)
@@ -86,7 +87,7 @@ async function requestRead(datasetId: string, opts: IcebergReadOptions): Promise
     headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
     body: JSON.stringify({
       dataset_id: datasetId,
-      namespace: opts.namespace ?? process.env.LAKEHOUSE_NAMESPACE ?? 'datasets',
+      namespace: opts.namespace ?? defaultIcebergNamespace(),
       columns: opts.columns ?? null,
       limit: opts.limit ?? null,
       format: 'ndjson',
@@ -224,7 +225,7 @@ export async function aggregateDistinctValues(
     headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
     body: JSON.stringify({
       dataset_id: datasetId,
-      namespace: opts.namespace ?? process.env.LAKEHOUSE_NAMESPACE ?? 'datasets',
+      namespace: opts.namespace ?? defaultIcebergNamespace(),
       column: opts.column,
       contains: opts.contains ?? null,
       limit: opts.limit ?? null,

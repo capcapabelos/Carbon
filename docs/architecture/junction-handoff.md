@@ -9,7 +9,9 @@
 - **Misión:** Junction = **la facade EVOLUCIONADA** (`loadItemForConsumption`), NO un fichero nuevo que la envuelve. Una puerta, dos caras (read/write) + una 2ª entrada `runQuery` (live-SQL), motores plurales detrás de la cintura estrecha (catálogo Iceberg+Lakekeeper). Se extrapola a TODA la plataforma (sql-editor, pipelines, jupyter, dashboards), no solo al SQL Editor.
 - **F1 HECHO** (commit `599ae66`, desplegado, INERTE): Junction reubicado a su hogar `lib/compute/` + contrato `v1.2` (la firma de `runQuery` + `GovernanceContext` + ejes `Substrate`/`Engine`). Cero cambio de comportamiento.
 - **F2 HECHO** (2026-07-28, INERTE): substrato ⊥ motor cableado + `EngineAdapter`/`SqlEngineAdapter` + registry de motores. tsc 0 · 1030/1030 (seam) · 12/12 (registry). **Dos premisas del plan resultaron FALSAS al contrastarlas con el código y se corrigieron** — ver §4.
-- **SIGUIENTE = F3** (equivalence harness query-semántica). Es el gate no negociable antes de servir tráfico autoritativo por la puerta, y lo que puebla `capabilities().features` (hoy vacío A PROPÓSITO). **← EMPEZAR AQUÍ el siguiente chat.**
+- **F3 HECHO** (2026-07-28): el comparador puro `lib/compute/equivalence.ts` + las 25 sondas `feature-probes.ts` + la **cintura unificada** (`defaultIcebergNamespace()`, que cerró una divergencia VIVA) + el harness e2e `scripts/duckdb/f3-equivalence-harness.ts`. tsc 0 · **1117/1117**. Entregable: [junction-f3-equivalence.md](junction-f3-equivalence.md).
+- **ACCIÓN PENDIENTE DEL OWNER:** correr el harness (necesita `DUCK_JWT_SECRET`) → su salida es la línea `features: [...]` que se pega en `lib/compute/engines/duckdb.ts`. Hasta entonces la whitelist sigue vacía y `supportsFeatures` responde "no consta".
+- **SIGUIENTE = F4** (absorber el SQL Editor por `runQuery` — el primer consumidor de `SqlEngineAdapter` — y cerrar el bypass duck-direct en el MISMO PR). **← EMPEZAR AQUÍ el siguiente chat.**
 - **Todo lo que Junction consume (motores) ya está construido**: DuckDB (duck-server, vivo), el clasificador/write-target de F4.2, el control-plane de escritura. F2/runQuery lo ENVUELVEN, no lo reimplementan.
 
 ---
@@ -96,18 +98,20 @@ Verificación de todo: tsc 0 + vitest verdes en cada paso (duck-plan 14/14, duck
 
 ---
 
-## 7 · Cómo arrancar F3 al INSTANTE (el siguiente chat)
+## 7 · Cómo arrancar F4 al INSTANTE (el siguiente chat)
 
-**F3 = el equivalence harness query-semántica.** Es el gate NO NEGOCIABLE antes de que la puerta sirva tráfico autoritativo (junction.md §8), y es lo que puebla `capabilities().features` — hoy vacío en los 4 motores **a propósito** (declararlo sin harness sería por fe).
+**F4 = absorber el SQL Editor tras la puerta.** Es el primer consumidor REAL de todo lo construido en F1–F3: `runQuery` deja de ser un stub y despacha por `SqlEngineAdapter`.
 
-1. Leer [junction.md](junction.md) §8·F3 + [compute-integration.md](compute-integration.md) §4 (la spec previa del harness) + este handoff §4.
-2. **Punto de partida real:** `lib/lakehouse/parity.ts` (+ `parity.test.ts`) — hoy hace **count/checksum a nivel dataset**, no diferencial por query. Elevarlo a **paridad query-semántica**: checksum de resultado, redondeo de floats, sort-before-compare, guard de no-determinismo (`now()`, `random()`, orden sin `ORDER BY`), whitelist de features.
-3. **Corpus:** reusar el real — las queries del sql-editor + dashboards. Shadow POR QUERY (no por dataset), que es la unidad que F4 va a enrutar.
-4. **Salida esperada:** la lista blanca de features por motor → se escribe en `capabilities().features` de `lib/compute/engines/duckdb.ts`. Eso convierte el capability-check de la capa-3 en determinista.
-5. Verificación: `NODE_OPTIONS=--max-old-space-size=8192 npx tsc --noEmit` + `npx vitest run lib/lakehouse lib/compute`.
-6. Commitear SOLO los ficheros propios (§6: el WIP del owner sigue sin commitear).
+1. Leer [junction.md](junction.md) §8·F4 + [junction-f2-engine-adapter.md](junction-f2-engine-adapter.md) §2·bis (la forma del adapter) + [f4-governed-dml-approach.md](f4-governed-dml-approach.md) (el eje DML).
+2. **El bypass a cerrar (en el MISMO PR):** `app/api/sql-editor/execute/route.ts:1092` (`buildDuckReadPlan`) → `:1109` (`duckQuery` a pelo). Hoy alcanza DuckDB **fuera de la puerta**; un PDP que su mayor consumidor bypasea no es un punto de control. ⚠️ **Ese fichero tiene WIP del owner sin commitear** (§6) — coordinar antes de tocarlo.
+3. **Lo que `runQuery` tiene que componer** (nada nuevo: todo existe ya):
+   `classify_statement` (F4.2, read/write) → `CatalogBinding` de las N tablas (reusa `buildDuckReadPlan`/`fqn`/`resolveIdentity`, que ya producen FQN + overlay + workspaceId) → `GovernanceContext` → `getSqlEngine('duckdb')` → `adapter.runQuery(req)`.
+4. **El write-path de `runQuery` ES la capa Node de F4.2** (el ejecutor DML gobernado): `writeTarget` deny-by-default + el envelope de escritura que el adapter `duckdb` ya mapea.
+5. Retirar el `throw` de `JunctionNotWiredError` en `lib/compute/junction.ts`.
+6. Verificación: `NODE_OPTIONS=--max-old-space-size=8192 npx tsc --noEmit` + `npx vitest run lib/compute lib/lakehouse lib/warehouse`.
+7. Commitear SOLO los ficheros propios (§6: el WIP del owner sigue sin commitear).
 
-**Prerequisito que sigue ABIERTO y que F3 debería arrastrar:** la **unificación de la fórmula FQN** TS↔Python (§5 · §D del execution-map). Sigue duplicada a mano; con DuckDB ya siendo un motor registrado, es la condición para que motores plurales escriban la MISMA tabla física con garantía.
+**Antes de que F4 sirva tráfico:** correr el harness de F3 (§0, acción pendiente) — su whitelist es lo que hace determinista el capability-check.
 
 Estado de decisiones del owner (todas cerradas): runQuery peer · home `lib/compute/` · GovernanceContext objeto nuevo · Lakekeeper=verdad física · F2 inert-first · rename postgres→pg. Filosofía del owner: **limpieza y escalabilidad DESDE EL FUNDAMENTO; construir la pieza UNA vez y reutilizarla; elegancia = requisito.**
 

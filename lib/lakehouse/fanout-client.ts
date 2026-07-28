@@ -14,6 +14,7 @@
 
 import { IcebergIngestField } from './ingest-client';
 import { buildNdjsonBody, longLivedFetch, RunnerFetch, runnerConfig } from './runner-fetch';
+import { defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 
 export type FanoutField = IcebergIngestField;
 
@@ -89,7 +90,7 @@ export async function initLakehouseTable(
     headers: jsonHeaders(token),
     body: JSON.stringify({
       dataset_id: datasetId,
-      namespace: opts.namespace ?? process.env.LAKEHOUSE_NAMESPACE ?? 'datasets',
+      namespace: opts.namespace ?? defaultIcebergNamespace(),
       schema: fields,
       write_mode: opts.writeMode ?? 'replace',
     }),
@@ -115,7 +116,7 @@ export async function stageLakehouseParquet(
   const doFetch = opts.fetchImpl ?? longLivedFetch;
   const meta = {
     dataset_id: datasetId,
-    namespace: opts.namespace ?? process.env.LAKEHOUSE_NAMESPACE ?? 'datasets',
+    namespace: opts.namespace ?? defaultIcebergNamespace(),
     schema: fields,
     row_index_base: opts.rowIndexBase ?? 0,
   };
@@ -158,7 +159,7 @@ export async function commitLakehouseFiles(
     headers: jsonHeaders(token),
     body: JSON.stringify({
       dataset_id: datasetId,
-      namespace: opts.namespace ?? process.env.LAKEHOUSE_NAMESPACE ?? 'datasets',
+      namespace: opts.namespace ?? defaultIcebergNamespace(),
       paths: opts.paths,
       expected_total: opts.expectedTotal,
       size_bytes: opts.sizeBytes ?? 0,

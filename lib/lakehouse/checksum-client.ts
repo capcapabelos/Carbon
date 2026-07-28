@@ -6,6 +6,7 @@
 // construction) and returns the verdict. Node never hashes rows itself.
 
 import type { IcebergField } from '@/lib/types/iceberg-types';
+import { defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 
 export interface ChecksumResult {
   dataset_id: string;
@@ -46,7 +47,7 @@ export async function checksumDataset(
     headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
     body: JSON.stringify({
       dataset_id: datasetId,
-      namespace: opts.namespace ?? process.env.LAKEHOUSE_NAMESPACE ?? 'datasets',
+      namespace: opts.namespace ?? defaultIcebergNamespace(),
       schema: fields,
     }),
     signal: opts.signal,
