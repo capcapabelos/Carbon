@@ -21,29 +21,42 @@
  */
 import { runQuery, QueryRejectedError } from '../../lib/compute/junction';
 import { buildWarehouseCatalog } from '../../lib/warehouse/query/catalog';
-import { buildDuckReadPlan } from '../../lib/warehouse/query/duck-plan';
+import { buildDuckReadPlan, duckExplainPrefix } from '../../lib/warehouse/query/duck-plan';
+import { extractExplainPrefix } from '../../lib/warehouse/query/sql-parse';
 import { duckQuery } from '../../lib/warehouse/query/duck-client';
 import { compareResults, type TabularResult } from '../../lib/compute/equivalence';
 import supabaseAdmin from '../../lib/db/client';
 
 let failures = 0;
+/** Comparaciones que no prueban nada (no-determinismo) — ni verde ni rojo. */
+const uncomparable: string[] = [];
 function check(ok: boolean, label: string, detail = ''): void {
   console.log(`  ${ok ? '✓' : '✗'} ${label}${detail ? ` — ${detail}` : ''}`);
   if (!ok) failures++;
 }
 
-/** La ruta VIEJA, reproducida tal cual era el bypass (referencia de paridad). */
-async function viaBypass(userId: string, sql: string, limit: number): Promise<TabularResult> {
+/**
+ * La ruta VIEJA, reproducida FIELMENTE (es la referencia de paridad: si miente,
+ * el harness miente).
+ *
+ * Detalle que costó un falso fallo: la route separaba el prefijo EXPLAIN **antes**
+ * de planificar y lo re-anteponía al SQL ya planificado. Omitirlo solo se nota con
+ * VISTAS — el plan antepone sus CTEs y sale `WITH v AS (…) EXPLAIN SELECT …`, que es
+ * un error de sintaxis. Con tablas planas no hay CTE y el fallo no aparece.
+ */
+async function viaBypass(userId: string, rawSql: string, limit: number): Promise<TabularResult> {
   const catalog = await buildWarehouseCatalog(userId);
-  const planResult = buildDuckReadPlan(sql, catalog);
+  const explain = extractExplainPrefix(rawSql);
+  const body = explain ? explain.rest : rawSql;
+  const planResult = buildDuckReadPlan(body, catalog);
   if (!planResult.ok) throw new Error(`plan: ${planResult.error}`);
   const { plan } = planResult;
   if (!plan.workspaceId) throw new Error('sin workspace');
   const duck = await duckQuery({
-    sql: plan.sql,
+    sql: explain ? `${duckExplainPrefix(explain.prefix)} ${plan.sql}` : plan.sql,
     workspaceId: plan.workspaceId,
     maxRows: limit,
-    overlaySchema: plan.overlaySchema,
+    overlaySchema: explain ? [] : plan.overlaySchema,
   });
   // El bypass retiraba la identidad reservada AQUÍ; la puerta lo hace dentro.
   const cols = duck.columns.filter((c) => !c.name.startsWith('__'));
@@ -69,12 +82,21 @@ async function parity(userId: string, label: string, sql: string, limit = 100): 
   } catch (err) {
     return check(false, label, `la PUERTA falló: ${String(err).slice(0, 160)}`);
   }
-  // El orden importa sii el SQL lo fija; se delega en el analizador de F3.
+  // El orden importa sii el SQL lo fija. `rowCap` es imprescindible: sin él, dos
+  // lecturas independientes truncadas al cap darían MISMATCH sin probar nada.
   const rep = compareResults(bypass, door, {
     labelA: 'bypass',
     labelB: 'puerta',
     orderSignificant: /\border\s+by\b/i.test(sql),
+    rowCap: limit,
   });
+  if (rep.verdict === 'UNCOMPARABLE') {
+    // No es un fallo, pero TAMPOCO es evidencia: se marca aparte para que un
+    // harness lleno de "incomparables" no se lea como un harness en verde.
+    uncomparable.push(label);
+    console.log(`  ⚠ ${label} — ${rep.nonDeterminism?.join('; ')}`);
+    return;
+  }
   check(
     rep.verdict === 'MATCH',
     label,
@@ -114,9 +136,13 @@ async function main(): Promise<void> {
 
   console.log('▶ Paridad de resultado (mismo SQL, dos caminos)');
   for (const n of names) {
-    await parity(userId, `SELECT * FROM ${n}`, `SELECT * FROM ${n}`);
+    // Un ORDER BY TOTAL (todas las columnas) hace la sonda determinista: con cap,
+    // las filas devueltas son siempre las mismas → la comparación SÍ es evidencia.
+    await parity(userId, `SELECT * FROM ${n} (ordenado)`, `SELECT * FROM ${n} ORDER BY ALL`);
     await parity(userId, `COUNT(*) de ${n}`, `SELECT count(*) AS n FROM ${n}`);
     await parity(userId, `ORDER BY + LIMIT de ${n}`, `SELECT * FROM ${n} ORDER BY 1 LIMIT 25`);
+    // Sin orden: se ESPERA UNCOMPARABLE si trunca — documenta el hallazgo en vivo.
+    await parity(userId, `SELECT * FROM ${n} (sin orden)`, `SELECT * FROM ${n}`);
   }
   await parity(userId, 'CTE + agregación', `WITH t AS (SELECT * FROM ${names[0]}) SELECT count(*) AS n FROM t`);
   await parity(userId, 'EXPLAIN', `EXPLAIN SELECT * FROM ${names[0]}`);

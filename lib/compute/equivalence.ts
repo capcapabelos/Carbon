@@ -85,6 +85,20 @@ export interface EquivalenceOptions {
   /** No-determinismo ya detectado aguas arriba (p.ej. por `analyzeSql`). Si trae
    *  algo, el veredicto es UNCOMPARABLE sin comparar. */
   nonDeterminism?: string[];
+  /**
+   * Cap de filas que aplicó el CALLER (p.ej. `maxRows`/`max_rows` del motor).
+   *
+   * ⚠️ Sin esto el comparador es CIEGO a la fuente de no-determinismo más común en
+   * la práctica: el truncado NO viaja en el SQL, lo impone quien llama. Dos
+   * ejecuciones independientes de `SELECT * FROM <vista>` con cap 100 devuelven
+   * CIEN filas cada una — pero no necesariamente LAS MISMAS, porque sin orden total
+   * qué cien vuelven es arbitrario. Comparar eso produce un MISMATCH que no prueba
+   * absolutamente nada. Medido en vivo (2026-07-28): la MISMA ruta, ejecutada tres
+   * veces sobre la misma vista, devolvió tres subconjuntos distintos.
+   *
+   * Si se da y algún lado llegó al cap SIN orden total ⇒ UNCOMPARABLE.
+   */
+  rowCap?: number;
   /** Tope de celdas discrepantes a contar antes de parar (default 1000). */
   maxDiffScan?: number;
 }
@@ -352,16 +366,25 @@ export function compareResults(
   const tolerance = opts.floatTolerance ?? 1e-9;
   const base = { a: labelA, b: labelB, rowsA: a.rows.length, rowsB: b.rows.length };
 
-  // 0 · No-determinismo declarado aguas arriba → no se compara. Ni prueba ni refuta.
-  if (opts.nonDeterminism && opts.nonDeterminism.length > 0) {
+  // 0 · No-determinismo → no se compara. Ni prueba ni refuta.
+  const nd = [...(opts.nonDeterminism ?? [])];
+  // Truncado por el cap del caller SIN orden total: qué filas vuelven es arbitrario.
+  // Se comprueba AQUÍ y no en `analyzeSql` porque el cap no está en el SQL.
+  if (
+    opts.rowCap != null &&
+    !opts.orderSignificant &&
+    (a.rows.length >= opts.rowCap || b.rows.length >= opts.rowCap)
+  ) {
+    nd.push(
+      `resultado truncado al cap de ${opts.rowCap} filas sin ORDER BY: el subconjunto devuelto es arbitrario`,
+    );
+  }
+  if (nd.length > 0) {
     return {
       ...base,
       verdict: 'UNCOMPARABLE',
-      nonDeterminism: opts.nonDeterminism,
-      diff: {
-        kind: 'non-deterministic',
-        message: `resultado no comparable: ${opts.nonDeterminism.join('; ')}`,
-      },
+      nonDeterminism: nd,
+      diff: { kind: 'non-deterministic', message: `resultado no comparable: ${nd.join('; ')}` },
     };
   }
 

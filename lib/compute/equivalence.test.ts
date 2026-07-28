@@ -288,3 +288,35 @@ describe('F3 · el veredicto reporta la CAUSA RAÍZ, no el síntoma', () => {
     expect(r.diff?.mismatchedCells).toBe(10);
   });
 });
+
+describe('F3 · problema 4·bis — TRUNCADO por el cap del CALLER (invisible en el SQL)', () => {
+  // Hallazgo en vivo (2026-07-28): `SELECT * FROM <vista>` con cap 100 devuelve cien
+  // filas cada vez, pero NO las mismas — la MISMA ruta ejecutada tres veces dio tres
+  // subconjuntos distintos. El cap no está en el SQL, así que `analyzeSql` es ciego:
+  // hay que declararlo.
+  const cien = (base: number) => Array.from({ length: 100 }, (_, i) => ({ id: base + i }));
+
+  it('dos lados truncados al cap SIN orden total → UNCOMPARABLE, no MISMATCH', () => {
+    const r = compareResults(T(['id'], cien(0)), T(['id'], cien(500)), { rowCap: 100 });
+    expect(r.verdict).toBe('UNCOMPARABLE');
+    expect(r.nonDeterminism?.[0]).toMatch(/truncado/);
+  });
+
+  it('CON orden total el truncado SÍ es determinista → se compara de verdad', () => {
+    const r = compareResults(T(['id'], cien(0)), T(['id'], cien(500)), {
+      rowCap: 100, orderSignificant: true,
+    });
+    expect(r.verdict).toBe('MISMATCH'); // distintos de verdad, y se dice
+  });
+
+  it('si NINGÚN lado llegó al cap, no hay truncado y se compara', () => {
+    const r = compareResults(T(['id'], [{ id: 1 }]), T(['id'], [{ id: 1 }]), { rowCap: 100 });
+    expect(r.verdict).toBe('MATCH');
+  });
+
+  it('sin declarar `rowCap` el comparador sigue siendo ciego (por eso hay que pasarlo)', () => {
+    // Documenta el contrato: es responsabilidad del caller declarar su cap.
+    const r = compareResults(T(['id'], cien(0)), T(['id'], cien(500)), {});
+    expect(r.verdict).toBe('MISMATCH');
+  });
+});
