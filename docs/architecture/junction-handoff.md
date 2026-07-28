@@ -1,127 +1,150 @@
-# HANDOFF — Junction (el Furnace de Carbon). Estado + cómo continuar (F3)
+# HANDOFF — Junction (el Furnace de Carbon). Estado + cómo continuar
 
-> **Lee esto primero.** Handoff completo (act. **2026-07-28**) para retomar el hilo al instante. Estamos construyendo **Junction** = la puerta única y agnóstica de motor de Carbon (el equivalente-Furnace de Foundry), creciendo de la facade que ya existe. **F1 y F2 están HECHOS (inertes).** El siguiente paso concreto está en §7.
-
----
-
-## 0 · TL;DR (dónde estamos)
-
-- **Misión:** Junction = **la facade EVOLUCIONADA** (`loadItemForConsumption`), NO un fichero nuevo que la envuelve. Una puerta, dos caras (read/write) + una 2ª entrada `runQuery` (live-SQL), motores plurales detrás de la cintura estrecha (catálogo Iceberg+Lakekeeper). Se extrapola a TODA la plataforma (sql-editor, pipelines, jupyter, dashboards), no solo al SQL Editor.
-- **F1 HECHO** (commit `599ae66`, desplegado, INERTE): Junction reubicado a su hogar `lib/compute/` + contrato `v1.2` (la firma de `runQuery` + `GovernanceContext` + ejes `Substrate`/`Engine`). Cero cambio de comportamiento.
-- **F2 HECHO** (2026-07-28, INERTE): substrato ⊥ motor cableado + `EngineAdapter`/`SqlEngineAdapter` + registry de motores. tsc 0 · 1030/1030 (seam) · 12/12 (registry). **Dos premisas del plan resultaron FALSAS al contrastarlas con el código y se corrigieron** — ver §4.
-- **F3 HECHO** (2026-07-28): el comparador puro `lib/compute/equivalence.ts` + las 25 sondas `feature-probes.ts` + la **cintura unificada** (`defaultIcebergNamespace()`, que cerró una divergencia VIVA) + el harness e2e `scripts/duckdb/f3-equivalence-harness.ts`. tsc 0 · **1117/1117**. Entregable: [junction-f3-equivalence.md](junction-f3-equivalence.md).
-- **ACCIÓN PENDIENTE DEL OWNER:** correr el harness (necesita `DUCK_JWT_SECRET`) → su salida es la línea `features: [...]` que se pega en `lib/compute/engines/duckdb.ts`. Hasta entonces la whitelist sigue vacía y `supportsFeatures` responde "no consta".
-- **SIGUIENTE = F4** (absorber el SQL Editor por `runQuery` — el primer consumidor de `SqlEngineAdapter` — y cerrar el bypass duck-direct en el MISMO PR). **← EMPEZAR AQUÍ el siguiente chat.**
-- **Todo lo que Junction consume (motores) ya está construido**: DuckDB (duck-server, vivo), el clasificador/write-target de F4.2, el control-plane de escritura. F2/runQuery lo ENVUELVEN, no lo reimplementan.
+> **Lee esto primero.** Handoff vivo, act. **2026-07-28**. Construimos **Junction**: la puerta única y agnóstica de motor de Carbon, creciendo de la facade que ya existía. **El eje READ está cerrado y sirviendo tráfico; el eje WRITE tiene su protocolo (JOP) escrito y probado en vivo, pero todavía no gobierna ninguna escritura.** El siguiente paso concreto está en §8.
 
 ---
 
-## 1 · Qué ES Junction (la definición exacta)
+## 0 · TL;DR — dónde estamos
 
-La puerta única donde cualquier superficie declara QUÉ quiere —un item que consumir, o una query que ejecutar— con un contexto de gobernanza, y recibe datos **sin saber qué motor ejecutó ni dónde viven los bytes**. Desacopla plan↔ejecución (arquetipo Furnace: 3 capas — plan unificado / abstracción de motor / selección automática). **NO es** el catálogo (Lakekeeper), **NO es** un motor (DuckDB/Karma/pyiceberg van detrás), **NO es** storage (R2). Doc canónico: **[junction.md](junction.md)**. Mapa de touch-points: **[junction-execution-map.md](junction-execution-map.md)**.
+| Fase | Estado |
+|---|---|
+| **F1** contrato v1.2 + hogar `lib/compute/` | ✅ desplegado, inerte |
+| **F2** substrato ⊥ motor + `EngineAdapter` | ✅ desplegado, inerte |
+| **F3** equivalence harness + cintura unificada | ✅ desplegado · whitelist DERIVADA de ejecución real |
+| **F4a** el SQL Editor pasa por la puerta | ✅ **sirviendo tráfico**; bypass duck-direct CERRADO |
+| **B1/B2** reparar el control-plane nativo | ✅ desplegado |
+| **Pérdida de datos del mirror** | ✅ cerrada (estaba ARMADA en prod) |
+| **JOP** los 4 verbos | ✅ escritos, probados en vivo — **pero no gobiernan aún** |
+| **F4b** el write bajo la puerta | ⛔ no empezado |
 
-**Los dos ficheros que SON Junction** (reubicados en F1 a `lib/compute/`):
-- `lib/compute/contract.ts` — LA PIEDRA (solo tipos, todo deriva de aquí). Contrato `v1.2`.
-- `lib/compute/junction.ts` — el COMPOSER PURO (`loadItemForConsumption` + `runQuery` stub). Cero motor propio; compone read-router/write-router/read-client/iceberg-native-write/freshness.
+`main` = `e62e0b3`, todo pusheado. Railway y Vercel al día.
 
 ---
 
-## 2 · El arco COMPLETO construido esta sesión (con commits, todos en `main`)
+## 1 · Qué ES Junction
 
-Contexto: veníamos migrando el SQL Editor a DuckDB y abriendo la escritura sobre el Warehouse; eso desembocó en Junction.
+La puerta única donde cualquier superficie declara QUÉ quiere —un item que consumir, o una query que ejecutar— con un contexto de gobernanza, y recibe datos **sin saber qué motor ejecutó ni dónde viven los bytes**. Desacopla plan↔ejecución (arquetipo Furnace). **NO es** el catálogo (Lakekeeper), **NO es** un motor (DuckDB/pyiceberg/Karma van detrás), **NO es** storage (R2).
 
-| Bloque | Commit(s) | Qué |
+**Los ficheros que SON Junction:**
+- `lib/compute/contract.ts` — LA PIEDRA (solo tipos; todo deriva de aquí). `v1.2`.
+- `lib/compute/junction.ts` — el COMPOSER. Dos entradas peer: `loadItemForConsumption` (items) y **`runQuery`** (live-SQL, **ya activa**).
+
+Docs: [junction.md](junction.md) (qué/por qué) · [junction-execution-map.md](junction-execution-map.md) (touch-points).
+
+---
+
+## 2 · El eje READ — cerrado
+
+**F4a**: la rama de motor del SQL Editor pasa por `runQuery`. Gate en vivo: `scripts/duckdb/f4a-door-parity.ts` corre el MISMO SQL por las dos rutas y las compara con el comparador de F3 → **12/12 paridad + 5/5 rechazos**, incluida una vista compleja de 17 columnas.
+
+**Lo que la puerta AÑADE y el bypass no tenía:** tenencia POR TABLA (una query cross-workspace se **rechaza**), rechazos tipados (`QueryRejectedError`) distintos del error del motor, y el stripping de columnas `__` detrás de la puerta.
+
+**⚠️ Lo que NO está bajo la puerta** (no lo des por hecho):
+- **`dashboards/query/route.ts:622`** — sigue **completamente fuera**, con su propio `jsonbCast` sobre PG. Es **F6**.
+- `studio.digest` (`digest-worker.ts:123`) — lector directo al router.
+- `duckColumns` (`sql-editor:688`) — llamada directa a duck-server para `DESCRIBE` (plano de catálogo, decidido).
+- `information_schema` — ejecuta en PG. Decidido: se queda.
+
+---
+
+## 3 · El eje WRITE — JOP, escrito y probado, pero inerte
+
+**Entregable del paradigma:** la decisión completa está en el resultado del workflow de diseño; el resumen operativo es éste.
+
+`JOP` = `open → apply → ratify → compensate`. Cinco invariantes:
+
+1. **Lakekeeper es la única autoridad sobre el HECHO.** El ledger PG nunca decide si un snapshot existe.
+2. **Postgres conserva la INTENCIÓN** (durable, pre-data-plane) **y una proyección sin autoridad.**
+3. **Ningún estado terminal se infiere del control-flow.**
+4. **`UNKNOWN` es de primera clase**, nunca terminal por defecto.
+5. **`apply()` PUBLICA** — no se promete aislamiento (ningún motor del stack sabe escribir Iceberg sin publicar).
+
+| Verbo | Dónde | Estado |
 |---|---|---|
-| **F3-RETIRO** (SQL Editor) | `3592f9f` | Borrado del shim PG (dialect.ts/translateQuery/baseCteString/jsonbCast + shadow.ts). **DuckDB = motor de lectura ÚNICO**. Nuevos `lib/warehouse/query/duck-plan.ts` (expande vistas a CTEs + EXPLAIN nativo) + `sql-parse.ts`. |
-| **F4 diseño + gates** | `84a551b` | [f4-governed-dml-approach.md](f4-governed-dml-approach.md) (approach DML gobernado). **F4.0** (`scripts/duckdb/f4-write-harness.ts`): DuckDB 1.5.4 commitea CTAS/INSERT/UPDATE/DELETE/MERGE contra Lakekeeper+R2 real ✅. **F4.0b** (`f4-cross-engine-delete-harness.ts`): pyiceberg resuelve los positional-deletes de DuckDB ✅. |
-| **F4.1** primitivas duck-server | `bd2db30`, `5857f65` | `execute_write` (rows_affected + ensure_namespace parent-first + retry OCC-409) + write-path en `/query`. E2E vivo ✅. |
-| **F4.2** deny-by-default de tenencia | `5f908fe`, `10110e6` | **Clasificador read/write ROBUSTO** `classify_statement` (comentarios anidados, `EXPLAIN (ANALYZE)`, CTEs) + enforcement `write_target` (deny-by-default). Red-team adversarial: **63 bypasses → 0**, regresión permanente `tests/test_redteam.py`. Validado en vivo ✅. |
-| **Junction entregable** | `84a551b`(doc), `e8245b2` | [junction.md](junction.md) + [junction-execution-map.md](junction-execution-map.md); `compute-integration.md` marcado SUPERSEDED. |
-| **Junction F1** | `599ae66` | Reubicación a `lib/compute/` + contrato `v1.2` (`runQuery` peer + `GovernanceContext` + `Substrate`/`Engine`). Inerte. |
+| `open` | el insert del ledger en `withNativeControlPlane` | ya existía |
+| `apply` | el closure `ingest` | ya existía |
+| **`ratify`** | `lib/compute/ratify.ts` | ✅ escrito · **probado en vivo** |
+| **`compensate`** | `lib/compute/compensate.ts` | ✅ escrito · probado en vivo |
 
-Verificación de todo: tsc 0 + vitest verdes en cada paso (duck-plan 14/14, duck-server 76/76 incl. red-team, lakehouse/query 72/72).
+**La regla que lo define:** `ratify` es el **ÚNICO** sitio autorizado a escribir `aborted`, porque es el único que puede **demostrarlo**. Cuatro veredictos: `committed` / `aborted` / `unverifiable` / `unknown`.
 
----
+**No se borra el ledger PG** (era el instinto, y es erróneo): es el **índice de procedencia POR FILA** del camino incremental (`deltaPredicate` filtra `transaction_id IN (…)` sobre `dataset_rows`; las tablas Iceberg no tienen columna de transacción) y sostiene **commits sin snapshot** (builds no-op).
 
-## 3 · El estado EXACTO ahora (F1 hecho, inerte)
-
-- **`lib/compute/contract.ts`** (`v1.2`): tiene `Intent='read'|'write'|'stream'` (SIN `'query'`), `DatasetHandle` (read/stream/aggregate/write/schemaOnly), `LoadItemForConsumption`, y lo NUEVO: `GovernanceContext`, `CatalogBinding`/`CatalogBindingEntry`, `QueryRequest`, `QueryResult`, `RunQuery`, `RunQueryOpts`, y los tipos `Substrate = 'pg'|'iceberg'` + `Engine = 'duckdb'|'karma'|'mlrunner'|'pg'` (añadidos, aún NO conectados al código — eso es F2).
-- **`lib/compute/junction.ts`**: `loadItemForConsumption` (real) + `runQuery` (stub que lanza `JunctionNotWiredError` — el dispatch por `EngineAdapter` es F2/F4). `DOOR_CONTRACT_VERSION='v1.2'`.
-- **Inconsistencia deliberada que F2 resuelve:** el tipo `Substrate` dice `'pg'`, pero el código existente (read-router/write-router `source`/`sink`) aún dice `'postgres'|'iceberg'`. F2 los conecta (rename `postgres`→`pg`).
-- **`runQuery`'s write-path ES la "capa Node de F4.2"** (el ejecutor DML gobernado) que originalmente salimos a construir — encontró su hogar elegante.
+**Tipos en dos ejes:** `Verb` (auditoría) × `Effect` (gates). `UPDATE/DELETE/MERGE → MUTATE` rompe la incrementalidad. La BD **ya admite** los cuatro tipos (§5).
 
 ---
 
-## 4 · F2 — ✅ HECHO (2026-07-28) + las 2 correcciones que salieron al implementarlo
+## 4 · Las incógnitas — cerradas y abiertas
 
-**Deliverable: [junction-f2-engine-adapter.md](junction-f2-engine-adapter.md)** (actualizado con §2·bis y §3·bis). F2 = capa-2 de Furnace (abstracción de motor).
+| # | Incógnita | Estado |
+|---|---|---|
+| 1 | «¿aterrizó la MÍA?» | ✅ **CERRADA.** El `txnId` del ledger **ES** el `operation_id` (durable, pre-data-plane, cero identificadores nuevos) → viaja a `snapshot_properties` del commit. Verificado en vivo: `landed=true` con **SU** snapshot. |
+| 2 | Node no puede preguntarle al catálogo | ✅ **CERRADA.** `POST /lakehouse/operation-status` + `lib/lakehouse/attribution-client.ts`. |
+| 3 | constraint de `dataset_transactions.status` | ✅ **CERRADA por medición directa** (§5). |
+| 4 | WAP con branches (`refs` en Lakekeeper) | 🔓 abierta — es **el norte**, no el plan |
+| 5 | `row_count` delta vs total | 🔓 abierta — inconsistente ya entre primitivas de ml-runner |
+| 6 | **`replace` destructivo** | 🔓 **abierta — el siguiente trabajo.** [junction-replace-lineage.md](junction-replace-lineage.md) |
 
-### Lo que se construyó
-- **F2.0** — `Substrate` cableado a `FreshnessVerdict.source` / `CommitResult.sink` / `DatasetRowSource.source` / `DatasetRowSink.sink`, rename `'postgres'`→`'pg'`.
-- **F2.1** — `lib/compute/engine-adapter.ts` (contrato base `EngineAdapter` + extensión `SqlEngineAdapter` + `isSqlEngine` + `EngineCapabilityError`/`EngineUnavailableError` + `bindingOverlaySchema`) y `lib/compute/engines/{duckdb,mlrunner,karma,pg}.ts` + `index.ts` (registry TOTAL `Record<Engine,…>`). `duckdb` es un wrapper REAL de `duck-client`; los otros tres declaran capacidades sin wrapper hueco.
-- **F2.2** — ambos routers estampan `engine` en el resuelto; `ReaderPort`/`WriterPort` ganan `engine?: Engine`.
-
-### ⚠️ Las 2 premisas que resultaron FALSAS (leer antes de fiarse de un plan futuro)
-1. **"Los 4 motores implementan `runQuery`"** → **NO.** `mlrunner` **no tiene endpoint SQL** (solo ops estructuradas `/lakehouse/{read,aggregate,ingest,…}`; no hay `/query`) y `pg` no es un servicio al que mandar SQL (es la query JSONB del propio caller — el shim que F3-RETIRO borró). Por eso `runQuery` es una **extensión** (`SqlEngineAdapter`), no un método del contrato base. Añadido un 3er eje: **`available` ⊥ capacidades** (Karma sabe SQL pero no está cableado) → `EngineCapabilityError` ("no sabe") vs `EngineUnavailableError` ("no está desplegado").
-2. **"Rename mecánico en ~6 ficheros, verificable por tsc"** → **NO.** Fueron **14 ficheros**, y **2 tsc no los detectaba** porque el valor se degrada a `string` en la frontera: `WarehouseTab.tsx:107` (habría degradado la UI a `'—'` **en silencio**; re-tipado a `Record<Substrate,string>` exhaustivo) y `app/api/dataspace/item/sample/route.ts:45` (el substrato **cruza el wire**). Lo que hizo el rename seguro: el valor **no se persiste en ningún sitio** (solo un log estructurado en `dataset-writer.ts:923`) → sin migración de datos ni ventana de skew.
-   **Lección:** "verificable por tsc" solo vale donde el valor viaja tipado; en UI/wire/logs hay que **re-tipar la frontera**.
-
-**Modelo:** substrato (`pg`|`iceberg` — dónde viven los bytes, lo resuelve el router) ⊥ motor (`mlrunner`|`duckdb`|`karma`|`pg` — quién computa). **La pluralidad vive en el substrato `iceberg`** (los 3 motores hablan Iceberg); PG es legacy en retiro. Hoy el motor es IMPLÍCITO (el closure `iceberg` de `run<T>` llama siempre a ml-runner); F2 lo hace explícito y plural.
-
-**El contrato implementado** (`lib/compute/engine-adapter.ts`): base `EngineAdapter { engine, capabilities() }` + extensión `SqlEngineAdapter { runQuery(QueryRequest) → QueryResult }` + `isSqlEngine()`. Adaptores en `lib/compute/engines/`: `duckdb` = wrapper REAL de `duck-client` (mapea `QueryRequest`→`DuckQueryOpts`, `DuckQueryResult`→`QueryResult` incl. el envelope de escritura de F4.1, deriva `ensureNamespace` del `writeTarget`); `mlrunner`/`pg`/`karma` = declaración honesta de capacidades **sin wrapper hueco** (su cara estructurada ya la consume el composer). Registry TOTAL en `lib/compute/engines/index.ts` (`getEngineAdapter` · `getSqlEngine` · `availableSqlEngines`).
-
-**DECISIONES CERRADAS (owner, 2026-07-10) — ambas respetadas:**
-1. ✅ **inert-first** — se estableció el contrato + registry + adaptores + campo `engine` en el resolved, SIN tocar los ~30 `run<T>` caller-closures. Primer consumidor = `runQuery` (F4).
-2. ✅ **rename `'postgres'`→`'pg'`** (14 ficheros, no 6 — ver arriba).
-
-**Después de F2:** **F3** (equivalence harness query-semántica — puebla `features`) → **F4** (absorber el SQL Editor: su `duckQuery` a pelo pasa por `runQuery` — el PRIMER consumidor de `SqlEngineAdapter`; cerrar el bypass duck-direct en el mismo PR; el write-path = el DML gobernado) → F5 (write bajo la puerta, retirar el throw PG) → F6 (dashboards/preview al mismo gateway).
+**Limitación real, no disimulada:** `table.upsert()` de pyiceberg **no acepta `snapshot_properties`**, así que el path `sync.incremental` queda **sin atribución**. El escritor lo DECLARA en el ledger (`metadata.attributable`) y `ratify` trata su ausencia como `unverifiable` — nunca como `aborted`.
 
 ---
 
-## 5 · Infra / motores / secretos (lo que hay que saber)
+## 5 · Hechos verificados del stack (no re-derivar)
 
-- **Cintura estrecha = catálogo/formato:** **Lakekeeper** (Iceberg REST `type=rest`), vivo en Railway; **R2** (Parquet). La fórmula FQN física sigue existiendo en dos lenguajes (`lib/warehouse/query/fqn.ts` ≡ `services/ml-runner/app/lakehouse/writer.py:416`), pero **F3.2 ya cerró el prerequisito**: el default de namespace es UNO (`defaultIcebergNamespace()`, que respeta `LAKEHOUSE_NAMESPACE` — antes el path DuckDB lo ignoraba y podía apuntar a otra tabla física) y `fqn-conformance.test.ts` falla en CI si TS y Python vuelven a divergir. ✅
-- **Motores:** **DuckDB** = `services/duck-server` (FastAPI, vivo en `duck-production-ef4a.up.railway.app`, DuckDB **1.5.4**, Arrow IPC, guard read-only, `allow_writes`+`write_target` reservados al stack) — el motor interactivo. **Karma** = repo APARTE `C:\Karma` (read nativo, Substrait) — futuro. **pyiceberg** = `services/ml-runner` (writer bulk + `/lakehouse/read`). **PG** = JSONB legacy en retiro.
-- **Credenciales:** vending `vended` de Lakekeeper→motor **ROTO sobre R2** (#792/lakekeeper#1630) → hoy **UNA god-key R2 estática compartida** por todos los workspaces (`ACCESS_DELEGATION_MODE 'none'`). La tenencia se enforcea aguas arriba (Node) + deny-by-default server-side (F4.2). Norte = remote-signing (`CredentialSlot` reservado, inerte).
-- **Secretos para correr harnesses:** `DUCK_SERVER_URL` + `DUCK_JWT_SECRET` los pasa el OWNER inline (NO están en `.env.local`). `ML_RUNNER_URL` + `ML_RUNNER_TOKEN` + `LAKEHOUSE_*` SÍ están en `.env.local`.
-- **Deploy:** `main` → Railway (duck-server) **y** Vercel (Next) auto-despliegan. tsc del proyecto es grande → usar `NODE_OPTIONS=--max-old-space-size=8192` (si no, OOM/exit 134).
-
----
-
-## 6 · Convenciones y ojos (no tropezar)
-
-- **Idioma: responder al owner en ESPAÑOL.**
-- **El working tree tiene WIP PRE-EXISTENTE del owner** (dashboard, pipelines/route, projects/route, sql-editor/execute/route(WIP), sign-in/sign-up, components/*, next.config, package.json). **NO commitear eso** — al commitear, añadir SOLO los ficheros propios explícitamente (`git add <lista>`, nunca `git add -A`).
-- **Harnesses de verificación** (patrón del proyecto: harness-first): `scripts/duckdb/f*.ts`. El owner los corre con su secret o me lo pasa.
-- **Pendientes de primera clase antes de servir escritura autoritativa:** (1) el **cierre del control-plane en el write de DuckDB** — el adapter commitea en el catálogo pero NO registra `dataset_transactions`/`row_count`/sync-log, así que el oráculo de frescura diría "no caught up" tras una escritura correcta y los lectores STRICT caerían a PG para siempre (anotado en `lib/compute/engines/duckdb.ts` y en el entregable F2 §2·ter); (2) el **reconcile-from-catalog daemon** (f4 §3.1, catálogo=verdad/PG=proyección, ratificado, NO construido); (3) rotar las llaves R2 filtradas. *(La unificación FQN ya NO está pendiente: la cerró F3.2.)*
-- **Disciplina docs+memoria:** cada iteración, barrer a estado vigente (INFRA.md = ancla infra). Docs SUPERSEDED marcados: `compute-integration.md` (framing viejo de gateway).
+- **Cintura** = Iceberg sobre R2, catálogo **Lakekeeper** (REST). El commit atómico es su CAS sobre `metadata.json`.
+- **`dataset_transactions`** (BD viva, medido): `status text DEFAULT 'open' CHECK (open|committed|aborted)` · `type text CHECK (SNAPSHOT|APPEND|UPDATE|DELETE)` → **el vocabulario completo YA vale; B6 no necesita migración.** ⚠️ **La tabla NO tiene `CREATE TABLE` en migraciones** (drift): existe en prod por historia, **un entorno nuevo no la tendría.**
+- **Tres tablas de ledger** unidas por la vista `dataset_transactions_all`: `dataset_transactions` (861 filas, el real), `sdk_dataset_transactions` (5, sin columna `type`), `pipeline_build_transactions` (8, `status DEFAULT 'committed'` → nace committed, sin ciclo de vida).
+- **Motores:** DuckDB (`duck-server`, vivo, whitelist de **25 features DERIVADA** de ejecución real) · pyiceberg (`ml-runner`, writer bulk) · Karma (inerte, falta `KARMA_SQL_URL`) · PG (legacy).
+- **`replace` = `drop_table` + create** (`writer.py:530`) ⇒ **sin historia, sin time-travel.** Ver §6.
+- **pyiceberg:** `append`/`overwrite`/`add_files` aceptan `snapshot_properties`; **`upsert` no**. **No** expone `rollback_to_snapshot` ni `set_current_snapshot` (solo tags/branches). Evolución de esquema **metadata-only** vía `update_schema()`.
+- **ml-runner NO tiene** endpoint SQL ni lectura por snapshot.
+- **Secretos:** `DUCK_SERVER_URL`/`DUCK_JWT_SECRET` los pasa el owner inline; `ML_RUNNER_*` y `LAKEHOUSE_*` están en `.env.local`. `ENABLE_ICEBERG_SYNC=true` en el servicio Railway **"Carbon Jobs"**.
+- **tsc del proyecto es grande** → `NODE_OPTIONS=--max-old-space-size=8192 npx tsc --noEmit`.
 
 ---
 
-> ### ✅ F4a HECHO (2026-07-28) — Junction YA NO ES INERTE
-> `runQuery` sirve el read path del SQL Editor y **el bypass duck-direct está cerrado**. Gate en vivo: `scripts/duckdb/f4a-door-parity.ts` → **11/11 paridad + 5/5 rechazos**. Entregable: [junction-f4-sql-editor.md](junction-f4-sql-editor.md).
->
-> **SIGUIENTE = F4b (write).** Sigue BLOQUEADA por un prerequisito duro: el adapter `duckdb` **no cierra el control-plane** (`dataset_transactions`/`row_count`/sync-log), así que un DML por la puerta dejaría el oráculo de frescura diciendo "no caught up" tras una escritura correcta → lectores STRICT a PG para siempre. Hay que exportar/adelgazar `withNativeControlPlane` (`iceberg-native-write.ts:156`) y cablear DuckDB como **4º data-plane** ([f4-governed-dml-approach.md](f4-governed-dml-approach.md) §2.3). Hoy `runQuery` rechaza todo DML con `write-not-enabled`, a propósito.
->
-> Lo de abajo es el contexto con el que se arrancó F4 (se conserva por su análisis de las 7 ramas, que sigue vigente).
+## 6 · Lo que se arregló por el camino (y por qué importa)
 
-## 7 · Contexto de arranque de F4 (histórico — F4a ya entregado)
+**🛑 Pérdida de datos del mirror PG→Iceberg — estaba ARMADA en producción.** `manual.table` escribe nativo (deja `dataset_rows` vacío) pero su route inserta **siempre** una fila en `pipeline_build_transactions`; el poller calculaba `is_native` mirando solo `dataset_transactions` ⇒ publishable ⇒ **overwrite de 0 filas sobre una tabla con datos**. Medido antes de tocar: **13 datasets expuestos** (hasta 112.650 filas), **cero daño**. Cerrado con **dos barreras independientes**: un guard anti-destrucción ciego a la procedencia + `is_native` por dataset. Diagnóstico reusable: `scripts/dataspaces/iceberg-mirror-exposure.ts`.
 
-**⭐ ENTREGABLE COMPLETO: [junction-f4-sql-editor.md](junction-f4-sql-editor.md) — LEER ANTES DE TOCAR CÓDIGO.** Corrige el encuadre heredado, que estaba mal dimensionado.
+**B1/B2 — el estado terminal ya no se infiere del control-flow.** Los pasos 3/4/5 de `withNativeControlPlane` no comprobaban `{error}` (supabase-js **no lanza**), y el `catch` marcaba `aborted` incluso con el snapshot ya commiteado. **`aborted` desapareció de la primitiva**: ninguna rama lo escribe. Censo previo: 0 estados imposibles.
 
-**El encuadre heredado ("su `duckQuery` a pelo pasa por `runQuery`") es engañoso.** La route son **1159 líneas** y eso es **una de SIETE ramas**: `external` (la BD del usuario, fuera de Junction) · `ALTER RENAME` · `CREATE/DROP VIEW` · `DESCRIBE` · `SHOW` (las cuatro = **CATÁLOGO**, y junction.md §0 dice que el catálogo NO es la puerta → **no deben ir por `runQuery`**) · `information_schema` (⚠️ **sigue ejecutando SQL en POSTGRES**, `:1052` — desmiente el "DuckDB = motor único" de los docs) · y por fin `buildDuckReadPlan`→`duckQuery` (`:1092`,`:1109`), **que es la única rama que absorbe `runQuery`**.
+**F3 — la cintura no era única.** `fqn.ts` ignoraba `LAKEHOUSE_NAMESPACE` que 11 sitios sí respetan ⇒ DuckDB y ml-runner podían apuntar a **tablas físicas distintas**. Cerrado + test de conformidad.
 
-**F4 se PARTE, y solo la primera mitad es desbloqueable:**
-- **F4a · READ (desbloqueada, ~80% del valor).** `runQuery` deja de lanzar; la route sustituye SOLO su rama 7; se cierra el bypass en el mismo PR.
-- **F4b · WRITE (BLOQUEADA).** Prerequisito duro: cablear DuckDB como 4º data-plane de `withNativeControlPlane` (§5 pendientes). Sin eso, **cualquier** escritura por la puerta produce deriva de frescura.
-
-**Los 4 huecos reales que F4a debe resolver** (detalle en el entregable §2): dos clasificadores read/write y el de Node es el débil · la tenencia se resuelve por USUARIO pero se firma por WORKSPACE (una query cross-workspace se firma con uno y lee ambos) · `QueryResult` no transporta `tablesResolved` ni el error estructurado del que dependen **los markers de Monaco** · el write bloqueado.
-
-**3 decisiones del owner pendientes** (entregable §4): destino de `information_schema` · rechazar o no el cruce de workspaces · si se entrega F4a sola.
-
-⚠️ **Coordinación:** `app/api/sql-editor/execute/route.ts` tiene **WIP del owner sin commitear** (derivación de tier en `CREATE VIEW`). No colisiona con la rama 7, pero hay que commitear o rebasar antes de editarlo.
-
-Estado de decisiones del owner (todas cerradas): runQuery peer · home `lib/compute/` · GovernanceContext objeto nuevo · Lakekeeper=verdad física · F2 inert-first · rename postgres→pg. Filosofía del owner: **limpieza y escalabilidad DESDE EL FUNDAMENTO; construir la pieza UNA vez y reutilizarla; elegancia = requisito.**
+**Lecciones que se repitieron y conviene no olvidar:**
+- **«Verificable por tsc» solo vale donde el valor viaja tipado.** En UI/wire/logs hay que re-tipar la frontera.
+- **El namespace no se asume, se resuelve** — mordió dos veces (F3.2 y el cliente de atribución).
+- **Probar en vivo encuentra lo que los mocks no**: 5 de los bugs de esta iteración salieron ejecutando, no testeando.
 
 ---
-*Handoff vivo. Ancla: junction.md (qué/por qué) · junction-execution-map.md (touch-points) · junction-f2-engine-adapter.md (F2) · f4-governed-dml-approach.md (DML) · sql-editor-duckdb-migration.md (DuckDB). Memoria: [[router-junction]], [[sql-editor-duckdb-migration]], [[duckdb-engine-decision]], [[warehouse-narrow-waist]].*
+
+## 7 · Convenciones (no tropezar)
+
+- **Responder al owner en ESPAÑOL.**
+- **El working tree tiene WIP del owner sin commitear** (derivación de `tier` en `CREATE VIEW` dentro de `app/api/sql-editor/execute/route.ts`, + frontend). **Nunca `git add -A`.** Si hay que commitear ese fichero, separar hunks por el discriminante `tier` y verificar **las dos direcciones** del diff.
+- **Harness-first**: cada fase tiene su harness en `scripts/`. Los que existen: `f4a-door-parity`, `f3-equivalence-harness`, `jop-e2e`, `jop-e2e-loop`, `iceberg-mirror-exposure`, `control-plane-consistency`.
+- **Validar sintaxis Python** (`ast.parse`) antes de commitear cambios en `services/`.
+- **Docs+memoria a estado vigente cada iteración.** Los rancios son la fuente de confusión #1.
+
+---
+
+## 8 · Cómo continuar — el siguiente trabajo
+
+### ⭐ Prioridad 1 · El `replace` destructivo
+**Entregable listo: [junction-replace-lineage.md](junction-replace-lineage.md).** Cada `replace` dropea la tabla ⇒ **sin time-travel, sin auditoría, sin compensación**, y es el mecanismo literal de que un `sync.full` «oblitere» un write de DuckDB. El motivo del drop (*«un cambio de esquema exige re-snapshot»*) es **falso en Iceberg**: la evolución de esquema es metadata-only.
+
+**Arrancar por el GATE R·0:** verificar si pyiceberg admite *delete + `add_files`* en una sola `Transaction`. Sin eso, el arreglo rompería la atomicidad. **3 decisiones del owner en §7 del entregable.**
+
+*El harness `jop-e2e-loop.ts` ya está escrito y hoy afirma el comportamiento destructivo — **invertir sus aserciones ES la prueba del arreglo**.*
+
+### Prioridad 2 · Que JOP gobierne de verdad
+Los 4 verbos existen y funcionan, **pero nadie los invoca**. Falta: enganchar `ratify` a un scheduler (la cola `open` está a 0, así que nace limpia) y migrar los 36 escritores. Ahí «todas las escrituras pasan por Junction» deja de ser propiedad del diseño y pasa a serlo del código.
+
+### Prioridad 3 · F4b (write por `runQuery`)
+Hoy `runQuery` rechaza todo DML con `write-not-enabled`, a propósito. Prerequisito: el adapter `duckdb` **no cierra el control-plane** — ver el aviso en `lib/compute/engines/duckdb.ts`, cuyo razonamiento se corrigió (el oráculo **no cambia** tras un write de DuckDB; el peor modo de fallo es que un `sync.full` posterior lo **oblitere**).
+
+### Después
+F6 (dashboards al mismo gateway) · unificar las 3 tablas de ledger · WAP con branches (el norte).
+
+---
+*Handoff vivo. Ancla: [junction.md](junction.md) · [junction-execution-map.md](junction-execution-map.md) · [junction-f2-engine-adapter.md](junction-f2-engine-adapter.md) · [junction-f3-equivalence.md](junction-f3-equivalence.md) · [junction-f4-sql-editor.md](junction-f4-sql-editor.md) · [junction-b1b2-control-plane-repair.md](junction-b1b2-control-plane-repair.md) · [junction-replace-lineage.md](junction-replace-lineage.md). Memoria: [[router-junction]].*
