@@ -137,11 +137,43 @@ Distinguir «falló seguro» de «no se sabe» exige señales del motor que hoy 
 
 ---
 
-## 7 · Decisiones a ratificar
+## 7 · Decisiones — ✅ RATIFICADAS Y EJECUTADAS (2026-07-28)
 
-1. **¿`open` como «no lo sé», o un estado `unknown` explícito?** *Recomendado: `open`* — cero migración, ya está fuera de los filtros correctos, y ya se monitoriza. Coste: se mezcla con las txns legítimamente en vuelo, así que la alerta debe distinguirlas por edad.
-2. **Un fallo en el paso 4 (`sync_log`), ¿devuelve éxito o lanza?** *Recomendado: lanzar* — el snapshot existe pero el sistema no puede verlo; devolver éxito propagaría una mentira de frescura. Coste: el llamante ve un fallo sobre datos que sí están.
-3. **¿Se corre el detector (B·4) contra producción antes o después del arreglo?** *Recomendado: antes* — si ya hay estados imposibles, el arreglo los congela y conviene saber cuántos son.
+1. ✅ **`open` como «no lo sé»** (sin estado nuevo, sin migración).
+2. ✅ **Un fallo del paso 4 (`sync_log`) LANZA.**
+3. ✅ **El detector se corrió ANTES.**
+
+---
+
+## 8 · Resultado
+
+### El censo previo (`scripts/dataspaces/control-plane-consistency.ts`, BD real)
+
+861 txns · 113 filas de `sync_log`:
+
+| Comprobación | Resultado |
+|---|---|
+| ① txns `aborted` con `sync_log succeeded` | **0** |
+| ② txns nativas `committed` sin `sync_log` | **0** (de 15 nativas) |
+| ③ txns `open` rancias | **0** |
+| ④ `sync_log` con txn inexistente | 28 *(esperable: son de las otras dos tablas de ledger)* |
+
+**El arreglo no congela nada** — solo impide que se produzcan. Y el **ruido de base de `open` es CERO**, así que la señal nueva nace limpia: a partir de aquí, toda txn `open` rancia es accionable.
+
+### Lo implementado
+
+- **`aborted` desapareció de la primitiva.** No es que se evite en algún camino: es que **ninguno** lo escribe, porque la función nunca está en posición de demostrar que nada aterrizó. El barrido de tests falla cada paso uno a uno y comprueba justo eso.
+- `recordSchemaVersion` aislado en su propio `try/catch` — era el lanzador que producía B2.
+- Los tres pasos comprueban `{ error }`, con la política de §4.3.
+- `ControlPlaneUnrecordedError`: dice que **los datos ya están** y que **no se reintente a ciegas**.
+- Log de **incidente** distinguible por paso, no un `warn` más.
+- Dos docblocks que habían quedado mintiendo, corregidos.
+
+**Verificación:** tsc 0 · 179/179 · 8 tests nuevos del invariante · censo contra la BD real.
+
+### Lo que este arreglo deja listo para JOP
+
+El invariante de §3 **es** el invariante 3 de JOP («ningún estado terminal se infiere del control-flow»), y `open` **es** su `UNKNOWN`. Cuando JOP añada `ratify` —preguntarle al catálogo qué pasó de verdad— tendrá dónde engancharse: las txns `open` son exactamente su cola de trabajo.
 
 ---
 *Entregable de iteración. Repara la primitiva sobre la que JOP se construirá. Cruza con: [junction.md](junction.md) · [junction-f2-engine-adapter.md](junction-f2-engine-adapter.md) §2·ter · [f4-governed-dml-approach.md](f4-governed-dml-approach.md).*
