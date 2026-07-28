@@ -10,7 +10,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { requirePermission, requireDataset } from '@/lib/graphs/auth';
-import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
+import { loadItemForConsumption } from '@/lib/compute/junction';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 

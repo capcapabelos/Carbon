@@ -22,8 +22,8 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import type { PoolClient } from 'pg';
-import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
-import type { ItemRef, ItemSchemaColumn, Row, WriteMode } from '@/lib/lakehouse/consumption-contract';
+import { loadItemForConsumption } from '@/lib/compute/junction';
+import type { ItemRef, ItemSchemaColumn, Row, WriteMode } from '@/lib/compute/contract';
 
 /** Cap interino de filas para el read en memoria del compute. Configurable; un
  *  output por encima lanza (Karma streamea de verdad). */

@@ -17,7 +17,7 @@
 //
 
 import { createClient } from '@supabase/supabase-js';
-import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
+import { loadItemForConsumption } from '@/lib/compute/junction';
 import { RESERVED_ROW_INDEX, RESERVED_ROW_ID } from '@/lib/types/iceberg-types';
 
 const supabaseAdmin = createClient(

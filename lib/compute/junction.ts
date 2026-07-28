@@ -1,4 +1,4 @@
-// lib/lakehouse/item-consumption.ts
+// lib/compute/junction.ts
 // ============================================================================
 // 🪨 Paso 2 — `loadItemForConsumption`: la implementación de LA PUERTA.
 // ============================================================================
@@ -41,20 +41,20 @@
 
 import supabaseAdmin from '@/lib/db/client';
 import { tierOrNull } from '@/lib/datasets/tier';
-import { resolveDatasetRowSource } from './read-router';
-import { resolveDatasetRowSink } from './write-router';
-import { icebergIdentityReady } from './freshness';
+import { resolveDatasetRowSource } from '../lakehouse/read-router';
+import { resolveDatasetRowSink } from '../lakehouse/write-router';
+import { icebergIdentityReady } from '../lakehouse/freshness';
 import {
   readDatasetPage,
   readDatasetFromIcebergStream,
   aggregateDistinctValues,
   type IcebergFilter,
-} from './read-client';
+} from '../lakehouse/read-client';
 import {
   writeIcebergNativeSnapshot,
   writeIcebergNativeFromParquet,
   type NativeWriteColumns,
-} from './iceberg-native-write';
+} from '../lakehouse/iceberg-native-write';
 import type {
   ItemRef,
   Intent,
@@ -76,7 +76,8 @@ import type {
   WriteRequest,
   CommitResult,
   ContractVersion,
-} from './consumption-contract';
+  RunQuery,
+} from './contract';
 
 /** Cap de seguridad del fallback PG cuando queda un post-filtro/aggregate en JS (los
  *  substrings por columna se empujan a PG; el resto se filtra/cuenta en JS acotado a
@@ -87,9 +88,9 @@ const PG_STREAM_PAGE = 1_000;
 
 const DEFAULT_NAMESPACE = process.env.LAKEHOUSE_NAMESPACE || 'datasets';
 
-/** Versión del contrato de la puerta (congelado — A2). Espeja el tipo
- *  `ContractVersion`; todo cambio de forma del `ItemRef`/`DatasetHandle` la sube. */
-export const DOOR_CONTRACT_VERSION: ContractVersion = 'v1.1';
+/** Versión del contrato de la puerta (Junction). Espeja el tipo `ContractVersion`;
+ *  todo cambio de FORMA de la puerta la sube. `v1.2` = + la 2ª entrada `runQuery`. */
+export const DOOR_CONTRACT_VERSION: ContractVersion = 'v1.2';
 
 // ── Resolución de identidad LÓGICA → dataset + descriptor base ──────────────────
 interface ResolvedItem {
@@ -666,3 +667,35 @@ export async function loadItemForConsumption(
       : null;
   return buildHandle(item, opts, principal, intent, overlay, ref.branchId);
 }
+
+// ── LA 2ª ENTRADA · runQuery (live-SQL) — peer de loadItemForConsumption ─────────
+// Junction gana una segunda cara para el SQL de usuario (sql-editor, dashboards,
+// jupyter). Ver docs/architecture/junction.md §2 + junction-execution-map.md.
+
+/** Se lanza cuando una superficie de Junction aún no está cableada a un motor. */
+export class JunctionNotWiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'JunctionNotWiredError';
+  }
+}
+
+/**
+ * `runQuery` — la 2ª entrada de Junction, PEER de `loadItemForConsumption`, para
+ * live-SQL. Toma SQL crudo y (cuando esté cableada) clasifica read/write con el
+ * clasificador de F4.2, resuelve el `CatalogBinding` de las N tablas referenciadas
+ * con gobernanza POR TABLA, arma el `GovernanceContext`, selecciona motor y despacha
+ * por el `EngineAdapter` (con el backstop `writeTarget` para el deny-by-default).
+ * Su write-path ES la capa Node de F4.2 (el ejecutor DML gobernado).
+ *
+ * F1 (2026-07-10): fija la FIRMA y el contrato (`consumption`→`contract.ts` v1.2),
+ * INERTE — nada la llama todavía. El dispatch por `EngineAdapter` + la resolución
+ * del binding + el clasificador Node se cablean en F2/F4. NO reimplementa: reusará
+ * `resolveIdentity`/`icebergFreshness` de este mismo composer y `duck-plan`/`fqn`.
+ */
+export const runQuery: RunQuery = async (_sql, _principal, _opts) => {
+  throw new JunctionNotWiredError(
+    'runQuery: contrato establecido (F1, inerte); el dispatch por EngineAdapter llega en F2 ' +
+      '(ver docs/architecture/junction-execution-map.md §G).',
+  );
+};

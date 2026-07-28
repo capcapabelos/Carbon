@@ -24,7 +24,7 @@ import supabaseAdmin from '@/lib/db/client';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { generatePrimaryKey } from '@/lib/utils/primary-key';
-import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
+import { loadItemForConsumption } from '@/lib/compute/junction';
 import { RESERVED_ROW_INDEX, RESERVED_ROW_ID } from '@/lib/types/iceberg-types';
 
 // ============================================================================

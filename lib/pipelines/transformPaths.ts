@@ -36,7 +36,7 @@ import { resolvePipelineSource } from './source-resolver';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 import { lockDatasetForWrite, lockDatasetsForWrite } from './dataset-build-lock';
 import { writeOutputToTrident } from './native-output-write';
-import { mergeUpstreamProvenance } from '@/lib/lakehouse/item-consumption';
+import { mergeUpstreamProvenance } from '@/lib/compute/junction';
 import type { ReadMode } from './readMode';
 import { planArtifactBuild, watermarkLowerBound, windowAllowsDelta } from './incremental';
 import type { WidgetState } from './transformSpecs';

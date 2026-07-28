@@ -12,7 +12,7 @@
 import supabaseAdmin from '../../lib/db/client';
 import { workerDb } from '../../lib/db/worker-pool';
 import { createDatasetArtifact } from '../../lib/workers/pipelines/dataset-output-materialiser';
-import { loadItemForConsumption, mergeUpstreamProvenance } from '../../lib/lakehouse/item-consumption';
+import { loadItemForConsumption, mergeUpstreamProvenance } from '../../lib/compute/junction';
 
 const ok = (m: string) => console.log(`\x1b[32m  ✓ ${m}\x1b[0m`);
 const step = (m: string) => console.log(`\n\x1b[36m== ${m}\x1b[0m`);

@@ -10,11 +10,11 @@
 
 **Junction es la puerta única y agnóstica de motor de Carbon: el punto donde cualquier superficie declara QUÉ quiere —un item que consumir, o una query que ejecutar— con un contexto de gobernanza, y recibe datos, sin conocer NUNCA qué motor ejecutó ni dónde viven los bytes.** Su responsabilidad única es **desacoplar plan ↔ ejecución**: resolver identidad → puntero → modo → frescura → gobernanza contra el catálogo, **seleccionar** qué motor plural ejecuta (DuckDB / Karma / pyiceberg / PG), despachar, y unificar el resultado en una frontera de salida estable. Es el equivalente-Furnace de Foundry.
 
-**Junction NO es un fichero nuevo que envuelve lo que hay. Junction ES la semilla que ya existe, evolucionada.** Hoy vive en dos ficheros complementarios:
-- **`lib/lakehouse/consumption-contract.ts`** — LA PIEDRA: **solo tipos, cero runtime**; "todo lo demás DERIVA de este contrato" (`:19-22`). Fija `ItemRef`, `Intent`, `DatasetHandle`, `WriteRequest`, `CommitResult`, `FreshnessVerdict`, la versión `v1.1`.
-- **`lib/lakehouse/item-consumption.ts`** — el COMPOSER PURO: "cero motor nuevo" (`:4-16`), compone read-router + write-router + read-client + iceberg-native-write + freshness. La entrada única es `loadItemForConsumption(ref, intent, principal, opts)` (`:655-668`; firma-tipo `LoadItemForConsumption` en contract `:309-314`).
+**Junction NO es un fichero nuevo que envuelve lo que hay. Junction ES la semilla que ya existe, evolucionada.** Vive (F1, 2026-07-10 — reubicado a su hogar canónico `lib/compute/`) en dos ficheros complementarios:
+- **`lib/compute/contract.ts`** — LA PIEDRA: **solo tipos, cero runtime**; "todo lo demás DERIVA de este contrato". Fija `ItemRef`, `Intent`, `DatasetHandle`, `WriteRequest`, `CommitResult`, `FreshnessVerdict`, y (v1.2) `GovernanceContext`/`CatalogBinding`/`QueryRequest`/`RunQuery` + los ejes `Substrate`/`Engine`.
+- **`lib/compute/junction.ts`** — el COMPOSER PURO: "cero motor nuevo", compone read-router + write-router + read-client + iceberg-native-write + freshness. Dos entradas peer: `loadItemForConsumption(ref, intent, principal, opts)` (items) y `runQuery(sql, principal, opts)` (live-SQL — F1 fija la firma, inerte hasta F2).
 
-`lib/compute/gateway.ts` **no existe** (verificado). Formalizar Junction = **hacer crecer esta puerta** (§8), y —si se quiere el nombre canónico— **reubicar** el contrato+composer bajo `lib/compute/` como su hogar. Hay **exactamente una puerta**; nunca un router delante de otro router.
+Formalizar Junction fue **hacer crecer esta puerta** (§8, F1 hecho: reubicación + contrato v1.2), **no** crear un `lib/compute/gateway.ts` que la envuelva. Hay **exactamente una puerta**; nunca un router delante de otro router.
 
 ### Qué NO es (la regla de frontera: CATÁLOGO ≠ GATEWAY ≠ MOTOR)
 
@@ -211,7 +211,7 @@ La pieza compartida = **el contrato `DatasetHandle` + la puerta `loadItemForCons
 
 ## 11 · Decisiones abiertas
 
-1. **Home canónico:** ¿reubicar contrato+composer a `lib/compute/` (nombre Junction) o dejarlos en `lib/lakehouse/` y renombrar el concepto? (Es cosmético; lo esencial = UNA puerta.)
+1. ✅ **Home canónico — RESUELTO (F1, 2026-07-10):** `lib/compute/contract.ts` + `lib/compute/junction.ts` (reubicados desde `lib/lakehouse/`, 23 sitios de import actualizados, tsc 0). `runQuery` peer + `GovernanceContext` (objeto nuevo) confirmados por el owner.
 2. **Vending / credencial per-workspace:** `vended` roto sobre R2 (lakekeeper#1630) → god-key estática compartida hoy. `CredentialSlot` remote-signing reservado pero inerte. Prerequisito duro del aislamiento de tenants en storage.
 3. **Granularidad del capability-check:** lista blanca de features SQL por motor (determinista) vs intentar-y-medir en shadow. Recomendado: lista blanca + shadow como red.
 4. **Gobernanza en el wire:** tenancy como filtro de contexto de catálogo (resolver-scoped, hoy) vs credential vending con scope por tabla (estilo UC). El 2º es más SOTA pero exige el catálogo REST maduro.

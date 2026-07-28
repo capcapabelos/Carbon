@@ -26,10 +26,10 @@ import { createDatasetArtifact } from '../../lib/workers/pipelines/dataset-outpu
 import { writeOutputToTrident, buildAppendNewFilter, writeRowsToTrident } from '../../lib/pipelines/native-output-write';
 import { deltaPredicate } from '../../lib/pipelines/incremental';
 import { SOURCE_ROW_KEY } from '../../lib/ml/inference/predictionOutput';
-import { loadItemForConsumption } from '../../lib/lakehouse/item-consumption';
+import { loadItemForConsumption } from '../../lib/compute/junction';
 import { resolveDatasetRowSink } from '../../lib/lakehouse/write-router';
 import { icebergFreshness } from '../../lib/lakehouse/freshness';
-import type { ItemSchemaColumn } from '../../lib/lakehouse/consumption-contract';
+import type { ItemSchemaColumn } from '../../lib/compute/contract';
 
 const ok = (m: string) => console.log(`\x1b[32m  ✓ ${m}\x1b[0m`);
 const step = (m: string) => console.log(`\n\x1b[36m== ${m}\x1b[0m`);

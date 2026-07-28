@@ -34,7 +34,7 @@ import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
 import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
-import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
+import { loadItemForConsumption } from '@/lib/compute/junction';
 import { resolveSqlSource, hydratedFrom } from '@/lib/lakehouse/sql-source-hydration';
 import { qualifiedName } from '@/lib/warehouse/qualified-name';
 

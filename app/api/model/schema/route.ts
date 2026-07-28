@@ -33,8 +33,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
-import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
-import type { DatasetHandle } from '@/lib/lakehouse/consumption-contract';
+import { loadItemForConsumption } from '@/lib/compute/junction';
+import type { DatasetHandle } from '@/lib/compute/contract';
 
 // ─────────────────────────────────────────────────────────────────
 // Types

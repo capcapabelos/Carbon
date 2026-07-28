@@ -18,7 +18,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
+import { loadItemForConsumption } from '@/lib/compute/junction';
 import { workerLogger } from '@/lib/logger';
 
 const LOG = '[pipeline.source]';

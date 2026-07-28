@@ -37,7 +37,7 @@ import {
   KEEP_NON_INTERMEDIATE_DATASETS_OR,
 } from '@/lib/datasets/intermediate';
 import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
-import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
+import { loadItemForConsumption } from '@/lib/compute/junction';
 import { RESERVED_ROW_INDEX, RESERVED_ROW_ID, RESERVED_CREATED_AT } from '@/lib/types/iceberg-types';
 import { datasetCoordinate, qualifiedName } from '@/lib/warehouse/qualified-name';
 

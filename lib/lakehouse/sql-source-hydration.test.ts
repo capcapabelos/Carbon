@@ -2,11 +2,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // The helper resolves through the facade; mock it so the unit test needs no infra.
-vi.mock('@/lib/lakehouse/item-consumption', () => ({
+vi.mock('@/lib/compute/junction', () => ({
   loadItemForConsumption: vi.fn(),
 }));
 
-import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
+import { loadItemForConsumption } from '@/lib/compute/junction';
 import { resolveSqlSource, hydratedFrom } from './sql-source-hydration';
 
 const mockLoad = loadItemForConsumption as unknown as ReturnType<typeof vi.fn>;

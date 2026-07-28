@@ -17,7 +17,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import type { WarehouseCoordinate } from '@/lib/warehouse/qualified-name';
-import type { ItemSchemaColumn, DatasetTier } from '@/lib/lakehouse/consumption-contract';
+import type { ItemSchemaColumn, DatasetTier } from '@/lib/compute/contract';
 
 /** Versión del modelo de objetos del Warehouse. Sube al cambiar la forma de un
  *  átomo (añadir/retirar un átomo o un campo canónico). */

@@ -14,7 +14,7 @@ import { tmpdir } from 'os';
 import type { HydrationScope } from './query-types';
 import { isSafeColumn } from './pg-edge-resolver';
 import { buildNodeId } from './query-types';
-import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
+import { loadItemForConsumption } from '@/lib/compute/junction';
 import type { IcebergFilter } from '@/lib/lakehouse/read-client';
 import { RESERVED_ROW_INDEX, RESERVED_ROW_ID, RESERVED_CREATED_AT } from '@/lib/types/iceberg-types';
 

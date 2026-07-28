@@ -33,8 +33,8 @@ import { sdkError } from '@/lib/sdk/error';
 import { withSdkInstrumentation, setSdkRequestScope } from '@/lib/sdk/instrumentation';
 import { resolveDatasetForKernel } from '@/lib/sdk/resolveDatasetForKernel';
 import type { DatasetRow, DatasetRowsResponse } from '@/lib/sdk/types';
-import { loadItemForConsumption, BranchNotReadableError } from '@/lib/lakehouse/item-consumption';
-import type { Row } from '@/lib/lakehouse/consumption-contract';
+import { loadItemForConsumption, BranchNotReadableError } from '@/lib/compute/junction';
+import type { Row } from '@/lib/compute/contract';
 
 const DEFAULT_LIMIT = 10_000;
 const MAX_LIMIT = 100_000;

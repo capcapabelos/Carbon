@@ -25,7 +25,7 @@
 // inline porque estos readers ya agregan/paginan en memoria).
 // ═══════════════════════════════════════════════════════════════════
 
-import { loadItemForConsumption } from '@/lib/lakehouse/item-consumption';
+import { loadItemForConsumption } from '@/lib/compute/junction';
 
 /** Cap de filas para el hydrate inline — un dataset nativo por encima de esto no
  *  se materializa (riesgo de memoria al serializar a un solo param jsonb). Es el

@@ -98,10 +98,12 @@ El enum `'postgres'|'iceberg'` mezcla *dónde viven los bytes* (substrato) con *
 7. **F5 · WRITE bajo la puerta** (§E) — retirar el throw PG progresivamente.
 8. **F6 · dashboards + preview** al mismo gateway.
 
-**Decisiones:**
-- ✅ **Forma del `query`: `runQuery` PEER** (no `handle.query()`) — decidido por la discusión multi-tabla / gobernanza-por-tabla / EngineAdapter (2026-07-10). `Intent` no gana `'query'`; se deriva del clasificador. Su write-path = la capa Node de F4.2.
-- **Home canónico** (abierta, cosmética): ¿reubicar `consumption-contract.ts`+`item-consumption.ts` a `lib/compute/` (nombre Junction) o dejarlos en `lib/lakehouse/`? UNA puerta es lo esencial.
-- **`GovernanceContext`** (abierta): ¿objeto nuevo que agrega los slots, o se extiende `Principal`? Recomendado: objeto nuevo = frontera más limpia.
+**Decisiones (todas CERRADAS por el owner, 2026-07-10):**
+- ✅ **Forma del `query`: `runQuery` PEER** (no `handle.query()`) — multi-tabla / gobernanza-por-tabla / EngineAdapter. `Intent` no gana `'query'`; se deriva del clasificador. Su write-path = la capa Node de F4.2.
+- ✅ **Home: `lib/compute/`** — `contract.ts` + `junction.ts` (reubicados desde `lib/lakehouse/`).
+- ✅ **`GovernanceContext`: objeto nuevo** (frontera más limpia).
+
+**Estado F1 (2026-07-10, HECHO — inerte):** F1a reubicación (`lib/lakehouse/consumption-contract.ts`→`lib/compute/contract.ts`; `item-consumption.ts`→`lib/compute/junction.ts`; 23 imports; tsc 0). F1b contrato v1.2 (`GovernanceContext`, `CatalogBinding`, `QueryRequest`, `QueryResult`, `Substrate`, `Engine`, `RunQuery` + `runQuery` stub inerte `JunctionNotWiredError`; bump v1.1→v1.2). tsc 0 + 72/72 tests. **SIGUIENTE = F2** (substrato⊥motor + `EngineAdapter`; §C).
 
 ---
 *Doc vivo. Deriva de junction.md + un sweep determinista de touch-points (loadItemForConsumption, resolveDatasetRowSink/Source, el enum substrato/motor, ContractVersion) y de referencias legacy en docs. Antes de F1: cerrar las 3 decisiones de §G.*

@@ -1,4 +1,4 @@
-// lib/lakehouse/consumption-contract.ts
+// lib/compute/contract.ts
 // ============================================================================
 // 🪨 LA PIEDRA — el contrato de consumo del dataspace (la fuente de verdad).
 // ============================================================================
@@ -28,20 +28,21 @@
 // ============================================================================
 
 // ── Vocabularios reusados del substrato (re-export para import único) ──────────
-export type { FilterOp, IcebergFilter, DistinctValue } from './read-client';
-export type { Freshness } from './port-registry';
+export type { FilterOp, IcebergFilter, DistinctValue } from '../lakehouse/read-client';
+export type { Freshness } from '../lakehouse/port-registry';
 export type { DatasetTier } from '@/lib/datasets/tier';
 
-import type { IcebergFilter, DistinctValue } from './read-client';
-import type { Freshness } from './port-registry';
+import type { IcebergFilter, DistinctValue } from '../lakehouse/read-client';
+import type { Freshness } from '../lakehouse/port-registry';
 import type { DatasetTier } from '@/lib/datasets/tier';
 
 // ── Versión del contrato de la puerta (congelado — A2) ──────────────────────────
-/** La versión del contrato de consumo (la puerta). Congelada en `v1.1`: branchId
- *  (Lazy-COW) + paginación posicional. Todo cambio de FORMA del `ItemRef` /
- *  `DatasetHandle` sube esta versión. Ancla runtime: `DOOR_CONTRACT_VERSION` en
- *  `item-consumption.ts`. Ver docs/architecture/warehouse-compact-unit.md (A2). */
-export type ContractVersion = 'v1.1';
+/** La versión del contrato de la puerta (Junction). `v1.2`: añade la 2ª entrada
+ *  `runQuery` (live-SQL) + `GovernanceContext` + los ejes `Substrate`/`Engine`
+ *  (sobre `v1.1` = branchId Lazy-COW + paginación posicional). Todo cambio de FORMA
+ *  de la puerta sube esta versión. Ancla runtime: `DOOR_CONTRACT_VERSION` en
+ *  `lib/compute/junction.ts`. Ver docs/architecture/junction.md. */
+export type ContractVersion = 'v1.2';
 
 // ── Fila / valor ──────────────────────────────────────────────────────────────
 /** Una fila de negocio (identidad reservada __row_index/__row_id ya estampada por
@@ -312,3 +313,96 @@ export type LoadItemForConsumption = (
   principal: Principal,
   opts?: LoadOpts,
 ) => Promise<DatasetHandle>;
+
+// ════════════════════════════════════════════════════════════════════════════
+// JUNCTION v1.2 — la 2ª entrada `runQuery` (live-SQL) + los ejes substrato/motor
+// ════════════════════════════════════════════════════════════════════════════
+// Junction = la facade EVOLUCIONADA (docs/architecture/junction.md). La puerta gana
+// una SEGUNDA forma de entrada, `runQuery`, para el SQL de usuario (sql-editor,
+// dashboards, jupyter): una query toca N tablas sin un `ItemRef` primario, así que
+// es PEER de `loadItemForConsumption`, NO un método del `DatasetHandle`
+// item-céntrico (que fugaría la gobernanza de las demás tablas). Ambas comparten el
+// core (resolución + gobernanza + selección de motor). `Intent` NO gana `'query'`:
+// una query ES read o write, DERIVADO del clasificador (F4.2 `classify_statement`).
+
+/** Dónde viven los bytes (formato/substrato) — ORTOGONAL al motor. El enum legacy
+ *  `'postgres'|'iceberg'` (FreshnessVerdict.source / CommitResult.sink) MEZCLA hoy
+ *  substrato y ejecutor; F2 separa esos sitios migrándolos a estos dos ejes. */
+export type Substrate = 'pg' | 'iceberg';
+/** Quién computa — el eje MOTOR (F2 lo cablea en read-router/write-router). */
+export type Engine = 'duckdb' | 'karma' | 'mlrunner' | 'pg';
+
+/** Contexto de gobernanza UNIFICADO: el objeto único que cruza la puerta y llega
+ *  CERRADO a cada motor (que queda ciego). Agrega lo hoy disperso — `Principal` +
+ *  frescura + procedencia + credencial + tier + write-target. Ver junction.md §5. */
+export interface GovernanceContext {
+  principal: Principal;
+  freshness?: FreshnessVerdict;
+  provenance?: ProvenanceBlock;
+  credential?: CredentialSlot;
+  tier?: DatasetTier | null;
+  /** Destino de escritura AUTORIZADO fuera-de-banda (deny-by-default de tenencia,
+   *  F4.2) — el motor solo puede escribir esta tabla. */
+  writeTarget?: string;
+}
+
+/** Una tabla referenciada por una query, resuelta a su coordenada física + su
+ *  veredicto de frescura. Que CADA tabla lleve el suyo es lo que hace `runQuery`
+ *  gobernable POR TABLA (la query se autoriza sii TODAS lo están). */
+export interface CatalogBindingEntry {
+  /** El token tal como aparece en el SQL del usuario. */
+  token: string;
+  /** FQN física: `lake."<ns>"."ds_<id>"`. */
+  fqn: string;
+  datasetId: string;
+  schema?: ItemSchemaColumn[];
+  freshness?: FreshnessVerdict;
+}
+export interface CatalogBinding {
+  entries: CatalogBindingEntry[];
+  substrate: Substrate;
+}
+
+/** La query como ENVELOPE TIPADO (NO Substrait — la capa-1 como PATRÓN, no un IR
+ *  serializado; junction.md §10). Es la forma que Junction pasa al `EngineAdapter`
+ *  tras resolver el binding + la gobernanza. */
+export interface QueryRequest {
+  sql: string;
+  catalog: CatalogBinding;
+  session: GovernanceContext;
+  /** read | write, derivado del clasificador (no un `Intent` nuevo). */
+  op: Extract<Intent, 'read' | 'write'>;
+  maxRows?: number;
+}
+
+/** Resultado de una query: filas tipadas (read) o el commit (write). */
+export interface QueryResult {
+  columns: ItemSchemaColumn[];
+  rows: Row[];
+  totalRows: number;
+  /** Presente en un write (CTAS/INSERT/UPDATE/DELETE/MERGE): filas afectadas +
+   *  snapshot. */
+  commit?: CommitResult;
+  /** Motor que ejecutó (observabilidad). */
+  engine?: Engine;
+}
+
+export interface RunQueryOpts {
+  workspaceId?: string | null;
+  namespace?: string;
+  maxRows?: number;
+  /** Destino autorizado fuera-de-banda (writes). */
+  writeTarget?: string;
+  signal?: AbortSignal;
+}
+
+/** LA 2ª ENTRADA — peer de `LoadItemForConsumption`. Toma SQL crudo; Junction
+ *  clasifica read/write, resuelve el `CatalogBinding` de las N tablas (gobernanza
+ *  por tabla), arma el `GovernanceContext`, selecciona motor y despacha por el
+ *  `EngineAdapter`. Su write-path ES la capa Node de F4.2 (el ejecutor DML
+ *  gobernado). Impl (composer) en `lib/compute/junction.ts`; F1 fija la FIRMA. */
+export type RunQuery = (
+  sql: string,
+  principal: Principal,
+  opts?: RunQueryOpts,
+) => Promise<QueryResult>;
