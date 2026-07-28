@@ -60,7 +60,7 @@ describe('resolveDatasetRowSource', () => {
       {},
       deps([], fresh({ caughtUp: true, hasSucceededSnapshot: true })),
     );
-    expect(src.source).toBe('postgres');
+    expect(src.source).toBe('pg');
     expect(src.mode).toBe('off');
     expect(src.reason).toBe('mode=off');
     await expect(src.run({ postgres: async () => 'PG' })).resolves.toBe('PG');
@@ -84,7 +84,7 @@ describe('resolveDatasetRowSource', () => {
       {},
       deps([global('iceberg')], fresh({ hasSucceededSnapshot: false })),
     );
-    expect(src.source).toBe('postgres');
+    expect(src.source).toBe('pg');
     expect(src.reason).toBe('no-succeeded-snapshot→pg');
   });
 
@@ -96,7 +96,7 @@ describe('resolveDatasetRowSource', () => {
       deps([global('iceberg')], fresh({ caughtUp: false, hasSucceededSnapshot: true })),
     );
     expect(src.freshness).toBe('STRICT');
-    expect(src.source).toBe('postgres');
+    expect(src.source).toBe('pg');
     expect(src.reason).toBe('strict-not-caught-up→pg');
   });
 
@@ -180,7 +180,7 @@ describe('resolveDatasetRowSource', () => {
         throw new Error('db down');
       },
     });
-    expect(src.source).toBe('postgres');
+    expect(src.source).toBe('pg');
     expect(src.reason).toMatch(/freshness-error/);
   });
 });

@@ -38,16 +38,15 @@ La puerta NO es la única entrada. Un consumidor accede a las filas de un datase
 
 ---
 
-## C · Touch-points substrato ⊥ motor (F2 · separar los dos ejes)
+## C · Touch-points substrato ⊥ motor (F2 · separar los dos ejes) — ✅ HECHO 2026-07-28
 
-El enum `'postgres'|'iceberg'` mezcla *dónde viven los bytes* (substrato) con *quién computa* (motor). Sitios EXACTOS (bounded, ~6 ficheros):
-- `consumption-contract.ts:102` `FreshnessVerdict.source` · `:267` `CommitResult.sink`.
-- `read-router.ts:54` `ReadExecutors.source` · `:63` `run<T>` · `:109` · `:151`.
-- `write-router.ts:64` `DatasetRowSink.sink` · `:74` `run<T>` · `:118` · `:135`.
-- `item-consumption.ts:533,579,603` `.run<T>({postgres, iceberg})` · `:623,635` `sink: 'iceberg'`.
-- `sql-source-hydration.test.ts:15`.
+El enum `'postgres'|'iceberg'` mezclaba *dónde viven los bytes* (substrato) con *quién computa* (motor). **Ya separados:** substrato `'pg'|'iceberg'` **⊥** motor `'mlrunner'|'duckdb'|'karma'|'pg'`.
 
-**Cambio:** substrato `'pg'|'iceberg'` (formato) **⊥** motor `'mlrunner'|'duckdb'|'karma'|'pg'` (ejecutor); `run<T>({postgres, iceberg})` → mapa keyed-por-motor + contrato `EngineAdapter`. `port-registry` gana campo `engine`+`capabilities` (hoy `ReaderPort`/`WriterPort` NUNCA declaran motor).
+**El barrido resultó ser de 14 ficheros, no ~6** — y **2 de ellos tsc NO los detectaba** (el valor se degradaba a `string` en la frontera). Lista definitiva + el porqué: [junction-f2-engine-adapter.md](junction-f2-engine-adapter.md) §3·bis. Los dos silenciosos:
+- `components/workspace/tabs/warehouse/WarehouseTab.tsx:107` — habría degradado la UI a `'—'` sin error. Re-tipado a `Record<Substrate, string>` exhaustivo.
+- `app/api/dataspace/item/sample/route.ts:45` — el substrato **cruza el wire** (passthrough).
+
+**Lo implementado:** `run<T>({postgres, iceberg})` se dejó INTACTO (inert-first: los ~30 caller-closures no se tocan); lo que se añadió es el campo `engine` en el resuelto de ambos routers + `engine?: Engine` en `ReaderPort`/`WriterPort` (que **nunca** declaraban motor — el gap de capa-3), y el contrato `EngineAdapter`/`SqlEngineAdapter` + registry en `lib/compute/engines/`. **`runQuery` NO es un método del contrato base**: `mlrunner` no tiene endpoint SQL y `pg` no es un servicio — ver §2·bis del entregable.
 
 ---
 
@@ -103,7 +102,9 @@ El enum `'postgres'|'iceberg'` mezcla *dónde viven los bytes* (substrato) con *
 - ✅ **Home: `lib/compute/`** — `contract.ts` + `junction.ts` (reubicados desde `lib/lakehouse/`).
 - ✅ **`GovernanceContext`: objeto nuevo** (frontera más limpia).
 
-**Estado F1 (2026-07-10, HECHO — inerte):** F1a reubicación (`lib/lakehouse/consumption-contract.ts`→`lib/compute/contract.ts`; `item-consumption.ts`→`lib/compute/junction.ts`; 23 imports; tsc 0). F1b contrato v1.2 (`GovernanceContext`, `CatalogBinding`, `QueryRequest`, `QueryResult`, `Substrate`, `Engine`, `RunQuery` + `runQuery` stub inerte `JunctionNotWiredError`; bump v1.1→v1.2). tsc 0 + 72/72 tests. **SIGUIENTE = F2** (substrato⊥motor + `EngineAdapter`; §C).
+**Estado F1 (2026-07-10, HECHO — inerte):** F1a reubicación (`lib/lakehouse/consumption-contract.ts`→`lib/compute/contract.ts`; `item-consumption.ts`→`lib/compute/junction.ts`; 23 imports; tsc 0). F1b contrato v1.2 (`GovernanceContext`, `CatalogBinding`, `QueryRequest`, `QueryResult`, `Substrate`, `Engine`, `RunQuery` + `runQuery` stub inerte `JunctionNotWiredError`; bump v1.1→v1.2). tsc 0 + 72/72 tests.
+
+**Estado F2 (2026-07-28, HECHO — inerte):** §C completo. `Substrate` cableado (14 ficheros); `engine` estampado en el resuelto de ambos routers + declarable en `ReaderPort`/`WriterPort`; `lib/compute/engine-adapter.ts` + `lib/compute/engines/{duckdb,mlrunner,karma,pg,index}.ts`. tsc 0 + 1030/1030 (seam) + 12/12 (registry). **SIGUIENTE = F3** (equivalence harness query-semántica — es lo que puebla `capabilities().features`, hoy vacío a propósito).
 
 ---
 *Doc vivo. Deriva de junction.md + un sweep determinista de touch-points (loadItemForConsumption, resolveDatasetRowSink/Source, el enum substrato/motor, ContractVersion) y de referencias legacy en docs. Antes de F1: cerrar las 3 decisiones de §G.*

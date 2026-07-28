@@ -1401,7 +1401,7 @@ export async function applySplitPath(
               writeMode: 'replace',
               sourceRefs: [{ datasetId: sourceDatasetId }],
             });
-          } else if (matchedSink.sink === 'postgres' && unmatchedSink.sink === 'postgres') {
+          } else if (matchedSink.sink === 'pg' && unmatchedSink.sink === 'pg') {
             const countRes = await client.query<{
               matched_count: string;
               unmatched_count: string;

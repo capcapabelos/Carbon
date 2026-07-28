@@ -19,6 +19,7 @@ import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { useOrganization } from '@clerk/nextjs';
 import { warehouseKind, warehouseKindToAssetKind } from '@/lib/datasets/warehouse-kind';
 import { tierOrNull, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
+import type { Substrate } from '@/lib/compute/contract';
 import TierBadge from '@/components/workspace/shared/TierBadge';
 import { PK_GOLD } from '@/components/workspace/tabs/modelmanager/objecttype/PropertyRoleBadges';
 import { toast } from 'sonner';
@@ -104,7 +105,16 @@ const fmtBytes = (n?: number) => {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 };
 const fmtDate = (s?: string | null) => (s ? new Date(s).toLocaleString() : '—');
-const sourceLabel = (src?: string) => (src === 'iceberg' ? 'Iceberg · Lakekeeper → R2' : src === 'postgres' ? 'Postgres' : '—');
+// Etiqueta del SUBSTRATO resuelto por la puerta (Junction `Substrate`). El valor
+// llega por el wire como string, pero el mapa es EXHAUSTIVO sobre el enum: si
+// `Substrate` gana/renombra un miembro en lib/compute/contract.ts, esto rompe en
+// tsc en vez de degradar en silencio a '—' (que es lo que pasó con 'postgres').
+const SUBSTRATE_LABEL: Record<Substrate, string> = {
+  iceberg: 'Iceberg · Lakekeeper → R2',
+  pg: 'Postgres',
+};
+const sourceLabel = (src?: string) =>
+  src && src in SUBSTRATE_LABEL ? SUBSTRATE_LABEL[src as Substrate] : '—';
 
 // Icono/color/etiqueta de una hoja (view/table/volume/unstructured) — misma
 // regla que las filas del árbol (icon/color/label inline en el map de

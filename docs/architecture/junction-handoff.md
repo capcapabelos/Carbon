@@ -1,6 +1,6 @@
-# HANDOFF — Junction (el Furnace de Carbon). Estado + cómo continuar (F2)
+# HANDOFF — Junction (el Furnace de Carbon). Estado + cómo continuar (F3)
 
-> **Lee esto primero.** Handoff completo (2026-07-10) para retomar el hilo al instante. Estamos construyendo **Junction** = la puerta única y agnóstica de motor de Carbon (el equivalente-Furnace de Foundry), creciendo de la facade que ya existe. **F1 está HECHO y desplegado; F2 está CONFIRMADO y listo para implementar.** El siguiente paso concreto está en §7.
+> **Lee esto primero.** Handoff completo (act. **2026-07-28**) para retomar el hilo al instante. Estamos construyendo **Junction** = la puerta única y agnóstica de motor de Carbon (el equivalente-Furnace de Foundry), creciendo de la facade que ya existe. **F1 y F2 están HECHOS (inertes).** El siguiente paso concreto está en §7.
 
 ---
 
@@ -8,7 +8,8 @@
 
 - **Misión:** Junction = **la facade EVOLUCIONADA** (`loadItemForConsumption`), NO un fichero nuevo que la envuelve. Una puerta, dos caras (read/write) + una 2ª entrada `runQuery` (live-SQL), motores plurales detrás de la cintura estrecha (catálogo Iceberg+Lakekeeper). Se extrapola a TODA la plataforma (sql-editor, pipelines, jupyter, dashboards), no solo al SQL Editor.
 - **F1 HECHO** (commit `599ae66`, desplegado, INERTE): Junction reubicado a su hogar `lib/compute/` + contrato `v1.2` (la firma de `runQuery` + `GovernanceContext` + ejes `Substrate`/`Engine`). Cero cambio de comportamiento.
-- **F2 CONFIRMADO** (por el owner): abstracción de motor (`EngineAdapter`) + separar substrato⊥motor. Ambas decisiones cerradas: **inert-first** + **rename `'postgres'`→`'pg'`**. Plan en [junction-f2-engine-adapter.md](junction-f2-engine-adapter.md). **← EMPEZAR AQUÍ el siguiente chat.**
+- **F2 HECHO** (2026-07-28, INERTE): substrato ⊥ motor cableado + `EngineAdapter`/`SqlEngineAdapter` + registry de motores. tsc 0 · 1030/1030 (seam) · 12/12 (registry). **Dos premisas del plan resultaron FALSAS al contrastarlas con el código y se corrigieron** — ver §4.
+- **SIGUIENTE = F3** (equivalence harness query-semántica). Es el gate no negociable antes de servir tráfico autoritativo por la puerta, y lo que puebla `capabilities().features` (hoy vacío A PROPÓSITO). **← EMPEZAR AQUÍ el siguiente chat.**
 - **Todo lo que Junction consume (motores) ya está construido**: DuckDB (duck-server, vivo), el clasificador/write-target de F4.2, el control-plane de escritura. F2/runQuery lo ENVUELVEN, no lo reimplementan.
 
 ---
@@ -49,25 +50,29 @@ Verificación de todo: tsc 0 + vitest verdes en cada paso (duck-plan 14/14, duck
 
 ---
 
-## 4 · F2 — CONFIRMADO, listo para implementar (el siguiente trabajo)
+## 4 · F2 — ✅ HECHO (2026-07-28) + las 2 correcciones que salieron al implementarlo
 
-**Deliverable: [junction-f2-engine-adapter.md](junction-f2-engine-adapter.md).** F2 = capa-2 de Furnace (abstracción de motor).
+**Deliverable: [junction-f2-engine-adapter.md](junction-f2-engine-adapter.md)** (actualizado con §2·bis y §3·bis). F2 = capa-2 de Furnace (abstracción de motor).
+
+### Lo que se construyó
+- **F2.0** — `Substrate` cableado a `FreshnessVerdict.source` / `CommitResult.sink` / `DatasetRowSource.source` / `DatasetRowSink.sink`, rename `'postgres'`→`'pg'`.
+- **F2.1** — `lib/compute/engine-adapter.ts` (contrato base `EngineAdapter` + extensión `SqlEngineAdapter` + `isSqlEngine` + `EngineCapabilityError`/`EngineUnavailableError` + `bindingOverlaySchema`) y `lib/compute/engines/{duckdb,mlrunner,karma,pg}.ts` + `index.ts` (registry TOTAL `Record<Engine,…>`). `duckdb` es un wrapper REAL de `duck-client`; los otros tres declaran capacidades sin wrapper hueco.
+- **F2.2** — ambos routers estampan `engine` en el resuelto; `ReaderPort`/`WriterPort` ganan `engine?: Engine`.
+
+### ⚠️ Las 2 premisas que resultaron FALSAS (leer antes de fiarse de un plan futuro)
+1. **"Los 4 motores implementan `runQuery`"** → **NO.** `mlrunner` **no tiene endpoint SQL** (solo ops estructuradas `/lakehouse/{read,aggregate,ingest,…}`; no hay `/query`) y `pg` no es un servicio al que mandar SQL (es la query JSONB del propio caller — el shim que F3-RETIRO borró). Por eso `runQuery` es una **extensión** (`SqlEngineAdapter`), no un método del contrato base. Añadido un 3er eje: **`available` ⊥ capacidades** (Karma sabe SQL pero no está cableado) → `EngineCapabilityError` ("no sabe") vs `EngineUnavailableError` ("no está desplegado").
+2. **"Rename mecánico en ~6 ficheros, verificable por tsc"** → **NO.** Fueron **14 ficheros**, y **2 tsc no los detectaba** porque el valor se degrada a `string` en la frontera: `WarehouseTab.tsx:107` (habría degradado la UI a `'—'` **en silencio**; re-tipado a `Record<Substrate,string>` exhaustivo) y `app/api/dataspace/item/sample/route.ts:45` (el substrato **cruza el wire**). Lo que hizo el rename seguro: el valor **no se persiste en ningún sitio** (solo un log estructurado en `dataset-writer.ts:923`) → sin migración de datos ni ventana de skew.
+   **Lección:** "verificable por tsc" solo vale donde el valor viaja tipado; en UI/wire/logs hay que **re-tipar la frontera**.
 
 **Modelo:** substrato (`pg`|`iceberg` — dónde viven los bytes, lo resuelve el router) ⊥ motor (`mlrunner`|`duckdb`|`karma`|`pg` — quién computa). **La pluralidad vive en el substrato `iceberg`** (los 3 motores hablan Iceberg); PG es legacy en retiro. Hoy el motor es IMPLÍCITO (el closure `iceberg` de `run<T>` llama siempre a ml-runner); F2 lo hace explícito y plural.
 
-**El contrato `EngineAdapter`** (`lib/compute/engine-adapter.ts`): `{ engine, capabilities(), runQuery(QueryRequest)→QueryResult }`. Cada adapter **envuelve un cliente que YA existe**: `duckdb`→`duck-client` (+ duck-plan/fqn), `mlrunner`→`read-client`+`iceberg-native-write`, `karma`→stub, `pg`→closure legacy. Registry en `lib/compute/engines/index.ts`.
+**El contrato implementado** (`lib/compute/engine-adapter.ts`): base `EngineAdapter { engine, capabilities() }` + extensión `SqlEngineAdapter { runQuery(QueryRequest) → QueryResult }` + `isSqlEngine()`. Adaptores en `lib/compute/engines/`: `duckdb` = wrapper REAL de `duck-client` (mapea `QueryRequest`→`DuckQueryOpts`, `DuckQueryResult`→`QueryResult` incl. el envelope de escritura de F4.1, deriva `ensureNamespace` del `writeTarget`); `mlrunner`/`pg`/`karma` = declaración honesta de capacidades **sin wrapper hueco** (su cara estructurada ya la consume el composer). Registry TOTAL en `lib/compute/engines/index.ts` (`getEngineAdapter` · `getSqlEngine` · `availableSqlEngines`).
 
-**DECISIONES CERRADAS (owner, 2026-07-10):**
-1. ✅ **inert-first** — F2 ESTABLECE tipos + `EngineAdapter` + registry + adaptores (wrappers) + campo `engine` en el resolved, SIN reescribir los ~30 `run<T>` caller-closures. Primer consumidor = `runQuery` (F4).
-2. ✅ **rename `'postgres'`→`'pg'`** en el enum (6 ficheros), verificable por tsc.
+**DECISIONES CERRADAS (owner, 2026-07-10) — ambas respetadas:**
+1. ✅ **inert-first** — se estableció el contrato + registry + adaptores + campo `engine` en el resolved, SIN tocar los ~30 `run<T>` caller-closures. Primer consumidor = `runQuery` (F4).
+2. ✅ **rename `'postgres'`→`'pg'`** (14 ficheros, no 6 — ver arriba).
 
-**Plan F2 (inert-first):**
-- **F2.0 · tipos:** conectar `Substrate` a `source`/`sink` (rename `postgres`→`pg`) en los 6 sitios: `contract.ts:102` (`FreshnessVerdict.source`), `:267` (`CommitResult.sink`), `read-router.ts:54,109,151`, `write-router.ts:64,118,135`, `junction.ts:533,579,603,623,635`, `sql-source-hydration.test.ts:15`. + añadir `engine: Engine` a `DatasetRowSource`/`DatasetRowSink`. tsc verde.
-- **F2.1 · `EngineAdapter` + registry** (`lib/compute/engine-adapter.ts` + `engines/{duckdb,mlrunner,karma,pg}.ts` + `index.ts`). Adaptores duckdb/mlrunner = wrappers reales; karma/pg = stubs. Test del registry + capabilities.
-- **F2.2 · estampar `engine`** en el resolved de los routers + `ReaderPort`/`WriterPort` ganan `engine?`+`capabilities?` (`port-registry.ts`). Inerte (observabilidad hasta F4).
-- Gate: cero cambio observable; tsc + tests verdes.
-
-**Después de F2:** F3 (equivalence harness query-semántica) → **F4** (absorber el SQL Editor: su `duckQuery` a pelo pasa por `runQuery` — el PRIMER consumidor de `EngineAdapter`; cerrar el bypass duck-direct en el mismo PR; el write-path = el DML gobernado) → F5 (write bajo la puerta, retirar el throw PG) → F6 (dashboards/preview al mismo gateway).
+**Después de F2:** **F3** (equivalence harness query-semántica — puebla `features`) → **F4** (absorber el SQL Editor: su `duckQuery` a pelo pasa por `runQuery` — el PRIMER consumidor de `SqlEngineAdapter`; cerrar el bypass duck-direct en el mismo PR; el write-path = el DML gobernado) → F5 (write bajo la puerta, retirar el throw PG) → F6 (dashboards/preview al mismo gateway).
 
 ---
 
@@ -91,13 +96,18 @@ Verificación de todo: tsc 0 + vitest verdes en cada paso (duck-plan 14/14, duck
 
 ---
 
-## 7 · Cómo arrancar F2 al INSTANTE (el siguiente chat)
+## 7 · Cómo arrancar F3 al INSTANTE (el siguiente chat)
 
-1. Leer [junction-f2-engine-adapter.md](junction-f2-engine-adapter.md) (el plan) + este handoff §4.
-2. **F2.0**: en `lib/compute/contract.ts`, `lib/lakehouse/read-router.ts`, `lib/lakehouse/write-router.ts`, `lib/compute/junction.ts` — conectar `Substrate` (rename valor `'postgres'`→`'pg'` en los 6 sitios) + añadir `engine: Engine` al `DatasetRowSource`/`DatasetRowSink`. Correr tsc (`NODE_OPTIONS=--max-old-space-size=8192 npx tsc --noEmit`) + vitest lakehouse.
-3. **F2.1**: crear `lib/compute/engine-adapter.ts` + `lib/compute/engines/{duckdb,mlrunner,karma,pg}.ts` + `index.ts` (registry), inertes. Test.
-4. **F2.2**: estampar `engine` en el resolved + `port-registry` gana `engine?`/`capabilities?`.
-5. Commitear SOLO los ficheros de F2 (recordar el WIP del owner). Verde tsc+tests. Deploy inerte si el owner lo pide.
+**F3 = el equivalence harness query-semántica.** Es el gate NO NEGOCIABLE antes de que la puerta sirva tráfico autoritativo (junction.md §8), y es lo que puebla `capabilities().features` — hoy vacío en los 4 motores **a propósito** (declararlo sin harness sería por fe).
+
+1. Leer [junction.md](junction.md) §8·F3 + [compute-integration.md](compute-integration.md) §4 (la spec previa del harness) + este handoff §4.
+2. **Punto de partida real:** `lib/lakehouse/parity.ts` (+ `parity.test.ts`) — hoy hace **count/checksum a nivel dataset**, no diferencial por query. Elevarlo a **paridad query-semántica**: checksum de resultado, redondeo de floats, sort-before-compare, guard de no-determinismo (`now()`, `random()`, orden sin `ORDER BY`), whitelist de features.
+3. **Corpus:** reusar el real — las queries del sql-editor + dashboards. Shadow POR QUERY (no por dataset), que es la unidad que F4 va a enrutar.
+4. **Salida esperada:** la lista blanca de features por motor → se escribe en `capabilities().features` de `lib/compute/engines/duckdb.ts`. Eso convierte el capability-check de la capa-3 en determinista.
+5. Verificación: `NODE_OPTIONS=--max-old-space-size=8192 npx tsc --noEmit` + `npx vitest run lib/lakehouse lib/compute`.
+6. Commitear SOLO los ficheros propios (§6: el WIP del owner sigue sin commitear).
+
+**Prerequisito que sigue ABIERTO y que F3 debería arrastrar:** la **unificación de la fórmula FQN** TS↔Python (§5 · §D del execution-map). Sigue duplicada a mano; con DuckDB ya siendo un motor registrado, es la condición para que motores plurales escriban la MISMA tabla física con garantía.
 
 Estado de decisiones del owner (todas cerradas): runQuery peer · home `lib/compute/` · GovernanceContext objeto nuevo · Lakekeeper=verdad física · F2 inert-first · rename postgres→pg. Filosofía del owner: **limpieza y escalabilidad DESDE EL FUNDAMENTO; construir la pieza UNA vez y reutilizarla; elegancia = requisito.**
 

@@ -482,7 +482,7 @@ async function buildHandle(
   let freshness: FreshnessVerdict;
   if (branchSrc) {
     freshness = {
-      source: 'postgres', policy: opts?.freshness ?? 'STRICT',
+      source: 'pg', policy: opts?.freshness ??'STRICT',
       caughtUp: false, hasSnapshot: false, identityReady: false, snapshotId: null,
       reason: `branch overlay ${overlay!.branchId} (dataset_branch_rows)`,
     };
@@ -493,7 +493,7 @@ async function buildHandle(
     freshness = freshnessVerdict(src, identityReady);
   } else {
     freshness = {
-      source: 'postgres', policy: opts?.freshness ?? 'EVENTUAL',
+      source: 'pg', policy: opts?.freshness ??'EVENTUAL',
       caughtUp: false, hasSnapshot: false, identityReady: false, snapshotId: null,
       reason: `intent=${intent} (fuente de lectura no resuelta)`,
     };

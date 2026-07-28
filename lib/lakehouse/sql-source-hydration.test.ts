@@ -12,7 +12,7 @@ import { resolveSqlSource, hydratedFrom } from './sql-source-hydration';
 const mockLoad = loadItemForConsumption as unknown as ReturnType<typeof vi.fn>;
 
 function fakeHandle(opts: {
-  source: 'postgres' | 'iceberg';
+  source: 'pg' | 'iceberg';
   rowCount?: number | null;
   rows?: Record<string, unknown>[];
 }) {
@@ -29,7 +29,7 @@ describe('resolveSqlSource', () => {
   beforeEach(() => mockLoad.mockReset());
 
   it('PG source → no-op plan carrying the dataset id (the caller keeps its dataset_rows read)', async () => {
-    mockLoad.mockResolvedValue(fakeHandle({ source: 'postgres' }));
+    mockLoad.mockResolvedValue(fakeHandle({ source: 'pg' }));
     const plan = await resolveSqlSource('ds-1', 'sql-editor.query', null);
     expect(plan).toEqual({ kind: 'pg', param: 'ds-1' });
   });

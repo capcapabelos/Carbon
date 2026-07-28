@@ -48,7 +48,7 @@ describe('resolveDatasetRowSink', () => {
     // the Fase-4 "R2 by default" change — covered by the explicit-flag test below.)
     const sink = await resolveDatasetRowSink('ingest.stream', DS, {}, deps([]));
     expect(sink.mode).toBe('pg');
-    expect(sink.sink).toBe('postgres');
+    expect(sink.sink).toBe('pg');
     expect(sink.reason).toBe('mode=pg');
     await expect(sink.run({ postgres: async () => 'PG' })).resolves.toBe('PG');
   });
@@ -116,7 +116,7 @@ describe('resolveDatasetRowSink', () => {
     );
     expect(sink.requestedMode).toBe('iceberg_native');
     expect(sink.mode).toBe('pg');
-    expect(sink.sink).toBe('postgres');
+    expect(sink.sink).toBe('pg');
     expect(sink.clamped).toBe(true);
     expect(sink.reason).toMatch(/clamped iceberg_native→pg/);
   });
@@ -144,7 +144,7 @@ describe('resolveDatasetRowSink', () => {
       deps([global('dual')]),
     );
     expect(sink.mode).toBe('dual');
-    expect(sink.sink).toBe('postgres');
+    expect(sink.sink).toBe('pg');
     expect(sink.reason).toBe('dual→pg-authoritative');
     await expect(sink.run({ postgres: async () => 'PG' })).resolves.toBe('PG');
   });

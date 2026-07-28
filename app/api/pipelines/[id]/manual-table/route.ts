@@ -146,7 +146,7 @@ export async function POST(
           `UPDATE project_files SET name = $1 WHERE id = $2`,
           [name, existing.rows[0].file_id],
         );
-        if (sink.sink === 'postgres') {
+        if (sink.sink === 'pg') {
           await client.query(
             `DELETE FROM dataset_rows WHERE dataset_id = $1`,
             [producedDatasetId],
@@ -172,7 +172,7 @@ export async function POST(
 
       // Insert the authored rows in one shot (row_index = array position).
       // Iceberg path writes the rows after COMMIT (below), not here.
-      if (rowCount > 0 && sink.sink === 'postgres') {
+      if (rowCount > 0 && sink.sink === 'pg') {
         await client.query(
           `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)
            SELECT $1::uuid, $2::uuid, (ord - 1)::int, elem
@@ -193,7 +193,7 @@ export async function POST(
       // Bring the dataset to the "fresh + active" state ingest uses, so the
       // Datasets tab treats it like any other first-class dataset. On the iceberg
       // path, writeIcebergNativeSnapshot (below) owns row_count/status/ledger.
-      if (sink.sink === 'postgres') {
+      if (sink.sink === 'pg') {
         await client.query(
           `UPDATE datasets
               SET row_count = $1, status = 'active', sync_error = NULL, last_sync_at = now()

@@ -56,6 +56,25 @@ export type WriteMode = 'replace' | 'upsert' | 'append';
  *  Policy Decision + Enforcement Point sobre (identity, intent, principal). */
 export type Intent = 'read' | 'write' | 'stream';
 
+// ── Los DOS EJES ORTOGONALES: substrato ⊥ motor (F2) ──────────────────────────
+// Hasta F2 un solo enum (`'postgres'|'iceberg'`) hacía DOBLE trabajo: nombraba a la
+// vez DÓNDE viven los bytes y QUIÉN los computa — y en cuanto DuckDB lee/escribe
+// Iceberg, `iceberg` deja de nombrar un ejecutor y el discriminante MIENTE. F2 los
+// separa: el router resuelve el SUBSTRATO; el motor es una decisión aparte (política
+// del gateway, no propiedad del catálogo). Ver docs/architecture/junction.md §4.
+
+/** Dónde viven los bytes (formato/substrato) — ORTOGONAL al motor.
+ *  `pg` = JSONB en `dataset_rows` (legacy, en retiro) · `iceberg` = Parquet en R2
+ *  bajo Lakekeeper. Es lo que resuelven read-router/write-router. */
+export type Substrate = 'pg' | 'iceberg';
+
+/** Quién computa — el eje MOTOR. La PLURALIDAD vive en el substrato `iceberg`: los
+ *  tres motores (`mlrunner` pyiceberg-bulk, `duckdb` interactivo+DML, `karma` read
+ *  nativo) hablan la MISMA cintura (Lakekeeper + FQN física), así que añadir un motor
+ *  es un adaptador, no tocar cada call-site. `pg` es el motor del substrato legacy
+ *  (la query JSONB del caller). Contrato: `lib/compute/engine-adapter.ts`. */
+export type Engine = 'duckdb' | 'karma' | 'mlrunner' | 'pg';
+
 // ── Schema del item (SSOT = datasets.schema; compatible con NativeWriteColumns /
 //    DatasetColumn por tipado estructural) ─────────────────────────────────────
 export interface ItemSchemaColumn {
@@ -99,8 +118,8 @@ export interface Principal {
 
 // ── Contrato de consistencia EXPLÍCITO (espejo de DatasetRowSource) ────────────
 export interface FreshnessVerdict {
-  /** La fuente resuelta para ESTE acceso tras el gate de modo + frescura. */
-  source: 'postgres' | 'iceberg';
+  /** El SUBSTRATO resuelto para ESTE acceso tras el gate de modo + frescura. */
+  source: Substrate;
   /** STRICT (read-your-writes) o EVENTUAL (lag-tolerant). */
   policy: Freshness;
   /** Un snapshot succeeded cubre la última txn committed → STRICT puede servir Iceberg. */
@@ -265,7 +284,8 @@ export type WriteRequest =
     };
 
 export interface CommitResult {
-  sink: 'postgres' | 'iceberg';
+  /** El SUBSTRATO en el que aterrizó la escritura. */
+  sink: Substrate;
   rows: number;
   transactionId?: string;
   snapshotId?: number | null;
@@ -325,12 +345,9 @@ export type LoadItemForConsumption = (
 // core (resolución + gobernanza + selección de motor). `Intent` NO gana `'query'`:
 // una query ES read o write, DERIVADO del clasificador (F4.2 `classify_statement`).
 
-/** Dónde viven los bytes (formato/substrato) — ORTOGONAL al motor. El enum legacy
- *  `'postgres'|'iceberg'` (FreshnessVerdict.source / CommitResult.sink) MEZCLA hoy
- *  substrato y ejecutor; F2 separa esos sitios migrándolos a estos dos ejes. */
-export type Substrate = 'pg' | 'iceberg';
-/** Quién computa — el eje MOTOR (F2 lo cablea en read-router/write-router). */
-export type Engine = 'duckdb' | 'karma' | 'mlrunner' | 'pg';
+// Los ejes `Substrate` / `Engine` se declaran arriba (vocabulario núcleo del
+// contrato desde F2 — ya NO son un apéndice de v1.2: los routers hablan `Substrate`
+// y el registry de motores habla `Engine`).
 
 /** Contexto de gobernanza UNIFICADO: el objeto único que cruza la puerta y llega
  *  CERRADO a cada motor (que queda ciego). Agrega lo hoy disperso — `Principal` +

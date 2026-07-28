@@ -14,6 +14,10 @@
 // Los portId son strings ESTABLES; renombrar uno rompe cualquier override de
 // flags que lo apunte.
 
+// El eje MOTOR (`Engine`) es vocabulario de la piedra del contrato (Junction).
+// Import type-only → se borra en compilación (cero ciclo en runtime).
+import type { Engine } from '../compute/contract';
+
 // ══════════════════════════════════════════════════════════════════════════
 // Ejes
 // ══════════════════════════════════════════════════════════════════════════
@@ -45,6 +49,13 @@ export function clampSinkMode(requested: SinkMode, ceiling: SinkMode): SinkMode 
 // Especificaciones de puerto (discriminadas por `kind`)
 // ══════════════════════════════════════════════════════════════════════════
 
+/** Motor con el que un puerto opera el substrato `iceberg` (F2). Hasta F2 un puerto
+ *  NUNCA declaraba motor: el modo decía dónde viven los bytes y el ejecutor quedaba
+ *  implícito (siempre ml-runner). Omitido = `mlrunner` (el default de hoy); el router
+ *  lo estampa en el resuelto. Sobre substrato `pg` el motor es siempre `pg`, así que
+ *  este campo NO aplica ahí. Ver docs/architecture/junction.md §4. */
+type PortEngine = Engine;
+
 export interface ReaderPort {
   kind: 'reader';
   portId: string;
@@ -52,6 +63,8 @@ export interface ReaderPort {
   freshness: Freshness;
   difficulty: Difficulty;
   description: string;
+  /** Motor para el substrato iceberg (default `mlrunner`). Inerte hasta F4. */
+  engine?: PortEngine;
 }
 
 export interface WriterPort {
@@ -63,6 +76,8 @@ export interface WriterPort {
   wave: Wave;
   difficulty: Difficulty;
   description: string;
+  /** Motor para el substrato iceberg (default `mlrunner`). Inerte hasta F4. */
+  engine?: PortEngine;
 }
 
 export type PortSpec = ReaderPort | WriterPort;

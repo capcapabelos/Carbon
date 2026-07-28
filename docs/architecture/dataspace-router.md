@@ -83,7 +83,7 @@ interface DatasetHandle {
   datasetId: string
   schema: SchemaColumn[]                 // datasets.schema SSOT, incl. isPrimaryKey / cols de identidad
   identityReady: boolean                 // icebergIdentityReady — gate para keyset/id
-  freshness: { source: 'postgres'|'iceberg', caughtUp, hasSnapshot, snapshotId, reason }  // contrato de consistencia EXPLÍCITO
+  freshness: { source: Substrate /* 'pg'|'iceberg' — F2 */, caughtUp, hasSnapshot, snapshotId, reason }  // contrato de consistencia EXPLÍCITO
   governance: { tags, classification, lineage, provenance }   // hidratado de project_files.metadata (propagado, no solo ingress)
   credential?: { kind: 'vended'|'proxied', token?, expiresAt?, scopePath? }  // slot OPCIONAL, vacío hasta el vending de Lakekeeper
 

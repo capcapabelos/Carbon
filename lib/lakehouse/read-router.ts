@@ -21,6 +21,10 @@ import {
   type FlagRow,
 } from './port-registry';
 import { icebergFreshness, type IcebergFreshness } from './freshness';
+// El vocabulario de los DOS EJES vive en la piedra del contrato (Junction). El
+// router resuelve el SUBSTRATO; el MOTOR viaja en el resuelto (F2, inerte hasta que
+// `runQuery` despache por EngineAdapter). Import type-only → cero ciclo en runtime.
+import type { Substrate, Engine } from '../compute/contract';
 
 export interface ResolveOpts {
   /** Workspace scope for flag resolution (workspace-scoped overrides). */
@@ -50,8 +54,15 @@ export interface ReadExecutors<T> {
 export interface DatasetRowSource {
   readerId: string;
   datasetId: string;
-  /** The source resolved for THIS read after mode + freshness gating. */
-  source: 'postgres' | 'iceberg';
+  /** The SUBSTRATE resolved for THIS read after mode + freshness gating — where the
+   *  bytes live. Orthogonal to `engine` (who computes). */
+  source: Substrate;
+  /** The ENGINE that will execute on that substrate (F2). Today it is stamped for
+   *  observability + so `runQuery` knows which `EngineAdapter` to dispatch to; the
+   *  `run<T>` closures below are unchanged, so this is inert. Substrate `pg` always
+   *  means the caller's own JSONB query (`pg`); substrate `iceberg` defaults to
+   *  `mlrunner` (the read-client proxy) unless the port declares otherwise. */
+  engine: Engine;
   mode: ReadMode;
   freshness: Freshness;
   caughtUp: boolean;
@@ -106,7 +117,7 @@ export async function resolveDatasetRowSource(
   const flags = await loadFlags(readerId);
   const mode = pickPortMode(flags, datasetId, opts.workspaceId ?? null, spec.defaultMode);
 
-  let source: 'postgres' | 'iceberg' = 'postgres';
+  let source: Substrate = 'pg';
   let caughtUp = false;
   let hasSnapshot = false;
   let icebergSnapshotId: number | null = null;
@@ -138,10 +149,15 @@ export async function resolveDatasetRowSource(
     // fr null → getFreshness threw; reason already set in the catch.
   }
 
+  // Motor por substrato: `pg` computa el propio caller (query JSONB); sobre `iceberg`
+  // el ejecutor de HOY es siempre ml-runner, salvo que el puerto declare otro (F2).
+  const engine: Engine = source === 'pg' ? 'pg' : (spec.engine ?? 'mlrunner');
+
   const resolved: DatasetRowSource = {
     readerId,
     datasetId,
     source,
+    engine,
     mode,
     freshness,
     caughtUp,
@@ -149,11 +165,11 @@ export async function resolveDatasetRowSource(
     icebergSnapshotId,
     reason,
     async run<T>(executors: ReadExecutors<T>): Promise<T> {
-      // Shadow keeps Postgres authoritative (source resolves to 'postgres');
+      // Shadow keeps Postgres authoritative (source resolves to 'pg');
       // parity evidence is gathered by the canary at the dataset level
       // (scripts/lakehouse-canary.ts), not by diffing every request on the
       // hot path.
-      if (source === 'postgres') {
+      if (source === 'pg') {
         return executors.postgres();
       }
 

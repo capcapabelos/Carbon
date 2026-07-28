@@ -39,6 +39,9 @@ import {
   type SinkMode,
   type FlagRow,
 } from './port-registry';
+// Mismo vocabulario de ejes que el read seam (la piedra del contrato de Junction):
+// el router resuelve el SUBSTRATO; el MOTOR viaja en el resuelto. Type-only.
+import type { Substrate, Engine } from '../compute/contract';
 
 export interface ResolveSinkOpts {
   /** Workspace scope for flag resolution (workspace-scoped overrides). */
@@ -60,8 +63,15 @@ export interface WriteExecutors<T> {
 export interface DatasetRowSink {
   writerId: string;
   datasetId: string;
-  /** The sink resolved for THIS write after mode resolution + capability clamp. */
-  sink: 'postgres' | 'iceberg';
+  /** The SUBSTRATE resolved for THIS write after mode resolution + capability clamp
+   *  — where the bytes land. Orthogonal to `engine` (who writes them). */
+  sink: Substrate;
+  /** The ENGINE that will perform the write on that substrate (F2). Inert today:
+   *  the `run<T>` closures are unchanged; this is observability + the input that
+   *  lets `runQuery`'s DML path pick an `EngineAdapter`. Substrate `pg` → the
+   *  caller's own writer (`pg`); substrate `iceberg` → `mlrunner` (the native
+   *  control-plane) unless the port declares otherwise. */
+  engine: Engine;
   /** Effective mode after clamping to the writer's maxMode. */
   mode: SinkMode;
   /** Mode resolved from flags BEFORE the clamp (observability). */
@@ -89,7 +99,7 @@ const defaultLoadFlags = makeFlagLoader<SinkMode>(
  *      the writer's compile-time defaultMode).
  *   2. Clamp it down to the writer's maxMode (capability ceiling) — this is how
  *      oleada-2 surfaces stay pinned to Postgres regardless of a flag.
- *   3. iceberg_native → sink 'iceberg'; pg | dual → sink 'postgres'.
+ *   3. iceberg_native → substrate 'iceberg'; pg | dual → substrate 'pg'.
  */
 export async function resolveDatasetRowSink(
   writerId: string,
@@ -115,8 +125,10 @@ export async function resolveDatasetRowSink(
   const mode = clampSinkMode(requestedMode, spec.maxMode);
   const clamped = rankSinkMode(requestedMode) > rankSinkMode(spec.maxMode);
 
-  const sink: 'postgres' | 'iceberg' =
-    mode === 'iceberg_native' ? 'iceberg' : 'postgres';
+  const sink: Substrate = mode === 'iceberg_native' ? 'iceberg' : 'pg';
+  // Motor por substrato (F2): sobre `pg` escribe el writer del propio caller; sobre
+  // `iceberg` el ejecutor de HOY es el control-plane nativo (ml-runner).
+  const engine: Engine = sink === 'pg' ? 'pg' : (spec.engine ?? 'mlrunner');
 
   const reason = clamped
     ? `clamped ${requestedMode}→${mode} (max=${spec.maxMode})`
@@ -128,6 +140,7 @@ export async function resolveDatasetRowSink(
     writerId,
     datasetId,
     sink,
+    engine,
     mode,
     requestedMode,
     clamped,
@@ -136,7 +149,7 @@ export async function resolveDatasetRowSink(
       // pg and dual both land in Postgres today. The synchronous reverse-shadow
       // dual write (PG + Iceberg in lockstep for the parity soak) is a P3 add;
       // until then `dual` is a label, not a second write.
-      if (sink === 'postgres') {
+      if (sink === 'pg') {
         return executors.postgres();
       }
 

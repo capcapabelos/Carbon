@@ -164,7 +164,7 @@ async function main() {
     // El output CONTROL no está pinneado → pickPortMode no matchea → default pg.
     step('0. DEFAULT-SAFE · pipeline.output sin pin → PG-sink → throw del Paso-6');
     const ctrlSink = await resolveDatasetRowSink('pipeline.output', ctrlId, { workspaceId: ws.id });
-    assert(ctrlSink.sink === 'postgres' && ctrlSink.mode === 'pg',
+    assert(ctrlSink.sink === 'pg' && ctrlSink.mode === 'pg',
       `un dataset sin pin resuelve a PG (sink=${ctrlSink.sink}, mode=${ctrlSink.mode})`);
     let threw = false;
     try {
