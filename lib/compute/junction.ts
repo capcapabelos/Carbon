@@ -55,6 +55,17 @@ import {
   writeIcebergNativeFromParquet,
   type NativeWriteColumns,
 } from '../lakehouse/iceberg-native-write';
+// ── Lo que `runQuery` (F4a) compone — todo YA existía; cero pieza nueva ──────────
+import { buildWarehouseCatalog, resolveCatalogRef } from '@/lib/warehouse/query/catalog';
+import { buildDuckReadPlan, duckExplainPrefix } from '@/lib/warehouse/query/duck-plan';
+import {
+  extractTableNames,
+  extractCteNames,
+  rewriteDottedFromRefs,
+  extractExplainPrefix,
+} from '@/lib/warehouse/query/sql-parse';
+import { datasetFqn, defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
+import { getSqlEngine } from './engines';
 import type {
   ItemRef,
   Intent,
@@ -77,8 +88,12 @@ import type {
   CommitResult,
   ContractVersion,
   RunQuery,
+  QueryRequest,
+  QueryRejection,
+  CatalogBindingEntry,
+  GovernanceContext,
+  ResolvedTable,
 } from './contract';
-import { defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 
 /** Cap de seguridad del fallback PG cuando queda un post-filtro/aggregate en JS (los
  *  substrings por columna se empujan a PG; el resto se filtra/cuenta en JS acotado a
@@ -681,25 +696,220 @@ export class JunctionNotWiredError extends Error {
   }
 }
 
+/** Rechazo de la puerta ANTES del motor: un fallo de GOBERNANZA o de RESOLUCIÓN,
+ *  no de ejecución. Se distingue del error del motor porque la acción del usuario
+ *  es distinta (corregir el nombre / no cruzar workspaces vs corregir el SQL). */
+export class QueryRejectedError extends Error {
+  readonly code = 'QUERY_REJECTED';
+  constructor(
+    readonly reason: QueryRejection,
+    message: string,
+    /** Datos para que la superficie construya un mensaje útil (nombres, etc.). */
+    readonly detail?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = 'QueryRejectedError';
+  }
+}
+
+/** Verbos que ABREN una sentencia de lectura. Cualquier otra cosa se trata como
+ *  escritura (deny-by-default), igual que el clasificador del servidor. */
+const READ_VERBS = /^(SELECT|WITH|EXPLAIN|DESCRIBE|SHOW|VALUES|TABLE|PRAGMA)\b/i;
+const WRITE_VERB =
+  /^(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|COPY|ATTACH|DETACH|INSTALL|LOAD|SET|CALL|EXPORT)\b/i;
+
 /**
- * `runQuery` — la 2ª entrada de Junction, PEER de `loadItemForConsumption`, para
- * live-SQL. Toma SQL crudo y (cuando esté cableada) clasifica read/write con el
- * clasificador de F4.2, resuelve el `CatalogBinding` de las N tablas referenciadas
- * con gobernanza POR TABLA, arma el `GovernanceContext`, selecciona motor y despacha
- * por el `EngineAdapter` (con el backstop `writeTarget` para el deny-by-default).
- * Su write-path ES la capa Node de F4.2 (el ejecutor DML gobernado).
+ * Clasificador de ENRUTADO (no de autorización).
  *
- * Estado: F1 (2026-07-10) fijó la FIRMA y el contrato (`contract.ts` v1.2). F2
- * (2026-07-28) construyó el `EngineAdapter`/`SqlEngineAdapter` + el registry
- * (`lib/compute/engines/`), y F3 el comparador de equivalencia — pero esta entrada
- * sigue INERTE: **el dispatch se cablea en F4**, junto con el cierre del bypass
- * duck-direct del sql-editor. NO reimplementará nada: compondrá `resolveIdentity`/
- * `icebergFreshness` de este mismo composer, `duck-plan`/`fqn` para el binding, el
- * clasificador de F4.2 para derivar read/write, y `getSqlEngine()` para despachar.
+ * ⚠️ Deliberadamente NO es el punto de control. El clasificador AUTORITATIVO vive en
+ * duck-server (`classify_statement`, deny-by-default, red-team 63 bypasses → 0) y
+ * **sigue aplicándose siempre** al otro lado del cable. Este solo decide qué camino
+ * toma la query en Node; portar aquí un parser completo sería mantener dos
+ * clasificadores en dos lenguajes divergiendo en silencio — exactamente el problema
+ * que F3 encontró con la fórmula FQN.
+ *
+ * Es CONSERVADOR: ante la duda, `write` (y hoy `write` = rechazo, F4b).
+ *
+ * Busca el verbo de escritura a PROFUNDIDAD DE PARÉNTESIS 0, no solo tras `;`. Esa
+ * fue una lección del harness de F4a: `WITH t AS (SELECT 1) INSERT INTO …` tiene el
+ * INSERT ni al principio ni tras un `;`, así que una regla de frontera lo clasificaba
+ * como *read* — el servidor lo habría rechazado igual (defensa en profundidad), pero
+ * el usuario habría visto un error equivocado. También se retiran comentarios y
+ * literales de string, para no confundir `'INSERT'` (un dato) con un INSERT.
  */
-export const runQuery: RunQuery = async (_sql, _principal, _opts) => {
-  throw new JunctionNotWiredError(
-    'runQuery: contrato establecido (F1) y motores registrados (F2); el DISPATCH por ' +
-      'EngineAdapter llega en F4 (ver docs/architecture/junction-handoff.md §7).',
-  );
+export function classifyForRouting(sql: string): 'read' | 'write' {
+  const clean = sql
+    .replace(/--[^\n]*/g, ' ')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/'(?:[^']|'')*'/g, "''")
+    .replace(/"(?:[^"]|"")*"/g, '""')
+    .trim();
+
+  // Recorre el texto contando paréntesis y mira el verbo en cada frontera de token
+  // a profundidad 0 (inicio, tras `;`, o tras `)`), que es donde puede empezar la
+  // sentencia efectiva de un `WITH … <verbo>`.
+  let depth = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (ch === '(') { depth++; continue; }
+    if (ch === ')') { depth = Math.max(0, depth - 1); continue; }
+    if (depth !== 0) continue;
+    // Frontera de palabra: inicio del texto, o un carácter no-identificador antes.
+    if (i > 0 && /[\w$]/.test(clean[i - 1])) continue;
+    if (WRITE_VERB.test(clean.slice(i))) return 'write';
+  }
+
+  return READ_VERBS.test(clean) ? 'read' : 'write';
+}
+
+/**
+ * `runQuery` — LA 2ª ENTRADA de Junction, peer de `loadItemForConsumption`, para
+ * live-SQL (sql-editor, dashboards, jupyter).
+ *
+ * Compone, sin reimplementar nada: catálogo (`buildWarehouseCatalog`) → binding
+ * físico (`buildDuckReadPlan`, que ya pre-cualifica FQN y expande vistas a CTEs) →
+ * **validación de tenencia POR TABLA** → `GovernanceContext` → selección de motor
+ * (`getSqlEngine`) → despacho por `SqlEngineAdapter`.
+ *
+ * F4a (2026-07-28) cablea el camino de LECTURA. El de ESCRITURA se rechaza a
+ * propósito: está bloqueado por el hueco de control-plane del adapter duckdb
+ * (junction-f2-engine-adapter.md §2·ter) — un DML por aquí commitearía en el
+ * catálogo sin registrar `dataset_transactions`/`row_count`, y el oráculo de
+ * frescura reportaría stale para siempre.
+ */
+export const runQuery: RunQuery = async (rawSql, principal, opts) => {
+  const op = classifyForRouting(rawSql);
+  if (op === 'write') {
+    throw new QueryRejectedError(
+      'write-not-enabled',
+      'Las escrituras por la puerta (DML gobernado) aún no están habilitadas: ' +
+        'requieren cerrar el control-plane del motor (F4b). Ver ' +
+        'docs/architecture/junction-f4-sql-editor.md §2.4.',
+    );
+  }
+
+  const userId = principal.userId;
+  if (!userId) {
+    throw new QueryRejectedError('no-workspace', 'runQuery requiere principal.userId para resolver el catálogo');
+  }
+
+  // EXPLAIN es una MODALIDAD de la query, y normalizar su prefijo al que entiende
+  // cada motor es asunto del motor — no de la superficie. Se separa aquí para
+  // planificar el cuerpo y se re-antepone ya normalizado.
+  const explain = extractExplainPrefix(rawSql);
+  const sql = explain ? explain.rest : rawSql;
+
+  // 1 · CATÁLOGO — identidad lógica. La puerta resuelve los nombres; la superficie
+  //     ya no es dueña del resolutor (si no, gobernaríamos coordenadas ajenas).
+  const catalog = await buildWarehouseCatalog(userId);
+  if (catalog.size === 0) {
+    throw new QueryRejectedError('no-tables', 'No hay datasets accesibles para este principal.');
+  }
+
+  // 2 · PLAN FÍSICO — `buildDuckReadPlan` cualifica cada base a su FQN y expande las
+  //     vistas a CTEs (orden topológico, guard de ciclos). Ya existía: se REUSA.
+  const planResult = buildDuckReadPlan(sql, catalog);
+  if (!planResult.ok) {
+    // "Ese nombre no existe" es un fallo distinto de "esa vista es cíclica": la
+    // acción del usuario no es la misma, así que no se colapsan en un motivo.
+    throw planResult.missingToken
+      ? new QueryRejectedError(
+          'unresolved-table',
+          `La tabla o vista "${planResult.missingToken}" no existe en tu Warehouse.`,
+          { token: planResult.missingToken },
+        )
+      : new QueryRejectedError('plan-failed', planResult.error);
+  }
+  const { plan } = planResult;
+
+  // 3 · BINDING + TENENCIA POR TABLA. Aquí está la diferencia con el bypass que F4a
+  //     cierra: antes se firmaba el JWT con el workspace de la PRIMERA tabla y se
+  //     leían todas.
+  //
+  //     ⚠️ El binding se deriva de `plan.baseTables` —la MISMA traversal que produjo
+  //     el SQL— y NO de un escaneo de tokens propio. La diferencia no es estilística:
+  //     un escaneo paralelo no ve las bases que viven DENTRO del cuerpo de una vista,
+  //     así que la gobernanza validaría un conjunto de tablas distinto del que el
+  //     motor va a leer. Un `SELECT * FROM mi_vista` autorizaría, de hecho, tablas
+  //     que nadie miró.
+  const entries: CatalogBindingEntry[] = [];
+  const bindings: ResolvedTable[] = [];
+  const workspaces = new Set<string>();
+
+  for (const base of plan.baseTables) {
+    entries.push({
+      token: base.token,
+      fqn: base.fqn,
+      datasetId: base.datasetId,
+      schema: base.schema as ItemSchemaColumn[] | undefined,
+    });
+    const entry = resolveCatalogRef(catalog, base.token);
+    bindings.push({ token: base.token, datasetId: base.datasetId, datasetName: entry?.display_name });
+    if (base.workspaceId) workspaces.add(base.workspaceId);
+  }
+
+  if (entries.length === 0) {
+    throw new QueryRejectedError(
+      'no-tables',
+      'No se identificó ninguna tabla del Warehouse en la query.',
+    );
+  }
+
+  // El motor se autentica con UN token de workspace. Con tablas de varios, ese token
+  // solo puede representar a uno → se estaría leyendo un workspace con la credencial
+  // de otro. La puerta lo RECHAZA en vez de elegir por el usuario (decisión del
+  // owner, 2026-07-28). Cuando aterrice remote-signing (credencial por tabla), esto
+  // se podrá relajar sin tocar ningún call-site.
+  if (workspaces.size > 1) {
+    throw new QueryRejectedError(
+      'cross-workspace',
+      `La query referencia tablas de ${workspaces.size} workspaces distintos. ` +
+        'Una query solo puede leer un workspace a la vez.',
+      { workspaces: Array.from(workspaces) },
+    );
+  }
+
+  const workspaceId = opts?.workspaceId ?? plan.workspaceId ?? Array.from(workspaces)[0] ?? null;
+  if (!workspaceId) {
+    throw new QueryRejectedError('no-workspace', 'No se pudo resolver el workspace de las tablas referenciadas.');
+  }
+
+  // 4 · GOBERNANZA — el objeto único que cruza la puerta y llega CERRADO al motor,
+  //     que queda ciego (no resuelve nombres, no decide política, no ve credenciales).
+  const session: GovernanceContext = {
+    principal: { ...principal, workspaceId },
+    credential: { kind: 'proxied' },
+  };
+
+  const request: QueryRequest = {
+    // Un EXPLAIN devuelve el PLAN, no filas de negocio → el prefijo se normaliza al
+    // dialecto del motor (DuckDB no entiende las opciones de PG) y el binding no
+    // aporta overlay de decodificación.
+    sql: explain ? `${duckExplainPrefix(explain.prefix)} ${plan.sql}` : plan.sql,
+    catalog: {
+      entries: explain ? entries.map((e) => ({ ...e, schema: undefined })) : entries,
+      substrate: 'iceberg',
+    },
+    session,
+    op,
+    maxRows: opts?.maxRows,
+  };
+
+  // 5 · MOTOR — la selección es POLÍTICA de la puerta. Hoy live-SQL sobre el
+  //     substrato iceberg = DuckDB (el único motor SQL cableado; F2 lo dejó
+  //     consultable). La capa-3 (selección por coste/capacidad) es trabajo futuro.
+  const engine = getSqlEngine('duckdb');
+  const result = await engine.runQuery(request, { signal: opts?.signal });
+
+  // 6 · FRONTERA DE SALIDA — la identidad reservada (__row_index/__row_id/
+  //     __created_at) es del CONTRATO, no del usuario: retirarla aquí y no en cada
+  //     superficie es lo que hace que `SELECT *` sea igual por todas las puertas.
+  const cols = result.columns.filter((c) => !c.name.startsWith('__'));
+  const rows = result.rows.map((r) => {
+    const o: Row = {};
+    for (const c of cols) o[c.name] = (r as Record<string, unknown>)[c.name];
+    return o;
+  });
+
+  return { ...result, columns: cols, rows, totalRows: rows.length, bindings, explain: !!explain };
 };

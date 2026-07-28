@@ -39,13 +39,20 @@
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
-import { qualifiedName, datasetCoordinate } from '@/lib/warehouse/qualified-name';
+import { datasetCoordinate } from '@/lib/warehouse/qualified-name';
 import { tierFromName, tierOrNull, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
 import { datasetFqn, datasetTableName } from '@/lib/warehouse/query/fqn';
 import { duckColumns } from '@/lib/warehouse/query/metadata-client';
-import { duckQuery } from '@/lib/warehouse/query/duck-client';
-import { buildDuckReadPlan, duckExplainPrefix } from '@/lib/warehouse/query/duck-plan';
 import { extractTableNames, extractCteNames, rewriteDottedFromRefs } from '@/lib/warehouse/query/sql-parse';
+// El path de MOTOR va por la puerta (Junction · F4a). El resolutor de catálogo ya
+// no vive aquí: lo posee `lib/warehouse/query/catalog` y lo comparten esta route
+// (ramas de catálogo) y `runQuery` (rama de motor) — una sola definición.
+import { runQuery, QueryRejectedError } from '@/lib/compute/junction';
+import {
+  buildWarehouseCatalog,
+  resolveCatalogRef,
+  type DatasetCatalogEntry,
+} from '@/lib/warehouse/query/catalog';
 
 // ============================================================================
 // CONFIG
@@ -53,23 +60,6 @@ import { extractTableNames, extractCteNames, rewriteDottedFromRefs } from '@/lib
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 5000;
-
-// ============================================================================
-// TYPES
-// ============================================================================
-
-interface DatasetCatalogEntry {
-  id: string;
-  name: string;
-  display_name: string;
-  schema: Array<{ name: string; type: string; nullable?: boolean }>;
-  /** Presente sii la entrada es una VISTA (objeto del catálogo) — su SELECT
-   *  almacenada. El motor la expande a una CTE en vez de hidratar filas. */
-  viewSql?: string;
-  /** F1.1 — coordenada física para pre-cualificar hacia duck-server. */
-  iceberg_namespace?: string | null;
-  workspace_id?: string | null;
-}
 
 // ============================================================================
 // SQL PARSING HELPERS
@@ -235,59 +225,6 @@ function ensureLimit(sql: string, limit: number): string {
 // INTERNAL MODE: Dataset query translation
 // ============================================================================
 
-/**
- * Build the virtual catalog for a user: dataset_name → { id, schema }
- */
-async function buildCatalog(userId: string): Promise<Map<string, DatasetCatalogEntry>> {
-  const { data, error } = await supabaseAdmin
-    .from('datasets')
-    .select('id, name, display_name, schema, schema_id, iceberg_namespace, workspace_id, view_definition, schemas(name, catalogs(name))')
-    .eq('created_by', userId)
-    .order('updated_at', { ascending: false })
-    .limit(500);
-
-  if (error || !data) return new Map();
-
-  const catalog = new Map<string, DatasetCatalogEntry>();
-  for (const ds of data) {
-    // Register by both name and display_name (case-insensitive lookup)
-    const entry: DatasetCatalogEntry = {
-      id: ds.id,
-      name: ds.name,
-      display_name: ds.display_name || ds.name,
-      schema: (ds.schema || []) as any[],
-      iceberg_namespace: (ds as any).iceberg_namespace ?? null,
-      workspace_id: (ds as any).workspace_id ?? null,
-      ...(ds.view_definition ? { viewSql: ds.view_definition as string } : {}),
-    };
-    // Nombres DUPLICADOS (dos datasets con el mismo nombre — p.ej. la copia real
-    // + una de test/canary): gana el MÁS RECIENTE. Iteramos por updated_at DESC y
-    // NO sobreescribimos una clave ya puesta. (Antes el ÚLTIMO `set` — el más
-    // ANTIGUO — ganaba, resolviendo a la copia equivocada → COUNT=0 sobre una
-    // tabla con datos. Fix 2026-07-10.)
-    const put = (k: string) => {
-      const key = k.toLowerCase();
-      if (!catalog.has(key)) catalog.set(key, entry);
-    };
-    put(ds.name);
-    if (ds.display_name && ds.display_name.toLowerCase() !== ds.name.toLowerCase()) {
-      put(ds.display_name);
-    }
-    // W1.5 name-resolution: registra también el nombre CUALIFICADO del Warehouse
-    // `catalog.schema.tabla`. Se escribe entre comillas como UN identificador
-    // (`FROM "main.default.a"`), así resuelve por la misma maquinaria que un nombre
-    // pelado, pero con desambiguación por schema. Bare names siguen funcionando.
-    const qn = qualifiedName(ds as any);
-    if (qn) {
-      put(qn);
-      const qnDisplay = ds.display_name && ds.display_name !== ds.name
-        ? qualifiedName(ds as any, ds.display_name)
-        : null;
-      if (qnDisplay) put(qnDisplay);
-    }
-  }
-  return catalog;
-}
 
 /**
  * Execute the curated `ALTER TABLE … RENAME TO …` DDL against the Warehouse.
@@ -297,28 +234,13 @@ async function buildCatalog(userId: string): Promise<Map<string, DatasetCatalogE
  * NULL = normal). The `datasets.tier` column stays the SSOT — the name is
  * only the gesture. Mirrors the route's user-scoped tenancy (`created_by`).
  */
-/**
- * Resolve a user-typed table ref → catalog entry. Tries the exact key (bare
- * name or `catalog.schema.table`, both lowercased in the catalog), then falls
- * back to the bare TABLE segment — so a Databricks-style FQN whose catalog/
- * schema don't match Carbon's real coordinate (e.g. `workspace.public.ventas`)
- * still resolves. Shared by RENAME + DESCRIBE.
- */
-function resolveCatalogRef(catalog: Map<string, DatasetCatalogEntry>, ref: string): DatasetCatalogEntry | null {
-  let entry = catalog.get(ref.toLowerCase());
-  if (!entry) {
-    const bare = ref.split('.').map(unquoteIdent).filter(Boolean).pop();
-    if (bare) entry = catalog.get(bare.toLowerCase());
-  }
-  return entry ?? null;
-}
 
 async function handleRenameDataset(
   userId: string,
   oldRef: string,
   newTable: string,
 ): Promise<{ success: true; data: any[] } | { success: false; error: string }> {
-  const catalog = await buildCatalog(userId);
+  const catalog = await buildWarehouseCatalog(userId);
   const entry = resolveCatalogRef(catalog, oldRef);
   if (!entry) {
     return { success: false, error: `Table "${oldRef}" not found in your Warehouse.` };
@@ -417,7 +339,7 @@ async function handleCreateView(
   // ① Resolver: cada tabla/vista referenciada debe existir; la primera fija el hogar.
   //    Solo se detectan los nombres (colapsando el FQN Databricks sin comillas); el
   //    cuerpo se persiste VERBATIM y lo ejecuta DuckDB al consultar la vista.
-  const catalog = await buildCatalog(userId);
+  const catalog = await buildWarehouseCatalog(userId);
   const scanned = rewriteDottedFromRefs(body);
   const cteNames = extractCteNames(scanned);
   const refs = extractTableNames(scanned).filter(t => !cteNames.has(t.toLowerCase()));
@@ -491,7 +413,7 @@ async function handleDropView(
   userId: string,
   parsed: { ref: string; ifExists: boolean },
 ): Promise<{ success: true; data: any[] } | { success: false; error: string }> {
-  const catalog = await buildCatalog(userId);
+  const catalog = await buildWarehouseCatalog(userId);
   const entry = resolveCatalogRef(catalog, parsed.ref);
   if (!entry || !entry.viewSql) {
     if (parsed.ifExists) return { success: true, data: [{ action: 'DROP VIEW', view: parsed.ref, status: 'not found (skipped)' }] };
@@ -516,7 +438,7 @@ async function handleDescribe(
   userId: string,
   parsed: { kind: 'table' | 'extended' | 'history'; ref: string; limit?: number },
 ): Promise<{ success: true; data: any[] } | { success: false; error: string }> {
-  const catalog = await buildCatalog(userId);
+  const catalog = await buildWarehouseCatalog(userId);
   const entry = resolveCatalogRef(catalog, parsed.ref);
   if (!entry) return { success: false, error: `Table "${parsed.ref}" not found in your Warehouse.` };
 
@@ -1053,88 +975,48 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 1. Build catalog of user's datasets
-    const catalog = await buildCatalog(userId);
-    if (catalog.size === 0) {
-      return NextResponse.json({
-        success: false,
-        error: 'No datasets found. Upload or sync datasets first, then query them by name.',
-      }, { status: 404 });
-    }
-
-    // 2. Detect warehouse tables (nombres lógicos): colapsa el FQN Databricks sin
-    //    comillas al bare resoluble y EXCLUYE los CTE del propio usuario (WITH x AS
-    //    (...) … FROM x) para no tratar `x` como tabla.
-    const scanned = rewriteDottedFromRefs(selectBody);
-    const cteNames = extractCteNames(scanned);
-    const tableNames = extractTableNames(scanned).filter(t => !cteNames.has(t.toLowerCase()));
-    if (tableNames.length === 0) {
-      return NextResponse.json({
-        success: false,
-        error: `Could not identify a warehouse table in the query. Available tables: ${Array.from(catalog.values()).map(d => d.display_name).slice(0, 15).join(', ')}`,
-      }, { status: 400 });
-    }
-
-    // ── DuckDB = MOTOR de lectura ÚNICO (SELECT · VISTAS · EXPLAIN, sobre Iceberg
-    //    real). El shim PG legacy (dialect.ts / translateQuery / baseCteString /
-    //    jsonbCast) fue RETIRADO — gate verde 2026-07-10
-    //    (scripts/duckdb/f3-views-explain-harness.ts: vistas anidadas/agregación +
-    //    EXPLAIN sobre el motor, paridad vista↔directo). Kill-switch retirado con
-    //    el shim: no hay a qué caer.
-    //   · VISTAS  → `buildDuckReadPlan` las EXPANDE a CTEs DuckDB (base→FQN física,
-    //               vista→CTE recursiva, orden topológico, guard ciclos/profundidad).
-    //   · EXPLAIN → prefijo NATIVO de DuckDB → plan REAL sobre Iceberg.
-    const planResult = buildDuckReadPlan(selectBody, catalog);
-    if (!planResult.ok) {
-      return NextResponse.json({
-        success: false, error: planResult.error, executionTimeMs: Date.now() - start,
-      }, { status: 400 });
-    }
-    const { plan } = planResult;
-    const workspaceId = plan.workspaceId;
-    if (!workspaceId) {
-      return NextResponse.json({
-        success: false,
-        error: 'Could not resolve a workspace for the referenced tables.',
-        executionTimeMs: Date.now() - start,
-      }, { status: 400 });
-    }
+    // ══════════════════════════════════════════════════════════════
+    // EL PATH DE MOTOR — POR LA PUERTA (Junction · F4a, 2026-07-28)
+    // ══════════════════════════════════════════════════════════════
+    // Antes esta rama alcanzaba DuckDB *a pelo* (buildCatalog + buildDuckReadPlan +
+    // duckQuery aquí mismo), saltándose la puerta: un PDP al que su mayor consumidor
+    // bypasea no es un punto de control. Ahora declara QUÉ quiere y `runQuery`
+    // resuelve catálogo, binding físico, TENENCIA POR TABLA, gobernanza y motor.
+    //
+    // Lo que la route CONSERVA (y debe conservar): las ramas de CATÁLOGO de arriba
+    // —RENAME / CREATE-DROP VIEW / DESCRIBE / SHOW / information_schema—. La regla
+    // de frontera de junction.md §0 es explícita: el catálogo NO es la puerta.
+    // Meterlas por `runQuery` sería violar la arquitectura, no completarla.
     try {
-      const duckSql = explain ? `${duckExplainPrefix(explain.prefix)} ${plan.sql}` : plan.sql;
-      const duck = await duckQuery({
-        sql: duckSql,
-        workspaceId,
-        maxRows: limit,
-        // EXPLAIN devuelve el plan (no filas de negocio) → sin overlay.
-        overlaySchema: explain ? [] : plan.overlaySchema,
-      });
-      // Ocultar las columnas de identidad reservadas (__row_index/__row_id/
-      // __created_at): paridad en `SELECT *`. (En EXPLAIN no hay cols `__`.)
-      const cols = duck.columns.filter(c => !c.name.startsWith('__'));
-      const data = duck.rows.map(r => {
-        const o: Record<string, unknown> = {};
-        for (const c of cols) o[c.name] = (r as Record<string, unknown>)[c.name];
-        return o;
-      });
+      const result = await runQuery(internalQuery, { userId }, { maxRows: limit });
       const execTime = Date.now() - start;
       return NextResponse.json({
         success: true,
-        data,
-        totalRows: data.length,
-        columns: cols, // [{name, type}] TIPADO desde el schema Arrow
+        data: result.rows,
+        totalRows: result.totalRows,
+        columns: result.columns, // [{name, type}] TIPADO desde el schema Arrow
         executionTimeMs: execTime,
         mode: 'internal',
-        engine: 'duckdb',
-        explain: !!explain,
-        tablesResolved: tableNames.map(t => {
-          const ds = catalog.get(t.toLowerCase());
-          return { userTable: t, datasetId: ds?.id, datasetName: ds?.display_name };
-        }),
+        engine: result.engine ?? 'duckdb',
+        explain: !!result.explain,
+        // El envelope que la UI ya consumía, ahora derivado del CatalogBinding que
+        // construye la puerta (antes se re-derivaba aquí del catálogo local).
+        tablesResolved: (result.bindings ?? []).map(b => ({
+          userTable: b.token, datasetId: b.datasetId, datasetName: b.datasetName,
+        })),
       });
     } catch (err: any) {
-      // Error ESTRUCTURADO de duck-server (para el marker Monaco del editor).
-      const info = err?.info;
       const execTime = Date.now() - start;
+      // RECHAZO DE LA PUERTA (gobernanza/resolución) ≠ error del MOTOR (SQL). La
+      // acción del usuario es distinta —corregir el nombre o no cruzar workspaces,
+      // vs corregir la query—, así que no se colapsan en el mismo mensaje.
+      if (err instanceof QueryRejectedError) {
+        return NextResponse.json({
+          success: false, error: err.message, rejected: err.reason, executionTimeMs: execTime,
+        }, { status: err.reason === 'unresolved-table' ? 404 : 400 });
+      }
+      // Error ESTRUCTURADO del motor — `line` ancla el marker de Monaco.
+      const info = err?.info;
       return NextResponse.json({
         success: false,
         error: info?.message ?? err?.message ?? 'Query execution failed',

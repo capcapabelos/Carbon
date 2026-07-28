@@ -66,3 +66,21 @@ export function extractCteNames(sql: string): Set<string> {
   while ((m = re.exec(sql)) !== null) names.add(m[1].toLowerCase());
   return names;
 }
+
+/**
+ * Separa un prefijo `EXPLAIN [ANALYZE] [VERBOSE] [(opciones…)]` del cuerpo
+ * SELECT/WITH, o `null` si no es un EXPLAIN de una lectura.
+ *
+ * Vivía inline en el SQL Editor; F4a lo trajo aquí porque EXPLAIN es una MODALIDAD
+ * de la query —y normalizar su prefijo al dialecto de cada motor es asunto del
+ * motor—, no una peculiaridad de una superficie. `duckExplainPrefix` (duck-plan)
+ * es la mitad que traduce; esta es la que separa.
+ */
+export function extractExplainPrefix(sql: string): { prefix: string; rest: string } | null {
+  const m = sql.match(/^\s*EXPLAIN\b(?:\s+ANALYZE\b)?(?:\s+VERBOSE\b)?\s*(?:\([^)]*\))?\s*/i);
+  if (!m) return null;
+  const rest = sql.slice(m[0].length).trim();
+  // Solo se explica un SELECT/WITH; cualquier otra cosa no es este caso.
+  if (!/^(?:SELECT|WITH)\b/i.test(rest)) return null;
+  return { prefix: m[0].trim(), rest };
+}

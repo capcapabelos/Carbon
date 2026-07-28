@@ -35,6 +35,22 @@ export interface DuckCatalogEntry {
   workspace_id?: string | null;
 }
 
+/** Una tabla BASE física que el plan realmente va a leer. Incluye las que están
+ *  DENTRO del cuerpo de una vista expandida — que es justo la razón de existir de
+ *  esto: la gobernanza tiene que ver el MISMO conjunto de tablas que ejecuta el
+ *  motor. Derivarlo de un escaneo de tokens paralelo dejaría fuera las bases de las
+ *  vistas y la validación de tenencia miraría a otro sitio (F4a). */
+export interface DuckBaseTable {
+  /** El token tal como aparecía en el SQL (o dentro del cuerpo de la vista). */
+  token: string;
+  datasetId: string;
+  workspaceId: string | null;
+  namespace: string | null;
+  schema?: SchemaColumn[];
+  /** FQN física ya construida (la misma que se sustituyó en el SQL). */
+  fqn: string;
+}
+
 export interface DuckReadPlan {
   /** SELECT listo para duck-server (CTEs de vista antepuestas, bases FQN'd). */
   sql: string;
@@ -43,6 +59,9 @@ export interface DuckReadPlan {
   overlaySchema: SchemaColumn[];
   /** Workspace de la primera base resuelta (para firmar el JWT). */
   workspaceId: string | null;
+  /** TODAS las tablas base que el plan lee, vistas expandidas incluidas — la fuente
+   *  de verdad del `CatalogBinding` de Junction. Deduplicadas por datasetId. */
+  baseTables: DuckBaseTable[];
   /** true si el plan EXPANDIÓ ≥1 vista a CTE (el caller lo gatea con flag hasta
    *  que el harness e2e valide la paridad Spark↔DuckDB del cuerpo de la vista). */
   hasViews: boolean;
@@ -50,7 +69,10 @@ export interface DuckReadPlan {
 
 export type DuckPlanResult =
   | { ok: true; plan: DuckReadPlan }
-  | { ok: false; error: string };
+  /** `missingToken` presente sii el fallo fue "ese nombre no existe" — permite al
+   *  caller distinguir un nombre mal escrito de una vista cíclica o demasiado
+   *  profunda, que son problemas muy distintos para el usuario. */
+  | { ok: false; error: string; missingToken?: string };
 
 function qIdent(name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
@@ -87,6 +109,11 @@ export function buildDuckReadPlan(
   const overlay: SchemaColumn[] = [];
   const seenCols = new Set<string>();
   let workspaceId: string | null = null;
+  // Las bases REALES que el plan leerá (incluidas las de dentro de las vistas).
+  const baseTables: DuckBaseTable[] = [];
+  const seenBases = new Set<string>();
+  /** Token inexistente hallado dentro del cuerpo de una vista (se propaga arriba). */
+  let nestedMissing: string | null = null;
 
   const addOverlay = (schema?: SchemaColumn[]) => {
     for (const c of schema ?? []) {
@@ -96,23 +123,43 @@ export function buildDuckReadPlan(
 
   // Cualifica un fragmento (query exterior o cuerpo de vista): bases → FQN in
   // place; vistas → CTE antepuesta (recursivo). Devuelve el SQL o un error.
-  const qualifyFragment = (fragment: string, path: string[]): { sql?: string; error?: string } => {
+  const qualifyFragment = (
+    fragment: string,
+    path: string[],
+  ): { sql?: string; error?: string; missingToken?: string } => {
     const collapsed = rewriteDottedFromRefs(fragment);
     const innerCtes = extractCteNames(collapsed);
     const tokens = extractTableNames(collapsed).filter(t => !innerCtes.has(t.toLowerCase()));
     let out = collapsed;
     for (const token of tokens) {
       const entry = catalog.get(token.toLowerCase());
-      if (!entry) return { error: `Table or view "${token}" not found in your Warehouse.` };
+      if (!entry) {
+        return { error: `Table or view "${token}" not found in your Warehouse.`, missingToken: token };
+      }
       if (entry.viewSql) {
         const err = expandView(token, entry, path);
-        if (err) return { error: err };
+        // Un nombre inexistente DENTRO del cuerpo de una vista sigue siendo un
+        // nombre inexistente: se propaga el motivo específico, no se degrada.
+        if (err) return { error: err, ...(nestedMissing ? { missingToken: nestedMissing } : {}) };
         // token intacto → resuelve a la CTE homónima.
       } else {
         const fqn = datasetFqn(CATALOG_ALIAS, entry.iceberg_namespace ?? null, entry.id);
         out = replaceTableToken(out, token, fqn);
         addOverlay(entry.schema);
         workspaceId = workspaceId ?? entry.workspace_id ?? null;
+        // Se registra la base AQUÍ —dentro de la traversal que produce el SQL— para
+        // que el binding de gobernanza y lo que ejecuta el motor no puedan divergir.
+        if (!seenBases.has(entry.id)) {
+          seenBases.add(entry.id);
+          baseTables.push({
+            token,
+            datasetId: entry.id,
+            workspaceId: entry.workspace_id ?? null,
+            namespace: entry.iceberg_namespace ?? null,
+            schema: entry.schema,
+            fqn,
+          });
+        }
       }
     }
     return { sql: out };
@@ -126,7 +173,7 @@ export function buildDuckReadPlan(
     if (path.includes(key)) return `View "${token}" has a cyclic definition.`;
     if (path.length >= MAX_VIEW_DEPTH) return `View nesting too deep (> ${MAX_VIEW_DEPTH}) at "${token}".`;
     const r = qualifyFragment(entry.viewSql ?? '', [...path, key]);
-    if (r.error) return r.error;
+    if (r.error) { nestedMissing = r.missingToken ?? null; return r.error; }
     // La CTE va DESPUÉS de sus dependencias (ya empujadas por la recursión).
     ctes.push(`${qIdent(token)} AS (\n${r.sql}\n)`);
     emitted.add(key);
@@ -134,7 +181,11 @@ export function buildDuckReadPlan(
   };
 
   const top = qualifyFragment(selectBody, []);
-  if (top.error) return { ok: false, error: top.error };
+  if (top.error) {
+    return top.missingToken
+      ? { ok: false, error: top.error, missingToken: top.missingToken }
+      : { ok: false, error: top.error };
+  }
 
   return {
     ok: true,
@@ -142,6 +193,7 @@ export function buildDuckReadPlan(
       sql: mergeViewCtes(ctes, top.sql ?? selectBody),
       overlaySchema: overlay,
       workspaceId,
+      baseTables,
       hasViews: ctes.length > 0,
     },
   };

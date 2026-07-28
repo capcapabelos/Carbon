@@ -392,6 +392,28 @@ export interface QueryRequest {
   maxRows?: number;
 }
 
+/** Qué nombre lógico resolvió a qué item — lo que la superficie necesita para
+ *  decirle al usuario "tu `ventas` es este dataset". Deriva del `CatalogBinding`
+ *  que la puerta ya construye, así que transportarlo no cuesta nada. */
+export interface ResolvedTable {
+  /** El token tal como el usuario lo tecleó. */
+  token: string;
+  datasetId: string;
+  datasetName?: string;
+}
+
+/** Diagnóstico ESTRUCTURADO de un fallo de ejecución. No es adorno: el editor
+ *  ancla el marker de error a `line`, así que una puerta que solo devolviera un
+ *  string haría perder el subrayado — regresión de producto, no de arquitectura. */
+export interface QueryDiagnostic {
+  message: string;
+  /** Clase de error reportada por el motor (p.ej. 'Parser'/'Binder'/'Catalog'). */
+  errorType?: string;
+  /** Línea del SQL a la que anclar el marker; null si el motor no la da. */
+  line?: number | null;
+  detail?: string;
+}
+
 /** Resultado de una query: filas tipadas (read) o el commit (write). */
 export interface QueryResult {
   columns: ItemSchemaColumn[];
@@ -402,6 +424,10 @@ export interface QueryResult {
   commit?: CommitResult;
   /** Motor que ejecutó (observabilidad). */
   engine?: Engine;
+  /** Qué resolvió cada nombre tecleado (deriva del `CatalogBinding`). */
+  bindings?: ResolvedTable[];
+  /** true si la query fue un EXPLAIN (el resultado es un plan, no filas de negocio). */
+  explain?: boolean;
 }
 
 export interface RunQueryOpts {
@@ -412,6 +438,16 @@ export interface RunQueryOpts {
   writeTarget?: string;
   signal?: AbortSignal;
 }
+
+/** Motivos por los que la puerta RECHAZA una query ANTES de llegar al motor. Son
+ *  fallos de GOBERNANZA/RESOLUCIÓN, no de ejecución — el motor nunca los ve. */
+export type QueryRejection =
+  | 'unresolved-table'      // un nombre no existe en el catálogo del principal
+  | 'no-tables'             // no se identificó ninguna tabla del Warehouse
+  | 'cross-workspace'       // la query toca >1 workspace (tenencia indeterminable)
+  | 'no-workspace'          // no se pudo resolver workspace para las tablas
+  | 'write-not-enabled'     // DML por la puerta, aún no habilitado (F4b)
+  | 'plan-failed';          // el binding no se pudo construir (vista cíclica, etc.)
 
 /** LA 2ª ENTRADA — peer de `LoadItemForConsumption`. Toma SQL crudo; Junction
  *  clasifica read/write, resuelve el `CatalogBinding` de las N tablas (gobernanza
