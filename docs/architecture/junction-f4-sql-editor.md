@@ -98,11 +98,11 @@ Hoy la route **rechaza toda escritura** en modo interno (`:1018`). Habilitar DML
 
 ---
 
-## 4 · Las 3 decisiones que necesitan al owner ANTES de tocar código
+## 4 · Las 3 decisiones — ✅ CERRADAS POR EL OWNER (2026-07-28)
 
-1. **`information_schema`** (§1): ¿se queda en el plano de metadata (coherente con las ramas 2–5) o se materializa como CTE en DuckDB (coherente con "motor único")? *Recomendación: dejarla en metadata y **corregir la afirmación en los docs** — es catálogo, no Warehouse.*
-2. **Cruce de workspaces** (§2.2): ¿`runQuery` **rechaza** una query que toca dos workspaces (estricto, y hoy correcto), o los permite firmando por la tabla primaria (lo de hoy, con fuga)? *Recomendación: rechazar, y registrar el caso si aparece tráfico real.*
-3. **Alcance de F4**: ¿F4a sola (read, desbloqueada) o esperar a poder entregar F4a+F4b juntas? *Recomendación: F4a sola — cierra el bypass del PDP ya, y el write no se puede hacer bien todavía.*
+1. ✅ **`information_schema` se QUEDA en el plano de metadata** (§1) — es una tabla virtual del catálogo, no del Warehouse; coherente con las ramas `DESCRIBE`/`SHOW`. **Acción derivada:** corregir la afirmación *"DuckDB = motor de lectura ÚNICO"* en `duckdbengine.md` y `sql-editor-duckdb-migration.md`, que hoy es inexacta.
+2. ✅ **`runQuery` RECHAZA la query cross-workspace** (§2.2) — si el `CatalogBinding` resuelve tablas de más de un workspace, error explícito. Es para lo que se diseñó la gobernanza POR TABLA. *Riesgo asumido: puede romper alguna query que hoy funciona por accidente; el error debe nombrar los workspaces implicados para que sea diagnosticable.*
+3. ✅ **Se entrega F4a sola** (read). F4b (write) espera al cableado de DuckDB como 4º data-plane de `withNativeControlPlane`.
 
 ⚠️ **Coordinación:** `app/api/sql-editor/execute/route.ts` tiene **WIP tuyo sin commitear** (derivación de tier en `CREATE VIEW`, ramas 3). F4a toca la rama 7 y el gate de `:1018` — no colisiona, pero hay que commitear o rebasar antes de editar el fichero.
 
