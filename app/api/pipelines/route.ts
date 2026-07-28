@@ -135,7 +135,37 @@ export async function GET(request: NextRequest) {
       transformPaths: transformPathsByPipeline[p.id] ?? [],
     }));
 
-    return NextResponse.json({ pipelines: out });
+    // ETL pipelines aren't `pipelines` rows — they're folders in Project &
+    // Files stamped `metadata.etl` (see the ETL-folder paradigm). Surface them
+    // alongside so the Pipelines home can list them too. Only when state is
+    // 'active' or unfiltered (archived view is pipeline-rows only).
+    let etlPipelines: { id: string; projectId: string; name: string; createdAt: string; updatedAt: string }[] = [];
+    if (state !== 'archived') {
+      const { data: etlRows, error: etlErr } = await supabaseRLS
+        .from('project_files')
+        .select('id, project_id, name, created_at, updated_at, trash_status')
+        .eq('workspace_id', ctx.workspaceId)
+        .eq('type', 'folder')
+        .eq('metadata->>etl', 'true')
+        .order('updated_at', { ascending: false });
+      if (etlErr) {
+        console.warn('[pipelines.list] etl-folder hydrate failed:', etlErr.message);
+      } else {
+        // trash_status is NULL for live rows, so filter in JS (a `.neq` would
+        // also drop the NULLs).
+        etlPipelines = (etlRows ?? [])
+          .filter((r: { trash_status: string | null }) => r.trash_status !== 'trashed')
+          .map((r: { id: string; project_id: string; name: string; created_at: string; updated_at: string }) => ({
+            id: r.id,
+            projectId: r.project_id,
+            name: r.name,
+            createdAt: r.created_at,
+            updatedAt: r.updated_at,
+          }));
+      }
+    }
+
+    return NextResponse.json({ pipelines: out, etlPipelines });
   });
 }
 

@@ -24,7 +24,8 @@ export interface NewItemAction {
     | 'folder' | 'file' | 'link' | 'dataset' | 'notebook' | 'upload' | 'page'
     | 'object_type' | 'action_type' | 'shared_property' | 'link_type'
     | 'source' | 'pipeline' | 'lineage' | 'graph' | 'map' | 'dashboard'
-    | 'media_set' | 'trained_model' | 'fine_tuned_model';
+    | 'media_set' | 'trained_model' | 'fine_tuned_model'
+    | 'sql' | 'python';
   name?: string;
   url?: string;
 }
@@ -69,6 +70,18 @@ const ITEMS: DropdownItem[] = [
     desc: 'Interactive Jupyter notebook for analysis and exploration in Python.',
     category: ['all', 'app', 'models'],
     action: 'notebook',
+  },
+  {
+    id: 'sql', icon: 'sql', name: 'SQL file',
+    desc: 'Ideal for simple to moderately complex pipelines.',
+    category: ['all', 'data', 'app'],
+    action: 'sql',
+  },
+  {
+    id: 'python', icon: 'python', name: 'Python file',
+    desc: 'For building data pipelines using feature-rich Python transforms',
+    category: ['all', 'data', 'app', 'models'],
+    action: 'python',
   },
   {
     id: 'page', icon: 'page', name: 'Notepad',

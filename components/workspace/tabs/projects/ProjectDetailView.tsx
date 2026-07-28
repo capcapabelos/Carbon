@@ -396,7 +396,9 @@ export default function ProjectDetailView({
   const [mediaSetWizardOpen, setMediaSetWizardOpen] = useState(false);
 
   // Inline creation state (replaces browser prompt)
-  const [inlineCreate, setInlineCreate] = useState<{ type: string } | null>(null);
+  // `ext` (e.g. 'sql', 'py') + `label` are set for code-file entries (SQL /
+  // Python file) so the inline create appends the extension and labels right.
+  const [inlineCreate, setInlineCreate] = useState<{ type: string; ext?: string; label?: string } | null>(null);
   const [inlineName, setInlineName] = useState('');
   const [inlineError, setInlineError] = useState('');
   const [isInlineCreating, setIsInlineCreating] = useState(false);
@@ -653,6 +655,19 @@ export default function ProjectDetailView({
       return;
     }
 
+    // SQL / Python files are first-class `sql` / `python` artifact types — reuse
+    // the inline-name flow, appending the extension on confirm.
+    if (action.type === 'sql' || action.type === 'python') {
+      const ext = action.type === 'sql' ? 'sql' : 'py';
+      const label = action.type === 'sql' ? 'SQL file' : 'Python file';
+      setInlineCreate({ type: action.type, ext, label });
+      setInlineName('');
+      setInlineError('');
+      setShowNewDropdown(false);
+      setTimeout(() => inlineInputRef.current?.focus(), 50);
+      return;
+    }
+
     setInlineCreate({ type: action.type });
     setInlineName(action.type === 'folder' ? '' : '');
     setInlineError('');
@@ -677,9 +692,15 @@ export default function ProjectDetailView({
   const handleInlineConfirm = useCallback(async () => {
     if (!inlineCreate || !inlineName.trim() || isInlineCreating) return;
 
-    const duplicate = files.some(f => f.name.toLowerCase() === inlineName.trim().toLowerCase());
+    // Code-file entries carry an extension (sql/py) — append it unless the
+    // user already typed it.
+    const rawName = inlineName.trim();
+    const ext = inlineCreate.ext;
+    const finalName = ext && !rawName.toLowerCase().endsWith(`.${ext}`) ? `${rawName}.${ext}` : rawName;
+
+    const duplicate = files.some(f => f.name.toLowerCase() === finalName.toLowerCase());
     if (duplicate) {
-      setInlineError(`A file or folder named "${inlineName.trim()}" already exists. Please enter a unique name.`);
+      setInlineError(`A file or folder named "${finalName}" already exists. Please enter a unique name.`);
       return;
     }
 
@@ -689,12 +710,12 @@ export default function ProjectDetailView({
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId, projectId: project.id, parentId: currentParentId,
-          name: inlineName.trim(), fileType: inlineCreate.type,
+          name: finalName, fileType: inlineCreate.type,
         }),
       });
       if (!resp.ok) throw new Error('Failed');
       const data = await resp.json();
-      toast.success(`${inlineCreate.type.charAt(0).toUpperCase() + inlineCreate.type.slice(1)} created`);
+      toast.success(`${inlineCreate.label ?? (inlineCreate.type.charAt(0).toUpperCase() + inlineCreate.type.slice(1))} created`);
 
       // If page was created, navigate directly to the editor
       if (inlineCreate.type === 'page' && data.file?.id) {
@@ -708,6 +729,11 @@ export default function ProjectDetailView({
             projectName: project.name,
           },
         });
+      }
+
+      // SQL / Python files → land straight in the code editor detail view.
+      if ((inlineCreate.type === 'sql' || inlineCreate.type === 'python') && data.file?.id) {
+        openProjectFile(data.file, { navigateTo: (v) => ws.navigateTo(v as any) });
       }
 
       setInlineCreate(null);
@@ -1376,7 +1402,7 @@ export default function ProjectDetailView({
                                     if (e.key === 'Enter' && inlineName.trim() && !isInlineCreating) handleInlineConfirm();
                                     if (e.key === 'Escape') handleInlineCancel();
                                   }}
-                                  placeholder={`New ${inlineCreate.type} name…`}
+                                  placeholder={`New ${inlineCreate.label ?? inlineCreate.type} name…`}
                                   spellCheck={false}
                                   autoComplete="off"
                                 />

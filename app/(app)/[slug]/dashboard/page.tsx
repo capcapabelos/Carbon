@@ -138,8 +138,8 @@ function RecentSection({ darkMode }: { darkMode: boolean }) {
                       deepState: item.nav.deepState,
                     })}
                   >
-                    <div className={s.recentIconWrap} style={{ background: `${color}14` }}>
-                      <RecentItemIcon iconType={item.iconType} iconName={item.iconName} color={color} size={14} />
+                    <div className={s.recentIconWrap}>
+                      <RecentItemIcon iconType={item.iconType} iconName={item.iconName} color={color} size={18} />
                     </div>
                     <div className={s.recentBody}>
                       <div className={`${s.recentLabel} ${dm(darkMode)}`}>{item.label}</div>

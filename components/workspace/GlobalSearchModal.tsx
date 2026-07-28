@@ -70,6 +70,9 @@ function fileNav(f: {
       return p ? { type: 'pipelines', deepState: { view: 'editor', pipelineId: p } } : null;
     }
     case 'map':           return { type: 'map',        deepState: { mapFileId: f.id, projectId: f.projectId } };
+    // SQL / Python code files → the code editor detail view.
+    case 'sql':
+    case 'python':        return { type: 'code-file',  deepState: { codeFileId: f.id, codeFileName: f.name, language: f.type, projectId: f.projectId, parentId: f.parentId, initialContent: typeof meta.content === 'string' ? meta.content : '' } };
     // Everything else (folder / link / source / sync / shared_property / …)
     // opens at its location in Project & Files.
     default:              return { type: 'files',      deepState: { projectId: f.projectId, fileId: f.id, fileName: f.name, parentId: f.parentId } };

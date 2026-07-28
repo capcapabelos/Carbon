@@ -26,6 +26,7 @@ export interface OpenableFile {
   source_id?: string | null;
   url?: string | null;
   project_id?: string | null;
+  parent_id?: string | null;
   metadata?: Record<string, any> | null;
 }
 
@@ -302,6 +303,22 @@ export function openProjectFile(file: OpenableFile, deps: OpenProjectFileDeps): 
       };
       navigateTo({ type: 'media-set', label: file.name, deepState: ds });
       track('unstructured_dataset', 'media-set', ds, 'th', '#8A9BA8');
+      return 'opened';
+    }
+
+    // ── SQL / Python code file → the code editor detail view ──
+    case 'sql':
+    case 'python': {
+      const ds = {
+        codeFileId: file.id,
+        codeFileName: file.name,
+        language: file.type, // 'sql' | 'python'
+        projectId: file.project_id,
+        parentId: file.parent_id ?? null,
+        initialContent: typeof meta.content === 'string' ? meta.content : '',
+      };
+      navigateTo({ type: 'code-file', label: file.name, deepState: ds });
+      track(file.type, 'code-file', ds, undefined, file.type === 'sql' ? '#e38c00' : '#3572A5');
       return 'opened';
     }
 

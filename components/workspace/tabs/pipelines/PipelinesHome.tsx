@@ -2,17 +2,29 @@
 
 import React, { useMemo, useState } from 'react';
 import { renderIconByName } from '../modelmanager/objecttype/IconColorPicker';
+import { FILE_TYPE_ICONS } from '../projects/FileTypeIcon';
 import styles from './pipelines.module.css';
 import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import type { PipelineRow } from './PipelinesTab';
 
+/** An ETL pipeline surfaced in the home list — a `metadata.etl` folder in
+ *  Project & Files rather than a `pipelines` row. */
+export interface EtlEntry {
+  id: string;
+  name: string;
+  projectId: string;
+  updatedAt: string;
+}
+
 interface Props {
   rows: PipelineRow[];
+  etlEntries: EtlEntry[];
   loading: boolean;
   error: string | null;
   onNew: () => void;
   onRetry: () => void;
   onOpen: (row: PipelineRow) => void;
+  onOpenEtl: (entry: EtlEntry) => void;
 }
 
 function timeAgo(iso: string): string {
@@ -49,13 +61,55 @@ const STATE_PRESET: Record<PipelineRow['state'], { label: string; cls: string }>
   archived: { label: 'Archived', cls: styles.statusArchived },
 };
 
-export default function PipelinesHome({ rows, loading, error, onNew, onRetry, onOpen }: Props) {
+interface DisplayRow {
+  key: string;
+  name: string;
+  subtitle: string | null;
+  icon: React.ReactNode;
+  typeLabel: string;
+  computeLabel: string;
+  updatedAt: string;
+  status: { label: string; cls: string };
+  onOpen: () => void;
+}
+
+export default function PipelinesHome({ rows, etlEntries, loading, error, onNew, onRetry, onOpen, onOpenEtl }: Props) {
   const [query, setQuery] = useState('');
+
+  // Merge real pipeline rows and ETL folders into one list, newest first.
+  const items = useMemo<DisplayRow[]>(() => {
+    const pipes: DisplayRow[] = rows.map((r) => ({
+      key: `p:${r.id}`,
+      name: r.name,
+      subtitle: r.description ?? null,
+      icon: renderIconByName('flow-branch', 16, '#3b82f6'),
+      typeLabel: KIND_LABEL[r.kind],
+      computeLabel: COMPUTE_LABEL[r.compute],
+      updatedAt: r.updated_at,
+      status: STATE_PRESET[r.state],
+      onOpen: () => onOpen(r),
+    }));
+    const etls: DisplayRow[] = etlEntries.map((e) => ({
+      key: `e:${e.id}`,
+      name: e.name,
+      subtitle: null,
+      icon: renderIconByName(FILE_TYPE_ICONS.folder.bp, 16, FILE_TYPE_ICONS.folder.color),
+      typeLabel: 'ETL',
+      computeLabel: 'SQL · Python',
+      updatedAt: e.updatedAt,
+      status: STATE_PRESET.active,
+      onOpen: () => onOpenEtl(e),
+    }));
+    return [...pipes, ...etls].sort(
+      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+    );
+  }, [rows, etlEntries, onOpen, onOpenEtl]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter((r) => r.name.toLowerCase().includes(q));
-  }, [rows, query]);
+    if (!q) return items;
+    return items.filter((r) => r.name.toLowerCase().includes(q));
+  }, [items, query]);
 
   let content: React.ReactNode;
   if (loading) {
@@ -76,7 +130,7 @@ export default function PipelinesHome({ rows, loading, error, onNew, onRetry, on
         </div>
       </div>
     );
-  } else if (rows.length === 0) {
+  } else if (rows.length === 0 && etlEntries.length === 0) {
     content = (
       <div className={styles.emptyWrap}>
         <div className={styles.emptyCard}>
@@ -127,43 +181,38 @@ export default function PipelinesHome({ rows, loading, error, onNew, onRetry, on
             <span>State</span>
             <span />
           </div>
-          {filtered.map((r) => {
-            const state = STATE_PRESET[r.state];
-            return (
-              <div
-                key={r.id}
-                className={`${styles.tableRow} ${styles.tableRowClickable}`}
-                role="button"
-                tabIndex={0}
-                onClick={() => onOpen(r)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(r); }
-                }}
+          {filtered.map((r) => (
+            <div
+              key={r.key}
+              className={`${styles.tableRow} ${styles.tableRowClickable}`}
+              role="button"
+              tabIndex={0}
+              onClick={r.onOpen}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); r.onOpen(); }
+              }}
+            >
+              <span className={styles.rowIcon}>{r.icon}</span>
+              <span className={styles.rowName}>
+                <span className={styles.rowNameText}>{r.name}</span>
+                {r.subtitle && <span className={styles.rowPath}>{r.subtitle}</span>}
+              </span>
+              <span className={styles.rowMuted}>{r.typeLabel}</span>
+              <span className={styles.rowMuted}>{r.computeLabel}</span>
+              <span className={styles.rowMuted}>{timeAgo(r.updatedAt)}</span>
+              <span>
+                <span className={`${styles.statusPill} ${r.status.cls}`}>{r.status.label}</span>
+              </span>
+              <button
+                type="button"
+                className={styles.rowMore}
+                aria-label={`More actions for ${r.name}`}
+                onClick={(e) => e.stopPropagation()}
               >
-                <span className={styles.rowIcon}>
-                  {renderIconByName('flow-branch', 16, '#3b82f6')}
-                </span>
-                <span className={styles.rowName}>
-                  <span className={styles.rowNameText}>{r.name}</span>
-                  {r.description && <span className={styles.rowPath}>{r.description}</span>}
-                </span>
-                <span className={styles.rowMuted}>{KIND_LABEL[r.kind]}</span>
-                <span className={styles.rowMuted}>{COMPUTE_LABEL[r.compute]}</span>
-                <span className={styles.rowMuted}>{timeAgo(r.updated_at)}</span>
-                <span>
-                  <span className={`${styles.statusPill} ${state.cls}`}>{state.label}</span>
-                </span>
-                <button
-                  type="button"
-                  className={styles.rowMore}
-                  aria-label={`More actions for ${r.name}`}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <MoreIcon />
-                </button>
-              </div>
-            );
-          })}
+                <MoreIcon />
+              </button>
+            </div>
+          ))}
           {filtered.length === 0 && (
             <div className={styles.tableEmpty}>No pipelines match “{query}”.</div>
           )}

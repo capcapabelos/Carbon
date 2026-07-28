@@ -587,6 +587,10 @@ export default function FilesTab() {
                             navigateTo({ type: 'studio', label: item.name, deepState: { mlModelFileId: item.id, mlModelName: item.name, mlModelProjectId: item.projectId, mlModelMetadata: meta } });
                             return;
                           }
+                          if (item.type === 'sql' || item.type === 'python') {
+                            navigateTo({ type: 'code-file', label: item.name, deepState: { codeFileId: item.id, codeFileName: item.name, language: item.type, projectId: item.projectId, parentId: item.parentId, initialContent: typeof meta?.content === 'string' ? meta.content : '' } });
+                            return;
+                          }
                           // Default: project or folder navigation
                           let targetFolderId: string | null = null;
                           if (item.type === 'folder') targetFolderId = item.id;

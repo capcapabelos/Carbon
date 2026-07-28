@@ -8,18 +8,32 @@ import ProjectLocationPicker, {
   type LocationSelection,
 } from '../projects/ProjectLocationPicker';
 import { useFavoriteLocation } from '../projects/useFavoriteLocation';
+import { FILE_TYPE_ICONS } from '../projects/FileTypeIcon';
 import { useCreateAutosave } from '@/lib/projects/useCreateAutosave';
 import ButtonSpinner from '@/components/workspace/shared/ButtonSpinner';
 import styles from './pipelines.module.css';
 import AppTopBar from '@/components/workspace/shared/AppTopBar';
 import type { CreatePipelineInput, PipelineRow } from './PipelinesTab';
 
-type Kind = PipelineRow['kind'];
+// The kind selector offers a third option beyond what a `pipelines` row can
+// hold: `etl`. An ETL pipeline is authored as a plain folder in Project &
+// Files (SQL/Python live inside it) — it never becomes a `pipelines` row — so
+// the selector's union is intentionally wider than PipelineRow['kind'].
+type Kind = PipelineRow['kind'] | 'etl';
 type Compute = PipelineRow['compute'];
+
+/** Destination for an ETL output folder — the only fields the folder POST needs. */
+export interface EtlFolderInput {
+  projectId: string;
+  parentId: string | null;
+  name: string;
+}
 
 interface Props {
   onBack: () => void;
   onCreate: (input: CreatePipelineInput) => Promise<boolean>;
+  /** ETL kind creates a folder in Project & Files instead of a pipeline row. */
+  onCreateEtlFolder: (input: EtlFolderInput) => Promise<boolean>;
   creating: boolean;
   /** Pre-seeded destination from a +New deep-link (Project & Files). When
    *  present it pre-populates the location INSTEAD OF the useFavoriteLocation
@@ -44,7 +58,7 @@ function defaultName(): string {
   return `New pipeline (${fmt})`;
 }
 
-export default function CreatePipelineView({ onBack, onCreate, creating, createLocation }: Props) {
+export default function CreatePipelineView({ onBack, onCreate, onCreateEtlFolder, creating, createLocation }: Props) {
   const { user } = useUser();
   const userId = user?.id ?? '';
 
@@ -71,12 +85,17 @@ export default function CreatePipelineView({ onBack, onCreate, creating, createL
   // (createLocation) nor a manual pick already in `location`.
   useEffect(() => { if (favorite && !location && !createLocation) setLocation(favorite); }, [favorite, location, createLocation]);
 
+  const isEtl = kind === 'etl';
+
+  // Hard-out autosave mirrors what Create produces: an ETL draft recovers as a
+  // folder (etl-flagged), every other kind as a pipeline stub.
   const { markDone } = useCreateAutosave({
     enabled: name.trim().length > 0 && !!location?.projectId,
-    type: 'pipeline',
+    type: isEtl ? 'folder' : 'pipeline',
     name,
     projectId: location?.projectId ?? null,
     folderId: location?.folderId ?? null,
+    metadata: isEtl ? { etl: true } : undefined,
   });
 
   const canCreate = !creating && name.trim().length > 0 && location !== null;
@@ -88,13 +107,20 @@ export default function CreatePipelineView({ onBack, onCreate, creating, createL
 
   const handleSubmit = async () => {
     if (!canCreate || !location) return;
-    const ok = await onCreate({
-      projectId: location.projectId,
-      parentId: location.folderId,
-      name: name.trim(),
-      kind,
-      compute,
-    });
+    // ETL is authored as a folder in Project & Files, not a pipeline row.
+    const ok = isEtl
+      ? await onCreateEtlFolder({
+          projectId: location.projectId,
+          parentId: location.folderId,
+          name: name.trim(),
+        })
+      : await onCreate({
+          projectId: location.projectId,
+          parentId: location.folderId,
+          name: name.trim(),
+          kind,
+          compute,
+        });
     if (ok) markDone();
   };
 
@@ -109,18 +135,20 @@ export default function CreatePipelineView({ onBack, onCreate, creating, createL
         </header>
 
         <section className={styles.formCard}>
-          <div className={styles.cardLabel}>Name and location</div>
+          <div className={styles.cardLabel}>{isEtl ? 'Output folder and location' : 'Name and location'}</div>
           <div className={styles.nameRow}>
             <div className={styles.nameInputWrap}>
               <span className={styles.nameInputIcon}>
-                {renderIconByName('flow-branch', 14, '#3b82f6')}
+                {isEtl
+                  ? renderIconByName(FILE_TYPE_ICONS.folder.bp, 14, FILE_TYPE_ICONS.folder.color)
+                  : renderIconByName('flow-branch', 14, '#3b82f6')}
               </span>
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className={styles.nameInput}
-                placeholder="New pipeline"
+                placeholder={isEtl ? 'New ETL folder' : 'New pipeline'}
               />
             </div>
             <button
@@ -145,7 +173,7 @@ export default function CreatePipelineView({ onBack, onCreate, creating, createL
         <section className={styles.formCard}>
           <div className={styles.cardLabel}>Configuration</div>
 
-          <div className={styles.tileRow2}>
+          <div className={styles.kindRow}>
             <button
               type="button"
               onClick={() => setKind('batch')}
@@ -169,6 +197,19 @@ export default function CreatePipelineView({ onBack, onCreate, creating, createL
               <div className={styles.tileBody}>
                 <div className={styles.tileTitle}>Streaming pipeline</div>
                 <div className={styles.tileDesc}>Transforms data continuously as new data is made available. For high frequency ingestion.</div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setKind('etl')}
+              className={`${styles.tile} ${kind === 'etl' ? styles.tileSelected : ''}`}
+              aria-pressed={kind === 'etl'}
+            >
+              <div className={styles.tileIcon}>{renderIconByName(FILE_TYPE_ICONS.folder.bp, 18, FILE_TYPE_ICONS.folder.color)}</div>
+              <div className={styles.tileBody}>
+                <div className={styles.tileTitle}>ETL pipeline</div>
+                <div className={styles.tileDesc}>Craft Extract, Transform, Load pipelines by hand with SQL and Python. Full control over every step.</div>
               </div>
             </button>
           </div>
@@ -244,7 +285,7 @@ export default function CreatePipelineView({ onBack, onCreate, creating, createL
             className={`${styles.primaryBtn} ${styles.primaryBtnGreen}`}
             onClick={handleSubmit}
           >
-            {creating ? <ButtonSpinner /> : 'Create pipeline'}
+            {creating ? <ButtonSpinner /> : isEtl ? 'Create output folder' : 'Create pipeline'}
           </button>
         </footer>
       </div>
@@ -253,7 +294,7 @@ export default function CreatePipelineView({ onBack, onCreate, creating, createL
         <div style={{ position: 'fixed', inset: 0, zIndex: 400 }}>
           <ProjectLocationPicker
             userId={userId}
-            title="Choose pipeline location"
+            title={isEtl ? 'Choose folder location' : 'Choose pipeline location'}
             onSelect={(loc) => { setLocation(loc); setShowPicker(false); }}
             onClose={() => setShowPicker(false)}
           />

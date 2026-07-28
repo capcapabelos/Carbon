@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <defs>
+    <linearGradient id="vscode-grad" x1="4" y1="3" x2="20" y2="21" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0098FF"/>
+      <stop offset="1" stop-color="#0065A9"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="20" height="20" rx="5" fill="url(#vscode-grad)"/>
+  <path d="M9.6 7l1.5 1-3.4 4 3.4 4-1.5 1L5.7 12z" fill="#fff"/>
+  <path d="M14.4 7l-1.5 1 3.4 4-3.4 4 1.5 1 4.9-5z" fill="#fff"/>
+</svg>

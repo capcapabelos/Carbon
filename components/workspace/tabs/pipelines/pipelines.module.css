@@ -350,6 +350,19 @@
   gap: 12px;
 }
 
+/* Pipeline-kind selector row. Holds Batch / Streaming / ETL side by side;
+   collapses to a single column on narrow viewports so the cards keep their
+   text legible. */
+.kindRow {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+@media (max-width: 640px) {
+  .kindRow { grid-template-columns: 1fr; }
+}
+
 .tileRow3 {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;

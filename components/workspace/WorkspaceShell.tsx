@@ -76,7 +76,7 @@ import { useUser, UserButton, useOrganization } from '@clerk/nextjs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import {
   Home, Search, Brain, Bell, Moon, Sun, Settings, X,
-  Network, Box, Layers, Plug, Command, Sparkles, Loader2,
+  Network, Box, Layers, Plug, Command, Loader2,
   FolderOpen, Cuboid, Clock, Database,
   PanelLeftClose, PanelLeftOpen, Star,
 } from 'lucide-react';
@@ -105,6 +105,7 @@ const PipelinesTab      = dynamic(() => import('./tabs/pipelines/PipelinesTab'),
 const MapTab            = dynamic(() => import('./tabs/map/MapTab'),                   { loading: () => <ViewLoader />, ssr: false });
 const ObjectExplorerTab = dynamic(() => import('./tabs/objectexplorer/ObjectExplorerTab'), { loading: () => <ViewLoader />, ssr: false });
 const DataAssetView     = dynamic(() => import('./tabs/mediaset/DataAssetView'),       { loading: () => <ViewLoader />, ssr: false });
+const CodeFileView      = dynamic(() => import('./tabs/codefile/CodeFileView'),         { loading: () => <ViewLoader />, ssr: false });
 const OrganizationTab   = dynamic(() => import('./tabs/organization/OrganizationTab'), { loading: () => <ViewLoader />, ssr: false });
 const CiroPanel         = dynamic(() => import('./tabs/ciro/CiroPanel'),              { ssr: false });
 const WarehouseTab      = dynamic(() => import('./tabs/warehouse/WarehouseTab'),       { loading: () => <ViewLoader />, ssr: false });
@@ -132,6 +133,7 @@ const APP_VIEW_MAP: Record<string, TabType> = {
   'pipelines': 'pipelines',
   'map': 'map',
   'object-explorer': 'object-explorer',
+  'vscode': 'code-file',
 };
 
 // 3×3 grid icon matching the Palantir screenshot
@@ -201,7 +203,7 @@ export type TabType =
   | 'settings' | 'files' | 'model' | 'twin' | 'studio' | 'dashboards'
   | 'sql-editor' | 'pages' | 'datasets' | 'organization' | 'jupyter'
   | 'pipelines' | 'map' | 'object-explorer' | 'media-set'
-  | 'warehouse';
+  | 'warehouse' | 'code-file';
 
 export interface WorkspaceTab {
   id: string;
@@ -224,7 +226,8 @@ export type RecentIconType =
   | 'source' | 'object' | 'link' | 'app' | 'graph' | 'lineage'
   | 'workflow' | 'search' | 'settings' | 'model'
   | 'studio' | 'object_type' | 'action_type'
-  | 'dashboard' | 'page' | 'dataset_tab' | 'pipeline' | 'table_export';
+  | 'dashboard' | 'page' | 'dataset_tab' | 'pipeline' | 'table_export'
+  | 'sql' | 'python';
 // NB: `'twin'` was removed in 2026-04 — the legacy Twin tab is gone.
 // `'graph'` now represents an instance of the new Graphs feature (blue
 // bp graph icon), and `'lineage'` represents the Lineage editor
@@ -275,6 +278,7 @@ interface WorkspaceContextType {
   openPipelines: () => void;
   openMap: () => void;
   openObjectExplorer: () => void;
+  openVSCode: () => void;
   openGlobalSearch: () => void;
   appDefinitions: AppDefinition[];
   favorites: string[];
@@ -364,6 +368,7 @@ const C: Record<string, string> = {
   'object-explorer': '#6366f1',
   'warehouse': '#a0522d',
   'sql-editor': '#8E8E93',
+  'code-file': '#0078D4',
 };
 
 const VIEW_ICONS: Record<TabType, any> = {
@@ -382,6 +387,7 @@ const VIEW_ICONS: Record<TabType, any> = {
   'object-explorer': Search,
   'media-set': Layers,
   'warehouse': Network,
+  'code-file': Layers,
 };
 
 const VIEW_LABELS: Record<TabType, string> = {
@@ -402,6 +408,7 @@ const VIEW_LABELS: Record<TabType, string> = {
   'object-explorer': 'Object Explorer',
   'media-set': 'Media set',
   'warehouse': 'Data Warehouse',
+  'code-file': 'Code file',
 };
 
 // ============================================================================
@@ -441,6 +448,9 @@ export function RecentItemIcon({ iconType, iconName, color, size = 14 }: { iconT
   if (iconType === 'notebook') return <BpIcon name="console" size={size} color="#F37726" />;
   // Canonical table_export glyph — same as FileTypeIcon (cloud-upload / grey).
   if (iconType === 'table_export') return <BpIcon name="cloud-upload" size={size} color="var(--ws-text-tertiary, #8b949e)" />;
+  // SQL / Python code files — the brand SVGs (same as FileTypeIcon).
+  if (iconType === 'sql') return <img src="/icons/sql.svg" alt="" width={size} height={size} style={{ objectFit: 'contain', display: 'block' }} />;
+  if (iconType === 'python') return <img src="/icons/python.svg" alt="" width={size} height={size} style={{ objectFit: 'contain', display: 'block' }} />;
   // If a custom iconName is provided (e.g. object with its type icon), use it
   if (iconName) return <BpIcon name={iconName} size={size} color={color} />;
   const bpName = RECENT_ICON_MAP[iconType] || 'document';
@@ -620,10 +630,10 @@ function RecentsFlyout({ recents, darkMode, railW, anchorY, onNavigate, onClose 
                 onMouseEnter={e => e.currentTarget.style.background = hoverBg}
                 onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
                 <div style={{
-                  width: 26, height: 26, borderRadius: 7, background: `${color}14`,
+                  width: 22, height: 22,
                   display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
                 }}>
-                  <RecentItemIcon iconType={item.iconType} iconName={item.iconName} color={color} size={14} />
+                  <RecentItemIcon iconType={item.iconType} iconName={item.iconName} color={color} size={18} />
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{
@@ -726,7 +736,7 @@ function ToolRail({
   onOpenTwin, onOpenStudio, onOpenDashboards,
   onOpenPages, onOpenDatasets, onOpenOrganization, onOpenJupyter,
   onOpenPipelines, onOpenMap, onOpenObjectExplorer, onOpenWarehouse,
-  onOpenSqlEditor,
+  onOpenSqlEditor, onOpenVSCode,
   onToggleRecents, onOpenGlobalSearch, onOpenAskCiro,
   onOpenAppsModal, onOpenApp,
   onToggleFavorite,
@@ -753,6 +763,7 @@ function ToolRail({
   onOpenObjectExplorer: () => void;
   onOpenWarehouse: () => void;
   onOpenSqlEditor: () => void;
+  onOpenVSCode: () => void;
   onToggleRecents: () => void;
   onOpenGlobalSearch: () => void;
   onOpenAskCiro: () => void;
@@ -785,6 +796,7 @@ function ToolRail({
     'pipelines': onOpenPipelines,
     'map': onOpenMap,
     'object-explorer': onOpenObjectExplorer,
+    'vscode': onOpenVSCode,
   };
 
   // Map app id → viewType for active detection
@@ -802,6 +814,7 @@ function ToolRail({
     'pipelines': 'pipelines',
     'map': 'map',
     'object-explorer': 'object-explorer',
+    'vscode': 'code-file',
   };
 
   // Sidebar visibility set: grows with favorites/active, but unpinning does
@@ -839,9 +852,10 @@ function ToolRail({
     'pipelines': <BpIcon name="flow-branch" size={18} color={C.pipelines} />,
     'map': <BpIcon name="path-search" size={18} color={C.map} />,
     'object-explorer': <BpIcon name="data-search" size={18} color={C['object-explorer']} />,
+    'vscode': <img src="/logos/vscode.svg" alt="" width={20} height={20} style={{ display: 'block' }} />,
   };
 
-  const Btn = ({ icon: Icon, label, active, color, onClick, badge, customIcon, noActiveBg }: { icon?: any; label: string; active?: boolean; color?: string; onClick: () => void; badge?: number; customIcon?: React.ReactNode; noActiveBg?: boolean }) => {
+  const Btn =({ icon: Icon, label, active, color, onClick, badge, customIcon, noActiveBg }: { icon?: any; label: string; active?: boolean; color?: string; onClick: () => void; badge?: number; customIcon?: React.ReactNode; noActiveBg?: boolean }) => {
     const [h, setH] = useState(false);
     const ac = color || '#007AFF';
     return (
@@ -1093,6 +1107,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     { id: 'jupyter', name: 'Jupyter', description: 'Notebooks, code and data work — analytics, ML, ETL and reports under one governed roof.', category: 'Analytics & Operations', icon: <img src="/logos/jupyter.svg" alt="" width={22} height={22} style={{ display: 'block' }} />, color: C.jupyter, viewType: 'jupyter' },
     { id: 'pipelines', name: 'Data Pipeline', description: 'Build batch and streaming data pipelines on Spark, DataFusion or external compute.', category: 'Data Integration', icon: <BpIcon name="flow-branch" size={18} color={C.pipelines} />, color: C.pipelines, viewType: 'pipelines' },
     { id: 'map', name: 'Map', description: 'Analyze geospatial and geotemporal data on an interactive map — explore your objects and datasets across space and time.', category: 'Analytics & Operations', icon: <BpIcon name="path-search" size={18} color={C.map} />, color: C.map, viewType: 'map' },
+    { id: 'vscode', name: 'VS Code', description: 'A full IDE shell — file tree, multi-tab Monaco editor and the Warehouse catalog side by side for SQL and Python files.', category: 'Developer Toolchain', icon: <img src="/logos/vscode.svg" alt="" width={20} height={20} style={{ display: 'block' }} />, color: C['code-file'], viewType: 'code-file' },
   ], []);
 
   // handleOpenApp defined after navigateTo
@@ -1278,6 +1293,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openMap          = useCallback(() => navigateTo({ id: 'map', type: 'map', label: 'Map' }), [navigateTo]);
   const openObjectExplorer = useCallback(() => navigateTo({ id: 'object-explorer', type: 'object-explorer', label: 'Object Explorer' }), [navigateTo]);
   const openWarehouse      = useCallback(() => navigateTo({ id: 'warehouse', type: 'warehouse', label: 'Data Warehouse' }), [navigateTo]);
+  const openVSCode         = useCallback(() => navigateTo({ id: 'vscode', type: 'code-file', label: 'VS Code' }), [navigateTo]);
   const openHome = useCallback(() => {
   setCurrentView({ ...HOME_VIEW });
   setActivePanel(null);
@@ -1329,7 +1345,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
   const value = useMemo<WorkspaceContextType>(() => ({
     currentView, navigateTo, trackRecent, recents,
-    openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization, openJupyter, openPipelines, openMap, openObjectExplorer,
+    openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization, openJupyter, openPipelines, openMap, openObjectExplorer, openVSCode,
     openGlobalSearch, activePanel, setActivePanel, togglePanel, railExpanded, setRailExpanded,
     appDefinitions, favorites, toggleFavorite, openApp: handleOpenApp, openApplicationsModal,
     openTab: navigateTo, tabs: [currentView], activeTabId: currentView.id,
@@ -1337,7 +1353,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     closeOtherTabs: () => {}, closeAllTabs: () => openHome(),
     pinTab: () => {}, unpinTab: () => {},
     updateTab: (id: string, u: Partial<WorkspaceTab>) => { setCurrentView(prev => prev.id === id ? { ...prev, ...u } : prev); },
-  }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization, openJupyter, openPipelines, openMap, openObjectExplorer, openGlobalSearch, activePanel, togglePanel, railExpanded, openHome, appDefinitions, favorites, toggleFavorite, handleOpenApp, openApplicationsModal]);
+  }), [currentView, navigateTo, recents, trackRecent, openObject, openExplorer, openGraph, openWorkflows, openIntegrations, openFiles, openModel, openTwin, openStudio, openDashboards, openPages, openDatasets, openOrganization, openJupyter, openPipelines, openMap, openObjectExplorer, openVSCode, openGlobalSearch, activePanel, togglePanel, railExpanded, openHome, appDefinitions, favorites, toggleFavorite, handleOpenApp, openApplicationsModal]);
 
   const hasPanel = activePanel !== null;
   const panelW = activePanel === 'ciro' ? CIRO_PANEL_W : PANEL_W;
@@ -1346,9 +1362,9 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     <WorkspaceContext.Provider value={value}>
       <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}@keyframes wsRecentsIn{from{opacity:0;transform:translateX(-6px) scale(0.97)}to{opacity:1;transform:translateX(0) scale(1)}}`}</style>
       <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
-        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onOpenJupyter={openJupyter} onOpenPipelines={openPipelines} onOpenMap={openMap} onOpenObjectExplorer={openObjectExplorer} onOpenWarehouse={openWarehouse} onOpenSqlEditor={openSqlEditor} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
+        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onOpenJupyter={openJupyter} onOpenPipelines={openPipelines} onOpenMap={openMap} onOpenObjectExplorer={openObjectExplorer} onOpenWarehouse={openWarehouse} onOpenSqlEditor={openSqlEditor} onOpenVSCode={openVSCode} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
         <div style={{ marginLeft: railW, flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? panelW : 0 }}>
-          <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets' || currentView.type === 'map' || currentView.type === 'object-explorer' || currentView.type === 'media-set' || currentView.type === 'warehouse') ? 'hidden' : 'auto', position: 'relative' }}>
+          <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets' || currentView.type === 'map' || currentView.type === 'object-explorer' || currentView.type === 'media-set' || currentView.type === 'code-file' || currentView.type === 'warehouse') ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
             {currentView.type === 'object'       && <ObjectTab tab={currentView} />}
             {currentView.type === 'explorer'     && <ExplorerTab tab={currentView} />}
@@ -1370,6 +1386,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'map'          && <MapTab deepState={currentView.deepState} />}
             {currentView.type === 'object-explorer' && <ObjectExplorerTab deepState={currentView.deepState} />}
             {currentView.type === 'media-set'    && <DataAssetView deepState={currentView.deepState} />}
+            {currentView.type === 'code-file'    && <CodeFileView deepState={currentView.deepState} />}
             {currentView.type === 'warehouse'   && <WarehouseTab deepState={currentView.deepState} />}
             {currentView.type === 'ai-studio' && (
               <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, opacity: 0.45 }}>

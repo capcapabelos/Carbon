@@ -371,6 +371,11 @@ async function handleCreateView(
   if (sibErr) return { success: false, error: sibErr.message };
   const existing = (sibs ?? []).find((s: any) => (s.name ?? '').toLowerCase() === name.toLowerCase());
 
+  // El tier se deriva del prefijo medallón del nombre (gold_/silver_/bronze_),
+  // igual que en el RENAME. Un CREATE OR REPLACE re-estampa el tier para que la
+  // vista aparezca coloreada en el árbol (sin prefijo → null = normal).
+  const tier: DatasetTier | null = tierFromName(name);
+
   if (existing) {
     if (existing.view_definition == null) {
       return { success: false, error: `A table named "${name}" already exists in this schema.` };
@@ -379,11 +384,11 @@ async function handleCreateView(
     if (!orReplace) return { success: false, error: `A view named "${name}" already exists. Use CREATE OR REPLACE VIEW.` };
     const { error: updErr } = await supabaseAdmin
       .from('datasets')
-      .update({ view_definition: body, display_name: name })
+      .update({ view_definition: body, display_name: name, tier })
       .eq('id', existing.id)
       .eq('created_by', userId);
     if (updErr) return { success: false, error: updErr.message };
-    return { success: true, data: [{ action: 'CREATE OR REPLACE VIEW', name }] };
+    return { success: true, data: [{ action: 'CREATE OR REPLACE VIEW', name, tier: tier ?? 'normal' }] };
   }
 
   // ③ Persistir la fila-vista, co-ubicada con su fuente (hereda workspace/schema/project).
@@ -401,11 +406,11 @@ async function handleCreateView(
       view_definition: body,
       schema: [],
       column_count: 0,
-      tier: null,
+      tier,
       ...(homeDs.schema_id ? { schema_id: homeDs.schema_id } : {}),
     });
   if (insErr) return { success: false, error: insErr.message };
-  return { success: true, data: [{ action: 'CREATE VIEW', name }] };
+  return { success: true, data: [{ action: 'CREATE VIEW', name, tier: tier ?? 'normal' }] };
 }
 
 /** Ejecuta `DROP VIEW [IF EXISTS]`. Solo borra objetos-vista (nunca tablas). */

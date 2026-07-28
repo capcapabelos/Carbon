@@ -1,8 +1,10 @@
 'use client';
 
 import { SignUp, useAuth, useUser } from '@clerk/nextjs';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
+import { AuthShell } from '@/components/auth/AuthShell';
+import { authAppearance } from '@/components/auth/authAppearance';
 
 /**
  * Sign-up page with strict invitation-ticket enforcement.
@@ -51,7 +53,6 @@ function decodeTicketEmail(ticket: string | null): string | null {
 }
 
 export default function SignUpPage() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const { isSignedIn, signOut, isLoaded: authLoaded } = useAuth();
   const { user, isLoaded: userLoaded } = useUser();
@@ -83,100 +84,37 @@ export default function SignUpPage() {
     }
   }, [authLoaded, userLoaded, isSignedIn, user, ticket, ticketEmail, signingOut, signOut]);
 
-  return (
-    <div
-      style={{
-        minHeight: '100vh',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'center',
-        alignItems: 'center',
-        background: '#13151a',
-        position: 'relative',
-        overflow: 'hidden',
-      }}
-    >
-      <div
-        style={{
-          position: 'absolute',
-          top: '40%',
-          left: '50%',
-          transform: 'translate(-50%, -50%)',
-          width: '600px',
-          height: '600px',
-          background: 'radial-gradient(circle, rgba(75, 131, 240, 0.04) 0%, transparent 70%)',
+  // When a ticket is present, Clerk ignores explicit initialValues and uses
+  // the ticket's email. We still lock the email input visually so the user
+  // doesn't try to edit it — mismatches are rejected by Clerk at submit, but
+  // a locked field gives a cleaner UX than an error toast,. Merge this over
+  // the shared auth appearance without mutating it.
+  const appearance = useMemo(() => {
+    if (!ticket) return authAppearance;
+    return {
+      ...authAppearance,
+      elements: {
+        ...authAppearance.elements,
+        formFieldInput__emailAddress: {
           pointerEvents: 'none',
-        }}
+          opacity: 0.7,
+        },
+        identityPreviewEditButton: { display: 'none' },
+      },
+    };
+  }, [ticket]);
+
+  return (
+    <AuthShell
+      ticketEmail={ticketEmail}
+      taglineLead="Start building."
+      taglineSub=""
+    >
+      <SignUp
+        redirectUrl="/dashboard"
+        signInUrl="/sign-in"
+        appearance={appearance}
       />
-
-      <div style={{ marginBottom: '2rem', position: 'relative', zIndex: 1, width: 48, height: 48 }}>
-        <img
-          src="/icons/node.png"
-          alt="Logo"
-          style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: '12px' }}
-        />
-      </div>
-
-      {/* Ticket email hint so the user knows which account this invitation is for. */}
-      {ticketEmail && (
-        <div
-          style={{
-            marginBottom: '1rem',
-            padding: '10px 14px',
-            background: 'rgba(75,131,240,0.08)',
-            border: '1px solid rgba(75,131,240,0.2)',
-            borderRadius: '8px',
-            color: '#94a3b8',
-            fontSize: '12px',
-            maxWidth: '420px',
-            textAlign: 'center',
-            position: 'relative',
-            zIndex: 1,
-          }}
-        >
-          You're accepting an invitation for <strong style={{ color: '#e2e8f0' }}>{ticketEmail}</strong>.
-          The invite is bound to this email — use it to sign up.
-        </div>
-      )}
-
-      <div style={{ position: 'relative', zIndex: 1 }}>
-        <SignUp
-          redirectUrl="/dashboard"
-          // When a ticket is present, Clerk ignores explicit initialValues
-          // and uses the ticket's email. We still lock the email input
-          // visually so the user doesn't try to edit it — mismatches are
-          // rejected by Clerk at submit, but a locked field gives a
-          // cleaner UX than an error toast.
-          appearance={{
-            elements: {
-              rootBox: { width: '100%', maxWidth: '420px' },
-              ...(ticket
-                ? {
-                    // Hide the edit-email link and subtly disable the email
-                    // input when a ticket is present.
-                    formFieldInput__emailAddress: {
-                      pointerEvents: 'none',
-                      opacity: 0.75,
-                    },
-                    identityPreviewEditButton: { display: 'none' },
-                  }
-                : {}),
-            },
-          }}
-        />
-      </div>
-
-      <p
-        style={{
-          position: 'absolute',
-          bottom: '1.5rem',
-          color: '#475569',
-          fontSize: '0.75rem',
-          zIndex: 1,
-        }}
-      >
-        Secured with end-to-end encryption
-      </p>
-    </div>
+    </AuthShell>
   );
 }

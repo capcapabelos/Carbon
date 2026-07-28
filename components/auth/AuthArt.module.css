@@ -1,0 +1,169 @@
+/*
+ * AuthArt — the electric-blue radial light-fan that fills the auth art panel.
+ *
+ * A single luminous gesture: a fan of light blooms from one anchor point on the
+ * left and opens across near-black navy, resolving in a single incandescent
+ * caustic edge — the one bright line the eye locks onto (the IBM-cloud key-visual
+ * spirit). Built from full-bleed conic-gradient layers that ALL share the same
+ * origin (18% 46%), so nothing can drift out of register. The only motion is a
+ * slow opacity breathe + caustic shimmer — no animated transforms, so the beam
+ * never shears. Everything is self-contained (inline SVG grain, no assets).
+ */
+
+.canvas {
+  --origin-x: 18%;
+  --origin-y: 46%;
+  --accent: #4b83f0;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #05070f;
+  isolation: isolate;
+}
+
+/* deep navy vignette floor, warm toward the light origin */
+.floor {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: radial-gradient(
+    125% 95% at var(--origin-x) var(--origin-y),
+    #0e1324 0%,
+    #0a0e1b 46%,
+    #05070f 80%
+  );
+}
+
+/* the fan layers share one wrapper so a single breathe keeps them locked */
+.fan {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  animation: art-breathe 16s ease-in-out infinite;
+}
+
+.bloom,
+.blade,
+.edge {
+  position: absolute;
+  inset: 0;
+  will-change: opacity;
+}
+
+/* broad volumetric bloom — the soft mass of light */
+.bloom {
+  background: conic-gradient(
+    from 8deg at var(--origin-x) var(--origin-y),
+    transparent 0deg,
+    rgba(30, 58, 138, 0) 8deg,
+    rgba(59, 130, 246, 0.1) 22deg,
+    rgba(107, 156, 240, 0.3) 34deg,
+    rgba(75, 131, 240, 0.15) 48deg,
+    rgba(30, 58, 138, 0.03) 62deg,
+    transparent 74deg
+  );
+  filter: blur(26px);
+}
+
+/* mid blade — the brighter body of the beam */
+.blade {
+  background: conic-gradient(
+    from 16deg at var(--origin-x) var(--origin-y),
+    transparent 0deg,
+    rgba(75, 131, 240, 0) 16deg,
+    rgba(107, 156, 240, 0.42) 30deg,
+    rgba(147, 183, 250, 0.55) 34deg,
+    rgba(75, 131, 240, 0.2) 42deg,
+    transparent 54deg
+  );
+  filter: blur(13px);
+}
+
+/* the single incandescent caustic edge — the focal line */
+.edge {
+  background: conic-gradient(
+    from 22deg at var(--origin-x) var(--origin-y),
+    transparent 0deg,
+    rgba(180, 206, 255, 0) 28deg,
+    rgba(220, 232, 255, 0.9) 32deg,
+    rgba(255, 255, 255, 0.6) 33deg,
+    rgba(147, 183, 250, 0.1) 36deg,
+    transparent 41deg
+  );
+  filter: blur(1.4px);
+  animation: art-shimmer 8s ease-in-out infinite;
+}
+
+/* the hot origin core — responsive, never a fixed pixel size */
+.core {
+  position: absolute;
+  left: var(--origin-x);
+  top: var(--origin-y);
+  z-index: 1;
+  width: clamp(220px, 34vmin, 420px);
+  aspect-ratio: 1;
+  transform: translate(-52%, -50%);
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(255, 255, 255, 0.9) 0%,
+    rgba(180, 206, 255, 0.5) 14%,
+    rgba(75, 131, 240, 0.28) 34%,
+    rgba(30, 58, 138, 0.06) 60%,
+    transparent 72%
+  );
+  filter: blur(7px);
+  animation: art-breathe 16s ease-in-out infinite;
+}
+
+/* fine matte grain for volumetric weight */
+.grain {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  opacity: 0.05;
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+/* corner vignette for depth and text legibility */
+.vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: radial-gradient(
+    135% 105% at 50% 50%,
+    transparent 52%,
+    rgba(5, 7, 15, 0.55) 100%
+  );
+}
+
+@keyframes art-breathe {
+  0%,
+  100% {
+    opacity: 0.9;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes art-shimmer {
+  0%,
+  100% {
+    opacity: 0.78;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fan,
+  .core,
+  .edge {
+    animation: none;
+  }
+}

@@ -2,8 +2,9 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import PipelinesHome from './PipelinesHome';
-import CreatePipelineView from './CreatePipelineView';
+import PipelinesHome, { type EtlEntry } from './PipelinesHome';
+import CreatePipelineView, { type EtlFolderInput } from './CreatePipelineView';
+import EtlPipelineEditor, { type EtlEditorFolder } from './etl/EtlPipelineEditor';
 import PipelineCanvas from './PipelineCanvas';
 import { createAnalysisNotebook } from './analyzeInJupyter';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
@@ -50,7 +51,7 @@ export interface PipelineSeedNode {
   data: Record<string, unknown>;
 }
 
-type View = 'home' | 'create' | 'editor';
+type View = 'home' | 'create' | 'editor' | 'etl-editor';
 
 const NAV_KEY = 'pipelines_tab_nav';
 
@@ -71,10 +72,17 @@ interface Props { deepState?: Record<string, any> }
 export default function PipelinesTab({ deepState }: Props) {
   const [view, setView] = useState<View>('home');
   const [rows, setRows] = useState<PipelineRow[]>([]);
+  // ETL pipelines (metadata.etl folders) surfaced in the home list alongside
+  // real `pipelines` rows.
+  const [etlEntries, setEtlEntries] = useState<EtlEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [activePipelineId, setActivePipelineId] = useState<string | null>(null);
+  // Active ETL folder opened in the Lakeflow-style editor (kind='etl'). ETL
+  // pipelines are folders in Project & Files, not `pipelines` rows, so they get
+  // their own editor view rather than the PipelineCanvas.
+  const [etlFolder, setEtlFolder] = useState<EtlEditorFolder | null>(null);
   // Dataset seeded into the next created pipeline (canvas "Create new
   // pipeline" action). Cleared once created or on a fresh File ▸ New.
   const [seedNode, setSeedNode] = useState<PipelineSeedNode | null>(null);
@@ -249,6 +257,7 @@ export default function PipelinesTab({ deepState }: Props) {
       }
       const data = await resp.json();
       setRows(Array.isArray(data?.pipelines) ? data.pipelines : []);
+      setEtlEntries(Array.isArray(data?.etlPipelines) ? data.etlPipelines : []);
     } catch (e: any) {
       setError(e?.message || 'Failed to load pipelines');
       setRows([]);
@@ -388,6 +397,57 @@ export default function PipelinesTab({ deepState }: Props) {
     }
   }, [seedNode]);
 
+  // ETL pipelines are authored as a plain folder in Project & Files (their
+  // SQL/Python live inside it) rather than as a `pipelines` row — so "Create"
+  // for kind='etl' mints a folder via the projects endpoint (marked
+  // `metadata.etl`) and opens it in the Lakeflow-style ETL editor.
+  const handleCreateEtlFolder = useCallback(async (input: EtlFolderInput) => {
+    setCreating(true);
+    try {
+      const resp = await fetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: input.projectId,
+          parentId: input.parentId,
+          name: input.name,
+          fileType: 'folder',
+          metadata: { etl: true },
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        const msg = data?.error === 'name_in_use'
+          ? 'A folder with that name already exists at this path.'
+          : data?.message || data?.error || `HTTP ${resp.status}`;
+        toast.error(msg);
+        return false;
+      }
+      const created = data.file;
+      setSeedNode(null);
+      setCreateLocation(null);
+      setEtlFolder({
+        id: created?.id ?? '',
+        name: created?.name ?? input.name,
+        projectId: created?.project_id ?? input.projectId,
+      });
+      setView('etl-editor');
+      toast.success(`Created ETL pipeline “${input.name}”.`);
+      return true;
+    } catch (e: any) {
+      toast.error(e?.message || 'Failed to create ETL folder');
+      return false;
+    } finally {
+      setCreating(false);
+    }
+  }, []);
+
+  // Open an ETL pipeline (folder) from the home list into the ETL editor.
+  const handleOpenEtl = useCallback((entry: EtlEntry) => {
+    setEtlFolder({ id: entry.id, name: entry.name, projectId: entry.projectId });
+    setView('etl-editor');
+  }, []);
+
   const handleRename = useCallback(async (next: string) => {
     if (!activePipelineId) return;
     const resp = await fetch(`/api/pipelines/${activePipelineId}`, {
@@ -407,11 +467,21 @@ export default function PipelinesTab({ deepState }: Props) {
     setRows((prev) => prev.map((r) => (r.id === activePipelineId ? { ...r, name } : r)));
   }, [activePipelineId]);
 
+  if (view === 'etl-editor' && etlFolder) {
+    return (
+      <EtlPipelineEditor
+        folder={etlFolder}
+        onBack={() => { setEtlFolder(null); setView('home'); fetchRows(); }}
+      />
+    );
+  }
+
   if (view === 'create') {
     return (
       <CreatePipelineView
         onBack={() => { setSeedNode(null); setCreateLocation(null); setView('home'); }}
         onCreate={handleCreate}
+        onCreateEtlFolder={handleCreateEtlFolder}
         creating={creating}
         createLocation={createLocation}
       />
@@ -486,11 +556,13 @@ export default function PipelinesTab({ deepState }: Props) {
   return (
     <PipelinesHome
       rows={rows}
+      etlEntries={etlEntries}
       loading={loading}
       error={error}
       onNew={() => { setSeedNode(null); setCreateLocation(null); setView('create'); }}
       onRetry={fetchRows}
       onOpen={(row) => { setActivePipelineId(row.id); setView('editor'); }}
+      onOpenEtl={handleOpenEtl}
     />
   );
 }

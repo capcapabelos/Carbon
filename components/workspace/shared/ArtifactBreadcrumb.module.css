@@ -24,7 +24,7 @@
   font-family: inherit;
   white-space: nowrap;
 }
-.crumb:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+.crumb:hover { color: #2d72d2; text-decoration: underline; }
 
 /* Non-navigable folder segment (no id / no opener) — plain path text. */
 .folderStatic {

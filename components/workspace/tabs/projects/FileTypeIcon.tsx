@@ -71,6 +71,8 @@ export const FILE_TYPE_ICONS: Record<string, { bp: string; color: string }> = {
   map:           { bp: 'path-search',  color: '#15803d' },
   media_set:     { bp: 'media',        color: '#2d72d2' },
   unstructured_dataset: { bp: DATASET_ICON, color: INTERMEDIATE_DATASET_COLOR }, // th glyph, intermediate grey
+  sql:           { bp: 'code',         color: '#e38c00' }, // real glyph = /icons/sql.svg (see component)
+  python:        { bp: 'code',         color: '#3572A5' }, // real glyph = /icons/python.svg (see component)
 };
 
 // ============================================================================
@@ -141,6 +143,19 @@ export function FileTypeIcon({ type, metadata, size = 18 }: FileTypeIconProps) {
   //     from list/browse but always resolve directly.)
   if (type === 'dataset' && isIntermediateMetadata(metadata)) {
     return <>{renderIconByName(DATASET_ICON, size, INTERMEDIATE_DATASET_COLOR)}</>;
+  }
+
+  // 7.9 Code files (SQL / Python) render their brand SVG from /public/icons.
+  if (type === 'sql' || type === 'python') {
+    return (
+      <img
+        src={type === 'sql' ? '/icons/sql.svg' : '/icons/python.svg'}
+        alt=""
+        width={size}
+        height={size}
+        style={{ objectFit: 'contain', display: 'block' }}
+      />
+    );
   }
 
   // 8. Static fallback.

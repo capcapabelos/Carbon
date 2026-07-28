@@ -74,8 +74,8 @@ export default function AppMenuBar({ resourceNoun, pathLabel, fileId, onNew, onO
 
   const fileItems: PipelineContextMenuItem[] = [
     ...(hideNewOpen ? [] : [
-      { id: 'new', label: `New ${resourceNoun}` },
-      { id: 'open', label: `Open ${resourceNoun}…` },
+      { id: 'new', label: `New ${resourceNoun}`, iconName: 'add' as const },
+      { id: 'open', label: `Open ${resourceNoun}…`, iconName: 'document-open' as const },
       { id: 'div-1', label: '', divider: true },
     ]),
     ...(onRename ? [{ id: 'rename', label: 'Rename', iconName: 'text-highlight' as const }] : []),

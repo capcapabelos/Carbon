@@ -1,0 +1,164 @@
+/* components/workspace/tabs/codefile/CodeFileView.module.css */
+/* SQL / Python IDE view — dataset-detail chrome + ETL-editor shell (rail +
+   tree + tabs). Light/dark tones calqued from DataAssetView. */
+
+.frame {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow-x: hidden;
+  background: var(--ws-bg-elevated);
+  color: var(--ws-text);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 13px;
+}
+.frame *:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; border-radius: 4px; }
+
+/* Save-state indicator (AppTopBar `right`) */
+.saveState { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; padding: 0 4px; }
+.save_saved { color: var(--ws-text-tertiary, #8b949e); }
+.save_unsaved { color: #d97706; }
+.save_saving { color: var(--ws-text-secondary, #adbac7); }
+.save_error { color: #c23030; }
+.spinner {
+  width: 11px; height: 11px; border-radius: 50%;
+  border: 1.5px solid currentColor; border-top-color: transparent;
+  animation: cfspin 0.7s linear infinite;
+}
+@keyframes cfspin { to { transform: rotate(360deg); } }
+
+/* Body */
+.body { display: flex; flex: 1; min-height: 0; min-width: 0; }
+
+/* Hairline (DataAssetView LINE) */
+.rail, .sidebar { border-right: 1px solid color-mix(in srgb, var(--ws-text-tertiary) 60%, transparent); }
+
+/* Left rail */
+.rail {
+  flex: 0 0 42px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-top: 8px;
+  background: var(--ws-bg-elevated);
+}
+.railBtn {
+  width: 32px; height: 32px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: none; cursor: pointer;
+  color: var(--ws-text-tertiary, #8b949e); border-radius: 5px;
+  transition: background 0.12s, color 0.12s;
+}
+.railBtn:hover { background: var(--ws-bg-hover, rgba(255,255,255,0.06)); color: var(--ws-text); }
+.railBtnActive { color: var(--ws-text); background: var(--ws-bg-hover, rgba(255,255,255,0.08)); }
+
+/* File tree sidebar */
+.sidebar {
+  width: 280px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--ws-bg-elevated);
+}
+.treeHeader {
+  display: flex; align-items: center; gap: 6px;
+  height: 36px; flex: 0 0 36px; padding: 0 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--ws-text-tertiary) 60%, transparent);
+}
+.treeUp {
+  width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center;
+  border: none; background: transparent; cursor: pointer; border-radius: 4px;
+  color: var(--ws-text-tertiary, #8b949e);
+}
+.treeUp:hover { background: var(--ws-bg-hover); color: var(--ws-text); }
+.treeHeaderName {
+  font-size: 12.5px; font-weight: 600; color: var(--ws-text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.tree { flex: 1; overflow: auto; padding: 4px 0; min-height: 0; }
+.treeRow {
+  display: flex; align-items: center; gap: 7px;
+  height: 28px; padding: 0 10px;
+  cursor: pointer; user-select: none;
+  color: var(--ws-text-secondary, #adbac7);
+}
+.treeRow:hover { background: var(--ws-bg-hover, rgba(255,255,255,0.05)); }
+.treeRowActive { background: var(--ws-selection, rgba(59,130,246,0.16)); color: var(--ws-text); }
+.treeGlyph { display: inline-flex; align-items: center; flex: 0 0 auto; }
+.treeLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+/* VS Code / Explorer "rename-in-place": straight box, 1px accent focus border,
+   background matching the row so it reads as "this label became editable". */
+.renameInput {
+  flex: 1;
+  background: var(--ws-bg, rgba(0,0,0,0.35));
+  border: 1px solid #58a6ff;
+  border-radius: 0;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12.5px;
+  padding: 1px 4px;
+  outline: none;
+  margin: 0 8px 0 2px;
+}
+.treeEmpty { padding: 16px 12px; font-size: 12px; color: var(--ws-text-tertiary, #6e7681); }
+
+/* Main — tabs + editor */
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--cf-surface); }
+
+.tabbar {
+  display: flex; align-items: stretch;
+  height: 36px; flex: 0 0 36px;
+  border-bottom: 1px solid color-mix(in srgb, var(--ws-text-tertiary) 60%, transparent);
+  background: var(--ws-bg-elevated);
+  overflow: visible;
+}
+.tabScroll { display: flex; align-items: stretch; flex: 1; min-width: 0; overflow-x: auto; }
+.tab {
+  display: inline-flex; align-items: center; gap: 8px;
+  flex: 0 0 190px; width: 190px; padding: 0 12px; font-size: 12.5px;
+  color: var(--ws-text-tertiary, #8b949e);
+  border-right: 1px solid color-mix(in srgb, var(--ws-text-tertiary) 40%, transparent);
+  cursor: pointer; white-space: nowrap; background: transparent;
+}
+.tab:hover { background: var(--ws-bg-hover, rgba(255,255,255,0.04)); }
+.tabActive { color: var(--ws-text); background: var(--cf-surface); box-shadow: inset 0 2px 0 #3b82f6; }
+.tabGlyph { display: inline-flex; align-items: center; flex: 0 0 auto; }
+.tabName { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.tabDot { width: 6px; height: 6px; border-radius: 50%; background: #d97706; flex: 0 0 auto; }
+.tabClose {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; border: none; background: transparent; color: inherit;
+  cursor: pointer; border-radius: 3px; opacity: 0.7;
+}
+.tabClose:hover { background: var(--ws-bg-active, rgba(255,255,255,0.12)); opacity: 1; }
+
+/* "+" new-tab button + menu */
+.tabAdd {
+  flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; border: none; background: transparent;
+  color: var(--ws-text-tertiary, #8b949e); cursor: pointer;
+}
+.tabAdd:hover { background: var(--ws-bg-hover, rgba(255,255,255,0.05)); color: var(--ws-text); }
+
+/* Editor */
+.editorWrap { position: relative; flex: 1; min-height: 0; background: var(--cf-surface); }
+.editorLoading { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--ws-text-tertiary, #6c7086); font-size: 13px; }
+.placeholder {
+  position: absolute; top: 10px; left: 62px; pointer-events: none;
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 13px; color: var(--ws-text-tertiary, #6e7681);
+  font-family: 'SF Mono', 'Fira Code', monospace;
+}
+
+/* Empty main */
+.emptyMain { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; }
+.emptyInner { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.emptyGlyph { opacity: 0.85; margin-bottom: 4px; }
+.emptyTitle { font-size: 15px; font-weight: 600; color: var(--ws-text); }
+.emptyDesc { font-size: 12.5px; color: var(--ws-text-secondary, #8b949e); max-width: 320px; }

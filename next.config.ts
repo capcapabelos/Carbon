@@ -38,6 +38,13 @@ const nextConfig: NextConfig = {
     // `middlewareClientMaxBodySize` is deprecated and MUST NOT be set alongside it.)
     experimental: {
         proxyClientMaxBodySize: "250mb",
+
+        // Caché de compilación de Turbopack en disco (.next/dev/cache). Sin
+        // esto cada `next dev` recompila el grafo entero desde cero: el route
+        // `/<slug>/dashboard` arrastra WorkspaceShell + sus 25 tabs dinámicos
+        // (monaco, plotly, deck.gl, three, maplibre, reactflow…), lo que deja
+        // el primer hit en minutos tras cada reinicio. (2026-07-28)
+        turbopackFileSystemCacheForDev: true,
     },
 
     serverExternalPackages: [
