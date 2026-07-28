@@ -132,11 +132,20 @@ export const duckdbEngine: SqlEngineAdapter = {
       // de Lakekeeper sobre metadata.json). NO toca el CONTROL-PLANE: no registra
       // `dataset_transactions`, no actualiza `datasets.row_count` ni el sync log.
       //
-      // Consecuencia si F4 enruta escrituras por aquí tal cual: el oráculo de
-      // frescura (`icebergFreshness` → RPC `iceberg_freshness`, que lee justo esas
-      // tablas) seguirá diciendo "no caught up" DESPUÉS de una escritura exitosa →
-      // los lectores STRICT caerán a PG indefinidamente y PG quedará como una
-      // proyección desfasada de un Iceberg que sí avanzó. Split-brain silencioso.
+      // Consecuencia REAL (corregido 2026-07-28 tras leer el oráculo: la versión
+      // anterior de este comentario razonaba mal la dirección del fallo).
+      // `iceberg_freshness` (20261225_lakehouse_read_router.sql) calcula
+      //   caught_up = ∃ iceberg_sync_log(succeeded).pg_transaction_id = última txn
+      //               committed de dataset_transactions_all
+      // Un write de DuckDB NO toca ninguna de las dos tablas ⇒ **el veredicto no
+      // cambia**. De ahí salen tres modos de fallo, y el peor no es el obvio:
+      //   (a) si estaba caught_up=true: los STRICT siguen sirviendo Iceberg (que sí
+      //       avanzó) — los datos se ven, pero `datasets.row_count`/`last_sync_at`
+      //       quedan MINTIENDO a la UI y a todo consumidor de stats.
+      //   (b) si estaba false: la escritura es invisible para el oráculo.
+      //   (c) ⚠️ EL PEOR: un `sync.full` posterior es un replace, y replace es
+      //       `drop_table` + create (ml-runner/app/lakehouse/writer.py:468-471) →
+      //       **OBLITERA el write de DuckDB en silencio**, sin que nada lo registre.
       //
       // Por qué no se resuelve aquí: la primitiva que SÍ lo hace bien es
       // `withNativeControlPlane` (lib/lakehouse/iceberg-native-write.ts:156) — y
