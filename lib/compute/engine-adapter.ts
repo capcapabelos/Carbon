@@ -47,6 +47,12 @@ export type EngineDialect = 'duckdb' | 'substrait' | 'none';
  * el motor configurado y alcanzable (env presente). Karma "puede" leer SQL nativo
  * pero HOY no está cableado; separar ambas cosas evita que un motor no desplegado
  * mienta sobre sí mismo.
+ *
+ * ⚠️ CONTRATO DE EVALUACIÓN: `capabilities()` se evalúa EN CADA LLAMADA, leyendo
+ * `process.env`. NO se cachea y NO es estable a lo largo de un request. Es
+ * deliberado —así un cambio de configuración se refleja sin reiniciar, y los tests
+ * pueden ajustar el entorno— pero significa que un llamante que necesite un valor
+ * consistente debe capturarlo UNA vez y pasarlo, no re-invocar `capabilities()`.
  */
 export interface EngineCapabilities {
   /** Substrato sobre el que opera (dónde viven los bytes que computa). */

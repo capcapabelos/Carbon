@@ -26,32 +26,49 @@ SUBSTRATO (dónde viven los bytes)     MOTOR (quién computa)
 
 Un adaptador por motor, detrás de la MISMA frontera. Es lo que `runQuery` (stub de F1) despachará:
 
+> ⚠️ **La firma que este §2 proponía originalmente era FALSA** (ponía `runQuery` en el contrato base). Se conserva el diagnóstico, pero **la firma de abajo es la REAL, la implementada**; el porqué está en §2·bis. Si lees §2 y paras, implementas mal.
+
 ```ts
-// lib/compute/engine-adapter.ts
+// lib/compute/engine-adapter.ts — LA FIRMA REAL (implementada 2026-07-28)
 export interface EngineCapabilities {
   substrate: Substrate;                 // sobre qué substrato opera (iceberg | pg)
-  read: boolean;                        // ¿ejecuta SELECT/agregación?
-  write: boolean;                       // ¿ejecuta DML (CTAS/INSERT/UPDATE/DELETE/MERGE)?
-  sqlDialect: 'duckdb' | 'spark' | 'pg' | 'none';
-  features?: string[];                  // lista blanca de features (§capability-check, F3)
+  sql: boolean;                         // ¿acepta SQL de usuario? ⇔ es SqlEngineAdapter
+  read: boolean;                        // ¿ejecuta lecturas?
+  write: boolean;                       // ¿ejecuta escritura (DML o ingest)?
+  dialect: 'duckdb' | 'substrait' | 'none';   // (NO existe ningún dialecto 'spark')
+  available: boolean;                   // ⊥ capacidades: ¿cableado en ESTE deployment?
+  unavailableReason?: string;
+  features: readonly string[];          // whitelist DERIVADA por el harness (F3)
 }
 
-export interface EngineAdapter {
+export interface EngineAdapter {          // el contrato BASE: identidad + capacidades
   readonly engine: Engine;
-  capabilities(): EngineCapabilities;
-  /** Ejecuta una query gobernada (SQL ya cualificado + binding + gobernanza). El
-   *  read devuelve filas; el write (DML) devuelve QueryResult.commit. */
-  runQuery(req: QueryRequest): Promise<QueryResult>;
+  capabilities(): EngineCapabilities;     // ⚠️ lee process.env EN CADA LLAMADA (no cachear)
 }
+
+export interface SqlEngineAdapter extends EngineAdapter {   // EXTENSIÓN: los que sí
+  runQuery(req: QueryRequest, opts?: { signal?: AbortSignal }): Promise<QueryResult>;
+}
+export function isSqlEngine(a: EngineAdapter): a is SqlEngineAdapter;
 ```
 
-**Adaptadores (todos envuelven clientes YA construidos — cero motor nuevo):**
-| Engine | Adapter envuelve | Estado |
+**Adaptadores (ninguno inventa un motor; envuelven lo YA construido — o solo declaran):**
+| Engine | Qué es el adapter en realidad | Estado |
 |---|---|---|
-| `duckdb` | `lib/warehouse/query/duck-client.ts` (`duckQuery`, `write_target`, envelope tipado) + `duck-plan`/`fqn` (pre-cualificación) | ✅ construido (F3-RETIRO/F4.1/F4.2) — el adapter es un wrapper delgado |
-| `mlrunner` | `read-client.ts` (`/lakehouse/read`) + `iceberg-native-write.ts` (`withNativeControlPlane`) | ✅ construido — wrapper |
-| `karma` | `karma-server` `/sql` (Substrait) | stub (repo aparte; adapter vacío hasta acoplar) |
-| `pg` | el closure `postgres` legacy de `run<T>` | legacy; se retira con el substrato pg |
+| `duckdb` | **Wrapper REAL** de `duck-client` (`duckQuery`, `write_target`, envelope tipado de F4.1). Delgado **en lectura**; en **escritura NO** — ver el aviso de §2·ter. | ✅ implementado |
+| `mlrunner` | **Solo declaración de capacidades** (`sql:false`). NO envuelve `read-client`/`iceberg-native-write`: esa cara ya la consume el composer, y re-envolverla sería una capa hueca sin consumidor. | ✅ implementado |
+| `karma` | Declaración con `available` atado a `KARMA_SQL_URL` (hoy ausente ⇒ no seleccionable). Sin `runQuery` hasta acoplar. | inerte por diseño |
+| `pg` | Declaración del substrato legacy (`sql:false` — es la query JSONB del propio caller, no un servicio). | legacy; se retira con el substrato pg |
+
+---
+
+## 2·ter · ⚠️ El adapter `duckdb` NO cierra el control-plane en escritura (prerequisito de F4)
+
+Llamar al adapter "un wrapper delgado" es exacto en lectura y **engañoso en escritura**. `engines/duckdb.ts` devuelve un `CommitResult` que refleja lo que el motor commiteó **en el catálogo** (el CAS de Lakekeeper), pero **no toca el control-plane**: no registra `dataset_transactions`, no actualiza `datasets.row_count` ni el sync log.
+
+**Consecuencia si F4 enruta escrituras por ahí tal cual:** el oráculo de frescura (`icebergFreshness` → RPC `iceberg_freshness`, que lee justo esas tablas) seguirá diciendo *"no caught up"* **después de una escritura exitosa** → los lectores STRICT caerán a PG indefinidamente, y PG quedará como proyección desfasada de un Iceberg que sí avanzó. **Split-brain silencioso.**
+
+**Por qué no se resolvió en F2:** la primitiva que lo hace bien es `withNativeControlPlane` (`lib/lakehouse/iceberg-native-write.ts:156`) y **no está exportada** — su contrato es *un control-plane, N data-planes* con el data-plane como closure. Cablear DuckDB como 4º data-plane es trabajo de F4/F5 ([f4-governed-dml-approach.md](f4-governed-dml-approach.md) §2.3), no algo que un adaptador deba improvisar. F2 es inerte, así que hoy no lo ejecuta nadie; queda anotado **en el punto exacto del código** para que F4 no lo descubra en producción.
 
 El **registry** `lib/compute/engines/index.ts` mapea `Engine → EngineAdapter`. `runQuery` selecciona el adapter por la política de selección (capa-3, hoy: iceberg→duckdb para live-SQL; F4).
 
@@ -113,7 +130,7 @@ export interface EngineCapabilities {
 - `write-router.ts`: `DatasetRowSink.sink` (`:64`) → `Substrate`; añadir `engine: Engine`. Idem `run<T>` (`:74,135`).
 - `junction.ts` (composer): los `sink: 'iceberg'` (`:623,635`) → alinear al `Substrate` + estampar `engine`. `.run<T>({postgres, iceberg})` (`:533,579,603`) sin cambio.
 
-**Registro (`port-registry.ts`):** `ReaderPort`/`WriterPort` ganan `engine?: Engine` + `capabilities?: EngineCapabilities` (hoy NUNCA declaran motor — el gap de capa-3). Default: iceberg→`mlrunner`.
+**Registro (`port-registry.ts`):** `ReaderPort`/`WriterPort` ganan `engine?: Engine` (hoy NUNCA declaraban motor — el gap de capa-3). Default: iceberg→`mlrunner`. **`capabilities?: EngineCapabilities` por puerto NO se implementó, deliberadamente:** las capacidades son del MOTOR, no del puerto, y duplicarlas por puerto sin harness sería declarar por fe dos veces.
 
 **Nuevo:** `lib/compute/engine-adapter.ts` (el contrato) + `lib/compute/engines/{duckdb,mlrunner,karma,pg}.ts` (adaptores) + `lib/compute/engines/index.ts` (registry). Todo **inerte** — nada los llama hasta `runQuery` (F4).
 

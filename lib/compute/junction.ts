@@ -689,14 +689,17 @@ export class JunctionNotWiredError extends Error {
  * por el `EngineAdapter` (con el backstop `writeTarget` para el deny-by-default).
  * Su write-path ES la capa Node de F4.2 (el ejecutor DML gobernado).
  *
- * F1 (2026-07-10): fija la FIRMA y el contrato (`consumption`→`contract.ts` v1.2),
- * INERTE — nada la llama todavía. El dispatch por `EngineAdapter` + la resolución
- * del binding + el clasificador Node se cablean en F2/F4. NO reimplementa: reusará
- * `resolveIdentity`/`icebergFreshness` de este mismo composer y `duck-plan`/`fqn`.
+ * Estado: F1 (2026-07-10) fijó la FIRMA y el contrato (`contract.ts` v1.2). F2
+ * (2026-07-28) construyó el `EngineAdapter`/`SqlEngineAdapter` + el registry
+ * (`lib/compute/engines/`), y F3 el comparador de equivalencia — pero esta entrada
+ * sigue INERTE: **el dispatch se cablea en F4**, junto con el cierre del bypass
+ * duck-direct del sql-editor. NO reimplementará nada: compondrá `resolveIdentity`/
+ * `icebergFreshness` de este mismo composer, `duck-plan`/`fqn` para el binding, el
+ * clasificador de F4.2 para derivar read/write, y `getSqlEngine()` para despachar.
  */
 export const runQuery: RunQuery = async (_sql, _principal, _opts) => {
   throw new JunctionNotWiredError(
-    'runQuery: contrato establecido (F1, inerte); el dispatch por EngineAdapter llega en F2 ' +
-      '(ver docs/architecture/junction-execution-map.md §G).',
+    'runQuery: contrato establecido (F1) y motores registrados (F2); el DISPATCH por ' +
+      'EngineAdapter llega en F4 (ver docs/architecture/junction-handoff.md §7).',
   );
 };

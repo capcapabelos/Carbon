@@ -96,12 +96,33 @@ export const duckdbEngine: SqlEngineAdapter = {
 
     if (isWrite) {
       const rows = result.rowsAffected ?? 0;
+      // ⚠️⚠️ HUECO CONOCIDO — PREREQUISITO DURO DE F4, NO LO ASUMAS RESUELTO ⚠️⚠️
+      //
+      // Este `CommitResult` refleja lo que el MOTOR commiteó en el catálogo (el CAS
+      // de Lakekeeper sobre metadata.json). NO toca el CONTROL-PLANE: no registra
+      // `dataset_transactions`, no actualiza `datasets.row_count` ni el sync log.
+      //
+      // Consecuencia si F4 enruta escrituras por aquí tal cual: el oráculo de
+      // frescura (`icebergFreshness` → RPC `iceberg_freshness`, que lee justo esas
+      // tablas) seguirá diciendo "no caught up" DESPUÉS de una escritura exitosa →
+      // los lectores STRICT caerán a PG indefinidamente y PG quedará como una
+      // proyección desfasada de un Iceberg que sí avanzó. Split-brain silencioso.
+      //
+      // Por qué no se resuelve aquí: la primitiva que SÍ lo hace bien es
+      // `withNativeControlPlane` (lib/lakehouse/iceberg-native-write.ts:156) — y
+      // **no está exportada**, porque su contrato hoy es "un control-plane, N
+      // data-planes" con el data-plane pasado como closure. Cablear DuckDB como 4º
+      // data-plane es trabajo de F4/F5 (ver f4-governed-dml-approach.md §2.3), no
+      // algo que un adaptador deba improvisar por su cuenta.
+      //
+      // F2 es inerte, así que hoy esto no lo ejecuta nadie. Se documenta AQUÍ, en
+      // el punto exacto, para que F4 no lo descubra en producción.
       return {
         columns: [],
         rows: [],
         totalRows: 0,
-        // El snapshot lo posee el catálogo (el CAS de Lakekeeper), no el motor:
-        // duck-server reporta filas afectadas, no el snapshot id.
+        // duck-server reporta filas afectadas, no el snapshot id: el snapshot lo
+        // posee el catálogo, no el motor.
         commit: { sink: 'iceberg', rows },
         engine: 'duckdb',
       };
