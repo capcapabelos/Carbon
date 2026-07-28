@@ -14,6 +14,7 @@ import {
   compareForQuery,
   analyzeSql,
   canonicalizeValue,
+  canonicalTimestamp,
   valuesEqual,
   type TabularResult,
 } from './equivalence';
@@ -141,6 +142,41 @@ describe('F3 · problema 3 — FORMATO DE CABLE (el caso duck-server)', () => {
       .toBe('MATCH');
     expect(compareResults(T(['d'], [{ d: '2.500' }]), T(['d'], [{ d: '2.5' }])).verdict)
       .toBe('MATCH');
+  });
+
+  // Divergencia REAL medida en vivo (2026-07-28): DuckDB manda el separador como
+  // espacio y ml-runner como 'T', para el MISMO instante de la MISMA tabla física.
+  // Sin normalizar la GRAFÍA, toda columna de timestamp daba MISMATCH.
+  it('el separador espacio ≡ T (la divergencia DuckDB↔ml-runner)', () => {
+    const duck = T(['ts'], [{ ts: '2017-09-19 09:45:35+00:00' }]);
+    const runner = T(['ts'], [{ ts: '2017-09-19T09:45:35+00:00' }]);
+    expect(compareResults(duck, runner).verdict).toBe('MATCH');
+  });
+
+  it('Z ≡ +00:00 ≡ -00:00 (los tres son UTC)', () => {
+    expect(canonicalTimestamp('2026-01-01T00:00:00Z')).toBe(canonicalTimestamp('2026-01-01 00:00:00+00:00'));
+    expect(canonicalTimestamp('2026-01-01T00:00:00-00:00')).toBe('2026-01-01T00:00:00Z');
+  });
+
+  it('los ceros finales de la fracción no cuentan (.960000 ≡ .96)', () => {
+    expect(canonicalTimestamp('2025-12-09T21:54:11.960000+00:00'))
+      .toBe(canonicalTimestamp('2025-12-09 21:54:11.96Z'));
+    expect(canonicalTimestamp('2026-01-01T00:00:00.000Z')).toBe('2026-01-01T00:00:00Z');
+  });
+
+  it('⚠ un offset NO-cero NO se normaliza a UTC: esa divergencia hay que VERLA', () => {
+    // +02:00 y Z pueden denotar el mismo instante, pero que dos motores discrepen
+    // en la zona es la divergencia más cara de todas — taparla sería el peor fallo.
+    const a = T(['ts'], [{ ts: '2026-01-01T02:00:00+02:00' }]);
+    const b = T(['ts'], [{ ts: '2026-01-01T00:00:00Z' }]);
+    expect(compareResults(a, b).verdict).toBe('MISMATCH');
+  });
+
+  it('no numeriza ni normaliza texto que solo PAREZCA una fecha', () => {
+    expect(canonicalTimestamp('2026-01-01')).toBeNull();       // sin hora: ambiguo
+    expect(canonicalTimestamp('09:45:35')).toBeNull();          // sin fecha
+    expect(canonicalTimestamp('no es una fecha')).toBeNull();
+    expect(canonicalizeValue('2026-01-01')).toBe('2026-01-01'); // se respeta el texto
   });
 
   it('Date ≡ su ISO string', () => {

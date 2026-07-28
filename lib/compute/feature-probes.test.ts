@@ -67,26 +67,37 @@ describe('F3.1 · el corpus de sondas', () => {
 });
 
 describe('F3.1 · supportsFeatures (capability-check determinista)', () => {
-  it('con la whitelist SIN derivar responde "no consta", no un sí por fe', () => {
-    // Hoy los 4 motores tienen features: [] — F2 lo dejó así a propósito.
-    const r = supportsFeatures('duckdb', ['cte']);
-    expect(r.supported).toBe(false);
-    expect(r.undeclared).toBe(true);
-    expect(r.missing).toEqual(['cte']);
+  it('con whitelist DERIVADA responde que sí (duckdb, tras el harness de F3)', () => {
+    const r = supportsFeatures('duckdb', ['cte', 'window-function', 'grouping-sets']);
+    expect(r.supported).toBe(true);
+    expect(r.undeclared).toBe(false);
+    expect(r.missing).toEqual([]);
   });
 
-  it('sin exigencias es soportado trivialmente, incluso sin whitelist', () => {
-    const r = supportsFeatures('duckdb', []);
+  it('una feature FUERA de la whitelist derivada se reporta como faltante', () => {
+    // 'cte-recursive' sí está; una inventada no puede colarse por omisión.
+    const r = supportsFeatures('duckdb', ['cte-recursive', 'no-existe' as never]);
+    expect(r.supported).toBe(false);
+    expect(r.missing).toEqual(['no-existe']);
+    expect(r.undeclared).toBe(false); // consta que NO, distinto de no constar
+  });
+
+  it('sin exigencias es soportado trivialmente', () => {
+    const r = supportsFeatures('mlrunner', []);
     expect(r.supported).toBe(true);
     expect(r.missing).toEqual([]);
   });
 
   it('distingue "no consta" de "consta que NO"', () => {
     // Es la distinción que permite a la capa-3 degradar con criterio en vez de
-    // tratar todo negativo como el mismo caso.
+    // tratar todo negativo como el mismo caso. mlrunner aún no tiene whitelist.
     const sin = supportsFeatures('mlrunner', ['cte']);
-    expect(sin.undeclared).toBe(true);   // whitelist vacía → no consta
+    expect(sin.undeclared).toBe(true);   // whitelist vacía → NO CONSTA
     expect(sin.supported).toBe(false);
+
+    const consta = supportsFeatures('duckdb', ['no-existe' as never]);
+    expect(consta.undeclared).toBe(false); // whitelist derivada → CONSTA QUE NO
+    expect(consta.supported).toBe(false);
   });
 
   it('un motor sin adaptador no existe: el registry es total', () => {

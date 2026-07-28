@@ -117,9 +117,22 @@ describe('registry de motores (F2)', () => {
     expect(availableSqlEngines().map((a) => a.engine)).toEqual(['duckdb']);
   });
 
-  it('ningún motor declara `features` por fe (se pueblan con el harness de F3)', () => {
-    for (const adapter of listEngines()) {
-      expect(adapter.capabilities().features).toEqual([]);
+  it('solo declara `features` el motor cuya whitelist DERIVÓ el harness', () => {
+    // duckdb: 25 features derivadas por scripts/duckdb/f3-equivalence-harness.ts
+    // contra duck-server real (2026-07-28). Los demás siguen vacíos — y deben
+    // seguirlo hasta que su propio harness los pueble: heredar la whitelist de
+    // DuckDB sería declarar por fe, que es justo lo que F3 existe para evitar
+    // (el corpus está en dialecto DuckDB, no es portable sin traducir).
+    const duck = getEngineAdapter('duckdb').capabilities().features;
+    expect(duck.length).toBeGreaterThan(20);
+    expect(duck).toContain('cte');
+    expect(duck).toContain('grouping-sets');
+
+    for (const engine of ['mlrunner', 'karma', 'pg'] as const) {
+      expect(
+        getEngineAdapter(engine).capabilities().features,
+        `"${engine}" declara features sin haberlas derivado`,
+      ).toEqual([]);
     }
   });
 });

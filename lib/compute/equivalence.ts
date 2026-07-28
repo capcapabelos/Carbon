@@ -111,6 +111,8 @@ export function canonicalizeValue(v: unknown): unknown {
 
   if (typeof v === 'string') {
     const t = v.trim();
+    const ts = canonicalTimestamp(t);
+    if (ts !== null) return ts;
     if (t === '' || !/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t)) return v;
     const n = Number(t);
     if (!Number.isFinite(n)) return v;
@@ -134,7 +136,7 @@ export function canonicalizeValue(v: unknown): unknown {
     return Number.isSafeInteger(Number(v)) ? Number(v) : v.toString();
   }
 
-  if (v instanceof Date) return v.toISOString();
+  if (v instanceof Date) return canonicalTimestamp(v.toISOString()) ?? v.toISOString();
 
   if (Array.isArray(v)) return v.map(canonicalizeValue);
 
@@ -167,6 +169,54 @@ export function valuesEqual(a: unknown, b: unknown, floatTolerance: number): boo
   if (typeof a !== typeof b) return false;
   if (typeof a === 'object') return stableKey(a) === stableKey(b);
   return a === b;
+}
+
+/** `YYYY-MM-DD`, separador `T` o espacio, hora, fracción opcional, offset opcional. */
+const TIMESTAMP_RE =
+  /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(\.\d+)?(Z|z|[+-]\d{2}:?\d{2})?$/;
+
+/**
+ * Forma canónica de un timestamp, o `null` si la string no lo es.
+ *
+ * ⚠️ ESTO NORMALIZA **GRAFÍA, NUNCA SEMÁNTICA** — la distinción es la que decide si
+ * el harness sirve o miente. Lo descubrió la primera ejecución en vivo (2026-07-28):
+ * DuckDB devuelve `2017-09-19 09:45:35+00:00` y ml-runner `2017-09-19T09:45:35+00:00`
+ * para EL MISMO instante de la MISMA tabla física. Sin esto, **toda columna de
+ * timestamp daba MISMATCH** y el harness era inservible (991 celdas en un dataset).
+ *
+ * Se normaliza (puro deletreo, valor idéntico):
+ *   · el separador `espacio` ↔ `T`
+ *   · `Z` ↔ `+00:00` ↔ `-00:00`  (los tres son UTC)
+ *   · los ceros finales de la fracción (`.960000` ≡ `.96`)
+ *
+ * NO se normaliza (sería tapar un bug de verdad):
+ *   · un offset NO-cero a UTC — que `+02:00` y `Z` denoten el mismo instante no
+ *     significa que dos motores puedan discrepar en la zona: eso es EXACTAMENTE la
+ *     divergencia más cara y hay que verla.
+ *   · una fecha sin hora, ni una hora sin fecha (demasiado ambiguo para arriesgar
+ *     un falso MATCH sobre una columna de texto).
+ */
+export function canonicalTimestamp(s: string): string | null {
+  const m = TIMESTAMP_RE.exec(s);
+  if (!m) return null;
+  const [, date, time, frac, offRaw] = m;
+
+  let fraction = '';
+  if (frac) {
+    const digits = frac.slice(1).replace(/0+$/, '');
+    if (digits) fraction = `.${digits}`;
+  }
+
+  let offset = '';
+  if (offRaw) {
+    if (offRaw === 'Z' || offRaw === 'z') offset = 'Z';
+    else {
+      const withColon = offRaw.length === 5 ? `${offRaw.slice(0, 3)}:${offRaw.slice(3)}` : offRaw;
+      offset = /^[+-]00:00$/.test(withColon) ? 'Z' : withColon;
+    }
+  }
+
+  return `${date}T${time}${fraction}${offset}`;
 }
 
 /** Forma decimal canónica de una string numérica SIN exponente: sin `+`, sin ceros

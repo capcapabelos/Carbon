@@ -91,8 +91,36 @@ junction.md §3 avisaba de que la fórmula FQN estaba duplicada TS≡Python "con
 - **Verificación:** tsc 0 · **1117/1117** tests.
 
 ```bash
-DUCK_SERVER_URL=https://duck-production-ef4a.up.railway.app DUCK_JWT_SECRET=<el de Railway> dotenv -e .env.local -- tsx scripts/duckdb/f3-equivalence-harness.ts
+DUCK_SERVER_URL=https://duck-production-ef4a.up.railway.app DUCK_JWT_SECRET=<el de Railway> npx dotenv -e .env.local -- npx tsx scripts/duckdb/f3-equivalence-harness.ts bronze_orders bronze_customers
 ```
+
+---
+
+## 6 · RESULTADO DE LA EJECUCIÓN EN VIVO (2026-07-28) — el gate está VERDE
+
+Corrido contra `duck-production-ef4a.up.railway.app` + `ml-runner-production.up.railway.app` sobre el Warehouse real.
+
+| Eje | Resultado |
+|---|---|
+| **B · sondas** | **25/25 soportadas, 0 divergencias.** Incluidas las tres que junction.md §10 marcaba frágiles en Substrait: `cte-recursive`, `exists-predicate`, `grouping-sets`. → whitelist cableada en `lib/compute/engines/duckdb.ts` |
+| **A · cross-engine** | **8/9 datasets MATCH** (200 filas × 4–9 columnas cada uno: `bronze_order_items/customers/orders/order_payments/order_reviews/products/sellers`, `usuarios_pruebas`). 1 marcado VACUO. |
+
+**Control negativo ejecutado:** se comprobó que el harness SÍ detecta una divergencia inyectada (`MISMATCH` sobre `1 vs 2`) antes de dar por bueno el 25/25. Un gate que no se ha visto fallar no es un gate.
+
+### Los 3 hallazgos reales de la primera ejecución
+
+**1 · DuckDB y ml-runner NO serializan igual los timestamps.** `2017-09-19 09:45:35+00:00` (DuckDB, separador espacio) vs `2017-09-19T09:45:35+00:00` (ml-runner, ISO). **Mismo instante, distinta grafía** — pero sin normalizarlo **toda columna de timestamp daba MISMATCH** (991 celdas en `bronze_orders`) y el harness era inservible. Resuelto en el comparador con `canonicalTimestamp()`, bajo una regla estricta: **se normaliza GRAFÍA, nunca SEMÁNTICA** —
+- ✅ se normaliza: separador ` `↔`T`, `Z`↔`+00:00`↔`-00:00`, ceros finales de la fracción (`.960000`≡`.96`);
+- ❌ **NO** se normaliza un offset no-cero a UTC: que dos motores discrepen en la zona horaria es la divergencia más cara que existe, y taparla sería el peor fallo posible del harness.
+
+> Queda como deuda de producto (no de corrección): las dos superficies muestran el mismo timestamp con distinta forma. El dato es el mismo; la presentación no.
+
+**2 · Un ✓ sobre 0 filas no es evidencia.** `logs_sistema` "coincidía" porque **ambos** motores devolvían 0 filas. El harness lo daba por verde. Ahora se marca **VACUO** aparte y no cuenta como evidencia — un harness que miente por omisión es peor que no tenerlo.
+
+**3 · Deriva del control-plane (hallazgo colateral, para el owner).** `logs_sistema` declara `datasets.row_count = 5000` pero tiene **0 filas en Iceberg Y 0 en `dataset_rows`**. Los motores concuerdan, así que no es divergencia cross-engine: es el control-plane afirmando filas que no existen en ningún substrato. Es precisamente el caso de uso del **reconcile-from-catalog daemon** (f4 §3.1), ratificado y aún sin construir.
+
+### Un bug del propio harness, cazado en la 1ª ejecución
+`resolveDataset` usaba `.or(id.eq.<nombre>,name.eq.<nombre>)`: como `datasets.id` es `uuid`, comparar un nombre contra él **hace fallar la consulta entera** en PostgREST, y el `.or()` se lleva por delante también la rama por nombre — con el error **silenciado**, se reportaba "no existe en el control-plane" para 6 datasets que sí existían. Corregido: se ramifica por forma (UUID vs nombre) y el error **se propaga** en vez de tragarse.
 
 ### Dos decisiones de diseño que el código fijó (y por qué)
 

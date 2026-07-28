@@ -37,6 +37,37 @@ function toItemColumns(cols: Array<{ name: string; type: string; nullable: boole
   return cols.map((c) => ({ name: c.name, type: c.type, nullable: c.nullable }));
 }
 
+/**
+ * Whitelist de features SQL — **DERIVADA DE UNA EJECUCIÓN REAL, no escrita a mano.**
+ *
+ *   Fuente:   scripts/duckdb/f3-equivalence-harness.ts (eje B, 25 sondas)
+ *   Contra:   duck-production-ef4a.up.railway.app (duck-server / DuckDB 1.5.x)
+ *   Fecha:    2026-07-28 · Resultado: 25/25 soportadas, 0 divergencias
+ *
+ * Cada entrada significa: el motor ejecutó la sonda **y devolvió el resultado
+ * correcto** — no solo que parseó. Incluye las tres que junction.md §10 marcaba como
+ * frágiles en el roundtrip de Substrait (`cte-recursive`, `exists-predicate`,
+ * `grouping-sets`): DuckDB las cubre, lo que refuerza mantener la ruta SQL-texto y
+ * diferir el IR portable.
+ *
+ * ⚠️ SESGO CONOCIDO DEL CORPUS: las sondas están escritas en dialecto **DuckDB**
+ * (`QUALIFY`, `DISTINCT ON`, `json_extract_string`, `len()`, `{'a':1}.a`). Por eso un
+ * 25/25 mide *"esta build de DuckDB cubre X"*, NO *"X es portable entre motores"*.
+ * Cuando Karma entre, su whitelist necesita el corpus traducido a su dialecto —
+ * reutilizar estos resultados sería exactamente el declarar-por-fe que F3 evita.
+ *
+ * NO editar a mano: re-derivar corriendo el harness.
+ */
+const DUCKDB_FEATURES: readonly string[] = [
+  'cte', 'cte-recursive', 'union-all', 'except-intersect',
+  'window-function', 'window-frame', 'qualify', 'grouping-sets', 'aggregate-filter',
+  'lateral-join', 'full-outer-join', 'distinct-on',
+  'case-expression', 'subquery-scalar', 'exists-predicate',
+  'string-functions', 'regex', 'json-access', 'array-functions', 'struct-access',
+  'timestamp-arithmetic', 'timezone-cast', 'decimal-precision',
+  'order-by-expression', 'limit-offset',
+];
+
 const CAPABILITIES = (): EngineCapabilities => {
   const url = process.env.DUCK_SERVER_URL ?? '';
   return {
@@ -47,8 +78,7 @@ const CAPABILITIES = (): EngineCapabilities => {
     dialect: 'duckdb',
     available: Boolean(url),
     unavailableReason: url ? undefined : 'DUCK_SERVER_URL no configurada',
-    // Se puebla con el harness diferencial (F3), no por fe — junction.md §6.
-    features: [],
+    features: DUCKDB_FEATURES,
   };
 };
 

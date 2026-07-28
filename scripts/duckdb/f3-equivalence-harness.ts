@@ -47,6 +47,8 @@ const ROW_LIMIT = Number(process.env.F3_ROW_LIMIT ?? 200);
 let failures = 0;
 const supported: SqlFeature[] = [];
 const unsupported: Array<{ feature: SqlFeature; why: string }> = [];
+/** Datasets que "coincidieron" con 0 filas en ambos motores — evidencia NULA. */
+const vacuous: string[] = [];
 
 function line(ok: boolean, label: string, detail = ''): void {
   console.log(`  ${ok ? '✓' : '✗'} ${label}${detail ? ` — ${detail}` : ''}`);
@@ -118,13 +120,20 @@ interface DatasetRow {
   schema: Array<{ name: string; type?: string }> | null;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 async function resolveDataset(nameOrId: string): Promise<DatasetRow | null> {
-  const { data } = await supabaseAdmin
-    .from('datasets')
-    .select('id, name, workspace_id, iceberg_namespace, schema')
-    .or(`id.eq.${nameOrId},name.eq.${nameOrId}`)
-    .limit(1)
-    .maybeSingle();
+  // Se RAMIFICA por forma en vez de usar un `.or(id.eq.…,name.eq.…)`: `datasets.id`
+  // es `uuid`, así que comparar un nombre contra él hace fallar la consulta ENTERA
+  // en PostgREST — y con un `.or()` el fallo se lleva por delante también la rama
+  // por nombre. (Es exactamente lo que ocurrió en la 1ª ejecución del harness.)
+  const base = supabaseAdmin.from('datasets').select('id, name, workspace_id, iceberg_namespace, schema');
+  const { data, error } = UUID_RE.test(nameOrId)
+    ? await base.eq('id', nameOrId).limit(1).maybeSingle()
+    : await base.eq('name', nameOrId).limit(1).maybeSingle();
+  // El error NO se traga: un fallo de lookup que se reporta como "no existe" manda
+  // a depurar el dataset equivocado.
+  if (error) throw new Error(`lookup "${nameOrId}": ${error.message}`);
   return (data as DatasetRow | null) ?? null;
 }
 
@@ -134,7 +143,12 @@ function q(ident: string): string {
 
 async function crossEngineDiff(nameOrId: string): Promise<void> {
   console.log(`\n  ── ${nameOrId}`);
-  const ds = await resolveDataset(nameOrId);
+  let ds: DatasetRow | null;
+  try {
+    ds = await resolveDataset(nameOrId);
+  } catch (err) {
+    return line(false, nameOrId, `lookup falló: ${String(err).slice(0, 140)}`);
+  }
   if (!ds) return line(false, nameOrId, 'no existe en `datasets` (control-plane)');
 
   const schema = Array.isArray(ds.schema) ? ds.schema : [];
@@ -198,11 +212,20 @@ async function crossEngineDiff(nameOrId: string): Promise<void> {
     orderSignificant: ordered,
   });
 
-  line(
-    rep.verdict === 'MATCH',
-    `${ds.name} (${cols.length} cols${ordered ? '' : ', sin identidad → orden libre'})`,
-    describe(rep),
-  );
+  const label = `${ds.name} (${cols.length} cols${ordered ? '' : ', sin identidad → orden libre'})`;
+
+  // MATCH VACUO: si AMBOS motores devuelven 0 filas, coincidir no prueba NADA sobre
+  // su equivalencia — y un ✓ ahí hace que el harness mienta por omisión. Además
+  // suele delatar otra cosa: el control-plane afirmando filas que ya no existen en
+  // ningún substrato (visto en vivo con `logs_sistema`: row_count=5000, 0 en
+  // Iceberg y 0 en PG). Se marca aparte y NO cuenta como evidencia.
+  if (rep.verdict === 'MATCH' && rep.rowsA === 0 && rep.rowsB === 0) {
+    vacuous.push(ds.name);
+    console.log(`  ⚠ ${label} — VACUO: los dos motores devolvieron 0 filas (no prueba equivalencia)`);
+    return;
+  }
+
+  line(rep.verdict === 'MATCH', label, describe(rep));
 }
 
 // ── main ──────────────────────────────────────────────────────────────────────
@@ -242,6 +265,13 @@ async function main(): Promise<void> {
   }
   console.log('\n→ Pegar en `capabilities().features` de lib/compute/engines/duckdb.ts:\n');
   console.log(`    features: [${supported.map((f) => `'${f}'`).join(', ')}],`);
+
+  if (vacuous.length) {
+    console.log('\n⚠ MATCHES VACUOS (0 filas en ambos motores — NO son evidencia):');
+    for (const n of vacuous) console.log(`  · ${n}`);
+    console.log('  → revisar deriva del control-plane: `datasets.row_count` puede estar');
+    console.log('    afirmando filas que ya no existen en ningún substrato.');
+  }
 
   console.log(`\n${failures === 0 ? '✅ SIN DIVERGENCIAS' : `❌ ${failures} FALLO(S)`}`);
   console.log('(una feature "no soportada" NO es un fallo: es el dato que se busca.');
