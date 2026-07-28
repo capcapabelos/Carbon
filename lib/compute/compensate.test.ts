@@ -145,11 +145,21 @@ describe('compensate · los casos sin trabajo', () => {
     expect(plan.nextStep).toMatch(/nada que hacer/);
   });
 
-  it('la operación CREÓ la tabla → revertir sería borrarla, y eso no se automatiza', async () => {
-    reply({ outcome: 'no-prior-state', operation_snapshot_id: 1, reason: 'creó la tabla' });
+  // MEDIDO EN VIVO: en Carbon un `replace` hace drop_table + create, así que la
+  // tabla nace SIN padre. `no-prior-state` no es un caso raro — es el NORMAL para
+  // el modo de escritura mayoritario, y por eso el siguiente paso depende del
+  // efecto, no del outcome.
+  it('sin estado previo pero IDEMPOTENTE → re-aplicar, y basta', async () => {
+    reply({ outcome: 'no-prior-state', operation_snapshot_id: 1, reason: 'replace sin historia' });
     const plan = await compensate({ txnId: 'txn-8', datasetId: 'ds-1', type: 'SNAPSHOT' });
     expect(plan.outcome).toBe('no-prior-state');
-    expect(plan.nextStep).toMatch(/no lo decide un compensador/);
+    expect(plan.nextStep).toMatch(/RE-APLICAR/);
+  });
+
+  it('sin estado previo y NO idempotente → decisión humana', async () => {
+    reply({ outcome: 'no-prior-state', operation_snapshot_id: 1, reason: 'sin historia' });
+    const plan = await compensate({ txnId: 'txn-8b', datasetId: 'ds-1', type: 'APPEND' });
+    expect(plan.nextStep).toMatch(/DECISIÓN HUMANA/);
   });
 
   it('dry-run no fija nada y lo dice', async () => {
