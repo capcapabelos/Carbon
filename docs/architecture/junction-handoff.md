@@ -98,7 +98,14 @@ Verificación de todo: tsc 0 + vitest verdes en cada paso (duck-plan 14/14, duck
 
 ---
 
-## 7 · Cómo arrancar F4 al INSTANTE (el siguiente chat)
+> ### ✅ F4a HECHO (2026-07-28) — Junction YA NO ES INERTE
+> `runQuery` sirve el read path del SQL Editor y **el bypass duck-direct está cerrado**. Gate en vivo: `scripts/duckdb/f4a-door-parity.ts` → **11/11 paridad + 5/5 rechazos**. Entregable: [junction-f4-sql-editor.md](junction-f4-sql-editor.md).
+>
+> **SIGUIENTE = F4b (write).** Sigue BLOQUEADA por un prerequisito duro: el adapter `duckdb` **no cierra el control-plane** (`dataset_transactions`/`row_count`/sync-log), así que un DML por la puerta dejaría el oráculo de frescura diciendo "no caught up" tras una escritura correcta → lectores STRICT a PG para siempre. Hay que exportar/adelgazar `withNativeControlPlane` (`iceberg-native-write.ts:156`) y cablear DuckDB como **4º data-plane** ([f4-governed-dml-approach.md](f4-governed-dml-approach.md) §2.3). Hoy `runQuery` rechaza todo DML con `write-not-enabled`, a propósito.
+>
+> Lo de abajo es el contexto con el que se arrancó F4 (se conserva por su análisis de las 7 ramas, que sigue vigente).
+
+## 7 · Contexto de arranque de F4 (histórico — F4a ya entregado)
 
 **⭐ ENTREGABLE COMPLETO: [junction-f4-sql-editor.md](junction-f4-sql-editor.md) — LEER ANTES DE TOCAR CÓDIGO.** Corrige el encuadre heredado, que estaba mal dimensionado.
 

@@ -82,12 +82,11 @@ Hoy la route **rechaza toda escritura** en modo interno (`:1018`). Habilitar DML
 
 ## 3 · Plan de F4
 
-**F4a · el READ path bajo la puerta (desbloqueado, es el 80% del valor)**
-- `runQuery` deja de lanzar: clasifica (hint) → construye el `CatalogBinding` reusando `buildCatalog`/`buildDuckReadPlan`/`fqn` → **valida tenencia POR TABLA** (§2.2) → arma el `GovernanceContext` → `getSqlEngine('duckdb')` → `adapter.runQuery(req)`.
-- Extender `QueryResult` con `bindings` + `diagnostics` (§2.3); mover el stripping de columnas `__` (`:1118`) detrás de la puerta (es contrato, no superficie).
-- La route sustituye SOLO su rama 7 por una llamada a `runQuery`. Las ramas 1–5 **se quedan** (son catálogo). **Cerrar el bypass en el MISMO PR.**
-- Degradar `isReadOnly` de gate de seguridad a hint (§2.1); el enforcement se queda en duck-server.
-- Gate: paridad de respuesta byte-a-byte en el corpus real + `npx vitest run lib/compute lib/warehouse`.
+**F4a · el READ path bajo la puerta — ✅ HECHO (2026-07-28)**
+- `runQuery` dejó de lanzar: clasifica (hint) → `CatalogBinding` → **tenencia POR TABLA** → `GovernanceContext` → `getSqlEngine('duckdb')` → `adapter.runQuery`. `QueryResult` ganó `bindings`/`explain`; el stripping de columnas `__` vive ya detrás de la puerta. La route sustituyó SOLO su rama 7; las de catálogo se quedaron. El resolutor de catálogo salió a `lib/warehouse/query/catalog.ts` (una definición, compartida).
+- **Corrección de diseño durante la implementación:** el binding **NO** puede derivarse de un escaneo de tokens propio — no ve las bases dentro del cuerpo de una VISTA, así que la gobernanza validaría un conjunto de tablas distinto del que el motor lee (y un `SELECT * FROM mi_vista` autorizaría tablas que nadie miró, incluidas las de otro workspace). `buildDuckReadPlan` expone ahora `baseTables`, recogidas **dentro de la misma traversal que produce el SQL**.
+- **Verificación:** `scripts/duckdb/f4a-door-parity.ts` corre el MISMO SQL por las dos rutas y las compara con el comparador de F3 → **11/11 idénticas** + **5/5 rechazos** correctos, en vivo. tsc 0 · 16 tests de gobernanza + 144 de compute/warehouse/lakehouse.
+- **Dos fallos que cazó ese harness** (y por eso existe): `WITH … INSERT` se clasificaba como lectura (el verbo no está ni al inicio ni tras `;`) → el clasificador busca ahora a profundidad de paréntesis 0 y retira literales; y `unresolved-table` nunca disparaba porque el plan fallaba antes → `missingToken` se propaga, también desde dentro de una vista.
 
 **F4b · el WRITE path (BLOQUEADO — no empezar antes de cerrar el prerequisito)**
 - Prerequisito duro: exportar/adelgazar `withNativeControlPlane` y cablear DuckDB como **4º data-plane** ([f4-governed-dml-approach.md](f4-governed-dml-approach.md) §2.3), para que un DML actualice `dataset_transactions`/`row_count`. Sin esto, **cualquier** escritura por la puerta produce deriva de frescura.
