@@ -404,6 +404,7 @@ async def commit_lakehouse_files(
     expected_total: int,
     size_bytes: int,
     executor: Executor | None = None,
+    operation_id: str | None = None,
 ) -> SyncResult:
     """Register every partition's staged Parquet paths in ONE add_files snapshot.
 
@@ -415,7 +416,8 @@ async def commit_lakehouse_files(
     catalog = await offload(lambda: build_catalog(catalog_config_from_env()))
     table = await offload(_load_existing_table, catalog, identifier)
     return await offload(
-        commit_add_files, table, list(paths), dataset_id, identifier, expected_total, size_bytes
+        commit_add_files, table, list(paths), dataset_id, identifier, expected_total, size_bytes,
+        operation_id
     )
 
 
@@ -430,6 +432,7 @@ async def run_lakehouse_ingest(
     write_mode: str = "replace",
     primary_key: list[str] | None = None,
     executor: Executor | None = None,
+    operation_id: str | None = None,
 ) -> SyncResult:
     """Ingest streamed rows into the dataset's iceberg-native table, chunk by chunk —
     the single-POST path (one request opens the table, streams, and commits).
@@ -500,5 +503,6 @@ async def run_lakehouse_ingest(
     )
     expected_total = start_offset + total
     return await offload(
-        commit_add_files, table, paths, dataset_id, identifier, expected_total, total_bytes
+        commit_add_files, table, paths, dataset_id, identifier, expected_total, total_bytes,
+        operation_id
     )

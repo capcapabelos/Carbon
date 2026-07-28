@@ -94,6 +94,56 @@ def build_arrow_table(
     return pa.Table.from_arrays(arrays, schema=arrow_schema)
 
 
+# ── Atribución de operación (JOP · resuelve "¿aterrizó la MÍA?") ──────────────
+#
+# El `snapshot_id` que devolvemos hoy se lee con `table.current_snapshot()` JUSTO
+# después de commitear. Eso funciona mientras el proceso sobreviva — pero si muere
+# entre el commit y el registro, NO HAY FORMA de volver a preguntar cuál era el
+# snapshot propio. Y "el último snapshot de la tabla" no es la respuesta: bajo
+# concurrencia puede ser el de otro escritor.
+#
+# La solución no necesita un identificador nuevo: Carbon ya abre una transacción de
+# ledger (durable, ANTES del data-plane) cuyo id sirve exactamente para esto. Se
+# graba DENTRO del mismo commit Iceberg que los datos —vía `snapshot_properties`,
+# soportado por pyiceberg en append/overwrite— así que el dato y su marca de
+# procedencia no pueden desincronizarse. Es la misma técnica que la acción `txn` de
+# Delta Lake.
+#
+# ⚠️ LIMITACIÓN REAL, no se disimula: `table.upsert()` de pyiceberg NO acepta
+# `snapshot_properties` (verificado en la API doc de pyiceberg, 2026-07-28). El path
+# `sync.incremental` queda por tanto SIN atribución hasta que pyiceberg lo soporte
+# o se reescriba el upsert como delete+append en una Transaction.
+OPERATION_ID_PROP = "carbon.operation-id"
+
+
+def _op_props(operation_id: str | None) -> dict[str, str]:
+    """Propiedades de snapshot que marcan de quién es este commit."""
+    return {OPERATION_ID_PROP: operation_id} if operation_id else {}
+
+
+def find_operation_snapshot(table: Any, operation_id: str) -> Any | None:
+    """El snapshot que lleva ESTA operación, o None si no aterrizó.
+
+    Es la primitiva de `ratify`: responde con autoridad —leyendo el catálogo, no la
+    memoria del proceso— si una operación concreta llegó a commitear. Recorre en
+    orden inverso porque lo normal es preguntar por algo reciente.
+    """
+    snapshots = getattr(table.metadata, "snapshots", None) or []
+    for snap in reversed(list(snapshots)):
+        summary = getattr(snap, "summary", None)
+        if summary is None:
+            continue
+        # El summary de pyiceberg es un objeto tipo-mapping; se accede defensivamente
+        # porque su forma exacta varía entre versiones menores.
+        try:
+            value = summary[OPERATION_ID_PROP]
+        except (KeyError, TypeError):
+            value = getattr(summary, "additional_properties", {}).get(OPERATION_ID_PROP)
+        if value == operation_id:
+            return snap
+    return None
+
+
 # ── Iceberg overwrite ─────────────────────────────────────────────────
 
 
@@ -104,6 +154,7 @@ def write_overwrite(
     dataset_id: str,
     arrow_table: pa.Table,
     arrow_schema: pa.Schema,
+    operation_id: str | None = None,
 ) -> SyncResult:
     """Publish the table as a new snapshot (full overwrite)."""
     _ensure_namespace(catalog, namespace)
@@ -111,10 +162,10 @@ def write_overwrite(
 
     if catalog.table_exists(identifier):
         table = catalog.load_table(identifier)
-        table.overwrite(arrow_table)
+        table.overwrite(arrow_table, snapshot_properties=_op_props(operation_id))
     else:
         table = catalog.create_table(identifier, schema=arrow_schema)
-        table.append(arrow_table)
+        table.append(arrow_table, snapshot_properties=_op_props(operation_id))
 
     snapshot = table.current_snapshot()
     written = arrow_table.num_rows
@@ -248,6 +299,7 @@ def write_snapshot(
     dataset_id: str,
     arrow_table: pa.Table,
     arrow_schema: pa.Schema,
+    operation_id: str | None = None,
 ) -> SyncResult:
     """Stage 0c iceberg-native write: publish `arrow_table` as one snapshot that
     fully replaces the table's contents.
@@ -275,9 +327,9 @@ def write_snapshot(
     # A just-created table is empty → append; an existing matching table → overwrite
     # (atomic replace). Both produce exactly one new snapshot.
     if recreated:
-        table.append(arrow_table)
+        table.append(arrow_table, snapshot_properties=_op_props(operation_id))
     else:
-        table.overwrite(arrow_table)
+        table.overwrite(arrow_table, snapshot_properties=_op_props(operation_id))
 
     snapshot = table.current_snapshot()
     written = arrow_table.num_rows
@@ -312,6 +364,7 @@ def write_append(
     dataset_id: str,
     arrow_table: pa.Table,
     arrow_schema: pa.Schema,
+    operation_id: str | None = None,
 ) -> SyncResult:
     """Stage 0c append write: add a batch to the dataset's iceberg-native table —
     the CDC change-stream (append-only changelog). row_index is RESTAMPED here to
@@ -338,7 +391,7 @@ def write_append(
         new_idx = pa.array([offset + i for i in range(n)], type=pa.int64())
         arrow_table = arrow_table.set_column(idx_pos, "__row_index", new_idx)
 
-    table.append(arrow_table)
+    table.append(arrow_table, snapshot_properties=_op_props(operation_id))
     snapshot = table.current_snapshot()
     total = _snapshot_total_records(snapshot)
     return SyncResult(
@@ -359,6 +412,7 @@ def write_upsert(
     arrow_table: pa.Table,
     arrow_schema: pa.Schema,
     primary_key: list[str],
+    operation_id: str | None = None,
 ) -> SyncResult:
     """Stage 0c incremental write: merge a delta into the dataset's iceberg-native
     table by PRIMARY KEY — update matched rows, insert new ones, never delete
@@ -368,6 +422,12 @@ def write_upsert(
     dataset. On first write (no table yet) it degrades to create+append. NB: the
     returned `rows` is the delta size, not the table total; the partial-write
     total-records assertion (used by the overwrite path) does NOT apply to upsert.
+
+    ⚠️ ATRIBUCIÓN PARCIAL: la rama de PRIMERA ESCRITURA (create+append) sí marca el
+    `operation_id` en el snapshot; la rama de MERGE **no puede** — `table.upsert()`
+    de pyiceberg no acepta `snapshot_properties`. Un merge queda por tanto sin
+    atribución: `ratify` no podrá confirmarlo contra el catálogo y tendrá que
+    tratarlo como no-verificable. Es una limitación del motor, no una decisión.
     """
     if not primary_key:
         raise ValueError("upsert requires a non-empty primary_key (the dataset has no PK)")
@@ -377,7 +437,7 @@ def write_upsert(
     if not catalog.table_exists(identifier):
         # Nothing to merge against yet — the delta IS the initial content.
         table = _create_native_table(catalog, identifier, arrow_schema)
-        table.append(arrow_table)
+        table.append(arrow_table, snapshot_properties=_op_props(operation_id))
     else:
         table = catalog.load_table(identifier)
         if not _schema_matches(table, arrow_schema):
@@ -506,6 +566,7 @@ def commit_add_files(
     identifier: str,
     expected_total: int,
     size_bytes: int,
+    operation_id: str | None = None,
 ) -> SyncResult:
     """Register all chunk Parquet files in ONE snapshot (table.add_files).
 
@@ -519,7 +580,9 @@ def commit_add_files(
     the caller retries — the native sink is fail-loud (no PG fallback).
     """
     if paths:
-        table.add_files(file_paths=paths)
+        # El `operation_id` va DENTRO de este commit: es lo que permitirá después
+        # preguntarle al catálogo "¿aterrizó la MÍA?" aunque el proceso muera aquí.
+        table.add_files(file_paths=paths, snapshot_properties=_op_props(operation_id))
 
     snapshot = table.current_snapshot()
     if expected_total > 0 and snapshot is None:

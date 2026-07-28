@@ -36,6 +36,12 @@ export interface IcebergIngestOptions {
   writeMode?: 'replace' | 'upsert' | 'append';
   /** Required for 'upsert': the dataset's primary-key column name(s) (join cols). */
   primaryKey?: string[];
+  /** JOP · id de la OPERACIÓN, grabado DENTRO del mismo commit Iceberg que los datos
+   *  (`snapshot_properties`). Es lo que hace respondible "¿aterrizó la MÍA?" cuando
+   *  el proceso muere entre el commit y su registro. En Carbon es el id de la txn de
+   *  ledger, que ya se abre —durable— ANTES del data-plane: no hace falta un
+   *  identificador nuevo. Ver /lakehouse/operation-status. */
+  operationId?: string;
   signal?: AbortSignal;
 }
 
@@ -61,6 +67,7 @@ export async function ingestDatasetToIceberg(
     schema: fields,
     write_mode: opts.writeMode ?? 'replace',
     primary_key: opts.primaryKey ?? null,
+    operation_id: opts.operationId ?? null,
   };
 
   const res = await longLivedFetch(`${url}/lakehouse/ingest`, {

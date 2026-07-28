@@ -205,6 +205,9 @@ async def post_lakehouse_ingest(request: Request) -> dict:
     namespace = meta.get("namespace", "datasets")
     write_mode = meta.get("write_mode", "replace")
     primary_key = meta.get("primary_key") or None
+    # JOP: viaja al snapshot_properties del commit → hace respondible
+    # "¿aterrizó la MÍA?" vía /lakehouse/operation-status.
+    operation_id = meta.get("operation_id") or None
 
     async def _rows() -> AsyncIterator[dict]:
         async for line in line_iter:
@@ -218,7 +221,8 @@ async def post_lakehouse_ingest(request: Request) -> dict:
     async with _dataset_ingest_lock(dataset_id), _ingest_admission(request):
         try:
             result = await run_lakehouse_ingest(
-                namespace, dataset_id, fields, _rows(), write_mode, primary_key, executor=executor
+                namespace, dataset_id, fields, _rows(), write_mode, primary_key,
+                executor=executor, operation_id=operation_id
             )
         except ValueError as err:
             raise HTTPException(status_code=400, detail=str(err)) from err
@@ -464,6 +468,91 @@ async def get_lakehouse_config() -> dict:
 
     return catalog_mode_report()
 
+
+
+class LakehouseOperationStatusRequest(BaseModel):
+    dataset_id: str
+    operation_id: str
+    namespace: str | None = None
+
+
+@router.post("/lakehouse/operation-status", dependencies=[Depends(require_token)])
+async def post_lakehouse_operation_status(body: LakehouseOperationStatusRequest) -> dict:
+    """¿ATERRIZÓ LA OPERACIÓN X? — la primitiva de `ratify` (JOP).
+
+    Es la única forma de responder esa pregunta CON AUTORIDAD: leyendo el catálogo,
+    no la memoria del proceso que escribió. Existe porque el camino feliz no es el
+    problema — el problema es cuando el proceso muere entre el commit y su registro,
+    y nadie puede volver a preguntar qué pasó.
+
+    Busca el snapshot cuyo summary lleva `carbon.operation-id == operation_id`, que
+    el writer graba DENTRO del mismo commit Iceberg que los datos (así el dato y su
+    marca de procedencia no pueden desincronizarse).
+
+    Devuelve:
+      landed=true  → el commit ocurrió; se devuelve SU snapshot (no "el último")
+      landed=false → no consta. Con `table_exists=false` la tabla ni existe.
+
+    ⚠️ `landed=false` NO significa "no aterrizó" para toda operación: los merges
+    (`sync.incremental` → `table.upsert`) no pueden marcarse porque pyiceberg no
+    acepta `snapshot_properties` ahí. Para esos, la respuesta honesta es
+    "no verificable", y el campo `attributable` lo dice.
+    """
+    from ..lakehouse.writer import (
+        build_catalog,
+        catalog_config_from_env,
+        find_operation_snapshot,
+        resolve_existing_identifier,
+        native_table_identifier,
+    )
+
+    namespace = body.namespace or os.environ.get("LAKEHOUSE_NAMESPACE", "datasets")
+    catalog = build_catalog(catalog_config_from_env())
+    identifier = (
+        resolve_existing_identifier(catalog, namespace, body.dataset_id)
+        or native_table_identifier(namespace, body.dataset_id)
+    )
+
+    if not catalog.table_exists(identifier):
+        return {
+            "landed": False,
+            "table_exists": False,
+            "identifier": identifier,
+            "operation_id": body.operation_id,
+        }
+
+    table = catalog.load_table(identifier)
+    snap = find_operation_snapshot(table, body.operation_id)
+    if snap is None:
+        current = table.current_snapshot()
+        return {
+            "landed": False,
+            "table_exists": True,
+            "identifier": identifier,
+            "operation_id": body.operation_id,
+            # Contexto para diagnosticar: qué HAY, ya que lo buscado no está.
+            "current_snapshot_id": getattr(current, "snapshot_id", None),
+            "snapshot_count": len(list(getattr(table.metadata, "snapshots", []) or [])),
+        }
+
+    summary = getattr(snap, "summary", None)
+
+    def _sum(key: str) -> str | None:
+        try:
+            return summary[key]
+        except (KeyError, TypeError):
+            return None
+
+    return {
+        "landed": True,
+        "table_exists": True,
+        "identifier": identifier,
+        "operation_id": body.operation_id,
+        "snapshot_id": snap.snapshot_id,
+        "timestamp_ms": getattr(snap, "timestamp_ms", None),
+        "total_records": _sum("total-records"),
+        "added_records": _sum("added-records"),
+    }
 
 @router.get("/lakehouse/verify", dependencies=[Depends(require_token)])
 async def get_lakehouse_verify(request: Request, dataset_id: str | None = None) -> dict:

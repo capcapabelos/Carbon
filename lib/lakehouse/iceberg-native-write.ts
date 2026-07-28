@@ -147,22 +147,6 @@ async function resolveWriteNamespace(datasetId: string, requested: string): Prom
 }
 
 /**
- * Run the native write control plane around a pluggable data-plane `ingest` step:
- * open the ledger → ingest → commit the ledger + iceberg_sync_log + dataset stats +
- * schema version. Fail-loud; no Postgres fallback (split-brain avoidance). Keep the
- * stats block in sync with dataset-writer.ts:updateDatasetStats.
- *
- * ESTADOS TERMINALES (reparación B1/B2, 2026-07-28):
- *   · `committed` — el snapshot existe Y quedó registrado. Único desenlace feliz.
- *   · `open`      — "NO LO SÉ". El snapshot puede existir (o existe seguro) pero el
- *                   ledger no pudo apuntarlo. Se lanza; la txn queda pendiente de
- *                   reconciliación contra el catálogo.
- *   · `aborted`   — **esta función ya NO lo escribe nunca.** No puede: su `catch`
- *                   cubre el data-plane y el registro, así que jamás está en
- *                   posición de DEMOSTRAR que nada aterrizó. Ver §3 de
- *                   docs/architecture/junction-b1b2-control-plane-repair.md.
- */
-/**
  * Se lanza cuando el ledger no pudo registrar un HECHO que YA ocurrió en el
  * catálogo. No es un fallo de escritura: los datos están. Es un fallo de
  * CONTABILIDAD, y por eso la transacción queda `open` (= "no lo sé") en vez de
@@ -187,9 +171,34 @@ function incident(txnId: string, step: string, detail: string): void {
   );
 }
 
+/**
+ * Run the native write control plane around a pluggable data-plane `ingest` step:
+ * open the ledger → ingest → commit the ledger + iceberg_sync_log + dataset stats +
+ * schema version. Fail-loud; no Postgres fallback (split-brain avoidance). Keep the
+ * stats block in sync with dataset-writer.ts:updateDatasetStats.
+ *
+ * ESTADOS TERMINALES (reparación B1/B2, 2026-07-28):
+ *   · `committed` — el snapshot existe Y quedó registrado. Único desenlace feliz.
+ *   · `open`      — "NO LO SÉ". El snapshot puede existir (o existe seguro) pero el
+ *                   ledger no pudo apuntarlo. Se lanza; la txn queda pendiente de
+ *                   reconciliación contra el catálogo.
+ *   · `aborted`   — **esta función ya NO lo escribe nunca.** No puede: su `catch`
+ *                   cubre el data-plane y el registro, así que jamás está en
+ *                   posición de DEMOSTRAR que nada aterrizó. Ver §3 de
+ *                   docs/architecture/junction-b1b2-control-plane-repair.md.
+ */
 async function withNativeControlPlane(
   opts: NativeControlPlaneOptions,
-  ingest: (fields: IcebergIngestField[], primaryKey: string[]) => Promise<NativeIngestOutcome>,
+  // El 3er argumento es el `operationId` = el id de ESTA txn de ledger. Se le pasa
+  // al data-plane para que lo grabe DENTRO del mismo commit Iceberg que los datos
+  // (`snapshot_properties`), y así "¿aterrizó la MÍA?" tenga respuesta EN EL
+  // CATÁLOGO aunque este proceso muera antes de apuntarla. Cero identificadores
+  // nuevos: la txn ya se abre —durable— antes del data-plane.
+  ingest: (
+    fields: IcebergIngestField[],
+    primaryKey: string[],
+    operationId: string,
+  ) => Promise<NativeIngestOutcome>,
 ): Promise<NativeWriteResult> {
   const { datasetId, workspaceId, columns } = opts;
   const writeMode = opts.writeMode ?? 'replace';
@@ -227,7 +236,7 @@ async function withNativeControlPlane(
 
   try {
     // 2. DATA plane — write the snapshot. dataset_rows is NOT touched.
-    const result = await ingest(fields, primaryKey);
+    const result = await ingest(fields, primaryKey, txnId);
 
     const now = new Date().toISOString();
 
@@ -384,11 +393,12 @@ async function withNativeControlPlane(
 export async function writeIcebergNativeSnapshot(
   opts: NativeWriteOptions,
 ): Promise<NativeWriteResult> {
-  return withNativeControlPlane(opts, (fields, primaryKey) =>
+  return withNativeControlPlane(opts, (fields, primaryKey, operationId) =>
     ingestDatasetToIceberg(opts.datasetId, fields, opts.rows, {
       namespace: opts.namespace,
       writeMode: opts.writeMode ?? 'replace',
       primaryKey,
+      operationId,
     }).then((r) => ({
       rows: r.rows,
       snapshotId: r.snapshot_id,
