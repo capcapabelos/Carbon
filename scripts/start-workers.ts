@@ -152,6 +152,10 @@ import {
   startCanaryScheduler,
   stopCanaryScheduler,
 } from '../lib/workers/lakehouse/canary-scheduler';
+import {
+  startRetentionScheduler,
+  stopRetentionScheduler,
+} from '../lib/workers/lakehouse/retention-scheduler';
 
 // ============================================================================
 // DATASPACE SYNC (Fase 3) — avanza dataspace_transfers vía la Management API EDC
@@ -292,6 +296,14 @@ const CONFIG = {
   // flags wedged datasets on a schedule. Needs ML_RUNNER_URL/TOKEN + Supabase env.
   ENABLE_LAKEHOUSE_CANARY: process.env.ENABLE_LAKEHOUSE_CANARY === 'true',
   LAKEHOUSE_CANARY_CRON: process.env.LAKEHOUSE_CANARY_CRON || '*/15 * * * *',
+
+  // Retención de snapshots del lakehouse (R·3) — OPT-IN. Le pone techo al coste
+  // de conservar el linaje (+2 snapshots por operación). Diario, porque la
+  // política se mide en días. Arranca en DRY-RUN: hay que pedir explícitamente
+  // que aplique, porque borra historia.
+  ENABLE_LAKEHOUSE_RETENTION: process.env.ENABLE_LAKEHOUSE_RETENTION === 'true',
+  LAKEHOUSE_RETENTION_CRON: process.env.LAKEHOUSE_RETENTION_CRON || '0 4 * * *',
+  LAKEHOUSE_RETENTION_APPLY: process.env.LAKEHOUSE_RETENTION_APPLY === 'true',
 
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
@@ -570,6 +582,23 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── LAKEHOUSE SNAPSHOT RETENTION (R·3) ──
+    if (CONFIG.ENABLE_LAKEHOUSE_RETENTION) {
+      console.log('\n🗄️ Starting Lakehouse Snapshot Retention...');
+      try {
+        startRetentionScheduler(
+          CONFIG.LAKEHOUSE_RETENTION_CRON,
+          CONFIG.LAKEHOUSE_RETENTION_APPLY,
+        );
+        workerLogger.info(
+          { apply: CONFIG.LAKEHOUSE_RETENTION_APPLY },
+          'Lakehouse Snapshot Retention started',
+        );
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start Lakehouse Snapshot Retention');
+      }
+    }
+
     // ── SYSTEM WORKERS ──
     console.log('\n⚙️  Starting System Workers...');
     workers.push(createBusinessProfileWorker());
@@ -733,6 +762,13 @@ async function shutdown(): Promise<void> {
       workerLogger.info('Shutting down Lakehouse Parity Canary...');
       stopCanaryScheduler();
       workerLogger.info('Lakehouse Parity Canary stopped');
+    }
+
+    // Lakehouse Snapshot Retention (R·3)
+    if (CONFIG.ENABLE_LAKEHOUSE_RETENTION) {
+      workerLogger.info('Shutting down Lakehouse Snapshot Retention...');
+      stopRetentionScheduler();
+      workerLogger.info('Lakehouse Snapshot Retention stopped');
     }
 
     // Digital Twin Worker (v8.0)

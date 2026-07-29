@@ -292,9 +292,32 @@ ROW_GROUP_SIZE_BYTES = int(
     os.environ.get("LAKEHOUSE_ROW_GROUP_SIZE_BYTES", str(128 * 1024 * 1024))
 )
 
+# ── Retención de snapshots (R·3) ──────────────────────────────────────
+# Conservar el linaje (el `replace` no destructivo) tiene una factura MEDIDA: +2
+# snapshots por operación. Sin una política, eso crece sin techo.
+#
+# La política se DECLARA en la tabla con las propiedades estándar de Iceberg, no
+# en un fichero de configuración nuestro: así cualquier motor que compacte o
+# recolecte (Spark, un GC de Lakekeeper, Karma el día que lo haga) honra la misma
+# regla sin que nadie se la tenga que contar. ⚠️ pyiceberg **define** estas
+# propiedades pero **no las aplica** —solo las muestra su CLI—, así que el que
+# las ejecuta es `expire_native_snapshots`. La tabla declara; el job aplica.
+#
+# Por defecto 7 días Y un mínimo de 5 snapshots: el mínimo garantiza ventana de
+# recuperación aunque el sync sea tan frecuente que todo sea "viejo".
+SNAPSHOT_MAX_AGE_MS = int(
+    os.environ.get("LAKEHOUSE_SNAPSHOT_MAX_AGE_MS", str(7 * 24 * 60 * 60 * 1000))
+)
+SNAPSHOT_MIN_TO_KEEP = int(os.environ.get("LAKEHOUSE_SNAPSHOT_MIN_TO_KEEP", "5"))
+
+MAX_SNAPSHOT_AGE_MS_PROP = "history.expire.max-snapshot-age-ms"
+MIN_SNAPSHOTS_TO_KEEP_PROP = "history.expire.min-snapshots-to-keep"
+
 TABLE_WRITE_PROPERTIES: dict[str, str] = {
     "write.target-file-size-bytes": str(TARGET_FILE_SIZE_BYTES),
     "write.parquet.row-group-size-bytes": str(ROW_GROUP_SIZE_BYTES),
+    MAX_SNAPSHOT_AGE_MS_PROP: str(SNAPSHOT_MAX_AGE_MS),
+    MIN_SNAPSHOTS_TO_KEEP_PROP: str(SNAPSHOT_MIN_TO_KEEP),
     # G4 — commit-conflict retry. On an optimistic-concurrency conflict pyiceberg
     # retries ONLY the metadata commit (not the data write), driven by these table
     # properties. Declared explicitly (pyiceberg's default is num-retries=4) so it's
@@ -669,6 +692,105 @@ def open_or_create_native_table(
         offset = _snapshot_total_records(table.current_snapshot()) or 0
         return table, offset
     return table, 0  # upsert
+
+
+# ── R·3 · aplicar la retención declarada ──────────────────────────────
+
+
+def _policy_for(table: Any) -> tuple[int, int, str]:
+    """(max_age_ms, min_to_keep, origen) de la política de ESTA tabla.
+
+    La tabla manda; el default de entorno solo cubre las tablas nacidas antes de
+    que la política existiera. Se devuelve el origen para que el reporte diga de
+    dónde salió el número en vez de dejarlo a la fe.
+    """
+    props = getattr(table, "properties", None) or {}
+
+    def _read(key: str, fallback: int) -> tuple[int, bool]:
+        raw = props.get(key)
+        try:
+            value = int(raw)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return fallback, False
+        return (value, True) if value > 0 else (fallback, False)
+
+    max_age, from_table_age = _read(MAX_SNAPSHOT_AGE_MS_PROP, SNAPSHOT_MAX_AGE_MS)
+    min_keep, from_table_min = _read(MIN_SNAPSHOTS_TO_KEEP_PROP, SNAPSHOT_MIN_TO_KEEP)
+    origin = "table" if (from_table_age and from_table_min) else "default"
+    return max_age, min_keep, origin
+
+
+@_serialized
+def expire_native_snapshots(
+    table: Any,
+    identifier: str,
+    now_ms: int,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Expira los snapshots que la política de la tabla ya no exige conservar.
+
+    Dos diales, y se aplica el MÁS CONSERVADOR de los dos: un snapshot solo cae si
+    es más viejo que `max-snapshot-age-ms` **y** no está entre los
+    `min-snapshots-to-keep` más recientes. El mínimo existe justamente para el caso
+    que nos ocupa: con un full sync frecuente, TODO es viejo enseguida y solo por
+    edad se vaciaría la ventana de recuperación entera.
+
+    Nunca toca lo protegido: pyiceberg excluye las cabezas de rama y los snapshots
+    **con tag**, que es exactamente lo que `compensate` fija — así que la promesa
+    de que un estado compensado «sobrevive a la expiración» se sostiene, y no por
+    convención sino porque el motor lo impide.
+
+    ⚠️ **Esto NO recupera almacenamiento.** En pyiceberg 0.11.1 expirar es
+    metadata-only (`RemoveSnapshotsUpdate` quita los snapshots de la lista, del log
+    y de los refs, y no borra un solo fichero). Lo que acota es la ventana
+    recuperable y el tamaño de `metadata.json`. Los ficheros de datos que ya no
+    referencia nadie siguen en R2 hasta que algo los recoja — ver
+    docs/architecture/junction-replace-lineage.md §7.
+    """
+    max_age_ms, min_to_keep, origin = _policy_for(table)
+
+    snapshots = sorted(
+        list(getattr(table.metadata, "snapshots", None) or []), key=_snapshot_order_key
+    )
+    refs = getattr(table.metadata, "refs", None) or {}
+    protected = {getattr(ref, "snapshot_id", None) for ref in refs.values()}
+    # Los `min_to_keep` más recientes se conservan por política, tengan la edad
+    # que tengan.
+    recent = {s.snapshot_id for s in snapshots[-min_to_keep:]} if min_to_keep > 0 else set()
+    cutoff_ms = now_ms - max_age_ms
+
+    expirable = [
+        s.snapshot_id
+        for s in snapshots
+        if getattr(s, "timestamp_ms", 0) < cutoff_ms
+        and s.snapshot_id not in protected
+        and s.snapshot_id not in recent
+    ]
+
+    report: dict[str, Any] = {
+        "identifier": identifier,
+        "dry_run": dry_run,
+        "policy": {
+            "max_snapshot_age_ms": max_age_ms,
+            "min_snapshots_to_keep": min_to_keep,
+            "source": origin,
+        },
+        "snapshots_before": len(snapshots),
+        "expired": expirable,
+        "expired_count": len(expirable),
+        # Cuántos se salvan por cada motivo — sin esto, "no expiró nada" es
+        # indistinguible de "el job no hizo nada".
+        "kept_recent": len(recent),
+        "kept_pinned_by_ref": len([s for s in snapshots if s.snapshot_id in protected]),
+    }
+
+    if not expirable or dry_run:
+        report["snapshots_after"] = len(snapshots)
+        return report
+
+    table.maintenance.expire_snapshots().by_ids(expirable).commit()
+    report["snapshots_after"] = len(list(getattr(table.metadata, "snapshots", None) or []))
+    return report
 
 
 def write_parquet_chunk(table: Any, arrow_chunk: pa.Table) -> tuple[str, int]:

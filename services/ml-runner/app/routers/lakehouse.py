@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 import weakref
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -709,6 +710,89 @@ async def post_lakehouse_compensate(body: LakehouseCompensateRequest) -> dict:
             "requiere reescribirlo hacia delante (el motor no ofrece rollback)."
         ),
     }
+
+class LakehouseExpireRequest(BaseModel):
+    """Sin `dataset_id` se barre TODO el namespace — que es el modo del job."""
+
+    dataset_id: str | None = None
+    namespace: str | None = None
+    dry_run: bool = True
+    limit: int | None = None
+
+
+@router.post("/lakehouse/expire-snapshots", dependencies=[Depends(require_token)])
+async def post_lakehouse_expire_snapshots(body: LakehouseExpireRequest) -> dict:
+    """R·3 · aplica la política de retención DECLARADA EN CADA TABLA.
+
+    Conservar el linaje tiene una factura medida (+2 snapshots por operación); esto
+    es lo que le pone techo. La política vive en las propiedades estándar de Iceberg
+    de la propia tabla (`history.expire.*`), así que cualquier otro motor que
+    recolecte honra la misma regla — este endpoint es UN ejecutor, no la fuente.
+
+    `dry_run` por defecto **True**: un barrido que borra historia no debería poder
+    dispararse por omitir un campo.
+
+    ⚠️ NO recupera almacenamiento: en pyiceberg 0.11.1 expirar es metadata-only.
+    Acota la ventana recuperable y el tamaño de `metadata.json`; los ficheros
+    huérfanos siguen en R2 hasta que algo los recoja.
+    """
+    from ..lakehouse.writer import (
+        build_catalog,
+        catalog_config_from_env,
+        expire_native_snapshots,
+        native_table_identifier,
+        resolve_existing_identifier,
+        _ns_tuple,
+    )
+
+    namespace = body.namespace or os.environ.get("LAKEHOUSE_NAMESPACE", "datasets")
+    # UN solo reloj para todo el barrido: si cada tabla tomara el suyo, dos tablas
+    # con el mismo snapshot en el límite podrían decidir distinto.
+    now_ms = int(time.time() * 1000)
+
+    def _run() -> dict:
+        catalog = build_catalog(catalog_config_from_env())
+
+        if body.dataset_id:
+            identifier = (
+                resolve_existing_identifier(catalog, namespace, body.dataset_id)
+                or native_table_identifier(namespace, body.dataset_id)
+            )
+            if not catalog.table_exists(identifier):
+                return {"namespace": namespace, "tables": [], "reason": "la tabla no existe en el catálogo"}
+            table = catalog.load_table(identifier)
+            return {
+                "namespace": namespace,
+                "now_ms": now_ms,
+                "tables": [expire_native_snapshots(table, identifier, now_ms, body.dry_run)],
+            }
+
+        reports: list[dict] = []
+        errores: list[dict] = []
+        for ident in catalog.list_tables(_ns_tuple(namespace)):
+            if body.limit is not None and len(reports) >= body.limit:
+                break
+            name = ".".join(ident)
+            try:
+                reports.append(
+                    expire_native_snapshots(catalog.load_table(ident), name, now_ms, body.dry_run)
+                )
+            except Exception as err:  # noqa: BLE001 — una tabla mala no aborta el barrido
+                logger.exception("expire-snapshots failed", extra={"identifier": name})
+                errores.append({"identifier": name, "error": str(err)})
+
+        return {
+            "namespace": namespace,
+            "now_ms": now_ms,
+            "dry_run": body.dry_run,
+            "tables_scanned": len(reports),
+            "expired_total": sum(r["expired_count"] for r in reports),
+            "errors": errores,
+            "tables": [r for r in reports if r["expired_count"] > 0],
+        }
+
+    return await asyncio.to_thread(_run)
+
 
 @router.get("/lakehouse/verify", dependencies=[Depends(require_token)])
 async def get_lakehouse_verify(request: Request, dataset_id: str | None = None) -> dict:
