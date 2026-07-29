@@ -30,9 +30,14 @@
 //      herencia transparente de la base; + PAGINACIÓN POSICIONAL (`PageQuery.offset`,
 //      nativa en PG vía `.range`, emulada en Iceberg); + descriptor auto-descrito con
 //      rowCount / currentTransactionId / branchId. Enriquece el contrato sin islas.
-//   ⛔ Escritura vía PG-sink (writers rezagados: pipeline.output/transforms/manual/
-//      ingest.stream/row.edit): frontera explícita del Paso 6 — NO se reimplementa
-//      DatasetWriter aquí; write() lanza un error guía si el sink resuelve a postgres.
+//   ✅ Escritura vía PG-sink: el brazo `postgres` DELEGA en `writeDatasetRowsPg`
+//      (el mismo camino que usa el sync) — la puerta no reimplementa Postgres,
+//      llama al que ya sabe. Antes lanzaba, y eso ataba la migración de un
+//      escritor a que sus datasets estuvieran flipeados: un empate, porque
+//      flipear exigía que el escritor ya tuviera brazo nativo escrito a mano.
+//      Con los dos brazos vivos, migrar un escritor (código) y flipear un
+//      dataset (flag) vuelven a ser cambios independientes.
+//      Ver docs/architecture/junction-write-spectrum.md.
 //
 // NB: puertos ya cableados: datasets.browse, graph.explorer.*, export.stream,
 // dataspace.preview, sdk.rows (= notebooks). La migración puerto-a-puerto (validada
@@ -66,6 +71,7 @@ import {
 } from '@/lib/warehouse/query/sql-parse';
 import { datasetFqn, defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 import { getSqlEngine } from './engines';
+import { writeDatasetRowsPg, type WriteMode as PgMode } from '@/lib/workers/polling/dataset-writer';
 import type {
   ItemRef,
   Intent,
@@ -324,6 +330,64 @@ const IDENTITY_ROW_ID = '__row_id';
 const IDENTITY_CREATED_AT = '__created_at';
 
 /** Da forma a una fila PG (data + identidad) según proyección / includeIdentity. */
+// ── El brazo PG de write() ────────────────────────────────────────────────────
+
+/** Los modos del contrato ↔ los del escritor PG. Una tabla, no un `if`. */
+const PG_WRITE_MODE: Record<'replace' | 'upsert' | 'append', PgMode> = {
+  replace: 'REPLACE',
+  upsert: 'UPSERT',
+  append: 'APPEND',
+};
+
+/** Cuántas filas por INSERT del escritor PG. La puerta recibe un stream de filas
+ *  y el escritor quiere lotes; agruparlas aquí mantiene la RAM acotada por lote. */
+const PG_WRITE_BATCH = 500;
+
+async function* batchRows(rows: AsyncIterable<Row>): AsyncIterable<Record<string, any>[]> {
+  let batch: Record<string, any>[] = [];
+  for await (const row of rows) {
+    batch.push(row as Record<string, any>);
+    if (batch.length >= PG_WRITE_BATCH) {
+      yield batch;
+      batch = [];
+    }
+  }
+  if (batch.length > 0) yield batch;
+}
+
+/**
+ * Stats del dataset tras una escritura PG por la puerta.
+ *
+ * Deliberadamente NO toca `schema` ni `column_count`, y ahí se separa del brazo
+ * nativo: las `columns` de un `WriteRequest` describen la PROYECCIÓN que escribe
+ * el llamante, no necesariamente el esquema autoritativo del dataset. En el
+ * camino del sync eso coincide porque el adaptador acaba de introspeccionar la
+ * fuente; por la puerta no tiene por qué. Persistirlas borraría la PK que el
+ * dataset ya estableció — el mismo fallo que el brazo nativo evita con
+ * `carryOverPrimaryKey`. Aquí se evita no escribiendo.
+ */
+async function stampPgWriteStats(
+  datasetId: string,
+  rowCount: number,
+  sizeBytes: number,
+): Promise<void> {
+  const { error } = await supabaseAdmin
+    .from('datasets')
+    .update({
+      row_count: rowCount,
+      size_bytes: sizeBytes,
+      last_sync_at: new Date().toISOString(),
+      status: 'active',
+      sync_error: null,
+    })
+    .eq('id', datasetId);
+  // Unas stats desfasadas mienten a la UI y a todo consumidor de row_count, pero
+  // el dato YA está escrito: no se puede deshacer, así que se reporta y sigue.
+  if (error) {
+    console.error(`[junction] pg write stats no persistidas para ${datasetId}: ${error.message}`);
+  }
+}
+
 function shapePgRow(
   raw: { id: string; row_index: number; data: Record<string, unknown>; created_at?: unknown },
   columns: string[] | undefined,
@@ -618,13 +682,40 @@ async function buildHandle(
       };
 
       return sink.run<CommitResult>({
-        // Frontera del Paso 6 — no reimplementamos DatasetWriter aquí.
-        postgres: () => {
-          throw new Error(
-            `[item-consumption] write() para el writer "${writerId}" resolvió a PG-sink: ` +
-              `las escrituras vía PG aún no se enrutan por la facade (Fase 2 · paso 6). ` +
-              `Usa el writer existente o flipea el dataset a iceberg_native.`,
-          );
+        // El brazo PG DELEGA en `writeDatasetRowsPg` — el mismo camino que usa el
+        // sync. La puerta no reimplementa Postgres: llama al que ya sabe.
+        //
+        // Antes esto LANZABA, y esa era la brecha que bloqueaba la migración de
+        // los escritores: pasar uno por la puerta exigía flipear antes sus
+        // datasets a nativo, pero flipear un dataset exigía que su escritor ya
+        // tuviera brazo nativo escrito a mano. Un empate. Con el brazo PG vivo,
+        // migrar un escritor y flipear un dataset vuelven a ser dos cambios
+        // independientes: el primero es código, el segundo es un flag.
+        // Ver docs/architecture/junction-write-spectrum.md.
+        postgres: async () => {
+          if (w.kind === 'parquet') {
+            // Un Parquet en R2 no tiene camino a `dataset_rows` sin materializarlo
+            // fila a fila, y eso sería una primitiva nueva, no una delegación.
+            throw new Error(
+              `[junction] write({kind:'parquet'}) sobre sink PG no tiene equivalente: ` +
+                `flipea el dataset a iceberg_native o usa kind:'rows'.`,
+            );
+          }
+          const r = await writeDatasetRowsPg({
+            datasetId,
+            batches: batchRows(w.rows),
+            mode: PG_WRITE_MODE[w.writeMode ?? opts?.writeMode ?? 'replace'],
+            label: descriptor.name ?? datasetId,
+            metadata: { ...metadata, sink: 'pg', writer: writerId },
+          });
+          await stampPgWriteStats(datasetId, r.finalRowCount, r.sizeBytes);
+          return {
+            sink: 'pg',
+            rows: r.rowsWritten,
+            transactionId: r.transactionId,
+            snapshotId: null,
+            sizeBytes: r.sizeBytes,
+          };
         },
         iceberg: async () => {
           if (w.kind === 'parquet') {

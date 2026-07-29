@@ -123,7 +123,7 @@ interface DatasetMeta {
 }
 
 type StorageBackendType = 'postgres' | 's3';
-type WriteMode = 'UPSERT' | 'REPLACE' | 'APPEND';
+export type WriteMode = 'UPSERT' | 'REPLACE' | 'APPEND';
 
 // ============================================================================
 // STORAGE BACKEND INTERFACE
@@ -643,6 +643,124 @@ const BATCH_CONFIG = {
  *   DATASET_COPY_THRESHOLD=10000  → use COPY earlier (smaller syncs)
  *   DATASET_COPY_THRESHOLD=200000 → use COPY only for very large syncs
  */
+// ============================================================================
+// writeDatasetRowsPg — el control-plane + data-plane de PG, COMPARTIDO
+//
+// Extraído de DatasetWriter.writeDatasetStreaming sin cambiar su comportamiento.
+// Existe porque la puerta (lib/compute/junction.ts) necesita escribir Postgres y
+// NO debe volver a aprender a hacerlo: `write()` lanzaba en su brazo PG, y eso
+// ataba la migración de un escritor a que sus datasets estuvieran ya flipeados a
+// nativo — un empate, porque flipear exigía que el escritor tuviera brazo nativo
+// escrito a mano. Ver docs/architecture/junction-write-spectrum.md.
+//
+// Es el gemelo de `withNativeControlPlane` para el substrato legacy: abre la txn
+// del ledger, escribe las filas con la semántica del modo, limpia el sobrante de
+// un REPLACE y commitea. Lo que NO hace son las STATS del dataset: cada llamante
+// tiene las suyas (el sync reconcilia esquema y PK; la puerta no es autoridad de
+// esquema), así que se devuelven los números y decide el llamante.
+//
+// ⚠️ DEUDA CONOCIDA, no introducida aquí: este camino escribe `aborted` desde un
+// `catch`, que es exactamente el patrón que B1/B2 eliminó del lado Iceberg —
+// desde un catch no se distingue "no aterrizó" de "aterrizó y no supe apuntarlo",
+// y aquí las filas parciales YA están en `dataset_rows`. Se extrae TAL CUAL para
+// que este cambio sea un refactor puro; alinearlo con el invariante es ahora un
+// arreglo en UN sitio en vez de dos. Ver junction-b1b2-control-plane-repair.md.
+// ============================================================================
+
+export interface PgRowWriteOptions {
+  datasetId: string;
+  /** El backend de la fila `datasets` (default: postgres). */
+  storageBackend?: StorageBackendType;
+  batches: AsyncIterable<Record<string, any>[]>;
+  mode: WriteMode;
+  /** Se estampa en `metadata` de la txn del ledger (servicio, credencial, …). */
+  metadata?: Record<string, any>;
+  /** Pista de volumen: activa COPY FROM STDIN por encima del umbral. */
+  estimatedRows?: number;
+  /** Solo para los logs. */
+  label?: string;
+}
+
+export interface PgRowWriteResult {
+  transactionId: string;
+  rowsWritten: number;
+  sizeBytes: number;
+  /** Total de la tabla tras la escritura (APPEND suma; los demás reemplazan). */
+  finalRowCount: number;
+}
+
+export async function writeDatasetRowsPg(opts: PgRowWriteOptions): Promise<PgRowWriteResult> {
+  const { datasetId, batches, mode } = opts;
+  const label = opts.label ?? datasetId;
+  const backend = getBackend(opts.storageBackend ?? 'postgres');
+
+  const { data: txn, error: txnErr } = await supabaseAdmin
+    .from('dataset_transactions')
+    .insert({
+      dataset_id: datasetId,
+      type: mode === 'APPEND' ? 'APPEND' : 'SNAPSHOT',
+      status: 'open',
+      metadata: {
+        write_mode: mode,
+        triggered_at: new Date().toISOString(),
+        ...(opts.metadata ?? {}),
+      },
+    })
+    .select('id')
+    .single();
+  if (txnErr || !txn) {
+    throw new Error(`[pg-row-write] ledger txn open failed: ${txnErr?.message ?? 'no row'}`);
+  }
+  const txnId = txn.id as string;
+
+  try {
+    let startIndex = 0;
+    if (mode === 'APPEND') startIndex = await backend.getRowCount(datasetId);
+
+    let result: { rowsWritten: number; sizeBytes: number };
+    const estimatedRows = Number(opts.estimatedRows ?? 0);
+    const useCopy =
+      (mode === 'UPSERT' || mode === 'REPLACE') &&
+      estimatedRows >= COPY_THRESHOLD &&
+      typeof backend.upsertRowsCopy === 'function';
+
+    if (useCopy) {
+      result = await backend.upsertRowsCopy!(datasetId, txnId, batches, startIndex);
+    } else if (mode === 'UPSERT' || mode === 'REPLACE') {
+      result = await backend.upsertRows(datasetId, txnId, batches, startIndex);
+    } else {
+      result = await backend.writeRows(datasetId, txnId, batches, startIndex);
+    }
+
+    if (mode === 'REPLACE' && result.rowsWritten > 0) {
+      const deleted = await backend.deleteRowsBeyond(datasetId, result.rowsWritten);
+      if (deleted > 0) {
+        workerLogger.debug({ label, deleted }, `🧹 [pg-row-write] REPLACE cleanup: ${deleted} stale rows`);
+      }
+    }
+
+    await supabaseAdmin
+      .from('dataset_transactions')
+      .update({
+        status: 'committed',
+        row_count: result.rowsWritten,
+        size_bytes: result.sizeBytes,
+        committed_at: new Date().toISOString(),
+      })
+      .eq('id', txnId);
+
+    return {
+      transactionId: txnId,
+      rowsWritten: result.rowsWritten,
+      sizeBytes: result.sizeBytes,
+      finalRowCount: mode === 'APPEND' ? startIndex + result.rowsWritten : result.rowsWritten,
+    };
+  } catch (writeErr) {
+    await supabaseAdmin.from('dataset_transactions').update({ status: 'aborted' }).eq('id', txnId);
+    throw writeErr;
+  }
+}
+
 const COPY_THRESHOLD = parseInt(
   process.env.DATASET_COPY_THRESHOLD || '50000',
   10,
@@ -936,85 +1054,44 @@ export class DatasetWriter {
         `🐘 [DatasetWriter] PG path for ${datasetName} (writer=${sink.writerId}, mode=${sink.mode}) — dataset_rows WILL be written. Expected only for a pipeline-input pin; otherwise the R2 flip is NOT active on this worker (restart it / check lakehouse_write_flags).`,
       );
 
-      const backend = getBackend(dataset.storageBackend);
+      // El control-plane + la escritura de filas viven en `writeDatasetRowsPg`
+      // (mismo fichero, arriba): el sync y LA PUERTA comparten exactamente este
+      // camino, así que Postgres se escribe en un solo sitio.
+      const result = await writeDatasetRowsPg({
+        datasetId: dataset.id,
+        storageBackend: dataset.storageBackend,
+        batches,
+        mode,
+        estimatedRows: Number(metadata?.estimated_rows ?? 0),
+        label: datasetName,
+        metadata: {
+          service: this.serviceType,
+          credential_id: this.credentialId,
+          ...(metadata ?? {}),
+        },
+      });
 
-      // ── Open transaction ──
-      const txnId = await this.openTransaction(dataset.id, mode, metadata);
+      // ── Update dataset stats ── (específico del sync: reconcilia esquema y PK)
+      await this.updateDatasetStats(
+        dataset.id, columns, result.finalRowCount, result.sizeBytes, foreignKeys,
+      );
 
-      try {
-        // ── Determine start index ──
-        let startIndex = 0;
-        if (mode === 'APPEND') {
-          startIndex = await backend.getRowCount(dataset.id);
-        }
+      workerLogger.info({
+        datasetName, datasetId: dataset.id,
+        rows: result.rowsWritten, bytes: result.sizeBytes,
+        mode, isNew, backend: dataset.storageBackend,
+      }, `✅ [DatasetWriter] ${mode}: ${datasetName} (${result.rowsWritten} rows)`);
 
-        // ── Write rows via backend ──
-        // Capa 3: dispatch to COPY FROM STDIN when the caller hints that
-        // this is a large sync (estimated_rows >= COPY_THRESHOLD) AND the
-        // backend supports it. The hint comes from the polling worker, which
-        // pulls it from `tableInfo.estimatedRows` during discovery. Without
-        // a hint we stay on the safe INSERT VALUES path — never regress
-        // small-sync latency by paying the COPY setup cost.
-        let result: { rowsWritten: number; sizeBytes: number };
+      // Cache after successful write
+      this.datasetCache.set(datasetName, dataset);
 
-        const estimatedRows = Number(metadata?.estimated_rows ?? 0);
-        const useCopy =
-          (mode === 'UPSERT' || mode === 'REPLACE') &&
-          estimatedRows >= COPY_THRESHOLD &&
-          typeof backend.upsertRowsCopy === 'function';
-
-        if (useCopy) {
-          workerLogger.debug(
-            { datasetName, estimatedRows, threshold: COPY_THRESHOLD },
-            `📦 [DatasetWriter] Using COPY FROM STDIN (estimated ${estimatedRows.toLocaleString()} rows)`
-          );
-          result = await backend.upsertRowsCopy!(dataset.id, txnId, batches, startIndex);
-        } else if (mode === 'UPSERT' || mode === 'REPLACE') {
-          result = await backend.upsertRows(dataset.id, txnId, batches, startIndex);
-        } else {
-          result = await backend.writeRows(dataset.id, txnId, batches, startIndex);
-        }
-
-        // ── REPLACE: clean up rows beyond new count ──
-        if (mode === 'REPLACE' && result.rowsWritten > 0) {
-          const deleted = await backend.deleteRowsBeyond(dataset.id, result.rowsWritten);
-          if (deleted > 0) {
-            workerLogger.debug({ datasetName, deleted },
-              `🧹 [DatasetWriter] REPLACE cleanup: removed ${deleted} stale rows`);
-          }
-        }
-
-        // ── Commit transaction ──
-        await this.commitTransaction(txnId, result.rowsWritten, result.sizeBytes);
-
-        // ── Update dataset stats ──
-        const finalRowCount = mode === 'APPEND'
-          ? startIndex + result.rowsWritten
-          : result.rowsWritten;
-
-        await this.updateDatasetStats(dataset.id, columns, finalRowCount, result.sizeBytes, foreignKeys);
-
-        workerLogger.info({
-          datasetName, datasetId: dataset.id,
-          rows: result.rowsWritten, bytes: result.sizeBytes,
-          mode, isNew, backend: dataset.storageBackend,
-        }, `✅ [DatasetWriter] ${mode}: ${datasetName} (${result.rowsWritten} rows)`);
-
-        // Cache after successful write
-        this.datasetCache.set(datasetName, dataset);
-
-        return {
-          datasetId: dataset.id,
-          transactionId: txnId,
-          rowsWritten: result.rowsWritten,
-          sizeBytes: result.sizeBytes,
-          isNew,
-        };
-
-      } catch (writeErr: any) {
-        await this.abortTransaction(txnId);
-        throw writeErr;
-      }
+      return {
+        datasetId: dataset.id,
+        transactionId: result.transactionId,
+        rowsWritten: result.rowsWritten,
+        sizeBytes: result.sizeBytes,
+        isNew,
+      };
 
     } catch (err: any) {
       workerLogger.error({ datasetName, error: err.message },
