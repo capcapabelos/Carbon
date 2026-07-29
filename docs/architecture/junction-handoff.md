@@ -16,9 +16,13 @@
 | **Pérdida de datos del mirror** | ✅ cerrada (estaba ARMADA en prod) |
 | **JOP** los 4 verbos | ✅ escritos y probados en vivo · **`ratify` ya tiene scheduler** (opt-in, dry-run, con cortacircuitos) · faltan los 35 escritores |
 | **`replace` destructivo** | ✅ **R·0→R·4 cerrados** y medidos en vivo (R·4 18/18, canary ON en `main.test`; R·3 ejecutado: 133 tablas, 3 snapshots expirados) — ⚠️ queda que expirar **no libera espacio** |
-| **F4b** el write bajo la puerta | ⛔ no empezado |
+| **F4b** el write bajo la puerta | ✅ **cableado y desplegado** (`532bb52` + `0a40cdb`) · DML gobernado, medido en vivo · canary por dataset (`animal_events`, `main.test`) |
+| **D·0** matriz de verbos de DuckDB | ✅ medida (`6fbaacb`) — sobre tabla nativa **sólo `DELETE` y `MERGE`**; `INSERT`/`UPDATE` los rehúsa la extensión, y esa protección es **accidental** |
+| **Index** el pilar 3, nombrado | ✅ [warehouse-index.md](warehouse-index.md) — la gobernanza PG deja de llamarse «control-plane» |
 
-`main` = `32c4a43`, todo pusheado. Railway y Vercel al día.
+`main` = `3a64ba4`, todo pusheado. Railway y Vercel al día.
+
+> **Los tres pilares, con sus nombres definitivos:** ① bytes (Parquet/R2) · ② formato+catálogo (Iceberg+Lakekeeper, la cintura) · ③ **Index** (la gobernanza en Postgres — nuestro Unity Catalog). **Junction** es la puerta delante de los tres, no un pilar. Regla de nombrado en [warehouse-index.md](warehouse-index.md) §6.
 
 ---
 
@@ -69,7 +73,7 @@ Docs: [junction.md](junction.md) (qué/por qué) · [junction-execution-map.md](
 
 **La regla que lo define:** `ratify` es el **ÚNICO** sitio autorizado a escribir `aborted`, porque es el único que puede **demostrarlo**. Cuatro veredictos: `committed` / `aborted` / `unverifiable` / `unknown`.
 
-**No se borra el ledger PG** (era el instinto, y es erróneo): es el **índice de procedencia POR FILA** del camino incremental (`deltaPredicate` filtra `transaction_id IN (…)` sobre `dataset_rows`; las tablas Iceberg no tienen columna de transacción) y sostiene **commits sin snapshot** (builds no-op).
+**No se borra el ledger PG** (era el instinto, y es erróneo): es el **registro de procedencia POR FILA** del camino incremental y sostiene **commits sin snapshot**. *(Antes decía «el índice de procedencia»; reescrito para no colisionar con el nombre del pilar 3 — ver [warehouse-index.md](warehouse-index.md) §6.)* Dos precisiones medidas: **(a)** el camino incremental **fuerza Postgres** cuando hay ventana delta — está cableado a propósito (`source-resolver.ts:74`: *«la ventana delta es un concepto del ledger PG, sin equivalente en un snapshot Iceberg»*), y la temp de hidratación ni siquiera tiene columna `transaction_id`; **(b)** hay un **segundo** consumidor de procedencia por fila, el exportador de tablas (`run-export.ts:388-391`) — y ya enseña el patrón de salida: para un dataset nativo pone `transactionIds=null` y **lee el snapshot entero** en vez de buscar otro índice. Los «commits sin snapshot» los produce `pipeline_build_transactions` (`checkpoint-prepass.ts:92-98`), no `dataset_transactions`.
 
 **Tipos en dos ejes:** `Verb` (auditoría) × `Effect` (gates). `UPDATE/DELETE/MERGE → MUTATE` rompe la incrementalidad. La BD **ya admite** los cuatro tipos (§5).
 
@@ -84,7 +88,9 @@ Docs: [junction.md](junction.md) (qué/por qué) · [junction-execution-map.md](
 | 3 | constraint de `dataset_transactions.status` | ✅ **CERRADA por medición directa** (§5). |
 | 4 | WAP con branches (`refs` en Lakekeeper) | 🔓 abierta — es **el norte**, no el plan |
 | 5 | `row_count` delta vs total | 🔓 abierta — inconsistente ya entre primitivas de ml-runner |
-| 6 | **`replace` destructivo** | 🔓 **abierta — el siguiente trabajo.** [junction-replace-lineage.md](junction-replace-lineage.md) |
+| 6 | **`replace` destructivo** | ✅ **CERRADA** (R·0→R·4 medidos en vivo). Queda un sub-abierto: **expirar no libera espacio**. [junction-replace-lineage.md](junction-replace-lineage.md) |
+| 7 | **`row_count` derivable del catálogo** | 🔓 abierta — **la derivación YA existe** (`ratify.ts:142` lee `total-records`) pero escribe en `dataset_transactions`, no en `datasets`. Falta el endpoint «total del snapshot actual» |
+| 8 | **Un motor que no puede marcar su commit** | 🔓 abierta — DuckDB abre su txn con `attributable:false`; sin `snapshot_properties` en duck-server, **ninguna derivación puede rescatarlo** |
 
 **Limitación real, no disimulada:** `table.upsert()` de pyiceberg **no acepta `snapshot_properties`**, así que el path `sync.incremental` queda **sin atribución**. El escritor lo DECLARA en el ledger (`metadata.attributable`) y `ratify` trata su ausencia como `unverifiable` — nunca como `aborted`.
 
@@ -101,6 +107,17 @@ Docs: [junction.md](junction.md) (qué/por qué) · [junction-execution-map.md](
 - **ml-runner NO tiene** endpoint SQL ni lectura por snapshot.
 - **Secretos:** `DUCK_SERVER_URL`/`DUCK_JWT_SECRET` los pasa el owner inline; `ML_RUNNER_*` y `LAKEHOUSE_*` están en `.env.local`. `ENABLE_ICEBERG_SYNC=true` en el servicio Railway **"Carbon Jobs"**.
 - **tsc del proyecto es grande** → `NODE_OPTIONS=--max-old-space-size=8192 npx tsc --noEmit`.
+
+**Añadidos 2026-07-29 (26 agentes contra el código; no re-derivar):**
+- **Nada del stack de formato está pineado.** `requirements.txt:88` es un **rango** (`pyiceberg>=0.8,<1.0`) **sin lockfile** → la imagen resuelve la versión en cada build. La extensión Iceberg de DuckDB se instala por nombre contra el repositorio. La versión de Lakekeeper sólo existe como **prosa** en `INFRA.md:37`. **Empieza siempre por `GET /lakehouse/config`.pyiceberg_version.**
+- **pyiceberg 0.11.1 no sabe *escribir* metadata v3** (`TableMetadataV3.model_dump_json` → `NotImplementedError`, apache/iceberg-python#1551). Pero **en el path REST no acuña el metadata**: reenvía `properties` al servidor. **Quien decide la format-version es Lakekeeper**, no nosotros.
+- **Hay TRES puntos de creación de tabla**, no uno: `_create_native_table`, un `create_table` desnudo en `write_overwrite:217` (**código muerto**, sin llamadores) y el **CTAS de DuckDB**.
+- **El ratchet `check:dataset-rows-seam` NO corre en CI** — es un comando manual, y su perímetro no ve los **6 RPC** que escriben `dataset_rows` desde dentro de Postgres.
+- **Los 8 lectores STRICT están en `defaultMode: 'off'`**: para ellos el veredicto del oráculo de frescura es hoy **irrelevante** (caen a PG siempre, `read-router.ts:126`).
+- **`datasets.project_id`/`file_id` NO son legacy**: `20261249` revocó la etiqueta de D1 — *«No hay D5 para estas columnas»*.
+- **`__row_id` no es estable en `replace`/`append` sin clave**: se re-acuña un uuid4 por fila **en cada snapshot** (`ingest_service.py:317-319`).
+- **`__row_index` no es una columna, es un protocolo**: el fan-out reserva rangos disjuntos de `2**40` con una columna `row_index_base bigint NOT NULL` en tabla de control.
+- **`row_count` está TRIPLICADO** (`datasets` + `dataset_transactions` + `iceberg_sync_log`) y lo estampan **28 sitios vivos** — 23 TS + **5 RPC dentro de Postgres**. Cero escritores Python.
 
 ---
 
@@ -131,8 +148,14 @@ Docs: [junction.md](junction.md) (qué/por qué) · [junction-execution-map.md](
 
 ## 8 · Cómo continuar — el siguiente trabajo
 
-### ⭐ Prioridad 1 · Cerrar el `replace` (queda R·3 y R·4)
-**Entregable con el estado por pasos: [junction-replace-lineage.md](junction-replace-lineage.md).**
+### ⭐ Prioridad 1 · Los dos huecos de SEGURIDAD del SQL Editor
+**No dependen de ningún canary y son alcanzables hoy por cualquier usuario del editor.** Entregable: [duckdb-conformance.md](duckdb-conformance.md) §3.
+
+- **H5 · exfiltración por el READ path.** Tres hechos que se componen: la SECRET de R2 se crea **sin cláusula `SCOPE`** (alcanza todo `s3://`), el clasificador considera `read_parquet('s3://…')` una lectura, y `extractTableNames` **no ve nada tras una coma** — así que la puerta valida la tenencia de la única tabla que ve y firma. *Inferido de código leído extremo a extremo y verificado por partes en DuckDB local; **no ejecutado contra el duck-server desplegado**.*
+- **H4 · `/columns` interpola SQL sin guarda** (`duck.py:516`, f-string ejecutable con el FQN crudo del body). El guard de `;` existe **sólo** en `/query`. Verificado empíricamente contra DuckDB 1.5.4: un multi-statement se acepta.
+
+### Prioridad 2 · El `replace`: cerrado salvo el espacio
+**Entregable con el estado por pasos: [junction-replace-lineage.md](junction-replace-lineage.md).** R·0→R·4 están **cerrados y medidos en vivo**; lo único abierto es que **expirar no libera almacenamiento** (§7.1 del entregable).
 
 **R·0 cerrado, R·1+R·2 desplegados, R·4 medido en vivo (18/18).** El canary `LAKEHOUSE_REPLACE_PRESERVES_HISTORY` está **a 1** en el servicio ml-runner de Railway. Medido sobre `animal_events` de `main.test` (`38b26211-ad93-416d-a1ea-f66aa519b3c5`): la tabla pasa de `snapshots=1` perpetuo a **acumular +2 por operación**, `compensate` fija el snapshot previo REAL con un tag, y una operación **sigue confirmable** después de que otra escriba encima.
 
@@ -155,11 +178,17 @@ El catálogo caído **no** puede parecer «ninguna aterrizó»: eso es `unknown`
 
 *No verificado en vivo: el camino de `aborted`. Requeriría fabricar una txn `open` sintética en el ledger de producción, y una operación que nunca ocurrió no debería quedar escrita en un log de auditoría. Cubierto por tests; `committed` sí se midió en vivo.*
 
-### Prioridad 3 · F4b (write por `runQuery`)
-Hoy `runQuery` rechaza todo DML con `write-not-enabled`, a propósito. Prerequisito: el adapter `duckdb` **no cierra el control-plane** — ver el aviso en `lib/compute/engines/duckdb.ts`, cuyo razonamiento se corrigió (el oráculo **no cambia** tras un write de DuckDB; el peor modo de fallo es que un `sync.full` posterior lo **oblitere**).
+### Prioridad 3 · Que JOP gobierne de verdad
+Ver arriba. Faltan los **35 escritores**.
+
+### Prioridad 4 · Retirar el andamio, y estandarizar Index
+Las dos líneas nuevas de esta iteración, con sus entregables propios:
+
+- **[warehouse-scaffolding-retirement.md](warehouse-scaffolding-retirement.md)** — W·0.5 (retirar `__created_at`: tres columnas de identidad obligatorias, una **sin ningún consumidor**) es el paso más barato del sistema. Antes de nada: **cablear el ratchet del seam a CI**, que hoy no lo dispara nadie.
+- **[warehouse-index.md](warehouse-index.md)** — I·1 (las **dos fugas medidas** del carrier de procedencia: los productores anidan bajo `provenance`, el lector aplana; y el path EDC escribe `edc_transfer_id` mientras el tipo lee `edcTransferId`). Son bugs, no diseño, y hoy pierden gobernanza en silencio.
 
 ### Después
-F6 (dashboards al mismo gateway) · unificar las 3 tablas de ledger · WAP con branches (el norte).
+F6 (dashboards al mismo gateway) · unificar los **4** registros de commit · WAP con branches (el norte).
 
 ---
-*Handoff vivo. Ancla: [junction.md](junction.md) · [junction-execution-map.md](junction-execution-map.md) · [junction-f2-engine-adapter.md](junction-f2-engine-adapter.md) · [junction-f3-equivalence.md](junction-f3-equivalence.md) · [junction-f4-sql-editor.md](junction-f4-sql-editor.md) · [junction-b1b2-control-plane-repair.md](junction-b1b2-control-plane-repair.md) · [junction-replace-lineage.md](junction-replace-lineage.md). Memoria: [[router-junction]].*
+*Handoff vivo. Ancla: [junction.md](junction.md) · **[warehouse-index.md](warehouse-index.md)** (el pilar 3) · **[warehouse-scaffolding-retirement.md](warehouse-scaffolding-retirement.md)** (lo que sale) · [junction-execution-map.md](junction-execution-map.md) · [junction-f2-engine-adapter.md](junction-f2-engine-adapter.md) · [junction-f3-equivalence.md](junction-f3-equivalence.md) · [junction-f4-sql-editor.md](junction-f4-sql-editor.md) · [junction-b1b2-control-plane-repair.md](junction-b1b2-control-plane-repair.md) · [junction-replace-lineage.md](junction-replace-lineage.md) · [duckdb-conformance.md](duckdb-conformance.md). Memoria: [[router-junction]], [[warehouse-index-pillar]].*

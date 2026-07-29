@@ -1,8 +1,10 @@
 # DuckDB y la estructura del Warehouse — informe de conformidad
 
-> ⚠️ **ENCUADRE SUPERADO (2026-07-29).** Este documento pregunta *«cómo hacemos que DuckDB encaje en el contrato»*. La pregunta mejor es *«por qué el contrato tiene dos tercios que el formato no conoce»* — y está en **[warehouse-scaffolding-retirement.md](warehouse-scaffolding-retirement.md)**. Buena parte de lo de aquí **se disuelve por sustracción** en cuanto `row_count` y la frescura se deriven del catálogo.
+> ⚠️ **ENCUADRE SUPERADO (2026-07-29).** Este documento pregunta *«cómo hacemos que DuckDB encaje en el contrato»*. La pregunta mejor es *«por qué el contrato tiene dos tercios que el formato no conoce»* — y está en **[warehouse-scaffolding-retirement.md](warehouse-scaffolding-retirement.md)** (lo que sale de Postgres) + **[warehouse-index.md](warehouse-index.md)** (lo que se queda, y cómo se llama).
 >
-> **Sigue vigente**, y no lo cubre el otro documento: el §3 de **seguridad** (H4 `/columns`, H5 exfiltración por el read path) y la matriz de verbos medida (§2.bis).
+> **Sigue vigente, y es la PRIORIDAD 1 del handoff:** el §3 de **seguridad** (H4 `/columns`, H5 exfiltración por el read path) — porque **no dependen del canary** y son alcanzables hoy por cualquier usuario del editor. Más la matriz de verbos medida (§2.bis).
+>
+> ⚠️ **Un matiz que la revisión 2 del otro documento añade y que aquí importa:** la disolución por sustracción **no es gratis**. Derivar exige que el motor **marque su commit**, y DuckDB hoy **no puede** (`attributable:false`): sin `snapshot_properties` en duck-server, ninguna derivación puede rescatar su txn. El trabajo previo real es ese.
 
 > **Entregable (2026-07-29).** DuckDB **lee** conforme y **escribe sin conformar**. El read path lleva desde F4a gobernado por la puerta y con la cintura unificada; el write path, cableado ayer (F4b), ejecuta **el SQL del usuario tal cual**. Todo lo que el Warehouse impone —identidad, layout, atribución, tenencia— o lo pone la puerta desde fuera, o no lo pone nadie.
 >

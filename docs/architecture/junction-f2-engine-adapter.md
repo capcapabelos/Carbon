@@ -64,6 +64,10 @@ export function isSqlEngine(a: EngineAdapter): a is SqlEngineAdapter;
 
 ## 2·ter · ⚠️ El adapter `duckdb` NO cierra el control-plane en escritura (prerequisito de F4)
 
+> ✅ **RESUELTO (2026-07-29) — esta sección es registro histórico.** F4b cableó DuckDB como 4º data-plane por la puerta (`532bb52`; `junction.ts:1209`): el DML abre ledger, inserta `iceberg_sync_log` y estampa stats, con fail-loud (`ControlPlaneUnrecordedError`) en las dos escrituras obligatorias.
+>
+> **Dos matices que la sección de abajo no podía anticipar.** (1) El razonamiento del split-brain se **corrigió**: el oráculo **no cambia** tras un write de DuckDB; el peor modo de fallo real es que un `sync.full` posterior lo **oblitere**. (2) Cerrar el control-plane **no** hace atribuible al motor: la txn se abre con `attributable:false` porque duck-server no estampa `snapshot_properties`, así que `ratify` **no puede rescatarla**. Ese es hoy el hueco vivo — ver [warehouse-scaffolding-retirement.md](warehouse-scaffolding-retirement.md) §7.
+
 Llamar al adapter "un wrapper delgado" es exacto en lectura y **engañoso en escritura**. `engines/duckdb.ts` devuelve un `CommitResult` que refleja lo que el motor commiteó **en el catálogo** (el CAS de Lakekeeper), pero **no toca el control-plane**: no registra `dataset_transactions`, no actualiza `datasets.row_count` ni el sync log.
 
 **Consecuencia si F4 enruta escrituras por ahí tal cual:** el oráculo de frescura (`icebergFreshness` → RPC `iceberg_freshness`, que lee justo esas tablas) seguirá diciendo *"no caught up"* **después de una escritura exitosa** → los lectores STRICT caerán a PG indefinidamente, y PG quedará como proyección desfasada de un Iceberg que sí avanzó. **Split-brain silencioso.**

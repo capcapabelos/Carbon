@@ -150,7 +150,7 @@ Clonar el patrón de la PK: un bloque `provenance`/`governance` que se **reenví
 
 ## 6. Guardarraíles — cómo se mantiene "sin pérdida, coherente" durante la migración
 
-- **CI ratchet** `check:dataset-rows-seam` — falla si un fichero toca `dataset_rows` fuera del seam (evita nuevas fugas como la de transform-paths).
+- **Ratchet** `check:dataset-rows-seam` — falla si un fichero toca `dataset_rows` fuera del seam (evita nuevas fugas como la de transform-paths). ⚠️ **CORRECCIÓN (2026-07-29): NO es un CI ratchet — es un comando manual.** El único workflow del repo (`ml-runner-tests.yml`) está filtrado a `services/ml-runner/**`; no hay `.husky` y `package.json` no lo encadena a `build`/`test`/`lint`. Además su perímetro es `.ts` bajo `app/`+`lib/`+`services/`: **no ve** los 6 RPC de migraciones que escriben `dataset_rows` desde dentro de Postgres, ni `scripts/`, ni `.tsx`. Cablearlo a CI es prerequisito del plan de retirada ([warehouse-scaffolding-retirement.md](warehouse-scaffolding-retirement.md) §5).
 - **Canary de paridad** — cuenta + spot-check alineado por `__row_index` PG↔Iceberg antes de cada flip.
 - **Gate de frescura** (STRICT `caughtUp` / EVENTUAL `hasSucceededSnapshot`) + **fallback PG** transparente + **fail-loud** en el write nativo (sin fallback → nunca split-brain).
 - **Identidad** (`__row_index`/`__row_id`) como ancla de reproducibilidad y keyset — el descriptor la expone, nunca la re-deriva el bloque.

@@ -1,8 +1,10 @@
 # Retirar el andamio: qué se deriva, qué se retira y qué se queda
 
-> **Entregable (2026-07-29).** Carbon fue un producto Postgres antes de ser un lakehouse. Iceberg llegó **como espejo**, y el control-plane de Postgres nunca dejó de ser la fuente de verdad. Hoy el dato ya vive y es consistente en Iceberg + R2 + Lakekeeper, pero seguimos arrastrando los términos de la pasarela.
+> **Entregable (2026-07-29, revisión 2 — verificado contra el código).** Carbon fue un producto Postgres antes de ser un lakehouse. Iceberg llegó **como espejo**, y Postgres nunca dejó de ser la fuente de verdad. Hoy el dato ya vive y es consistente en Iceberg + R2 + Lakekeeper, pero seguimos arrastrando los términos de la pasarela.
 >
-> **La tesis:** el andamio no es «Postgres». Es, muy concretamente, **los hechos que copiamos del catálogo a Postgres en vez de derivarlos de él**. Lo demás que hay en Postgres —el modelo de objetos y la gobernanza— no es deuda: es el tercer pilar del Warehouse, y toda plataforma de lakehouse tiene uno.
+> **La tesis:** el andamio no es «Postgres». Son, muy concretamente, **los hechos que copiamos del catálogo a Postgres en vez de derivarlos de él**. Lo demás que hay en Postgres —el modelo de objetos y la gobernanza— no es deuda: es el tercer pilar del Warehouse, hoy nombrado **Index** ([warehouse-index.md](warehouse-index.md)).
+>
+> **La tesis se sostiene**: 26 agentes la contrastaron línea a línea contra el código y ninguna cita resultó falsa. Lo que cambia en esta revisión es la **magnitud y el orden** de casi todos los pasos, y en dos sitios el código la respalda más fuerte de lo que el propio documento decía.
 >
 > Sustituye el encuadre de [duckdb-conformance.md](duckdb-conformance.md), que atacaba el mismo problema por el lado equivocado: cómo hacer que un motor encaje en un contrato invisible, en vez de reducir el contrato.
 
@@ -10,35 +12,33 @@
 
 ## 1 · Por qué existe el andamio
 
-Míralo en las columnas de la tabla que estamos retirando. `dataset_rows` es `(dataset_id, transaction_id, row_index, data)`, con clave de conflicto `(dataset_id, row_index)`.
+Míralo en las columnas de la tabla que estamos retirando. `dataset_rows` lleva **al menos** `(id, dataset_id, transaction_id, row_index, data, created_at)` — las cuatro del medio son las que escribe el grueso de los productores, con clave de conflicto `(dataset_id, row_index)`. *(Su `CREATE TABLE` **no existe en el repo**: precede al tracker de migraciones. El columnario exacto sólo se cierra con un `information_schema` contra la BD viva.)*
 
-| Columna de `dataset_rows` | Su descendiente en Iceberg |
+| Columna de `dataset_rows` | Qué fue de ella al llegar Iceberg |
 |---|---|
-| `row_index` | `__row_index` |
-| `id` | `__row_id` |
-| `transaction_id` | el ledger `dataset_transactions` |
+| `row_index` | → `__row_index` (`sync_service.py:42`) |
+| `id` | → `__row_id`, **sólo en el espejo**. En un dataset nativo `__row_id` es un uuid acuñado por el servidor, no herencia de PG (`writer.py:255-256`) |
+| `transaction_id` | **No viaja a Iceberg.** El id del ledger sí llega, pero como **propiedad de snapshot** (`carbon.operation-id`), no como columna — y sólo en el write nativo |
 
-**Las tres columnas de identidad son la clave primaria, el cursor y el enlace de procedencia de la tabla Postgres original, llevados a Iceberg.** No son diseño de lakehouse: son herencia. Existen para que una tabla Iceberg se comporte como la tabla Postgres a la que sustituye — que era exactamente lo que hacía falta **durante** la pasarela.
+**Las columnas de identidad son la clave primaria y el cursor de la tabla Postgres original, llevados a Iceberg.** No son diseño de lakehouse: son herencia. Existen para que una tabla Iceberg se comporte como la tabla Postgres a la que sustituye — que era exactamente lo que hacía falta **durante** la pasarela.
 
 De ahí sale todo lo demás. El oráculo de frescura existe para decidir si un lector va a PG o a Iceberg **mientras ambos tienen dato**. El `row_count` en `datasets` existe porque la UI lo leía de Postgres. El ledger es verdad sobre snapshots porque cuando se escribió no había catálogo al que preguntar.
+
+> ⚠️ **`transaction_id` no apunta a *un* ledger.** Es una referencia **blanda** —la FK se dropeó en `20260633`, que lo documenta: *«Polymorphic FKs aren't a Postgres feature»*— a **tres** registros distintos: `dataset_transactions` (polling), `sdk_dataset_transactions` (SDK) y `pipeline_build_transactions` (builds), unidos por la vista `dataset_transactions_all`. **Partir «el ledger» (§5·W·3) es partir tres tablas con capacidades distintas, no una.**
 
 ---
 
 ## 2 · La distinción que decide la migración
 
-En Postgres conviven dos cosas que no se parecen en nada, y confundirlas rompería el producto.
+**El andamio** son hechos que **el catálogo ya sabe** y nosotros copiamos. Cada copia obliga a que **cada escritor se acuerde de reportar**, y es exactamente lo que hace que cada motor nuevo cueste una migración.
 
-**El andamio** son hechos que **el catálogo ya sabe** y nosotros copiamos: cuántas filas tiene una tabla, cuál es su snapshot actual, si «está al día». Cada copia obliga a que **cada escritor se acuerde de reportar**, y es exactamente lo que hace que cada motor nuevo cueste una migración.
+**Index** (el tercer pilar) es lo que el catálogo **no puede saber**: coordenada, tier, linaje, contraparte, permisos, ontología. Su inventario completo y su estado real están en [warehouse-index.md](warehouse-index.md); aquí sólo importa la frontera.
 
-**El tercer pilar** es lo que el catálogo **no puede saber**: que un dataset pertenece al proyecto X, que se derivó de la contraparte Y bajo el acuerdo Z, que es tier gold, quién puede verlo. Verificado en `lib/compute/contract.ts:140-151` — el `ProvenanceBlock` que viaja en `project_files.metadata` lleva `origin`, `sourceDatasetIds` (el linaje de derivación) y la frontera del dataspace: `counterparty`, `edcTransferId`, `agreementId`. Más `tags`, `classification` y `schemaVersionId` (`hydrateGovernance`, `junction.ts`).
+**La diferencia real con Databricks no es cuántas capas hay, sino dónde están.** Las suyas están **en el camino**. Las nuestras están **al lado**: el motor commitea en Iceberg y *después* alguien tiene que acordarse de actualizar Postgres. Eso explica `ratify`: **existe porque el control-plane está al lado. Es un detector de «¿quién se olvidó?»**.
 
-Lakekeeper es un catálogo Iceberg: namespaces, tablas, propiedades clave-valor. **No tiene dónde poner eso**, ni permite consultarlo relacionalmente, ni recorrer el grafo de linaje, ni cruzarlo con usuarios y proyectos.
-
-> Y no es una carencia nuestra: **Databricks tampoco lo mete en el formato — lo mete en Unity Catalog, que es una base de datos.** Tener un catálogo de producto en Postgres es la arquitectura correcta.
-
-**La diferencia real con Databricks no es cuántas capas hay, sino dónde están.** Las suyas están **en el camino**: no puedes escribir una tabla de Unity sin pasar por Unity, y el row tracking es parte del protocolo Delta —cualquier escritor conforme lo mantiene porque si no, no está implementando Delta—. Las nuestras están **al lado**: el motor commitea en Iceberg y *después* alguien tiene que acordarse de actualizar Postgres.
-
-Eso explica una pieza entera de nuestro sistema: **`ratify` existe porque el control-plane está al lado. Es un detector de «¿quién se olvidó?».** En un diseño donde la capa está en el camino, esa pregunta no se puede formular.
+> **La prueba viva de que «al lado» ya no escala** está en el brazo DuckDB de la puerta. En `junction.ts:480-540`, **después** de la frontera irreversible (el motor ya commiteó en el catálogo), el código todavía hace **tres escrituras de reporte** a Postgres — ledger, `iceberg_sync_log`, stats de `datasets` — dos de las cuales lanzan si fallan. Y la copia **ya está mintiendo en dos sitios, con aviso en el propio código**: `iceberg_snapshot_id: null` (*«el snapshot lo posee el catálogo y el motor no lo devuelve»*) y `has_identity: true` marcado *«⚠️ LITERAL, no verificado»*.
+>
+> **El argumento no es de simplicidad. Es de correctitud: con un motor que no es pyiceberg, la copia ya no se puede mantener.**
 
 ---
 
@@ -46,102 +46,128 @@ Eso explica una pieza entera de nuestro sistema: **`ratify` existe porque el con
 
 ### 3.1 · DERIVAR — el catálogo ya lo sabe
 
-**`datasets.row_count`.** Hoy lo estampa cada escritor. El catálogo lo tiene en el `total-records` del summary del snapshot, y **ya lo leemos**: `_snapshot_total_records` en `services/ml-runner/app/lakehouse/writer.py`, que el propio código describe como el espejo de lo que usa el verificador. Derivarlo elimina un reporte obligatorio por escritor.
+**`datasets.row_count`.** Lo estampan **28 sitios vivos**: 23 en TypeScript y **5 funciones RPC dentro de Postgres**. Ningún escritor Python lo estampa — ml-runner y duck-server sólo *reportan* un número por el cable y es Node quien lo persiste. No hay trigger ni columna `GENERATED` que lo respalde: **si un escritor se olvida, nadie lo corrige**.
 
-*Matiz que hay que resolver antes:* un DML no sabe el total (por eso F4b lo re-pregunta con un `count(*)`). Si `row_count` se deriva, ese `count(*)` extra desaparece — el lector lo obtiene del snapshot.
+Cuatro precisiones que cambian el tamaño del trabajo:
+
+1. **Sólo ~15 de los 28 escriben sobre datasets respaldados por Iceberg.** Los otros ~13 escriben `row_count` donde **no hay snapshot del que derivar**: manifiestos file-backed en Supabase Storage, lotes de fichero del SDK (donde `row_count` es *nº de ficheros*, no de filas), el overlay de branch y las salidas PG de pipeline. **La derivación no es total: es una segunda semántica conviviendo con la primera.**
+2. **Para el path que importa es UNA línea.** Todo el brazo nativo copia el número en un solo sitio: `iceberg-native-write.ts:319`. Los otros 27 o no tienen Iceberg detrás, o son el DML de F4b (`junction.ts:535`).
+3. **La derivación ya está construida y en producción — apuntando a la columna equivocada.** `ratify.ts:142` lee `status.totalRecords` (que viene del summary del snapshot vía `getOperationStatus`) y lo escribe en `dataset_transactions.row_count`, **nunca** en `datasets.row_count`. W·1 no es «construir la derivación»: es reapuntarla.
+4. **El mismo número está triplicado**: `datasets.row_count` + `dataset_transactions.row_count` + `iceberg_sync_log.rows`. Igual con `size_bytes`.
+
+*Matiz que hay que resolver antes:* `total-records` **no es exacto bajo merge-on-read**. El propio código lo advierte (`verify_service.py:27-30`: *«delete files can make total-records drift from the visible row count»*), y un `DELETE`/`UPDATE` de DuckDB sobre Iceberg es exactamente eso. El `count(*)` que F4b hace hoy no desaparece: **se convierte en el fallback obligatorio**.
 
 **El ledger como verdad sobre snapshots.** `dataset_transactions` tiene **dos trabajos conflados**, y sólo uno es andamio:
 
-- *«Qué le pasó a la tabla»* → lo sabe el catálogo mejor que él. Es lo que `ratify` va a preguntar de todas formas. **Andamio.**
-- *«Qué íbamos a hacer, apuntado antes de tocar el dato»* → **se queda, y es imprescindible.** Escribimos contra un servicio remoto (ml-runner, duck-server); sin un «voy a» durable y local, tras un crash no hay forma de preguntar qué pasó. Es el invariante 2 de JOP, y es también de donde sale el `operation_id` que viaja dentro del commit.
+- *«Qué le pasó a la tabla»* → `status`, `committed_at`, `row_count`, `size_bytes`. **Andamio.**
+- *«Qué íbamos a hacer, apuntado antes de tocar el dato»* → **se queda, y es imprescindible.** Es el invariante 2 de JOP, y de ahí sale el `operation_id` que viaja dentro del commit.
 
-Separar esos dos trabajos es probablemente el cambio que más simplifica: **la mitad que se deriva es justo la que obliga a cada motor a reportar.**
+> ⚠️ **La partición no es 50/50, y dos columnas están en las dos mitades a la vez.** `status` y `committed_at` son también el índice de la ventana incremental (`(low, high]`). W·3 no puede *quitarlas*; como mucho puede cambiar **quién las escribe**.
 
 ### 3.2 · RETIRAR — es de la pasarela y ya no aplica
 
-**El oráculo de frescura, para datasets nativos.** Verificado en `supabase/migrations/20261225_lakehouse_read_router.sql:185-192`: `caught_up` es un `EXISTS` que comprueba que haya una fila de `iceberg_sync_log` con `status='succeeded'` cuyo `pg_transaction_id` sea la última txn commiteada.
+**El oráculo de frescura, para datasets nativos.** `20261225_lakehouse_read_router.sql:186-192`: `caught_up` es un `EXISTS` que comprueba que haya una fila de `iceberg_sync_log` con `status='succeeded'` cuyo `pg_transaction_id` sea la última txn commiteada. Es decir: compara **dos tablas de Postgres**. Para un dataset nativo, `dataset_rows` está vacío — el oráculo pregunta si Iceberg va al día respecto de la nada, y la caída a PG que protege es la que rompe.
 
-Es decir: compara **dos tablas de Postgres** para decidir si un lector STRICT va a Iceberg o cae a PG. Eso tiene sentido **mientras ambos tienen dato**. Para un dataset nativo, `dataset_rows` está **vacío** — el oráculo está preguntando si Iceberg va al día respecto de la nada, y la caída a PG que protege es la que rompe.
+> ⚠️ **Pero el oráculo es el SEGUNDO gate, no el primero.** `read-router.ts:126` sólo lo consulta `if (mode !== 'off')`, y **los 8 lectores STRICT están declarados con `defaultMode: 'off'`**. Para ellos, hoy, `caught_up` es **irrelevante**: caen a PG siempre. **Retirar el oráculo, solo, no cambia nada observable** — W·2 tiene que mover también el default del puerto.
+>
+> Y hay un **tercer** gate independiente: `icebergIdentityReady` (`freshness.ts:91-108`) lee `iceberg_sync_log.has_identity` y también hace caer a PG. Retirar `iceberg_sync_log` es **tres** cortes, no uno.
 
-Es andamio que se volvió portante: hoy `iceberg_sync_log` es una fila que cada escritor tiene que insertar **para que el sistema no se rompa solo**.
+**El área de daño es mayor de lo que parece.** No son sólo lecturas de filas: la hidratación *source-respecting* está condicionada al mismo gate (`sql-source-hydration.ts:87-89`, `source-resolver.ts:74-76`), así que el SQL del usuario, los dashboards, las expectations y el input de los pipelines **compilarían sobre una tabla vacía sin error**.
 
-**`dataset_rows`.** Ya en retirada, con el ratchet `scripts/check-dataset-rows-seam.ts` vigilándolo (21 bypasses catalogados, verde). No hay nada nuevo que decidir aquí.
+**`dataset_rows`.** Ya en retirada, y la retirada es real: la allowlist encoge (`dataset-output-materialiser` causó baja). Pero hay tres correcciones al «no hay nada nuevo que decidir aquí»:
+
+- ⚠️ **El ratchet NO corre en CI.** El único workflow del repo es `ml-runner-tests.yml`, filtrado a `services/ml-runner/**`. No hay `.husky`, y `package.json` no encadena `check:dataset-rows-seam` a `build`/`test`/`lint`. **Es un comando manual.** *(`source-of-truth.md:153` lo llama «CI ratchet» — eso es falso hoy y hay que corregirlo.)*
+- ⚠️ **Seis migraciones escriben `dataset_rows` desde DENTRO de Postgres** (los RPC del SDK y de branches). El ratchet sólo escanea `.ts` bajo `app/`, `lib/` y `services/`: **no ve nada de eso**, y ese path no se puede «rutar por el seam» porque el seam es TypeScript.
+- El perímetro tampoco cubre `scripts/` (16 accesos crudos vivos, incluido el propio canary de `pipeline.output`) ni `.tsx`.
+
+**Superficie real:** 20 ficheros de producción escriben y ≥28 leen. En 11 de ellos la lectura y la escritura viven en el **mismo** `WITH … INSERT`: no se pueden migrar por separado.
 
 ### 3.3 · MOVER AL FORMATO — deja de ser contrato nuestro
 
-**`__row_id` → row lineage de Iceberg v3.** Tiene consumidor real y verificado: es la referencia estable de un objeto de la ontología a su fila de origen (`app/api/model/objects/route.ts:283` y `app/api/model/objects/sync.ts:116` lo leen con `includeIdentity` y lo mapean a `dataset_row_id`). No se puede quitar sin más.
+**`__row_id` → row lineage de Iceberg v3.** Tiene consumidor real y verificado (`objects/route.ts:283`, `objects/sync.ts:116` → `dataset_row_id`).
 
-Pero **no tiene por qué ser una columna nuestra**. Iceberg v3 tiene row lineage en el protocolo (`first_row_id` / `next_row_id`), que es literalmente `__row_id` hecho formato: lo mantiene el motor que escriba, no el escritor que se acuerde. Ver §4.
+> ⚠️ **Pero la propiedad que queríamos preservar hoy no existe en general.** `__row_id` es estable sólo en dos casos: datasets espejo (donde es `dataset_rows.id`) y nativos con `write_mode='upsert'` + primary key (`uuid5`). En `replace`/`append` sin clave **se re-acuña un uuid4 por fila en cada snapshot** (`ingest_service.py:317-319`). Para el caso mayoritario, el enlace objeto↔fila **ya se rompe en cada re-snapshot**.
+>
+> Eso cambia el caso de negocio de W·4 —de «preservar lo que hay» a «arreglar algo que está roto»— y lo mejora. Y baja el listón: la ontología **ya no lee la fila por ese id** (`20261228` denormalizó `base_properties` y quitó el JOIN); lo conserva como puntero de procedencia + cascada de borrado. Basta un identificador de procedencia, no una clave de acceso — lo que abre una tercera vía: que viva en el linaje, no en una columna de datos.
 
-**`__row_index` — la pregunta incómoda.** Es el cursor de keyset, y tiene consumidores reales: el browse paginado, el batching de `objects.sync` (`afterRowIndex`) y el planificador de particiones del fan-out. `services/ml-runner/app/lakehouse/read_service.py:131-138` lanza si se pide lectura ordenada sobre una tabla sin él.
+**`__created_at` — la retirada más barata, y no está en el plan.** Es la tercera columna de identidad obligatoria (`writer.py:263-264`), se transporta hasta la respuesta del browse, y **ningún consumidor la lee**: el resto del sistema la borra activamente en cinco sitios. No depende del gate v3 ni de la pregunta de la paginación. **Debería ser W·0.5.**
 
-**No tiene equivalente en el formato**, y por un motivo: no es identidad, es **paginación Postgres emulada sobre un object store**. La pregunta correcta no es «cómo lo mantenemos en todos los motores» sino **«por qué paginamos por índice»**. No está resuelta y no se resuelve en este documento; queda como la decisión abierta más grande (§6).
+**`__row_index` — la pregunta incómoda.** Es el cursor de keyset, y la lista de consumidores del documento anterior se quedaba corta: son **once**, incluidos la edición/borrado de fila individual, el graph explorer, el motor Kuzu (donde se convierte en `PRIMARY KEY`), el export, el SDK NDJSON, la primitiva misma de paginación y toda la UI.
 
-### 3.4 · QUEDARSE — es el tercer pilar
+> ⚠️ **Y el fan-out no es un consumidor: es un ASIGNADOR.** Reserva rangos disjuntos de `2**40` por partición, con una columna `row_index_base bigint NOT NULL` en una tabla de control (`20260643`). **`__row_index` no obliga a cada motor a estampar una columna: obliga a un protocolo distribuido de reserva de rangos.** Es la evidencia más fuerte a favor de la tesis de este documento, y estaba mal encuadrada.
 
-`datasets` (nombre, tier medallón, `schema_id`, coordenada de workspace), `project_files.metadata` (el carrier de gobernanza de §2), el linaje, la ontología y los permisos.
+**No tiene equivalente en el formato**, y por un motivo: no es identidad, es **paginación Postgres emulada sobre un object store**. La pregunta correcta no es «cómo lo mantenemos en todos los motores» sino **«por qué paginamos por índice»**. No se resuelve aquí (§6·3).
 
-Y la mitad del ledger que registra **intención** antes del data-plane.
+### 3.4 · QUEDARSE — es Index
 
-Nada de esto es deuda. Es lo que hace que Carbon sea un producto y no un montón de tablas Parquet.
+El modelo de objetos, la gobernanza, el linaje, la ontología y los permisos. Más la mitad del ledger que registra **intención**. Inventario, estado real y plan: **[warehouse-index.md](warehouse-index.md)**.
+
+⚠️ Dos correcciones al documento anterior: `datasets.project_id`/`file_id` **no son legacy** (`20261249` revocó esa etiqueta: *«No hay D5 para estas columnas»*), y `el linaje` **no** es una pieza sólida — son cinco almacenes desconectados, y el carrier de procedencia tiene dos fugas medidas.
 
 ---
 
-## 4 · GATE D·0 — la promoción a Iceberg v3
+## 4 · GATE W·0 — la promoción a Iceberg v3
 
-Es el primer paso medible, y **el bloqueo no está donde parecía**.
+**El bloqueo no está donde parecía, y esta revisión invierte también la revisión anterior.**
 
 ### Lo verificado
 
-**Nuestras tablas son format-version 2.** `_create_native_table` (`writer.py`) llama a `catalog.create_table` sin fijar versión, y el default de pyiceberg es 2 (`TableProperties.DEFAULT_FORMAT_VERSION`, `pyiceberg/table/__init__.py:227`).
+**⛔ pyiceberg 0.11.1 no puede *serializar* metadata v3 en absoluto.** `TableMetadataV3.model_dump_json` → `raise NotImplementedError("Writing V3 is not yet supported", apache/iceberg-python#1551)`. Es un bloqueante **más profundo** que el `SUPPORTED_TABLE_FORMAT_VERSION = 2` que citábamos: ese cap sólo gobierna la promoción *in-place*. Subir el cap sin esto no habilita nada.
 
-**El mecanismo para pedir v3 existe:** `format-version` es una propiedad de tabla que `new_table_metadata` lee (`pyiceberg/table/metadata.py:595`).
+**Pero en el path de PROD, pyiceberg no acuña el metadata.** El catálogo es REST: `catalog/rest/__init__.py:775-816` reenvía `properties` tal cual al servidor dentro del `CreateTableRequest`; `new_table_metadata` **no se invoca**. **Quien decide la format-version de nuestras tablas es Lakekeeper.** Y pyiceberg 0.11.1 **sí sabe parsear** v3.
 
-**⛔ Pero pyiceberg 0.11.1 topa en 2.** `SUPPORTED_TABLE_FORMAT_VERSION = 2` (`pyiceberg/table/metadata.py:69`), impuesto en `pyiceberg/table/update/__init__.py:315`, que rechaza cualquier `UpgradeFormatVersionUpdate` por encima de ese tope.
+> **Consecuencia: la pregunta (3) —«¿acepta Lakekeeper v3?»— pasa de tercera a PRIMERA**, y es posible que crear+leer v3 ya funcione hoy pasando `properties={'format-version':'3'}`, con lo único roto siendo el path SqlCatalog (dormante).
 
-> **El bloqueante de v3 es nuestro escritor, no DuckDB.** Es lo contrario de lo que sugería el análisis anterior, y cambia a quién hay que mirar.
+**No sabemos en qué format-version estamos.** Nada en el repo la mide. Y el propio repo lo declara pendiente en dos sitios (`f4-governed-dml-approach.md:117`, `f4-cross-engine-delete-harness.ts:135`). Medirlo es trivial: leer el `format-version` del `metadata.json` de una tabla de `main.test`.
 
-**pyiceberg ya modela las piezas de v3** —`next_row_id` en el metadata (`metadata.py:574`) y la asignación de `first_row_id` cuando `format_version >= 3` en el productor de snapshots— así que el soporte está a medio camino, no ausente. `requirements.txt` pinea `pyiceberg[s3fs,sql-postgres]>=0.8,<1.0`: una versión más nueva dentro del rango podría subir el tope.
+**Nada está pineado.** `requirements.txt:88` es un **rango** (`>=0.8,<1.0`) sin lockfile: la imagen resuelve la versión **en cada build** — un rebuild podría ya haberla subido sin que nadie lo decida. La extensión Iceberg de DuckDB se instala por nombre contra el repositorio de extensiones (medido en local para 1.5.4: build `75726455`). Y la versión de Lakekeeper sólo existe como **prosa** en `INFRA.md:37`.
 
-### Lo NO verificado, y que el gate debe medir
+**No hay un único punto de creación.** Son **tres**: `_create_native_table` (el chokepoint declarado), un `catalog.create_table` desnudo en `write_overwrite:217` (**código muerto**, sin llamadores — candidato a borrarse antes del gate), y el **CTAS de DuckDB** por el write-path gobernado. Con dos motores creando tablas, **la format-version es una política del catálogo, no una constante del writer** — lo que refuerza la tesis de §7.
 
-1. **¿Alguna versión de pyiceberg dentro de `<1.0` levanta el tope a 3?** Es una consulta al changelog + una instalación de prueba.
-2. **¿Sabe la extensión Iceberg de DuckDB leer y escribir v3?** Sin esto, promover a v3 rompería el motor de lectura que hoy sirve tráfico.
-3. **¿Acepta Lakekeeper metadata v3?** Es un catálogo REST; la spec lo contempla, pero no lo hemos medido.
-4. **¿Es la promoción in-place?** `UpgradeFormatVersionUpdate` sugiere que sí (una actualización de metadata, no una reescritura), pero hay que confirmarlo sobre una tabla de `main.test`.
+### Las cuatro preguntas, reordenadas
 
-**Regla del gate: las cuatro han de ser verdad antes de tocar `_create_native_table`.** Si (2) falla, v3 se pospone hasta que DuckDB lo soporte — y `__row_id` sigue siendo columna nuestra mientras tanto. **Sin este gate, la §3.3 es una intención, no un plan.**
+1. **¿Acepta Lakekeeper metadata v3?** *(ahora la primera: es quien acuña)*
+2. **¿Sabe la extensión Iceberg de DuckDB leer y escribir v3?** Sin esto, promover rompería el motor que hoy sirve tráfico. Y **no tiene respuesta estable mientras la extensión flote**: el pin pasa a ser parte del gate.
+3. **¿Existe alguna versión de pyiceberg `<1.0` que implemente la *escritura* de v3?** Ya no es «una consulta al changelog»: es esperar a que se cierre un issue upstream.
+4. **¿Es la promoción in-place?** Confirmar sobre una tabla de `main.test`.
+
+**Regla del gate: el paso 0 es leer `GET /lakehouse/config`.pyiceberg_version** — no asumir 0.11.1. La decisión (2) del owner no es «subir una dependencia»: es **pinearla por primera vez**. Hoy el writer de toda la plataforma flota.
 
 ---
 
 ## 5 · Plan
 
-- **W·0 · GATE v3** (§4). Las cuatro preguntas, medidas. Harness sugerido: crear una tabla de prueba con `properties={'format-version':'3'}` contra Lakekeeper, leerla con DuckDB, y comprobar si el row lineage se materializa.
-- **W·1 · Derivar `row_count`.** El lector lo toma del snapshot en vez del campo. Es reversible y no rompe a nadie: el campo puede seguir escribiéndose mientras se valida la paridad.
-- **W·2 · Retirar el oráculo para datasets nativos.** Para un dataset cuyo `dataset_rows` está vacío, la pregunta «¿caught_up?» no tiene sentido y la caída a PG es el fallo, no la protección. **Gate:** censar cuántos datasets nativos hay hoy sirviendo lecturas STRICT.
-- **W·3 · Partir el ledger.** Separar «intención» (se queda) de «verdad sobre snapshots» (se deriva). Es lo que permite que un motor escriba sin reportar.
-- **W·4 · `__row_id` al formato**, si W·0 lo autoriza.
+- **W·0 · GATE v3** (§4). Las cuatro preguntas, en el orden nuevo, empezando por el probe de versión.
+- **W·0.5 · Retirar `__created_at`.** Tres columnas de identidad obligatorias, una sin ningún consumidor. No depende de nada. *(Nuevo — el paso más barato del plan.)*
+- **W·1 · Derivar `row_count`.** Reapuntar la derivación **que ya existe** (`ratify.ts:142`) de `dataset_transactions` a `datasets`. **Coste real que el plan anterior no contaba:** (a) hace falta un endpoint que hoy **no existe** — «dame el `total-records` del snapshot actual de la tabla X»; lo más cercano (`/lakehouse/operation-status`) exige un `operation_id` que haya aterrizado; (b) el gate debe declarar **qué snapshot se lee y con qué orden** — el orden del array que sirve Lakekeeper **no es fiable** y ya produjo un bug de «cero filas» esta semana; (c) `assertPublishIsNotDestructive` (`sync-worker.ts:99-116`) funciona **precisamente porque `row_count` es una copia independiente**: derivarlo lo vuelve tautológico. Hay que reescribir ese guard antes, o retirarlo con W·2.
+- **W·2 · Retirar el oráculo para datasets nativos.** **Son tres cortes, no uno**: el `EXISTS` de `caught_up`, el `defaultMode: 'off'` de los 8 puertos STRICT, y el gate `has_identity`. **Gate:** censar cuántos datasets nativos sirven lecturas STRICT — el censo es componible con lo que ya hay (predicado `metadata->>'sink'='iceberg_native'` × `READER_REGISTRY` × `lakehouse_read_flags` × `iceberg_freshness`), y **con los defaults del repo el cardinal sería 0 sin overrides**.
+- **W·3 · Partir el ledger.** ⚠️ **W·2 es su PREREQUISITO, no su paralelo**: si `status`/`committed_at` pasan a derivarse por un `ratify` que corre cada 5 min, el oráculo vería `caught_up=false` durante toda la ventana de reconciliación y mandaría a los lectores STRICT a un Postgres vacío.
+- **W·4 · `__row_id` al formato**, si W·0 lo autoriza. Censar antes cuántos datasets con ontología son *unkeyed* (§3.3).
 - **W·5 · La pregunta de la paginación** (§6·3). No antes: es la única que puede cambiar el contrato de lectura.
 
-**Orden deliberado:** W·1 y W·2 no dependen del gate y reducen superficie desde el primer día. W·3 es el que de verdad disuelve el problema de conformidad de motores.
+**Orden deliberado:** W·0.5 y W·1 reducen superficie sin depender del gate. W·2 antes que W·3, por la dependencia de arriba.
+
+> ⚠️ **Y una guarda previa a todo:** cablear el ratchet a CI (un workflow de 15 líneas). El plan entero se apoya en que la superficie no crezca mientras se deriva, y hoy esa guarda **no la dispara nadie**.
 
 ---
 
 ## 6 · Decisiones para el owner
 
-1. **¿Se acepta que el tercer pilar se queda en Postgres, y para siempre?** Recomendación: **sí, y decirlo en voz alta**, porque hoy se está tratando como deuda pendiente de migrar. Unity Catalog es una base de datos; el nuestro también debe serlo. Lo que hay que quitar de ahí no es la gobernanza, son las **copias del catálogo**.
-2. **¿Se promueve a v3 aunque signifique subir pyiceberg?** El tope está en nuestro escritor, así que la decisión es de dependencias: subir `pyiceberg` dentro del rango `<1.0` y re-validar el writer completo (es el componente que escribe todo el dato de la plataforma). Recomendación: **medir primero (W·0), decidir después**. Coste si se hace: una re-validación completa del path de escritura.
-3. **¿Se sigue paginando por índice?** Es la decisión más grande y la que más conviene **no** tomar deprisa. Mientras `__row_index` exista, cada motor que escriba tiene que mantenerlo, y **hoy nada lo hace salvo pyiceberg**. Recomendación: tratarla como una línea de trabajo propia, con su propio entregable, y no colgarla de esta.
+1. **¿Se acepta que Index se queda en Postgres, y para siempre?** Recomendación: **sí, y decirlo en voz alta**. Ver [warehouse-index.md](warehouse-index.md) §8·1.
+2. **¿Se promueve a v3?** La decisión ya no es «subir pyiceberg»: es **(a)** preguntarle a Lakekeeper, que es quien acuña; **(b)** pinear pyiceberg y la extensión de DuckDB, que hoy flotan. Recomendación: **medir primero (W·0), decidir después** — y pinear en cualquier caso, independientemente de v3.
+3. **¿Se sigue paginando por índice?** La decisión más grande. Ahora con un dato nuevo: `__row_index` no es una columna, es **un protocolo distribuido de reserva de rangos**. Añadirlo a un motor nuevo cuesta ese protocolo. Recomendación: línea de trabajo propia, con su propio entregable.
 
 ---
 
 ## 7 · Lo que este encuadre resuelve solo
 
-Vale la pena verlo, porque es la señal de que la dirección es la correcta.
+Si `row_count` y la frescura se derivan del catálogo, **una escritura de DuckDB deja de necesitar que DuckDB reporte nada**. El problema de conformidad de [duckdb-conformance.md](duckdb-conformance.md) **se disuelve por sustracción**.
 
-Si `row_count` y la frescura se derivan del catálogo, **una escritura de DuckDB deja de necesitar que DuckDB reporte nada**. El problema de conformidad de [duckdb-conformance.md](duckdb-conformance.md) —el que nos ha ocupado tres iteraciones— **se disuelve por sustracción**, no añadiendo guardas. Y lo mismo valdrá para Karma cuando entre, sin volver a pagar la migración.
+> ⚠️ **Con una condición que el encuadre anterior daba por gratis: derivar exige que el motor MARQUE su commit.** `ratify` sale con `unverifiable` **sin escribir estado** si `metadata.attributable !== true`, y `junction.ts:462-469` abre la txn de DuckDB con `attributable: false` porque **el motor no puede marcar el snapshot**. Lo mismo con `upsert` de pyiceberg.
+>
+> Es decir: **para el motor que motivó todo el encuadre, derivar es imposible hoy.** El trabajo previo real no es partir el ledger — es que duck-server acepte y estampe `snapshot_properties`. Eso no invalida la tesis: la sustituye por un contrato mucho más barato y verificable. **Cada escritor deja de reportar cinco hechos y pasa a estampar uno: su `operation_id`, que ya tiene.**
 
-Lo que **no** se disuelve, y sigue necesitando trabajo propio: la tenencia server-side de duck-server, el hueco de `/columns`, y la exfiltración por el read path. Esos no son conformidad de formato: son seguridad, y viven en [duckdb-conformance.md](duckdb-conformance.md) §3.
+Lo que **no** se disuelve, y sigue necesitando trabajo propio: la tenencia server-side de duck-server, el hueco de `/columns`, y la exfiltración por el read path. No son conformidad de formato: son seguridad, y viven en [duckdb-conformance.md](duckdb-conformance.md) §3.
 
 ---
-*Cruza con: [junction.md](junction.md) (JOP y la puerta) · [duckdb-conformance.md](duckdb-conformance.md) (el síntoma) · [junction-write-spectrum.md](junction-write-spectrum.md) · [warehouse-as-narrow-waist.md](warehouse-as-narrow-waist.md).*
+*Cruza con: [warehouse-index.md](warehouse-index.md) (el pilar que se queda) · [junction.md](junction.md) (JOP y la puerta) · [duckdb-conformance.md](duckdb-conformance.md) (el síntoma) · [junction-write-spectrum.md](junction-write-spectrum.md) · [warehouse-as-narrow-waist.md](warehouse-as-narrow-waist.md).*

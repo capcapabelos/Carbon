@@ -155,8 +155,8 @@ gobernanza (tenancy, tier) viaja como **contexto de catálogo**, no como lógica
 ### (3) Engine Service — `karma-server`, reformado
 Stateless, escala horizontal (ya es así). Cambios respecto al de estrés: (a) resolver por
 **Catalog Binding (2)**, no por `MlRunnerResolver`; (b) **activar el pruning** — hoy pasa
-`index_fields` vacío (`NoIndex`) y reconstruye el sidecar con full-read por query; el índice
-zone-map/bloom (el diferenciador de Karma) debe entrar al path servido vía footer-stats
+`index_fields` vacío (`NoIndex`) y reconstruye el sidecar con full-read por query; **el índice
+de Karma** zone-map/bloom (su diferenciador) debe entrar al path servido vía footer-stats
 (`build_zonemap_from_stats`) o sidecars Puffin persistidos; (c) camino de upgrade del wire
 de JSON a **Arrow** (Flight SQL/ADBC, ppio 6). El contrato interno sigue siendo Substrait.
 

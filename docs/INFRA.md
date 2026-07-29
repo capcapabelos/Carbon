@@ -31,15 +31,18 @@ curl -sS https://heroic-victory-production-41dd.up.railway.app/health
 
 ## Topología (Railway = prod)
 
-| Servicio | Qué | Estado (2026-07-09) |
+| Servicio | Qué | Estado (act. 2026-07-29) |
 |---|---|---|
 | **ml-runner** | plano de datos Python (materialize/train/predict + tridente lakehouse) | vivo; `app.main:app`; catálogo **`type=rest` → Lakekeeper** |
 | **Lakekeeper** | catálogo Iceberg REST (`quay.io/lakekeeper/catalog:v0.13.0`) | vivo `heroic-victory-production-41dd…/catalog`; `/health`→200; warehouse `lakehouse` poblado (namespaces `datasets`/`bench`/`main.default`/`main.test`) |
 | **Postgres (lakekeeper)** | metastore propio de Lakekeeper | vivo (read_pool/write_pool ok) |
 | **Keycloak** | OIDC delante de Lakekeeper | vivo `charming-consideration-pro…` |
-| **karma-server** | motor SQL Rust (Karma) | vivo `karma-production-fbed…`; NO consume vended-creds aún (swap = implementación real, no un flip) |
+| **karma-server** | motor SQL Rust (Karma) | vivo `karma-production-fbed…`; **INERTE** (falta `KARMA_SQL_URL`); NO consume vended-creds aún |
+| **duck-server** | motor SQL/DML embebido (DuckDB + extensión `iceberg`) | vivo `duck-production-ef4a…`; **es quien sirve hoy el tráfico del SQL Editor** por la puerta (F4a) y ejecuta el DML gobernado (F4b, canary por dataset). ⚠️ Ni DuckDB ni su extensión están **pineados** |
 | **Postgres-wk_K**, **Redis** | soporte | vivos |
-| **Supabase** | control-plane (tabla `datasets`, `dataset_transactions`, RLS) | prod; sello D2+D6b aplicado aquí directo. **Sin tracker de migraciones → el schema vivo DERIVA de `supabase/migrations` y puede driftar**: léelo con `scripts/dataspaces/audit-migration-drift.ts`, no con los ficheros ([runbook](runbooks/controlplane-db-drift.md)) |
+| **Supabase** | **INDEX** — el pilar 3: gobernanza, linaje, metadata (ver abajo) | prod; sello D2+D6b aplicado aquí directo. **Sin tracker de migraciones → el schema vivo DERIVA de `supabase/migrations` y puede driftar**: léelo con `scripts/dataspaces/audit-migration-drift.ts`, no con los ficheros ([runbook](runbooks/controlplane-db-drift.md)) |
+
+**La puerta:** ningún servicio de arriba se alcanza directamente desde una superficie. **Junction** (`lib/compute/junction.ts`) es la puerta única y agnóstica de motor: resuelve identidad → puntero → modo → frescura → gobernanza, y **selecciona** qué motor ejecuta. Ver [architecture/junction.md](architecture/junction.md).
 
 ## ml-runner: el catálogo
 
@@ -69,14 +72,24 @@ desmantelar ese Postgres.
   tabla (`s3://lakehouse/warehouse/<ns>/ds_<uuid>/…`) → un cred R2 scoped a la
   tabla cubre ambos (validado en `writer.py:494`).
 
-## El tridente (cómo se sincroniza la data)
+## Los tres pilares (antes «el tridente»)
 
 ```
-FUENTE ──sync/ingest──▶ ml-runner ─┬─ BYTES (Parquet)      ──▶ R2  (s3://lakehouse/warehouse/…/data|metadata)
-                                    ├─ PUNTERO (metadata.json current, CAS) ──▶ LAKEKEEPER (su Postgres)
-                                    └─ (control-plane lo escribe la app Next.js/TS)
-app Next.js / workers ── METADATA (datasets: schema SSOT, tier, coordenada, row_count) ──▶ SUPABASE PG
+FUENTE ──sync/ingest──▶ ml-runner ─┬─ ① BYTES (Parquet)     ──▶ R2  (s3://lakehouse/warehouse/…/data|metadata)
+                                    └─ ② PUNTERO (metadata.json current, CAS) ──▶ LAKEKEEPER (su Postgres)
+
+app Next.js / workers ──────────────── ③ INDEX ─────────────────▶ SUPABASE PG
 ```
+
+**③ INDEX = el pilar de gobernanza** (nuestro Unity Catalog). Y dentro de él la distinción que **este diagrama antes ocultaba**, porque metía todo bajo «METADATA»:
+
+| Lo que es de Index (se queda) | Lo que es ANDAMIO (sale) |
+|---|---|
+| `schema` SSOT, `tier`, la coordenada `catalog.schema.name`, linaje, procedencia/dataspace, permisos, ontología, versiones de esquema, y la **intención** del ledger | `row_count`, `size_bytes`, `column_count`, `current_transaction_id`, `status`/`last_sync_at`, `iceberg_sync_log`, `iceberg_freshness()`, `lakehouse_*_flags` |
+
+La regla: **Index guarda lo que el catálogo no puede saber; lo que el catálogo sabe, se le pregunta.** Inventario completo en [architecture/warehouse-index.md](architecture/warehouse-index.md); el plan de retirada, en [architecture/warehouse-scaffolding-retirement.md](architecture/warehouse-scaffolding-retirement.md).
+
+⚠️ **`row_count` está hoy TRIPLICADO** (`datasets` + `dataset_transactions` + `iceberg_sync_log`) y lo estampan 28 sitios vivos. Es el ejemplo canónico de andamio: el catálogo ya lo tiene en el `total-records` del snapshot.
 
 Endpoints que disparan el tridente en el ml-runner: `POST /lakehouse/sync`
 (mirror), `/lakehouse/ingest` (native), `/lakehouse/table/{init,stage,commit}`

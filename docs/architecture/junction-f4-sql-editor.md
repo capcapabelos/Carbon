@@ -88,7 +88,7 @@ Hoy la route **rechaza toda escritura** en modo interno (`:1018`). Habilitar DML
 - **Verificación:** `scripts/duckdb/f4a-door-parity.ts` corre el MISMO SQL por las dos rutas y las compara con el comparador de F3 → **11/11 idénticas** + **5/5 rechazos** correctos, en vivo. tsc 0 · 16 tests de gobernanza + 144 de compute/warehouse/lakehouse.
 - **Dos fallos que cazó ese harness** (y por eso existe): `WITH … INSERT` se clasificaba como lectura (el verbo no está ni al inicio ni tras `;`) → el clasificador busca ahora a profundidad de paréntesis 0 y retira literales; y `unresolved-table` nunca disparaba porque el plan fallaba antes → `missingToken` se propaga, también desde dentro de una vista.
 
-**F4b · el WRITE path (BLOQUEADO — no empezar antes de cerrar el prerequisito)**
+**F4b · el WRITE path** — ✅ **HECHO (2026-07-29)**, ya no bloqueado. Se cableó DuckDB como 4º data-plane (`532bb52`, `0a40cdb`) con canary por dataset. La matriz de verbos se midió después (D·0, [duckdb-conformance.md](duckdb-conformance.md) §2.bis): sobre una tabla nativa DuckDB **sólo puede `DELETE` y `MERGE`** — `INSERT`/`UPDATE` los rehúsa la extensión por el SortOrder, y **esa protección es accidental, no nuestra**. El texto original de abajo queda como registro del prerequisito tal como se planteó:
 - Prerequisito duro: exportar/adelgazar `withNativeControlPlane` y cablear DuckDB como **4º data-plane** ([f4-governed-dml-approach.md](f4-governed-dml-approach.md) §2.3), para que un DML actualice `dataset_transactions`/`row_count`. Sin esto, **cualquier** escritura por la puerta produce deriva de frescura.
 - Empezar por CTAS/replace (idempotente); DML mutante con commit-uuid + read-back después.
 - Detrás de flag, canary por dataset.
@@ -101,7 +101,7 @@ Hoy la route **rechaza toda escritura** en modo interno (`:1018`). Habilitar DML
 
 1. ✅ **`information_schema` se QUEDA en el plano de metadata** (§1) — es una tabla virtual del catálogo, no del Warehouse; coherente con las ramas `DESCRIBE`/`SHOW`. **Acción derivada:** corregir la afirmación *"DuckDB = motor de lectura ÚNICO"* en `duckdbengine.md` y `sql-editor-duckdb-migration.md`, que hoy es inexacta.
 2. ✅ **`runQuery` RECHAZA la query cross-workspace** (§2.2) — si el `CatalogBinding` resuelve tablas de más de un workspace, error explícito. Es para lo que se diseñó la gobernanza POR TABLA. *Riesgo asumido: puede romper alguna query que hoy funciona por accidente; el error debe nombrar los workspaces implicados para que sea diagnosticable.*
-3. ✅ **Se entrega F4a sola** (read). F4b (write) espera al cableado de DuckDB como 4º data-plane de `withNativeControlPlane`.
+3. ✅ **Se entrega F4a sola** (read). *(Superado: F4b se cableó el 2026-07-29 — ver arriba.)*
 
 ⚠️ **Coordinación:** `app/api/sql-editor/execute/route.ts` tiene **WIP tuyo sin commitear** (derivación de tier en `CREATE VIEW`, ramas 3). F4a toca la rama 7 y el gate de `:1018` — no colisiona, pero hay que commitear o rebasar antes de editar el fichero.
 

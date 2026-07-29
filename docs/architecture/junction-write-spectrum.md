@@ -188,7 +188,7 @@ Mientras el brazo PG de la puerta era una pared, los dos significados coincidía
 
 - **Antes:** su inertidad era **prestada**. El registro lo documentaba así — *«defaultMode=pg (INERTE) → el sink resuelve al PG-sink que lanza (fail-loud)»*. La seguridad venía de una pared en otro componente.
 - **Ahora:** `defaultMode=pg` significa «escribe `dataset_rows`». La pared no está.
-- **Exposición real hoy: cero.** El puerto **no tiene consumidores** (ningún código resuelve ese writerId) y su camino real —`runQuery`— sigue rechazando todo DML con `write-not-enabled` (F4b). Ese, y no el brazo PG, es su guarda de verdad.
+- **Exposición real hoy: cero.** El puerto **no tiene consumidores** (ningún código resuelve ese writerId). ⚠️ **RANCIO (corregido 2026-07-29):** la segunda mitad de esta frase —«su camino real, `runQuery`, sigue rechazando todo DML con `write-not-enabled`»— **ya no es cierta**. F4b está cableado y desplegado (`532bb52`; `junction.ts:1209`): hoy `runQuery` sólo rechaza el DML cuyo dataset resuelve `sink ≠ iceberg`, así que **con el dataset flipeado a `iceberg_native` el DML EJECUTA**. La guarda real es el canary por dataset, no un rechazo global.
 - **Lo que sí quedó mal: el comentario del registro**, que afirmaba una propiedad de seguridad que había dejado de ser cierta. Corregido.
 
 Y su `pg` nunca fue una decisión: es el **valor por defecto del helper `writer()`**. Nadie eligió Postgres para el DML del SQL Editor — cuyo sentido entero es DuckDB engine-side sobre Iceberg. Al cablear F4b hay que fijarle el modo a propósito.
