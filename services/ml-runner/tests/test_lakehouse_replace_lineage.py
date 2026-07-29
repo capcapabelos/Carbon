@@ -58,9 +58,13 @@ class FakeSummary:
 
 
 class FakeSnapshot:
-    def __init__(self, snapshot_id: int, total_records: int, parent_snapshot_id=None, op_id=None):
+    def __init__(
+        self, snapshot_id: int, total_records: int, parent_snapshot_id=None, op_id=None,
+        sequence_number=None,
+    ):
         self.snapshot_id = snapshot_id
         self.parent_snapshot_id = parent_snapshot_id
+        self.sequence_number = snapshot_id if sequence_number is None else sequence_number
         self.timestamp_ms = 1_700_000_000_000 + snapshot_id
         self.summary = FakeSummary(total_records)
         if op_id is not None:
@@ -211,6 +215,29 @@ def test_operation_span_ratify_reads_the_last_and_compensate_the_first():
 
     assert writer.find_operation_snapshots(table, "txn-desconocida") == []
     assert writer.find_operation_snapshot(table, "txn-desconocida") is None
+
+
+def test_span_order_does_not_depend_on_the_array_the_catalog_returns():
+    """MEDIDO en vivo contra Lakekeeper (2026-07-29): ocho llamadas idénticas
+    devolvieron `metadata.snapshots` en DOS órdenes distintos. Con el tramo de dos
+    snapshots eso hacía que `ratify` informase a veces del vaciado
+    (`total-records=0`) como estado de una operación que había escrito 4 filas.
+    El orden se toma de `sequence_number`, nunca de la posición."""
+    emptied = FakeSnapshot(11, 0, parent_snapshot_id=10, op_id="txn-new", sequence_number=7)
+    published = FakeSnapshot(12, 4, parent_snapshot_id=11, op_id="txn-new", sequence_number=8)
+
+    # El catálogo devuelve el array AL REVÉS de la cronología real.
+    table = FakeTable(snapshots=[published, emptied])
+
+    span = writer.find_operation_snapshots(table, "txn-new")
+    assert [s.snapshot_id for s in span] == [11, 12]
+    # Lo que `ratify` publica es el alta, no el vaciado — pase lo que pase con el
+    # orden del array.
+    publicado = writer.find_operation_snapshot(table, "txn-new")
+    assert publicado.snapshot_id == 12
+    assert publicado.summary.additional_properties["total-records"] == "4"
+    # Y `compensate` llega al estado PREVIO, no al vacío intermedio.
+    assert span[0].parent_snapshot_id == 10
 
 
 # ── open_or_create_native_table ───────────────────────────────────────

@@ -34,9 +34,14 @@ export interface OperationStatus {
   timestampMs?: number | null;
   totalRecords?: string | null;
   addedRecords?: string | null;
-  /** Contexto de diagnóstico cuando NO se encontró: qué hay en su lugar. */
+  /** El snapshot actual de la tabla, y cuántos tiene. Se devuelven SIEMPRE (no
+   *  solo cuando no se encuentra la operación): son lo que permite ver desde
+   *  fuera si la tabla acumula historia o renace en cada write. */
   currentSnapshotId?: number | null;
   snapshotCount?: number;
+  /** Cuántos snapshots publicó ESTA operación: 1 el camino normal, 2 el
+   *  `replace` que conserva el linaje (vaciado + alta en un solo commit). */
+  operationSnapshotCount?: number;
 }
 
 /**
@@ -121,6 +126,7 @@ export async function getOperationStatus(
     addedRecords: b.added_records ?? null,
     currentSnapshotId: b.current_snapshot_id ?? null,
     snapshotCount: b.snapshot_count,
+    operationSnapshotCount: b.operation_snapshot_count,
   };
 }
 

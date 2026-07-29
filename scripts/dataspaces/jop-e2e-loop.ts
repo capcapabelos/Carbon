@@ -132,6 +132,9 @@ async function main(): Promise<void> {
     check(st1.snapshotCount! > st0.snapshotCount!,
       'la tabla ACUMULA snapshots en vez de renacer con uno',
       `${st0.snapshotCount} → ${st1.snapshotCount}`);
+    check(st1.operationSnapshotCount === 2,
+      'la operación publicó DOS snapshots (vaciado + alta) en un solo commit',
+      `${st1.operationSnapshotCount}`);
   } else {
     check(dry.outcome === 'no-prior-state',
       '⭐ no hay padre que fijar: el replace hizo drop+create', `outcome=${dry.outcome}`);

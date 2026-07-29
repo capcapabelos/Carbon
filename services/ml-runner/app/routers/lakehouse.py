@@ -510,7 +510,7 @@ async def post_lakehouse_operation_status(body: LakehouseOperationStatusRequest)
     from ..lakehouse.writer import (
         build_catalog,
         catalog_config_from_env,
-        find_operation_snapshot,
+        find_operation_snapshots,
         resolve_existing_identifier,
         native_table_identifier,
     )
@@ -531,9 +531,18 @@ async def post_lakehouse_operation_status(body: LakehouseOperationStatusRequest)
         }
 
     table = catalog.load_table(identifier)
-    snap = find_operation_snapshot(table, body.operation_id)
+    current = table.current_snapshot()
+    # `snapshot_count` se devuelve SIEMPRE, no solo cuando no se encuentra nada:
+    # es lo que permite comprobar desde fuera si la tabla ACUMULA historia o
+    # renace con un snapshet en cada write, y ocultarlo en el camino feliz
+    # obligaba a preguntar por una operación inexistente para averiguarlo.
+    snapshot_count = len(list(getattr(table.metadata, "snapshots", []) or []))
+
+    # El tramo, ORDENADO por sequence_number (la posición en el array no es
+    # fiable — ver find_operation_snapshots). El último es el estado publicado.
+    span = find_operation_snapshots(table, body.operation_id)
+    snap = span[-1] if span else None
     if snap is None:
-        current = table.current_snapshot()
         return {
             "landed": False,
             "table_exists": True,
@@ -541,7 +550,7 @@ async def post_lakehouse_operation_status(body: LakehouseOperationStatusRequest)
             "operation_id": body.operation_id,
             # Contexto para diagnosticar: qué HAY, ya que lo buscado no está.
             "current_snapshot_id": getattr(current, "snapshot_id", None),
-            "snapshot_count": len(list(getattr(table.metadata, "snapshots", []) or [])),
+            "snapshot_count": snapshot_count,
         }
 
     summary = getattr(snap, "summary", None)
@@ -561,6 +570,11 @@ async def post_lakehouse_operation_status(body: LakehouseOperationStatusRequest)
         "timestamp_ms": getattr(snap, "timestamp_ms", None),
         "total_records": _sum("total-records"),
         "added_records": _sum("added-records"),
+        "snapshot_count": snapshot_count,
+        "current_snapshot_id": getattr(current, "snapshot_id", None),
+        # Cuántos snapshots publicó ESTA operación: 1 el camino normal, 2 el
+        # `replace` que conserva el linaje (vaciado + alta en un solo commit).
+        "operation_snapshot_count": len(span),
     }
 
 

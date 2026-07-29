@@ -136,6 +136,28 @@ def _snapshot_operation_id(snap: Any) -> str | None:
         return getattr(summary, "additional_properties", {}).get(OPERATION_ID_PROP)
 
 
+def _snapshot_order_key(snap: Any) -> tuple[int, int, int]:
+    """Orden CRONOLÓGICO fiable de un snapshot.
+
+    `sequence_number` es la autoridad: Iceberg v2 lo obliga a ser estrictamente
+    monótono (rechaza un snapshot con secuencia menor que la última) y pyiceberg
+    lo avanza con cada snapshot **dentro de la misma transacción**, así que ordena
+    bien incluso los dos de un mismo commit. `timestamp_ms` y `snapshot_id` solo
+    desempatan en tablas v1, donde la secuencia puede no venir.
+    """
+    def _int(value: Any) -> int:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return 0
+
+    return (
+        _int(getattr(snap, "sequence_number", None)),
+        _int(getattr(snap, "timestamp_ms", None)),
+        _int(getattr(snap, "snapshot_id", None)),
+    )
+
+
 def find_operation_snapshots(table: Any, operation_id: str) -> list[Any]:
     """TODOS los snapshots que lleva esta operación, en orden CRONOLÓGICO.
 
@@ -146,9 +168,19 @@ def find_operation_snapshots(table: Any, operation_id: str) -> list[Any]:
     entero: `ratify` mira el ÚLTIMO (el estado que quedó publicado) y
     `compensate` el PRIMERO (para llegar al padre, que es el estado ANTERIOR a
     la operación — no el intermedio).
+
+    ⚠️ **Se ORDENA explícitamente; la posición en `metadata.snapshots` NO es
+    fiable.** Medido contra Lakekeeper (2026-07-29): ocho llamadas idénticas
+    devolvieron el array en dos órdenes distintos, así que "el último del array"
+    tanto podía ser el alta (`total-records=4`) como el vaciado
+    (`total-records=0`) — es decir, `ratify` podía informar de que una operación
+    aterrizó CERO filas habiendo escrito cuatro. La fragilidad ya existía en el
+    recorrido inverso anterior; solo era invisible mientras cada operación fuera
+    un único snapshot.
     """
     snapshots = list(getattr(table.metadata, "snapshots", None) or [])
-    return [s for s in snapshots if _snapshot_operation_id(s) == operation_id]
+    found = [s for s in snapshots if _snapshot_operation_id(s) == operation_id]
+    return sorted(found, key=_snapshot_order_key)
 
 
 def find_operation_snapshot(table: Any, operation_id: str) -> Any | None:
