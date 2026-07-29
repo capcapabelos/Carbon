@@ -170,4 +170,30 @@ La tercera es la que justifica el harness: ninguna prueba de paridad de filas ha
 3. Los modos y regímenes del §5, **cuando hagan falta y no antes**.
 
 ---
+
+## 10 · Efecto colateral: quitar la pared cambió qué significa `pg`
+
+Quitar el `throw` del brazo PG tuvo una consecuencia que no estaba en el plan y que conviene dejar escrita, porque afecta a cómo se lee todo el registro de puertos.
+
+**`pg` estaba haciendo dos trabajos a la vez:**
+
+| Significado | Ejemplo |
+|---|---|
+| «este escritor escribe Postgres **legítimamente**» | `ingest.stream`, `row.edit`, `dataset.manifest` — y `ingest.api` / `pipeline.output`, que tienen su propia implementación PG |
+| «este escritor está **apagado**» | `sql-editor.dml` |
+
+Mientras el brazo PG de la puerta era una pared, los dos significados coincidían: cualquiera de los dos acababa en un fallo en alto. **Al delegar, divergen.**
+
+### El caso concreto: `sql-editor.dml`
+
+- **Antes:** su inertidad era **prestada**. El registro lo documentaba así — *«defaultMode=pg (INERTE) → el sink resuelve al PG-sink que lanza (fail-loud)»*. La seguridad venía de una pared en otro componente.
+- **Ahora:** `defaultMode=pg` significa «escribe `dataset_rows`». La pared no está.
+- **Exposición real hoy: cero.** El puerto **no tiene consumidores** (ningún código resuelve ese writerId) y su camino real —`runQuery`— sigue rechazando todo DML con `write-not-enabled` (F4b). Ese, y no el brazo PG, es su guarda de verdad.
+- **Lo que sí quedó mal: el comentario del registro**, que afirmaba una propiedad de seguridad que había dejado de ser cierta. Corregido.
+
+Y su `pg` nunca fue una decisión: es el **valor por defecto del helper `writer()`**. Nadie eligió Postgres para el DML del SQL Editor — cuyo sentido entero es DuckDB engine-side sobre Iceberg. Al cablear F4b hay que fijarle el modo a propósito.
+
+> Regla que se saca: **una propiedad de seguridad que depende de que otro componente falle no es una guarda, es una coincidencia.** Si algo debe estar apagado, que lo declare.
+
+---
 *Cruza con: [junction-write-paradigm.md](junction-write-paradigm.md) (la foto medida) · [junction.md](junction.md) (una sola puerta) · [paso6-write-approach.md](paso6-write-approach.md).*
