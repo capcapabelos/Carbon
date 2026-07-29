@@ -1,8 +1,20 @@
 # El `replace` destructivo — recuperar el linaje de los datasets nativos
 
-> **Entregable (2026-07-28).** Cada escritura en modo `replace` **dropea la tabla Iceberg y crea una nueva**, destruyendo toda su historia de snapshots. `replace` es el modo de `sync.full`, `manual.table` e `ingest.api` — la mayoría de la escritura de Carbon. Consecuencia: **los datasets nativos no tienen time-travel, ni auditoría, ni compensación posible.**
+> **Entregable (2026-07-28) · implementado tras un canary (2026-07-29).** Cada escritura en modo `replace` **dropeaba la tabla Iceberg y creaba una nueva**, destruyendo toda su historia de snapshots. `replace` es el modo de `sync.full`, `manual.table` e `ingest.api` — la mayoría de la escritura de Carbon. Consecuencia: **los datasets nativos no tenían time-travel, ni auditoría, ni compensación posible.**
 >
-> No es una hipótesis: salió midiendo el bucle completo de JOP en vivo sobre `animal_events`.
+> No era una hipótesis: salió midiendo el bucle completo de JOP en vivo sobre `animal_events`.
+
+## Estado (2026-07-29)
+
+| Paso | Estado |
+|---|---|
+| **R·0** GATE de atomicidad | ✅ **cerrado en el eje pyiceberg** (§5). Falta la mitad de Lakekeeper: solo se mide en vivo |
+| **R·1** evolución de esquema en vez de drop | ✅ implementado |
+| **R·2** reemplazo preservando linaje | ✅ implementado, **inerte tras canary** |
+| **R·3** política de retención | ⛔ no empezado — **decisión del owner pendiente** (§7) |
+| **R·4** verificación en vivo | 🔓 el harness ya distingue los dos modos; **falta desplegar y flipear** |
+
+El canary es la env-var `LAKEHOUSE_REPLACE_PRESERVES_HISTORY` del servicio ml-runner. A `0` (por defecto) el comportamiento es el destructivo de siempre, byte por byte; a `1` se conserva el linaje. `GET /lakehouse/config` lo reporta, así que el modo real **se pregunta, no se supone**.
 
 ---
 
@@ -72,31 +84,57 @@ El manejo correcto no es *dropear siempre*, sino **evolucionar cuando se puede y
 
 ---
 
-## 5 · La incógnita que hay que cerrar ANTES de tocar nada
+## 5 · GATE R·0 — la incógnita, cerrada
 
-**Nuestro path real no usa `overwrite`: usa `add_files` sobre chunks Parquet** (init → stage → commit). Para preservar historia haría falta *borrar todo + `add_files`* **en una sola transacción**.
+**Nuestro path real no usa `overwrite`: usa `add_files` sobre chunks Parquet** (init → stage → commit). Para preservar historia hace falta *borrar todo + `add_files`* **en una sola transacción**. Si eso no fuera atómico, cambiaríamos un problema por otro peor.
 
-⚠️ **Hay que verificar que pyiceberg permite combinar un delete y un `add_files` dentro de la misma `Transaction`.** Si no lo permite, el commit dejaría de ser atómico — y cambiaríamos un problema por otro peor. Esto es un gate, no un detalle.
+**Verificado leyendo el fuente de pyiceberg 0.11.1** (la versión que `writer.py` ya documenta como probada; `requirements.txt` pinea un RANGO `>=0.8,<1.0`, así que ahora `GET /lakehouse/config` reporta la versión real del build en vez de dejarla a la suposición):
 
-Alternativa si no se puede: usar `overwrite(arrow_table)` en el path no-chunked (donde el dataset cabe en memoria) y dejar el chunked con drop hasta resolverlo — pero eso deja el linaje roto justo en las tablas grandes, que son las que más lo necesitan.
+1. `Transaction.delete()` y `Transaction.add_files()` **acumulan** sus updates en el mismo `_updates`; `commit_transaction()` emite **UN solo `_do_commit`** → **una sola llamada `commit_table` al catálogo** → **un solo CAS sobre `metadata.json`**. La atomicidad se conserva.
+2. Cada uno produce **su propio snapshot** (`DELETE` y `APPEND`): una operación pasa a ser un **tramo de dos**, no un punto. El encadenado es correcto porque `Transaction.table_metadata` se recalcula sobre los updates acumulados, así que el `add_files` tiene como padre al `delete`.
+3. **La prueba más fuerte es que ya corre en producción:** pyiceberg implementa `Transaction.overwrite` **exactamente así** —`self.delete(filtro)` seguido de un append en la misma transacción— y `write_snapshot` usa `table.overwrite()` contra este mismo Lakekeeper hoy. El mecanismo no es nuevo; lo nuevo es de dónde salen los ficheros.
+4. Sobre una tabla recién creada el `delete` no afecta a ningún fichero y **no produce snapshot** (`_DeleteFiles._commit` devuelve vacío), así que el primer write de un dataset sigue dejando **uno solo**.
+
+> **Lo que el gate NO cierra, y no se disimula:** que Lakekeeper acepte un `commit_table` con **dos** `add-snapshot` + dos `set-snapshot-ref`. La spec REST lo permite y `table.overwrite()` lo ejerce hoy, pero eso es inferencia, no medición. **Solo se cierra corriendo `jop-e2e-loop.ts` contra el runner desplegado con el canary a 1** (R·4).
+
+### El efecto colateral que habría roto `compensate` en silencio
+
+Al pasar una operación de **un** snapshot a **dos**, `compensate` seguía cogiendo `parent_snapshot_id` del snapshot publicado — que ahora es **el vaciado intermedio, la tabla vacía**. Habría fijado un tag sobre la nada y **parecido que funcionaba**. Corregido: `find_operation_snapshots()` devuelve el tramo completo, `ratify` lee el **último** (lo publicado) y `compensate` el **primero** (para llegar al padre = el estado real anterior).
+
+### Dos cosas más que arregla, y que no estaban en el plan
+
+- **Una ventana de pérdida de datos.** El fan-out hacía `init` (drop+create) → stage → commit en peticiones distintas. Si el stage o el commit fallaban, la tabla ya estaba dropeada y el dataset quedaba **vacío**. Ahora la tabla anterior sobrevive intacta hasta el commit atómico.
+- **El path fan-out era INATRIBUIBLE.** `writeIcebergNativeFanout` recibía el `operationId` del control-plane y lo descartaba, y `/lakehouse/commit` ni siquiera aceptaba el campo: ninguno de sus commits llevaba marca de procedencia, así que `ratify` no podía confirmar ni uno. Cableado de punta a punta.
 
 ---
 
-## 6 · Plan
+## 6 · Plan y qué se hizo
 
-- **R·0 · GATE — verificar la atomicidad.** Probar en un scratch de `main.test` si `Transaction` admite delete + `add_files` en un commit. **Sin esto verificado, no se avanza.**
-- **R·1 · Evolución de esquema en vez de drop.** En `open_or_create_native_table`: si el esquema difiere, intentar `update_schema().union_by_name()`; solo dropear si la evolución es imposible, y **registrarlo** (incidente, no `warn`).
-- **R·2 · Reemplazo preservando linaje.** Sustituir el drop+create por delete-all + `add_files` (o `overwrite`) según R·0.
-- **R·3 · Política de retención.** `expire_snapshots` programado + propiedades de tabla por defecto. Sin esto, R·2 se traduce en crecimiento ilimitado de almacenamiento.
-- **R·4 · Verificación.** Re-correr `jop-e2e-loop.ts`: tras el arreglo debe dar `would-pin`/`pinned` con `parentSnapshotId` = el snapshot anterior, y una segunda escritura debe dar `superseded` en vez de `nothing-to-compensate`. **Ese harness ya está escrito y hoy afirma el comportamiento destructivo — invertir sus aserciones ES la prueba del arreglo.**
+- **R·0 · GATE — verificar la atomicidad.** ✅ Cerrado en el eje pyiceberg (§5). La mitad de Lakekeeper solo se mide en vivo.
+- **R·1 · Evolución de esquema en vez de drop.** ✅ `open_or_create_native_table`: si el esquema difiere y el cambio es **aditivo** (`_schema_evolvable`: las columnas existentes son un prefijo de las nuevas), se aplica `update_schema().union_by_name()` —metadata-only— y la tabla se conserva. Solo un cambio realmente incompatible cae a la rama destructiva, y entonces se registra como **incidente** (`logger.error` con el delta de columnas), no como un `warn` que nadie lee.
+- **R·2 · Reemplazo preservando linaje.** ✅ `commit_add_files(replace=True)` publica **delete-all + `add_files` en una `Transaction`**. El vaciado viaja en el **commit**, no en el `init` — de ahí que se cierre la ventana de pérdida de datos. Se marcan **los dos** snapshots con el `operation_id`. `check_duplicate_files=False`: conservar la tabla haría que ese chequeo leyera **todos** sus manifests antes de cada full sync, y es innecesario porque cada chunk se nombra con `uuid4` bajo el `data/` de la propia tabla.
+- **R·3 · Política de retención.** ⛔ **Pendiente, y bloqueante para subir el canary de `main.test` a producción.** Sin `expire_snapshots`, conservar historia = crecimiento ilimitado en R2. Ver §7.1.
+- **R·4 · Verificación.** 🔓 `jop-e2e-loop.ts` **pregunta al runner en qué modo está** (`GET /lakehouse/config` → `replace_preserves_history`) y afirma lo que corresponda: en modo destructivo fija la realidad vieja, en modo linaje afirma las aserciones invertidas (`would-pin`/`pinned` con `parentSnapshotId` = el snapshot anterior; la 2ª escritura da `superseded` y la 1ª operación **sigue** con `landed:true`). Un harness que solo supiera una de las dos cosas mentiría la mitad del tiempo.
+
+### Cobertura en frío
+
+`services/ml-runner/tests/test_lakehouse_replace_lineage.py` (19 tests verdes con los de ingest) fija con dobles **la forma del commit** —una sola transacción, delete antes que add_files, marca en ambos, `check_duplicate_files=False`— y las cuatro decisiones de `open_or_create_native_table` (conserva / evoluciona / dropea solo si es incompatible / canary apagado = idéntico a antes). No necesita pyiceberg: la prueba semántica es R·4.
+
+⚠️ Al tocar estos tests salió que **la suite de ml-runner llevaba roja en `main`**: el hilo del `operation_id` (JOP) añadió un argumento a `commit_add_files` y 5 tests se quedaron con la firma vieja. No lo detectó nadie porque **no hay workflows de CI en el repo** — los tests de `services/` solo corren a mano. Arreglado; el hueco de CI, no.
 
 ---
 
 ## 7 · Decisiones para el owner
 
-1. **¿Retención por defecto?** Sugerencia: conservar por tiempo (p.ej. 7 días) **y** un mínimo de snapshots (p.ej. 5), lo que garantiza ventana de recuperación aunque el sync sea muy frecuente. Coste: almacenamiento en R2 proporcional a la rotación.
-2. **¿Qué hacer ante un cambio de esquema incompatible?** Sugerencia: **fallar loud** y exigir una acción explícita, en vez de dropear en silencio como hoy. Coste: un sync que hoy "se arregla solo" pasaría a requerir intervención — pero hoy se arregla destruyendo historia sin avisar.
-3. **¿Alcance?** ¿Se aplica a todos los datasets nativos o se empieza por un canary? Sugerencia: canary sobre `main.test`, con el harness de R·4 como gate.
+**Resueltas por el camino:**
+
+- *(3) Alcance* → **canary**, como se sugería: una env-var del ml-runner, apagada por defecto, con R·4 como gate.
+- *(2) Cambio de esquema incompatible* → **no se falla loud todavía**. Se eligió el escalón intermedio: evolucionar cuando se puede y, cuando no, dropear **registrándolo como incidente**. Fallar en seco convertiría un sync que hoy se auto-repara en una intervención manual, y eso merece decidirse con datos: el log del incidente dirá si ocurre alguna vez. Si aparece, el cambio a `raise` es de una línea.
+
+**Abiertas — hacen falta para pasar del canary a producción:**
+
+1. **¿Retención por defecto? (R·3)** Sugerencia: conservar por tiempo (p.ej. 7 días) **y** un mínimo de snapshots (p.ej. 5), lo que garantiza ventana de recuperación aunque el sync sea muy frecuente. Coste: almacenamiento en R2 proporcional a la rotación. **Sin esto, el canary no debe salir de `main.test`.**
+2. **¿Quién ejecuta `expire_snapshots`?** Hoy no existe ningún job de mantenimiento del lakehouse. O se añade al servicio "Carbon Jobs" de Railway, o se apoya en propiedades de tabla (`history.expire.max-snapshot-age-ms`, `min-snapshots-to-keep`) confiando en que quien compacte las respete — pero **nada las respeta hoy**, porque nadie compacta.
 
 ---
 *Entregable. Cruza con: [junction.md](junction.md) (JOP) · [junction-b1b2-control-plane-repair.md](junction-b1b2-control-plane-repair.md) · `scripts/dataspaces/jop-e2e-loop.ts` (la medición). Fuentes: [Spark DDL](https://iceberg.apache.org/docs/latest/spark-ddl/) · [apache/iceberg#2233](https://github.com/apache/iceberg/issues/2233) · [PyIceberg API](https://py.iceberg.apache.org/api/) · [Schema evolution](https://iceberg.apache.org/docs/latest/evolution/).*

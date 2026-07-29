@@ -331,7 +331,9 @@ async def init_native_table(
 ) -> InitResult:
     """Create the target table ONCE before fanning out (or load it for append).
 
-      - replace → drop any existing table + create fresh; start_offset 0.
+      - replace → load the existing table (its history is the dataset's lineage; el
+        vaciado lo publica el commit, en el mismo snapshot que los datos nuevos);
+        start_offset 0. Con el canary apagado, drop + create fresh como siempre.
       - append  → load existing (or create if absent); start_offset = current total.
 
     Returns the table location (so partitions can be told where to stage) and the base
@@ -405,19 +407,26 @@ async def commit_lakehouse_files(
     size_bytes: int,
     executor: Executor | None = None,
     operation_id: str | None = None,
+    replace: bool = False,
 ) -> SyncResult:
     """Register every partition's staged Parquet paths in ONE add_files snapshot.
 
     `expected_total` is the table's expected total-records AFTER this commit (start
     offset + all staged rows); commit_add_files fails loud on a mismatch (partial-write
-    defense). The table MUST already exist (init + stage ran first)."""
+    defense). The table MUST already exist (init + stage ran first).
+
+    `replace` vacía la tabla dentro del MISMO commit (el reemplazo que conserva el
+    linaje). Por defecto False —la opción no destructiva— porque el init y el commit
+    son peticiones distintas: si el coordinador no lo dice, no se borra nada. Un
+    desajuste no pasa desapercibido: el total-records del snapshot no cuadrará con
+    `expected_total` y el commit falla en alto."""
     offload = _make_offload(executor)
     identifier = native_table_identifier(namespace, dataset_id)
     catalog = await offload(lambda: build_catalog(catalog_config_from_env()))
     table = await offload(_load_existing_table, catalog, identifier)
     return await offload(
         commit_add_files, table, list(paths), dataset_id, identifier, expected_total, size_bytes,
-        operation_id
+        operation_id, replace
     )
 
 
@@ -439,7 +448,7 @@ async def run_lakehouse_ingest(
 
     `fields` is the resolved BUSINESS schema ([{name, type(iceberg), nullable}]); the
     reserved identity columns are prepended here (native_fields) and stamped per row.
-      - replace → full overwrite: fresh table + add_files (one snapshot).
+      - replace → full overwrite: delete-all + add_files en UNA transacción (un commit).
       - append  → add_files onto the existing table; __row_index continues monotonic.
       - upsert  → merge each chunk by `primary_key`; row_index non-canonical (PK is id).
 
@@ -504,5 +513,5 @@ async def run_lakehouse_ingest(
     expected_total = start_offset + total
     return await offload(
         commit_add_files, table, paths, dataset_id, identifier, expected_total, total_bytes,
-        operation_id
+        operation_id, write_mode == "replace"
     )

@@ -430,7 +430,7 @@ export async function writeIcebergNativeFanout(
   opts: NativeFanoutOptions,
 ): Promise<NativeWriteResult> {
   try {
-    return await withNativeControlPlane(opts, async (fields) => {
+    return await withNativeControlPlane(opts, async (fields, _primaryKey, operationId) => {
       const res = await runPartitionedSync(
         opts.source,
         {
@@ -441,6 +441,10 @@ export async function writeIcebergNativeFanout(
           tableName: opts.tableName,
           tableSchema: opts.tableSchema,
           writeMode: opts.writeMode ?? 'replace',
+          // El control-plane ya abrió la transacción del ledger; su id es la marca
+          // de procedencia. El path fan-out lo recibía y lo tiraba, así que sus
+          // commits eran INATRIBUIBLES: `ratify` no podía confirmar ninguno.
+          operationId,
           batchSize: opts.batchSize,
           concurrency: opts.concurrency,
         },

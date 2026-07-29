@@ -331,6 +331,13 @@ class LakehouseCommitRequest(BaseModel):
     # Expected table total-records AFTER this commit (start offset + all staged rows).
     expected_total: int
     size_bytes: int = 0
+    # Vaciar la tabla DENTRO de este mismo commit (el reemplazo que conserva el
+    # linaje). Por defecto False: el init y el commit son peticiones distintas, y
+    # si el coordinador no pide el borrado no se borra nada.
+    replace: bool = False
+    # La marca de procedencia del ledger (JOP). Sin ella este commit no es
+    # atribuible y `ratify` no puede confirmarlo.
+    operation_id: str | None = None
 
 
 @router.post(
@@ -341,8 +348,9 @@ class LakehouseCommitRequest(BaseModel):
 async def post_lakehouse_table_init(
     body: LakehouseInitRequest, request: Request
 ) -> LakehouseInitResponse:
-    """Create the iceberg-native table ONCE before fanning out. replace = drop+create
-    fresh; append = load existing. Returns the table location + base __row_index. The
+    """Create the iceberg-native table ONCE before fanning out. replace = conservar la
+    tabla (el vaciado viaja en el commit) o, con el canary apagado, drop+create fresh;
+    append = load existing. Returns the table location + base __row_index. The
     coordinator MUST call this exactly once before any /lakehouse/stage."""
     executor = getattr(request.app.state, "ingest_executor", None)
     fields = [c.model_dump() for c in body.columns]
@@ -429,6 +437,7 @@ async def post_lakehouse_commit(
         res = await commit_lakehouse_files(
             body.namespace, body.dataset_id, body.paths,
             body.expected_total, body.size_bytes, executor=executor,
+            operation_id=body.operation_id, replace=body.replace,
         )
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err)) from err
@@ -586,7 +595,7 @@ async def post_lakehouse_compensate(body: LakehouseCompensateRequest) -> dict:
     from ..lakehouse.writer import (
         build_catalog,
         catalog_config_from_env,
-        find_operation_snapshot,
+        find_operation_snapshots,
         resolve_existing_identifier,
         native_table_identifier,
     )
@@ -601,7 +610,13 @@ async def post_lakehouse_compensate(body: LakehouseCompensateRequest) -> dict:
         return {"outcome": "not-found", "identifier": identifier, "reason": "la tabla no existe en el catálogo"}
 
     table = catalog.load_table(identifier)
-    snap = find_operation_snapshot(table, body.operation_id)
+    # Una operación puede haber publicado MÁS DE UN snapshot: el `replace` que
+    # conserva el linaje vacía y añade dentro del mismo commit. `snap` (el último)
+    # es lo que quedó publicado; el estado ANTERIOR a la operación es el padre del
+    # PRIMERO — el padre del último sería la tabla vacía intermedia, y fijar eso
+    # parecería funcionar sin preservar nada.
+    span = find_operation_snapshots(table, body.operation_id)
+    snap = span[-1] if span else None
     if snap is None:
         # Nada que compensar: la operación no llegó a commitear (o no dejó marca).
         return {
@@ -625,17 +640,18 @@ async def post_lakehouse_compensate(body: LakehouseCompensateRequest) -> dict:
             ),
         }
 
-    parent_id = getattr(snap, "parent_snapshot_id", None)
+    parent_id = getattr(span[0], "parent_snapshot_id", None)
     if parent_id is None:
         # Sin padre = no hay estado anterior que fijar. DOS causas, y desde el
         # catálogo son indistinguibles:
         #   (a) la operación creó la tabla (el estado previo es la no-existencia);
-        #   (b) fue un `replace`, que en Carbon hace drop_table + create
+        #   (b) fue un `replace` con el canary APAGADO, que hace drop_table + create
         #       (writer.py:open_or_create_native_table) ⇒ la tabla nace con UN solo
         #       snapshot y SIN historia. Es el caso mayoritario: sync.full,
         #       manual.table e ingest.api escriben así.
         # En ambos, fijar es imposible. Para (b) además implica que estos datasets
-        # NO tienen time-travel: cada full sync borra el linaje.
+        # NO tienen time-travel: cada full sync borra el linaje. Ver
+        # docs/architecture/junction-replace-lineage.md.
         return {
             "outcome": "no-prior-state",
             "identifier": identifier,

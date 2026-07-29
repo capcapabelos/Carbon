@@ -42,6 +42,10 @@ export interface PartitionedSyncParams {
   tableName: string;
   tableSchema?: string;
   writeMode?: 'replace' | 'append';
+  /** El txnId del ledger (JOP), grabado DENTRO del commit Iceberg como marca de
+   *  procedencia. Sin él este fan-out no es atribuible y `ratify` no puede
+   *  confirmarlo — la respuesta honesta pasa a ser `unverifiable`. */
+  operationId?: string;
   /** Rows per source-cursor batch (SYNC_FETCH_BATCH_SIZE upstream). */
   batchSize: number;
   /** Max partitions staged at once (→ concurrent POSTs to the ml-runner). */
@@ -222,11 +226,16 @@ export async function runPartitionedSync(
   const totalRows = partitions.reduce((s, p) => s + p.rows, 0);
   const totalBytes = partitions.reduce((s, p) => s + p.sizeBytes, 0);
   const allPaths = partitions.flatMap((p) => p.paths);
+  //    `replace` viaja AQUÍ, no en el init: el vaciado de la tabla y el alta de los
+  //    ficheros nuevos son el mismo commit, así que la tabla anterior sobrevive
+  //    intacta si alguna partición falla al stagear.
   const commit = await commitLakehouseFiles(params.datasetId, {
     namespace: params.namespace,
     paths: allPaths,
     expectedTotal: init.startOffset + totalRows,
     sizeBytes: totalBytes,
+    replace: writeMode === 'replace',
+    operationId: params.operationId,
   });
 
   return { init, partitions, commit, totalRows, totalBytes };

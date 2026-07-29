@@ -45,7 +45,8 @@ export interface CommitFilesResult {
 
 export interface InitTableOptions {
   namespace?: string;
-  /** 'replace' = drop+create fresh (full_sync); 'append' = load existing. */
+  /** 'replace' = full overwrite (full_sync) — el vaciado viaja en el commit, no en el
+   *  init; 'append' = load existing. */
   writeMode?: 'replace' | 'append';
   signal?: AbortSignal;
   /** Test seam — inject a fetch. Defaults to the global fetch. */
@@ -68,6 +69,15 @@ export interface CommitFilesOptions {
   /** Expected table total-records AFTER this commit (start offset + all staged rows). */
   expectedTotal: number;
   sizeBytes?: number;
+  /**
+   * Empty the table INSIDE this same commit — el reemplazo que conserva el linaje.
+   * Debe reflejar el `writeMode` con que se hizo el init: `replace` → true. Por
+   * defecto false (la opción no destructiva).
+   */
+  replace?: boolean;
+  /** La marca de procedencia del ledger (JOP): el txnId. Sin ella el commit no es
+   *  atribuible y `ratify` no puede confirmarlo. */
+  operationId?: string;
   signal?: AbortSignal;
   /** Test seam — inject a fetch. Defaults to the global fetch. */
   fetchImpl?: RunnerFetch;
@@ -163,6 +173,8 @@ export async function commitLakehouseFiles(
       paths: opts.paths,
       expected_total: opts.expectedTotal,
       size_bytes: opts.sizeBytes ?? 0,
+      replace: opts.replace ?? false,
+      operation_id: opts.operationId ?? null,
     }),
     signal: opts.signal,
   });

@@ -121,27 +121,45 @@ def _op_props(operation_id: str | None) -> dict[str, str]:
     return {OPERATION_ID_PROP: operation_id} if operation_id else {}
 
 
+def _snapshot_operation_id(snap: Any) -> str | None:
+    """El `carbon.operation-id` grabado en el summary del snapshot, si lo lleva.
+
+    El summary de pyiceberg es un objeto tipo-mapping; se accede defensivamente
+    porque su forma exacta varía entre versiones menores.
+    """
+    summary = getattr(snap, "summary", None)
+    if summary is None:
+        return None
+    try:
+        return summary[OPERATION_ID_PROP]
+    except (KeyError, TypeError):
+        return getattr(summary, "additional_properties", {}).get(OPERATION_ID_PROP)
+
+
+def find_operation_snapshots(table: Any, operation_id: str) -> list[Any]:
+    """TODOS los snapshots que lleva esta operación, en orden CRONOLÓGICO.
+
+    Una operación no es siempre un snapshot. Un `replace` que conserva el linaje
+    (commit_add_files con replace=True) publica DOS —el vaciado y el alta de
+    ficheros— dentro de un ÚNICO commit atómico, así que su huella es un tramo,
+    no un punto. Quien pregunta "¿qué publicó esta operación?" necesita el tramo
+    entero: `ratify` mira el ÚLTIMO (el estado que quedó publicado) y
+    `compensate` el PRIMERO (para llegar al padre, que es el estado ANTERIOR a
+    la operación — no el intermedio).
+    """
+    snapshots = list(getattr(table.metadata, "snapshots", None) or [])
+    return [s for s in snapshots if _snapshot_operation_id(s) == operation_id]
+
+
 def find_operation_snapshot(table: Any, operation_id: str) -> Any | None:
-    """El snapshot que lleva ESTA operación, o None si no aterrizó.
+    """El snapshot en que quedó ESTA operación, o None si no aterrizó.
 
     Es la primitiva de `ratify`: responde con autoridad —leyendo el catálogo, no la
-    memoria del proceso— si una operación concreta llegó a commitear. Recorre en
-    orden inverso porque lo normal es preguntar por algo reciente.
+    memoria del proceso— si una operación concreta llegó a commitear. Devuelve el
+    ÚLTIMO de su tramo: el que refleja el estado publicado.
     """
-    snapshots = getattr(table.metadata, "snapshots", None) or []
-    for snap in reversed(list(snapshots)):
-        summary = getattr(snap, "summary", None)
-        if summary is None:
-            continue
-        # El summary de pyiceberg es un objeto tipo-mapping; se accede defensivamente
-        # porque su forma exacta varía entre versiones menores.
-        try:
-            value = summary[OPERATION_ID_PROP]
-        except (KeyError, TypeError):
-            value = getattr(summary, "additional_properties", {}).get(OPERATION_ID_PROP)
-        if value == operation_id:
-            return snap
-    return None
+    found = find_operation_snapshots(table, operation_id)
+    return found[-1] if found else None
 
 
 # ── Iceberg overwrite ─────────────────────────────────────────────────
@@ -290,6 +308,45 @@ def _schema_matches(table: Any, arrow_schema: pa.Schema) -> bool:
     except Exception:  # noqa: BLE001 — any read failure → treat as mismatch
         return False
     return existing == list(arrow_schema.names)
+
+
+def _schema_evolvable(table: Any, arrow_schema: pa.Schema) -> bool:
+    """True sii `union_by_name` POR SÍ SOLO puede convertir el esquema de la tabla
+    en el objetivo.
+
+    `union_by_name` solo AÑADE lo que falta (y ensancha tipos): nunca borra ni
+    reordena. Así que el esquema evolucionado iguala al objetivo exactamente
+    cuando las columnas existentes son un PREFIJO de las del objetivo — el caso
+    aditivo, que es el común. Cualquier otro (una columna eliminada, un reorden)
+    no es expresable como evolución metadata-only aquí.
+    """
+    try:
+        existing = list(table.schema().column_names)
+    except Exception:  # noqa: BLE001 — esquema ilegible → no evolucionable
+        return False
+    target = list(arrow_schema.names)
+    return len(existing) <= len(target) and target[: len(existing)] == existing
+
+
+# ── `replace` que CONSERVA el linaje ──────────────────────────────────
+# Históricamente `replace` hacía drop_table + create incondicional, y con ello
+# destruía toda la historia de snapshots de la tabla: sin time-travel, sin
+# auditoría, sin compensación posible, y con una ventana real de pérdida de datos
+# (init dropea la tabla y si el stage/commit falla el dataset queda VACÍO).
+#
+# El motivo del drop —«un cambio de esquema exige re-snapshot»— es falso en
+# Iceberg: la evolución de esquema es metadata-only. Ver
+# docs/architecture/junction-replace-lineage.md.
+#
+# Interruptor de canary: mientras esté a 0 el comportamiento es el destructivo de
+# siempre, byte por byte. A 1, `replace` conserva la tabla y publica el reemplazo
+# como delete-all + add_files en UNA transacción (un solo commit atómico).
+REPLACE_PRESERVES_HISTORY_ENV = "LAKEHOUSE_REPLACE_PRESERVES_HISTORY"
+
+
+def replace_preserves_history() -> bool:
+    """¿Conserva `replace` el linaje de la tabla? (canary, por defecto NO)."""
+    return os.environ.get(REPLACE_PRESERVES_HISTORY_ENV, "0") == "1"
 
 
 @_serialized
@@ -512,22 +569,59 @@ def open_or_create_native_table(
 ) -> tuple[Any, int]:
     """Resolve the target table for a chunked write and the starting __row_index.
 
-      - replace → drop any existing table and CREATE FRESH (full-overwrite semantics;
-        the add_files commit is then the fresh table's single snapshot). offset 0.
+      - replace → KEEP the existing table (its snapshot history is the dataset's
+        lineage) and let commit_add_files publish the replacement as delete-all +
+        add_files in ONE transaction. offset 0. Con el canary apagado
+        (replace_preserves_history() == False) sigue siendo drop + create fresh.
       - append  → load the existing table (or create if absent); __row_index continues
         from the current table total so it stays monotonic across writes.
       - upsert  → load the existing table (or create if absent); __row_index is
         non-canonical for keyed datasets (the PK is identity), so offset 0.
 
     A schema mismatch on append/upsert raises (a schema change must re-snapshot via a
-    replace), mirroring the single-shot writers.
+    replace), mirroring the single-shot writers. On replace it is resolved by
+    METADATA-ONLY evolution when the change is additive; solo un cambio de verdad
+    incompatible cae a la rama destructiva, y entonces se registra como incidente
+    —no como un `warn` que nadie lee— porque destruye historia.
     """
     _ensure_namespace(catalog, namespace)
     identifier = native_table_identifier(namespace, dataset_id)
 
     if write_mode == "replace":
-        if catalog.table_exists(identifier):
+        if not catalog.table_exists(identifier):
+            return _create_native_table(catalog, identifier, arrow_schema), 0
+        if not replace_preserves_history():
             catalog.drop_table(identifier)
+            return _create_native_table(catalog, identifier, arrow_schema), 0
+
+        table = catalog.load_table(identifier)
+        if _schema_matches(table, arrow_schema):
+            return table, 0
+
+        if _schema_evolvable(table, arrow_schema):
+            # Metadata-only: milisegundos sobre ids de columna estables, sin
+            # reescribir un solo fichero de datos, sea cual sea el tamaño.
+            with table.update_schema() as update:
+                update.union_by_name(arrow_schema)
+            table = catalog.load_table(identifier)
+            if _schema_matches(table, arrow_schema):
+                logger.info(
+                    "lakehouse replace: schema evolved in place (no history lost)",
+                    extra={"identifier": identifier, "dataset_id": dataset_id},
+                )
+                return table, 0
+
+        logger.error(
+            "lakehouse replace: INCOMPATIBLE schema change — dropping the table and "
+            "DESTROYING its snapshot history (no time-travel, no compensation)",
+            extra={
+                "identifier": identifier,
+                "dataset_id": dataset_id,
+                "existing_columns": list(table.schema().column_names),
+                "target_columns": list(arrow_schema.names),
+            },
+        )
+        catalog.drop_table(identifier)
         return _create_native_table(catalog, identifier, arrow_schema), 0
 
     if not catalog.table_exists(identifier):
@@ -567,6 +661,7 @@ def commit_add_files(
     expected_total: int,
     size_bytes: int,
     operation_id: str | None = None,
+    replace: bool = False,
 ) -> SyncResult:
     """Register all chunk Parquet files in ONE snapshot (table.add_files).
 
@@ -575,14 +670,46 @@ def commit_add_files(
     the table's name mapping. Column names match by construction (same arrow_schema
     used to create the table and to write the chunks).
 
+    Con `replace=True` la tabla NO llega vacía (open_or_create la conservó), así que
+    el reemplazo se publica como **delete-all + add_files dentro de UNA
+    `Transaction`**: dos snapshots, un único commit. La atomicidad no se pierde —
+    `Transaction` acumula los updates y emite un solo `commit_table`, es decir un
+    solo CAS sobre `metadata.json`. Es exactamente el mecanismo que `table.overwrite()`
+    ya usa en producción (pyiceberg implementa `overwrite` como delete + append en
+    una transacción), solo que tomando los ficheros ya staged en vez de un Arrow en
+    memoria.
+
     Partial-write defense: the snapshot's own total-records must equal expected_total
     (rows we streamed, offset-adjusted by the caller). A mismatch fails the publish so
     the caller retries — the native sink is fail-loud (no PG fallback).
     """
-    if paths:
-        # El `operation_id` va DENTRO de este commit: es lo que permitirá después
-        # preguntarle al catálogo "¿aterrizó la MÍA?" aunque el proceso muera aquí.
-        table.add_files(file_paths=paths, snapshot_properties=_op_props(operation_id))
+    # El `operation_id` va DENTRO de este commit: es lo que permitirá después
+    # preguntarle al catálogo "¿aterrizó la MÍA?" aunque el proceso muera aquí. Se
+    # marcan AMBOS snapshots del reemplazo porque los dos son huella de la misma
+    # operación; find_operation_snapshot devuelve el último (el publicado) y
+    # find_operation_snapshots el tramo entero.
+    props = _op_props(operation_id)
+
+    if replace:
+        from pyiceberg.expressions import AlwaysTrue
+
+        with table.transaction() as tx:
+            # Sobre una tabla recién creada esto no afecta a ningún fichero y
+            # pyiceberg NO produce snapshot (_DeleteFiles._commit devuelve vacío),
+            # así que el primer write de un dataset sigue dejando UNO solo.
+            tx.delete(delete_filter=AlwaysTrue(), snapshot_properties=props)
+            if paths:
+                # check_duplicate_files lee TODOS los manifests de la tabla para
+                # buscar colisiones. Con drop+create la tabla estaba vacía y era
+                # gratis; conservándola sería un escaneo completo antes de cada
+                # full sync. Es innecesario: cada chunk se escribe con un uuid4
+                # bajo el data/ de la propia tabla (write_parquet_chunk), así que
+                # una colisión de ruta no es posible.
+                tx.add_files(
+                    file_paths=paths, snapshot_properties=props, check_duplicate_files=False
+                )
+    elif paths:
+        table.add_files(file_paths=paths, snapshot_properties=props)
 
     snapshot = table.current_snapshot()
     if expected_total > 0 and snapshot is None:
@@ -839,9 +966,22 @@ def catalog_mode_report() -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             return None
 
+    try:
+        from importlib.metadata import version as _pkg_version
+
+        pyiceberg_version: str | None = _pkg_version("pyiceberg")
+    except Exception:  # noqa: BLE001 — nunca romper el reporte por esto
+        pyiceberg_version = None
+
     catalog_type = os.environ.get("LAKEHOUSE_CATALOG_TYPE", "rest").lower()
     report: dict[str, Any] = {
         "catalog_type": catalog_type,
+        # requirements.txt pinea un RANGO (>=0.8,<1.0), así que la versión real la
+        # decide el build. Las garantías del writer (snapshot_properties, delete +
+        # add_files en una Transaction) son específicas de versión: se mide, no se
+        # supone.
+        "pyiceberg_version": pyiceberg_version,
+        "replace_preserves_history": replace_preserves_history(),
         "warehouse": os.environ.get("LAKEHOUSE_WAREHOUSE"),
         "namespace": os.environ.get("LAKEHOUSE_NAMESPACE"),
         "legacy_namespace_fallback": os.environ.get("LAKEHOUSE_LEGACY_NAMESPACE_FALLBACK"),

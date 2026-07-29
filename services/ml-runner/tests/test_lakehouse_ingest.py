@@ -55,12 +55,17 @@ def _capture_addfiles_path(monkeypatch):
         chunks.append(arrow_chunk)
         return (f"s3://wh/data/{len(chunks)}.parquet", arrow_chunk.nbytes)
 
-    def fake_commit(table, paths, dataset_id, identifier, expected_total, size_bytes):
+    def fake_commit(
+        table, paths, dataset_id, identifier, expected_total, size_bytes,
+        operation_id=None, replace=False,
+    ):
         committed.update(
             paths=list(paths),
             expected_total=expected_total,
             identifier=identifier,
             size_bytes=size_bytes,
+            operation_id=operation_id,
+            replace=replace,
         )
         return SyncResult(
             dataset_id=dataset_id,
@@ -106,6 +111,9 @@ async def test_ingest_replace_chunks_and_stamps_contiguous_row_index(monkeypatch
     assert committed["identifier"] == "datasets.ds_d1"
     assert result.rows == 5
     assert opened["write_mode"] == "replace"
+    # El vaciado viaja EN el commit (mismo snapshot que los datos), no en el init:
+    # así la tabla anterior sobrevive intacta si el streaming falla a medias.
+    assert committed["replace"] is True
 
 
 async def test_ingest_replace_pipelined_flushes_preserve_all_rows(monkeypatch):
@@ -150,6 +158,8 @@ async def test_ingest_append_continues_row_index_from_offset(monkeypatch):
     assert chunks[0].column("__row_index").to_pylist() == [100, 101, 102]
     assert committed["expected_total"] == 103  # offset + streamed
     assert opened["write_mode"] == "append"
+    # append NUNCA vacía: el commit no lleva la marca destructiva.
+    assert committed["replace"] is False
 
 
 async def test_ingest_empty_replace_commits_zero_rows(monkeypatch):
@@ -166,6 +176,9 @@ async def test_ingest_empty_replace_commits_zero_rows(monkeypatch):
     assert committed["paths"] == []  # commit called with no files
     assert committed["expected_total"] == 0
     assert result.rows == 0
+    # Un replace a CERO filas sigue siendo un vaciado: el commit tiene que pedirlo,
+    # o la tabla se quedaría con los datos viejos.
+    assert committed["replace"] is True
 
 
 async def test_ingest_upsert_merges_each_chunk_by_pk_with_deterministic_ids(monkeypatch):
@@ -258,9 +271,13 @@ async def test_fanout_init_stage_commit_single_snapshot(monkeypatch):
         chunks.append(arrow_chunk)
         return (f"s3://wh/datasets/ds_d1/data/{len(chunks)}.parquet", arrow_chunk.nbytes)
 
-    def fake_commit(table, paths, dataset_id, identifier, expected_total, size_bytes):
+    def fake_commit(
+        table, paths, dataset_id, identifier, expected_total, size_bytes,
+        operation_id=None, replace=False,
+    ):
         committed.update(
-            paths=list(paths), expected_total=expected_total, identifier=identifier
+            paths=list(paths), expected_total=expected_total, identifier=identifier,
+            operation_id=operation_id, replace=replace,
         )
         return SyncResult(
             dataset_id=dataset_id,
