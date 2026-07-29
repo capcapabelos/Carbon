@@ -165,7 +165,26 @@ Sólo **uno** de los huecos es un límite del motor. Los demás son nuestros.
 
 ---
 
-## 5 · Plan por fases
+## 5 · Plan por fases — ESTADO (act. 2026-07-29, tarde)
+
+| Paso | Estado |
+|---|---|
+| **D·0** GATE, medir el `INSERT` | ✅ hecho (§2.bis) |
+| **D·1** cerrar `/columns` (H4) | ✅ **hecho** (`8fa079c`) — y de paso `ensure_namespace`, que tenía el mismo agujero |
+| **D·2** restringir verbos en la puerta (H1/H2) | ✅ **hecho** (`e241e86`) — sólo `DELETE` y `MERGE`; motivo tipado `verb-not-allowed` |
+| **D·3** cerrar el read path (H5) | ✅ **hecho** (`989efdb`) — `scanTableRefs` + lista blanca de funciones de tabla |
+| **D·4** guarda de la ventana delta (H6) | ✅ **hecho** (`e241e86`) — ⚠️ **NO como decía este doc**: ver abajo |
+| **H7** `has_identity` literal | 🔓 abierto (medio) |
+| **H8** layout y compactación | 🔓 abierto (medio) |
+| `duck_require_write_target = True` | 🔓 abierto — es una env-var; la ruta gobernada ya manda siempre el destino |
+
+> **⚠️ La «guarda barata» de D·4 que este documento proponía era INCORRECTA.** Decía *«excluir de la ventana las txns con `metadata->>'sink' = 'iceberg_native'`»*. Excluirlas no arregla nada: una ventana **vacía** también pasa el gate (`every` sobre `[]` es `true`) y el delta seguiría anexando 0 filas y avanzando el watermark. Lo correcto es **descalificar** la ventana que las contiene → rebuild completo. Degradar a rebuild es recuperable; perder filas no.
+>
+> **Y un detalle que costaría media hora redescubrir:** la señal NO se puede leer de `dataset_transactions_all` — **la vista no expone `metadata`**, y de las tres tablas del ledger sólo `dataset_transactions` la tiene.
+
+**Sobre H5, con precisión:** lo que se cerró es la **visión** de la puerta, que era el hueco real — la política ya era deny-by-default. La SECRET de R2 **sigue sin `SCOPE` por defecto**: se añadió la perilla (`DUCK_S3_SCOPE`) y el aviso en el arranque, pero activarla exige confirmar el bucket real contra el runtime, no contra el repo.
+
+### El plan original, para referencia
 
 - **D·0 · GATE — medir qué hace de verdad un `INSERT`.** ✅ **HECHO** (§2.bis). `INSERT` y `UPDATE` son inalcanzables; `DELETE` y `MERGE` pasan; el canary sigue puesto. El estado se restauró.
 - **D·1 · Cerrar `/columns`** (H4). Validar el FQN contra un patrón y rechazar `;`. Es la única de la lista que no depende de ninguna decisión.

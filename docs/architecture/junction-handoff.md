@@ -148,11 +148,22 @@ Docs: [junction.md](junction.md) (qué/por qué) · [junction-execution-map.md](
 
 ## 8 · Cómo continuar — el siguiente trabajo
 
-### ⭐ Prioridad 1 · Los dos huecos de SEGURIDAD del SQL Editor
-**No dependen de ningún canary y son alcanzables hoy por cualquier usuario del editor.** Entregable: [duckdb-conformance.md](duckdb-conformance.md) §3.
+### ✅ El SQL Editor — los cuatro huecos, cerrados (2026-07-29)
+Entregable con el marcador por pasos: [duckdb-conformance.md](duckdb-conformance.md) §5.
 
-- **H5 · exfiltración por el READ path.** Tres hechos que se componen: la SECRET de R2 se crea **sin cláusula `SCOPE`** (alcanza todo `s3://`), el clasificador considera `read_parquet('s3://…')` una lectura, y `extractTableNames` **no ve nada tras una coma** — así que la puerta valida la tenencia de la única tabla que ve y firma. *Inferido de código leído extremo a extremo y verificado por partes en DuckDB local; **no ejecutado contra el duck-server desplegado**.*
-- **H4 · `/columns` interpola SQL sin guarda** (`duck.py:516`, f-string ejecutable con el FQN crudo del body). El guard de `;` existe **sólo** en `/query`. Verificado empíricamente contra DuckDB 1.5.4: un multi-statement se acepta.
+| Hueco | Commit | Qué era |
+|---|---|---|
+| **H4** `/columns` sin guarda | `8fa079c` | f-string ejecutable con el FQN crudo del body, sobre la conexión que tiene Lakekeeper y las creds R2. `ensure_namespace` tenía el mismo agujero |
+| **H5** exfiltración por el read path | `989efdb` | `extractTableNames` no veía nada tras una coma ⇒ `read_parquet('s3://…')` no entraba en `baseTables` y la tenencia no lo miraba |
+| **H6** ventana delta | `e241e86` | pérdida **silenciosa y permanente** de filas: JOIN vacío, 0 anexadas, watermark avanzado, build en `success` |
+| **D·2** verbos en la puerta | `e241e86` | sólo `DELETE` y `MERGE` — los que preservan identidad de fila |
+
+**Tres cosas que conviene no re-descubrir:**
+- **La «guarda barata» que el informe proponía para H6 era incorrecta.** Excluir las txns nativas de la ventana no arregla nada: una ventana vacía también pasa el gate. Hay que **descalificarla**.
+- **`dataset_transactions_all` no expone `metadata`** — de las tres tablas del ledger, sólo `dataset_transactions` la tiene.
+- **La SECRET de R2 sigue sin `SCOPE`.** Se añadió la perilla (`DUCK_S3_SCOPE`) y el aviso al arrancar; activarla exige confirmar el bucket contra el runtime. La defensa que **no** depende de ella es la de la puerta.
+
+**Lo que queda del editor:** H7 (`has_identity` literal) · H8 (layout y compactación, sin compactador en todo el repo) · `duck_require_write_target=True` (una env-var).
 
 ### Prioridad 2 · El `replace`: cerrado salvo el espacio
 **Entregable con el estado por pasos: [junction-replace-lineage.md](junction-replace-lineage.md).** R·0→R·4 están **cerrados y medidos en vivo**; lo único abierto es que **expirar no libera almacenamiento** (§7.1 del entregable).
