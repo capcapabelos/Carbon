@@ -44,6 +44,17 @@ class Settings(BaseSettings):
     lakehouse_s3_access_key_id: str = Field(...)
     lakehouse_s3_secret_access_key: str = Field(...)
     lakehouse_s3_region: str = "auto"
+    # H5 · SCOPE de la SECRET de R2. Sin él la credencial alcanza TODO `s3://`, así
+    # que una función de tabla (`read_parquet('s3://ajeno/…')`) leería cualquier
+    # bucket con la llave compartida. Con él, DuckDB no le asigna credencial a nada
+    # fuera del prefijo → la lectura foránea falla por falta de credencial.
+    #
+    # DEFAULT None (comportamiento de hoy) A PROPÓSITO: acertar el prefijo mal deja
+    # el servicio sin poder leer NADA, y el bucket real es un hecho del runtime, no
+    # del repo. Se activa con una env-var tras confirmarlo (típicamente
+    # `s3://lakehouse`). La defensa que NO depende de esto es la de la puerta, que
+    # rechaza las funciones de tabla antes de llegar aquí.
+    duck_s3_scope: str | None = None
 
     # ── Motor ───────────────────────────────────────────────────
     catalog_alias: str = "lake"          # cómo se llama el catálogo adjunto en SQL

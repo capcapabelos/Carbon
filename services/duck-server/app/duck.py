@@ -506,9 +506,18 @@ def build_engine(settings: Settings) -> "DuckEngine":
         f"SECRET {_lit(settings.lakehouse_s3_secret_access_key)},"
         f"ENDPOINT {_lit(_s3_host(settings.lakehouse_s3_endpoint))},"
         f"REGION {_lit(settings.lakehouse_s3_region)},"
-        "URL_STYLE 'path',"
+        + (f"SCOPE {_lit(settings.duck_s3_scope)}," if settings.duck_s3_scope else "")
+        + "URL_STYLE 'path',"
         "USE_SSL true)"
     )
+    if settings.duck_s3_scope:
+        logger.info("r2 secret SCOPED to %s", settings.duck_s3_scope)
+    else:
+        logger.warning(
+            "r2 secret SIN SCOPE — alcanza todo s3:// (H5). La defensa activa es el "
+            "rechazo de funciones de tabla en la puerta; fija DUCK_S3_SCOPE para la "
+            "defensa en profundidad."
+        )
     con.execute(
         f"ATTACH {_lit(settings.lakehouse_rest_warehouse)} AS {alias} ("
         "TYPE ICEBERG,"

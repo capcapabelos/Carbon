@@ -18,7 +18,7 @@
 
 import { datasetFqn } from './fqn';
 import { replaceTableToken } from './pre-qualify';
-import { extractTableNames, extractCteNames, rewriteDottedFromRefs } from './sql-parse';
+import { extractCteNames, rewriteDottedFromRefs, scanTableRefs, ALLOWED_TABLE_FUNCTIONS } from './sql-parse';
 import type { SchemaColumn } from '../../types/iceberg-decode';
 
 /** Alias del catálogo Iceberg adjunto en duck-server. */
@@ -129,7 +129,18 @@ export function buildDuckReadPlan(
   ): { sql?: string; error?: string; missingToken?: string } => {
     const collapsed = rewriteDottedFromRefs(fragment);
     const innerCtes = extractCteNames(collapsed);
-    const tokens = extractTableNames(collapsed).filter(t => !innerCtes.has(t.toLowerCase()));
+    const scan = scanTableRefs(collapsed);
+    // H5 · una FUNCIÓN DE TABLA en posición de tabla no es una tabla del Warehouse,
+    // así que la tenencia no la cubre: `read_parquet('s3://…')` leería el object
+    // store con la llave compartida por una query que la puerta daba por buena.
+    // Lista blanca (generadores puros) — todo lo demás se niega sin enumerarlo.
+    const prohibida = scan.functions.find(f => !ALLOWED_TABLE_FUNCTIONS.has(f.toLowerCase()));
+    if (prohibida) {
+      return {
+        error: `Table function "${prohibida}()" is not allowed here — the SQL Editor reads the Warehouse, not the object store.`,
+      };
+    }
+    const tokens = scan.names.filter(t => !innerCtes.has(t.toLowerCase()));
     let out = collapsed;
     for (const token of tokens) {
       const entry = catalog.get(token.toLowerCase());

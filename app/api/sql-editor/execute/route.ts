@@ -43,7 +43,7 @@ import { datasetCoordinate } from '@/lib/warehouse/qualified-name';
 import { tierFromName, tierOrNull, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
 import { datasetFqn, datasetTableName } from '@/lib/warehouse/query/fqn';
 import { duckColumns } from '@/lib/warehouse/query/metadata-client';
-import { extractTableNames, extractCteNames, rewriteDottedFromRefs, extractDmlTarget } from '@/lib/warehouse/query/sql-parse';
+import { extractCteNames, rewriteDottedFromRefs, extractDmlTarget, scanTableRefs, ALLOWED_TABLE_FUNCTIONS } from '@/lib/warehouse/query/sql-parse';
 // El path de MOTOR va por la puerta (Junction · F4a). El resolutor de catálogo ya
 // no vive aquí: lo posee `lib/warehouse/query/catalog` y lo comparten esta route
 // (ramas de catálogo) y `runQuery` (rama de motor) — una sola definición.
@@ -342,7 +342,16 @@ async function handleCreateView(
   const catalog = await buildWarehouseCatalog(userId);
   const scanned = rewriteDottedFromRefs(body);
   const cteNames = extractCteNames(scanned);
-  const refs = extractTableNames(scanned).filter(t => !cteNames.has(t.toLowerCase()));
+  // H5 · el cuerpo de la vista se persiste VERBATIM, así que lo que no se vea aquí
+  // se ejecuta después cada vez que alguien consulte la vista. `buildDuckReadPlan`
+  // ya lo rechazaría al expandirla, pero fallar en la CREACIÓN da el motivo en el
+  // sitio correcto en vez de convertir la vista en una trampa que revienta al leer.
+  const viewScan = scanTableRefs(scanned);
+  const fnProhibida = viewScan.functions.find(f => !ALLOWED_TABLE_FUNCTIONS.has(f.toLowerCase()));
+  if (fnProhibida) {
+    return { success: false, error: `Table function "${fnProhibida}()" is not allowed in a view — the Warehouse is the only source.` };
+  }
+  const refs = viewScan.names.filter(t => !cteNames.has(t.toLowerCase()));
   if (refs.length === 0) {
     return { success: false, error: 'A view must reference at least one Warehouse table or view.' };
   }
@@ -1008,7 +1017,10 @@ export async function POST(request: NextRequest) {
     if (referencesInfoSchema(selectBody)) {
       const q = rewriteInfoSchemaRefs(selectBody);
       const isCtes = extractCteNames(q);
-      const others = extractTableNames(q).filter(t => {
+      // Se usa el escáner (no el extractor ciego): un `information_schema.columns,
+      // otra_tabla` tiene que caer en este rechazo explícito y no en un error crudo
+      // de Postgres aguas abajo.
+      const others = scanTableRefs(q).names.filter(t => {
         const low = t.toLowerCase();
         return !isCtes.has(low) && low !== 'information_schema.columns';
       });

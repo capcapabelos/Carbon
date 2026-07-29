@@ -65,7 +65,6 @@ import {
 import { buildWarehouseCatalog, resolveCatalogRef } from '@/lib/warehouse/query/catalog';
 import { buildDuckReadPlan, duckExplainPrefix } from '@/lib/warehouse/query/duck-plan';
 import {
-  extractTableNames,
   extractCteNames,
   rewriteDottedFromRefs,
   extractExplainPrefix,

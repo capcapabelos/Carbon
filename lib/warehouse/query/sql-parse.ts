@@ -67,6 +67,184 @@ export function extractCteNames(sql: string): Set<string> {
   return names;
 }
 
+// ── H5 · Lo que ocupa una POSICIÓN DE TABLA y no es una tabla ─────────────────
+//
+// `extractTableNames` sólo mira tras `FROM`/`JOIN`, así que en
+// `FROM ventas, read_parquet('s3://…')` extraía únicamente `ventas`: el segundo
+// item no entraba en `plan.baseTables` y la validación de tenencia de la puerta no
+// lo miraba nunca. Con la SECRET de R2 sin `SCOPE`, eso era leer el object store
+// con la llave compartida a través de una query que la puerta daba por buena.
+//
+// La puerta YA rechaza todo token que VE y no resuelve (`duck-plan.ts:136`). El
+// hueco no era la política, era la VISIÓN. Esto la completa: recorre las listas de
+// tablas de verdad —incluidos los items tras coma— y separa lo que es un nombre de
+// lo que es una llamada a función de tabla, para que la puerta pueda negarla.
+
+/** Neutraliza literales de cadena y comentarios conservando las posiciones, para
+ *  que un `FROM` dentro de `'…'` o de `-- …` no cuente como cláusula. */
+function maskNoise(sql: string): string {
+  let out = '';
+  let i = 0;
+  const n = sql.length;
+  while (i < n) {
+    const ch = sql[i];
+    if (ch === "'") {
+      out += ' '; i++;
+      while (i < n) {
+        if (sql[i] === "'" && sql[i + 1] === "'") { out += '  '; i += 2; continue; }
+        if (sql[i] === "'") { out += ' '; i++; break; }
+        out += ' '; i++;
+      }
+      continue;
+    }
+    if (ch === '-' && sql[i + 1] === '-') {
+      while (i < n && sql[i] !== '\n') { out += ' '; i++; }
+      continue;
+    }
+    if (ch === '/' && sql[i + 1] === '*') {
+      out += '  '; i += 2;
+      while (i < n && !(sql[i] === '*' && sql[i + 1] === '/')) { out += ' '; i++; }
+      if (i < n) { out += '  '; i += 2; }
+      continue;
+    }
+    out += ch; i++;
+  }
+  return out;
+}
+
+/** Palabras que CIERRAN una lista de tablas (lo que venga después ya no está en
+ *  posición de tabla). `ON`/`USING` cierran el item pero no la lista de JOINs — da
+ *  igual, porque un `JOIN` posterior la reabre. */
+const CLAUSE_ENDERS = new Set([
+  'WHERE', 'GROUP', 'HAVING', 'ORDER', 'LIMIT', 'OFFSET', 'UNION', 'INTERSECT',
+  'EXCEPT', 'ON', 'USING', 'WINDOW', 'QUALIFY', 'RETURNING', 'SET', 'VALUES',
+  'SELECT', 'INTO', 'FETCH', 'DISTRIBUTE', 'CLUSTER', 'SORT', 'TABLESAMPLE',
+]);
+
+/** Modificadores que pueden preceder al nombre dentro de un item de la lista. */
+const ITEM_LEAD = new Set(['LATERAL', 'ONLY', 'UNNEST']);
+
+/**
+ * Las ÚNICAS funciones de tabla admitidas en el SQL Editor. Lista BLANCA a
+ * propósito: son generadores puros, sin acceso al sistema de ficheros ni al
+ * catálogo. Todo lo demás —`read_parquet`, `read_csv`, `glob`, `duckdb_tables`,
+ * `iceberg_scan`, y cualquiera que salga en una versión futura de DuckDB— se
+ * rechaza sin tener que enumerarlo.
+ */
+export const ALLOWED_TABLE_FUNCTIONS = new Set(['generate_series', 'range', 'unnest', 'repeat']);
+
+export interface TableRefScan {
+  /** Nombres en posición de tabla, incluidos los que van tras una coma. */
+  names: string[];
+  /** Llamadas a FUNCIÓN DE TABLA en posición de tabla (`read_parquet(…)`,
+   *  `duckdb_tables()`, `glob(…)`, …). Es el vector de H5: la puerta las rechaza. */
+  functions: string[];
+}
+
+/**
+ * Recorre el SQL y devuelve TODO lo que ocupa una posición de tabla.
+ *
+ * No es un parser de SQL y no pretende serlo: es un reconocedor de la POSICIÓN.
+ * Ante la duda añade el token a `names` —donde la puerta ya lo rechaza si no
+ * resuelve en el catálogo del principal— en vez de callárselo, que era el fallo.
+ */
+export function scanTableRefs(sql: string): TableRefScan {
+  const s = maskNoise(sql);
+  const names: string[] = [];
+  const functions: string[] = [];
+  const n = s.length;
+
+  let depth = 0;
+  let listDepth = -1;   // profundidad de la lista de tablas abierta (-1 = ninguna)
+  let expectItem = false;
+  let i = 0;
+
+  const skipSpace = (j: number) => { while (j < n && /\s/.test(s[j])) j++; return j; };
+
+  while (i < n) {
+    const ch = s[i];
+
+    if (ch === '(') {
+      depth++; i++;
+      // `(` en posición de item = subconsulta o join anidado: su propio FROM se ve
+      // al seguir recorriendo. El item queda consumido.
+      expectItem = false;
+      continue;
+    }
+    if (ch === ')') {
+      depth--; i++;
+      if (listDepth > depth) { listDepth = -1; expectItem = false; }
+      continue;
+    }
+    if (ch === ',') {
+      i++;
+      if (listDepth === depth) expectItem = true;   // otro item de la MISMA lista
+      continue;
+    }
+    if (ch === '"') {                                // identificador citado
+      let j = i + 1, buf = '';
+      while (j < n) {
+        if (s[j] === '"' && s[j + 1] === '"') { buf += '"'; j += 2; continue; }
+        if (s[j] === '"') { j++; break; }
+        buf += s[j]; j++;
+      }
+      if (expectItem && buf) { names.push(buf); expectItem = false; }
+      i = j;
+      continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      let j = i;
+      while (j < n && /[\w$]/.test(s[j])) j++;
+      const word = s.slice(i, j);
+      const upper = word.toUpperCase();
+      i = j;
+
+      if (upper === 'FROM' || upper === 'JOIN') {
+        listDepth = depth; expectItem = true;
+        continue;
+      }
+      if (expectItem) {
+        if (ITEM_LEAD.has(upper)) continue;          // `LATERAL x` → el nombre viene después
+        const k = skipSpace(i);
+        if (s[k] === '(') { functions.push(word); expectItem = false; continue; }  // función de tabla
+        // Nombre cualificado `a.b.c` → interesa el ÚLTIMO segmento (el que resuelve
+        // el catálogo), igual que `rewriteDottedFromRefs`.
+        let last = word;
+        let p = skipSpace(i);
+        while (s[p] === '.') {
+          let q = skipSpace(p + 1);
+          if (s[q] === '"') {
+            let r = q + 1, buf = '';
+            while (r < n) {
+              if (s[r] === '"' && s[r + 1] === '"') { buf += '"'; r += 2; continue; }
+              if (s[r] === '"') { r++; break; }
+              buf += s[r]; r++;
+            }
+            last = buf; p = skipSpace(r); i = r;
+          } else {
+            let r = q; while (r < n && /[\w$]/.test(s[r])) r++;
+            if (r === q) break;
+            last = s.slice(q, r); p = skipSpace(r); i = r;
+          }
+        }
+        // ¿Es en realidad una función cualificada? (`schema.read_parquet(…)`)
+        if (s[skipSpace(i)] === '(') { functions.push(last); expectItem = false; continue; }
+        names.push(last);
+        expectItem = false;
+        continue;
+      }
+      if (CLAUSE_ENDERS.has(upper)) { listDepth = -1; expectItem = false; }
+      continue;
+    }
+    i++;
+  }
+
+  return {
+    names: names.filter((v, k) => names.indexOf(v) === k),
+    functions: functions.filter((v, k) => functions.indexOf(v) === k),
+  };
+}
+
 /**
  * Separa un prefijo `EXPLAIN [ANALYZE] [VERBOSE] [(opciones…)]` del cuerpo
  * SELECT/WITH, o `null` si no es un EXPLAIN de una lectura.

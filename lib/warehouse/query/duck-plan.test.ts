@@ -170,3 +170,53 @@ describe('duckExplainPrefix', () => {
     expect(duckExplainPrefix('EXPLAIN VERBOSE')).toBe('EXPLAIN');
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════
+// H5 · la puerta rechaza lo que ocupa una posición de tabla y no es una
+// tabla del Warehouse. El escáner se prueba aparte (table-refs.test.ts);
+// aquí se fija que el RECHAZO llega, que es lo que cierra el vector.
+// ═══════════════════════════════════════════════════════════════════
+
+describe('buildDuckReadPlan · H5 · funciones de tabla', () => {
+  const cat = () => makeCatalog({ ventas, clientes });
+
+  it('rechaza read_parquet tras una coma — el punto ciego original', () => {
+    const r = buildDuckReadPlan(
+      `SELECT * FROM ventas, read_parquet('s3://lakehouse/otro/**/*.parquet')`, cat());
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error).toMatch(/read_parquet/);
+    expect(r.error).toMatch(/not allowed/i);
+  });
+
+  it('rechaza duckdb_tables(), que es cómo se enumeran las tablas ajenas', () => {
+    const r = buildDuckReadPlan('SELECT count(*) FROM ventas, duckdb_tables()', cat());
+    expect(r.ok).toBe(false);
+  });
+
+  it('rechaza la función dentro de una subconsulta', () => {
+    const r = buildDuckReadPlan(`SELECT * FROM (SELECT * FROM glob('s3://x/**')) q`, cat());
+    expect(r.ok).toBe(false);
+  });
+
+  it('el comma-join de dos tablas del Warehouse ahora SÍ se cualifica (antes se rompía)', () => {
+    const r = buildDuckReadPlan('SELECT * FROM ventas, clientes WHERE ventas.ciudad = clientes.ciudad', cat());
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql).toContain(fqnVentas);
+    expect(r.plan.sql).toContain(fqnClientes);
+    expect(r.plan.baseTables.map((b) => b.token).sort()).toEqual(['clientes', 'ventas']);
+  });
+
+  it('un comma-join contra un nombre desconocido se rechaza por nombre, no en silencio', () => {
+    const r = buildDuckReadPlan('SELECT * FROM ventas, fantasma', cat());
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.missingToken).toBe('fantasma');
+  });
+
+  it('un generador puro de la lista blanca sigue pasando', () => {
+    const r = buildDuckReadPlan('SELECT * FROM generate_series(1, 10)', cat());
+    expect(r.ok).toBe(true);
+  });
+});
