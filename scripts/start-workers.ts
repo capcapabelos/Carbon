@@ -156,6 +156,10 @@ import {
   startRetentionScheduler,
   stopRetentionScheduler,
 } from '../lib/workers/lakehouse/retention-scheduler';
+import {
+  startRatifyScheduler,
+  stopRatifyScheduler,
+} from '../lib/workers/lakehouse/ratify-scheduler';
 
 // ============================================================================
 // DATASPACE SYNC (Fase 3) — avanza dataspace_transfers vía la Management API EDC
@@ -304,6 +308,14 @@ const CONFIG = {
   ENABLE_LAKEHOUSE_RETENTION: process.env.ENABLE_LAKEHOUSE_RETENTION === 'true',
   LAKEHOUSE_RETENTION_CRON: process.env.LAKEHOUSE_RETENTION_CRON || '0 4 * * *',
   LAKEHOUSE_RETENTION_APPLY: process.env.LAKEHOUSE_RETENTION_APPLY === 'true',
+
+  // JOP · `ratify` (reconciliación del control-plane) — OPT-IN. Cierra las txns
+  // `open` preguntándole al catálogo. Cada 5 min, que es el margen mínimo antes
+  // de considerar que una txn ya no está en vuelo. Arranca en DRY-RUN: es el
+  // único job autorizado a escribir `aborted`.
+  ENABLE_LAKEHOUSE_RATIFY: process.env.ENABLE_LAKEHOUSE_RATIFY === 'true',
+  LAKEHOUSE_RATIFY_CRON: process.env.LAKEHOUSE_RATIFY_CRON || '*/5 * * * *',
+  LAKEHOUSE_RATIFY_APPLY: process.env.LAKEHOUSE_RATIFY_APPLY === 'true',
 
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
@@ -599,6 +611,20 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── JOP · RATIFY (reconciliación del control-plane) ──
+    if (CONFIG.ENABLE_LAKEHOUSE_RATIFY) {
+      console.log('\n⚖️ Starting JOP Ratify Reconciler...');
+      try {
+        startRatifyScheduler(CONFIG.LAKEHOUSE_RATIFY_CRON, CONFIG.LAKEHOUSE_RATIFY_APPLY);
+        workerLogger.info(
+          { apply: CONFIG.LAKEHOUSE_RATIFY_APPLY },
+          'JOP Ratify Reconciler started',
+        );
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start JOP Ratify Reconciler');
+      }
+    }
+
     // ── SYSTEM WORKERS ──
     console.log('\n⚙️  Starting System Workers...');
     workers.push(createBusinessProfileWorker());
@@ -769,6 +795,13 @@ async function shutdown(): Promise<void> {
       workerLogger.info('Shutting down Lakehouse Snapshot Retention...');
       stopRetentionScheduler();
       workerLogger.info('Lakehouse Snapshot Retention stopped');
+    }
+
+    // JOP · Ratify (reconciliación del control-plane)
+    if (CONFIG.ENABLE_LAKEHOUSE_RATIFY) {
+      workerLogger.info('Shutting down JOP Ratify Reconciler...');
+      stopRatifyScheduler();
+      workerLogger.info('JOP Ratify Reconciler stopped');
     }
 
     // Digital Twin Worker (v8.0)

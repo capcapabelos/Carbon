@@ -63,6 +63,22 @@ interface OpenTxn {
  */
 export const RATIFY_MIN_AGE_MS = 5 * 60_000;
 
+/**
+ * CORTACIRCUITOS. Cuántas transacciones puede declarar `aborted` UNA pasada antes
+ * de parar y pedir un humano.
+ *
+ * No es prudencia genérica: con la cola a cero medida, N abortos de golpe es
+ * mucho más probable que sea **un fallo sistémico** —el catálogo caído, un
+ * namespace mal resuelto, credenciales rotadas— que N escrituras realmente
+ * perdidas. Y un fallo sistémico convertiría al reconciliador en el mayor
+ * destructor de vista de datos del sistema, que es justo lo contrario de para lo
+ * que existe.
+ *
+ * Es el mismo principio que el guard anti-destrucción del mirror: una barrera que
+ * solo mira su propio caso no sirve.
+ */
+export const RATIFY_MAX_ABORTS_PER_CYCLE = 3;
+
 function writeModeOf(txn: OpenTxn): 'replace' | 'upsert' | 'append' {
   const m = (txn.metadata?.write_mode as string) ?? 'replace';
   return m === 'upsert' || m === 'append' ? m : 'replace';
@@ -71,9 +87,16 @@ function writeModeOf(txn: OpenTxn): 'replace' | 'upsert' | 'append' {
 /**
  * Ratifica UNA transacción: le pregunta al catálogo y escribe el estado terminal
  * que corresponda. No decide nada por su cuenta.
+ *
+ * Con `dryRun` pregunta igual —el veredicto es real, no simulado— pero no escribe
+ * nada. Sirve para mirar qué haría un job antes de dejarle hacerlo.
  */
-export async function ratifyTransaction(txn: OpenTxn): Promise<RatifyResult> {
+export async function ratifyTransaction(
+  txn: OpenTxn,
+  opts: { dryRun?: boolean } = {},
+): Promise<RatifyResult> {
   const base = { txnId: txn.id, datasetId: txn.dataset_id };
+  const dryRun = opts.dryRun === true;
 
   // ¿Se puede VERIFICAR esta escritura contra el catálogo? No se deduce: lo DECLARA
   // el propio escritor en el ledger (`metadata.attributable`). Dos razones para que
@@ -118,6 +141,15 @@ export async function ratifyTransaction(txn: OpenTxn): Promise<RatifyResult> {
   if (status.landed) {
     const rows = Number(status.totalRecords ?? 0) || 0;
     const now = new Date().toISOString();
+
+    if (dryRun) {
+      return {
+        ...base,
+        verdict: 'committed',
+        snapshotId: status.snapshotId,
+        reason: `[dry-run] el catálogo tiene el snapshot ${status.snapshotId} de esta operación`,
+      };
+    }
 
     const { error: commitErr } = await supabaseAdmin
       .from('dataset_transactions')
@@ -164,6 +196,18 @@ export async function ratifyTransaction(txn: OpenTxn): Promise<RatifyResult> {
   // ── NO ATERRIZÓ ─────────────────────────────────────────────────────────────
   // Ahora sí se puede DEMOSTRAR: se preguntó a la autoridad y dice que no está.
   // Es el único punto del sistema donde 'aborted' es una afirmación honesta.
+  if (dryRun) {
+    return {
+      ...base,
+      verdict: 'aborted',
+      reason: `[dry-run] ${
+        status.tableExists
+          ? `la tabla existe (${status.snapshotCount} snapshots) pero ninguno lleva esta operación`
+          : 'la tabla ni siquiera existe en el catálogo'
+      }`,
+    };
+  }
+
   const { error: abortErr } = await supabaseAdmin
     .from('dataset_transactions')
     .update({ status: 'aborted' })
@@ -188,16 +232,40 @@ export interface RatifyOpts {
   limit?: number;
   /** Acotar a un dataset. */
   datasetId?: string;
+  /** Preguntar al catálogo pero no escribir nada. El veredicto es real. */
+  dryRun?: boolean;
+  /** Tope de abortos por pasada (default: RATIFY_MAX_ABORTS_PER_CYCLE). */
+  maxAborts?: number;
+}
+
+export interface RatifySweep {
+  /** Cuántas txns se llegaron a procesar (≤ las que había en la cola). */
+  scanned: number;
+  /** Cuántas había en la cola. Si `scanned` < `queued`, el cortacircuitos paró. */
+  queued: number;
+  results: RatifyResult[];
+  byVerdict: Record<RatifyVerdict, number>;
+  /**
+   * El cortacircuitos saltó. NO significa "hubo abortos": significa que hubo
+   * DEMASIADOS de golpe, y eso apunta a un fallo sistémico antes que a N
+   * escrituras perdidas. Lo que queda sin procesar sigue `open` — que es "no lo
+   * sé", el estado seguro.
+   */
+  breakerTripped: boolean;
+  dryRun: boolean;
 }
 
 /**
  * LA COLA DE TRABAJO de `ratify`: las transacciones `open` que llevan demasiado
  * tiempo abiertas. Tras B1/B2 eso significa literalmente "operaciones cuyo
- * desenlace no se sabe" — y el censo previo midió cero, así que la cola nace
- * limpia y cada entrada es accionable.
+ * desenlace no se sabe" — y el censo previo midió cero (re-medido 2026-07-29:
+ * sigue en cero en las tres tablas de ledger), así que la cola nace limpia y cada
+ * entrada es accionable.
  */
-export async function ratifyOpenTransactions(opts: RatifyOpts = {}): Promise<RatifyResult[]> {
+export async function ratifyOpenTransactions(opts: RatifyOpts = {}): Promise<RatifySweep> {
   const cutoff = new Date(Date.now() - (opts.minAgeMs ?? RATIFY_MIN_AGE_MS)).toISOString();
+  const maxAborts = opts.maxAborts ?? RATIFY_MAX_ABORTS_PER_CYCLE;
+  const dryRun = opts.dryRun === true;
 
   let q = supabaseAdmin
     .from('dataset_transactions')
@@ -211,11 +279,28 @@ export async function ratifyOpenTransactions(opts: RatifyOpts = {}): Promise<Rat
   const { data, error } = await q;
   if (error) throw new Error(`[ratify] no se pudo leer la cola: ${error.message}`);
 
-  const out: RatifyResult[] = [];
-  for (const txn of (data ?? []) as unknown as OpenTxn[]) {
+  const cola = (data ?? []) as unknown as OpenTxn[];
+  const results: RatifyResult[] = [];
+  const byVerdict: Record<RatifyVerdict, number> = {
+    committed: 0, aborted: 0, unverifiable: 0, unknown: 0,
+  };
+  let aborts = 0;
+  let breakerTripped = false;
+
+  for (const txn of cola) {
+    // El corte se comprueba ANTES de procesar: así el número de abortos de una
+    // pasada nunca supera el tope, en vez de descubrirlo después de escribirlos.
+    if (aborts >= maxAborts) {
+      breakerTripped = true;
+      break;
+    }
     // Secuencial a propósito: cada ratificación pega al catálogo, y esto es una
     // tarea de reconciliación, no un camino caliente.
-    out.push(await ratifyTransaction(txn));
+    const r = await ratifyTransaction(txn, { dryRun });
+    results.push(r);
+    byVerdict[r.verdict]++;
+    if (r.verdict === 'aborted') aborts++;
   }
-  return out;
+
+  return { scanned: results.length, queued: cola.length, results, byVerdict, breakerTripped, dryRun };
 }
