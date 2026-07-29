@@ -139,9 +139,33 @@ La primitiva real eran las ~60 líneas de control-plane + write que vivían dent
 
 **`parquet` sobre PG se rechaza** en vez de fingir: materializar un Parquet fila a fila sería una primitiva nueva, no una delegación.
 
+## 9 · El primer escritor migrado: `manual.table` (commit `819e84f`)
+
+`writeIcebergNativeSnapshot(...)` a mano **desaparece** de la ruta; queda `handle.write({kind:'rows', writeMode:'replace'})`. Gate en vivo **8/8** sobre `animal_events`.
+
+**Verificado que es el mismo comportamiento, no asumido** — y el punto verificado fue el namespace, que ya ha mordido tres veces: la llamada directa no lo pasaba (⇒ `resolveWriteNamespace` hacía el lookup), y por la puerta llega `ds.iceberg_namespace ?? DEFAULT` (⇒ si está fijado retorna inmediato con el mismo valor; si es null cae al mismo camino). Idéntico en ambos casos.
+
+### ⚠️ El hallazgo: no todo brazo es lógica duplicada
+
+**El brazo PG de `manual.table` NO se migra**, y no por pereza. No es una implementación duplicada de la escritura: es una **forma transaccional distinta**. Las filas se co-commitean con el artefacto en la propia txn de PG de la ruta, etiquetadas con el `transactionId` que ella acuña y registra en `pipeline_build_transactions`. Pasarlas por la puerta abriría una txn de `dataset_transactions` aparte ⇒ **dos entradas de ledger para una escritura**, con las filas etiquetadas por una y el `row_count` declarado por la otra — exactamente la desincronización que causó la pérdida de datos del mirror.
+
+> Para los 34 que quedan: un `if (sink === 'iceberg')` puede esconder dos cosas distintas. Si el brazo PG escribe **dentro de una transacción que la ruta ya tenía abierta**, ese escritor no se migra hasta que la puerta sepa participar en una txn ajena.
+
+### El gate, reusable
+
+`scripts/dataspaces/door-write-parity.ts` afirma las tres cosas que una migración debe demostrar:
+
+1. **paridad de contenido** (reescribe las filas idénticas y las compara);
+2. **una** transacción de ledger — ni cero ni dos;
+3. **atribución**: `ratify` confirma el commit por su id contra el catálogo.
+
+La tercera es la que justifica el harness: ninguna prueba de paridad de filas habría cazado el fan-out tirando el `operationId`.
+
+*De paso midió algo que conviene saber al migrar: **la puerta separa intents** — un handle de escritura no lee. Un escritor que necesite leer su target (p.ej. `append_new`) abre dos.*
+
 ### Lo que queda
 
-1. **Migrar el primer escritor de verdad** (borrar su `if (sink.sink === 'iceberg')`), con el harness diferencial del §6 como gate. `manual.table` o `cdc.append` son los candidatos: un solo modo, un solo call-site.
+1. **El siguiente escritor.** `cdc.append` es el candidato natural: su brazo PG **no** está entrelazado con una txn ajena.
 2. **Alinear el `aborted` del camino PG** con el invariante de B1/B2 — ahora en un solo sitio.
 3. Los modos y regímenes del §5, **cuando hagan falta y no antes**.
 
