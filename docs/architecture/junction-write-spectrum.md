@@ -6,6 +6,8 @@
 >
 > **El cambio que lo deshace también:** que el brazo PG de la puerta deje de lanzar y delegue en el escritor PG que ya existe. Todo lo demás se cae solo.
 >
+> **✅ HECHO (commit `9280006`).** Ver §8 para lo que costó de más de lo previsto y lo que queda.
+>
 > Contexto medido: [junction-write-paradigm.md](junction-write-paradigm.md).
 
 ---
@@ -120,6 +122,28 @@ El repo asume hoy **flip-first**: `engines/pg.ts` dice que el brazo PG *«nunca 
 **Recomendación: door-first.** Migrar un escritor pasa a ser borrar código en vez de escribirlo, y desacopla dos riesgos que hoy van atados: cambiar quién escribe, y cambiar dónde aterriza.
 
 **El coste, dicho claro:** la puerta gana un brazo PG que el diseño actual daba por inexistente. Vive hasta que no queden datasets en PG — igual que `engines/pg.ts`, que ya está escrito para desaparecer ese mismo día.
+
+*Decidido: **door-first** (2026-07-29).*
+
+---
+
+## 8 · Lo que costó de más de lo previsto
+
+El §2 decía «llamar al que ya sabe». **El destino obvio era el equivocado:** `DatasetWriter.writeDatasetStreaming` resuelve el sink **otra vez** (y podría re-enrutar a Iceberg), crea datasets si no existen y exige carpeta de salida. Es un **orquestador de sync**, no un escritor de filas.
+
+La primitiva real eran las ~60 líneas de control-plane + write que vivían dentro. Están extraídas **tal cual** a `writeDatasetRowsPg` (exportada del mismo fichero, sin fichero nuevo y sin ciclo de imports): el sync y la puerta comparten ahora exactamente ese camino. Es el gemelo de `withNativeControlPlane` para el substrato legacy.
+
+**Lo que NO se comparte, a propósito:** las stats del dataset. El sync reconcilia esquema y PK porque su adaptador acaba de introspeccionar la fuente; la puerta **no es autoridad de esquema** — las `columns` de un `WriteRequest` son la proyección del llamante. Persistirlas borraría la PK que el dataset ya estableció, que es el mismo fallo que el brazo nativo evita con `carryOverPrimaryKey`. Aquí se evita no escribiéndolas.
+
+**Deuda heredada, anotada donde vive:** el camino PG escribe `aborted` desde un `catch` — el patrón que B1/B2 eliminó del lado Iceberg, y aquí las filas parciales **ya están** en `dataset_rows`. Se extrajo sin tocarlo para que el cambio fuera un refactor puro. El beneficio de haberlo extraído es que alinearlo con el invariante pasa a ser un arreglo en **un** sitio en vez de dos.
+
+**`parquet` sobre PG se rechaza** en vez de fingir: materializar un Parquet fila a fila sería una primitiva nueva, no una delegación.
+
+### Lo que queda
+
+1. **Migrar el primer escritor de verdad** (borrar su `if (sink.sink === 'iceberg')`), con el harness diferencial del §6 como gate. `manual.table` o `cdc.append` son los candidatos: un solo modo, un solo call-site.
+2. **Alinear el `aborted` del camino PG** con el invariante de B1/B2 — ahora en un solo sitio.
+3. Los modos y regímenes del §5, **cuando hagan falta y no antes**.
 
 ---
 *Cruza con: [junction-write-paradigm.md](junction-write-paradigm.md) (la foto medida) · [junction.md](junction.md) (una sola puerta) · [paso6-write-approach.md](paso6-write-approach.md).*
