@@ -70,9 +70,12 @@ async function main(): Promise<void> {
   } else {
     console.log(`\nTablas con historia ${apply ? 'retirada' : 'a retirar'}:`);
     for (const t of sweep.tables) {
+      // En dry-run `snapshotsAfter` es el real (no se tocó nada), así que se
+      // muestra la PROYECCIÓN — si no, un "6 → 6" se lee como que no haría nada.
+      const despues = apply ? t.snapshotsAfter : t.snapshotsBefore - t.expiredCount;
       console.log(
         `  ${t.identifier}\n` +
-          `     ${t.snapshotsBefore} → ${t.snapshotsAfter} snapshots  (${t.expiredCount} ${apply ? 'expirados' : 'expirables'})\n` +
+          `     ${t.snapshotsBefore} → ${despues}${apply ? '' : ' (proyectado)'} snapshots  (${t.expiredCount} ${apply ? 'expirados' : 'expirables'})\n` +
           `     política: edad ≤ ${dias(t.policy.maxSnapshotAgeMs)}, mínimo ${t.policy.minSnapshotsToKeep}` +
           `  [${
             t.policy.source === 'table'
