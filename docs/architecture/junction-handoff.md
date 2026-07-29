@@ -15,7 +15,7 @@
 | **B1/B2** reparar el control-plane nativo | ✅ desplegado |
 | **Pérdida de datos del mirror** | ✅ cerrada (estaba ARMADA en prod) |
 | **JOP** los 4 verbos | ✅ escritos, probados en vivo — **pero no gobiernan aún** |
-| **`replace` destructivo** | ✅ R·0 cerrado · R·1+R·2 **desplegados y MEDIDOS en vivo** (R·4 18/18, canary ON en `main.test`) · falta **R·3 (retención)** |
+| **`replace` destructivo** | ✅ **R·0→R·4 cerrados** y medidos en vivo (R·4 18/18, canary ON en `main.test`; R·3 ejecutado: 133 tablas, 3 snapshots expirados) — ⚠️ queda que expirar **no libera espacio** |
 | **F4b** el write bajo la puerta | ⛔ no empezado |
 
 `main` = `32c4a43`, todo pusheado. Railway y Vercel al día.
@@ -138,7 +138,9 @@ Docs: [junction.md](junction.md) (qué/por qué) · [junction-execution-map.md](
 
 **⚠️ Lo que R·4 destapó y no era ruido:** el orden de `metadata.snapshots` que sirve el catálogo **no es estable** — 8 llamadas idénticas dieron dos órdenes, así que `ratify` podía informar de **0 filas** en una operación que escribió 4. No lo introdujo el linaje (el recorrido inverso anterior ya dependía del array); solo era invisible con un snapshot por operación. Arreglado ordenando por `sequence_number`. **Regla: nada puede depender de la posición en ese array.**
 
-**Lo único que falta: R·3 · retención.** ⚠️ **Bloqueante para sacar el canary de `main.test`.** El `+2 snapshots por operación` medido es literalmente la factura: sin `expire_snapshots` el crecimiento en R2 es ilimitado, y hoy **no existe ningún job de mantenimiento del lakehouse**. Dos decisiones abiertas en §7 del entregable.
+**R·3 (retención) HECHO y ejecutado en vivo.** La política se **declara en la tabla** (propiedades estándar `history.expire.*`, 7 días **y** mínimo 5) y la **ejecuta** un job nuevo, porque pyiceberg define esas propiedades pero no las aplica. Barrido real: **5 namespaces, 133 tablas, 3 snapshots expirados**, tablas íntegras, idempotente. Lo fijado por un tag **no se expira nunca**, así que la promesa de `compensate` la sostiene el motor, no la convención. Opt-in: `ENABLE_LAKEHOUSE_RETENTION` + `LAKEHOUSE_RETENTION_APPLY` en el servicio de workers (hoy **no activado**: el barrido se corrió a mano).
+
+**⚠️ Lo que R·3 NO resuelve, y hay que decidir:** **expirar no libera almacenamiento.** En pyiceberg 0.11.1 es metadata-only (`RemoveSnapshotsUpdate` no borra un fichero; no existe `remove_orphan_files`). Acota la ventana recuperable y el tamaño de `metadata.json`, pero **la factura de R2 sigue creciendo**. Tres caminos en §7.1 del entregable; el primero —si Lakekeeper recolecta— se mide con credenciales de R2 vigentes (las de `.env.local` no validan firma).
 
 ### Prioridad 2 · Que JOP gobierne de verdad
 Los 4 verbos existen y funcionan, **pero nadie los invoca**. Falta: enganchar `ratify` a un scheduler (la cola `open` está a 0, así que nace limpia) y migrar los 36 escritores. Ahí «todas las escrituras pasan por Junction» deja de ser propiedad del diseño y pasa a serlo del código.

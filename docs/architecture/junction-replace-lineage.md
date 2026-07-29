@@ -11,7 +11,7 @@
 | **R·0** GATE de atomicidad | ✅ **cerrado en el eje pyiceberg** (§5). Falta la mitad de Lakekeeper: solo se mide en vivo |
 | **R·1** evolución de esquema en vez de drop | ✅ implementado |
 | **R·2** reemplazo preservando linaje | ✅ implementado, **inerte tras canary** |
-| **R·3** política de retención | ✅ implementada (opt-in, dry-run por defecto) — ⚠️ **pero expirar NO libera espacio**: §7.1 |
+| **R·3** política de retención | ✅ implementada **y ejecutada en vivo** (§7.2) — ⚠️ **pero expirar NO libera espacio**: §7.1 |
 | **R·4** verificación en vivo | ✅ **el gate pasó** — y destapó un bug de orden (§5.1) |
 
 El canary es la env-var `LAKEHOUSE_REPLACE_PRESERVES_HISTORY` del servicio ml-runner. A `0` (por defecto) el comportamiento es el destructivo de siempre, byte por byte; a `1` se conserva el linaje. `GET /lakehouse/config` lo reporta, así que el modo real **se pregunta, no se supone**.
@@ -175,6 +175,25 @@ Verificado en el fuente de pyiceberg 0.11.1 al implementar R·3, y es lo contrar
 1. **GC del lado de Lakekeeper** — hay que verificar si lo hace al recibir un `remove-snapshots`; **no está medido** (se mide comparando el prefijo de la tabla en R2 antes y después de un `--apply`).
 2. **Un barredor propio** que liste el `data/` de la tabla y borre lo que ningún manifest referencia. Es el clásico *orphan file cleanup*, y es peligroso de hacer a mano: borrar un fichero aún referenciado corrompe la tabla.
 3. **Lifecycle rules de R2** — no sirve tal cual: no distingue un fichero referenciado de uno huérfano.
+
+*(Nota de método: la sonda para (1) no se pudo correr — las credenciales S3 de `.env.local` traen un marcador pegado al valor y, ya limpias, la firma no valida. Hacen falta credenciales de lectura de R2 vigentes.)*
+
+## 7.2 · R·3 ejecutado en vivo (2026-07-29)
+
+`scripts/dataspaces/expire-snapshots.ts --apply` contra el runner desplegado:
+
+- **5 namespaces** barridos (`datasets`, `bench`, `main`, `main.test`, `main.default`) y **133 tablas**. ⚠️ Antes de arreglar el barrido esto habría cubierto **uno solo** — ver §7.3.
+- **3 snapshots expirados** bajo la política por defecto (7 días, mínimo 5): una tabla `6 → 5`, tres veces. Lakekeeper aceptó el `RemoveSnapshotsUpdate`.
+- **Tablas íntegras** después: `table_exists=true`, `snapshot_count=5`, cabeza viva.
+- **Idempotente**: el segundo pase encuentra `0`.
+
+**Hallazgo colateral:** las tres tablas afectadas **no tienen fila en `datasets`** — son tablas huérfanas en el catálogo, y por eso eran lo más rancio del warehouse. Es decir, el primer efecto real del job de retención cayó sobre lo que nadie está mirando. Cruza con el paradigma de retirada de huérfanos (memoria `orphaned-retirement-dedup`): mientras existan, son a la vez los mayores consumidores de historia y los que menos falta hace conservar.
+
+## 7.3 · El namespace, por tercera vez
+
+Corriendo R·3 en vivo el barrido reportó `namespace: datasets` sobre una tabla que vive en `main.test`, y devolvió **«0 tablas»**. Eso no da error: se lee como *nada que expirar* cuando lo que pasó es *miré donde no era*.
+
+Es el mismo fallo por tercera vez —F3.2 en la cintura, el cliente de atribución, y ahora el de retención—, así que la resolución dejó de reimplementarse por cliente: vive en `lib/lakehouse/dataset-namespace.ts` y el cliente de atribución pasó a usarlo en vez de su copia privada. Y el barrido completo, que cubría un namespace, ahora los recorre todos (`list_namespaces` recursivo).
 
 ---
 *Entregable. Cruza con: [junction.md](junction.md) (JOP) · [junction-b1b2-control-plane-repair.md](junction-b1b2-control-plane-repair.md) · `scripts/dataspaces/jop-e2e-loop.ts` (la medición). Fuentes: [Spark DDL](https://iceberg.apache.org/docs/latest/spark-ddl/) · [apache/iceberg#2233](https://github.com/apache/iceberg/issues/2233) · [PyIceberg API](https://py.iceberg.apache.org/api/) · [Schema evolution](https://iceberg.apache.org/docs/latest/evolution/).*
