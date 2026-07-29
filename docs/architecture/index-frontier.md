@@ -109,6 +109,10 @@ Un diseño se define por lo que prohíbe. Estos son los que hay que poder compro
 
 ## 5 · El plan — strangler fig, cinco fases, cada una reversible
 
+> ⚙️ **El approach técnico del primer tramo (N·-1 → N·2) está en [index-n0-n2-approach.md](index-n0-n2-approach.md)**, con los call-sites exactos. Dos correcciones que salieron de ese reconocimiento y que afectan a lo que se lee aquí abajo:
+> · **El espejo está sólo en el NAMESPACE.** El nombre de tabla (`ds_<uuid>`) ya es opaco y se queda — igual que su test de conformidad. N·0/N·1 son bastante más pequeñas de lo que sugiere este documento: el espejo entero es **una función de 12 líneas con un solo llamante**.
+> · **Hoy dev/prod se aíslan POR namespace** (`main.test` vs `main.default`, `INFRA.md`). Romper el espejo tiene que preservar esa separación a propósito.
+
 Ninguna fase requiere la siguiente. Cada una tiene valor sola y se puede apagar.
 
 ### N·0 · Un solo resolvedor *(coste: bajo · riesgo: ninguno · reversible)*

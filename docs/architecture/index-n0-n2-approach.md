@@ -1,0 +1,171 @@
+# Approach técnico · N·0 → N·2 — levantar la frontera, primer tramo
+
+> **Documento de ejecución (2026-07-29).** El diseño está en [index-frontier.md](index-frontier.md). Esto es el *cómo*: los call-sites exactos, el orden, la guarda de cada fase y lo que mide.
+>
+> **El reconocimiento cambió el tamaño del trabajo en dos sitios, los dos a mejor.** Están en §0 porque contradicen parcialmente al documento de diseño y hay que leerlos antes que nada.
+
+---
+
+## 0 · Lo que el reconocimiento corrigió del diseño
+
+### 0.1 · El espejo está SÓLO en el namespace. El nombre de tabla ya es opaco.
+
+El diseño dice *«la fórmula del FQN desaparece, y con ella su test de conformidad»*. **Es impreciso.** La FQN tiene dos mitades y sólo una espeja algo:
+
+| Mitad | Cómo se produce | ¿Espeja la taxonomía? |
+|---|---|---|
+| **nombre de tabla** — `ds_<uuid sin guiones>` | `datasetTableName()` (TS) ≡ `native_table_identifier()` (`writer.py:588-591`) | **NO.** Deriva del id inmutable del dataset. Ya es opaco, ya es estable, y renombrar no lo toca. **Se queda tal cual, y su test de conformidad también.** |
+| **namespace** — `{catalog.slug}.{schema.slug}` | `deriveTargetNamespace()` (`iceberg-native-write.ts:110-121`) | **SÍ. Es el espejo entero.** |
+
+**Consecuencia:** N·1 es mucho más pequeña de lo que el diseño sugiere. No hay que reescribir la identidad física — hay que cambiar **una función de 12 líneas** con **un solo llamante**, y sólo en el nacimiento de la tabla.
+
+### 0.2 · El chokepoint de resolución ya existe. Lo que falta es que sea el único.
+
+`lib/lakehouse/dataset-namespace.ts` ya es el resolvedor, y su cabecera documenta que **el mismo error ha mordido tres veces** (F3.2 · el cliente de atribución · el cliente de retención), con la regla ya escrita: *«el namespace nunca se asume, se resuelve»*.
+
+Pero sólo lo usan **dos** clientes. Los demás siguen asumiendo:
+
+| Sitio | Qué hace | Veredicto |
+|---|---|---|
+| `retention-client.ts:20` · `attribution-client.ts:24` | `resolveDatasetNamespace()` | ✅ resuelve |
+| `compensate.ts:127` | **copia inline del resolvedor** | ⚠️ duplicado — borrar y reusar |
+| `read-client.ts:90,228` · `ingest-client.ts:66` · `fanout-client.ts:103,129,172` · `checksum-client.ts:50` | `opts.namespace ?? defaultIcebergNamespace()` | ❌ **asume**: si el llamante no lo pasa, cae al default global |
+| `sync-worker.ts:28` · `lakehouse-landing.ts:19` | `const NAMESPACE = defaultIcebergNamespace()` a nivel de módulo | ❌ **asume, y además congelado al import** |
+| `junction.ts:1200` | `datasetFqn('lake', entry.iceberg_namespace ?? null, entry.id)` | ⚠️ resuelve del catálogo, pero con fallback al default |
+
+**Ocho sitios que asumen.** Ese es el trabajo real de N·0, y es el que previene la clase de bug que ya nos costó tres incidentes — uno de ellos capaz de marcar `aborted` una transacción buena.
+
+### 0.3 · Una restricción que el diseño no vio: hoy dev/prod se separan POR namespace
+
+`INFRA.md` es explícito: una sola forma de runtime, y **dev/prod se aíslan por namespace** (`main.test` vs `main.default`) dentro del mismo warehouse. Si el namespace deja de derivarse de la taxonomía, **esa separación desaparece si no se sustituye a propósito**.
+
+No es un obstáculo: es un requisito que la forma del namespace opaco tiene que respetar (§3).
+
+---
+
+## 1 · N·-1 · Cablear el ratchet a CI *(prerequisito, no fase)*
+
+Todo lo que sigue se apoya en que la superficie no crezca mientras se retira. Hoy **ese apoyo no existe**: `check:dataset-rows-seam` es un comando manual, y el único workflow del repo está filtrado a `services/ml-runner/**`.
+
+**Trabajo:** un workflow que corra en cada push los tres ratchets (el de `dataset_rows`, el de FQN, y el nuevo de §2) + `tsc` + `vitest`. Quince líneas.
+
+**Por qué va primero:** sin esto, cada fase de abajo se puede deshacer sola en el siguiente PR y nadie se entera. Es el paso más barato del plan y el que sostiene a los demás.
+
+---
+
+## 2 · N·0 · Un solo resolvedor *(sin cambio de comportamiento)*
+
+**Objetivo:** que sea imposible obtener un namespace sin resolverlo. Hoy y con los datos de hoy, lo resuelto y lo asumido coinciden — por eso esta fase es inerte y por eso se puede hacer sin canary.
+
+**Trabajo, en orden:**
+
+1. **Ampliar el chokepoint a la identidad completa.** `resolveDatasetNamespace(datasetId)` → `resolvePhysicalIdentity(datasetId)`, que devuelve `{ namespace, tableName, identifier }`. La mitad del nombre de tabla ya existe (`datasetTableName`); esto sólo la reúne con la del namespace para que **nadie tenga que componerlas a mano**.
+2. **Borrar el duplicado** de `compensate.ts:127`.
+3. **Migrar los ocho sitios que asumen.** Regla: `opts.namespace` deja de tener fallback; si el llamante no lo trae, se resuelve. Los dos `const NAMESPACE = …` a nivel de módulo se borran (congelan el valor al import, que es la peor forma del bug).
+4. **El ratchet:** `scripts/check-namespace-resolution.ts` — falla si `defaultIcebergNamespace()` se llama fuera de `dataset-namespace.ts` y `fqn.ts`. Allowlist explícita como el del seam, con conteo por fichero para que sólo pueda bajar.
+
+**Qué NO se toca:** `datasetTableName` / `native_table_identifier` y su test de conformidad (§0.1). Siguen siendo correctos.
+
+**Reversible:** sí, trivialmente — es refactor puro.
+**Cómo se sabe que está bien:** `tsc` 0, suites verdes, y el ratchet en verde con la allowlist a 2.
+
+---
+
+## 3 · N·1 · Romper el espejo *(12 líneas + un canary)*
+
+**Objetivo:** que el namespace físico deje de significar nada de la taxonomía.
+
+**El principio, que es lo que hay que retener:**
+
+> **El namespace físico debe espejar lo INMUTABLE (el tenant), no lo EDITABLE (la taxonomía).** Hoy espeja `{catalog.slug}.{schema.slug}` — dos cosas que el usuario puede renombrar. Por eso renombrar es imposible y por eso hizo falta el pin defensivo.
+
+**La forma propuesta:** `{env}.w_{workspace_uuid sin guiones}`
+
+- **`w_<workspace>`** — el tenant es inmutable, así que el nombre nunca miente. Y hay un bonus real: **Lakekeeper autoriza con OpenFGA, que hace herencia jerárquica sobre namespaces** — un namespace por workspace convierte la tenencia en algo aplicable en el catálogo, gratis, que es exactamente lo que N·3 va a necesitar.
+- **`{env}.`** — preserva la separación dev/prod de §0.3, que hoy es el namespace. `env` es inmutable para un despliegue dado, así que no reintroduce el problema.
+
+**Trabajo:** sustituir el cuerpo de `deriveTargetNamespace` (`iceberg-native-write.ts:110-121`). **Un llamante** (`resolveWriteNamespace:146`), **sólo en el nacimiento de la tabla**.
+
+**Por qué no hay migración:** `datasets.iceberg_namespace` ya es NULLABLE y se pinea al commitear (`:334`). Las tablas existentes conservan su ubicación; las nuevas nacen opacas. **Los dos regímenes conviven sin coordinación** — que es justo lo que `resolveWriteNamespace` ya sabe hacer.
+
+**Canary:** por workspace, no global. Un workspace de prueba estrena el namespace opaco; el resto sigue naciendo como hoy.
+
+**Gate antes de encender:** un harness que cree un dataset en el workspace canary, escriba, lea por las dos rutas (DuckDB y ml-runner) y **renombre su schema**, comprobando que la lectura sigue funcionando. Ese renombrado es la prueba: hoy no se puede hacer.
+
+**Reversible:** sí — apagar el canary. Las tablas ya nacidas se quedan donde están y se resuelven igual, porque su ubicación está guardada.
+
+---
+
+## 4 · N·2 · La suscripción, en sombra ⭐
+
+Es la fase de mejor ratio del plan y la que puede **invalidar el resto**. Por eso su primera mitad es medir, no construir.
+
+### 4.1 · Verificar la premisa *(antes de escribir código)*
+
+Lakekeeper emite CloudEvents en cada cambio de tabla, con manejador de auditoría exactly-once desde 0.12.0; corremos 0.13.0. **Pero es una capacidad documentada del producto, no una medición de nuestro despliegue** — un barrido del repo por `CloudEvent` da cero.
+
+**Primer paso, y es de operación, no de código:** comprobar en el servicio de Railway si el emisor está configurado y a dónde apunta. Si no lo está, activarlo es config.
+
+**Criterio de parada, dicho por adelantado:** si el stream pierde o duplica eventos, la tesis «proyección, no copia» se cae y hay que replegarse al plan W (derivar del snapshot + reconciliar). Es una respuesta válida y barata de obtener — por eso va primero.
+
+### 4.2 · El receptor, sin autoridad
+
+Un endpoint que recibe eventos y los escribe **tal cual** en una tabla nueva, `catalog_events`. Sin interpretarlos, sin tocar nada existente. Deduplicación por el id del evento (que es lo que hace útil el exactly-once).
+
+**Invariante de esta fase: `catalog_events` no tiene ni un lector en el camino caliente.** Es un log, no una fuente.
+
+### 4.3 · El comparador
+
+Un job que, por cada evento, responde: **¿lo que el catálogo dice que pasó coincide con lo que el escritor reportó?**
+
+Las tres comparaciones que importan, y por qué son exactamente estas:
+- **¿existe la txn de ledger correspondiente?** → mide si algún escritor se olvidó de abrir.
+- **¿`iceberg_sync_log` tiene su fila?** → mide el reporte que hoy es obligatorio *«para que el sistema no se rompa solo»*.
+- **¿`datasets.row_count` coincide con el `total-records` del snapshot del evento?** → mide la copia triplicada.
+
+Salida: una divergencia por tipo, por día. **Nada se corrige todavía.**
+
+### 4.4 · El flip, por consumidor y no de golpe
+
+Cuando la sombra lleve N días limpia, los hechos pasan a proyectarse del stream **de uno en uno**, empezando por el más barato de revertir:
+
+1. `datasets.row_count` — el que tiene 28 escritores.
+2. `iceberg_sync_log` — y con él, el reporte obligatorio de cada escritor.
+3. `status` / `committed_at` del ledger — **⚠️ este NO antes de W·2**: el oráculo de frescura se alimenta de ellos, y derivarlos con un job asíncrono mandaría a los lectores STRICT a un Postgres vacío durante la ventana de reconciliación. La dependencia está medida en [warehouse-scaffolding-retirement.md](warehouse-scaffolding-retirement.md) §5.
+
+**Lo que cambia para `ratify`:** deja de ser un detector que *adivina* y pasa a ser un verificador **con fuente**. No desaparece — el `unverifiable` de DuckDB sigue existiendo mientras el motor no pueda marcar su commit — pero deja de ser la única forma de saber qué pasó.
+
+---
+
+## 5 · Orden, y qué mide cada fase
+
+| Fase | Coste | Reversible | Qué MIDE (no qué hace) |
+|---|---|---|---|
+| **N·-1** ratchet en CI | muy bajo | sí | que la superficie no crece |
+| **N·0** un solo resolvedor | bajo | sí | cuántos sitios asumían (hoy: 8) |
+| **N·1** romper el espejo | bajo | sí, por canary | **si renombrar un schema es posible** ← la prueba de que el espejo se rompió |
+| **N·2a** verificar CloudEvents | muy bajo | n/a | si la premisa central es cierta |
+| **N·2b** sombra | medio | sí | la deriva real entre catálogo y control-plane |
+| **N·2c** flip por consumidor | medio | sí, uno a uno | cuántos escritores dejan de reportar |
+
+**N·0 y N·1 no dependen de N·2.** Se pueden hacer en paralelo, y N·2a puede lanzarse el primer día porque es una consulta de operación.
+
+---
+
+## 6 · Lo que NO se toca en este tramo, y por qué
+
+- **La cara Iceberg REST de Index (N·3).** Es la fase cara y la única que mete a Index en el camino de resolución. No se empieza hasta que N·2 haya demostrado que el modelo de proyección funciona: si no funciona, N·3 cambia de forma.
+- **`datasetTableName` / `native_table_identifier` y su test de conformidad.** Ya son correctos (§0.1).
+- **El CAS.** Sigue siendo de Lakekeeper, siempre. Nada de este tramo lo roza.
+- **`dataset_rows` y el ledger.** Son el plan W, y su orden ya está medido — W·2 antes que W·3.
+
+---
+
+## 7 · Decisiones antes de empezar
+
+1. **¿La forma del namespace opaco es `{env}.w_{workspace}`?** Es la propuesta de §3. Lo que hay que aceptar con ella: el namespace deja de ser legible en la UI de Lakekeeper — y eso es el *objetivo*, no un efecto secundario, porque el nombre legible pasa a vivir sólo en Index. La alternativa (un warehouse de Lakekeeper por entorno) es más limpia conceptualmente y más cara de operar.
+2. **¿Se acepta que N·2a pueda matar el plan?** Recomendación: **sí, y explícitamente**. Un primer paso que no puede invalidar la tesis no está midiendo nada.
+3. **¿Quién autoriza, Index u OpenFGA?** Heredada de [index-frontier.md](index-frontier.md) §7·3. No bloquea N·0–N·2, **sí bloquea N·1 si se quiere cobrar el bonus de tenencia** del namespace por workspace. Conviene tomarla en este tramo aunque se aplique en el siguiente.
+
+---
+*Cruza con: [index-frontier.md](index-frontier.md) (el diseño) · [warehouse-index.md](warehouse-index.md) (qué es Index) · [warehouse-scaffolding-retirement.md](warehouse-scaffolding-retirement.md) (el plan W, con el que N·2c se coordina) · [INFRA.md](../INFRA.md) (la topología y la separación dev/prod).*
