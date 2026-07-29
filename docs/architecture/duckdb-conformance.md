@@ -1,5 +1,9 @@
 # DuckDB y la estructura del Warehouse — informe de conformidad
 
+> ⚠️ **ENCUADRE SUPERADO (2026-07-29).** Este documento pregunta *«cómo hacemos que DuckDB encaje en el contrato»*. La pregunta mejor es *«por qué el contrato tiene dos tercios que el formato no conoce»* — y está en **[warehouse-scaffolding-retirement.md](warehouse-scaffolding-retirement.md)**. Buena parte de lo de aquí **se disuelve por sustracción** en cuanto `row_count` y la frescura se deriven del catálogo.
+>
+> **Sigue vigente**, y no lo cubre el otro documento: el §3 de **seguridad** (H4 `/columns`, H5 exfiltración por el read path) y la matriz de verbos medida (§2.bis).
+
 > **Entregable (2026-07-29).** DuckDB **lee** conforme y **escribe sin conformar**. El read path lleva desde F4a gobernado por la puerta y con la cintura unificada; el write path, cableado ayer (F4b), ejecuta **el SQL del usuario tal cual**. Todo lo que el Warehouse impone —identidad, layout, atribución, tenencia— o lo pone la puerta desde fuera, o no lo pone nadie.
 >
 > La distancia no es un refactor: son **cuatro guardas que faltan** y **dos límites reales del motor** que hay que declarar y aceptar, no cerrar.
