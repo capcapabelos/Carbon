@@ -43,7 +43,24 @@ No es un obstáculo: es un requisito que la forma del namespace opaco tiene que 
 
 ---
 
-## 1 · N·-1 · Cablear el ratchet a CI *(prerequisito, no fase)*
+## Estado (act. 2026-07-29, noche)
+
+| Fase | Estado |
+|---|---|
+| **N·-1** ratchets en CI | ✅ **hecho** (`7ff8903` + `1646bba`) — `.github/workflows/ci.yml`, verde |
+| **N·0** un solo resolvedor | ✅ **hecho** (`7dd8035`) — 8 sitios migrados, 11 suelos → 4, ratchet propio |
+| **N·1** romper el espejo | ⛔ bloqueada por la decisión §7·1 (forma del namespace opaco) |
+| **N·2a** verificar CloudEvents | 🔓 **lista para arrancar** — es operación, no código |
+| **N·2b/c** sombra y flip | ⛔ depende de N·2a |
+
+**Lo que se aprendió cableando el CI, y no estaba en el plan:**
+- **El único workflow del repo llevaba rojo en CADA push del día** — cuatro seguidos. Y no por los tests: `No space left on device` instalando el stack ML completo (torch + CUDA + autogluon) desde `requirements-dev.txt`. **Los tests de ml-runner no se han ejecutado en CI ni una vez hoy**, incluidos los tests gateados por pyiceberg que existen precisamente porque no corren en local. Es un fallo de infra disfrazado de fallo de tests, y es la mejor ilustración posible de por qué `guards` tenía que nacer verde.
+- **duck-server no tenía CI ninguno** pese a servir hoy el tráfico del SQL Editor. Ahora corre sus 100 tests en 26 s.
+- El baseline informativo da **17 fallos en CI frente a 18 en local** (uno menos, diferencia Linux/Windows). Sirve como ancla: si sube, es nuevo.
+
+---
+
+## 1 · N·-1 · Cablear el ratchet a CI *(prerequisito, no fase)* — ✅ HECHO
 
 Todo lo que sigue se apoya en que la superficie no crezca mientras se retira. Hoy **ese apoyo no existe**: `check:dataset-rows-seam` es un comando manual, y el único workflow del repo está filtrado a `services/ml-runner/**`.
 
@@ -53,7 +70,13 @@ Todo lo que sigue se apoya en que la superficie no crezca mientras se retira. Ho
 
 ---
 
-## 2 · N·0 · Un solo resolvedor *(sin cambio de comportamiento)*
+## 2 · N·0 · Un solo resolvedor *(sin cambio de comportamiento)* — ✅ HECHO (`7dd8035`)
+
+> **Resultado medido:** 8 sitios migrados, el duplicado de `compensate.ts` borrado, y los suelos autorizados bajan de **11 a 4** (quien lo define · el resolvedor · el nacimiento de la tabla · el último recurso de `resolveIdentity`). `tsc` 0 · 1265/1265.
+>
+> **Dos cosas que salieron al hacerlo y conviene no repetir:**
+> · **El ratchet contaba PROSA.** La primera versión contaba las menciones de `defaultIcebergNamespace()` en JSDoc y daba un falso positivo en `fqn.ts`. Un trinquete que cuenta comentarios acaba desactivado — ahora quita comentarios y descuenta la definición. **Y se verificó que caza**: inyectada una regresión real en `checksum-client`, falló con el motivo correcto.
+> · **Alinear un fixture puede borrar la cobertura que importa.** El test de `read-client` omitía el namespace, así que la migración lo hizo disparar la resolución; alinearlo con la llamada real (Junction siempre lo pasa) lo puso verde **y borró justo la cobertura del fallback, que es lo que N·0 cambia**. Por eso la propiedad se fija aparte en `namespace-resolution.test.ts`.
 
 **Objetivo:** que sea imposible obtener un namespace sin resolverlo. Hoy y con los datos de hoy, lo resuelto y lo asumido coinciden — por eso esta fase es inerte y por eso se puede hacer sin canary.
 
