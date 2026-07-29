@@ -29,7 +29,7 @@ import {
   type WriteMode,
 } from '@/lib/pipelines/writeMode';
 import type { ReadMode } from '@/lib/pipelines/readMode';
-import { watermarkLowerBound, windowAllowsDelta } from '@/lib/pipelines/incremental';
+import { watermarkLowerBound, windowAllowsDelta, nativeWritesInWindowSql } from '@/lib/pipelines/incremental';
 import { resolveStrategy } from './dataset-write-strategies';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 import { writeOutputToTrident, buildAppendNewFilter } from '@/lib/pipelines/native-output-write';
@@ -323,7 +323,13 @@ export async function materialiseDatasetOutput(
           AND committed_at > $2::timestamptz AND committed_at <= $3::timestamptz`,
       [output.sourceDatasetId, low, buildStart],
     );
-    if (windowAllowsDelta(kindsRes.rows.map((r) => r.type))) {
+    // H6 · si la ventana contiene una escritura nativa, sus filas NO están en
+    // `dataset_rows` y el delta las perdería para siempre → rebuild completo.
+    const nativeRes = await client.query(
+      nativeWritesInWindowSql('$1', '$2', '$3'),
+      [output.sourceDatasetId, low, buildStart],
+    );
+    if (windowAllowsDelta(kindsRes.rows.map((r) => r.type), nativeRes.rows.length > 0)) {
       sourceDelta = { low, high: buildStart };
     }
   }

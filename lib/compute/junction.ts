@@ -481,6 +481,37 @@ interface DmlControlPlaneOutcome {
   totalRows: number | null;
 }
 
+/**
+ * D·2 · Los verbos que la PUERTA admite sobre una tabla nativa, y por qué son
+ * exactamente estos dos.
+ *
+ * Medido el 2026-07-29 (`scripts/duckdb/verb-conformance.ts`): sobre una tabla
+ * nativa DuckDB **sólo puede `DELETE` y `MERGE`** — `INSERT` y `UPDATE` los rehúsa
+ * la extensión Iceberg porque toda tabla nativa declara SortOrder sobre
+ * `__row_index`. Y el harness cross-engine midió que un `DELETE` **preserva** el
+ * `__row_index` de las filas restantes: son los dos verbos que conservan identidad.
+ *
+ * ⚠️ Se rechazan aquí **aunque hoy fallen solos**, y ese es el punto entero: la
+ * protección la pone una limitación de la extensión, declarada como *«not supported
+ * **yet**»*. El día que la implementen, `INSERT`/`UPDATE` pasan a ser alcanzables
+ * **sin que nadie toque una línea de Carbon** — y aterrizarían filas sin las tres
+ * columnas de identidad, invalidando en silencio el SortOrder del que depende el
+ * pruning. Rechazarlos en la puerta convierte un error de motor ilegible en un
+ * rechazo con motivo, y **sobrevive a ese día**.
+ *
+ * `CREATE [OR REPLACE] TABLE` es el caso distinto y el único vector VIVO: crea una
+ * tabla nueva, así que ningún SortOrder previo lo bloquea, y la tabla resultante
+ * nace sin identidad, sin las 7 propiedades de layout y sin SortOrder — fuera del
+ * chokepoint de creación. A partir de ahí el browse paginado de ese dataset deja de
+ * funcionar aunque el dato esté.
+ */
+const DML_VERBS_PERMITIDOS = new Set(['DELETE', 'MERGE']);
+
+/** El verbo efectivo de un DML ya clasificado como escritura. */
+function dmlVerb(sql: string): string {
+  return (sql.trimStart().match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase();
+}
+
 /** El tipo de ledger que corresponde al verbo. La BD ya admite los cuatro. */
 function ledgerTypeForSql(sql: string): 'SNAPSHOT' | 'APPEND' | 'UPDATE' | 'DELETE' {
   const head = sql.trimStart().slice(0, 24).toUpperCase();
@@ -1205,6 +1236,18 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
   //     `sql-editor.dml`. Mientras resuelva a `pg`, está apagada. Es el mismo
   //     canary por dataset que gobierna al resto de escritores — no un flag nuevo.
   if (writeTarget) {
+    // D·2 · el verbo se restringe ANTES del canary: la lista de verbos es una
+    // propiedad del contrato del Warehouse, no del estado de un dataset.
+    const verbo = dmlVerb(rawSql);
+    if (!DML_VERBS_PERMITIDOS.has(verbo)) {
+      throw new QueryRejectedError(
+        'verb-not-allowed',
+        `El SQL Editor no admite "${verbo}" sobre una tabla del Warehouse. ` +
+          `Sólo ${Array.from(DML_VERBS_PERMITIDOS).join(' y ')}, que son los verbos que preservan la identidad de fila ` +
+          '(__row_index/__row_id), de la que dependen la paginación y el pruning.',
+        { verb: verbo, allowed: Array.from(DML_VERBS_PERMITIDOS) },
+      );
+    }
     const sink = await resolveDatasetRowSink('sql-editor.dml', writeTarget.datasetId, { workspaceId });
     if (sink.sink !== 'iceberg') {
       throw new QueryRejectedError(

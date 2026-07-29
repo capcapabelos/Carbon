@@ -447,6 +447,7 @@ export type QueryRejection =
   | 'cross-workspace'       // la query toca >1 workspace (tenencia indeterminable)
   | 'no-workspace'          // no se pudo resolver workspace para las tablas
   | 'write-not-enabled'     // DML sin `writeTarget` declarado, o destino con el sink en `pg`
+  | 'verb-not-allowed'      // D·2 · verbo que no preserva la identidad de fila (INSERT/UPDATE/CREATE)
   | 'plan-failed';          // el binding no se pudo construir (vista cíclica, etc.)
 
 /** LA 2ª ENTRADA — peer de `LoadItemForConsumption`. Toma SQL crudo; Junction

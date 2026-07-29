@@ -5,6 +5,7 @@ import {
   deltaPredicate,
   watermarkLowerBound,
   windowAllowsDelta,
+  nativeWritesInWindowSql,
   EPOCH_WATERMARK,
 } from './incremental';
 
@@ -68,5 +69,49 @@ describe('windowAllowsDelta', () => {
 
   it('empty window is a valid no-op append', () => {
     expect(windowAllowsDelta([])).toBe(true);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// H6 · una escritura NATIVA en la ventana descalifica el delta.
+//
+// Un DML de DuckDB commitea en Iceberg y deja `dataset_rows` intacto, pero emite
+// una txn `APPEND` en el ledger. El gate la veía como delta válida, el
+// `deltaPredicate` hacía un JOIN vacío, se anexaban 0 filas y el watermark
+// AVANZABA igual: esas filas quedaban fuera de esa ventana y de todas las futuras.
+// ═══════════════════════════════════════════════════════════════════
+
+describe('windowAllowsDelta · H6 · escrituras nativas', () => {
+  it('descalifica la ventana si contiene una escritura nativa', () => {
+    expect(windowAllowsDelta(['APPEND'], true)).toBe(false);
+    expect(windowAllowsDelta(['APPEND', 'UPDATE'], true)).toBe(false);
+  });
+
+  it('una ventana VACÍA con escritura nativa también se descalifica', () => {
+    // El arreglo que parecía obvio —excluir las txns nativas de la ventana— dejaba
+    // justo este caso pasando: `every` sobre [] es true.
+    expect(windowAllowsDelta([], true)).toBe(false);
+  });
+
+  it('sin escrituras nativas, el comportamiento es exactamente el de antes', () => {
+    expect(windowAllowsDelta(['APPEND'], false)).toBe(true);
+    expect(windowAllowsDelta([], false)).toBe(true);
+    expect(windowAllowsDelta(['SNAPSHOT'], false)).toBe(false);
+  });
+
+  it('el parámetro es opcional — los call-sites viejos no cambian de veredicto', () => {
+    expect(windowAllowsDelta(['APPEND'])).toBe(true);
+  });
+});
+
+describe('nativeWritesInWindowSql', () => {
+  it('usa el mismo sello que el poller del espejo y no interpola valores', () => {
+    const sql = nativeWritesInWindowSql('$1', '$2', '$3');
+    expect(sql).toContain(`metadata->>'sink' = 'iceberg_native'`);
+    expect(sql).toContain("status = 'committed'");
+    // Va contra la TABLA, no contra la vista: la vista no expone `metadata`.
+    expect(sql).toContain('FROM dataset_transactions\n');
+    expect(sql).not.toContain('dataset_transactions_all');
+    for (const p of ['$1', '$2', '$3']) expect(sql).toContain(p);
   });
 });

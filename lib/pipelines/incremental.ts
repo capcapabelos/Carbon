@@ -106,6 +106,48 @@ export function watermarkLowerBound(stored: string | null | undefined): string {
  * answers "is this input append-driven AT ALL" (some-APPEND) for
  * surfacing. This is the stricter per-build correctness gate (no-SNAPSHOT).
  */
-export function windowAllowsDelta(windowTxnKinds: readonly string[]): boolean {
+export function windowAllowsDelta(
+  windowTxnKinds: readonly string[],
+  windowHasNativeWrites = false,
+): boolean {
+  // H6 · Una escritura NATIVA (`metadata.sink = 'iceberg_native'`) commitea en
+  // Iceberg y NO deja filas en `dataset_rows` — que es justo la tabla sobre la que
+  // corre `deltaPredicate`. Si la ventana contiene una, el build incremental hace
+  // un JOIN vacío, anexa 0 filas y **aun así avanza el watermark**: esas filas
+  // quedan fuera de esta ventana y de todas las futuras. Pérdida silenciosa y
+  // permanente, con el build en `success`.
+  //
+  // ⚠️ EXCLUIR esas txns de la ventana NO sirve, y es el arreglo que parece obvio:
+  // una ventana vacía también pasa el gate (`every` sobre `[]` es `true`). Hay que
+  // DESCALIFICAR la ventana → rebuild completo, que sí ve el dato por el brazo
+  // Iceberg. Degradar a rebuild es recuperable; perder filas no.
+  if (windowHasNativeWrites) return false;
   return windowTxnKinds.every((k) => k === 'APPEND' || k === 'UPDATE');
+}
+
+/**
+ * ¿Hay en la ventana alguna escritura que NO haya dejado filas en `dataset_rows`?
+ *
+ * La señal es la misma que usa el poller del espejo (`sync-poller.ts`) para no
+ * republicar lo nativo: el sello `metadata.sink` del ledger. Va contra
+ * `dataset_transactions` y no contra la vista `dataset_transactions_all` porque
+ * **la vista no expone `metadata`** — y de las tres tablas del ledger sólo ésta la
+ * tiene (`pipeline_build_transactions` ni siquiera la lleva).
+ *
+ * Los tres parámetros son PLACEHOLDERS, nunca valores interpolados.
+ */
+export function nativeWritesInWindowSql(
+  datasetParam: string,
+  lowParam: string,
+  highParam: string,
+): string {
+  return (
+    `SELECT 1 FROM dataset_transactions\n` +
+    ` WHERE dataset_id = ${datasetParam}\n` +
+    `   AND status = 'committed'\n` +
+    `   AND committed_at > ${lowParam}::timestamptz\n` +
+    `   AND committed_at <= ${highParam}::timestamptz\n` +
+    `   AND metadata->>'sink' = 'iceberg_native'\n` +
+    ` LIMIT 1`
+  );
 }

@@ -38,7 +38,7 @@ import { lockDatasetForWrite, lockDatasetsForWrite } from './dataset-build-lock'
 import { writeOutputToTrident } from './native-output-write';
 import { mergeUpstreamProvenance } from '@/lib/compute/junction';
 import type { ReadMode } from './readMode';
-import { planArtifactBuild, watermarkLowerBound, windowAllowsDelta } from './incremental';
+import { planArtifactBuild, watermarkLowerBound, windowAllowsDelta, nativeWritesInWindowSql } from './incremental';
 import type { WidgetState } from './transformSpecs';
 import type { ProblemReport } from './problems';
 import {
@@ -304,8 +304,16 @@ export async function applyTransformPath(
                 AND committed_at > $2::timestamptz AND committed_at <= $3::timestamptz`,
             [tp.source_dataset_id, watermarkLow, buildStart],
           );
+          // H6 · una escritura nativa en la ventana no deja filas en `dataset_rows`;
+          // el delta las perdería para siempre → snapshot.
+          const nativeRes = await client.query(
+            nativeWritesInWindowSql('$1', '$2', '$3'),
+            [tp.source_dataset_id, watermarkLow, buildStart],
+          );
           plan = planArtifactBuild(
-            windowAllowsDelta(kindsRes.rows.map((r) => r.type)) ? 'incremental' : 'snapshot',
+            windowAllowsDelta(kindsRes.rows.map((r) => r.type), nativeRes.rows.length > 0)
+              ? 'incremental'
+              : 'snapshot',
           );
         }
         const isDelta = plan.strategy === 'append-delta';

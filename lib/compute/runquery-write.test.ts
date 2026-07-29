@@ -152,12 +152,15 @@ describe('el control-plane', () => {
     expect(log[0].payload.iceberg_snapshot_id).toBeNull();
   });
 
+  // D·2 (2026-07-29) restringió los verbos que la puerta admite a DELETE y MERGE,
+  // así que INSERT/UPDATE/CREATE ya no son alcanzables por aquí. La intención de
+  // este test —que el tipo de ledger lo decide el VERBO, no el llamante— se
+  // conserva sobre los verbos que sí llegan. El mapeo de los otros sigue en
+  // `ledgerTypeForSql` para el día que la lista se amplíe.
   it('el tipo de ledger sigue al verbo', async () => {
     const casos: Array<[string, string]> = [
-      ['INSERT INTO ventas VALUES (1)', 'APPEND'],
-      ['UPDATE ventas SET a = 1', 'UPDATE'],
       ['DELETE FROM ventas', 'DELETE'],
-      ['CREATE TABLE ventas AS SELECT 1', 'SNAPSHOT'],
+      ['MERGE INTO ventas USING otra ON 1=1 WHEN MATCHED THEN DELETE', 'UPDATE'],
     ];
     for (const [sql, tipo] of casos) {
       inserts.length = 0;
@@ -194,11 +197,51 @@ describe('row_count — donde una implementación ingenua corrompe', () => {
 });
 
 describe('el destino se cualifica a FQN física', () => {
-  it('un INSERT llega al motor con la tabla física, no con el nombre lógico', async () => {
-    await runQuery('INSERT INTO ventas SELECT 1', principal, { writeTarget: 'ventas' });
+  // (Antes usaba INSERT; D·2 lo restringió en la puerta. Lo que este test fija —la
+  // cualificación del DESTINO a FQN física— es idéntico con un DELETE.)
+  it('un DML llega al motor con la tabla física, no con el nombre lógico', async () => {
+    await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
 
     const write = engineCalls.find((r) => r.op === 'write');
     expect(write.sql).toContain('lake."main.test"."ds_dsventas"'.replace('dsventas', 'dsventas'));
     expect(write.session.writeTarget).toContain('lake."main.test"');
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// D·2 · La restricción de verbos vive en la PUERTA, no en el motor.
+//
+// Medido: sobre una tabla nativa DuckDB sólo puede DELETE y MERGE — INSERT y
+// UPDATE los rehúsa la extensión por el SortOrder sobre __row_index. Esa
+// protección NO la puso Carbon y desaparecerá («not supported YET»). Rechazarlos
+// aquí sobrevive al día que DuckDB los implemente; ese es el punto entero.
+// ═══════════════════════════════════════════════════════════════════
+
+describe('runQuery · D·2 · verbos admitidos', () => {
+  it.each(['INSERT INTO ventas VALUES (1)', 'UPDATE ventas SET a=1', 'CREATE OR REPLACE TABLE ventas AS SELECT 1'])(
+    'rechaza %s con motivo tipado, antes del canary',
+    async (sql) => {
+      await expect(
+        runQuery(sql, principal, { writeTarget: 'ventas', workspaceId: 'ws-1' }),
+      ).rejects.toMatchObject({ reason: 'verb-not-allowed' });
+    },
+  );
+
+  it.each(['DELETE FROM ventas WHERE id = 1', 'MERGE INTO ventas USING otra ON 1=1 WHEN MATCHED THEN DELETE'])(
+    'deja pasar el verbo que preserva identidad: %s',
+    async (sql) => {
+      await expect(
+        runQuery(sql, principal, { writeTarget: 'ventas', workspaceId: 'ws-1' }),
+      ).resolves.toBeDefined();
+    },
+  );
+
+  it('el rechazo ocurre ANTES del canary — es contrato, no estado del dataset', async () => {
+    inserts.length = 0;
+    await expect(
+      runQuery('INSERT INTO ventas VALUES (1)', principal, { writeTarget: 'ventas' }),
+    ).rejects.toMatchObject({ reason: 'verb-not-allowed' });
+    // Ni siquiera se abrió una txn de ledger.
+    expect(inserts.find((i) => i.table === 'dataset_transactions')).toBeUndefined();
   });
 });
