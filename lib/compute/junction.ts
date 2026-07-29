@@ -262,16 +262,58 @@ async function resolveBranchOverlay(datasetId: string, branchId: string): Promis
 }
 
 // ── Gobernanza: hidratación (read) + propagación (derivación) ───────────────────
-/** Construye el bloque de gobernanza del descriptor desde el carrier del item. */
-function hydrateGovernance(service: string | null, metadata: Record<string, unknown>): GovernanceBlock {
-  const provenance: ProvenanceBlock = { ...(metadata as ProvenanceBlock) };
+
+/**
+ * El carrier (`project_files.metadata`) tiene DOS formas vivas en producción, y las
+ * dos llevan procedencia real:
+ *  · PLANA — el aterrizaje EDC (`lib/dataspaces/lakehouse-landing.ts`) escribe los
+ *    campos en la raíz del metadata.
+ *  · ANIDADA bajo `provenance` — los tres chokepoints de derivación
+ *    (`dataset-output-materialiser.ts`, y las dos ramas de `transformPaths.ts`),
+ *    que es también la forma que produce `mergeUpstreamProvenance`.
+ *
+ * Leer sólo la plana dejaba el linaje de derivación **escrito y no leído**: desde el
+ * PRIMER salto, `governance.provenance.sourceDatasetIds` era undefined porque el dato
+ * estaba un nivel más abajo. Se aceptan las dos; lo anidado gana, por ser lo que
+ * escribió el productor de la derivación.
+ */
+function provenanceCarrier(metadata: Record<string, unknown>): Record<string, unknown> {
+  const nested = metadata.provenance;
+  const isBlock = nested != null && typeof nested === 'object' && !Array.isArray(nested);
+  const merged = { ...metadata, ...(isBlock ? (nested as Record<string, unknown>) : {}) };
+  delete merged.provenance; // el bloque nunca se contiene a sí mismo
+  return merged;
+}
+
+/**
+ * Los productores escriben snake_case (la convención de la columna JSONB); el contrato
+ * (`ProvenanceBlock`) declara camelCase. Sin esta traducción `edcTransferId` y
+ * `agreementId` NO llegaban nunca — `counterparty` sólo funcionaba porque el nombre
+ * coincide en las dos convenciones. La raíz sigue disponible por el index signature;
+ * esto sólo puebla los slots DECLARADOS del contrato.
+ */
+const PROVENANCE_ALIASES: Record<string, string> = {
+  edc_transfer_id: 'edcTransferId',
+  edc_agreement_id: 'agreementId',
+  agreement_id: 'agreementId',
+  source_dataset_ids: 'sourceDatasetIds',
+};
+
+/** Construye el bloque de gobernanza del descriptor desde el carrier del item.
+ *  Exportada para poder probar la forma del carrier sin tocar la base de datos. */
+export function hydrateGovernance(service: string | null, metadata: Record<string, unknown>): GovernanceBlock {
+  const carrier = provenanceCarrier(metadata);
+  const provenance: ProvenanceBlock = { ...(carrier as ProvenanceBlock) };
+  for (const [snake, camel] of Object.entries(PROVENANCE_ALIASES)) {
+    if (provenance[camel] == null && carrier[snake] != null) provenance[camel] = carrier[snake];
+  }
   if (service && provenance.origin == null) provenance.origin = service;
   return {
     service: service ?? undefined,
-    tags: Array.isArray((metadata as any).tags) ? ((metadata as any).tags as string[]) : undefined,
-    classification: typeof (metadata as any).classification === 'string' ? (metadata as any).classification : undefined,
+    tags: Array.isArray(metadata.tags) ? (metadata.tags as string[]) : undefined,
+    classification: typeof metadata.classification === 'string' ? metadata.classification : undefined,
     provenance,
-    schemaVersionId: typeof (metadata as any).schema_version_id === 'string' ? (metadata as any).schema_version_id : undefined,
+    schemaVersionId: typeof metadata.schema_version_id === 'string' ? metadata.schema_version_id : undefined,
   };
 }
 

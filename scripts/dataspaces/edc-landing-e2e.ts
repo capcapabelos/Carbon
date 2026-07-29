@@ -31,7 +31,8 @@ async function main() {
   step('2. landConsumedTransfer (la lógica del hook del worker)');
   const datasetId = await landConsumedTransfer({
     id: row.id, workspace_id: ws.id, asset_id: 'e2e-landing',
-    counterparty: 'demo-partner', edc_transfer_id: row.edc_transfer_id, created_by: 'landing-e2e', config: row.config,
+    counterparty: 'demo-partner', edc_transfer_id: row.edc_transfer_id,
+    edc_agreement_id: row.edc_agreement_id ?? 'e2e-agreement', created_by: 'landing-e2e', config: row.config,
   });
   ok(`dataset creado: ${datasetId}`);
 

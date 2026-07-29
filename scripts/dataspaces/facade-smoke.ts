@@ -46,7 +46,14 @@ async function main() {
       createDatasetArtifact(client, {
         workspaceId: ws.id, projectId: proj.id, createdBy: 'facade-smoke', parentId: null,
         name: `__facade_smoke_${Date.now()}`, service: 'facade_smoke', schema: SCHEMA as any,
-        metadata: { source: 'facade_smoke', counterparty: 'demo-partner', edcTransferId: 'smoke-tx-1' },
+        // ⚠️ Este smoke daba VERDE EN FALSO: escribía el carrier PLANO y en camelCase,
+        // que es la única forma que producción NO usa. Ahora ejerce las dos formas
+        // reales a la vez — el bloque ANIDADO (lo que escriben los chokepoints de
+        // derivación) con las claves SNAKE (lo que escribía el aterrizaje EDC).
+        metadata: {
+          source: 'facade_smoke',
+          provenance: { counterparty: 'demo-partner', edc_transfer_id: 'smoke-tx-1', edc_agreement_id: 'smoke-ag-1' },
+        },
       }));
     datasetId = created.datasetId; fileId = created.fileId;
     ok(`dataset=${datasetId} file=${fileId}`);
@@ -65,6 +72,9 @@ async function main() {
     console.log('  governance:', JSON.stringify(rHandle.governance));
     assert(rHandle.governance.service === 'facade_smoke', 'governance.service hidratada');
     assert(rHandle.governance.provenance?.counterparty === 'demo-partner', 'governance.provenance.counterparty hidratada de project_files.metadata');
+    // Las dos fugas del carrier, afirmadas de extremo a extremo (no sólo en unit test):
+    assert(rHandle.governance.provenance?.edcTransferId === 'smoke-tx-1', 'edcTransferId hidratado del bloque ANIDADO con clave SNAKE');
+    assert(rHandle.governance.provenance?.agreementId === 'smoke-ag-1', 'agreementId hidratado (el slot que NADIE poblaba)');
     assert(rHandle.freshness.source === 'iceberg', `read resolvió a Iceberg (fue ${rHandle.freshness.source} · ${rHandle.freshness.reason})`);
 
     const page = await rHandle.read({ limit: 10 });

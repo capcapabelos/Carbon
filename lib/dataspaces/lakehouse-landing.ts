@@ -24,6 +24,9 @@ export interface ConsumedTransferRow {
   asset_id: string | null;
   counterparty: string | null;
   edc_transfer_id: string | null;
+  /** El acuerdo bajo el que entró el dato. Es el 3er campo de frontera del
+   *  `ProvenanceBlock` y hasta ahora NO lo estampaba nadie. */
+  edc_agreement_id: string | null;
   created_by: string | null;
   /** config.dataDestination = { bucketName, keyName, ... } (dónde aterrizó el Parquet). */
   config: any;
@@ -71,10 +74,14 @@ export async function landConsumedTransfer(row: ConsumedTransferRow): Promise<st
       name: `EDC: ${row.asset_id ?? row.edc_transfer_id ?? 'dataset'}`,
       service: 'edc_consumer',
       schema: columns as any,
+      // Forma CANÓNICA del ProvenanceBlock (`lib/compute/contract.ts:140-151`):
+      // camelCase, plana. El lector acepta además las claves snake_case históricas
+      // (`hydrateGovernance`), pero lo que nace ahora lleva el nombre del contrato.
       metadata: {
-        source: 'edc_consumer',
-        edc_transfer_id: row.edc_transfer_id,
+        origin: 'edc_consumer',
         counterparty: row.counterparty,
+        edcTransferId: row.edc_transfer_id,
+        agreementId: row.edc_agreement_id,
       },
     });
     return res.datasetId;

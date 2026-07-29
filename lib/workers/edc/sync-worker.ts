@@ -117,6 +117,7 @@ export async function advanceTransfer(transferId: string): Promise<{ state: stri
           asset_id: row.asset_id,
           counterparty: row.counterparty,
           edc_transfer_id: row.edc_transfer_id,
+          edc_agreement_id: row.edc_agreement_id ?? null,
           created_by: (row as any).created_by ?? null,
           config: cfg,
         });
