@@ -1,6 +1,6 @@
 # HANDOFF — Junction (el Furnace de Carbon). Estado + cómo continuar
 
-> **Lee esto primero.** Handoff vivo, act. **2026-07-28**. Construimos **Junction**: la puerta única y agnóstica de motor de Carbon, creciendo de la facade que ya existía. **El eje READ está cerrado y sirviendo tráfico; el eje WRITE tiene su protocolo (JOP) escrito y probado en vivo, pero todavía no gobierna ninguna escritura.** El siguiente paso concreto está en §8.
+> **Lee esto primero.** Handoff vivo, act. **2026-07-29**. Construimos **Junction**: la puerta única y agnóstica de motor de Carbon, creciendo de la facade que ya existía. **El eje READ está cerrado y sirviendo tráfico; el eje WRITE tiene su protocolo (JOP) escrito y probado en vivo, pero todavía no gobierna ninguna escritura.** El siguiente paso concreto está en §8.
 
 ---
 
@@ -15,9 +15,10 @@
 | **B1/B2** reparar el control-plane nativo | ✅ desplegado |
 | **Pérdida de datos del mirror** | ✅ cerrada (estaba ARMADA en prod) |
 | **JOP** los 4 verbos | ✅ escritos, probados en vivo — **pero no gobiernan aún** |
+| **`replace` destructivo** | ✅ R·0 cerrado · R·1+R·2 desplegados **tras canary apagado** · falta R·3 (retención) y R·4 (medirlo en vivo) |
 | **F4b** el write bajo la puerta | ⛔ no empezado |
 
-`main` = `e62e0b3`, todo pusheado. Railway y Vercel al día.
+`main` = `32c4a43`, todo pusheado. Railway y Vercel al día.
 
 ---
 
@@ -121,7 +122,7 @@ Docs: [junction.md](junction.md) (qué/por qué) · [junction-execution-map.md](
 ## 7 · Convenciones (no tropezar)
 
 - **Responder al owner en ESPAÑOL.**
-- **El working tree tiene WIP del owner sin commitear** (derivación de `tier` en `CREATE VIEW` dentro de `app/api/sql-editor/execute/route.ts`, + frontend). **Nunca `git add -A`.** Si hay que commitear ese fichero, separar hunks por el discriminante `tier` y verificar **las dos direcciones** del diff.
+- **Nunca `git add -A`** — añadir por rutas explícitas. (El WIP de `tier` en `CREATE VIEW` que este handoff avisaba **ya está commiteado** en `937424a`; el árbol quedó limpio.)
 - **Harness-first**: cada fase tiene su harness en `scripts/`. Los que existen: `f4a-door-parity`, `f3-equivalence-harness`, `jop-e2e`, `jop-e2e-loop`, `iceberg-mirror-exposure`, `control-plane-consistency`.
 - **Validar sintaxis Python** (`ast.parse`) antes de commitear cambios en `services/`.
 - **Docs+memoria a estado vigente cada iteración.** Los rancios son la fuente de confusión #1.
@@ -130,12 +131,14 @@ Docs: [junction.md](junction.md) (qué/por qué) · [junction-execution-map.md](
 
 ## 8 · Cómo continuar — el siguiente trabajo
 
-### ⭐ Prioridad 1 · El `replace` destructivo
-**Entregable listo: [junction-replace-lineage.md](junction-replace-lineage.md).** Cada `replace` dropea la tabla ⇒ **sin time-travel, sin auditoría, sin compensación**, y es el mecanismo literal de que un `sync.full` «oblitere» un write de DuckDB. El motivo del drop (*«un cambio de esquema exige re-snapshot»*) es **falso en Iceberg**: la evolución de esquema es metadata-only.
+### ⭐ Prioridad 1 · Cerrar el `replace` (queda R·3 y R·4)
+**Entregable con el estado por pasos: [junction-replace-lineage.md](junction-replace-lineage.md).**
 
-**Arrancar por el GATE R·0:** verificar si pyiceberg admite *delete + `add_files`* en una sola `Transaction`. Sin eso, el arreglo rompería la atomicidad. **3 decisiones del owner en §7 del entregable.**
+El GATE **R·0 está cerrado**: `Transaction.delete()` + `.add_files()` emiten **un solo `commit_table`** (un CAS). La prueba más fuerte es que ya corre en prod — pyiceberg implementa `overwrite` así mismo y `write_snapshot` lo usa contra este Lakekeeper. **R·1** (evolución de esquema en vez de drop) y **R·2** (delete-all + add_files en una transacción) están desplegados **tras el canary `LAKEHOUSE_REPLACE_PRESERVES_HISTORY`, que nace a 0** = comportamiento idéntico al de siempre.
 
-*El harness `jop-e2e-loop.ts` ya está escrito y hoy afirma el comportamiento destructivo — **invertir sus aserciones ES la prueba del arreglo**.*
+**Lo que falta, en orden:**
+1. **R·4 · medirlo en vivo.** Poner la env-var a `1` en el servicio ml-runner de Railway y correr `jop-e2e-loop.ts` sobre un dataset de `main.test`. El harness **pregunta al runner en qué modo está** (`GET /lakehouse/config`) y afirma lo que corresponda, así que sirve para los dos estados. Eso cierra la única mitad del gate que no se puede inferir: que **Lakekeeper acepte dos `add-snapshot` en un commit**.
+2. **R·3 · retención.** ⚠️ **Bloqueante para sacar el canary de `main.test`**: conservar historia sin `expire_snapshots` = crecimiento ilimitado en R2, y hoy **no existe ningún job de mantenimiento del lakehouse**. Dos decisiones abiertas en §7 del entregable.
 
 ### Prioridad 2 · Que JOP gobierne de verdad
 Los 4 verbos existen y funcionan, **pero nadie los invoca**. Falta: enganchar `ratify` a un scheduler (la cola `open` está a 0, así que nace limpia) y migrar los 36 escritores. Ahí «todas las escrituras pasan por Junction» deja de ser propiedad del diseño y pasa a serlo del código.
