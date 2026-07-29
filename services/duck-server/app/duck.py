@@ -27,6 +27,105 @@ logger = logging.getLogger(__name__)
 _EXTENSIONS = ("iceberg", "httpfs", "icu")
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
+# ── H4 · Identificadores: PARTIR y RE-CITAR, nunca interpolar ─────────────────
+#
+# `/columns` interpolaba el FQN CRUDO del body en un f-string ejecutable, sobre la
+# MISMA conexión que tiene adjunto Lakekeeper y las credenciales R2 — y el guard de
+# `;` vive sólo en `/query`, que este endpoint no atraviesa. Verificado contra
+# DuckDB 1.5.4: `… LIMIT 0; DROP TABLE t; --` se acepta como multi-statement y la
+# tabla queda borrada, sin fila de ledger ni de sync_log. `ensure_namespace` tenía
+# el mismo agujero contra `CREATE SCHEMA`.
+#
+# El arreglo NO es una lista negra de caracteres peligrosos —esas se escapan solas—:
+# el identificador se VALIDA contra una lista blanca y se RE-CITA server-side, así
+# que lo que llega deja de ser SQL y pasa a ser un nombre. Deny-by-default.
+
+# Un namespace Iceberg es MULTI-NIVEL (`main.default`) y DuckDB lo expone como un
+# schema cuyo nombre lleva el punto. Los cinco vivos hoy: datasets, bench, main,
+# main.test, main.default.
+_NAMESPACE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-]*$")
+_MAX_IDENT_LEN = 256
+
+
+class IdentifierError(ValueError):
+    """Un identificador que no se puede probar seguro. Nunca se interpola."""
+
+
+def _split_qualified_name(name: str) -> "list[str]":
+    """Parte `a."b.c".d` en ['a', 'b.c', 'd'] respetando las comillas dobles y el
+    escape SQL `""`. No valida: sólo separa."""
+    parts: list[str] = []
+    buf: list[str] = []
+    in_quotes = False
+    i, n = 0, len(name)
+    while i < n:
+        ch = name[i]
+        if in_quotes:
+            if ch == '"':
+                if i + 1 < n and name[i + 1] == '"':  # "" = una comilla literal
+                    buf.append('"')
+                    i += 2
+                    continue
+                in_quotes = False
+                i += 1
+                continue
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == '"':
+            in_quotes = True
+            i += 1
+            continue
+        if ch == ".":
+            parts.append("".join(buf))
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    if in_quotes:
+        raise IdentifierError("comilla sin cerrar")
+    parts.append("".join(buf))
+    return parts
+
+
+def safe_namespace(namespace: str) -> str:
+    """Namespace validado y CITADO, listo para interpolar. Lanza si no encaja.
+
+    ⚠️ NO se parte por puntos: un namespace Iceberg multi-nivel (`main.test`) es UN
+    identificador que CONTIENE puntos, y DuckDB lo expone como un schema cuyo nombre
+    los lleva. Partirlo y re-unirlo perdía los puntos (`main.test` → `maintest`), que
+    es la misma forma de fallo que la divergencia de cintura de F3: no da error,
+    apunta en silencio a otro sitio."""
+    raw = namespace.strip()
+    if len(raw) >= 2 and raw.startswith('"') and raw.endswith('"'):
+        raw = raw[1:-1].replace('""', '"')
+    if not raw or len(raw) > _MAX_IDENT_LEN or not _NAMESPACE_RE.match(raw):
+        raise IdentifierError(f"namespace inválido: {namespace!r}")
+    return f'"{raw}"'
+
+
+def safe_table_fqn(alias: str, fqn: str) -> "tuple[str, str]":
+    """Valida un FQN de tres partes del catálogo ADJUNTO y devuelve
+    `(fqn re-citado, nombre físico de la tabla)`.
+
+    Ancla el catálogo al adjunto a propósito: `/columns` no tiene por qué poder
+    alcanzar ningún otro, y eso convierte un endpoint de metadata en una superficie
+    acotada en vez de un ejecutor de propósito general."""
+    parts = _split_qualified_name(fqn.strip())
+    if len(parts) != 3:
+        raise IdentifierError(
+            f"se esperaban 3 partes (catálogo.namespace.tabla), llegaron {len(parts)}"
+        )
+    catalog, namespace, table = parts
+    if catalog != alias:
+        raise IdentifierError(f"catálogo no adjunto: {catalog!r}")
+    if not namespace or len(namespace) > _MAX_IDENT_LEN or not _NAMESPACE_RE.match(namespace):
+        raise IdentifierError(f"namespace inválido: {namespace!r}")
+    if not table or len(table) > _MAX_IDENT_LEN or not _IDENT_RE.match(table):
+        raise IdentifierError(f"nombre de tabla inválido: {table!r}")
+    return f'{alias}."{namespace}"."{table}"', table
+
 # Errores de conflicto de concurrencia OPTIMISTA de Iceberg (el 2º commit sobre
 # la misma tabla). El retry gobernado (F4.1) solo reintenta ESTOS.
 _CONFLICT_RE = re.compile(
@@ -510,12 +609,14 @@ class DuckEngine:
         ]
         if not fqns:
             return []
+        # H4 · se valida ANTES de tomar el lock y ANTES de ejecutar nada: un FQN
+        # malo del lote no debe dejar medio lote cargado.
+        qualified = [safe_table_fqn(self._alias, f) for f in fqns]
         with self._lock:
             names: list[str] = []
-            for fqn in fqns:
-                self._con.execute(f"SELECT * FROM {fqn} LIMIT 0")  # carga (lazy)
-                quoted = re.findall(r'"([^"]*)"', fqn)
-                names.append(quoted[-1] if quoted else fqn.split(".")[-1])
+            for safe_fqn, table in qualified:
+                self._con.execute(f"SELECT * FROM {safe_fqn} LIMIT 0")  # carga (lazy)
+                names.append(table)
             placeholders = ",".join(["?"] * len(names))
             rows = self._con.execute(
                 f"SELECT {', '.join(fields)} FROM information_schema.columns "
@@ -538,12 +639,16 @@ class DuckEngine:
         # prefijo del namespace multi-nivel. DuckDB mapea el identificador citado
         # con puntos ("main.test") al namespace Iceberg multi-nivel (['main','test'])
         # — verificado en el read-path (F1.1); IF NOT EXISTS lo hace idempotente.
+        # H4 · el mismo agujero que `/columns`: `ensure_namespace` llega crudo del
+        # body y se interpolaba dentro de las comillas. Se valida entero primero, y
+        # cada prefijo se re-cita.
+        safe_namespace(namespace)
         parts = [p for p in namespace.split(".") if p]
         if not parts:
             return
         for i in range(1, len(parts) + 1):
-            prefix = ".".join(parts[:i])
-            self._con.execute(f'CREATE SCHEMA IF NOT EXISTS {self._alias}."{prefix}"')
+            prefix = safe_namespace(".".join(parts[:i]))
+            self._con.execute(f"CREATE SCHEMA IF NOT EXISTS {self._alias}.{prefix}")
 
     def execute_write(
         self,
