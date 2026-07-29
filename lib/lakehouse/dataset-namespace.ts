@@ -21,7 +21,7 @@
 // resuelve**. Por eso vive aquí una sola vez. Espeja `resolveIdentity` en
 // lib/compute/junction.ts.
 
-import { defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
+import { datasetFqn, datasetTableName, defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 
 /** El namespace donde vive REALMENTE la tabla del dataset. Cae al default global
  *  solo si el dataset no lo tiene estampado. */
@@ -35,4 +35,29 @@ export async function resolveDatasetNamespace(datasetId: string): Promise<string
     .eq('id', datasetId)
     .maybeSingle();
   return (data?.iceberg_namespace as string | null) || defaultIcebergNamespace();
+}
+
+/** La identidad FÍSICA completa de un dataset, resuelta de una vez.
+ *
+ *  Existe para que nadie tenga que componer namespace + nombre de tabla a mano:
+ *  componerlo es justo el gesto en el que se cuela un default asumido. Las dos
+ *  mitades son de naturaleza distinta y conviene no confundirlas:
+ *
+ *   · `tableName` — `ds_<uuid>`, DERIVADO del id inmutable del dataset. Ya es
+ *     opaco: no espeja la taxonomía y renombrar no lo toca. Se queda así.
+ *   · `namespace` — hoy `{catalog.slug}.{schema.slug}`, es decir un ESPEJO de la
+ *     taxonomía, y por eso está pineado por dataset (renombrar movería datos).
+ *     Es la mitad que N·1 vuelve opaca (docs/architecture/index-n0-n2-approach.md).
+ *
+ *  Cuando N·1 aterrice, este es el ÚNICO sitio que cambia. */
+export async function resolvePhysicalIdentity(
+  datasetId: string,
+  catalogAlias = 'lake',
+): Promise<{ namespace: string; tableName: string; fqn: string }> {
+  const namespace = await resolveDatasetNamespace(datasetId);
+  return {
+    namespace,
+    tableName: datasetTableName(datasetId),
+    fqn: datasetFqn(catalogAlias, namespace, datasetId),
+  };
 }

@@ -80,7 +80,7 @@ describe('aggregateDistinctValues', () => {
     );
     global.fetch = fetchMock as any;
 
-    const values = await aggregateDistinctValues('ds', { column: 'city', contains: 'a', limit: 20 });
+    const values = await aggregateDistinctValues('ds', { namespace: 'datasets', column: 'city', contains: 'a', limit: 20 });
     expect(values).toEqual([{ value: 'a', count: 3 }, { value: 'b', count: 1 }]);
 
     const call = fetchMock.mock.calls[0] as unknown as [string, { body: string }];
@@ -93,7 +93,7 @@ describe('aggregateDistinctValues', () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ values: [] }), { status: 200 }));
     global.fetch = fetchMock as any;
 
-    const values = await aggregateDistinctValues('ds', { column: 'city' });
+    const values = await aggregateDistinctValues('ds', { namespace: 'datasets', column: 'city' });
     expect(values).toEqual([]);
     const call = fetchMock.mock.calls[0] as unknown as [string, { body: string }];
     const body = JSON.parse(call[1].body);

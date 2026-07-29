@@ -22,10 +22,9 @@ import { QUEUE_NAMES } from '@/lib/queues/definitions';
 import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
 import { resolveIcebergSchema, type IcebergField } from '@/lib/types/iceberg-types';
-import { defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
+import { resolveDatasetNamespace } from '@/lib/lakehouse/dataset-namespace';
 
 const LOG = '[IcebergSyncWorker]';
-const NAMESPACE = defaultIcebergNamespace();
 
 export interface IcebergSyncJobData {
   datasetId: string;
@@ -117,10 +116,11 @@ export async function assertPublishIsNotDestructive(datasetId: string): Promise<
 
 async function callRunner(datasetId: string, fields: IcebergField[]): Promise<RunnerSyncResult> {
   const { url, token } = runnerConfig();
+  const namespace = await resolveDatasetNamespace(datasetId);
   const res = await fetch(`${url}/lakehouse/sync`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-    body: JSON.stringify({ dataset_id: datasetId, namespace: NAMESPACE, schema: fields }),
+    body: JSON.stringify({ dataset_id: datasetId, namespace, schema: fields }),
   });
   if (!res.ok) {
     const body = await res.text().catch(() => '');

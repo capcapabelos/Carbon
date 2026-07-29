@@ -12,7 +12,7 @@
 // shared with the fan-out client.
 
 import { buildNdjsonBody, longLivedFetch, runnerConfig } from './runner-fetch';
-import { defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
+import { resolveDatasetNamespace } from './dataset-namespace';
 
 export interface IcebergIngestField {
   name: string;
@@ -63,7 +63,7 @@ export async function ingestDatasetToIceberg(
   const { url, token } = runnerConfig();
   const meta = {
     dataset_id: datasetId,
-    namespace: opts.namespace ?? defaultIcebergNamespace(),
+    namespace: opts.namespace ?? (await resolveDatasetNamespace(datasetId)),
     schema: fields,
     write_mode: opts.writeMode ?? 'replace',
     primary_key: opts.primaryKey ?? null,

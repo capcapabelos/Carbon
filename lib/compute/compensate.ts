@@ -32,7 +32,7 @@
 // ============================================================================
 
 import supabaseAdmin from '@/lib/db/client';
-import { defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
+import { resolveDatasetNamespace } from '@/lib/lakehouse/dataset-namespace';
 
 /** El EFECTO de una operación sobre el consumidor aguas abajo — el eje que decide
  *  qué compensación es posible. Espeja el eje `Effect` de JOP (≠ el verbo, que es
@@ -117,16 +117,6 @@ function runnerConfig(): { url: string; token: string } {
   return { url: url.endsWith('/') ? url.slice(0, -1) : url, token };
 }
 
-/** El namespace FÍSICO es POR DATASET. No se asume (misma lección que F3.2). */
-async function resolveNamespace(datasetId: string): Promise<string> {
-  const { data } = await supabaseAdmin
-    .from('datasets')
-    .select('iceberg_namespace')
-    .eq('id', datasetId)
-    .maybeSingle();
-  return (data?.iceberg_namespace as string | null) || defaultIcebergNamespace();
-}
-
 /**
  * Compensa UNA operación: decide la estrategia por su efecto, y pide al catálogo
  * que fije el estado anterior para que siga siendo recuperable.
@@ -140,7 +130,7 @@ export async function compensate(req: CompensateRequest): Promise<CompensationPl
   const base = { txnId: req.txnId, datasetId: req.datasetId, effect, strategy };
 
   const { url, token } = runnerConfig();
-  const namespace = req.namespace ?? (await resolveNamespace(req.datasetId));
+  const namespace = req.namespace ?? (await resolveDatasetNamespace(req.datasetId));
 
   let body: Record<string, any>;
   try {

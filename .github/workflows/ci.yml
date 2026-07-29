@@ -50,6 +50,9 @@ jobs:
       - name: Ratchet · seam de dataset_rows
         run: npm run check:dataset-rows-seam
 
+      - name: Ratchet · resolución de namespace
+        run: npm run check:namespace-resolution
+
       # ── Las suites que hoy están verdes. Cubren la puerta (Junction), el
       #    Warehouse y los pipelines: donde vive el trabajo de esta línea.
       - name: Tests · compute + warehouse + pipelines
