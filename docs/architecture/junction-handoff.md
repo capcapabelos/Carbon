@@ -15,7 +15,7 @@
 | **B1/B2** reparar el control-plane nativo | ✅ desplegado |
 | **Pérdida de datos del mirror** | ✅ cerrada (estaba ARMADA en prod) |
 | **JOP** los 4 verbos | ✅ escritos, probados en vivo — **pero no gobiernan aún** |
-| **`replace` destructivo** | ✅ R·0 cerrado · R·1+R·2 desplegados **tras canary apagado** · falta R·3 (retención) y R·4 (medirlo en vivo) |
+| **`replace` destructivo** | ✅ R·0 cerrado · R·1+R·2 **desplegados y MEDIDOS en vivo** (R·4 18/18, canary ON en `main.test`) · falta **R·3 (retención)** |
 | **F4b** el write bajo la puerta | ⛔ no empezado |
 
 `main` = `32c4a43`, todo pusheado. Railway y Vercel al día.
@@ -134,11 +134,11 @@ Docs: [junction.md](junction.md) (qué/por qué) · [junction-execution-map.md](
 ### ⭐ Prioridad 1 · Cerrar el `replace` (queda R·3 y R·4)
 **Entregable con el estado por pasos: [junction-replace-lineage.md](junction-replace-lineage.md).**
 
-El GATE **R·0 está cerrado**: `Transaction.delete()` + `.add_files()` emiten **un solo `commit_table`** (un CAS). La prueba más fuerte es que ya corre en prod — pyiceberg implementa `overwrite` así mismo y `write_snapshot` lo usa contra este Lakekeeper. **R·1** (evolución de esquema en vez de drop) y **R·2** (delete-all + add_files en una transacción) están desplegados **tras el canary `LAKEHOUSE_REPLACE_PRESERVES_HISTORY`, que nace a 0** = comportamiento idéntico al de siempre.
+**R·0 cerrado, R·1+R·2 desplegados, R·4 medido en vivo (18/18).** El canary `LAKEHOUSE_REPLACE_PRESERVES_HISTORY` está **a 1** en el servicio ml-runner de Railway. Medido sobre `animal_events` de `main.test` (`38b26211-ad93-416d-a1ea-f66aa519b3c5`): la tabla pasa de `snapshots=1` perpetuo a **acumular +2 por operación**, `compensate` fija el snapshot previo REAL con un tag, y una operación **sigue confirmable** después de que otra escriba encima.
 
-**Lo que falta, en orden:**
-1. **R·4 · medirlo en vivo.** Poner la env-var a `1` en el servicio ml-runner de Railway y correr `jop-e2e-loop.ts` sobre un dataset de `main.test`. El harness **pregunta al runner en qué modo está** (`GET /lakehouse/config`) y afirma lo que corresponda, así que sirve para los dos estados. Eso cierra la única mitad del gate que no se puede inferir: que **Lakekeeper acepte dos `add-snapshot` en un commit**.
-2. **R·3 · retención.** ⚠️ **Bloqueante para sacar el canary de `main.test`**: conservar historia sin `expire_snapshots` = crecimiento ilimitado en R2, y hoy **no existe ningún job de mantenimiento del lakehouse**. Dos decisiones abiertas en §7 del entregable.
+**⚠️ Lo que R·4 destapó y no era ruido:** el orden de `metadata.snapshots` que sirve el catálogo **no es estable** — 8 llamadas idénticas dieron dos órdenes, así que `ratify` podía informar de **0 filas** en una operación que escribió 4. No lo introdujo el linaje (el recorrido inverso anterior ya dependía del array); solo era invisible con un snapshot por operación. Arreglado ordenando por `sequence_number`. **Regla: nada puede depender de la posición en ese array.**
+
+**Lo único que falta: R·3 · retención.** ⚠️ **Bloqueante para sacar el canary de `main.test`.** El `+2 snapshots por operación` medido es literalmente la factura: sin `expire_snapshots` el crecimiento en R2 es ilimitado, y hoy **no existe ningún job de mantenimiento del lakehouse**. Dos decisiones abiertas en §7 del entregable.
 
 ### Prioridad 2 · Que JOP gobierne de verdad
 Los 4 verbos existen y funcionan, **pero nadie los invoca**. Falta: enganchar `ratify` a un scheduler (la cola `open` está a 0, así que nace limpia) y migrar los 36 escritores. Ahí «todas las escrituras pasan por Junction» deja de ser propiedad del diseño y pasa a serlo del código.

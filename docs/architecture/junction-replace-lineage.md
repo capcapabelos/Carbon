@@ -12,7 +12,7 @@
 | **R·1** evolución de esquema en vez de drop | ✅ implementado |
 | **R·2** reemplazo preservando linaje | ✅ implementado, **inerte tras canary** |
 | **R·3** política de retención | ⛔ no empezado — **decisión del owner pendiente** (§7) |
-| **R·4** verificación en vivo | 🔓 el harness ya distingue los dos modos; **falta desplegar y flipear** |
+| **R·4** verificación en vivo | ✅ **el gate pasó** — y destapó un bug de orden (§5.1) |
 
 El canary es la env-var `LAKEHOUSE_REPLACE_PRESERVES_HISTORY` del servicio ml-runner. A `0` (por defecto) el comportamiento es el destructivo de siempre, byte por byte; a `1` se conserva el linaje. `GET /lakehouse/config` lo reporta, así que el modo real **se pregunta, no se supone**.
 
@@ -95,7 +95,31 @@ El manejo correcto no es *dropear siempre*, sino **evolucionar cuando se puede y
 3. **La prueba más fuerte es que ya corre en producción:** pyiceberg implementa `Transaction.overwrite` **exactamente así** —`self.delete(filtro)` seguido de un append en la misma transacción— y `write_snapshot` usa `table.overwrite()` contra este mismo Lakekeeper hoy. El mecanismo no es nuevo; lo nuevo es de dónde salen los ficheros.
 4. Sobre una tabla recién creada el `delete` no afecta a ningún fichero y **no produce snapshot** (`_DeleteFiles._commit` devuelve vacío), así que el primer write de un dataset sigue dejando **uno solo**.
 
-> **Lo que el gate NO cierra, y no se disimula:** que Lakekeeper acepte un `commit_table` con **dos** `add-snapshot` + dos `set-snapshot-ref`. La spec REST lo permite y `table.overwrite()` lo ejerce hoy, pero eso es inferencia, no medición. **Solo se cierra corriendo `jop-e2e-loop.ts` contra el runner desplegado con el canary a 1** (R·4).
+**La otra mitad — que Lakekeeper acepte un `commit_table` con dos `add-snapshot`— se midió (R·4, 2026-07-29) y también pasa.** Con el canary a `1` sobre `animal_events` de `main.test`, **18/18 verde**:
+
+| Medido | Antes | Ahora |
+|---|---|---|
+| snapshots de la tabla tras dos escrituras | siempre `1` | `5 → 7 → 9` (**+2 por operación**) |
+| `operation_snapshot_count` | 1 | **2** (vaciado + alta, un solo commit) |
+| `compensate` dry-run | `no-prior-state` | **`would-pin`**, y `parentSnapshotId` = **exactamente** el snapshot previo |
+| `compensate` real | sin tag | **`pinned`** con tag |
+| la 1ª operación tras una 2ª escritura | `landed:false` | **`landed:true`** — `ratify` la sigue confirmando |
+| compensar la 1ª tras la 2ª | `nothing-to-compensate` | **`superseded`** (rehúsa por trabajo ajeno, que es distinto de "no queda rastro") |
+| contenido del dataset | idéntico | idéntico |
+
+Ese `+2 por operación` es, literalmente, la factura de R·3: sin expiración, cada full sync suma dos snapshots para siempre.
+
+### 5.1 · Lo que R·4 destapó: el orden del array de snapshots no es fiable
+
+El harness dio 5 fallos y **no eran ruido**. Medido con ocho llamadas idénticas a `/lakehouse/operation-status`: el catálogo devolvió `metadata.snapshots` en **dos órdenes distintos**, así que «el último del array» tanto era el alta (`total-records=4`) como el vaciado (`total-records=0`).
+
+> Traducido: `ratify` podía informar de que una operación aterrizó **cero filas** habiendo escrito cuatro, y `compensate` alternaba entre `pinned` y `superseded` para la misma pregunta.
+
+**La fragilidad no la introduce el linaje.** El `find_operation_snapshot` anterior ya recorría el array en orden inverso; solo era invisible mientras cada operación fuera un único snapshot. El tramo de dos la volvió portante.
+
+**Arreglado ordenando por `sequence_number`,** que es la autoridad: Iceberg v2 lo obliga a ser estrictamente monótono (rechaza un snapshot con secuencia menor que la última) y pyiceberg lo avanza con cada snapshot **dentro de la misma transacción**, así que ordena bien incluso los dos de un mismo commit. `timestamp_ms` y `snapshot_id` solo desempatan en tablas v1. Nada vuelve a depender de la posición.
+
+De paso, `operation-status` devolvía `snapshot_count` **solo cuando no encontraba la operación**: había que preguntar por una operación inexistente para saber si la tabla acumulaba historia. Ahora se devuelve siempre, junto a `operation_snapshot_count` (1 el camino normal, 2 el reemplazo con linaje).
 
 ### El efecto colateral que habría roto `compensate` en silencio
 
@@ -114,11 +138,11 @@ Al pasar una operación de **un** snapshot a **dos**, `compensate` seguía cogie
 - **R·1 · Evolución de esquema en vez de drop.** ✅ `open_or_create_native_table`: si el esquema difiere y el cambio es **aditivo** (`_schema_evolvable`: las columnas existentes son un prefijo de las nuevas), se aplica `update_schema().union_by_name()` —metadata-only— y la tabla se conserva. Solo un cambio realmente incompatible cae a la rama destructiva, y entonces se registra como **incidente** (`logger.error` con el delta de columnas), no como un `warn` que nadie lee.
 - **R·2 · Reemplazo preservando linaje.** ✅ `commit_add_files(replace=True)` publica **delete-all + `add_files` en una `Transaction`**. El vaciado viaja en el **commit**, no en el `init` — de ahí que se cierre la ventana de pérdida de datos. Se marcan **los dos** snapshots con el `operation_id`. `check_duplicate_files=False`: conservar la tabla haría que ese chequeo leyera **todos** sus manifests antes de cada full sync, y es innecesario porque cada chunk se nombra con `uuid4` bajo el `data/` de la propia tabla.
 - **R·3 · Política de retención.** ⛔ **Pendiente, y bloqueante para subir el canary de `main.test` a producción.** Sin `expire_snapshots`, conservar historia = crecimiento ilimitado en R2. Ver §7.1.
-- **R·4 · Verificación.** 🔓 `jop-e2e-loop.ts` **pregunta al runner en qué modo está** (`GET /lakehouse/config` → `replace_preserves_history`) y afirma lo que corresponda: en modo destructivo fija la realidad vieja, en modo linaje afirma las aserciones invertidas (`would-pin`/`pinned` con `parentSnapshotId` = el snapshot anterior; la 2ª escritura da `superseded` y la 1ª operación **sigue** con `landed:true`). Un harness que solo supiera una de las dos cosas mentiría la mitad del tiempo.
+- **R·4 · Verificación.** ✅ `jop-e2e-loop.ts` **pregunta al runner en qué modo está** (`GET /lakehouse/config` → `replace_preserves_history`) y afirma lo que corresponda: en modo destructivo fija la realidad vieja, en modo linaje afirma las aserciones invertidas (`pinned` con `parentSnapshotId` = el snapshot anterior; la 2ª escritura da `superseded` y la 1ª operación **sigue** con `landed:true`). Un harness que solo supiera una de las dos cosas mentiría la mitad del tiempo. Corrido en las dos direcciones: **17/17 con el canary apagado** (⇒ el despliegue es neutro) y **18/18 encendido**, tras destapar y arreglar el bug de orden de §5.1.
 
 ### Cobertura en frío
 
-`services/ml-runner/tests/test_lakehouse_replace_lineage.py` (19 tests verdes con los de ingest) fija con dobles **la forma del commit** —una sola transacción, delete antes que add_files, marca en ambos, `check_duplicate_files=False`— y las cuatro decisiones de `open_or_create_native_table` (conserva / evoluciona / dropea solo si es incompatible / canary apagado = idéntico a antes). No necesita pyiceberg: la prueba semántica es R·4.
+`services/ml-runner/tests/test_lakehouse_replace_lineage.py` (20 tests verdes con los de ingest) fija con dobles **la forma del commit** —una sola transacción, delete antes que add_files, marca en ambos, `check_duplicate_files=False`—, las cuatro decisiones de `open_or_create_native_table` (conserva / evoluciona / dropea solo si es incompatible / canary apagado = idéntico a antes) y **que el orden del tramo no dependa del array** (le pasa los snapshots al revés y exige el orden correcto). No necesita pyiceberg: la prueba semántica es R·4.
 
 ⚠️ Al tocar estos tests salió que **la suite de ml-runner llevaba roja en `main`**: el hilo del `operation_id` (JOP) añadió un argumento a `commit_add_files` y 5 tests se quedaron con la firma vieja. No lo detectó nadie porque **no hay workflows de CI en el repo** — los tests de `services/` solo corren a mano. Arreglado; el hueco de CI, no.
 
