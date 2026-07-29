@@ -26,8 +26,9 @@ export interface TableRetentionReport {
   policy: {
     maxSnapshotAgeMs: number;
     minSnapshotsToKeep: number;
-    /** `table` = la tabla lo declara; `default` = nació antes de la política. */
-    source: 'table' | 'default';
+    /** `table` = la tabla lo declara · `default` = nació antes de la política ·
+     *  `override` = barrido puntual con la política que pidió el operador. */
+    source: 'table' | 'default' | 'override';
   };
   snapshotsBefore: number;
   snapshotsAfter: number;
@@ -55,6 +56,11 @@ export interface ExpireOptions {
   /** Por defecto **true**: barrer historia no debe dispararse por omisión. */
   dryRun?: boolean;
   limit?: number;
+  /** Barrido puntual con la política que pide el operador, en vez de la que
+   *  declara la tabla. El reporte lo marca como `override` para que no se
+   *  confunda con la política vigente. */
+  maxAgeMs?: number;
+  minToKeep?: number;
   signal?: AbortSignal;
 }
 
@@ -65,7 +71,10 @@ function tableReport(r: any): TableRetentionReport {
     policy: {
       maxSnapshotAgeMs: r.policy?.max_snapshot_age_ms ?? 0,
       minSnapshotsToKeep: r.policy?.min_snapshots_to_keep ?? 0,
-      source: r.policy?.source === 'table' ? 'table' : 'default',
+      source:
+        r.policy?.source === 'table' || r.policy?.source === 'override'
+          ? r.policy.source
+          : 'default',
     },
     snapshotsBefore: r.snapshots_before ?? 0,
     snapshotsAfter: r.snapshots_after ?? 0,
@@ -90,6 +99,8 @@ export async function expireSnapshots(opts: ExpireOptions = {}): Promise<Retenti
       namespace,
       dry_run: dryRun,
       limit: opts.limit ?? null,
+      max_age_ms: opts.maxAgeMs ?? null,
+      min_to_keep: opts.minToKeep ?? null,
     }),
     signal: opts.signal,
   });

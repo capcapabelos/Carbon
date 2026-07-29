@@ -697,12 +697,20 @@ def open_or_create_native_table(
 # ── R·3 · aplicar la retención declarada ──────────────────────────────
 
 
-def _policy_for(table: Any) -> tuple[int, int, str]:
+def _policy_for(
+    table: Any, max_age_override: int | None = None, min_keep_override: int | None = None
+) -> tuple[int, int, str]:
     """(max_age_ms, min_to_keep, origen) de la política de ESTA tabla.
 
-    La tabla manda; el default de entorno solo cubre las tablas nacidas antes de
-    que la política existiera. Se devuelve el origen para que el reporte diga de
-    dónde salió el número en vez de dejarlo a la fe.
+    Orden de precedencia: **override explícito del operador** > lo declarado en la
+    tabla > el default de entorno (que solo cubre las tablas nacidas antes de que
+    la política existiera). Se devuelve el origen para que el reporte diga de dónde
+    salió el número en vez de dejarlo a la fe.
+
+    El override no es un bypass: es lo que hace operable un barrido puntual —
+    «retira todo lo anterior a X en esta tabla» tras un incidente— y es el mismo
+    parámetro que expone cualquier `expire_snapshots(older_than => …)`. Su
+    contención es que el endpoint nace en `dry_run`.
     """
     props = getattr(table, "properties", None) or {}
 
@@ -716,6 +724,12 @@ def _policy_for(table: Any) -> tuple[int, int, str]:
 
     max_age, from_table_age = _read(MAX_SNAPSHOT_AGE_MS_PROP, SNAPSHOT_MAX_AGE_MS)
     min_keep, from_table_min = _read(MIN_SNAPSHOTS_TO_KEEP_PROP, SNAPSHOT_MIN_TO_KEEP)
+    if max_age_override is not None:
+        max_age = max_age_override
+    if min_keep_override is not None:
+        min_keep = min_keep_override
+    if max_age_override is not None or min_keep_override is not None:
+        return max_age, min_keep, "override"
     origin = "table" if (from_table_age and from_table_min) else "default"
     return max_age, min_keep, origin
 
@@ -726,6 +740,8 @@ def expire_native_snapshots(
     identifier: str,
     now_ms: int,
     dry_run: bool = False,
+    max_age_override: int | None = None,
+    min_keep_override: int | None = None,
 ) -> dict[str, Any]:
     """Expira los snapshots que la política de la tabla ya no exige conservar.
 
@@ -747,7 +763,7 @@ def expire_native_snapshots(
     referencia nadie siguen en R2 hasta que algo los recoja — ver
     docs/architecture/junction-replace-lineage.md §7.
     """
-    max_age_ms, min_to_keep, origin = _policy_for(table)
+    max_age_ms, min_to_keep, origin = _policy_for(table, max_age_override, min_keep_override)
 
     snapshots = sorted(
         list(getattr(table.metadata, "snapshots", None) or []), key=_snapshot_order_key

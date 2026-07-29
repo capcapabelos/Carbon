@@ -14,7 +14,13 @@
  * Por defecto DRY-RUN. Para aplicar de verdad hay que pedirlo con `--apply`.
  *
  * Correr:
- *   npx dotenv -e .env.local -- npx tsx scripts/dataspaces/expire-snapshots.ts [--apply] [--dataset <id>] [--limit N]
+ *   npx dotenv -e .env.local -- npx tsx scripts/dataspaces/expire-snapshots.ts \
+ *     [--apply] [--dataset <id>] [--limit N] [--max-age-ms N] [--min-keep N]
+ *
+ * `--max-age-ms` / `--min-keep` hacen un barrido PUNTUAL con la política que pide
+ * el operador en vez de la que declara la tabla (el reporte lo marca como
+ * `override`). Es para una limpieza dirigida tras un incidente, no para el día a
+ * día: la política vigente es la de la tabla.
  */
 import { expireSnapshots } from '../../lib/lakehouse/retention-client';
 
@@ -34,10 +40,21 @@ async function main(): Promise<void> {
   console.log(`modo: ${apply ? '⚠️  APLICANDO (expira de verdad)' : 'dry-run (no toca nada)'}`);
   if (datasetId) console.log(`dataset: ${datasetId}`);
 
+  const maxAgeRaw = arg('max-age-ms');
+  const minKeepRaw = arg('min-keep');
+  if (maxAgeRaw || minKeepRaw) {
+    console.log(
+      `⚠️  override del operador: ${maxAgeRaw ? `edad ≤ ${maxAgeRaw}ms` : 'edad de la tabla'}` +
+        `, ${minKeepRaw ? `mínimo ${minKeepRaw}` : 'mínimo de la tabla'}`,
+    );
+  }
+
   const sweep = await expireSnapshots({
     datasetId,
     dryRun: !apply,
     limit: limitRaw ? Number(limitRaw) : undefined,
+    maxAgeMs: maxAgeRaw ? Number(maxAgeRaw) : undefined,
+    minToKeep: minKeepRaw ? Number(minKeepRaw) : undefined,
   });
 
   console.log(`namespace: ${sweep.namespace}`);
@@ -57,7 +74,13 @@ async function main(): Promise<void> {
         `  ${t.identifier}\n` +
           `     ${t.snapshotsBefore} → ${t.snapshotsAfter} snapshots  (${t.expiredCount} ${apply ? 'expirados' : 'expirables'})\n` +
           `     política: edad ≤ ${dias(t.policy.maxSnapshotAgeMs)}, mínimo ${t.policy.minSnapshotsToKeep}` +
-          `  [${t.policy.source === 'table' ? 'declarada en la tabla' : '⚠️ default del entorno'}]\n` +
+          `  [${
+            t.policy.source === 'table'
+              ? 'declarada en la tabla'
+              : t.policy.source === 'override'
+                ? '⚠️ override del operador'
+                : '⚠️ default del entorno'
+          }]\n` +
           `     conservados: ${t.keptRecent} por el mínimo · ${t.keptPinnedByRef} fijados por tag/rama`,
       );
     }

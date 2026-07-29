@@ -11,7 +11,7 @@
 | **R·0** GATE de atomicidad | ✅ **cerrado en el eje pyiceberg** (§5). Falta la mitad de Lakekeeper: solo se mide en vivo |
 | **R·1** evolución de esquema en vez de drop | ✅ implementado |
 | **R·2** reemplazo preservando linaje | ✅ implementado, **inerte tras canary** |
-| **R·3** política de retención | ⛔ no empezado — **decisión del owner pendiente** (§7) |
+| **R·3** política de retención | ✅ implementada (opt-in, dry-run por defecto) — ⚠️ **pero expirar NO libera espacio**: §7.1 |
 | **R·4** verificación en vivo | ✅ **el gate pasó** — y destapó un bug de orden (§5.1) |
 
 El canary es la env-var `LAKEHOUSE_REPLACE_PRESERVES_HISTORY` del servicio ml-runner. A `0` (por defecto) el comportamiento es el destructivo de siempre, byte por byte; a `1` se conserva el linaje. `GET /lakehouse/config` lo reporta, así que el modo real **se pregunta, no se supone**.
@@ -76,6 +76,8 @@ Conservar historia significa que los ficheros antiguos **permanecen hasta expira
 
 Es un dial, no un binario. **Incluso conservando unos pocos snapshots** se recupera compensación, `ratify` y auditoría en la ventana reciente, que es donde importan.
 
+> ⚠️ **Este párrafo era optimista y se corrigió al implementar R·3.** «Se paga con `expire_snapshots`» **no es cierto en nuestro motor**: en pyiceberg 0.11.1 expirar es **metadata-only** y no libera un solo byte. Ver §7.1.
+
 ### El caso residual donde el drop SÍ es legítimo
 
 `union_by_name` cubre cambios aditivos y compatibles; Iceberg solo permite **ensanchar** tipos. Un cambio genuinamente incompatible —estrechar un tipo, o reusar un nombre con otro significado— no es expresable como evolución metadata-only.
@@ -137,7 +139,8 @@ Al pasar una operación de **un** snapshot a **dos**, `compensate` seguía cogie
 - **R·0 · GATE — verificar la atomicidad.** ✅ Cerrado en el eje pyiceberg (§5). La mitad de Lakekeeper solo se mide en vivo.
 - **R·1 · Evolución de esquema en vez de drop.** ✅ `open_or_create_native_table`: si el esquema difiere y el cambio es **aditivo** (`_schema_evolvable`: las columnas existentes son un prefijo de las nuevas), se aplica `update_schema().union_by_name()` —metadata-only— y la tabla se conserva. Solo un cambio realmente incompatible cae a la rama destructiva, y entonces se registra como **incidente** (`logger.error` con el delta de columnas), no como un `warn` que nadie lee.
 - **R·2 · Reemplazo preservando linaje.** ✅ `commit_add_files(replace=True)` publica **delete-all + `add_files` en una `Transaction`**. El vaciado viaja en el **commit**, no en el `init` — de ahí que se cierre la ventana de pérdida de datos. Se marcan **los dos** snapshots con el `operation_id`. `check_duplicate_files=False`: conservar la tabla haría que ese chequeo leyera **todos** sus manifests antes de cada full sync, y es innecesario porque cada chunk se nombra con `uuid4` bajo el `data/` de la propia tabla.
-- **R·3 · Política de retención.** ⛔ **Pendiente, y bloqueante para subir el canary de `main.test` a producción.** Sin `expire_snapshots`, conservar historia = crecimiento ilimitado en R2. Ver §7.1.
+- **R·3 · Política de retención.** ✅ Implementada — con una **corrección de fondo** al plan (§7.1). La política se **declara en cada tabla** con las propiedades estándar de Iceberg (así cualquier motor que recolecte honra la misma regla) y la **ejecuta** `expire_native_snapshots`, porque **pyiceberg define esas propiedades pero no las aplica**. Defaults: **7 días Y mínimo 5 snapshots**, aplicando el más conservador — el mínimo existe justo para nuestro caso, ya que con un full sync frecuente todo es «viejo» enseguida y solo por edad se vaciaría la ventana de recuperación entera. Piezas: `POST /lakehouse/expire-snapshots` (**`dry_run` por defecto**) · `lib/lakehouse/retention-client.ts` · `lib/workers/lakehouse/retention-scheduler.ts` (opt-in `ENABLE_LAKEHOUSE_RETENTION`, diario, y **arranca en dry-run** salvo `LAKEHOUSE_RETENTION_APPLY=true`) · `scripts/dataspaces/expire-snapshots.ts`.
+  - **Lo fijado por un tag no se expira nunca.** pyiceberg protege las cabezas de rama y los snapshots con tag, que es exactamente lo que `compensate` fija: su promesa de que el estado compensado «sobrevive a la expiración» se sostiene **porque el motor lo impide**, no por convención.
 - **R·4 · Verificación.** ✅ `jop-e2e-loop.ts` **pregunta al runner en qué modo está** (`GET /lakehouse/config` → `replace_preserves_history`) y afirma lo que corresponda: en modo destructivo fija la realidad vieja, en modo linaje afirma las aserciones invertidas (`pinned` con `parentSnapshotId` = el snapshot anterior; la 2ª escritura da `superseded` y la 1ª operación **sigue** con `landed:true`). Un harness que solo supiera una de las dos cosas mentiría la mitad del tiempo. Corrido en las dos direcciones: **17/17 con el canary apagado** (⇒ el despliegue es neutro) y **18/18 encendido**, tras destapar y arreglar el bug de orden de §5.1.
 
 ### Cobertura en frío
@@ -155,10 +158,23 @@ Al pasar una operación de **un** snapshot a **dos**, `compensate` seguía cogie
 - *(3) Alcance* → **canary**, como se sugería: una env-var del ml-runner, apagada por defecto, con R·4 como gate.
 - *(2) Cambio de esquema incompatible* → **no se falla loud todavía**. Se eligió el escalón intermedio: evolucionar cuando se puede y, cuando no, dropear **registrándolo como incidente**. Fallar en seco convertiría un sync que hoy se auto-repara en una intervención manual, y eso merece decidirse con datos: el log del incidente dirá si ocurre alguna vez. Si aparece, el cambio a `raise` es de una línea.
 
-**Abiertas — hacen falta para pasar del canary a producción:**
+- *(1) Retención por defecto* → **7 días Y mínimo 5 snapshots**, como se sugería, declarado en la tabla y configurable por entorno (`LAKEHOUSE_SNAPSHOT_MAX_AGE_MS` / `LAKEHOUSE_SNAPSHOT_MIN_TO_KEEP`).
+- *(2) Quién lo ejecuta* → un scheduler diario nuevo en el servicio de workers, opt-in y en dry-run por defecto. Ya no hay que confiar en que «quien compacte respete las propiedades»: nadie compacta, así que el ejecutor es nuestro.
 
-1. **¿Retención por defecto? (R·3)** Sugerencia: conservar por tiempo (p.ej. 7 días) **y** un mínimo de snapshots (p.ej. 5), lo que garantiza ventana de recuperación aunque el sync sea muy frecuente. Coste: almacenamiento en R2 proporcional a la rotación. **Sin esto, el canary no debe salir de `main.test`.**
-2. **¿Quién ejecuta `expire_snapshots`?** Hoy no existe ningún job de mantenimiento del lakehouse. O se añade al servicio "Carbon Jobs" de Railway, o se apoya en propiedades de tabla (`history.expire.max-snapshot-age-ms`, `min-snapshots-to-keep`) confiando en que quien compacte las respete — pero **nada las respeta hoy**, porque nadie compacta.
+## 7.1 · La corrección de fondo: expirar NO libera espacio
+
+Verificado en el fuente de pyiceberg 0.11.1 al implementar R·3, y es lo contrario de lo que este documento asumía en §4:
+
+- `ExpireSnapshots` **existe** y protege refs (tags y cabezas de rama). ✅
+- Pero `RemoveSnapshotsUpdate` es **metadata-only**: quita los snapshots de la lista, del `snapshot_log`, de los refs y de las estadísticas — y **no borra ni un fichero de datos ni un manifest**. No existe `remove_orphan_files` en esta versión.
+- Las propiedades `history.expire.*` están **definidas** como constantes pero **nada las lee**: solo las muestra la CLI.
+
+**Lo que R·3 sí consigue:** acotar la **ventana recuperable** (que es lo que hace que las garantías de `compensate` sean finitas y no una promesa vaga) y el tamaño de `metadata.json`. **Lo que NO consigue:** bajar la factura de R2.
+
+**Decisión abierta que esto deja sobre la mesa:** quién recoge los ficheros huérfanos. Tres caminos, y ninguno es gratis:
+1. **GC del lado de Lakekeeper** — hay que verificar si lo hace al recibir un `remove-snapshots`; **no está medido** (se mide comparando el prefijo de la tabla en R2 antes y después de un `--apply`).
+2. **Un barredor propio** que liste el `data/` de la tabla y borre lo que ningún manifest referencia. Es el clásico *orphan file cleanup*, y es peligroso de hacer a mano: borrar un fichero aún referenciado corrompe la tabla.
+3. **Lifecycle rules de R2** — no sirve tal cual: no distingue un fichero referenciado de uno huérfano.
 
 ---
 *Entregable. Cruza con: [junction.md](junction.md) (JOP) · [junction-b1b2-control-plane-repair.md](junction-b1b2-control-plane-repair.md) · `scripts/dataspaces/jop-e2e-loop.ts` (la medición). Fuentes: [Spark DDL](https://iceberg.apache.org/docs/latest/spark-ddl/) · [apache/iceberg#2233](https://github.com/apache/iceberg/issues/2233) · [PyIceberg API](https://py.iceberg.apache.org/api/) · [Schema evolution](https://iceberg.apache.org/docs/latest/evolution/).*

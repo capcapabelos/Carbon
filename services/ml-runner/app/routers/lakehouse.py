@@ -718,6 +718,13 @@ class LakehouseExpireRequest(BaseModel):
     namespace: str | None = None
     dry_run: bool = True
     limit: int | None = None
+    # Barrido puntual del operador ("retira todo lo anterior a X en esta tabla").
+    # NO es un bypass: es el mismo parámetro que expone cualquier
+    # `expire_snapshots(older_than => …)`, y su contención es que `dry_run` nace
+    # a True. El reporte marca la política como `override` para que no se
+    # confunda con lo que la tabla declara.
+    max_age_ms: int | None = None
+    min_to_keep: int | None = None
 
 
 @router.post("/lakehouse/expire-snapshots", dependencies=[Depends(require_token)])
@@ -761,10 +768,17 @@ async def post_lakehouse_expire_snapshots(body: LakehouseExpireRequest) -> dict:
             if not catalog.table_exists(identifier):
                 return {"namespace": namespace, "tables": [], "reason": "la tabla no existe en el catálogo"}
             table = catalog.load_table(identifier)
+            report = expire_native_snapshots(
+                table, identifier, now_ms, body.dry_run, body.max_age_ms, body.min_to_keep
+            )
             return {
                 "namespace": namespace,
                 "now_ms": now_ms,
-                "tables": [expire_native_snapshots(table, identifier, now_ms, body.dry_run)],
+                "dry_run": body.dry_run,
+                "tables_scanned": 1,
+                "expired_total": report["expired_count"],
+                "errors": [],
+                "tables": [report],
             }
 
         reports: list[dict] = []
@@ -775,7 +789,10 @@ async def post_lakehouse_expire_snapshots(body: LakehouseExpireRequest) -> dict:
             name = ".".join(ident)
             try:
                 reports.append(
-                    expire_native_snapshots(catalog.load_table(ident), name, now_ms, body.dry_run)
+                    expire_native_snapshots(
+                        catalog.load_table(ident), name, now_ms, body.dry_run,
+                        body.max_age_ms, body.min_to_keep,
+                    )
                 )
             except Exception as err:  # noqa: BLE001 — una tabla mala no aborta el barrido
                 logger.exception("expire-snapshots failed", extra={"identifier": name})

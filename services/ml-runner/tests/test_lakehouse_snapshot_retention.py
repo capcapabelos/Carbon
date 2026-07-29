@@ -218,6 +218,60 @@ def test_una_propiedad_corrupta_no_rompe_el_barrido(monkeypatch):
     assert rep["policy"]["source"] == "default"
 
 
+def test_el_override_del_operador_gana_y_se_DECLARA_como_tal(monkeypatch):
+    """Un barrido puntual ("retira todo lo anterior a X en esta tabla") gana a lo
+    que declara la tabla — pero el reporte lo marca `override`, para que nadie lo
+    confunda con la política vigente."""
+    monkeypatch.setattr(writer, "SNAPSHOT_MAX_AGE_MS", 7 * DIA_MS)
+    monkeypatch.setattr(writer, "SNAPSHOT_MIN_TO_KEEP", 5)
+
+    snaps = [FakeSnapshot(i, edad_dias=2) for i in range(1, 6)]
+    table = _tabla(
+        snaps,
+        refs={"main": FakeRef(5)},
+        properties={
+            writer.MAX_SNAPSHOT_AGE_MS_PROP: str(30 * DIA_MS),
+            writer.MIN_SNAPSHOTS_TO_KEEP_PROP: "10",
+        },
+    )
+
+    # Sin override, la tabla lo conserva todo.
+    base = writer.expire_native_snapshots(table, "ns.t", AHORA_MS, dry_run=True)
+    assert base["expired"] == [] and base["policy"]["source"] == "table"
+
+    rep = writer.expire_native_snapshots(
+        table, "ns.t", AHORA_MS, dry_run=True, max_age_override=DIA_MS, min_keep_override=1
+    )
+    assert rep["policy"]["source"] == "override"
+    assert rep["expired"] == [1, 2, 3, 4]     # todos menos la cabeza, que está protegida
+
+
+def test_un_override_parcial_completa_con_la_tabla(monkeypatch):
+    monkeypatch.setattr(writer, "SNAPSHOT_MAX_AGE_MS", 7 * DIA_MS)
+    monkeypatch.setattr(writer, "SNAPSHOT_MIN_TO_KEEP", 5)
+
+    snaps = [FakeSnapshot(i, edad_dias=2) for i in range(1, 6)]
+    table = _tabla(
+        snaps,
+        refs={"main": FakeRef(5)},
+        properties={
+            writer.MAX_SNAPSHOT_AGE_MS_PROP: str(30 * DIA_MS),
+            writer.MIN_SNAPSHOTS_TO_KEEP_PROP: "2",
+        },
+    )
+
+    # Solo se fuerza la edad; el mínimo lo sigue poniendo la tabla (2).
+    rep = writer.expire_native_snapshots(
+        table, "ns.t", AHORA_MS, dry_run=True, max_age_override=DIA_MS
+    )
+    assert rep["policy"] == {
+        "max_snapshot_age_ms": DIA_MS,
+        "min_snapshots_to_keep": 2,
+        "source": "override",
+    }
+    assert rep["expired"] == [1, 2, 3]
+
+
 def test_las_tablas_nuevas_nacen_declarando_la_politica():
     props = writer.TABLE_WRITE_PROPERTIES
     assert props[writer.MAX_SNAPSHOT_AGE_MS_PROP] == str(writer.SNAPSHOT_MAX_AGE_MS)
