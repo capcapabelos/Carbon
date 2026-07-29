@@ -12,12 +12,14 @@
 
 | Dimensión | Veredicto | Qué falta |
 |---|---|---|
-| **Identidad** (`__row_index`/`__row_id`/`__created_at`) | ❌ | DuckDB no estampa ninguna, y nada lo impide |
+| **Identidad** (`__row_index`/`__row_id`/`__created_at`) | ❌ | No estampa ninguna — pero el motor rehúsa `INSERT`/`UPDATE` sobre tablas ordenadas (§2.bis), así que hoy está tapado **por accidente** |
 | **Layout físico** (SortOrder, file-size, row-group, retención) | ❌ | Escribe sin pasar por el chokepoint de creación; ninguna propiedad honrada |
 | **Atribución / control-plane** | ⚠️ | La forma está; faltaba el fail-loud (**arreglado hoy**) |
 | **Catálogo / naming** | ✅ | La fórmula del FQN coincide y hay test de conformidad |
 | **Tenencia server-side** | ⚠️ | El cerrojo del *destino* funciona; el del *origen* no existe |
 | **JOP** | ⚠️ | `open`/`apply` sí; `ratify` solo puede decir `unverifiable` |
+
+**D·0 ejecutado (§2.bis):** sobre una tabla nativa, DuckDB **sólo puede `DELETE` y `MERGE`**. `INSERT` y `UPDATE` los rehúsa la extensión porque toda tabla nativa declara SortOrder. Esa protección **no la puso Carbon y desaparecerá**.
 
 **Alcanzabilidad — lee esto antes de alarmarte o de relajarte.** Casi todo lo de abajo vive tras el canary de `sql-editor.dml`, y **ya está encendido para un dataset** (`animal_events`, `main.test`). Los demás siguen apagados. Pero **dos de los huecos no dependen del canary en absoluto**: viven en el read path (§3·H5) y en `/columns` (§3·H4).
 
@@ -39,9 +41,32 @@ No se puede juzgar si algo calza sin decir contra qué. Cada convención, con su
 
 ---
 
+## 2.bis · D·0 EJECUTADO — la matriz de verbos, medida
+
+Corrido el 2026-07-29 sobre `animal_events` (`main.test`, el dataset flipeado). Todo se restauró al estado inicial. Harness permanente: `scripts/duckdb/verb-conformance.ts`.
+
+| Verbo | Resultado sobre una tabla nativa |
+|---|---|
+| `INSERT` | ❌ `Not implemented Error: INSERT into a sorted iceberg table is not supported yet` |
+| `UPDATE` | ❌ `Not implemented Error: Update on a sorted iceberg table is not supported yet` |
+| `DELETE` | ✅ acepta |
+| `MERGE` (sin inserción) | ✅ acepta |
+
+**Toda tabla nativa declara SortOrder ASC sobre `__row_index`** (`writer.py:352-353`), y la extensión Iceberg de DuckDB **rehúsa escribir en tablas ordenadas**. De ahí que `INSERT` y `UPDATE` sean estructuralmente inalcanzables hoy.
+
+Y un INSERT posicional con los 6 valores de negocio contra la tabla de 9 columnas falla limpio y antes: `Binder Error: table … has 9 columns but 6 values were supplied`.
+
+> **Esto invierte la decisión principal del §7, pero no la anula: la protección es ACCIDENTAL.** No la puso Carbon — la pone una limitación de la extensión, declarada como *«not supported **yet**»*. El día que la implementen, el peor caso de H1 pasa a ser alcanzable **sin que nadie toque una línea de Carbon**. Por eso el harness es permanente y hay que re-correrlo tras cada upgrade de DuckDB.
+
+**Ironía que conviene nombrar:** el SortOrder que declaramos para el *pruning de lectura* es, hoy, lo único que protege la *conformidad de escritura*. Es load-bearing por accidente.
+
+**Y otro hallazgo del baseline que refuta al informe:** las columnas de identidad de la tabla física son **`nullable=YES`**, pese a que `writer.py:258-259` las declara `nullable: False`. La consecuencia #2 de H1 («campos required sin valor») estaba mal fundada: nada impediría un null. No se investigó si el `nullable` se pierde al crear o si esa tabla es anterior a la restricción.
+
+---
+
 ## 3 · Los huecos confirmados
 
-### H1 · No estampa ninguna columna de identidad, y nada lo impide — **alto**
+### H1 · No estampa ninguna columna de identidad, y nada lo impide — **alto** · *mitigado por accidente, ver §2.bis*
 
 El write path ejecuta el SQL verbatim: `duck.py:569-588` es `_ensure_namespace_locked` opcional + `self._con.execute(sql)`. Un grep de `__row_index|__row_id|__created_at` en todo `services/duck-server/` da **una sola aparición**, y es para *excluirlas* del shadow-diff (`query.py:167-170`).
 
@@ -136,9 +161,11 @@ Sólo **uno** de los huecos es un límite del motor. Los demás son nuestros.
 
 ## 5 · Plan por fases
 
-- **D·0 · GATE — medir qué hace de verdad un `INSERT`.** Sobre `animal_events` (ya flipeado): un `INSERT` con N valores de negocio contra una tabla de 3+N columnas. ¿Falla por aridad? ¿Mete negocio en la identidad? ¿Deja `__row_index` null? **Sin esta medición, H1 es una hipótesis bien fundada, no un hecho**, y de la respuesta depende si la solución es proyectar identidad o restringir verbos. También: confirmar contra la BD si el pin del canary sigue puesto.
+- **D·0 · GATE — medir qué hace de verdad un `INSERT`.** ✅ **HECHO** (§2.bis). `INSERT` y `UPDATE` son inalcanzables; `DELETE` y `MERGE` pasan; el canary sigue puesto. El estado se restauró.
 - **D·1 · Cerrar `/columns`** (H4). Validar el FQN contra un patrón y rechazar `;`. Es la única de la lista que no depende de ninguna decisión.
-- **D·2 · Restringir los verbos** hasta que exista chokepoint de creación (H1/H2): la puerta rechaza `CREATE [OR REPLACE] TABLE` — un rechazo en `runQuery`, no una pieza nueva. `DELETE` es hoy el verbo más conforme que tiene DuckDB (§6).
+- **D·2 · Restringir los verbos EN LA PUERTA** (H1/H2). Ahora tiene dos motivos, y el segundo es el que manda:
+  1. `CREATE [OR REPLACE] TABLE` es el **único vector vivo** de la familia — crea una tabla nueva, así que ningún SortOrder previo lo bloquea, y el resultado nace sin identidad, sin layout y sin SortOrder.
+  2. `INSERT`/`UPDATE` hay que rechazarlos **aunque hoy fallen solos**: la protección es de la extensión y desaparecerá. Rechazarlos en la puerta convierte un error de motor ilegible (*«not supported yet»*) en un rechazo con motivo, y sobre todo **sigue vigente el día que DuckDB los implemente**. Un rechazo en `runQuery`; cero piezas nuevas.
 - **D·3 · Cerrar el read path** (H5): allowlist de funciones de tabla en el clasificador, y que la puerta **rechace** cuando el planificador no reconozca un token en posición de tabla, en vez de dejarlo pasar.
 - **D·4 · La guarda de la ventana delta** (H6): excluir las txns `iceberg_native` o degradar a rebuild.
 
@@ -170,7 +197,7 @@ Investigado y **refutado**. Está aquí para no re-descubrirlo.
 
 ## 7 · Decisiones para el owner
 
-1. **¿Proyectar identidad o restringir verbos?** (H1) Proyectarla obliga a que duck-server conozca el offset del snapshot, es decir, a convertirlo en un **escritor con estado** — que es justo lo que hoy no es, y su virtud. **Recomendación: restringir.** Admitir `DELETE` y `UPDATE` sobre tablas nativas (que preservan identidad) y rechazar `INSERT`/`CTAS` hasta que exista el chokepoint de creación. Coste: el SQL Editor no podrá insertar filas — sólo mutar las que hay.
+1. **¿Proyectar identidad o restringir verbos?** (H1) — **D·0 ya la respondió a medias.** Proyectarla obliga a convertir duck-server en un **escritor con estado**, que es justo lo que hoy no es y es su virtud. Y ya no compra nada a corto plazo: el motor rehúsa `INSERT`/`UPDATE` sobre tablas ordenadas de todas formas. **Recomendación: restringir en la puerta** — admitir `DELETE` y `MERGE` (los dos que el motor acepta y que preservan identidad; el harness cross-engine ya midió que `DELETE` conserva el `__row_index` de las filas restantes) y rechazar `INSERT`, `UPDATE` y `CREATE TABLE`. **Coste: casi ninguno hoy** —dos de los tres ya fallan solos— y el beneficio es que la restricción **sobrevive al día que DuckDB implemente la escritura ordenada**, que es cuando importaría.
 2. **¿`duck_require_write_target = True` ya?** **Recomendación: sí.** Es una env-var, la ruta gobernada siempre manda el destino, y cierra el caso «un llamante escribe sin declarar». Coste: cualquier harness que escriba sin destino empezará a recibir 403 — que es lo que se quiere.
 3. **¿H5 bloquea el canary?** El hueco del read path **no lo introdujo F4b** y existe desde que el SQL Editor lee por DuckDB. **Recomendación: tratarlo como incidente propio y no como parte de esta línea de trabajo**, pero antes que D·2 — porque hoy es alcanzable por cualquier usuario del editor, sin canary y sin escribir nada.
 
