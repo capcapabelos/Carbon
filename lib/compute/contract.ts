@@ -446,7 +446,7 @@ export type QueryRejection =
   | 'no-tables'             // no se identificó ninguna tabla del Warehouse
   | 'cross-workspace'       // la query toca >1 workspace (tenencia indeterminable)
   | 'no-workspace'          // no se pudo resolver workspace para las tablas
-  | 'write-not-enabled'     // DML por la puerta, aún no habilitado (F4b)
+  | 'write-not-enabled'     // DML sin `writeTarget` declarado, o destino con el sink en `pg`
   | 'plan-failed';          // el binding no se pudo construir (vista cíclica, etc.)
 
 /** LA 2ª ENTRADA — peer de `LoadItemForConsumption`. Toma SQL crudo; Junction

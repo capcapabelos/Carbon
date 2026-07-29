@@ -388,6 +388,136 @@ async function stampPgWriteStats(
   }
 }
 
+// ── F4b · el control-plane del DML de motor (DuckDB como 4º data-plane) ───────
+//
+// `withNativeControlPlane` NO se reutiliza aquí, y el motivo es semántico, no de
+// acoplamiento: un ingest REEMPLAZA el contenido (sus `rows` son el total de la
+// tabla) mientras que un DML lo MUTA (sus `rows` son un delta). Pasar un delta
+// donde se espera un total escribiría un `row_count` falso en `datasets` — una
+// corrupción silenciosa de stats. Por eso el total se vuelve a PREGUNTAR al
+// motor después de escribir, en vez de deducirlo.
+//
+// ⚠️ LÍMITE REAL, declarado y no disimulado: un write de DuckDB **no puede
+// llevar la marca de operación**. El `carbon.operation-id` viaja en
+// `snapshot_properties`, que estampa pyiceberg; el commit Iceberg de DuckDB no
+// tiene ese gancho. Así que la txn se declara `attributable: false` y `ratify`
+// la tratará como `unverifiable` — nunca como `aborted`. Es exactamente el mismo
+// trato que ya recibe el `upsert` de pyiceberg, y por la misma razón.
+
+/**
+ * Cualifica la tabla DESTINO de un DML a su FQN física.
+ *
+ * El planificador de lectura solo cualifica lo que va tras `FROM`/`JOIN` — su
+ * trabajo son las lecturas. Así que un `INSERT INTO ventas …` llegaría al motor
+ * con `ventas`, que en DuckDB no existe (allí las tablas son
+ * `lake."<ns>"."ds_<id>"`).
+ *
+ * Es una corrección de CORRECCIÓN, no de seguridad: si esto se equivocara de
+ * tabla, duck-server rechaza (403) porque el `write_target` autorizado va aparte.
+ * Por eso puede ser un reemplazo acotado y no un parser.
+ *
+ * `DELETE FROM x` ya lo cualifica el planificador (matchea `FROM`), así que un
+ * token ya físico se deja intacto.
+ */
+function qualifyWriteTarget(sql: string, token: string, fqn: string): string {
+  const ident = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const verbo = /^(\s*(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|CREATE\s+(?:OR\s+REPLACE\s+)?TABLE)\s+)/i;
+  const m = sql.match(verbo);
+  if (!m) return sql;
+
+  const head = m[1];
+  const rest = sql.slice(head.length);
+  if (rest.startsWith('lake.') || rest.startsWith('"lake"')) return sql; // ya físico
+
+  const target = new RegExp(`^(?:"${ident}"|${ident})\\b`, 'i');
+  if (!target.test(rest)) return sql; // el destino declarado no es el que abre el DML
+  return head + rest.replace(target, fqn);
+}
+
+interface DmlControlPlaneOutcome {
+  rowsAffected: number;
+  totalRows: number | null;
+}
+
+/** El tipo de ledger que corresponde al verbo. La BD ya admite los cuatro. */
+function ledgerTypeForSql(sql: string): 'SNAPSHOT' | 'APPEND' | 'UPDATE' | 'DELETE' {
+  const head = sql.trimStart().slice(0, 24).toUpperCase();
+  if (head.startsWith('INSERT')) return 'APPEND';
+  if (head.startsWith('UPDATE') || head.startsWith('MERGE')) return 'UPDATE';
+  if (head.startsWith('DELETE') || head.startsWith('TRUNCATE')) return 'DELETE';
+  return 'SNAPSHOT'; // CREATE TABLE AS / REPLACE
+}
+
+async function withDmlControlPlane(
+  target: { datasetId: string; workspaceId: string | null; fqn: string; sql: string },
+  execute: () => Promise<DmlControlPlaneOutcome>,
+): Promise<{ transactionId: string; rowsAffected: number }> {
+  const { data: txn, error: txnErr } = await supabaseAdmin
+    .from('dataset_transactions')
+    .insert({
+      dataset_id: target.datasetId,
+      type: ledgerTypeForSql(target.sql),
+      status: 'open',
+      metadata: {
+        sink: 'iceberg_native',
+        engine: 'duckdb',
+        writer: 'sql-editor.dml',
+        write_target: target.fqn,
+        // Ver el bloque de arriba: el motor no puede marcar el snapshot.
+        attributable: false,
+      },
+    })
+    .select('id')
+    .single();
+  if (txnErr || !txn) {
+    throw new Error(`[junction] dml: no se pudo abrir la txn de ledger: ${txnErr?.message ?? 'sin fila'}`);
+  }
+  const txnId = txn.id as string;
+
+  const outcome = await execute();
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // ⚠️ FRONTERA IRREVERSIBLE — el motor YA commiteó en el catálogo. A partir de
+  // aquí nada puede marcar esta txn como 'aborted': lo único que puede fallar es
+  // REGISTRAR un hecho que ya ocurrió. Si el registro falla, la txn se queda
+  // 'open' (= "no lo sé"), que es su estado real. Invariante de B1/B2.
+  // ══════════════════════════════════════════════════════════════════════════
+  const now = new Date().toISOString();
+
+  await supabaseAdmin
+    .from('dataset_transactions')
+    .update({ status: 'committed', row_count: outcome.totalRows ?? outcome.rowsAffected, committed_at: now })
+    .eq('id', txnId);
+
+  // Sin esta fila el oráculo `iceberg_freshness` NUNCA reporta caught_up para
+  // esta txn, y los lectores STRICT quedarían clavados en un PG que para un
+  // dataset nativo está VACÍO. `iceberg_snapshot_id` va null a propósito: el
+  // snapshot lo posee el catálogo y el motor no lo devuelve.
+  await supabaseAdmin.from('iceberg_sync_log').insert({
+    dataset_id: target.datasetId,
+    pg_transaction_id: txnId,
+    workspace_id: target.workspaceId,
+    status: 'succeeded',
+    iceberg_table: target.fqn,
+    iceberg_snapshot_id: null,
+    rows: outcome.totalRows ?? outcome.rowsAffected,
+    has_identity: true,
+    started_at: now,
+    finished_at: now,
+  });
+
+  // El total REAL, preguntado al motor — no el delta. Si no se pudo obtener se
+  // deja como estaba: unas stats viejas mienten menos que unas inventadas.
+  if (outcome.totalRows !== null) {
+    await supabaseAdmin
+      .from('datasets')
+      .update({ row_count: outcome.totalRows, last_sync_at: now, status: 'active', sync_error: null })
+      .eq('id', target.datasetId);
+  }
+
+  return { transactionId: txnId, rowsAffected: outcome.rowsAffected };
+}
+
 function shapePgRow(
   raw: { id: string; row_index: number; data: Record<string, unknown>; created_at?: unknown },
   columns: string[] | undefined,
@@ -862,20 +992,32 @@ export function classifyForRouting(sql: string): 'read' | 'write' {
  * **validación de tenencia POR TABLA** → `GovernanceContext` → selección de motor
  * (`getSqlEngine`) → despacho por `SqlEngineAdapter`.
  *
- * F4a (2026-07-28) cablea el camino de LECTURA. El de ESCRITURA se rechaza a
- * propósito: está bloqueado por el hueco de control-plane del adapter duckdb
- * (junction-f2-engine-adapter.md §2·ter) — un DML por aquí commitearía en el
- * catálogo sin registrar `dataset_transactions`/`row_count`, y el oráculo de
- * frescura reportaría stale para siempre.
+ * F4a (2026-07-28) cableó la LECTURA. **F4b (2026-07-29) cablea la ESCRITURA**:
+ * DuckDB entra como 4º data-plane y el control-plane lo cierra LA PUERTA
+ * (`withDmlControlPlane`), que era el hueco que lo bloqueaba — un DML directo al
+ * adaptador commitea en el catálogo sin registrar `dataset_transactions` ni
+ * `iceberg_sync_log`, y el oráculo de frescura no se entera nunca.
+ *
+ * Tres cerrojos, y ninguno es una promesa:
+ *   · el destino se **DECLARA** (`opts.writeTarget`), no se parsea del SQL — y
+ *     duck-server lo impone server-side (403 si el DML toca otra tabla);
+ *   · el destino se resuelve por el MISMO catálogo del principal y ha de vivir en
+ *     el mismo workspace que las tablas leídas;
+ *   · el interruptor es el sink del puerto `sql-editor.dml`: mientras resuelva a
+ *     `pg`, la escritura de motor está apagada. Es el mismo canary por dataset
+ *     que gobierna al resto de escritores, no un flag nuevo.
  */
 export const runQuery: RunQuery = async (rawSql, principal, opts) => {
   const op = classifyForRouting(rawSql);
-  if (op === 'write') {
+  if (op === 'write' && !opts?.writeTarget) {
+    // El destino NO se parsea del SQL: se DECLARA. Esa es la diferencia entre
+    // autorizar lo que el usuario dijo que escribe y autorizar lo que su texto
+    // resulte que escriba. Y duck-server lo impone server-side (403 si el DML
+    // toca otra tabla), así que la declaración no es una promesa: es un cerrojo.
     throw new QueryRejectedError(
       'write-not-enabled',
-      'Las escrituras por la puerta (DML gobernado) aún no están habilitadas: ' +
-        'requieren cerrar el control-plane del motor (F4b). Ver ' +
-        'docs/architecture/junction-f4-sql-editor.md §2.4.',
+      'Un DML por la puerta requiere declarar `writeTarget` (el destino autorizado). ' +
+        'Sin él la escritura no se manda al motor.',
     );
   }
 
@@ -939,6 +1081,35 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
     if (base.workspaceId) workspaces.add(base.workspaceId);
   }
 
+  // 3·bis · EL DESTINO DE ESCRITURA (F4b) es UNA TABLA REFERENCIADA MÁS.
+  //     No es un adorno del binding: `INSERT INTO ventas VALUES (…)` y
+  //     `UPDATE ventas SET …` no tienen `FROM`, así que el plan de lectura no ve
+  //     NINGUNA tabla y la query se rechazaría con `no-tables`. Y sobre todo:
+  //     metiéndolo en `entries` queda cubierto por la MISMA validación de tenencia
+  //     por tabla que las de lectura — un destino de otro workspace dispara el
+  //     rechazo cross-workspace sin necesidad de una regla aparte.
+  let writeTarget: { datasetId: string; fqn: string; token: string } | null = null;
+  if (op === 'write') {
+    const token = opts!.writeTarget!;
+    const entry = resolveCatalogRef(catalog, token);
+    if (!entry) {
+      throw new QueryRejectedError(
+        'unresolved-table',
+        `El destino de escritura "${token}" no existe en tu Warehouse.`,
+        { token },
+      );
+    }
+    // Mismo alias de catálogo que el plan de lectura ('lake'): el motor ve UN
+    // solo espacio de nombres físico, lea o escriba.
+    const fqn = datasetFqn('lake', entry.iceberg_namespace ?? null, entry.id);
+    writeTarget = { datasetId: entry.id, token, fqn };
+    if (!entries.some((e) => e.datasetId === entry.id)) {
+      entries.push({ token, fqn, datasetId: entry.id, schema: undefined });
+      bindings.push({ token, datasetId: entry.id, datasetName: entry.display_name });
+    }
+    if (entry.workspace_id) workspaces.add(entry.workspace_id);
+  }
+
   if (entries.length === 0) {
     throw new QueryRejectedError(
       'no-tables',
@@ -965,18 +1136,38 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
     throw new QueryRejectedError('no-workspace', 'No se pudo resolver el workspace de las tablas referenciadas.');
   }
 
+  // 3·ter · EL INTERRUPTOR de la escritura de motor: el sink del puerto
+  //     `sql-editor.dml`. Mientras resuelva a `pg`, está apagada. Es el mismo
+  //     canary por dataset que gobierna al resto de escritores — no un flag nuevo.
+  if (writeTarget) {
+    const sink = await resolveDatasetRowSink('sql-editor.dml', writeTarget.datasetId, { workspaceId });
+    if (sink.sink !== 'iceberg') {
+      throw new QueryRejectedError(
+        'write-not-enabled',
+        `El DML de motor no está habilitado para "${writeTarget.token}" (sink=${sink.mode}). ` +
+          'DuckDB escribe Iceberg; flipea el dataset a iceberg_native para activarlo.',
+      );
+    }
+  }
+
+
   // 4 · GOBERNANZA — el objeto único que cruza la puerta y llega CERRADO al motor,
   //     que queda ciego (no resuelve nombres, no decide política, no ve credenciales).
   const session: GovernanceContext = {
     principal: { ...principal, workspaceId },
     credential: { kind: 'proxied' },
+    ...(writeTarget ? { writeTarget: writeTarget.fqn } : {}),
   };
+
+  const planSql = writeTarget
+    ? qualifyWriteTarget(plan.sql, writeTarget.token, writeTarget.fqn)
+    : plan.sql;
 
   const request: QueryRequest = {
     // Un EXPLAIN devuelve el PLAN, no filas de negocio → el prefijo se normaliza al
     // dialecto del motor (DuckDB no entiende las opciones de PG) y el binding no
     // aporta overlay de decodificación.
-    sql: explain ? `${duckExplainPrefix(explain.prefix)} ${plan.sql}` : plan.sql,
+    sql: explain ? `${duckExplainPrefix(explain.prefix)} ${planSql}` : planSql,
     catalog: {
       entries: explain ? entries.map((e) => ({ ...e, schema: undefined })) : entries,
       substrate: 'iceberg',
@@ -990,6 +1181,53 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
   //     substrato iceberg = DuckDB (el único motor SQL cableado; F2 lo dejó
   //     consultable). La capa-3 (selección por coste/capacidad) es trabajo futuro.
   const engine = getSqlEngine('duckdb');
+
+  // 5·bis · F4b — DuckDB como 4º DATA-PLANE. El motor ejecuta; el control-plane
+  //     es de la PUERTA. Esa separación es la que faltaba: un DML directo al
+  //     adaptador commitea en el catálogo sin dejar `dataset_transactions` ni
+  //     `iceberg_sync_log`, y el oráculo de frescura no se entera nunca.
+  if (writeTarget) {
+    const target = writeTarget;
+    const { transactionId, rowsAffected } = await withDmlControlPlane(
+      { datasetId: target.datasetId, workspaceId, fqn: target.fqn, sql: planSql },
+      async () => {
+        const r = await engine.runQuery(request, { signal: opts?.signal });
+        const afectadas = r.commit?.rows ?? 0;
+        // El total REAL se PREGUNTA — un DML devuelve el delta, y escribir un
+        // delta en `datasets.row_count` sería corromper las stats en silencio.
+        let totalRows: number | null = null;
+        try {
+          const c = await engine.runQuery(
+            {
+              sql: `SELECT count(*) AS n FROM ${target.fqn}`,
+              catalog: { entries: [], substrate: 'iceberg' },
+              session: { principal: session.principal, credential: { kind: 'proxied' } },
+              op: 'read',
+            },
+            { signal: opts?.signal },
+          );
+          const n = (c.rows?.[0] as Record<string, unknown> | undefined)?.n;
+          totalRows = typeof n === 'number' ? n : Number(n ?? NaN);
+          if (!Number.isFinite(totalRows)) totalRows = null;
+        } catch {
+          // El dato YA está escrito: no saber el total no invalida la escritura.
+          // Se deja `row_count` como estaba — viejo miente menos que inventado.
+          totalRows = null;
+        }
+        return { rowsAffected: afectadas, totalRows };
+      },
+    );
+
+    return {
+      columns: [],
+      rows: [],
+      totalRows: rowsAffected,
+      engine: 'duckdb',
+      bindings,
+      commit: { sink: 'iceberg', rows: rowsAffected, transactionId, identifier: target.fqn },
+    };
+  }
+
   const result = await engine.runQuery(request, { signal: opts?.signal });
 
   // 6 · FRONTERA DE SALIDA — la identidad reservada (__row_index/__row_id/

@@ -1,0 +1,204 @@
+// lib/compute/runquery-write.test.ts
+//
+// F4b — la escritura por la puerta (DuckDB como 4º data-plane).
+//
+// Lo que se fija aquí son los CERROJOS y el control-plane, no el SQL:
+//
+//   · un DML sin `writeTarget` declarado no llega al motor;
+//   · un destino fuera del catálogo del principal no existe para él;
+//   · un destino de otro workspace se rechaza (el motor se autentica con UN
+//     token de workspace: escribir en otro sería usar credencial ajena);
+//   · mientras el sink de `sql-editor.dml` resuelva a `pg`, la escritura está
+//     APAGADA — el interruptor es el canary del puerto, no un flag nuevo;
+//   · y cuando escribe, deja UNA txn de ledger + la fila de sync_log sin la que
+//     el oráculo de frescura nunca reporta caught_up.
+//
+// El `row_count` se comprueba aparte porque es donde una implementación ingenua
+// corrompe datos: un DML devuelve un DELTA, y escribir el delta como total sería
+// una mentira silenciosa en las stats.
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+let sinkMode: 'pg' | 'iceberg' = 'iceberg';
+vi.mock('../lakehouse/write-router', () => ({
+  resolveDatasetRowSink: async (writerId: string, datasetId: string) => ({
+    writerId, datasetId, sink: sinkMode, engine: 'duckdb',
+    mode: sinkMode === 'pg' ? 'pg' : 'iceberg_native',
+    requestedMode: 'pg', clamped: false, reason: 'test',
+    run: async (ex: any) => (sinkMode === 'pg' ? ex.postgres() : ex.iceberg({})),
+  }),
+}));
+vi.mock('../lakehouse/read-router', () => ({ resolveDatasetRowSource: async () => ({}) }));
+vi.mock('../lakehouse/freshness', () => ({ icebergIdentityReady: async () => false }));
+vi.mock('../lakehouse/iceberg-native-write', () => ({
+  writeIcebergNativeSnapshot: vi.fn(), writeIcebergNativeFromParquet: vi.fn(),
+}));
+vi.mock('@/lib/workers/polling/dataset-writer', () => ({ writeDatasetRowsPg: vi.fn() }));
+
+const catalogo = new Map<string, any>([
+  ['ventas', { id: 'ds-ventas', display_name: 'ventas', workspace_id: 'ws-1', iceberg_namespace: 'main.test' }],
+  ['ajena', { id: 'ds-ajena', display_name: 'ajena', workspace_id: 'ws-OTRO', iceberg_namespace: 'main.test' }],
+]);
+vi.mock('@/lib/warehouse/query/catalog', () => ({
+  buildWarehouseCatalog: async () => catalogo,
+  resolveCatalogRef: (c: Map<string, any>, ref: string) => c.get(ref.toLowerCase()) ?? null,
+}));
+
+const engineCalls: any[] = [];
+const runQueryMock = vi.fn();
+vi.mock('./engines', () => ({
+  getSqlEngine: () => ({
+    engine: 'duckdb',
+    capabilities: () => ({ substrate: 'iceberg', sql: true, read: true, write: true, available: true }),
+    runQuery: (req: any, o: any) => { engineCalls.push(req); return runQueryMock(req, o); },
+  }),
+}));
+
+const inserts: any[] = [];
+const updates: any[] = [];
+vi.mock('@/lib/db/client', () => {
+  const from = (table: string) => {
+    const chain: any = {
+      select() { return chain; },
+      eq() { return chain; },
+      insert(payload: any) {
+        inserts.push({ table, payload });
+        const p: any = Promise.resolve({ data: { id: 'txn-dml' }, error: null });
+        p.select = () => p;
+        p.single = async () => ({ data: { id: 'txn-dml' }, error: null });
+        return p;
+      },
+      update(payload: any) {
+        updates.push({ table, payload });
+        const p: any = Promise.resolve({ data: null, error: null });
+        p.eq = () => p;
+        return p;
+      },
+      maybeSingle: async () => ({ data: null, error: null }),
+    };
+    return chain;
+  };
+  const client = { from };
+  return { default: client, supabaseAdmin: client };
+});
+
+const { runQuery } = await import('./junction');
+const principal = { userId: 'u-1' } as any;
+
+beforeEach(() => {
+  sinkMode = 'iceberg';
+  engineCalls.length = 0;
+  inserts.length = 0;
+  updates.length = 0;
+  runQueryMock.mockReset();
+  runQueryMock.mockImplementation(async (req: any) => {
+    if (req.op === 'write') return { columns: [], rows: [], totalRows: 0, engine: 'duckdb', commit: { sink: 'iceberg', rows: 3 } };
+    return { columns: [{ name: 'n' }], rows: [{ n: 42 }], totalRows: 1, engine: 'duckdb' };
+  });
+});
+
+describe('cerrojos', () => {
+  it('sin `writeTarget` declarado, el DML no llega al motor', async () => {
+    await expect(runQuery('DELETE FROM ventas', principal)).rejects.toThrow(/writeTarget/);
+    expect(engineCalls).toHaveLength(0);
+  });
+
+  it('un destino fuera del catálogo del principal no existe para él', async () => {
+    await expect(
+      runQuery('DELETE FROM ventas', principal, { writeTarget: 'no_existe' }),
+    ).rejects.toThrow(/no existe en tu Warehouse/);
+    expect(engineCalls).toHaveLength(0);
+  });
+
+  it('un destino de OTRO workspace se rechaza — por la MISMA regla que las lecturas', async () => {
+    // Al entrar el destino en `entries`, lo cubre la validación de tenencia por
+    // tabla que ya existía: no hace falta una regla aparte para escrituras.
+    await expect(
+      runQuery('INSERT INTO ajena SELECT * FROM ventas', principal, { writeTarget: 'ajena' }),
+    ).rejects.toThrow(/workspaces distintos/);
+    expect(engineCalls).toHaveLength(0);
+  });
+
+  it('con el sink del puerto en `pg` la escritura está APAGADA', async () => {
+    sinkMode = 'pg';
+    await expect(
+      runQuery('DELETE FROM ventas', principal, { writeTarget: 'ventas' }),
+    ).rejects.toThrow(/no está habilitado/);
+    expect(engineCalls).toHaveLength(0);
+  });
+});
+
+describe('el control-plane', () => {
+  it('deja UNA txn de ledger, declarada NO atribuible', async () => {
+    await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
+
+    const txns = inserts.filter((i) => i.table === 'dataset_transactions');
+    expect(txns).toHaveLength(1);
+    expect(txns[0].payload).toMatchObject({ dataset_id: 'ds-ventas', type: 'DELETE', status: 'open' });
+    // DuckDB no puede estampar `carbon.operation-id` en el snapshot ⇒ `ratify`
+    // la tratará como unverifiable, NUNCA como aborted.
+    expect(txns[0].payload.metadata).toMatchObject({ attributable: false, engine: 'duckdb' });
+  });
+
+  it('escribe la fila de sync_log sin la que el oráculo nunca reporta caught_up', async () => {
+    await runQuery('DELETE FROM ventas', principal, { writeTarget: 'ventas' });
+
+    const log = inserts.filter((i) => i.table === 'iceberg_sync_log');
+    expect(log).toHaveLength(1);
+    expect(log[0].payload).toMatchObject({
+      dataset_id: 'ds-ventas', pg_transaction_id: 'txn-dml', status: 'succeeded',
+    });
+    // El snapshot lo posee el catálogo, no el motor: se declara null en vez de inventarlo.
+    expect(log[0].payload.iceberg_snapshot_id).toBeNull();
+  });
+
+  it('el tipo de ledger sigue al verbo', async () => {
+    const casos: Array<[string, string]> = [
+      ['INSERT INTO ventas VALUES (1)', 'APPEND'],
+      ['UPDATE ventas SET a = 1', 'UPDATE'],
+      ['DELETE FROM ventas', 'DELETE'],
+      ['CREATE TABLE ventas AS SELECT 1', 'SNAPSHOT'],
+    ];
+    for (const [sql, tipo] of casos) {
+      inserts.length = 0;
+      await runQuery(sql, principal, { writeTarget: 'ventas' });
+      const txn = inserts.find((i) => i.table === 'dataset_transactions');
+      expect(txn.payload.type, sql).toBe(tipo);
+    }
+  });
+});
+
+describe('row_count — donde una implementación ingenua corrompe', () => {
+  it('persiste el TOTAL preguntado al motor, no el delta del DML', async () => {
+    const res = await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
+
+    // El motor reportó 3 filas AFECTADAS y un total de 42.
+    expect(res.totalRows).toBe(3);
+    const stats = updates.filter((u) => u.table === 'datasets');
+    expect(stats).toHaveLength(1);
+    expect(stats[0].payload.row_count).toBe(42);
+  });
+
+  it('si el total no se puede obtener, NO se inventa: se deja como estaba', async () => {
+    runQueryMock.mockImplementation(async (req: any) => {
+      if (req.op === 'write') return { columns: [], rows: [], totalRows: 0, engine: 'duckdb', commit: { sink: 'iceberg', rows: 2 } };
+      throw new Error('count falló');
+    });
+
+    await runQuery('DELETE FROM ventas', principal, { writeTarget: 'ventas' });
+
+    expect(updates.filter((u) => u.table === 'datasets')).toHaveLength(0);
+    // Pero la escritura SÍ ocurrió y quedó registrada.
+    expect(inserts.filter((i) => i.table === 'iceberg_sync_log')).toHaveLength(1);
+  });
+});
+
+describe('el destino se cualifica a FQN física', () => {
+  it('un INSERT llega al motor con la tabla física, no con el nombre lógico', async () => {
+    await runQuery('INSERT INTO ventas SELECT 1', principal, { writeTarget: 'ventas' });
+
+    const write = engineCalls.find((r) => r.op === 'write');
+    expect(write.sql).toContain('lake."main.test"."ds_dsventas"'.replace('dsventas', 'dsventas'));
+    expect(write.session.writeTarget).toContain('lake."main.test"');
+  });
+});
