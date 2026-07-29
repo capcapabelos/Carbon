@@ -711,8 +711,27 @@ async def post_lakehouse_compensate(body: LakehouseCompensateRequest) -> dict:
         ),
     }
 
+def _all_namespaces(catalog: Any, root: tuple[str, ...] = (), depth: int = 0) -> list[str]:
+    """Todos los namespaces del catálogo, recorriendo los anidados.
+
+    Existe porque el warehouse usa MÁS DE UNO (`main.default`, `main.test`, …) y un
+    barrido que solo cubriera el default dejaría fuera al resto **en silencio**:
+    reportaría "0 tablas", que se lee como «nada que expirar» y no como «no miré
+    ahí». Es la misma clase de fallo que dataset-namespace.ts cierra en Node.
+    """
+    if depth > 4:  # tope de cordura: ningún catálogo real anida tanto
+        return []
+    encontrados: list[str] = []
+    for ns in catalog.list_namespaces(root):
+        tupla = tuple(ns)
+        encontrados.append(".".join(tupla))
+        encontrados.extend(_all_namespaces(catalog, tupla, depth + 1))
+    return encontrados
+
+
 class LakehouseExpireRequest(BaseModel):
-    """Sin `dataset_id` se barre TODO el namespace — que es el modo del job."""
+    """Sin `dataset_id` se barre un namespace entero. Sin `namespace` TAMPOCO, se
+    barren TODOS — que es el modo del job, porque el warehouse usa varios."""
 
     dataset_id: str | None = None
     namespace: str | None = None
@@ -781,25 +800,37 @@ async def post_lakehouse_expire_snapshots(body: LakehouseExpireRequest) -> dict:
                 "tables": [report],
             }
 
+        # Sin namespace explícito se barren TODOS. Cubrir solo el default dejaría
+        # fuera al resto en silencio ("0 tablas" se lee como «nada que expirar»,
+        # no como «no miré ahí»).
+        namespaces = [namespace] if body.namespace else _all_namespaces(catalog)
+
         reports: list[dict] = []
         errores: list[dict] = []
-        for ident in catalog.list_tables(_ns_tuple(namespace)):
-            if body.limit is not None and len(reports) >= body.limit:
-                break
-            name = ".".join(ident)
+        for ns in namespaces:
             try:
-                reports.append(
-                    expire_native_snapshots(
-                        catalog.load_table(ident), name, now_ms, body.dry_run,
-                        body.max_age_ms, body.min_to_keep,
+                tablas = list(catalog.list_tables(_ns_tuple(ns)))
+            except Exception as err:  # noqa: BLE001 — un namespace ilegible no aborta
+                errores.append({"identifier": ns, "error": f"list_tables: {err}"})
+                continue
+            for ident in tablas:
+                if body.limit is not None and len(reports) >= body.limit:
+                    break
+                name = ".".join(ident)
+                try:
+                    reports.append(
+                        expire_native_snapshots(
+                            catalog.load_table(ident), name, now_ms, body.dry_run,
+                            body.max_age_ms, body.min_to_keep,
+                        )
                     )
-                )
-            except Exception as err:  # noqa: BLE001 — una tabla mala no aborta el barrido
-                logger.exception("expire-snapshots failed", extra={"identifier": name})
-                errores.append({"identifier": name, "error": str(err)})
+                except Exception as err:  # noqa: BLE001 — una tabla mala no aborta el barrido
+                    logger.exception("expire-snapshots failed", extra={"identifier": name})
+                    errores.append({"identifier": name, "error": str(err)})
 
         return {
-            "namespace": namespace,
+            "namespace": ", ".join(namespaces),
+            "namespaces_scanned": len(namespaces),
             "now_ms": now_ms,
             "dry_run": body.dry_run,
             "tables_scanned": len(reports),

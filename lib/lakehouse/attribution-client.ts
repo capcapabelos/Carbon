@@ -21,7 +21,7 @@
 //
 // Ver docs/architecture/junction-b1b2-control-plane-repair.md §6 (incógnitas 1 y 2).
 
-import { defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
+import { resolveDatasetNamespace } from './dataset-namespace';
 
 export interface OperationStatus {
   /** true sii el catálogo tiene un snapshot que lleva ESTA operación. */
@@ -42,32 +42,6 @@ export interface OperationStatus {
   /** Cuántos snapshots publicó ESTA operación: 1 el camino normal, 2 el
    *  `replace` que conserva el linaje (vaciado + alta en un solo commit). */
   operationSnapshotCount?: number;
-}
-
-/**
- * El namespace FÍSICO de un dataset — que es POR DATASET (`datasets.iceberg_namespace`,
- * estampado al nacer la tabla), no el default global.
- *
- * ⚠️ Esto existe porque la primera prueba EN VIVO lo cazó: preguntando por
- * `bronze_customers` —99.441 filas, verificadas— el endpoint respondía
- * `tableExists:false`, porque el cliente mandaba el default `datasets` mientras la
- * tabla vive en `main.test`. Un `ratify` con ese bug habría concluido "no aterrizó"
- * sobre datos que SÍ están, y habría marcado `aborted` una transacción buena — el
- * peor fallo posible del protocolo, y precisamente el que dice evitar.
- *
- * Es la misma clase de error que F3.2 cerró en la cintura: el namespace nunca se
- * asume, se resuelve. Espeja `resolveIdentity` en lib/compute/junction.ts.
- */
-async function resolveDatasetNamespace(datasetId: string): Promise<string> {
-  const { supabaseAdmin } = await import('@/lib/db/client').then((m: any) => ({
-    supabaseAdmin: m.supabaseAdmin ?? m.default,
-  }));
-  const { data } = await supabaseAdmin
-    .from('datasets')
-    .select('iceberg_namespace')
-    .eq('id', datasetId)
-    .maybeSingle();
-  return (data?.iceberg_namespace as string | null) || defaultIcebergNamespace();
 }
 
 function runnerConfig(): { url: string; token: string } {

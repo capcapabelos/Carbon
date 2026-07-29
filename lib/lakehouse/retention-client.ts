@@ -17,7 +17,7 @@
 // docs/architecture/junction-replace-lineage.md §7.
 
 import { runnerConfig } from './runner-fetch';
-import { defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
+import { resolveDatasetNamespace } from './dataset-namespace';
 
 /** Lo que la política decidió para UNA tabla. */
 export interface TableRetentionReport {
@@ -88,7 +88,15 @@ function tableReport(r: any): TableRetentionReport {
 /** Aplica (o planifica, con `dryRun`) la retención declarada en las tablas. */
 export async function expireSnapshots(opts: ExpireOptions = {}): Promise<RetentionSweep> {
   const { url, token } = runnerConfig();
-  const namespace = opts.namespace ?? defaultIcebergNamespace();
+  // Para UNA tabla, el namespace se RESUELVE por dataset: es por dataset
+  // (`datasets.iceberg_namespace`), no el default global. Barrer el namespace
+  // equivocado no da error — da "0 tablas", que se lee como «nada que expirar»
+  // en vez de como «miré donde no era». Ver dataset-namespace.ts.
+  // Sin dataset y sin namespace explícito se manda `null`: el runner barre TODOS
+  // los namespaces del catálogo. El warehouse usa varios (`main.default`,
+  // `main.test`, …) y cubrir solo el default los dejaría fuera en silencio.
+  const namespace = opts.namespace
+    ?? (opts.datasetId ? await resolveDatasetNamespace(opts.datasetId) : null);
   const dryRun = opts.dryRun ?? true;
 
   const res = await fetch(`${url}/lakehouse/expire-snapshots`, {
@@ -114,7 +122,7 @@ export async function expireSnapshots(opts: ExpireOptions = {}): Promise<Retenti
   const b = (await res.json()) as Record<string, any>;
   const tables = Array.isArray(b.tables) ? b.tables.map(tableReport) : [];
   return {
-    namespace: String(b.namespace ?? namespace),
+    namespace: String(b.namespace ?? namespace ?? '(todos)'),
     dryRun,
     tablesScanned: b.tables_scanned ?? tables.length,
     expiredTotal: b.expired_total ?? tables.reduce((s, t) => s + t.expiredCount, 0),
