@@ -14,7 +14,7 @@
 | **F4a** el SQL Editor pasa por la puerta | ✅ **sirviendo tráfico**; bypass duck-direct CERRADO |
 | **B1/B2** reparar el control-plane nativo | ✅ desplegado |
 | **Pérdida de datos del mirror** | ✅ cerrada (estaba ARMADA en prod) |
-| **JOP** los 4 verbos | ✅ escritos, probados en vivo — **pero no gobiernan aún** |
+| **JOP** los 4 verbos | ✅ escritos y probados en vivo · **`ratify` ya tiene scheduler** (opt-in, dry-run, con cortacircuitos) · faltan los 35 escritores |
 | **`replace` destructivo** | ✅ **R·0→R·4 cerrados** y medidos en vivo (R·4 18/18, canary ON en `main.test`; R·3 ejecutado: 133 tablas, 3 snapshots expirados) — ⚠️ queda que expirar **no libera espacio** |
 | **F4b** el write bajo la puerta | ⛔ no empezado |
 
@@ -143,7 +143,17 @@ Docs: [junction.md](junction.md) (qué/por qué) · [junction-execution-map.md](
 **⚠️ Lo que R·3 NO resuelve, y hay que decidir:** **expirar no libera almacenamiento.** En pyiceberg 0.11.1 es metadata-only (`RemoveSnapshotsUpdate` no borra un fichero; no existe `remove_orphan_files`). Acota la ventana recuperable y el tamaño de `metadata.json`, pero **la factura de R2 sigue creciendo**. Tres caminos en §7.1 del entregable; el primero —si Lakekeeper recolecta— se mide con credenciales de R2 vigentes (las de `.env.local` no validan firma).
 
 ### Prioridad 2 · Que JOP gobierne de verdad
-Los 4 verbos existen y funcionan, **pero nadie los invoca**. Falta: enganchar `ratify` a un scheduler (la cola `open` está a 0, así que nace limpia) y migrar los 36 escritores. Ahí «todas las escrituras pasan por Junction» deja de ser propiedad del diseño y pasa a serlo del código.
+**`ratify` YA tiene scheduler** (`lib/workers/lakehouse/ratify-scheduler.ts`, opt-in `ENABLE_LAKEHOUSE_RATIFY`). Cola re-medida antes de agendarlo: **0 `open` en las tres tablas de ledger**, así que nace limpia y cada entrada futura es señal.
+
+**Es el único job del sistema que puede escribir `aborted`,** y `aborted` saca filas de la ventana delta. Por eso lleva dos contenciones que conviene no quitar sin pensarlo:
+- **Cortacircuitos** (`RATIFY_MAX_ABORTS_PER_CYCLE=3`): con la cola a cero, N abortos de golpe es más probable que sea un fallo **sistémico** —catálogo caído, namespace mal resuelto, credenciales— que N escrituras perdidas. Se comprueba **antes** de procesar, y al saltar el scheduler **se detiene a sí mismo**: reanudarlo es decisión humana.
+- **Dry-run por defecto** (`LAKEHOUSE_RATIFY_APPLY` para aplicar). El veredicto es real; lo que no ocurre es la escritura.
+
+El catálogo caído **no** puede parecer «ninguna aterrizó»: eso es `unknown`, no arma el cortacircuitos y no escribe nada.
+
+**Lo que falta:** migrar los **35 escritores** restantes. Ahí «todas las escrituras pasan por Junction» deja de ser propiedad del diseño y pasa a serlo del código. Esta iteración sugiere que la migración encontrará más **agujeros de atribución** que conversiones mecánicas: el path fan-out recibía el `operationId` y lo tiraba, así que `ratify` no podía confirmar ni uno de sus commits.
+
+*No verificado en vivo: el camino de `aborted`. Requeriría fabricar una txn `open` sintética en el ledger de producción, y una operación que nunca ocurrió no debería quedar escrita en un log de auditoría. Cubierto por tests; `committed` sí se midió en vivo.*
 
 ### Prioridad 3 · F4b (write por `runQuery`)
 Hoy `runQuery` rechaza todo DML con `write-not-enabled`, a propósito. Prerequisito: el adapter `duckdb` **no cierra el control-plane** — ver el aviso en `lib/compute/engines/duckdb.ts`, cuyo razonamiento se corrigió (el oráculo **no cambia** tras un write de DuckDB; el peor modo de fallo es que un `sync.full` posterior lo **oblitere**).
