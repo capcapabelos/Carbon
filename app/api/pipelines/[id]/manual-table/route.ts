@@ -22,7 +22,7 @@ import { requirePermission } from '@/lib/graphs/auth';
 import { getRuntimePool } from '@/lib/pipelines/runtime';
 import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
-import { writeIcebergNativeSnapshot } from '@/lib/lakehouse/iceberg-native-write';
+import { loadItemForConsumption } from '@/lib/compute/junction';
 
 interface PipelineRow {
   id: string;
@@ -115,10 +115,23 @@ export async function POST(
     const transactionId = randomUUID();
     const rowCount = rows.length;
     // ── Stage 1 Fase 4 write seam — manual.table surface ──
-    // Hand-authored rows are a REPLACE. PG path: DELETE+INSERT in the txn.
-    // Iceberg path (flippable via port-registry): keep artifact/metadata in the PG
-    // txn, then write one replace snapshot to the lakehouse AFTER commit (so
-    // writeIcebergNativeSnapshot's separate connection sees the committed dataset).
+    // Hand-authored rows are a REPLACE. Iceberg path (el default): artefacto y
+    // metadata en la txn de PG, y las filas POR LA PUERTA tras el COMMIT (así la
+    // conexión aparte de la puerta ve el dataset ya commiteado).
+    //
+    // ⚠️ EL BRAZO PG SE QUEDA AQUÍ, y no por pereza: NO es una implementación
+    // duplicada de la escritura, es una FORMA TRANSACCIONAL distinta. Las filas
+    // se co-commitean con el artefacto en ESTA misma txn de PG, etiquetadas con
+    // el `transactionId` que la ruta acuña y que también registra en
+    // `pipeline_build_transactions`. Pasarlas por la puerta abriría una txn de
+    // `dataset_transactions` aparte ⇒ DOS entradas de ledger para UNA escritura,
+    // con las filas etiquetadas por una y el row_count declarado por la otra —
+    // exactamente la desincronización que causó la pérdida de datos del mirror.
+    //
+    // Lección para los 34 escritores que quedan: no todo `if (sink === 'iceberg')`
+    // es lógica duplicada. Algunos son formas transaccionales distintas, y esos
+    // no se migran hasta que la puerta sepa participar en una txn ajena.
+    // Ver docs/architecture/junction-write-spectrum.md §8.
     const sink = await resolveDatasetRowSink('manual.table', producedDatasetId, {
       workspaceId: ctx.workspaceId,
     });
@@ -192,7 +205,7 @@ export async function POST(
 
       // Bring the dataset to the "fresh + active" state ingest uses, so the
       // Datasets tab treats it like any other first-class dataset. On the iceberg
-      // path, writeIcebergNativeSnapshot (below) owns row_count/status/ledger.
+      // path, la puerta (abajo) es la dueña de row_count/status/ledger.
       if (sink.sink === 'pg') {
         await client.query(
           `UPDATE datasets
@@ -204,15 +217,24 @@ export async function POST(
 
       await client.query('COMMIT');
 
-      // ── Iceberg-native replace (after the artifact/metadata txn committed) ──
+      // ── El write POR LA PUERTA (tras commitear la txn de artefacto/metadata) ──
+      // Antes esto llamaba a `writeIcebergNativeSnapshot` directamente: un brazo
+      // de Iceberg escrito a mano, uno de los 15. Ahora declara QUÉ escribe y la
+      // puerta decide el motor y el control-plane.
+      // Ver docs/architecture/junction-write-spectrum.md.
       if (sink.sink === 'iceberg') {
         const authored = rows;
         async function* rowIter(): AsyncIterable<Record<string, unknown>> {
           for (const r of authored) yield r as Record<string, unknown>;
         }
-        await writeIcebergNativeSnapshot({
-          datasetId: producedDatasetId,
-          workspaceId: ctx.workspaceId,
+        const handle = await loadItemForConsumption(
+          { datasetId: producedDatasetId },
+          'write',
+          { userId: ctx.userId, writerId: 'manual.table' },
+          { workspaceId: ctx.workspaceId },
+        );
+        await handle.write({
+          kind: 'rows',
           columns: schema,
           rows: rowIter(),
           writeMode: 'replace',
