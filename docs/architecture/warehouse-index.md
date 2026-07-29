@@ -190,6 +190,8 @@ Ordenado por «lo que reduce superficie sin depender de ninguna decisión» prim
 
 **Lo que NO está en este plan** y va por su cuenta: retirar el andamio de §4. Ese es [warehouse-scaffolding-retirement.md](warehouse-scaffolding-retirement.md).
 
+> ⭐ **Cómo se LEVANTA la frontera —** este documento la delimita; el diseño de cómo se completa la separación está en **[index-frontier.md](index-frontier.md)**. Su tesis: no se levanta moviendo columnas, sino **partiendo el camino de control del camino de datos** y rompiendo el espejo de nombres, para que la coordenada `catalog.schema.objeto` sea literalmente Index y la ubicación física un identificador opaco que nadie deriva.
+
 ---
 
 ## 8 · Decisiones para el owner
