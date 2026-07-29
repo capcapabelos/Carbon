@@ -58,6 +58,7 @@ import {
 import {
   writeIcebergNativeSnapshot,
   writeIcebergNativeFromParquet,
+  ControlPlaneUnrecordedError,
   type NativeWriteColumns,
 } from '../lakehouse/iceberg-native-write';
 // ── Lo que `runQuery` (F4a) compone — todo YA existía; cero pieza nueva ──────────
@@ -483,36 +484,59 @@ async function withDmlControlPlane(
   // 'open' (= "no lo sé"), que es su estado real. Invariante de B1/B2.
   // ══════════════════════════════════════════════════════════════════════════
   const now = new Date().toISOString();
+  const filas = outcome.totalRows ?? outcome.rowsAffected;
 
-  await supabaseAdmin
+  // ⚠️ supabase-js NO LANZA: devuelve `{error}`. Omitir esa comprobación es
+  // exactamente el bug B1 —devolver éxito sobre un registro que no ocurrió— y
+  // esta función lo reintrodujo. Aquí duele MÁS que en el path nativo: `ratify`
+  // no puede rescatar una txn de DuckDB, porque la declara `attributable:false`
+  // y sale con `unverifiable` sin escribir estado (ratify.ts).
+  const { error: commitErr } = await supabaseAdmin
     .from('dataset_transactions')
-    .update({ status: 'committed', row_count: outcome.totalRows ?? outcome.rowsAffected, committed_at: now })
+    .update({ status: 'committed', row_count: filas, committed_at: now })
     .eq('id', txnId);
+  if (commitErr) {
+    console.error(`[junction] 🛑 INCIDENTE control-plane · txn=${txnId} · paso=commit-ledger · ${commitErr.message}`);
+    throw new ControlPlaneUnrecordedError(txnId, 'commit-ledger', commitErr.message);
+  }
 
   // Sin esta fila el oráculo `iceberg_freshness` NUNCA reporta caught_up para
   // esta txn, y los lectores STRICT quedarían clavados en un PG que para un
   // dataset nativo está VACÍO. `iceberg_snapshot_id` va null a propósito: el
   // snapshot lo posee el catálogo y el motor no lo devuelve.
-  await supabaseAdmin.from('iceberg_sync_log').insert({
+  const { error: logErr } = await supabaseAdmin.from('iceberg_sync_log').insert({
     dataset_id: target.datasetId,
     pg_transaction_id: txnId,
     workspace_id: target.workspaceId,
     status: 'succeeded',
     iceberg_table: target.fqn,
     iceberg_snapshot_id: null,
-    rows: outcome.totalRows ?? outcome.rowsAffected,
+    rows: filas,
+    // ⚠️ LITERAL, no verificado. Es cierto para un DML sobre una tabla nativa
+    // (las columnas de identidad siguen ahí), pero un CTAS crea la tabla con el
+    // esquema del SELECT y esta afirmación pasaría a ser falsa. Ver
+    // docs/architecture/duckdb-conformance.md (H2/H7).
     has_identity: true,
     started_at: now,
     finished_at: now,
   });
+  if (logErr) {
+    console.error(`[junction] 🛑 INCIDENTE control-plane · txn=${txnId} · paso=sync-log · ${logErr.message}`);
+    throw new ControlPlaneUnrecordedError(txnId, 'sync-log', logErr.message);
+  }
 
   // El total REAL, preguntado al motor — no el delta. Si no se pudo obtener se
   // deja como estaba: unas stats viejas mienten menos que unas inventadas.
+  // Best-effort DE VERDAD (no afecta al oráculo), pero se COMPRUEBA y se registra
+  // en vez de desaparecer: unas stats desfasadas mienten a la UI.
   if (outcome.totalRows !== null) {
-    await supabaseAdmin
+    const { error: statsErr } = await supabaseAdmin
       .from('datasets')
       .update({ row_count: outcome.totalRows, last_sync_at: now, status: 'active', sync_error: null })
       .eq('id', target.datasetId);
+    if (statsErr) {
+      console.error(`[junction] 🛑 INCIDENTE control-plane · txn=${txnId} · paso=dataset-stats · ${statsErr.message}`);
+    }
   }
 
   return { transactionId: txnId, rowsAffected: outcome.rowsAffected };
