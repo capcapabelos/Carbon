@@ -1,0 +1,101 @@
+# CI — las guardas del repo.
+#
+# POR QUÉ EXISTE (N·-1 de docs/architecture/index-n0-n2-approach.md):
+# hasta hoy el único workflow del repo era `ml-runner-tests.yml`, filtrado a
+# `services/ml-runner/**`. Es decir: los RATCHETS —las guardas que impiden que la
+# superficie que estamos retirando vuelva a crecer— eran comandos MANUALES que no
+# disparaba nadie, y `docs/architecture/source-of-truth.md` llegó a llamar «CI
+# ratchet» a uno de ellos. Todo el plan de retirada del andamio se apoya en que la
+# superficie no crezca mientras se deriva; esa guarda no existía.
+#
+# DISEÑO DELIBERADO: el job `guards` está VERDE HOY y es bloqueante. La suite
+# completa de vitest arrastra 18 fallos PRE-EXISTENTES (medidos stasheando: mismo
+# baseline con y sin los cambios de esta iteración), así que corre en un job
+# APARTE y NO bloqueante. Un CI rojo desde el primer día es un CI que se ignora, y
+# entonces no protege nada — que es exactamente el problema que este fichero viene
+# a resolver. El job `full-suite` los mantiene VISIBLES sin volver el rojo normal.
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── Bloqueante: todo lo de aquí está verde hoy y debe seguir estándolo ────────
+  guards:
+    name: guardas (tipos + ratchets + suites verdes)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install deps
+        run: npm ci
+
+      # El tsc del proyecto es grande — el heap por defecto no le llega.
+      - name: Typecheck
+        run: npm run typecheck
+
+      # ── Los ratchets. Cada uno vigila una superficie EN RETIRADA y sólo puede
+      #    bajar; que fallen significa que alguien la hizo crecer.
+      - name: Ratchet · seam de dataset_rows
+        run: npm run check:dataset-rows-seam
+
+      # ── Las suites que hoy están verdes. Cubren la puerta (Junction), el
+      #    Warehouse y los pipelines: donde vive el trabajo de esta línea.
+      - name: Tests · compute + warehouse + pipelines
+        run: npx vitest run lib/compute lib/warehouse lib/pipelines
+
+  # ── Motores en Python. duck-server NO tenía CI pese a servir el tráfico del
+  #    SQL Editor; ml-runner sigue con su workflow propio (deps pesadas).
+  duck-server:
+    name: duck-server (pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/duck-server
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: services/duck-server/requirements.txt
+
+      - name: Install deps
+        run: pip install -r requirements.txt pytest
+
+      - name: Run tests
+        run: python -m pytest tests/ -q
+
+  # ── NO bloqueante, a propósito. Ver la cabecera: son 18 fallos pre-existentes
+  #    (executors, services/*/schema, nodes, dataset-write-strategies). Están aquí
+  #    para que se VEAN y para que el día que se arreglen este job pase a
+  #    bloqueante — no para teñir de rojo cada push desde ya.
+  full-suite:
+    name: suite completa (informativo — 18 fallos pre-existentes)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install deps
+        run: npm ci
+
+      - name: Run full vitest suite
+        run: npx vitest run

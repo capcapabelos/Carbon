@@ -141,7 +141,10 @@ const EXEMPT_BASELINE: Record<string, number> = {
   'app/api/projects/route.ts': 3,
   'app/api/sdk/v1/datasets/[nameOrId]/files/route.ts': 1,
   'app/api/sdk/v1/datasets/[nameOrId]/files/upload/route.ts': 5,
-  'app/api/sql-editor/execute/route.ts': 2,
+  // Apretado 2→1 (2026-07-29): F4a cerró el bypass de lectura del SQL Editor, así
+  // que la única mención que queda es el no-op PG del docblock. El propio ratchet
+  // lo venía avisando como «stale allowlist entry».
+  'app/api/sql-editor/execute/route.ts': 1,
   'lib/datasets/delete-dataset.ts': 1,
   'lib/graphs/ir-lowering-sql.ts': 1,
   'lib/graphs/pg-edge-resolver.ts': 4,
