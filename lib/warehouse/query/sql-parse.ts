@@ -84,3 +84,47 @@ export function extractExplainPrefix(sql: string): { prefix: string; rest: strin
   if (!/^(?:SELECT|WITH)\b/i.test(rest)) return null;
   return { prefix: m[0].trim(), rest };
 }
+
+/**
+ * El destino DECLARADO de un DML (F4b) — el nombre lógico que la superficie dice
+ * que va a escribir.
+ *
+ * La superficie DECLARA, la puerta AUTORIZA, el motor IMPONE. Por eso esto puede
+ * ser un reconocedor acotado y no un parser: si se equivocara de tabla,
+ * duck-server rechaza (403) porque el `write_target` autorizado viaja aparte. Lo
+ * único que se juega aquí es que la sentencia FUNCIONE, no que sea segura.
+ *
+ * Busca el verbo a profundidad de paréntesis 0 y fuera de literales — igual que
+ * el clasificador de enrutado, y por el mismo motivo: `WITH … INSERT INTO x` es
+ * una escritura aunque no empiece por el verbo. Ante cualquier ambigüedad
+ * devuelve null y la query cae al gate de solo-lectura (fail-closed).
+ */
+export function extractDmlTarget(sql: string): string | null {
+  let depth = 0;
+  let i = 0;
+  const n = sql.length;
+  const verbos = /^(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|CREATE\s+(?:OR\s+REPLACE\s+)?TABLE)\s+/i;
+
+  while (i < n) {
+    const c = sql[i];
+    if (c === "'" || c === '"') {
+      const quote = c;
+      i++;
+      while (i < n && sql[i] !== quote) i += sql[i] === '\\' ? 2 : 1;
+      i++;
+      continue;
+    }
+    if (c === '(') { depth++; i++; continue; }
+    if (c === ')') { depth--; i++; continue; }
+    if (depth === 0 && /[A-Za-z]/.test(c) && (i === 0 || /[\s;)]/.test(sql[i - 1]))) {
+      const m = sql.slice(i).match(verbos);
+      if (m) {
+        const rest = sql.slice(i + m[0].length);
+        const tok = rest.match(/^("([^"]+)"|[A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)*)/);
+        return tok ? (tok[2] ?? tok[1]) : null;
+      }
+    }
+    i++;
+  }
+  return null;
+}

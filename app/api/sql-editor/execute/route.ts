@@ -43,11 +43,11 @@ import { datasetCoordinate } from '@/lib/warehouse/qualified-name';
 import { tierFromName, tierOrNull, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
 import { datasetFqn, datasetTableName } from '@/lib/warehouse/query/fqn';
 import { duckColumns } from '@/lib/warehouse/query/metadata-client';
-import { extractTableNames, extractCteNames, rewriteDottedFromRefs } from '@/lib/warehouse/query/sql-parse';
+import { extractTableNames, extractCteNames, rewriteDottedFromRefs, extractDmlTarget } from '@/lib/warehouse/query/sql-parse';
 // El path de MOTOR va por la puerta (Junction · F4a). El resolutor de catálogo ya
 // no vive aquí: lo posee `lib/warehouse/query/catalog` y lo comparten esta route
 // (ramas de catálogo) y `runQuery` (rama de motor) — una sola definición.
-import { runQuery, QueryRejectedError } from '@/lib/compute/junction';
+import { runQuery, QueryRejectedError, classifyForRouting } from '@/lib/compute/junction';
 import {
   buildWarehouseCatalog,
   resolveCatalogRef,
@@ -936,7 +936,55 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Safety: only SELECT queries allowed for internal mode
+    // ══════════════════════════════════════════════════════════════
+    // DML GOBERNADO (Junction · F4b, 2026-07-29)
+    // ══════════════════════════════════════════════════════════════
+    // La superficie DECLARA el destino; la puerta lo autoriza contra el catálogo
+    // del principal y su tenencia; el motor lo IMPONE (duck-server rechaza con
+    // 403 si el DML escribe otra tabla). Sigue apagado salvo que el dataset
+    // destino tenga `sql-editor.dml` flipeado a iceberg_native — el mismo canary
+    // por dataset que gobierna al resto de escritores.
+    //
+    // `isReadOnly` NO es el punto de control (F4a ya lo degradó a hint): quien
+    // clasifica para enrutar es `classifyForRouting`, que mira a profundidad de
+    // paréntesis 0 y por eso ve el `WITH … INSERT`.
+    const esEscritura = classifyForRouting(internalQuery) === 'write';
+    const dmlTarget = esEscritura ? extractDmlTarget(stripSqlComments(internalQuery)) : null;
+
+    if (esEscritura && dmlTarget) {
+      try {
+        const result = await runQuery(internalQuery, { userId }, { writeTarget: dmlTarget, maxRows: limit });
+        const execTime = Date.now() - start;
+        return NextResponse.json({
+          success: true,
+          data: [{ action: 'DML', target: dmlTarget, rowsAffected: result.totalRows }],
+          totalRows: result.totalRows,
+          executionTimeMs: execTime,
+          mode: 'internal',
+          engine: result.engine ?? 'duckdb',
+          write: true,
+          transactionId: result.commit?.transactionId ?? null,
+          tablesResolved: (result.bindings ?? []).map(b => ({
+            userTable: b.token, datasetId: b.datasetId, datasetName: b.datasetName,
+          })),
+        });
+      } catch (err: any) {
+        const execTime = Date.now() - start;
+        if (err instanceof QueryRejectedError) {
+          return NextResponse.json(
+            { success: false, error: err.message, rejection: err.reason, executionTimeMs: execTime },
+            { status: 403 },
+          );
+        }
+        return NextResponse.json(
+          { success: false, error: err?.message ?? 'DML failed', executionTimeMs: execTime },
+          { status: 400 },
+        );
+      }
+    }
+
+    // Safety: only SELECT queries allowed for internal mode. Una escritura que
+    // llega aquí es una cuyo destino NO se pudo reconocer — fail-closed.
     if (!isReadOnly(internalQuery)) {
       return NextResponse.json({
         success: false,
