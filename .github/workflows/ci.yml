@@ -35,7 +35,10 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version-file: .nvmrc
+          # Pineado inline a propósito: `.nvmrc` existe en local pero NO está en
+          # git, así que `node-version-file` rompe en el runner. Un CI que depende
+          # de un fichero no versionado no es reproducible.
+          node-version: '22'
           cache: npm
 
       - name: Install deps
@@ -94,7 +97,10 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version-file: .nvmrc
+          # Pineado inline a propósito: `.nvmrc` existe en local pero NO está en
+          # git, así que `node-version-file` rompe en el runner. Un CI que depende
+          # de un fichero no versionado no es reproducible.
+          node-version: '22'
           cache: npm
 
       - name: Install deps
