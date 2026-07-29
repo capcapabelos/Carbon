@@ -103,7 +103,13 @@ Sale por el invariante de §2. Todo esto es una copia de algo que Lakekeeper ya 
 
 Esta sección es la que decide si «nuestro Unity Catalog» es una afirmación o una aspiración. Todo lo de aquí está **medido**.
 
-### 5.1 · Dos fugas en el carrier de procedencia
+### 5.1 · Dos fugas en el carrier de procedencia — ✅ **CERRADAS** (`3a0a7bc`)
+
+> **Arregladas en el LECTOR, no en los productores**, porque las filas ya escritas en producción llevan la forma rota: había que **recuperarlas**, no sólo dejar de romper las nuevas. `hydrateGovernance` acepta las dos formas de carrier (lo anidado gana) y traduce los alias snake→camel; el aterrizaje EDC pasa a escribir la forma canónica y a poblar `agreementId`, que ya viajaba en la fila de `dataspace_transfers` sin que nadie lo pasara. Guarda: `lib/compute/governance-carrier.test.ts` (12 casos sobre las formas reales de los productores).
+>
+> **La causa de que nadie lo viera está cerrada también:** el smoke escribía el carrier plano y en camelCase — la única forma que producción no usa. Ahora ejerce las dos reales.
+
+El diagnóstico, que conviene no perder:
 
 **Fuga 1 — desajuste de forma.** Los tres chokepoints de derivación **anidan** el bloque bajo la clave `provenance`:
 `dataset-output-materialiser.ts:788`, `transformPaths.ts:540` y `:968` → `metadata: { …, provenance }`.
@@ -176,7 +182,7 @@ Las colisiones, medidas, y la regla que las desactiva:
 Ordenado por «lo que reduce superficie sin depender de ninguna decisión» primero.
 
 - **I·0 · Nombrar** *(este entregable)*. La regla de §6 + el barrido de docs. **Hecho.**
-- **I·1 · Cerrar las dos fugas del carrier** (§5.1). Son bugs reales, no diseño: decidir si el carrier se lee anidado o se escribe plano, y normalizar snake→camel en la frontera EDC. Añadir al smoke el caso anidado, que hoy no se ejerce. **Es lo más barato y lo único que hoy pierde datos de gobernanza en silencio.**
+- **I·1 · Cerrar las dos fugas del carrier** (§5.1). ✅ **HECHO** (`3a0a7bc`). *Lo que queda de cola: nadie ha medido cuántas filas de `project_files.metadata` en producción llevan procedencia recuperable — el arreglo la desbloquea, pero el censo no está hecho.*
 - **I·2 · Una puerta de escritura** (§5.3). Promover `createDatasetArtifact` a chokepoint de mutación de Index y migrar los otros puntos de entrada. Es el simétrico de `loadItemForConsumption` y lo que convierte «Index» de nombre en frontera.
 - **I·3 · Decidir el carrier.** `project_files.metadata` es el carrier de hoy; `datasets.metadata` existe desde `20261239`, está declarado CANÓNICO en el contrato D1, **y no lo lee nadie** (`junction.ts:154` ni lo selecciona). Un dataset con `file_id` NULL —permitido desde `20260631`— hoy pierde toda su gobernanza en silencio.
 - **I·4 · Aplicar o degradar** (§5.2). Por cada una de las siete piezas declaradas-y-no-aplicadas: o se aplica, o se dice en la UI que es informativa. **Un catálogo de gobernanza que no aplica no es un catálogo de gobernanza; es documentación con esquema.**
