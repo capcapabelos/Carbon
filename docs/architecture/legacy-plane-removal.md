@@ -6,6 +6,67 @@
 
 ---
 
+## 0 · Cómo se llegó a «Postgres disfrazado de Iceberg», y por qué hay que suprimirlo
+
+### 0.1 · La cadena de evidencia, en el orden en que apareció
+
+No se partió de una tesis. Se partió de una pregunta operativa —*«¿por qué el SQL Editor no puede hacer `INSERT`?»*— y **la respuesta la dio el propio código, eslabón a eslabón**:
+
+**① El mensaje de rechazo de la puerta nombra al culpable.** `junction.ts`, literal:
+
+> *«Sólo `DELETE` y `MERGE`, que son los verbos que **preservan la identidad de fila (`__row_index`/`__row_id`)**, de la que dependen **la paginación** y el pruning.»*
+
+**② Tirando del hilo, la cadena se cierra sobre sí misma:**
+
+```
+no hay INSERT ← la puerta lo rechaza          (D·2, decisión nuestra)
+              ← rompería la monotonía de __row_index
+              ← y la extensión de DuckDB rehúsa escribir en tablas ORDENADAS
+              ← y TODA tabla nativa declara SortOrder ASC sobre __row_index
+              ← porque read_service.py:133-138 LANZA si se pide lectura ordenada sin él
+              ← porque así paginaba dataset_rows, la tabla POSTGRES a la que sustituye
+```
+
+**③ El esquema es una copia, columna a columna, de la tabla Postgres.** No es una coincidencia de nombres: es un mapeo 1:1 documentado en `writer.py` y en `warehouse-scaffolding-retirement.md` §1.
+
+| `dataset_rows` (Postgres) | La tabla «Iceberg» | Para qué |
+|---|---|---|
+| `row_index` | `__row_index` | que la paginación keyset siguiera funcionando **sin tocar un lector** |
+| `id` | `__row_id` | que «editar esta fila» siguiera resolviendo |
+| `created_at` | `__created_at` | simetría — y hoy **cero consumidores** |
+
+**④ Se reimplementó una capacidad de Postgres que el object store no da.** Un contador monótono entre escritores concurrentes es gratis en PG (una secuencia). Sobre R2 no existe — así que se construyó un **protocolo distribuido de reserva de rangos**: `2**40` por partición, con una columna de control `row_index_base` (`20260643`). **Nadie construye eso salvo para preservar una propiedad de Postgres.**
+
+**⑤ Postgres decide si Iceberg se puede leer.** `iceberg_freshness()` compara **dos tablas de Postgres** (`iceberg_sync_log` contra el ledger) para autorizar una lectura del lakehouse. La autoridad sobre el lakehouse **no está en el lakehouse**.
+
+**⑥ Y el escritor nativo se disfraza para pasar ese control.** No hay sincronización que reportar en una escritura nativa, y aun así inserta una fila de `iceberg_sync_log` con `status='succeeded'`. El código lo dice sin rodeos (`iceberg-native-write.ts:14`): *«this is what makes the Stage 0b read-seam oracle report the dataset caught-up»*.
+
+**⑦ El remate: la identidad sintética no cumple lo que promete.** Medido — es estable en datasets espejados y en nativos `upsert` **con clave**; pero en `replace`/`append` **sin clave** se re-acuña un `uuid4` por fila **en cada snapshot**, y `__row_index` se re-estampa desde 0. **Justo en las tablas que no tienen clave —las únicas que necesitarían un identificador sintético— la identidad cambia entera en cada sincronización.**
+
+> **La conclusión no es interpretativa: la tabla no es una tabla Iceberg que arrastra deuda. Es una tabla Postgres cuyo almacenamiento se cambió a Parquet, conservando su esquema de identidad, su semántica de paginación, su contador monótono y su autoridad de lectura.** Cambiar dónde se guardan los bytes no cambia el contrato — y es el contrato, no el almacenamiento, lo que decide quién puede participar.
+>
+> **Nada de esto fue un error.** Iceberg llegó como **espejo**, y la migración tenía que ser invisible para decenas de lectores ya escritos. **El disfraz era la funcionalidad.** El problema es que la factura sigue llegando cuando la razón —que hubiera datos que preservar— ya no existe: son **6.039 filas**.
+
+### 0.2 · La razón de peso para suprimirlo
+
+Si el objetivo es un plano de datos **Iceberg + Parquet puro**, con Postgres reducido a Index, hay una razón que no es de limpieza y que subsume a las demás:
+
+> ### **Hoy Postgres no sólo guarda dato: DECIDE si el lakehouse se puede leer y qué forma tiene cada fila. Mientras eso siga siendo cierto no hay separación de responsabilidades — hay una jerarquía con Postgres arriba.**
+
+Y de ahí cuelgan cuatro consecuencias, todas verificadas en este repo:
+
+**1 · La cintura estrecha no aguanta, y ése era el argumento entero.** [warehouse-as-narrow-waist.md](warehouse-as-narrow-waist.md) sostiene que el punto único es el **formato**, para que los motores sean plurales. Pero `__row_index` **no es una columna: es un protocolo**. Un motor nuevo no necesita hablar Iceberg — necesita implementar **nuestra** reserva distribuida de rangos. **Metimos un contrato propietario y no documentado dentro de un formato abierto**, que es exactamente lo que prohíbe el invariante 5 de [index-frontier.md](index-frontier.md): *«el día que hable sólo lo suyo, es lock-in con otro nombre»*.
+
+**2 · Es la causa directa de que el producto no pueda escribir.** No es una limitación de Iceberg ni de DuckDB: **6 de 10 verbos los cerramos nosotros**, y el motivo escrito en el rechazo es proteger una propiedad emulada de Postgres. La paridad con Snowflake/Databricks/Neon es inalcanzable mientras el contrato sea más ancho que el formato.
+
+**3 · Cuesta correctitud, no sólo elegancia.** Cada hecho que un escritor tiene que *reportar* es un hecho que puede *mentir*, y ya ha mentido: `has_identity` era un literal `true` sin comprobar; `iceberg_snapshot_id` se estampaba `null`; y los dos substratos **divergen hoy** (`fighter_jets`: 20 filas en PG, 40 en el catálogo) con lectores que servirían la mitad **sin error**.
+
+**4 · Inhabilita el formato que se ha pagado.** Time travel, branches de tabla, evolución de esquema, `MERGE`, compactación, particionado oculto, row lineage v3: Iceberg los da. **No se pueden usar** porque nuestras tablas llevan encima una capa de identidad hecha a mano y los lectores no van al formato — van a la emulación. **Estamos pagando el precio de un lakehouse y usando la funcionalidad de una tabla Postgres.**
+
+> **Y el corolario que ordena el trabajo:** las tres columnas de identidad son **gobernanza untada sobre las filas**. La identidad, la clave y la procedencia son cosas que el catálogo no puede saber — y por eso son de Index, que ya las tiene (`isPrimaryKey` vive en `datasets.schema`). Suprimir el plano legacy no es sólo borrar tablas: es **devolver cada responsabilidad a su pilar**. Iceberg *es* el dato; Index *sabe* del dato. Hoy Postgres hace las dos cosas, y por eso ninguna de las dos está limpia.
+
+---
+
 ## 1 · La asimetría que define el trabajo
 
 ```
@@ -145,4 +206,4 @@ Tablas del plano de datos + poller del espejo + oráculo (`iceberg_freshness`) +
 - **Latencia de la paginación nueva.** Nada medido, ni de lo viejo ni de lo nuevo.
 
 ---
-*Cruza con: [warehouse-clean-cut.md](warehouse-clean-cut.md) (por qué se corta) · [warehouse-writes-parity.md](warehouse-writes-parity.md) (el objetivo y el marcador) · [pasarela.md](pasarela.md) (qué es lo que se demuele) · [warehouse-index.md](warehouse-index.md) (lo que se queda en PG).*
+*Cruza con: [warehouse-as-narrow-waist.md](warehouse-as-narrow-waist.md) (la tesis que el disfraz rompe) · [warehouse-clean-cut.md](warehouse-clean-cut.md) (por qué se corta) · [warehouse-writes-parity.md](warehouse-writes-parity.md) (el objetivo y el marcador) · [pasarela.md](pasarela.md) (qué es lo que se demuele) · [warehouse-index.md](warehouse-index.md) (lo que se queda en PG).*
