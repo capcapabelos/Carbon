@@ -143,7 +143,22 @@ El build incremental hace un JOIN vacío, anexa 0 filas y **aun así avanza el w
 
 **Calibración:** el caso donde el literal es *falso* es el CTAS (H2), no el `INSERT` sobre tabla nativa — ahí las columnas siguen y `true` dice la verdad. El defecto es la **afirmación infundada**, no el valor. Anotado ya en el código con esa distinción.
 
-### H8 · Nadie configura el layout, y nadie compacta — **medio**
+### H8 · Nadie configura el layout, y nadie compacta — **medio** · ⚠️ **LA MITAD ESTÁ REFUTADA (medido 2026-07-30)**
+
+> **El LAYOUT sí se honra. La premisa de abajo —«duck-server no setea nada ⇒ ninguna propiedad honrada»— confunde dónde vive el layout.** No es una preocupación de sesión: viaja en la **metadata de la tabla**, y ahí es donde `_create_native_table` la declara.
+>
+> La prueba está en los propios settings de DuckDB 1.5.4, que existen **para poder DESACTIVAR** ese comportamiento:
+> · `ignore_target_file_size_for_partitioned_tables` — *«Ignore **unsupported** `write.target-file-size-bytes` table property for partitioned tables»*
+> · `ignore_row_group_size_for_partitioned_tables` — *«Ignore **unsupported** `write.parquet.row-group-size-bytes` table property for partitioned tables»*
+>
+> Un setting para *ignorar* una propiedad sólo tiene sentido si por defecto **se honra**. Y son **exactamente las dos** que declara `TABLE_WRITE_PROPERTIES` (`writer.py:317-318`). La excepción documentada es para tablas **particionadas**, y **las nuestras no lo están** (no hay `PartitionSpec` en el writer).
+>
+> Es decir: el diseño de *«declararlo en la tabla para que cualquier motor lo honre»* —el mismo que `writer.py` argumenta para `history.expire.*`— **ya funciona cross-engine**, y que duck-server no setee nada es CORRECTO, no un hueco.
+>
+> *Confirmación definitiva pendiente (barata): medir el tamaño de los ficheros escritos por DuckDB sobre una tabla nativa. La evidencia documental es fuerte pero no es una medición.*
+>
+> **Lo que SÍ sigue en pie es la compactación** — y ya no es cosmética: cada DML de DuckDB añade **delete files**, y con ellos `total-records` deja de ser el conteo visible. Eso hace que el reconciliador de N·2c **se salte esas tablas** (por diseño) y que el DML caiga al `count(*)`. **Sin compactación, la derivación se degrada según se extiende el DML.**
+
 
 `duck.py:378-421` es el setup completo del motor: extensiones, dos SECRETs y el `ATTACH`. **Ni un `SET`**, ni `target_file_size`, ni `row_group_size`. `config.py` no expone ninguna perilla de layout. Y no hay remedio aguas abajo: **no existe compactación en todo el repo** — el único job de mantenimiento es la retención.
 
