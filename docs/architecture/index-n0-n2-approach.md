@@ -51,7 +51,8 @@ No es un obstáculo: es un requisito que la forma del namespace opaco tiene que 
 | **N·0** un solo resolvedor | ✅ **hecho** (`7dd8035`) — 8 sitios migrados, 11 suelos → 4, ratchet propio |
 | **N·1** romper el espejo | ✅ **CERRADO** (`0ac5a17` + `7b4818c`) — **gate 6/6 VERDE en vivo**: se renombró un schema y la lectura siguió funcionando · **inerte por defecto** |
 | **N·2a** verificar CloudEvents | ✅ **MEDIDO** — y el resultado **reordena N·2**: ver §4.1 |
-| **N·2b/c** sombra y flip | 🔓 abierta, pero por **PULL**, no por push (§4.1) |
+| **N·2b** primitiva de pull + sombra | ✅ **HECHO Y MEDIDO** (`5e56d9d`) — `row_count` y `column_count`: **cero deriva en 15/15**; `size_bytes` diverge en **15/15 y NO es el mismo número** (§4.5) |
+| **N·2c** el flip por consumidor | 🔓 abierta — `row_count` está **listo**; `size_bytes` es un cambio semántico, no una derivación |
 
 **Lo que midió el gate de N·1 en vivo (2026-07-30), y no estaba en el plan:**
 - **`datasets.created_by` y `datasets.project_id` son NOT NULL en la BD viva.** Lo segundo **confirma empíricamente** lo que declaró `20261249`: *project & files* es portante, no legacy. Estaba refutado leyendo migraciones; ahora está medido.
@@ -193,6 +194,29 @@ Las tres comparaciones que importan, y por qué son exactamente estas:
 - **¿`datasets.row_count` coincide con el `total-records` del snapshot del evento?** → mide la copia triplicada.
 
 Salida: una divergencia por tipo, por día. **Nada se corrige todavía.**
+
+### 4.5 · ⭐ Lo que midió la sombra (2026-07-30) — y una de las tres no era una copia
+
+Corrida sobre 15 datasets nativos con el endpoint ya desplegado:
+
+| Hecho | Deriva | Veredicto |
+|---|---|---|
+| `datasets.row_count` ↔ `total-records` | **0 / 15** | ✅ **listo para derivar.** Es el que tiene 28 escritores y está triplicado |
+| `datasets.column_count` ↔ esquema del catálogo | **0 / 15** | ✅ listo (descontando las 3 columnas de identidad, que el catálogo cuenta y `column_count` no) |
+| `datasets.size_bytes` ↔ `total-files-size` | **15 / 15** | ❌ **no es el mismo número** |
+| tablas con delete files | **0 / 15** | la reserva del merge-on-read no aplica hoy — `total-records` es exacto |
+
+**`size_bytes` NO es una copia de un hecho del catálogo, y el código lo dice.**
+`writer.py:245` → `size_bytes=arrow_table.nbytes,  # in-memory size (indicative)`.
+Es el tamaño **en memoria (Arrow)**; `total-files-size` son los **bytes de Parquet
+en disco**. La firma de la deriva lo confirma sin lugar a dudas: en las tablas
+grandes Parquet comprime (`bronze_order_items` PG 22,1 MB → cat 11,3 MB) y en las
+diminutas el footer domina (`caretakers` PG 356 B → cat 3,5 KB).
+
+> **Consecuencia para el plan:** [warehouse-scaffolding-retirement.md](warehouse-scaffolding-retirement.md) §4 metía `row_count`, `column_count` y `size_bytes` en el mismo saco («salen con W·1»). **Son dos casos distintos.** Los dos primeros se DERIVAN —mismo número, cero deriva medida—. El tercero se **SUSTITUYE**: pasar a `total-files-size` cambia lo que la cifra SIGNIFICA para todo consumidor. Es probablemente una mejora (*«cuánto ocupa esta tabla»* es una pregunta de disco, y `nbytes` no la contesta), pero es un cambio de semántica y hay que auditar a los consumidores, no colarlo dentro de una derivación.
+
+**Y esto es exactamente para lo que servía la sombra:** el plan habría derivado las
+tres a la vez y habría cambiado en silencio el significado de una.
 
 ### 4.4 · El flip, por consumidor y no de golpe
 
