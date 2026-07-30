@@ -579,6 +579,102 @@ async def post_lakehouse_operation_status(body: LakehouseOperationStatusRequest)
     }
 
 
+class LakehouseTableStatusRequest(BaseModel):
+    dataset_id: str
+    namespace: str | None = None
+
+
+@router.post("/lakehouse/table-status", dependencies=[Depends(require_token)])
+async def post_lakehouse_table_status(body: LakehouseTableStatusRequest) -> dict:
+    """¿EN QUÉ ESTADO ESTÁ LA TABLA X, AHORA MISMO? — la primitiva de PULL de N·2b.
+
+    Hermana de `/lakehouse/operation-status`, y la diferencia es justo el punto: esa
+    responde «¿aterrizó MI operación?» y por tanto **exige un `operation_id`**. Ésta
+    no pregunta por una operación: pregunta por la TABLA. Es lo que hace falta para
+    DERIVAR los hechos que hoy cada escritor COPIA a Postgres —`row_count`,
+    `size_bytes`, `column_count`, el snapshot vigente— sin que nadie tenga que
+    acordarse de reportarlos.
+
+    Por qué no valía ninguna de las que ya había:
+      · `/operation-status` exige un `operation_id` que haya aterrizado, y su rama
+        `landed=false` no devuelve el `total-records` del snapshot actual;
+      · `/verify` sí lee `total-records`, pero **compara contra Postgres** y devuelve
+        503 sin él — o sea, no desacopla, que es exactamente lo que se busca.
+
+    ⚠️ `total_records` sale del summary del snapshot y es EXACTO mientras cada
+    publicación sea un overwrite completo. Bajo merge-on-read (delete files) puede
+    divergir del conteo visible — lo avisa `verify_service` y lo hereda quien
+    consuma esto. Se devuelve `has_delete_files` para que el llamante pueda decidir
+    si se fía o hace el `count(*)`, en vez de tener que adivinarlo.
+    """
+    from ..lakehouse.writer import (
+        build_catalog,
+        catalog_config_from_env,
+        resolve_existing_identifier,
+        native_table_identifier,
+    )
+
+    namespace = body.namespace or os.environ.get("LAKEHOUSE_NAMESPACE", "datasets")
+    catalog = build_catalog(catalog_config_from_env())
+    identifier = (
+        resolve_existing_identifier(catalog, namespace, body.dataset_id)
+        or native_table_identifier(namespace, body.dataset_id)
+    )
+
+    if not catalog.table_exists(identifier):
+        return {"table_exists": False, "identifier": identifier, "namespace": namespace}
+
+    table = catalog.load_table(identifier)
+    current = table.current_snapshot()
+    snapshot_count = len(list(getattr(table.metadata, "snapshots", []) or []))
+    columns = list(table.schema().column_names)
+
+    if current is None:
+        # Tabla creada y nunca publicada: existe y no tiene hechos que derivar.
+        return {
+            "table_exists": True,
+            "identifier": identifier,
+            "namespace": namespace,
+            "current_snapshot_id": None,
+            "snapshot_count": snapshot_count,
+            "columns": columns,
+            "column_count": len(columns),
+        }
+
+    summary = getattr(current, "summary", None)
+
+    def _sum(key: str) -> str | None:
+        try:
+            return summary[key]
+        except (KeyError, TypeError):
+            return None
+
+    # Los delete files son la señal de merge-on-read: con ellos, `total-records`
+    # deja de coincidir necesariamente con el conteo visible.
+    delete_files = _sum("total-delete-files")
+    try:
+        has_delete_files = int(delete_files) > 0 if delete_files is not None else False
+    except (TypeError, ValueError):
+        has_delete_files = False
+
+    return {
+        "table_exists": True,
+        "identifier": identifier,
+        "namespace": namespace,
+        "current_snapshot_id": current.snapshot_id,
+        "timestamp_ms": getattr(current, "timestamp_ms", None),
+        "snapshot_count": snapshot_count,
+        # Los hechos que hoy se COPIAN a `datasets` y que esto permite DERIVAR.
+        "total_records": _sum("total-records"),
+        "total_files_size": _sum("total-files-size"),
+        "columns": columns,
+        "column_count": len(columns),
+        # Honestidad sobre la exactitud de `total_records` (ver docstring).
+        "total_delete_files": delete_files,
+        "has_delete_files": has_delete_files,
+    }
+
+
 class LakehouseCompensateRequest(BaseModel):
     dataset_id: str
     operation_id: str
