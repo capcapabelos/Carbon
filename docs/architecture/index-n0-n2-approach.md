@@ -53,7 +53,7 @@ No es un obstáculo: es un requisito que la forma del namespace opaco tiene que 
 | **N·2a** verificar CloudEvents | ✅ **MEDIDO** — y el resultado **reordena N·2**: ver §4.1 |
 | **N·2b** primitiva de pull + sombra | ✅ **HECHO Y MEDIDO** (`5e56d9d`) — `row_count` y `column_count`: **cero deriva en 15/15**; `size_bytes` diverge en **15/15 y NO es el mismo número** (§4.5) |
 | **N·2c** `row_count` copia → proyección | ✅ **HECHO** (`15a1657`) — reconciliador + scheduler opt-in, dry-run; medido en vivo **15/15 match, 0 deriva**. **INERTE** hasta `ENABLE_LAKEHOUSE_RECONCILE` |
-| **N·2c-bis** retirar los 15 reportes de escritor | 🔓 **el siguiente paso** — ya es defendible: la autoridad es el catálogo |
+| **N·2c-bis** retirar los reportes de escritor | ✅ **RESUELTO — y la premisa era FALSA** (`1d7f602`): los caminos nativos RELEVAN o VERIFICAN el `total-records`, no lo copian. Lo que sí era caro (un `count(*)` por DML) sí se retiró |
 
 **Lo que midió el gate de N·1 en vivo (2026-07-30), y no estaba en el plan:**
 - **`datasets.created_by` y `datasets.project_id` son NOT NULL en la BD viva.** Lo segundo **confirma empíricamente** lo que declaró `20261249`: *project & files* es portante, no legacy. Estaba refutado leyendo migraciones; ahora está medido.
@@ -218,6 +218,23 @@ diminutas el footer domina (`caretakers` PG 356 B → cat 3,5 KB).
 
 **Y esto es exactamente para lo que servía la sombra:** el plan habría derivado las
 tres a la vez y habría cambiado en silencio el significado de una.
+
+### 4.6 · ⚠️ N·2c-bis — la premisa de «retirar los reportes» era falsa
+
+El plan decía: *«derivar `row_count` elimina un reporte obligatorio por escritor»*, y de ahí salía la tarea «retirar los ~15 reportes de los escritores respaldados por Iceberg». **Al ir a hacerlo, no se sostiene.** Los cuatro caminos nativos del writer no inventan el número:
+
+| Camino | Qué devuelve | |
+|---|---|---|
+| `write_append` (`:505-516`) | `total if total is not None else …` | **releva** el `total-records` |
+| `write_upsert` (`:570`) | idem | **releva** |
+| `commit_add_files` (`:899`) | `recorded if recorded is not None else …` | **releva** |
+| `write_overwrite` (`:242`) | `rows=written` — pero con una **aserción previa** (`:232-237`) que **LANZA** si `recorded != written` | **verifica** contra el catálogo |
+
+O sea: el número **o se releva del snapshot o se verifica contra él**. No es una copia que pueda driftar en silencio — que es exactamente por qué la sombra midió 0/15. Quitar esas escrituras no elimina una copia: sólo abre una **ventana de staleness** hasta la siguiente pasada del reconciliador. **No se hace.**
+
+**Lo que SÍ era una copia cara, y se retiró:** tras cada DML la puerta lanzaba un `SELECT count(*)` —un **escaneo completo**— sólo para aprender el total, porque un DML devuelve el delta. Ahora se pregunta al catálogo (metadata) y el escaneo queda como fallback **de corrección**, no defensivo: bajo merge-on-read `total-records` deja de ser el conteo visible, y el DML de DuckDB produce delete files exactamente.
+
+> **Lo que esto enseña sobre el encuadre entero:** «28 escritores estampan `row_count`» es cierto y **engañoso**. Lo que importa no es cuántos escriben, sino **de dónde sacan el número**. Los que lo relevan del catálogo no son el problema; el problema son los que lo calcularían por su cuenta — y ésos son los motores que aún no existen (Karma) o los que no pueden marcar su commit (DuckDB). El reconciliador de N·2c es la red que los cubre **por adelantado**, no una limpieza de deuda presente.
 
 ### 4.4 · El flip, por consumidor y no de golpe
 
