@@ -49,7 +49,7 @@ No es un obstáculo: es un requisito que la forma del namespace opaco tiene que 
 |---|---|
 | **N·-1** ratchets en CI | ✅ **hecho** (`7ff8903` + `1646bba`) — `.github/workflows/ci.yml`, verde |
 | **N·0** un solo resolvedor | ✅ **hecho** (`7dd8035`) — 8 sitios migrados, 11 suelos → 4, ratchet propio |
-| **N·1** romper el espejo | ⛔ bloqueada por la decisión §7·1 (forma del namespace opaco) |
+| **N·1** romper el espejo | ✅ **código hecho** (`0ac5a17`) — forma `{env}.w_{workspace}` ratificada · **inerte por defecto** (dos env-vars ausentes) · falta correr el gate en vivo |
 | **N·2a** verificar CloudEvents | 🔓 **lista para arrancar** — es operación, no código |
 | **N·2b/c** sombra y flip | ⛔ depende de N·2a |
 
@@ -94,7 +94,27 @@ Todo lo que sigue se apoya en que la superficie no crezca mientras se retira. Ho
 
 ---
 
-## 3 · N·1 · Romper el espejo *(12 líneas + un canary)*
+## 3 · N·1 · Romper el espejo *(12 líneas + un canary)* — ✅ CÓDIGO HECHO (`0ac5a17`)
+
+> **Forma ratificada por el owner: `{env}.w_{workspace}`.** Implementada en
+> `lib/lakehouse/opaque-namespace.ts` (módulo puro, 20 tests) y cableada al único
+> sitio que acuña: `deriveTargetNamespace` en `iceberg-native-write.ts`.
+>
+> **Inerte por defecto.** Hacen falta DOS env-vars y ambas están ausentes:
+> `LAKEHOUSE_ENV` (el token de entorno) y `LAKEHOUSE_OPAQUE_NS_WORKSPACES` (el
+> canary, por workspace). Dos y no una porque el namespace **se pinea al
+> commitear**: un valor mal acuñado es permanente para esa tabla.
+>
+> **Verificado ANTES de tocar, y era lo que podía tumbar la fase:** nadie parsea el
+> namespace de vuelta a catalog/schema —se trata como cadena opaca en todo el
+> stack— y el barrido de retención ya manda `namespace: null` para cubrir TODOS los
+> namespaces, así que multiplicarlos no lo rompe.
+>
+> **Pendiente:** correr el gate en vivo (`scripts/dataspaces/n1-opaque-namespace-gate.ts`),
+> que necesita las dos env-vars + ml-runner/Lakekeeper/R2. Es lo que convierte
+> «renombrar ya no mueve datos» de propiedad razonada en propiedad medida.
+
+### El planteamiento original
 
 **Objetivo:** que el namespace físico deje de significar nada de la taxonomía.
 
