@@ -44,6 +44,14 @@ vi.mock('@/lib/warehouse/query/catalog', () => ({
   resolveCatalogRef: (c: Map<string, any>, ref: string) => c.get(ref.toLowerCase()) ?? null,
 }));
 
+// N·2c-bis · el catálogo se pregunta ANTES que el escaneo. Por defecto lanza (es
+// lo que hacía el entorno de test hasta ahora, y por eso el escaneo seguía
+// cubierto); los tests que ejercen el camino nuevo lo sustituyen.
+const tableStatusMock = vi.fn(async (): Promise<any> => { throw new Error('sin catálogo en test'); });
+vi.mock('@/lib/lakehouse/table-status-client', () => ({
+  getTableStatus: (...a: unknown[]) => (tableStatusMock as any)(...a),
+}));
+
 const engineCalls: any[] = [];
 const runQueryMock = vi.fn();
 vi.mock('./engines', () => ({
@@ -243,5 +251,47 @@ describe('runQuery · D·2 · verbos admitidos', () => {
     ).rejects.toMatchObject({ reason: 'verb-not-allowed' });
     // Ni siquiera se abrió una txn de ledger.
     expect(inserts.find((i) => i.table === 'dataset_transactions')).toBeUndefined();
+  });
+});
+
+
+// ═══════════════════════════════════════════════════════════════════
+// N·2c-bis · el total se PREGUNTA AL CATÁLOGO, y el `count(*)` pasa a ser
+// el fallback de CORRECCIÓN — no el camino normal.
+//
+// El `count(*)` es un ESCANEO COMPLETO después de cada DML. El summary del
+// snapshot da el mismo número leyendo metadata... salvo bajo merge-on-read,
+// donde `total-records` deja de ser el conteo visible — y el DML de DuckDB
+// (DELETE/MERGE) produce delete files exactamente. De ahí que la decisión se
+// tome con `hasDeleteFiles` en vez de adivinarse.
+// ═══════════════════════════════════════════════════════════════════
+
+describe('runQuery · N·2c-bis · de dónde sale el total tras un DML', () => {
+  const status = (extra: Record<string, unknown> = {}) => ({
+    tableExists: true, currentSnapshotId: 9, totalRecords: 42, hasDeleteFiles: false,
+    identifier: 'lake."ns"."ds_x"', namespace: 'ns', timestampMs: 1, snapshotCount: 1,
+    totalFilesSize: 1, columns: ['a'], columnCount: 1, ...extra,
+  });
+
+  it('SIN delete files: usa el catálogo y NO escanea', async () => {
+    tableStatusMock.mockResolvedValueOnce(status() as any);
+    await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
+    const scans = engineCalls.filter((c) => /count\(\*\)/i.test(String(c.sql)));
+    expect(scans).toHaveLength(0);
+    const upd = updates.find((u: any) => u.table === 'datasets');
+    expect(upd?.payload?.row_count).toBe(42);
+  });
+
+  it('CON delete files: cae al escaneo — la corrección manda sobre el ahorro', async () => {
+    tableStatusMock.mockResolvedValueOnce(status({ hasDeleteFiles: true }) as any);
+    await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
+    const scans = engineCalls.filter((c) => /count\(\*\)/i.test(String(c.sql)));
+    expect(scans).toHaveLength(1);
+  });
+
+  it('si el catálogo no contesta, tampoco se queda sin total: escanea', async () => {
+    tableStatusMock.mockRejectedValueOnce(new Error('catálogo caído'));
+    await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
+    expect(engineCalls.filter((c) => /count\(\*\)/i.test(String(c.sql)))).toHaveLength(1);
   });
 });

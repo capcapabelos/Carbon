@@ -70,6 +70,7 @@ import {
   extractExplainPrefix,
 } from '@/lib/warehouse/query/sql-parse';
 import { datasetFqn, defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
+import { getTableStatus } from '@/lib/lakehouse/table-status-client';
 import { getSqlEngine } from './engines';
 import { writeDatasetRowsPg, type WriteMode as PgMode } from '@/lib/workers/polling/dataset-writer';
 import type {
@@ -1303,24 +1304,45 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
         const afectadas = r.commit?.rows ?? 0;
         // El total REAL se PREGUNTA — un DML devuelve el delta, y escribir un
         // delta en `datasets.row_count` sería corromper las stats en silencio.
+        //
+        // N·2c-bis · se pregunta primero al CATÁLOGO (lectura de metadata) y sólo
+        // se cae al `count(*)` cuando hace falta. El `count(*)` es un ESCANEO
+        // COMPLETO de la tabla después de cada DML; el summary del snapshot da el
+        // mismo número leyendo metadata.
+        //
+        // ⚠️ El fallback NO es defensivo, es de CORRECCIÓN: bajo merge-on-read
+        // `total-records` deja de ser el conteo visible, y el DML de DuckDB
+        // (DELETE/MERGE) produce delete files exactamente. Por eso `getTableStatus`
+        // devuelve `hasDeleteFiles`: para que aquí se pueda DECIDIR en vez de
+        // adivinar. Sin delete files el escaneo sobra; con ellos, manda el escaneo.
         let totalRows: number | null = null;
         try {
-          const c = await engine.runQuery(
-            {
-              sql: `SELECT count(*) AS n FROM ${target.fqn}`,
-              catalog: { entries: [], substrate: 'iceberg' },
-              session: { principal: session.principal, credential: { kind: 'proxied' } },
-              op: 'read',
-            },
-            { signal: opts?.signal },
-          );
-          const n = (c.rows?.[0] as Record<string, unknown> | undefined)?.n;
-          totalRows = typeof n === 'number' ? n : Number(n ?? NaN);
-          if (!Number.isFinite(totalRows)) totalRows = null;
+          const st = await getTableStatus(target.datasetId);
+          if (st.tableExists && !st.hasDeleteFiles && st.totalRecords !== null) {
+            totalRows = st.totalRecords;
+          }
         } catch {
-          // El dato YA está escrito: no saber el total no invalida la escritura.
-          // Se deja `row_count` como estaba — viejo miente menos que inventado.
-          totalRows = null;
+          totalRows = null; // el catálogo no contestó → se intenta el escaneo
+        }
+        if (totalRows === null) {
+          try {
+            const c = await engine.runQuery(
+              {
+                sql: `SELECT count(*) AS n FROM ${target.fqn}`,
+                catalog: { entries: [], substrate: 'iceberg' },
+                session: { principal: session.principal, credential: { kind: 'proxied' } },
+                op: 'read',
+              },
+              { signal: opts?.signal },
+            );
+            const n = (c.rows?.[0] as Record<string, unknown> | undefined)?.n;
+            totalRows = typeof n === 'number' ? n : Number(n ?? NaN);
+            if (!Number.isFinite(totalRows)) totalRows = null;
+          } catch {
+            // El dato YA está escrito: no saber el total no invalida la escritura.
+            // Se deja `row_count` como estaba — viejo miente menos que inventado.
+            totalRows = null;
+          }
         }
         return { rowsAffected: afectadas, totalRows };
       },
