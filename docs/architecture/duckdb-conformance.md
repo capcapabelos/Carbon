@@ -20,7 +20,7 @@
 |---|---|---|
 | **Identidad** (`__row_index`/`__row_id`/`__created_at`) | ❌ | No estampa ninguna — pero el motor rehúsa `INSERT`/`UPDATE` sobre tablas ordenadas (§2.bis), así que hoy está tapado **por accidente** |
 | **Layout físico** (SortOrder, file-size, row-group, retención) | ❌ | Escribe sin pasar por el chokepoint de creación; ninguna propiedad honrada |
-| **Atribución / control-plane** | ⚠️ | La forma está; faltaba el fail-loud (**arreglado hoy**) |
+| **Atribución / control-plane** | ⚠️ | **MEDIDO (2026-07-30): la marca en el commit NO es alcanzable** — la extensión sólo tiene propiedades de TABLA/SCHEMA, no de snapshot summary. Sustituto entregado: observación ANTES/DESPUÉS con veredicto `exclusive`/`ambiguous`/`unknown` (`7ea3bd1`). Sigue `attributable:false`: inferencia ≠ prueba |
 | **Catálogo / naming** | ✅ | La fórmula del FQN coincide y hay test de conformidad |
 | **Tenencia server-side** | ⚠️ | El cerrojo del *destino* funciona; el del *origen* no existe |
 | **JOP** | ⚠️ | `open`/`apply` sí; `ratify` solo puede decir `unverifiable` |
@@ -61,6 +61,8 @@ Corrido el 2026-07-29 sobre `animal_events` (`main.test`, el dataset flipeado). 
 **Toda tabla nativa declara SortOrder ASC sobre `__row_index`** (`writer.py:352-353`), y la extensión Iceberg de DuckDB **rehúsa escribir en tablas ordenadas**. De ahí que `INSERT` y `UPDATE` sean estructuralmente inalcanzables hoy.
 
 Y un INSERT posicional con los 6 valores de negocio contra la tabla de 9 columnas falla limpio y antes: `Binder Error: table … has 9 columns but 6 values were supplied`.
+
+> 🔴 **YA NO ES «EL DÍA QUE LO IMPLEMENTEN» — YA ESTÁ (medido 2026-07-30).** DuckDB 1.5.4 trae el setting **`unsafe_iceberg_ignore_sort_order`**: *«Allow INSERT/UPDATE on iceberg tables that declare a sort order, without applying that sort order to the written data»*. La protección accidental **se desactiva con un flag**, no hace falta esperar a una versión futura. **D·2 (restringir verbos en la puerta) no era un seguro para el futuro: era load-bearing ya cuando se hizo.**
 
 > **Esto invierte la decisión principal del §7, pero no la anula: la protección es ACCIDENTAL.** No la puso Carbon — la pone una limitación de la extensión, declarada como *«not supported **yet**»*. El día que la implementen, el peor caso de H1 pasa a ser alcanzable **sin que nadie toque una línea de Carbon**. Por eso el harness es permanente y hay que re-correrlo tras cada upgrade de DuckDB.
 
