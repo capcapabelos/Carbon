@@ -52,7 +52,8 @@ No es un obstáculo: es un requisito que la forma del namespace opaco tiene que 
 | **N·1** romper el espejo | ✅ **CERRADO** (`0ac5a17` + `7b4818c`) — **gate 6/6 VERDE en vivo**: se renombró un schema y la lectura siguió funcionando · **inerte por defecto** |
 | **N·2a** verificar CloudEvents | ✅ **MEDIDO** — y el resultado **reordena N·2**: ver §4.1 |
 | **N·2b** primitiva de pull + sombra | ✅ **HECHO Y MEDIDO** (`5e56d9d`) — `row_count` y `column_count`: **cero deriva en 15/15**; `size_bytes` diverge en **15/15 y NO es el mismo número** (§4.5) |
-| **N·2c** el flip por consumidor | 🔓 abierta — `row_count` está **listo**; `size_bytes` es un cambio semántico, no una derivación |
+| **N·2c** `row_count` copia → proyección | ✅ **HECHO** (`15a1657`) — reconciliador + scheduler opt-in, dry-run; medido en vivo **15/15 match, 0 deriva**. **INERTE** hasta `ENABLE_LAKEHOUSE_RECONCILE` |
+| **N·2c-bis** retirar los 15 reportes de escritor | 🔓 **el siguiente paso** — ya es defendible: la autoridad es el catálogo |
 
 **Lo que midió el gate de N·1 en vivo (2026-07-30), y no estaba en el plan:**
 - **`datasets.created_by` y `datasets.project_id` son NOT NULL en la BD viva.** Lo segundo **confirma empíricamente** lo que declaró `20261249`: *project & files* es portante, no legacy. Estaba refutado leyendo migraciones; ahora está medido.
