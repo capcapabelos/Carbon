@@ -1,5 +1,7 @@
 # Index — el pilar 3 del Warehouse
 
+> ⭐ **EMPIEZA POR EL HANDOFF: [index-handoff.md](index-handoff.md)** — el recorrido completo, el estado, y las **siete premisas que resultaron falsas al medirlas**. Este documento es el QUÉ; el handoff es el DÓNDE ESTAMOS.
+
 > **Entregable canónico (2026-07-29).** El Warehouse de Carbon tiene tres pilares. Dos son estándar abierto y no son nuestros: los **bytes** (Parquet en R2) y el **formato + catálogo** (Iceberg + Lakekeeper). El tercero es software propietario, vive en Postgres, y hasta hoy no tenía nombre: se le llamaba «control-plane», «el tridente», «metadata en PG» o «gobernanza», según el documento.
 >
 > Se llama **Index**. Es nuestro Unity Catalog: la base de datos de gobernanza, linaje y metadata de primer nivel. Este documento fija qué es, qué contiene, qué no puede contener nunca, y en qué estado real está — medido contra el código, no contra la intención.
