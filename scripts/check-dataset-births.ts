@@ -84,12 +84,12 @@ const ALLOWED: Record<string, { births: number; fase: string; why: string }> = {
   // Grupo B (sin satélite) ✅ y grupo A (satélite canónico) ✅ RETIRADOS.
   // Con A el nacimiento pasa además a ser ATÓMICO: satélite + fila en una
   // transacción, en vez de dos round-trips con compensación a mano.
-  'lib/projects/fileBackedDatasetUpload.ts': {
-    births: 2, fase: 'I·2b', why: 'media sets y unstructured datasets — `fileRecord?.id ?? null`.',
-  },
+  // `fileBackedDatasetUpload` ✅ RETIRADO (grupo C, 1/2): media sets y
+  // unstructured datasets pasan por la puerta con su `satelliteType` propio.
+
   'lib/workers/polling/dataset-writer.ts': {
-    births: 1, fase: 'I·2b',
-    why: 'el sink del polling. El más caliente del plan: va el ÚLTIMO.',
+    births: 1, fase: 'I·2b · grupo C',
+    why: 'el sink del polling — LO ÚLTIMO que queda. Corre en workers (que sí tienen `workerDb`), así que ni comparte el bloqueante que definió I·2b, y es el camino más caliente del plan: merece su propio diff con su propio canario.',
   },
 };
 
@@ -173,5 +173,5 @@ const pendientes = Object.entries(ALLOWED)
 
 console.log(
   `\n✓ nacimientos de dataset — ${scanned} ficheros escaneados, ${total} nacimientos, ` +
-    `${pendientes} aún fuera de la puerta (I·2a + I·2b).\n`,
+    `${pendientes} aún fuera de la puerta.\n`,
 );

@@ -126,6 +126,21 @@ describe('createDatasetArtifact · dónde vive el carrier', () => {
     expect(emitted.some((e) => e.sql.includes('INSERT INTO project_files'))).toBe(false);
   });
 
+  it('`satelliteType` llega al satélite (por defecto, `dataset`)', async () => {
+    // No es cosmético: de él depende cómo pinta el árbol de Files el artefacto.
+    // En producción hay 90 `dataset`, 4 `media_set` y 3 `unstructured_dataset`;
+    // la puerta hardcodeaba el primero, así que los file-backed no podían pasar.
+    const { client, emitted } = fakeClient();
+    await createDatasetArtifact(client, { ...base, satelliteType: 'media_set' } as any);
+    expect(emitted.find((e) => e.sql.includes('INSERT INTO project_files'))!.params)
+      .toContain('media_set');
+
+    const { client: c2, emitted: e2 } = fakeClient();
+    await createDatasetArtifact(c2, base as any);
+    expect(e2.find((e) => e.sql.includes('INSERT INTO project_files'))!.params)
+      .toContain('dataset');
+  });
+
   it('`satelliteSourceId` llega al satélite (por defecto, cadena vacía)', async () => {
     const { client, emitted } = fakeClient();
     await createDatasetArtifact(client, { ...base, satelliteSourceId: 'cred-1' } as any);

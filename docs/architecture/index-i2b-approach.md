@@ -53,7 +53,7 @@ Con supabase-js, satélite y `datasets` son **dos round-trips sin transacción**
 |---|---|---|---|
 | **B · sin satélite** (3) ✅ **HECHO** | `datasets/route.ts:386` · `notebooks/…/upload:197` · `sql-editor/execute:406` (`CREATE VIEW`) | `satellite:false` (ya existe, I·2a.2) + `displayName`/`credentialId`/`contentType`/`storageBackend`/`viewDefinition` | **bajo** — filas del paradigma nuevo, pocos consumidores |
 | **A · satélite canónico** (3) ✅ **HECHO** | `datasets/route.ts:435` · `datasets/ingest:137` · `datasets/parse:361` | lo mismo, con satélite `type='dataset'`, `satelliteSourceId` y el modo **adoptar** | medio |
-| **C · forma propia** (3) | `fileBackedDatasetUpload` ×2 (satélite `media_set`, `source_id=datasetId`, 5 columnas extra) · `dataset-writer:1513` (el sink del polling) | `satelliteType` + `satelliteSourceId` + el `UPDATE` de estadística | **alto** — `dataset-writer` es el más caliente del plan |
+| **C · forma propia** (3) — 2/3 ✅ | `fileBackedDatasetUpload` ×2 ✅ (satélite `media_set`, `source_id=datasetId`, 5 columnas extra) · `dataset-writer:1513` 🔓 (el sink del polling) | `satelliteType` + `satelliteSourceId` + el `UPDATE` de estadística | **alto** — `dataset-writer` es el más caliente del plan |
 
 **Orden: B → A → C**, y `dataset-writer` el último de todos. Es la misma regla que ordenó W·2: primero donde tocar **arregla** algo, después donde tocar puede **romper** algo.
 
@@ -67,7 +67,7 @@ Con supabase-js, satélite y `datasets` son **dos round-trips sin transacción**
 |---|---|---|
 | **B** ✅ | 9 → **6** ✅ | `npm run check:dataset-births`; las entradas de `notebooks` y `sql-editor` **desaparecieron**, `datasets/route.ts` bajó 2 → 1 |
 | **A** ✅ | 6 → **3** ✅ | idem |
-| **C** | 3 → **0** | idem — y con 0 la allowlist se queda sólo con la puerta |
+| **C** 2/3 | 3 → **1** ✅ | idem — queda `dataset-writer`; con 0 la allowlist se queda sólo con la puerta |
 
 **La aserción que prueba que B sirvió:** un `CREATE VIEW` deja una fila con `datasets.metadata` poblada. Hoy la deja vacía. Re-medible con `scripts/dataspaces/i3-carrier-census.ts`, que hoy dice **0 de 101**.
 
@@ -92,6 +92,16 @@ La puerta tenía dos (crear / ninguno). `/api/datasets/parse` no encaja en ningu
 Se modela con `fileId`, que gana sobre `satellite`. Y trae consigo una decisión que no es obvia: **el carrier de un satélite adoptado va al canónico**, no al satélite. Su `metadata` es del fichero (nombre, tamaño, parseo) y la escribió otro; sobrescribirla sería pisar información ajena.
 
 **Y aquí sí se gana atomicidad, que en el grupo B no.** Los dos sitios con satélite propio traían una **compensación a mano** —`delete project_files` si el segundo INSERT fallaba—: el sustituto artesanal de una transacción, y que sólo cubría el error del INSERT, no una caída del proceso entre los dos. De ahí salen los 3 satélites huérfanos de §0.3. La puerta los envuelve en `BEGIN`/`COMMIT`.
+
+---
+
+### 2.3 · Grupo C, 2 de 3 — y una comprobación que había que hacer antes de tocar
+
+`fileBackedDatasetUpload` escribía el carrier **a los DOS sitios a la vez**: `project_files.metadata` *y* `datasets.metadata`. La puerta lo prohíbe (una copia, nunca dos), así que migrarlo significa que para un artefacto satelitado `datasets.metadata` pasa a ser NULL donde hoy está poblado. **Eso podía romper a un lector, y había que mirarlo antes, no después.**
+
+Medido: `datasets.metadata` tiene **exactamente dos lectores** — `resolveCarrier` (que funde las dos columnas desde I·3a) y `fileBackedDatasetUpload.ts:556`, que **sólo entra en la rama `else`, cuando `file_id` es NULL**. Es decir: en el caso satelitado nadie lo lee. La regla de un solo carrier se sostiene sin excepción.
+
+Y un detalle pequeño que dice algo: la creación de un media set **no necesita `UPDATE` de estadística**, porque nace vacío y `row_count`/`size_bytes` valen 0, que es el default. **Que no haga falta es la señal de que esas columnas no pintaban nada en el nacimiento.**
 
 ---
 

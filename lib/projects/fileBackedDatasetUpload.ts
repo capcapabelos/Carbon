@@ -32,6 +32,9 @@ import { MEDIA_SET_SCHEMA } from '@/lib/pipelines/mediaSetSchema';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
 import { allowedExtsFor, extOf } from '@/lib/media/mediaTypes';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
+import { getRuntimePool } from '@/lib/pipelines/runtime';
+import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
+import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
 
 export type FileBackedKind = 'media_set' | 'unstructured_dataset';
 
@@ -135,77 +138,76 @@ export async function handleFileBackedDatasetUpload(
     // SKIPPED for warehouse-native artifacts — they live in the Warehouse only
     // (addressed by datasets.schema_id), no Files presence. `fileRecord` stays
     // null and datasets.file_id becomes NULL.
+    // I·2b · grupo C — satélite + fila de `datasets` POR LA PUERTA de Index, y en
+    // UNA transacción: la compensación a mano de abajo (`delete project_files` si
+    // el segundo INSERT fallaba) sólo cubría el error del INSERT, no una caída del
+    // proceso entre los dos.
+    //
+    // El satélite lleva su `type` propio (`media_set` / `unstructured_dataset`) y
+    // `source_id = datasetId` — por eso la puerta dejó de hardcodear los dos.
+    //
+    // Sin `service` en el carrier, A PROPÓSITO: mantiene la fila fuera del filtro
+    // de browse de intermedios, así que el artefacto se ve en Files.
+    const artifactCarrier: Record<string, unknown> = {
+      [kind]: true,
+      schema_label: schemaLabel,
+      multimodal,
+      item_count: files.length,
+      dataset_id: datasetId,
+    };
+
     let fileRecord: { id: string } | null = null;
-    if (!warehouseNative) {
-      const { data, error: fileErr } = await supabaseRLS
-        .from('project_files')
-        .insert({
-          project_id: resolvedProjectId,
-          workspace_id: workspaceId,
-          created_by: userId,
-          parent_id: parentId,
+    try {
+      const pool = getRuntimePool();
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const created = await createDatasetArtifact(client, {
+          id: datasetId,
+          workspaceId,
+          projectId: resolvedProjectId,
+          createdBy: userId,
+          parentId,
+          // Warehouse-native → sin satélite: el artefacto se direcciona por
+          // `schema_id`, no por una fila de Files.
+          satellite: !warehouseNative,
+          satelliteType: kind,
+          satelliteSourceId: datasetId,
           name,
-          type: kind,
-          source_id: datasetId,
-          metadata: {
-            // No `service` key here on purpose — keeps the row out of the
-            // intermediate browse filter so the artifact is visible in Files.
-            [kind]: true,
-            schema_label: schemaLabel,
-            multimodal,
-            item_count: files.length,
-            dataset_id: datasetId,
-          },
-        })
-        .select()
-        .single();
-
-      if (fileErr || !data) {
-        return NextResponse.json(
-          { error: 'file_insert_failed', message: fileErr?.message },
-          { status: 500 },
-        );
+          service: kind,
+          credentialId: null,
+          contentType: 'file',
+          storageBackend: 'supabase_storage',
+          schema: MEDIA_SET_SCHEMA as unknown as SchemaColumn[],
+          schemaId: schemaId ?? null,
+          metadata: artifactCarrier,
+        });
+        await client.query('COMMIT');
+        fileRecord = created.fileId ? { id: created.fileId } : null;
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => { /* best-effort */ });
+        throw err;
+      } finally {
+        client.release();
       }
-      fileRecord = data;
-    }
-
-    // ── 2. Backing datasets row (service=<kind>, file-backed) ──
-    const { error: dsErr } = await supabaseAdmin
-      .from('datasets')
-      .insert({
-        id: datasetId,
-        workspace_id: workspaceId,
-        created_by: userId,
-        project_id: resolvedProjectId,
-        // NULL for warehouse-native (no satellite) — the artifact is addressed by
-        // schema_id, not a Files row.
-        file_id: fileRecord?.id ?? null,
-        credential_id: null,
-        service: kind,
-        name,
-        display_name: name,
-        schema: MEDIA_SET_SCHEMA,
-        row_count: files.length,
-        column_count: MEDIA_SET_SCHEMA.length,
-        size_bytes: files.reduce((sum, f) => sum + (f.size || 0), 0),
-        status: 'active',
-        content_type: 'file',
-        storage_backend: 'supabase_storage',
-        last_sync_at: uploadedAt,
-        // Chosen Warehouse coordinate (omit → trigger fills main.default).
-        ...(schemaId ? { schema_id: schemaId } : {}),
-        // Artifact config lives on the dataset now (the append flow reads it here
-        // when file_id is NULL) — the satellite is no longer its only home.
-        metadata: { [kind]: true, schema_label: schemaLabel, multimodal, item_count: files.length },
-      });
-
-    if (dsErr) {
-      if (fileRecord) await swallow(supabaseRLS.from('project_files').delete().eq('id', fileRecord.id));
+    } catch (err) {
       return NextResponse.json(
-        { error: 'dataset_insert_failed', message: dsErr.message },
+        { error: 'dataset_insert_failed', message: err instanceof Error ? err.message : String(err) },
         { status: 500 },
       );
     }
+
+    // La ESTADÍSTICA va aparte: es §4 de warehouse-index.md (andamio), y aquí
+    // `row_count` significa «nº de FICHEROS», una de las ~13 semánticas que el
+    // reconciliador de N·2c no toca. Visible y retirable en vez de escondida
+    // dentro del nacimiento.
+    await swallow(
+      supabaseAdmin.from('datasets').update({
+        row_count: files.length,
+        size_bytes: files.reduce((sum, f) => sum + (f.size || 0), 0),
+        last_sync_at: uploadedAt,
+      }).eq('id', datasetId),
+    );
 
     // ── 3. Upload bytes + build manifest rows ──
     const uploadedPaths: string[] = [];
@@ -406,57 +408,54 @@ export async function handleMediaSetCreate(request: NextRequest): Promise<NextRe
 
     // ── 1. project_files satellite (type=media_set, VISIBLE) — SKIPPED for
     //       warehouse-native (the config rides datasets.metadata instead). ──
+    // I·2b · grupo C — satélite + fila de `datasets` POR LA PUERTA, en UNA
+    // transacción. Mismo caso que la subida: `type='media_set'` y
+    // `source_id = datasetId`, que la puerta ya no hardcodea.
     let fileRecord: { id: string } | null = null;
-    if (!warehouseNative) {
-      const { data, error: fileErr } = await supabaseRLS
-        .from('project_files')
-        .insert({
-          project_id: resolvedProjectId,
-          workspace_id: workspaceId,
-          created_by: userId,
-          parent_id: parentId,
+    try {
+      const pool = getRuntimePool();
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const created = await createDatasetArtifact(client, {
+          id: datasetId,
+          workspaceId,
+          projectId: resolvedProjectId,
+          createdBy: userId,
+          parentId,
+          satellite: !warehouseNative,
+          satelliteType: 'media_set',
+          satelliteSourceId: datasetId,
           name,
-          type: 'media_set',
-          source_id: datasetId,
+          service: 'media_set',
+          credentialId: null,
+          contentType: 'file',
+          storageBackend: 'supabase_storage',
+          schema: MEDIA_SET_SCHEMA as unknown as SchemaColumn[],
+          schemaId: schemaId ?? null,
           metadata: { ...artifactConfig, dataset_id: datasetId },
-        })
-        .select()
-        .single();
-      if (fileErr || !data) {
-        return NextResponse.json({ error: 'file_insert_failed', message: fileErr?.message }, { status: 500 });
+        });
+        await client.query('COMMIT');
+        fileRecord = created.fileId ? { id: created.fileId } : null;
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => { /* best-effort */ });
+        throw err;
+      } finally {
+        client.release();
       }
-      fileRecord = data;
+    } catch (err) {
+      return NextResponse.json(
+        { error: 'dataset_insert_failed', message: err instanceof Error ? err.message : String(err) },
+        { status: 500 },
+      );
     }
 
-    // ── 2. Backing datasets row (service=media_set, empty, file-backed) ──
-    const { error: dsErr } = await supabaseAdmin
-      .from('datasets')
-      .insert({
-        id: datasetId,
-        workspace_id: workspaceId,
-        created_by: userId,
-        project_id: resolvedProjectId,
-        file_id: fileRecord?.id ?? null,
-        credential_id: null,
-        service: 'media_set',
-        name,
-        display_name: name,
-        schema: MEDIA_SET_SCHEMA,
-        row_count: 0,
-        column_count: MEDIA_SET_SCHEMA.length,
-        size_bytes: 0,
-        status: 'active',
-        content_type: 'file',
-        storage_backend: 'supabase_storage',
-        last_sync_at: now,
-        ...(schemaId ? { schema_id: schemaId } : {}),
-        metadata: artifactConfig,
-      });
-
-    if (dsErr) {
-      if (fileRecord) await swallow(supabaseRLS.from('project_files').delete().eq('id', fileRecord.id));
-      return NextResponse.json({ error: 'dataset_insert_failed', message: dsErr.message }, { status: 500 });
-    }
+    // Un media set nace VACÍO: `row_count`/`size_bytes` son 0, que es el default
+    // de la columna. No hace falta UPDATE de estadística — y que no haga falta es
+    // la señal de que esas columnas no pintaban nada en el nacimiento.
+    await swallow(
+      supabaseAdmin.from('datasets').update({ last_sync_at: now }).eq('id', datasetId),
+    );
 
     // ── 3. Empty committed SNAPSHOT (establishes v1; items arrive via append) ──
     await swallow(

@@ -729,6 +729,11 @@ export interface DatasetArtifactInput {
   /** `project_files.source_id` del satélite. Por defecto `''`, que es lo que esta
    *  función hardcodeaba; los caminos con credencial estampan la suya. */
   satelliteSourceId?: string;
+  /** `project_files.type` del satélite. Por defecto `'dataset'` — que es lo que
+   *  esta función hardcodeaba, y en producción son 90 de 97. Los artefactos
+   *  file-backed usan el suyo (`media_set`, `unstructured_dataset`) y de él
+   *  depende cómo los pinta el árbol de Files. */
+  satelliteType?: string;
   /** Nombre visible. Por defecto `name` — que es lo que esta función asumía
    *  siempre, y `app/api/datasets/route.ts` NO: usa `displayName || name`. */
   displayName?: string;
@@ -777,9 +782,9 @@ export async function createDatasetArtifact(
     const fileRes = await client.query<{ id: string }>(
       `INSERT INTO project_files
          (project_id, workspace_id, created_by, parent_id, name, type, source_id, metadata)
-       VALUES ($1, $2, $3, $4, $5, 'dataset', $6, $7)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING id`,
-      [input.projectId, input.workspaceId, input.createdBy, input.parentId, input.name, input.satelliteSourceId ?? '', JSON.stringify(input.metadata)],
+      [input.projectId, input.workspaceId, input.createdBy, input.parentId, input.name, input.satelliteType ?? 'dataset', input.satelliteSourceId ?? '', JSON.stringify(input.metadata)],
     );
     fileId = fileRes.rows[0].id;
   }
