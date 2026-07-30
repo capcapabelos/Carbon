@@ -3,6 +3,8 @@
 > **Entregable (2026-07-30).** Todo lo de aquí está **medido** contra la BD viva y el código, no citado de documentos previos. Complementa a [warehouse-scaffolding-retirement.md](warehouse-scaffolding-retirement.md), que enumera *qué* sale; esto responde a *qué es exactamente lo que hay*, y propone una forma de retirarlo que **no es una lista de borrados**.
 >
 > **La tesis, en una frase:** la pasarela no es un conjunto de tablas. Es **una pregunta hecha en el sitio equivocado**, y todo lo demás son las muletas que hacen falta para poder contestarla.
+>
+> ⚠️ **ORDEN CORREGIDO (mismo día).** El owner fijó el objetivo —*writes desde el SQL Editor con paridad de Snowflake/Databricks/Neon*— y eso mueve a este documento del primer puesto al segundo. Declarar el substrato da `DELETE`/`MERGE` en 15 datasets; lo que abre la **matriz entera de verbos** es retirar la identidad de fila, que va antes. Ver **[warehouse-writes-parity.md](warehouse-writes-parity.md)**. Todo lo de aquí sigue siendo cierto — sólo cambia de puesto.
 
 ---
 
