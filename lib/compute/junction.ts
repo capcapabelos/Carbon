@@ -71,6 +71,7 @@ import {
 } from '@/lib/warehouse/query/sql-parse';
 import { datasetFqn, defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 import { getTableStatus } from '@/lib/lakehouse/table-status-client';
+import { RESERVED_ROW_INDEX, RESERVED_ROW_ID } from '@/lib/types/iceberg-types';
 import { getSqlEngine } from './engines';
 import { writeDatasetRowsPg, type WriteMode as PgMode } from '@/lib/workers/polling/dataset-writer';
 import type {
@@ -480,6 +481,12 @@ function qualifyWriteTarget(sql: string, token: string, fqn: string): string {
 interface DmlControlPlaneOutcome {
   rowsAffected: number;
   totalRows: number | null;
+  /** Snapshot vigente OBSERVADO en el catálogo justo después del commit.
+   *  `null` = no se pudo observar (y entonces se registra null, no se inventa). */
+  snapshotId: number | null;
+  /** ¿Lleva la tabla las columnas de identidad, COMPROBADO contra el esquema del
+   *  catálogo? `null` = el catálogo no contestó y no se sabe. */
+  identityPresent: boolean | null;
 }
 
 /**
@@ -575,21 +582,29 @@ async function withDmlControlPlane(
 
   // Sin esta fila el oráculo `iceberg_freshness` NUNCA reporta caught_up para
   // esta txn, y los lectores STRICT quedarían clavados en un PG que para un
-  // dataset nativo está VACÍO. `iceberg_snapshot_id` va null a propósito: el
-  // snapshot lo posee el catálogo y el motor no lo devuelve.
+  // dataset nativo está VACÍO.
+  //
+  // `iceberg_snapshot_id` ya NO va `null` por definición: se registra el snapshot
+  // que el catálogo servía justo después del commit. ⚠️ Es una OBSERVACIÓN, no una
+  // marca: DuckDB no puede estampar `carbon.operation-id` dentro de su commit, así
+  // que si otra escritura se interleava sobre la misma tabla lo observado podría
+  // ser la suya. Por eso la txn sigue declarándose `attributable:false` — esto
+  // mejora la OBSERVABILIDAD, no cambia la garantía. `null` cuando no se pudo
+  // observar: no se inventa.
+  //
+  // `has_identity` deja de ser un literal: se COMPRUEBA contra el esquema que
+  // sirve el catálogo. Sólo cae al `true` de antes si el catálogo no contestó —
+  // y ahí `false` no sería lo seguro, porque para un dataset nativo mandar los
+  // lectores a PG es mandarlos al vacío (es el problema de W·2).
   const { error: logErr } = await supabaseAdmin.from('iceberg_sync_log').insert({
     dataset_id: target.datasetId,
     pg_transaction_id: txnId,
     workspace_id: target.workspaceId,
     status: 'succeeded',
     iceberg_table: target.fqn,
-    iceberg_snapshot_id: null,
+    iceberg_snapshot_id: outcome.snapshotId,
     rows: filas,
-    // ⚠️ LITERAL, no verificado. Es cierto para un DML sobre una tabla nativa
-    // (las columnas de identidad siguen ahí), pero un CTAS crea la tabla con el
-    // esquema del SELECT y esta afirmación pasaría a ser falsa. Ver
-    // docs/architecture/duckdb-conformance.md (H2/H7).
-    has_identity: true,
+    has_identity: outcome.identityPresent ?? true,
     started_at: now,
     finished_at: now,
   });
@@ -1315,14 +1330,27 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
         // (DELETE/MERGE) produce delete files exactamente. Por eso `getTableStatus`
         // devuelve `hasDeleteFiles`: para que aquí se pueda DECIDIR en vez de
         // adivinar. Sin delete files el escaneo sobra; con ellos, manda el escaneo.
+        //
+        // La MISMA lectura sirve tres hechos que hasta hoy el control-plane
+        // afirmaba sin comprobar: el total, el SNAPSHOT vigente (que se registraba
+        // `null` con la nota «el motor no lo devuelve») y si la tabla LLEVA la
+        // identidad (que se registraba `true` LITERAL). Una llamada, tres mentiras
+        // menos — y ninguna llamada extra respecto de N·2c-bis.
         let totalRows: number | null = null;
+        let snapshotId: number | null = null;
+        let identityPresent: boolean | null = null;
         try {
           const st = await getTableStatus(target.datasetId);
-          if (st.tableExists && !st.hasDeleteFiles && st.totalRecords !== null) {
-            totalRows = st.totalRecords;
+          if (st.tableExists) {
+            snapshotId = st.currentSnapshotId;
+            identityPresent =
+              st.columns.includes(RESERVED_ROW_INDEX) && st.columns.includes(RESERVED_ROW_ID);
+            if (!st.hasDeleteFiles && st.totalRecords !== null) totalRows = st.totalRecords;
           }
         } catch {
-          totalRows = null; // el catálogo no contestó → se intenta el escaneo
+          // El catálogo no contestó. No se inventa NADA: el total se intenta por
+          // escaneo, y snapshot/identidad se quedan en `null` = «no se sabe».
+          totalRows = null;
         }
         if (totalRows === null) {
           try {
@@ -1344,7 +1372,7 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
             totalRows = null;
           }
         }
-        return { rowsAffected: afectadas, totalRows };
+        return { rowsAffected: afectadas, totalRows, snapshotId, identityPresent };
       },
     );
 

@@ -156,7 +156,9 @@ describe('el control-plane', () => {
     expect(log[0].payload).toMatchObject({
       dataset_id: 'ds-ventas', pg_transaction_id: 'txn-dml', status: 'succeeded',
     });
-    // El snapshot lo posee el catálogo, no el motor: se declara null en vez de inventarlo.
+    // Aquí el doble del catálogo LANZA (el default de este fichero), así que el
+    // snapshot no se pudo observar → `null`. Ya NO es null por definición: cuando
+    // el catálogo contesta se registra el observado (ver los tests de N·2c-bis).
     expect(log[0].payload.iceberg_snapshot_id).toBeNull();
   });
 
@@ -287,6 +289,32 @@ describe('runQuery · N·2c-bis · de dónde sale el total tras un DML', () => {
     await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
     const scans = engineCalls.filter((c) => /count\(\*\)/i.test(String(c.sql)));
     expect(scans).toHaveLength(1);
+  });
+
+  it('registra el SNAPSHOT observado y COMPRUEBA la identidad — ya no los inventa', async () => {
+    tableStatusMock.mockResolvedValueOnce(
+      status({ currentSnapshotId: 777, columns: ['__row_index', '__row_id', 'ciudad'] }) as any,
+    );
+    await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
+    const log = inserts.find((i: any) => i.table === 'iceberg_sync_log');
+    expect(log.payload.iceberg_snapshot_id).toBe(777);   // antes: null POR DEFINICIÓN
+    expect(log.payload.has_identity).toBe(true);          // antes: literal sin comprobar
+  });
+
+  it('sin columnas de identidad lo dice — el literal `true` era el defecto H7', async () => {
+    tableStatusMock.mockResolvedValueOnce(
+      status({ currentSnapshotId: 5, columns: ['ciudad', 'importe'] }) as any,
+    );
+    await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
+    const log = inserts.find((i: any) => i.table === 'iceberg_sync_log');
+    expect(log.payload.has_identity).toBe(false);
+  });
+
+  it('si el catálogo no contesta NO se inventa el snapshot: va null', async () => {
+    tableStatusMock.mockRejectedValueOnce(new Error('catálogo caído'));
+    await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
+    const log = inserts.find((i: any) => i.table === 'iceberg_sync_log');
+    expect(log.payload.iceberg_snapshot_id).toBeNull();
   });
 
   it('si el catálogo no contesta, tampoco se queda sin total: escanea', async () => {
