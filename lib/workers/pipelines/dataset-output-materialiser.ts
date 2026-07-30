@@ -781,14 +781,122 @@ export interface DatasetArtifactInput {
  *  pipeline artifact. Shared by the dataset-output materialiser and the
  *  model-predictions materialiser — produced artifact kinds differ only
  *  in `service` + `metadata`. */
+/**
+ * La puerta NEGÓ. Es un error de gobernanza, no de base de datos: el objeto no se
+ * crea porque la coordenada pedida no es del workspace que la pide.
+ */
+export class GovernanceViolationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'GovernanceViolationError';
+  }
+}
+
+/**
+ * I·2 · §4·1 — LA PUERTA VALIDA TENENCIA.
+ *
+ * Es lo que la convierte de chokepoint en frontera. `warehouse-index.md` §5.2
+ * enumera siete piezas de gobernanza que se leen en la UI y **no impiden nada**, y
+ * cierra con *«Index hoy sabe quién debería poder ver qué, y no lo impide»*. Una
+ * puerta de escritura que sólo registra sería la octava.
+ *
+ * Es el simétrico de lo que `runQuery` ya hace en LECTURA (el rechazo
+ * `cross-workspace` por tabla). Aquí se comprueban las tres referencias que un
+ * nacimiento cruza, y las tres pueden venir de fuera:
+ *
+ *   · el PROYECTO donde se ancla,
+ *   · el SATÉLITE que adopta (si adopta), y
+ *   · la COORDENADA del Warehouse (`schema_id`).
+ *
+ * Una sola consulta cada una, y sólo en el camino de CONTROL — que es exactamente
+ * donde `index-frontier.md` dice que Index debe estar: raro, caro por operación y
+ * autoritativo. Nunca en el camino de datos.
+ */
+async function assertTenancy(client: PoolClient, input: DatasetArtifactInput): Promise<void> {
+  const mismatch = (qué: string, id: string, dueño: string | null): never => {
+    throw new GovernanceViolationError(
+      `[index-door] ${qué} ${id} no pertenece al workspace ${input.workspaceId}` +
+        (dueño ? ` (es de ${dueño})` : ' (no existe)'),
+    );
+  };
+
+  const proj = await client.query<{ workspace_id: string }>(
+    `SELECT workspace_id FROM user_projects WHERE id = $1`, [input.projectId],
+  );
+  if (!proj.rows[0] || proj.rows[0].workspace_id !== input.workspaceId) {
+    mismatch('el proyecto', input.projectId, proj.rows[0]?.workspace_id ?? null);
+  }
+
+  if (input.fileId) {
+    const f = await client.query<{ workspace_id: string }>(
+      `SELECT workspace_id FROM project_files WHERE id = $1`, [input.fileId],
+    );
+    if (!f.rows[0] || f.rows[0].workspace_id !== input.workspaceId) {
+      mismatch('el satélite', input.fileId, f.rows[0]?.workspace_id ?? null);
+    }
+  }
+
+  if (input.schemaId) {
+    const s = await client.query<{ workspace_id: string }>(
+      `SELECT workspace_id FROM schemas WHERE id = $1`, [input.schemaId],
+    );
+    if (!s.rows[0] || s.rows[0].workspace_id !== input.workspaceId) {
+      mismatch('el schema del Warehouse', input.schemaId, s.rows[0]?.workspace_id ?? null);
+    }
+  }
+}
+
+/**
+ * I·3b · EL CARRIER SE PARTE — la gobernanza al canónico, la config al satélite.
+ *
+ * El movimiento que cierra la Prioridad 1, y sale de una sola función porque
+ * **todos los nacimientos pasan ya por aquí** (I·2). Ningún productor cambia.
+ *
+ * La regla, y es la del pilar entero: **`datasets.metadata` es de INDEX;
+ * `project_files.metadata` es de la APP.** La procedencia —de dónde viene un dato,
+ * bajo qué acuerdo, de qué contraparte— es gobernanza y vive con el objeto
+ * gobernado, no en el satélite del árbol de Files, que es un detalle de
+ * presentación y que **los objetos nuevos ya ni tienen** (cinco caminos nacen con
+ * `file_id NULL` a propósito).
+ *
+ * Y no cuesta backfill: el censo midió **0 de 101** filas con procedencia. Es la
+ * única ventana en la que este movimiento es gratis, y se cierra sola en cuanto
+ * nazca la primera derivación.
+ *
+ * Sin satélite, todo va al canónico — no hay nada que partir.
+ */
+export function splitCarrier(
+  metadata: Record<string, unknown>,
+  hasSatellite: boolean,
+): { governance: Record<string, unknown> | null; app: Record<string, unknown> } {
+  if (!hasSatellite) return { governance: metadata, app: {} };
+  const { provenance, tags, classification, ...app } = metadata;
+  const governance: Record<string, unknown> = {};
+  if (provenance !== undefined) governance.provenance = provenance;
+  if (tags !== undefined) governance.tags = tags;
+  if (classification !== undefined) governance.classification = classification;
+  return { governance: Object.keys(governance).length ? governance : null, app };
+}
+
 export async function createDatasetArtifact(
   client: PoolClient,
   input: DatasetArtifactInput,
 ): Promise<{ datasetId: string; fileId: string | null }> {
+  await assertTenancy(client, input);
+
   // Tres modos, no dos: CREAR el satélite (el de siempre), ADOPTAR uno que ya
   // existe (`fileId` — el caso de /api/datasets/parse), o NINGUNO.
   const adopted = typeof input.fileId === 'string' && input.fileId.length > 0;
   const creates = !adopted && input.satellite !== false;
+
+  // I·3b — el carrier se PARTE: la gobernanza al canónico, la config al satélite.
+  // Nunca la misma clave en los dos sitios; el lector (`resolveCarrier`) los funde
+  // con el canónico ganando, así que la unión es exactamente lo de antes.
+  //
+  // Un satélite ADOPTADO cuenta como «no lo escribe esta puerta»: su metadata es
+  // del fichero (nombre, tamaño, parseo), la escribió otro y sobrescribirla sería
+  // pisar información ajena. Ahí va todo al canónico.
+  const { governance, app } = splitCarrier(input.metadata, creates);
 
   let fileId: string | null = adopted ? (input.fileId as string) : null;
   if (creates) {
@@ -797,20 +905,12 @@ export async function createDatasetArtifact(
          (project_id, workspace_id, created_by, parent_id, name, type, source_id, metadata)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING id`,
-      [input.projectId, input.workspaceId, input.createdBy, input.parentId, input.name, input.satelliteType ?? 'dataset', input.satelliteSourceId ?? '', JSON.stringify(input.metadata)],
+      [input.projectId, input.workspaceId, input.createdBy, input.parentId, input.name, input.satelliteType ?? 'dataset', input.satelliteSourceId ?? '', JSON.stringify(app)],
     );
     fileId = fileRes.rows[0].id;
   }
 
-  // El carrier va al satélite (cuando esta puerta lo escribe) o a
-  // `datasets.metadata`. NUNCA a los dos: duplicarlo reintroduce el problema que
-  // el pilar 3 tiene con `row_count` — dos copias del mismo hecho y nadie sabe
-  // cuál manda.
-  //
-  // Un satélite ADOPTADO cuenta como «no lo escribe esta puerta»: su metadata es
-  // del fichero (nombre, tamaño, parseo), la escribió otro y sobrescribirla sería
-  // pisar información ajena. Así que el carrier de gobernanza va al canónico.
-  const carrier = creates ? null : JSON.stringify(input.metadata);
+  const carrier = governance ? JSON.stringify(governance) : null;
 
   const params: unknown[] = [
     input.id ?? null, input.workspaceId, input.createdBy, input.projectId, fileId,

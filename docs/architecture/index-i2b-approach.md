@@ -130,7 +130,28 @@ Es el sink del polling: por aquí pasa **cada sincronización**. Un cambio de co
 
 ## 4 · Decisiones
 
-1. **¿La puerta rechaza `row_count`/`size_bytes`/`last_sync_at`?** Recomendación: **sí, y es lo más valioso de la fase.** Convierte la firma en la definición ejecutable de «objeto gobernado» y deja el andamio a la vista, en `UPDATE`s que W·1 podrá retirar de un barrido.
+1. **¿La puerta rechaza `row_count`/`size_bytes`/`last_sync_at`?** ✅ **SÍ, aplicado.** Convierte la firma en la definición ejecutable de «objeto gobernado» y deja el andamio a la vista, en `UPDATE`s que W·1 podrá retirar de un barrido.
+
+### 4·1 · ¿La puerta VALIDA TENENCIA o sólo registra? — ✅ **VALIDA**
+
+Es la decisión que la convierte de chokepoint en **frontera**, y la razón no es de seguridad abstracta: [warehouse-index.md](warehouse-index.md) §5.2 enumera **siete** piezas de gobernanza que se leen en la UI y **no impiden nada**, y cierra con *«Index hoy sabe quién debería poder ver qué, y no lo impide»*. **Una puerta de escritura que sólo registrase sería la octava.**
+
+`assertTenancy` comprueba las **tres** referencias que un nacimiento cruza, y las tres pueden venir de fuera:
+
+| Referencia | Se comprueba contra |
+|---|---|
+| el **proyecto** donde se ancla | `user_projects.workspace_id` |
+| el **satélite** que adopta (modo `fileId`) | `project_files.workspace_id` |
+| la **coordenada** del Warehouse (`schema_id`) | `schemas.workspace_id` |
+
+Cuatro propiedades que valía la pena fijar con test, porque las cuatro son formas de fallar en silencio:
+
+- **niega ANTES de escribir** — ni satélite ni fila; no hay estado a medias que compensar;
+- **la ausencia no es permiso** — un proyecto que no existe se rechaza igual que uno ajeno;
+- es el **simétrico** del rechazo `cross-workspace` que `runQuery` ya hace en lectura;
+- vive sólo en el camino de **control** (raro, caro por operación, autoritativo), nunca en el de datos — que es literalmente donde [index-frontier.md](index-frontier.md) dice que Index debe estar.
+
+Coste: tres `SELECT` por nacimiento. Un nacimiento es una operación rara; un scan no.
 2. **¿`getRuntimePool` o un pool propio de Index?** Recomendación: **reusar** el que hay ahora, y anotar que el día que Index tenga puerta de escritura de verdad (N·3) querrá el suyo. Abrir un pool nuevo hoy es infraestructura sin usuario.
 3. **¿`dataset-writer` entra en esta fase?** Recomendación: **no.** Es el sink del polling, corre en workers (que **sí** tienen `workerDb`, así que ni siquiera comparte el bloqueante de §0.1) y merece su propio diff.
 

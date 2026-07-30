@@ -19,16 +19,25 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { describe, expect, it } from 'vitest';
-import { createDatasetArtifact } from './dataset-output-materialiser';
+import { createDatasetArtifact, splitCarrier, GovernanceViolationError } from './dataset-output-materialiser';
 
 interface Emitted { sql: string; params: unknown[] }
 
-/** Cliente falso: registra lo que se le pide y devuelve un id por INSERT. */
-function fakeClient(): { client: any; emitted: Emitted[] } {
+/**
+ * Cliente falso: registra lo que se le pide y devuelve un id por INSERT.
+ *
+ * Los `SELECT` son los de la validación de tenencia (§4·1). `owner` es el
+ * workspace que dicen tener el proyecto / el satélite / el schema — por defecto el
+ * del caso feliz. Ponerlo a otro es lo que ejerce el rechazo.
+ */
+function fakeClient(owner: string | null = 'ws-1'): { client: any; emitted: Emitted[] } {
   const emitted: Emitted[] = [];
   const client = {
     query: async (sql: string, params: unknown[] = []) => {
       emitted.push({ sql, params });
+      if (/^\s*SELECT/i.test(sql)) {
+        return { rows: owner === null ? [] : [{ workspace_id: owner }], rowCount: owner ? 1 : 0 };
+      }
       return { rows: [{ id: sql.includes('project_files') ? 'file-1' : 'ds-1' }], rowCount: 1 };
     },
   };
@@ -50,17 +59,20 @@ const base = {
 const carrierOf = (e: Emitted) => e.params[e.params.length - 1];
 
 describe('createDatasetArtifact · dónde vive el carrier', () => {
-  it('CON satélite (por defecto): el carrier va a project_files y NO a datasets', async () => {
+  // ⚠️ Este caso fijaba, hasta I·3b, que el satélite recibía el carrier ENTERO.
+  // Ya no: la gobernanza se separa de la config. Que el test fallara al hacer el
+  // cambio es exactamente para lo que estaba — el contrato nuevo se escribe aquí,
+  // no se descubre en producción.
+  it('CON satélite: la config al satélite, la GOBERNANZA al canónico (I·3b)', async () => {
     const { client, emitted } = fakeClient();
     const res = await createDatasetArtifact(client, base as any);
 
-    const satelite = emitted.find((e) => e.sql.includes('INSERT INTO project_files'));
+    const satelite = emitted.find((e) => e.sql.includes('INSERT INTO project_files'))!;
     const dataset = emitted.find((e) => e.sql.includes('INSERT INTO datasets'))!;
 
-    expect(satelite).toBeDefined();
-    expect(satelite!.params).toContain(JSON.stringify(base.metadata));
-    // `datasets.metadata` se queda NULL: el carrier no se duplica.
-    expect(carrierOf(dataset)).toBeNull();
+    expect(satelite.params).toContain(JSON.stringify({ service: 'transform_path' }));
+    expect(carrierOf(dataset)).toBe(JSON.stringify({ provenance: base.metadata.provenance }));
+    // Y ni una clave repetida: la unión es el carrier original, sin solape.
     expect(res.fileId).toBe('file-1');
   });
 
@@ -183,5 +195,83 @@ describe('createDatasetArtifact · dónde vive el carrier', () => {
       expect(dataset.params).toContain('bronze');
       expect(dataset.params).toContain('sch-1');
     }
+  });
+});
+
+// ── I·2 · §4·1 — LA PUERTA NIEGA ─────────────────────────────────────────────
+//
+// Es lo que la convierte de chokepoint en frontera. `warehouse-index.md` §5.2
+// enumera siete piezas de gobernanza que se leen en la UI y no impiden nada, y
+// cierra con «Index hoy sabe quién debería poder ver qué, y no lo impide». Una
+// puerta de escritura que sólo registrase sería la octava.
+describe('createDatasetArtifact · la puerta valida TENENCIA', () => {
+  it('rechaza un proyecto de OTRO workspace', async () => {
+    const { client } = fakeClient('ws-ajeno');
+    await expect(createDatasetArtifact(client, base as any))
+      .rejects.toThrow(GovernanceViolationError);
+  });
+
+  it('rechaza un proyecto que NO EXISTE (ausencia ≠ permitido)', async () => {
+    const { client } = fakeClient(null);
+    await expect(createDatasetArtifact(client, base as any))
+      .rejects.toThrow(/no existe/);
+  });
+
+  it('NIEGA ANTES de escribir nada — ni satélite ni fila', async () => {
+    const { client, emitted } = fakeClient('ws-ajeno');
+    await expect(createDatasetArtifact(client, base as any)).rejects.toThrow();
+    expect(emitted.some((e) => e.sql.includes('INSERT'))).toBe(false);
+  });
+
+  it('valida también el satélite ADOPTADO y la coordenada del Warehouse', async () => {
+    for (const extra of [{ fileId: 'file-ajeno' }, { schemaId: 'sch-ajeno' }]) {
+      const { client } = fakeClient('ws-ajeno');
+      await expect(createDatasetArtifact(client, { ...base, ...extra } as any))
+        .rejects.toThrow(GovernanceViolationError);
+    }
+  });
+
+  it('el caso feliz sigue pasando (la guarda no bloquea lo legítimo)', async () => {
+    const { client } = fakeClient('ws-1');
+    await expect(createDatasetArtifact(client, base as any)).resolves.toBeTruthy();
+  });
+});
+
+// ── I·3b · el carrier se PARTE: gobernanza al canónico, config al satélite ────
+describe('splitCarrier · dónde vive cada mitad (I·3b)', () => {
+  const meta = {
+    service: 'pipeline_output', pipeline_output_id: 'po-1',
+    provenance: { origin: 'derived', sourceDatasetIds: ['ds-padre'] },
+    tags: ['pii'], classification: 'restricted',
+  };
+
+  it('CON satélite: la procedencia va al canónico y NO al satélite', () => {
+    const { governance, app } = splitCarrier(meta, true);
+    expect(governance).toEqual({
+      provenance: meta.provenance, tags: ['pii'], classification: 'restricted',
+    });
+    expect(app).toEqual({ service: 'pipeline_output', pipeline_output_id: 'po-1' });
+    expect('provenance' in app).toBe(false);
+  });
+
+  it('la UNIÓN de las dos mitades es el carrier original — no se pierde nada', () => {
+    const { governance, app } = splitCarrier(meta, true);
+    expect({ ...app, ...(governance ?? {}) }).toEqual(meta);
+  });
+
+  it('SIN satélite: todo al canónico, no hay nada que partir', () => {
+    const { governance, app } = splitCarrier(meta, false);
+    expect(governance).toEqual(meta);
+    expect(app).toEqual({});
+  });
+
+  it('sin gobernanza, el canónico se queda en NULL (no un objeto vacío)', () => {
+    const { governance, app } = splitCarrier({ service: 'sync' }, true);
+    expect(governance).toBeNull();
+    expect(app).toEqual({ service: 'sync' });
+  });
+
+  it('un carrier con SOLO config no ensucia `datasets.metadata`', () => {
+    expect(splitCarrier({ media_set: true, item_count: 3 }, true).governance).toBeNull();
   });
 });
