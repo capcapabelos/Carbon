@@ -487,7 +487,36 @@ interface DmlControlPlaneOutcome {
   /** ¿Lleva la tabla las columnas de identidad, COMPROBADO contra el esquema del
    *  catálogo? `null` = el catálogo no contestó y no se sabe. */
   identityPresent: boolean | null;
+  /** Cuánta confianza merece `snapshotId` como «el snapshot de ESTA operación».
+   *  Ver `SnapshotAttribution`. */
+  snapshotAttribution: SnapshotAttribution;
 }
+
+/**
+ * MEDIDO (2026-07-30): la extensión Iceberg de DuckDB **no puede estampar
+ * propiedades en el summary de un snapshot**. Sus funciones de propiedades son
+ * `set_iceberg_table_properties` / `set_iceberg_schema_properties` — nivel TABLA y
+ * SCHEMA— y su set de escritura documentado es *«partitioning, UPDATE, DELETE,
+ * MERGE INTO, ALTER TABLE, and table properties»*. No hay equivalente al
+ * `snapshot_properties` de pyiceberg, que es donde vive `carbon.operation-id`.
+ *
+ * Es decir: **la marca dentro del commit no es alcanzable con este motor.** Lo que
+ * sí es alcanzable es que la observación deje de ser una conjetura y pase a ser una
+ * afirmación COMPROBABLE: se lee el estado del catálogo ANTES y DESPUÉS del
+ * commit, y se declara cuánta confianza merece.
+ *
+ *  · `exclusive` — apareció EXACTAMENTE un snapshot entre las dos lecturas. Es
+ *    nuestro, salvo que alguien escribiera y nosotros no (imposible: apareció uno).
+ *  · `ambiguous` — aparecieron varios: alguien se interleavó y el `currentSnapshot`
+ *    puede ser suyo. Se registra igual, pero DICIENDO que no es concluyente.
+ *  · `unknown` — no se pudo leer alguno de los dos extremos.
+ *
+ * La diferencia con la marca de pyiceberg no es cosmética y no se disimula: aquélla
+ * es una PRUEBA que viaja dentro del commit; esto es una INFERENCIA sobre dos
+ * lecturas. Por eso la txn sigue `attributable:false`. Lo que se gana es que el
+ * fallo pasa de silencioso a DETECTABLE.
+ */
+export type SnapshotAttribution = 'exclusive' | 'ambiguous' | 'unknown';
 
 /**
  * D·2 · Los verbos que la PUERTA admite sobre una tabla nativa, y por qué son
@@ -533,20 +562,26 @@ async function withDmlControlPlane(
   target: { datasetId: string; workspaceId: string | null; fqn: string; sql: string },
   execute: () => Promise<DmlControlPlaneOutcome>,
 ): Promise<{ transactionId: string; rowsAffected: number }> {
+  // Se construye UNA vez y se reusa en el commit: el veredicto de atribución sólo
+  // se conoce DESPUÉS de ejecutar, y fusionarlo sin re-suministrar el resto
+  // perdería los campos que el poller del espejo y `ratify` leen (`sink`, …).
+  const ledgerMetadata: Record<string, unknown> = {
+    sink: 'iceberg_native',
+    engine: 'duckdb',
+    writer: 'sql-editor.dml',
+    write_target: target.fqn,
+    // Ver `SnapshotAttribution`: el motor NO puede marcar el snapshot — medido,
+    // no supuesto. Sigue siendo false aunque la observación sea `exclusive`.
+    attributable: false,
+  };
+
   const { data: txn, error: txnErr } = await supabaseAdmin
     .from('dataset_transactions')
     .insert({
       dataset_id: target.datasetId,
       type: ledgerTypeForSql(target.sql),
       status: 'open',
-      metadata: {
-        sink: 'iceberg_native',
-        engine: 'duckdb',
-        writer: 'sql-editor.dml',
-        write_target: target.fqn,
-        // Ver el bloque de arriba: el motor no puede marcar el snapshot.
-        attributable: false,
-      },
+      metadata: ledgerMetadata,
     })
     .select('id')
     .single();
@@ -573,7 +608,14 @@ async function withDmlControlPlane(
   // y sale con `unverifiable` sin escribir estado (ratify.ts).
   const { error: commitErr } = await supabaseAdmin
     .from('dataset_transactions')
-    .update({ status: 'committed', row_count: filas, committed_at: now })
+    .update({
+      status: 'committed',
+      row_count: filas,
+      committed_at: now,
+      // El veredicto de atribución se conoce ahora, no al abrir. `exclusive` no
+      // asciende la txn a atribuible — dice que la observación es concluyente.
+      metadata: { ...ledgerMetadata, snapshot_attribution: outcome.snapshotAttribution },
+    })
     .eq('id', txnId);
   if (commitErr) {
     console.error(`[junction] 🛑 INCIDENTE control-plane · txn=${txnId} · paso=commit-ledger · ${commitErr.message}`);
@@ -1315,6 +1357,10 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
     const { transactionId, rowsAffected } = await withDmlControlPlane(
       { datasetId: target.datasetId, workspaceId, fqn: target.fqn, sql: planSql },
       async () => {
+        // ANTES del commit: el estado del catálogo, para poder afirmar después
+        // CUÁNTOS snapshots aparecieron. Es una lectura de metadata, no un escaneo.
+        const antes = await getTableStatus(target.datasetId).catch(() => null);
+
         const r = await engine.runQuery(request, { signal: opts?.signal });
         const afectadas = r.commit?.rows ?? 0;
         // El total REAL se PREGUNTA — un DML devuelve el delta, y escribir un
@@ -1339,6 +1385,7 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
         let totalRows: number | null = null;
         let snapshotId: number | null = null;
         let identityPresent: boolean | null = null;
+        let snapshotAttribution: SnapshotAttribution = 'unknown';
         try {
           const st = await getTableStatus(target.datasetId);
           if (st.tableExists) {
@@ -1346,6 +1393,12 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
             identityPresent =
               st.columns.includes(RESERVED_ROW_INDEX) && st.columns.includes(RESERVED_ROW_ID);
             if (!st.hasDeleteFiles && st.totalRecords !== null) totalRows = st.totalRecords;
+            // ¿Cuántos snapshots aparecieron entre las dos lecturas? Uno ⇒ es el
+            // nuestro. Varios ⇒ alguien se interleavó y no es concluyente.
+            if (antes?.tableExists) {
+              const aparecidos = st.snapshotCount - antes.snapshotCount;
+              snapshotAttribution = aparecidos === 1 ? 'exclusive' : 'ambiguous';
+            }
           }
         } catch {
           // El catálogo no contestó. No se inventa NADA: el total se intenta por
@@ -1372,7 +1425,7 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
             totalRows = null;
           }
         }
-        return { rowsAffected: afectadas, totalRows, snapshotId, identityPresent };
+        return { rowsAffected: afectadas, totalRows, snapshotId, identityPresent, snapshotAttribution };
       },
     );
 

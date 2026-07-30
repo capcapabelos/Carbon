@@ -276,7 +276,7 @@ describe('runQuery · N·2c-bis · de dónde sale el total tras un DML', () => {
   });
 
   it('SIN delete files: usa el catálogo y NO escanea', async () => {
-    tableStatusMock.mockResolvedValueOnce(status() as any);
+    tableStatusMock.mockResolvedValueOnce(status() as any).mockResolvedValueOnce(status() as any);
     await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
     const scans = engineCalls.filter((c) => /count\(\*\)/i.test(String(c.sql)));
     expect(scans).toHaveLength(0);
@@ -285,16 +285,61 @@ describe('runQuery · N·2c-bis · de dónde sale el total tras un DML', () => {
   });
 
   it('CON delete files: cae al escaneo — la corrección manda sobre el ahorro', async () => {
-    tableStatusMock.mockResolvedValueOnce(status({ hasDeleteFiles: true }) as any);
+    tableStatusMock
+      .mockResolvedValueOnce(status() as any)
+      .mockResolvedValueOnce(status({ hasDeleteFiles: true }) as any);
     await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
     const scans = engineCalls.filter((c) => /count\(\*\)/i.test(String(c.sql)));
     expect(scans).toHaveLength(1);
   });
 
+  it('un solo snapshot entre las dos lecturas ⇒ atribución `exclusive`', async () => {
+    tableStatusMock
+      .mockResolvedValueOnce(status({ snapshotCount: 4 }) as any)   // ANTES
+      .mockResolvedValueOnce(status({ snapshotCount: 5 }) as any);  // DESPUÉS
+    await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
+    const upd = updates.find((u: any) => u.table === 'dataset_transactions');
+    expect(upd.payload.metadata.snapshot_attribution).toBe('exclusive');
+    // ⚠️ Y sigue SIN ser atribuible: observar no es marcar.
+    expect(upd.payload.metadata.attributable).toBe(false);
+  });
+
+  it('varios snapshots ⇒ `ambiguous` — alguien se interleavó', async () => {
+    tableStatusMock
+      .mockResolvedValueOnce(status({ snapshotCount: 4 }) as any)
+      .mockResolvedValueOnce(status({ snapshotCount: 7 }) as any);
+    await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
+    const upd = updates.find((u: any) => u.table === 'dataset_transactions');
+    expect(upd.payload.metadata.snapshot_attribution).toBe('ambiguous');
+  });
+
+  it('sin lectura previa ⇒ `unknown`, no se asume exclusividad', async () => {
+    tableStatusMock
+      .mockRejectedValueOnce(new Error('catálogo caído'))            // ANTES falla
+      .mockResolvedValueOnce(status({ snapshotCount: 5 }) as any);   // DESPUÉS ok
+    await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
+    const upd = updates.find((u: any) => u.table === 'dataset_transactions');
+    expect(upd.payload.metadata.snapshot_attribution).toBe('unknown');
+  });
+
+  it('el commit del ledger CONSERVA la metadata original (sink, engine, writer)', async () => {
+    tableStatusMock
+      .mockResolvedValueOnce(status({ snapshotCount: 1 }) as any)
+      .mockResolvedValueOnce(status({ snapshotCount: 2 }) as any);
+    await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
+    const upd = updates.find((u: any) => u.table === 'dataset_transactions');
+    // `sink` es lo que impide que el mirror republique y oblitere el snapshot.
+    expect(upd.payload.metadata).toMatchObject({
+      sink: 'iceberg_native', engine: 'duckdb', writer: 'sql-editor.dml',
+    });
+  });
+
   it('registra el SNAPSHOT observado y COMPRUEBA la identidad — ya no los inventa', async () => {
-    tableStatusMock.mockResolvedValueOnce(
-      status({ currentSnapshotId: 777, columns: ['__row_index', '__row_id', 'ciudad'] }) as any,
-    );
+    tableStatusMock
+      .mockResolvedValueOnce(status() as any)
+      .mockResolvedValueOnce(
+        status({ currentSnapshotId: 777, columns: ['__row_index', '__row_id', 'ciudad'] }) as any,
+      );
     await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
     const log = inserts.find((i: any) => i.table === 'iceberg_sync_log');
     expect(log.payload.iceberg_snapshot_id).toBe(777);   // antes: null POR DEFINICIÓN
@@ -302,9 +347,9 @@ describe('runQuery · N·2c-bis · de dónde sale el total tras un DML', () => {
   });
 
   it('sin columnas de identidad lo dice — el literal `true` era el defecto H7', async () => {
-    tableStatusMock.mockResolvedValueOnce(
-      status({ currentSnapshotId: 5, columns: ['ciudad', 'importe'] }) as any,
-    );
+    tableStatusMock
+      .mockResolvedValueOnce(status() as any)
+      .mockResolvedValueOnce(status({ currentSnapshotId: 5, columns: ['ciudad', 'importe'] }) as any);
     await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
     const log = inserts.find((i: any) => i.table === 'iceberg_sync_log');
     expect(log.payload.has_identity).toBe(false);
