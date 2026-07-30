@@ -32,6 +32,10 @@ describe('la forma: {env}.w_{workspace}', () => {
     expect(workspaceSegment(WS)).toBe(WS_SEG);
   });
 
+  it('la forma es exactamente `{env}.w_<32 hex>` — la misma que afirma el gate en vivo', () => {
+    expect(opaqueNamespaceFor(WS, ON)).toMatch(/^[a-z][a-z0-9_]*\.w_[0-9a-f]{32}$/);
+  });
+
   it('separa entornos — es lo que hoy hace la convención main.test / main.default', () => {
     expect(opaqueNamespaceFor(WS, { ...ON, LAKEHOUSE_ENV: 'test' })).toBe(`test.${WS_SEG}`);
     expect(opaqueNamespaceFor(WS, ON)).not.toBe(opaqueNamespaceFor(WS, { ...ON, LAKEHOUSE_ENV: 'test' }));

@@ -40,6 +40,10 @@ function step(t: string): void {
   console.log(`\n${t}`);
 }
 
+/** `{env}.w_<32 hex>` — la forma que N·1 acuña. Cubierta también en
+ *  lib/lakehouse/opaque-namespace.test.ts, para no depender de una corrida viva. */
+const OPAQUE_NS_SHAPE = /^[a-z][a-z0-9_]*\.w_[0-9a-f]{32}$/;
+
 const ROWS = [
   { id: 1, ciudad: 'A Coruña' },
   { id: 2, ciudad: 'Vigo' },
@@ -63,18 +67,30 @@ async function main(): Promise<void> {
   check(true, 'canary encendido', `namespace esperado: ${expected}`);
 
   // ── Se crea el andamio de prueba: schema propio para poder renombrarlo sin
-  //    tocar nada de nadie.
+  //    tocar nada de nadie. Los ids se sacan del try para que la limpieza corra
+  //    SIEMPRE: un gate que falla a mitad no puede dejar basura en el
+  //    control-plane real.
+  let schemaId: string | null = null;
+  let datasetId: string | null = null;
+  try {
   step('1 · crear schema + dataset de prueba y escribir un snapshot nativo');
   const stamp = Date.now();
   const { data: cat } = await supabaseAdmin
     .from('catalogs').select('id').eq('workspace_id', workspaceId).limit(1).maybeSingle();
   if (!cat) throw new Error(`el workspace ${workspaceId} no tiene catálogo`);
 
+  // `datasets.project_id` es NOT NULL en la BD viva — confirma que project & files
+  // es portante y no legacy (lo que declaró la migración 20261249).
+  const { data: proj } = await supabaseAdmin
+    .from('user_projects').select('id').eq('workspace_id', workspaceId).limit(1).maybeSingle();
+  if (!proj) throw new Error(`el workspace ${workspaceId} no tiene proyecto`);
+
   const { data: schema, error: schErr } = await supabaseAdmin
     .from('schemas')
     .insert({ catalog_id: (cat as any).id, workspace_id: workspaceId, name: `n1_gate_${stamp}` })
     .select('id, name, slug').single();
   if (schErr || !schema) throw new Error(`no se pudo crear el schema: ${schErr?.message}`);
+  schemaId = (schema as any).id as string;
 
   const { data: ds, error: dsErr } = await supabaseAdmin
     .from('datasets')
@@ -83,11 +99,13 @@ async function main(): Promise<void> {
       schema_id: (schema as any).id,
       name: `n1_gate_${stamp}`,
       service: 'n1_gate',
+      created_by: 'n1-gate', // NOT NULL; es texto libre (mismo trato que 'edc-sync-worker')
+      project_id: (proj as any).id,
       schema: [{ name: 'id', type: 'Integer' }, { name: 'ciudad', type: 'String' }],
     })
     .select('id').single();
   if (dsErr || !ds) throw new Error(`no se pudo crear el dataset: ${dsErr?.message}`);
-  const datasetId = (ds as any).id as string;
+  datasetId = (ds as any).id as string;
 
   await writeIcebergNativeSnapshot({
     datasetId,
@@ -101,7 +119,10 @@ async function main(): Promise<void> {
     .from('datasets').select('iceberg_namespace').eq('id', datasetId).maybeSingle();
   const bornNs = (born as any)?.iceberg_namespace as string | null;
   check(bornNs === expected, 'la tabla NACE en el namespace opaco', `${bornNs}`);
-  check(!/\./.test(String(bornNs).split('.').slice(1).join('')) || true, 'forma {env}.w_<uuid>', String(bornNs));
+  // La forma, afirmada de verdad. (La primera versión de esta línea llevaba un
+  // `|| true` y por tanto pasaba siempre: una comprobación que no puede fallar no
+  // es una comprobación.)
+  check(OPAQUE_NS_SHAPE.test(String(bornNs)), 'forma {env}.w_<32 hex>', String(bornNs));
 
   step('2 · leer por la puerta');
   const before = await loadItemForConsumption({ datasetId }, 'read', { readerId: 'export.stream', workspaceId });
@@ -134,10 +155,14 @@ async function main(): Promise<void> {
     `${(post as any)?.iceberg_namespace}`,
   );
 
-  step('6 · limpieza');
-  await supabaseAdmin.from('datasets').delete().eq('id', datasetId);
-  await supabaseAdmin.from('schemas').delete().eq('id', (schema as any).id);
-  check(true, 'dataset y schema de prueba borrados', '(la tabla Iceberg queda para el barrido de retención)');
+  } finally {
+    step('6 · limpieza (corre pase lo que pase)');
+    if (datasetId) await supabaseAdmin.from('datasets').delete().eq('id', datasetId);
+    if (schemaId) await supabaseAdmin.from('schemas').delete().eq('id', schemaId);
+    console.log(`  ✓ control-plane limpio (dataset=${datasetId ?? '—'}, schema=${schemaId ?? '—'})`);
+    console.log('  ⚠ la TABLA Iceberg queda huérfana: ml-runner no expone un drop.');
+    console.log('    La recoge el barrido de retención — misma categoría que las 3 que ya expiró.');
+  }
 
   console.log(`\n${failures === 0 ? '✓ GATE N·1 VERDE' : `✗ ${failures} fallo(s)`}\n`);
   if (failures > 0) process.exit(1);
