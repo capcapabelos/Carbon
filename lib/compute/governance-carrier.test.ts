@@ -17,7 +17,7 @@
 // falso. Aquí se fijan las formas REALES, tomadas de los productores del repo.
 
 import { describe, it, expect } from 'vitest';
-import { hydrateGovernance } from './junction';
+import { hydrateGovernance, resolveCarrier } from './junction';
 
 describe('hydrateGovernance · forma del carrier', () => {
   // La forma que escribe `dataset-output-materialiser.ts:784-789` (y las dos ramas
@@ -130,5 +130,45 @@ describe('hydrateGovernance · lo que NO debe cambiar', () => {
   it('conserva las claves libres del carrier (index signature)', () => {
     const g = hydrateGovernance('sync', { provenance: { upstreamOrigins: ['edc_consumer'] } });
     expect(g.provenance?.upstreamOrigins).toEqual(['edc_consumer']);
+  });
+});
+
+// ── I·3 · LA TERCERA FUGA: el carrier que no se miraba ────────────────────────
+//
+// Las fugas 1 y 2 eran de FORMA y de NOMBRE — el dato estaba escrito y el lector no
+// sabía sacarlo. Ésta es de COLUMNA: un objeto sin satélite de Files (`file_id`
+// NULL, permitido desde `20260631`) tenía su gobernanza en `datasets.metadata`, y
+// `resolveIdentity` sólo leía `project_files.metadata`. No se perdía un campo: se
+// perdía el carrier entero. Medido: 5 datasets en producción, uno una VIEW del
+// SQL Editor.
+describe('resolveCarrier · las dos columnas del carrier (I·3)', () => {
+  it('un objeto SIN satélite entrega la gobernanza de datasets.metadata', () => {
+    const carrier = resolveCarrier({ provenance: { origin: 'sql_editor_ddl' }, tags: ['pii'] }, {});
+    const g = hydrateGovernance('view', carrier);
+    expect(g.provenance?.origin).toBe('sql_editor_ddl');
+    expect(g.tags).toEqual(['pii']);
+  });
+
+  it('un objeto satelitado sigue leyendo su project_files.metadata (sin cambio)', () => {
+    const carrier = resolveCarrier(null, { provenance: { sourceDatasetIds: ['ds-padre'] } });
+    expect(hydrateGovernance('pipeline_output', carrier).provenance?.sourceDatasetIds)
+      .toEqual(['ds-padre']);
+  });
+
+  it('el CANÓNICO gana sobre el satélite — es la precedencia del contrato D1', () => {
+    const carrier = resolveCarrier({ classification: 'restricted' }, { classification: 'public' });
+    expect(hydrateGovernance('sync', carrier).classification).toBe('restricted');
+  });
+
+  it('las claves que sólo tiene el satélite sobreviven al merge', () => {
+    const carrier = resolveCarrier({ tags: ['nuevo'] }, { schema_version_id: 'sv-1' });
+    const g = hydrateGovernance('sync', carrier);
+    expect(g.schemaVersionId).toBe('sv-1');
+    expect(g.tags).toEqual(['nuevo']);
+  });
+
+  it('sin ninguna de las dos, no rompe (el caso de los 101 sin gobernanza)', () => {
+    expect(resolveCarrier(null, null)).toEqual({});
+    expect(hydrateGovernance('sync', resolveCarrier(undefined, undefined)).provenance?.origin).toBe('sync');
   });
 });

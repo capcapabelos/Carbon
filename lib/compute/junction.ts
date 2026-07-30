@@ -125,10 +125,37 @@ interface ResolvedItem {
   service: string | null;      // datasets.service
   tier: DatasetTier | null;    // datasets.tier (medallion; null = normal)
   schema: ItemSchemaColumn[];   // datasets.schema (SSOT)
-  metadata: Record<string, unknown>; // project_files.metadata (carrier de gobernanza)
+  metadata: Record<string, unknown>; // el carrier de gobernanza (ver resolveCarrier)
   namespace: string;
   rowCount: number | null;             // datasets.row_count
   currentTransactionId: string | null; // datasets.current_transaction_id
+}
+
+/**
+ * I·3 · EL CARRIER DE GOBERNANZA VIVE EN DOS COLUMNAS, y hasta ahora sólo se leía una.
+ *
+ * `project_files.metadata` es el carrier histórico (el satélite de Files).
+ * `datasets.metadata` existe desde `20261239` y es el carrier de los objetos que
+ * NACEN en el Warehouse, sin satélite — permitido desde que `file_id` es NULLABLE
+ * (`20260631`). Este resolvedor sólo miraba el satélite `if (ds.file_id)`, así que un
+ * objeto sin él **perdía toda su gobernanza en silencio**: ni procedencia, ni tags, ni
+ * clasificación. No es hipotético — el censo (`scripts/dataspaces/i3-carrier-census.ts`)
+ * cuenta 5 hoy, uno de ellos una VIEW nacida del DDL del SQL Editor.
+ *
+ * **Canónico gana.** Es la precedencia que el contrato D1 declara y la que deja que
+ * los productores se muevan a `datasets.metadata` de uno en uno sin tocar el lector
+ * otra vez — el mismo orden de trabajo que I·1 (arreglar el lector primero). Hoy no
+ * hay ni un dataset con las dos pobladas, así que el cambio es inerte para los 101
+ * satelitados y sólo abre la puerta a los 5 que no la tenían.
+ *
+ * NB: la regla espeja la que ya usa `fileBackedDatasetUpload.ts:548-557` para la
+ * config de los file-backed; aquí se generaliza en vez de bifurcar por `file_id`.
+ */
+export function resolveCarrier(
+  canonical: Record<string, unknown> | null | undefined,
+  satellite: Record<string, unknown> | null | undefined,
+): Record<string, unknown> {
+  return { ...(satellite ?? {}), ...(canonical ?? {}) };
 }
 
 async function resolveIdentity(ref: ItemRef, opts?: LoadOpts): Promise<ResolvedItem> {
@@ -149,16 +176,16 @@ async function resolveIdentity(ref: ItemRef, opts?: LoadOpts): Promise<ResolvedI
     datasetId = data.id as string;
   }
 
-  // datasets (schema/service/workspace/name/file_id + stat/puntero) + project_files.
+  // datasets (schema/service/workspace/name/file_id + stat/puntero + carrier) + project_files.
   const { data: ds, error: dsErr } = await supabaseAdmin
     .from('datasets')
-    .select('id, workspace_id, name, service, tier, schema, file_id, row_count, current_transaction_id, iceberg_namespace')
+    .select('id, workspace_id, name, service, tier, schema, file_id, metadata, row_count, current_transaction_id, iceberg_namespace')
     .eq('id', datasetId)
     .maybeSingle();
   if (dsErr) throw new Error(`[item-consumption] dataset ${datasetId}: ${dsErr.message}`);
   if (!ds) throw new Error(`[item-consumption] dataset ${datasetId} no encontrado`);
 
-  let metadata: Record<string, unknown> = {};
+  let satellite: Record<string, unknown> = {};
   let kind: string | null = null;
   if (ds.file_id) {
     const { data: pf } = await supabaseAdmin
@@ -167,10 +194,11 @@ async function resolveIdentity(ref: ItemRef, opts?: LoadOpts): Promise<ResolvedI
       .eq('id', ds.file_id)
       .maybeSingle();
     if (pf) {
-      metadata = (pf.metadata as Record<string, unknown>) ?? {};
+      satellite = (pf.metadata as Record<string, unknown>) ?? {};
       kind = (pf.type as string) ?? null;
     }
   }
+  const metadata = resolveCarrier(ds.metadata as Record<string, unknown> | null, satellite);
 
   return {
     datasetId,
