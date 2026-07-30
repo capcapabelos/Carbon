@@ -715,7 +715,35 @@ export interface DatasetArtifactInput {
    * carrier sigue exactamente donde estaba.
    */
   satellite?: boolean;
+  /** Nombre visible. Por defecto `name` — que es lo que esta función asumía
+   *  siempre, y `app/api/datasets/route.ts` NO: usa `displayName || name`. */
+  displayName?: string;
+  /** La credencial de origen del objeto, cuando la tiene (fuentes conectadas). */
+  credentialId?: string | null;
+  /** `content_type` / `storage_backend`: la forma física del objeto (tabular vs
+   *  file-backed, y dónde viven sus bytes cuando no es el lakehouse). */
+  contentType?: string | null;
+  storageBackend?: string | null;
+  /** El SELECT de una VIEW. Es IDENTIDAD, no config: `view_definition` NOT NULL es
+   *  lo que hace que el átomo sea una View y no una Table (Anillo 1 de
+   *  `warehouse-index.md`). Por eso entra en la puerta y no en un UPDATE. */
+  viewDefinition?: string | null;
 }
+
+// ── I·2b · LO QUE ESTA PUERTA NO ACEPTA, Y POR QUÉ ────────────────────────────
+//
+// `row_count`, `size_bytes`, `column_count` (más allá de derivarlo del esquema),
+// `last_sync_at`, `status` distinto de 'active', `current_transaction_id`.
+//
+// No es una omisión: es §4 de docs/architecture/warehouse-index.md. Son hechos que
+// el catálogo Iceberg YA SABE y que Postgres copia — el andamio cuya autoridad
+// reclama el reconciliador de N·2c. Si entraran aquí, el nacimiento los estamparía
+// «gratis» y la copia quedaría escondida dentro de la puerta, que es el sitio
+// donde más caro sale retirarla después.
+//
+// Un escritor que de verdad los necesite hoy los pone en un UPDATE aparte:
+// visible, greppable y retirable de un barrido cuando llegue W·1. La firma de
+// arriba es, deliberadamente, la definición ejecutable de «objeto gobernado».
 
 /** Create the project_files satellite + datasets row for a produced
  *  pipeline artifact. Shared by the dataset-output materialiser and the
@@ -744,13 +772,45 @@ export async function createDatasetArtifact(
   // con `row_count` — dos copias del mismo hecho y nadie sabe cuál manda.
   const carrier = withSatellite ? null : JSON.stringify(input.metadata);
 
+  const params: unknown[] = [
+    input.id ?? null, input.workspaceId, input.createdBy, input.projectId, fileId,
+    input.service, input.name, input.displayName ?? input.name,
+    JSON.stringify(input.schema), input.schema.length,
+    input.schemaId ?? null, input.tier ?? null, carrier,
+  ];
+
+  /**
+   * ⚠️ OMITIR ≠ PASAR NULL, y aquí la diferencia es portante.
+   *
+   * `content_type` y `storage_backend` llevan DEFAULT en la columna: los 28
+   * datasets nacidos por esta puerta tienen `table` / `postgres` **sin que nadie
+   * los escriba nunca**. Estampar `NULL` explícito ANULA ese default y les
+   * cambiaría la forma física declarada. Por eso el opcional que no viene no se
+   * añade a la sentencia: se deja que mande la base de datos.
+   *
+   * Un `null` EXPLÍCITO del llamante sí se transmite — es una intención, no una
+   * ausencia.
+   */
+  const extraCols: string[] = [];
+  const extraVals: string[] = [];
+  const optional = (col: string, value: unknown): void => {
+    if (value === undefined) return;
+    params.push(value);
+    extraCols.push(col);
+    extraVals.push(`$${params.length}`);
+  };
+  optional('credential_id', input.credentialId);
+  optional('content_type', input.contentType);
+  optional('storage_backend', input.storageBackend);
+  optional('view_definition', input.viewDefinition);
+
   const dsRes = await client.query<{ id: string }>(
     `INSERT INTO datasets
        (id, workspace_id, created_by, project_id, file_id, service,
-        name, display_name, schema, column_count, status, schema_id, tier, metadata)
-     VALUES (COALESCE($1, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $7, $8, $9, 'active', $10, $11, $12)
+        name, display_name, schema, column_count, status, schema_id, tier, metadata${extraCols.length ? `, ${extraCols.join(', ')}` : ''})
+     VALUES (COALESCE($1, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10, 'active', $11, $12, $13${extraVals.length ? `, ${extraVals.join(', ')}` : ''})
      RETURNING id`,
-    [input.id ?? null, input.workspaceId, input.createdBy, input.projectId, fileId, input.service, input.name, JSON.stringify(input.schema), input.schema.length, input.schemaId ?? null, input.tier ?? null, carrier],
+    params,
   );
   return { datasetId: dsRes.rows[0].id, fileId };
 }

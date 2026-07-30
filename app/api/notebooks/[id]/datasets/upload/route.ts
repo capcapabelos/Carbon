@@ -35,6 +35,9 @@ import {
   pullNotebookDataset,
 } from '@/lib/notebooks';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
+import { getRuntimePool } from '@/lib/pipelines/runtime';
+import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
+import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
 
 // Permissive whitelist — every common text-document container the
 // kernel can plausibly process via pandas / pdfplumber / python-docx.
@@ -192,37 +195,49 @@ export async function POST(
     const mimeType = fileEntry.type || null;
     const uploadedAt = new Date().toISOString();
 
-    const { data: dataset, error: dsErr } = await supabaseAdmin
-      .from('datasets')
-      .insert({
-        workspace_id: notebook.workspaceId,
-        created_by: ctx.userId ?? null,
-        project_id: notebook.projectId,
-        file_id: null,
-        // Chosen Warehouse coordinate (omit → trigger fills main.default).
-        ...(schemaId ? { schema_id: schemaId } : {}),
-        credential_id: null,
-        service: 'upload',
-        name: alias,
-        display_name: alias,
-        schema: MANIFEST_SCHEMA,
-        row_count: 1,
-        column_count: MANIFEST_SCHEMA.length,
-        size_bytes: sizeBytes,
-        status: 'active',
-        content_type: 'file',
-        storage_backend: 'supabase_storage',
-        last_sync_at: uploadedAt,
-      })
-      .select('id')
-      .single<{ id: string }>();
-
-    if (dsErr || !dataset) {
+    // I·2b — el nacimiento va POR LA PUERTA de Index. Antes era un
+    // `supabase.insert()` directo, así que este objeto nacía sin carrier de
+    // gobernanza ninguno (`file_id NULL` y nadie escribiendo `datasets.metadata`).
+    let dataset: { id: string };
+    try {
+      const pool = getRuntimePool();
+      const client = await pool.connect();
+      try {
+        const created = await createDatasetArtifact(client, {
+          workspaceId: notebook.workspaceId,
+          projectId: notebook.projectId,
+          createdBy: ctx.userId ?? null as unknown as string,
+          parentId: null,
+          satellite: false,
+          name: alias,
+          service: 'upload',
+          contentType: 'file',
+          storageBackend: 'supabase_storage',
+          schema: MANIFEST_SCHEMA as unknown as SchemaColumn[],
+          // Coordenada elegida; null → el trigger `datasets_derive_schema`.
+          schemaId: schemaId ?? null,
+          metadata: { service: 'upload', origin: 'notebook_upload' },
+        });
+        dataset = { id: created.datasetId };
+      } finally {
+        client.release();
+      }
+    } catch (err) {
       return NextResponse.json(
-        { error: 'dataset_insert_failed', message: dsErr?.message },
+        { error: 'dataset_insert_failed', message: err instanceof Error ? err.message : String(err) },
         { status: 500 },
       );
     }
+
+    // La ESTADÍSTICA va aparte, y a propósito: la puerta no la acepta porque es
+    // andamio (§4 de warehouse-index.md — lo que el catálogo ya sabe). Aquí
+    // `row_count` significa «nº de ficheros del manifiesto», que es una de las
+    // ~13 semánticas que el reconciliador de N·2c NO toca. Queda visible y
+    // greppable en vez de escondida dentro del nacimiento.
+    await supabaseAdmin
+      .from('datasets')
+      .update({ row_count: 1, size_bytes: sizeBytes, last_sync_at: uploadedAt })
+      .eq('id', dataset.id);
 
     const storagePath = `${notebook.workspaceId}/${dataset.id}/${filename}`;
 

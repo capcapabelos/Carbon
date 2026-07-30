@@ -47,7 +47,9 @@ import { extractCteNames, rewriteDottedFromRefs, extractDmlTarget, scanTableRefs
 // El path de MOTOR va por la puerta (Junction · F4a). El resolutor de catálogo ya
 // no vive aquí: lo posee `lib/warehouse/query/catalog` y lo comparten esta route
 // (ramas de catálogo) y `runQuery` (rama de motor) — una sola definición.
-import { runQuery, QueryRejectedError, classifyForRouting } from '@/lib/compute/junction';
+import { runQuery, QueryRejectedError, classifyForRouting, mergeUpstreamProvenance } from '@/lib/compute/junction';
+import { getRuntimePool } from '@/lib/pipelines/runtime';
+import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
 import {
   buildWarehouseCatalog,
   resolveCatalogRef,
@@ -400,25 +402,48 @@ async function handleCreateView(
     return { success: true, data: [{ action: 'CREATE OR REPLACE VIEW', name, tier: tier ?? 'normal' }] };
   }
 
-  // ③ Persistir la fila-vista, co-ubicada con su fuente (hereda workspace/schema/project).
-  const { error: insErr } = await supabaseAdmin
-    .from('datasets')
-    .insert({
-      workspace_id: homeDs.workspace_id,
-      created_by: userId,
-      project_id: homeDs.project_id,
-      file_id: null,
-      service: 'view',
-      content_type: 'view',
+  // ③ Persistir la fila-vista POR LA PUERTA de Index, co-ubicada con su fuente
+  //    (hereda workspace/schema/project).
+  //
+  //    I·2b — esta vista nacía por `supabase.insert()` directo y **con la
+  //    gobernanza vacía**: `file_id NULL` y nadie escribiendo `datasets.metadata`,
+  //    así que era un objeto del Warehouse literalmente sin registro en Index.
+  //    `gold_order_risk_episodes` (2026-07-11) es una de ésas.
+  //
+  //    I·3c — y la procedencia estaba a mano todo el rato: `refs` son las tablas
+  //    que la vista referencia, ya resueltas contra el catálogo unas líneas más
+  //    arriba para validarlas. Una vista es la derivación más literal que existe.
+  const sourceIds = refs
+    .map((r) => resolveCatalogRef(catalog, r)?.id)
+    .filter((id): id is string => typeof id === 'string');
+  const provenance = await mergeUpstreamProvenance(sourceIds.map((datasetId) => ({ datasetId })));
+
+  const pool = getRuntimePool();
+  const client = await pool.connect();
+  try {
+    await createDatasetArtifact(client, {
+      workspaceId: homeDs.workspace_id,
+      projectId: homeDs.project_id,
+      createdBy: userId,
+      parentId: null,
+      satellite: false,
       name,
-      display_name: name,
-      view_definition: body,
+      service: 'view',
+      contentType: 'view',
+      viewDefinition: body,
       schema: [],
-      column_count: 0,
+      schemaId: homeDs.schema_id ?? null,
       tier,
-      ...(homeDs.schema_id ? { schema_id: homeDs.schema_id } : {}),
+      metadata: {
+        service: 'view',
+        ...(provenance ? { provenance } : {}),
+      },
     });
-  if (insErr) return { success: false, error: insErr.message };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : String(err) };
+  } finally {
+    client.release();
+  }
   return { success: true, data: [{ action: 'CREATE VIEW', name, tier: tier ?? 'normal' }] };
 }
 

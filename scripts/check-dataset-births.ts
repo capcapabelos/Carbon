@@ -81,19 +81,14 @@ const ALLOWED: Record<string, { births: number; fase: string; why: string }> = {
   //    `datasets.metadata` — el primer uso real del carrier canónico. ──
 
   // ── I·2b · los nacimientos por supabase directo. Se migran de uno en uno. ──
+  // Grupo B (los tres SIN satélite) ✅ RETIRADO — pasan por la puerta con
+  // `satellite: false`, así que además estrenan carrier en `datasets.metadata`.
   'app/api/datasets/route.ts': {
-    births: 2, fase: 'I·2b',
-    why: 'creación Warehouse-native (`file_id: null`) + creación satelitada.',
+    births: 1, fase: 'I·2b · grupo A',
+    why: 'la creación SATELITADA (legacy Files path). La Warehouse-native ya pasa por la puerta.',
   },
-  'app/api/datasets/ingest/route.ts': { births: 1, fase: 'I·2b', why: 'ingest API.' },
-  'app/api/datasets/parse/route.ts': { births: 1, fase: 'I·2b', why: 'parse de fichero.' },
-  'app/api/notebooks/[id]/datasets/upload/route.ts': {
-    births: 1, fase: 'I·2b', why: 'subida desde notebook — `file_id: null`.',
-  },
-  'app/api/sql-editor/execute/route.ts': {
-    births: 1, fase: 'I·2b',
-    why: '`CREATE VIEW` — `file_id: null` y metadata VACÍA, pese a que sus fuentes están en su propio `view_definition`. Es el caso de I·3c.',
-  },
+  'app/api/datasets/ingest/route.ts': { births: 1, fase: 'I·2b · grupo A', why: 'ingest API.' },
+  'app/api/datasets/parse/route.ts': { births: 1, fase: 'I·2b · grupo A', why: 'parse de fichero.' },
   'lib/projects/fileBackedDatasetUpload.ts': {
     births: 2, fase: 'I·2b', why: 'media sets y unstructured datasets — `fileRecord?.id ?? null`.',
   },

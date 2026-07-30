@@ -40,6 +40,9 @@ import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 import { loadItemForConsumption } from '@/lib/compute/junction';
 import { RESERVED_ROW_INDEX, RESERVED_ROW_ID, RESERVED_CREATED_AT } from '@/lib/types/iceberg-types';
 import { datasetCoordinate, qualifiedName } from '@/lib/warehouse/qualified-name';
+import { getRuntimePool } from '@/lib/pipelines/runtime';
+import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
+import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
 
 // ============================================================================
 // CONFIG
@@ -381,28 +384,43 @@ async function handlePOST(request: NextRequest) {
         return NextResponse.json({ error: 'no_project', message: 'No project available to anchor the dataset.' }, { status: 400 });
       }
 
-      const { data: dataset, error: dsErr } = await supabaseAdmin
-        .from('datasets')
-        .insert({
-          workspace_id: workspaceId,
-          created_by: userId,
-          project_id: resolvedProjectId,
-          file_id: null,
-          credential_id: credentialId || null,
-          service: svc,
-          name,
-          display_name: displayName || name,
-          schema: schema || [],
-          column_count: schema?.length || 0,
-          // Chosen Warehouse coordinate (omit → trigger fills main.default).
-          ...(schemaId ? { schema_id: schemaId } : {}),
-        })
-        .select()
-        .single();
-
-      if (dsErr) {
-        return NextResponse.json({ error: dsErr.message }, { status: 500 });
+      // I·2b — el nacimiento Warehouse-native va POR LA PUERTA de Index. Nacía sin
+      // satélite y sin carrier: un objeto del Warehouse sin registro de gobernanza.
+      let createdId: string;
+      try {
+        const pool = getRuntimePool();
+        const client = await pool.connect();
+        try {
+          const created = await createDatasetArtifact(client, {
+            workspaceId,
+            projectId: resolvedProjectId,
+            createdBy: userId,
+            parentId: null,
+            satellite: false,
+            name,
+            displayName: displayName || name,
+            service: svc,
+            credentialId: credentialId || null,
+            schema: (schema || []) as SchemaColumn[],
+            // Coordenada elegida; null → el trigger `datasets_derive_schema`.
+            schemaId: schemaId ?? null,
+            metadata: { service: svc, origin: 'warehouse_native_create' },
+          });
+          createdId = created.datasetId;
+        } finally {
+          client.release();
+        }
+      } catch (err) {
+        return NextResponse.json(
+          { error: err instanceof Error ? err.message : String(err) },
+          { status: 500 },
+        );
       }
+
+      // La respuesta sigue devolviendo la fila entera: la puerta devuelve el id, no
+      // la fila, porque su contrato es CREAR — no ser un ORM.
+      const { data: dataset } = await supabaseAdmin
+        .from('datasets').select().eq('id', createdId).single();
       return NextResponse.json({ dataset, file: null }, { status: 201 });
     }
 
