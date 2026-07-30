@@ -50,8 +50,8 @@ No es un obstáculo: es un requisito que la forma del namespace opaco tiene que 
 | **N·-1** ratchets en CI | ✅ **hecho** (`7ff8903` + `1646bba`) — `.github/workflows/ci.yml`, verde |
 | **N·0** un solo resolvedor | ✅ **hecho** (`7dd8035`) — 8 sitios migrados, 11 suelos → 4, ratchet propio |
 | **N·1** romper el espejo | ✅ **CERRADO** (`0ac5a17` + `7b4818c`) — **gate 6/6 VERDE en vivo**: se renombró un schema y la lectura siguió funcionando · **inerte por defecto** |
-| **N·2a** verificar CloudEvents | 🔓 **lista para arrancar** — es operación, no código |
-| **N·2b/c** sombra y flip | ⛔ depende de N·2a |
+| **N·2a** verificar CloudEvents | ✅ **MEDIDO** — y el resultado **reordena N·2**: ver §4.1 |
+| **N·2b/c** sombra y flip | 🔓 abierta, pero por **PULL**, no por push (§4.1) |
 
 **Lo que midió el gate de N·1 en vivo (2026-07-30), y no estaba en el plan:**
 - **`datasets.created_by` y `datasets.project_id` son NOT NULL en la BD viva.** Lo segundo **confirma empíricamente** lo que declaró `20261249`: *project & files* es portante, no legacy. Estaba refutado leyendo migraciones; ahora está medido.
@@ -149,7 +149,27 @@ Todo lo que sigue se apoya en que la superficie no crezca mientras se retira. Ho
 
 Es la fase de mejor ratio del plan y la que puede **invalidar el resto**. Por eso su primera mitad es medir, no construir.
 
-### 4.1 · Verificar la premisa *(antes de escribir código)*
+### 4.1 · Verificar la premisa — ✅ MEDIDO (2026-07-30). **El resultado reordena N·2.**
+
+> **Lo medido, y es un no cualificado:**
+>
+> · **Lakekeeper está vivo y sano** (`/health` 200, read_pool + write_pool ok, `maintenance_mode: off`), pero **todo lo demás exige auth** y la credencial del catálogo vive en Railway, no en local. No se puede leer su configuración desde aquí.
+> · **Los únicos sinks de CloudEvents son NATS y Kafka.** No hay sink HTTP ni webhook. Y los backends se movieron a crates aparte (`lakekeeper-events-nats`, `lakekeeper-events-kafka`), así que ni siquiera está garantizado que estén compilados en la imagen que corremos.
+> · **`LAKEKEEPER__LOG_CLOUDEVENTS=true` sólo escribe líneas de log.** No es un stream durable ni consumible: no da la garantía en la que se apoyaba el diseño.
+> · **No corremos ni NATS ni Kafka.** Consumir el stream exige **levantar un broker** — infraestructura nueva que el approach había valorado como «medio» sin saberlo.
+>
+> ⚠️ **Corrección al diseño:** [index-frontier.md](index-frontier.md) apoyaba N·2 en que *«el catálogo ya nos cuenta lo que pasa, exactly-once»*. Es cierto como capacidad del producto y **falso como capacidad disponible hoy**: hay emisor, no hay receptor, y ponerlo cuesta un servicio más.
+>
+> **PERO — y esto es lo que cambia el plan — la tesis NO dependía de CloudEvents tanto como el diseño daba a entender.** La propiedad portante es *«los hechos se DERIVAN, no se COPIAN»*. Un **poller** deriva igual de bien que un suscriptor: la diferencia es latencia y la capacidad de enterarse de cambios hechos por motores que no controlamos. **Los escritores dejan de reportar en los dos casos**, que es el 90 % del valor.
+>
+> **Plan revisado — pull primero, push después si la latencia lo pide:**
+> 1. **N·2b por PULL.** Reusar la maquinaria que YA existe (`ratify` + `attribution-client`) para proyectar. Coste real: **un endpoint** en ml-runner que devuelva el summary del snapshot ACTUAL de una tabla — hoy `/lakehouse/operation-status` exige un `operation_id` y `/verify` compara contra PG en vez de desacoplar.
+> 2. **Sombra igual**: comparar lo derivado contra lo que los escritores reportaron, sin corregir nada, y medir la deriva.
+> 3. **NATS sólo si hace falta.** Es la optimización de push sobre pull, y se puede decidir con datos de latencia en vez de por fe. Es el sink más barato (un binario pequeño).
+>
+> **El criterio de parada escrito no se disparó** — decía «si el stream pierde o duplica, repliégate al plan W». Lo que pasó es distinto y mejor: el stream no es alcanzable sin infra nueva, y hay un camino que **no la necesita** y reusa lo construido.
+
+### El planteamiento original
 
 Lakekeeper emite CloudEvents en cada cambio de tabla, con manejador de auditoría exactly-once desde 0.12.0; corremos 0.13.0. **Pero es una capacidad documentada del producto, no una medición de nuestro despliegue** — un barrido del repo por `CloudEvent` da cero.
 
