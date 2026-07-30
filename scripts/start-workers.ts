@@ -160,6 +160,10 @@ import {
   startRatifyScheduler,
   stopRatifyScheduler,
 } from '../lib/workers/lakehouse/ratify-scheduler';
+import {
+  startReconcileScheduler,
+  stopReconcileScheduler,
+} from '../lib/workers/lakehouse/reconcile-scheduler';
 
 // ============================================================================
 // DATASPACE SYNC (Fase 3) — avanza dataspace_transfers vía la Management API EDC
@@ -316,6 +320,15 @@ const CONFIG = {
   ENABLE_LAKEHOUSE_RATIFY: process.env.ENABLE_LAKEHOUSE_RATIFY === 'true',
   LAKEHOUSE_RATIFY_CRON: process.env.LAKEHOUSE_RATIFY_CRON || '*/5 * * * *',
   LAKEHOUSE_RATIFY_APPLY: process.env.LAKEHOUSE_RATIFY_APPLY === 'true',
+
+  // N·2c · reconciliar `datasets.row_count` contra el catálogo — OPT-IN. Es lo que
+  // convierte la columna de COPIA (que 28 escritores deben acordarse de estampar)
+  // en PROYECCIÓN del catálogo. Cada hora, no cada 5 min: `row_count` no es un
+  // dato de latencia y nada se rompe porque tarde en converger. DRY-RUN por
+  // defecto; línea base medida = CERO deriva en 15/15.
+  ENABLE_LAKEHOUSE_RECONCILE: process.env.ENABLE_LAKEHOUSE_RECONCILE === 'true',
+  LAKEHOUSE_RECONCILE_CRON: process.env.LAKEHOUSE_RECONCILE_CRON || '0 * * * *',
+  LAKEHOUSE_RECONCILE_APPLY: process.env.LAKEHOUSE_RECONCILE_APPLY === 'true',
 
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
@@ -625,6 +638,17 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── N·2c · RECONCILIAR row_count (copia → proyección) ──
+    if (CONFIG.ENABLE_LAKEHOUSE_RECONCILE) {
+      console.log('\n📐 Starting row_count Reconciler...');
+      try {
+        startReconcileScheduler(CONFIG.LAKEHOUSE_RECONCILE_CRON, CONFIG.LAKEHOUSE_RECONCILE_APPLY);
+        workerLogger.info({ apply: CONFIG.LAKEHOUSE_RECONCILE_APPLY }, 'row_count Reconciler started');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start row_count Reconciler');
+      }
+    }
+
     // ── SYSTEM WORKERS ──
     console.log('\n⚙️  Starting System Workers...');
     workers.push(createBusinessProfileWorker());
@@ -802,6 +826,13 @@ async function shutdown(): Promise<void> {
       workerLogger.info('Shutting down JOP Ratify Reconciler...');
       stopRatifyScheduler();
       workerLogger.info('JOP Ratify Reconciler stopped');
+    }
+
+    // N·2c · Reconciliador de row_count
+    if (CONFIG.ENABLE_LAKEHOUSE_RECONCILE) {
+      workerLogger.info('Shutting down row_count Reconciler...');
+      stopReconcileScheduler();
+      workerLogger.info('row_count Reconciler stopped');
     }
 
     // Digital Twin Worker (v8.0)
