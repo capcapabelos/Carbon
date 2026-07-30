@@ -56,6 +56,13 @@ jobs:
       - name: Ratchet · resolución de namespace
         run: npm run check:namespace-resolution
 
+      # G·0 de index-i2-i3-approach.md. Vigila el NACIMIENTO de objetos del
+      # Warehouse: 14 ocurren hoy fuera de la puerta de Index y I·2 los retira.
+      # Verificado que caza (regresión inyectada por las dos vías: fichero nuevo
+      # y conteo al alza) y que no cuenta prosa.
+      - name: Ratchet · nacimientos de dataset
+        run: npm run check:dataset-births
+
       # ── Las suites que hoy están verdes. Cubren la puerta (Junction), el
       #    Warehouse y los pipelines: donde vive el trabajo de esta línea.
       - name: Tests · compute + warehouse + pipelines

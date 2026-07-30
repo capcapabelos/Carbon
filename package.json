@@ -52,6 +52,7 @@
     "check:iceberg-freshness": "dotenv -e .env.local -- tsx scripts/check-iceberg-freshness.ts",
     "check:dataset-rows-seam": "tsx scripts/check-dataset-rows-seam.ts",
     "check:namespace-resolution": "tsx scripts/check-namespace-resolution.ts",
+    "check:dataset-births": "tsx scripts/check-dataset-births.ts",
     "lakehouse:canary": "dotenv -e .env.local -- tsx scripts/lakehouse-canary.ts",
     "lakehouse:flags": "dotenv -e .env.local -- tsx scripts/lakehouse-flags.ts",
     "lakehouse:write-flags": "dotenv -e .env.local -- tsx scripts/lakehouse-write-flags.ts",
