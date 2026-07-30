@@ -72,17 +72,13 @@ const ALLOWED: Record<string, { births: number; fase: string; why: string }> = {
     why: '`createDatasetArtifact` — el chokepoint declarado. I·2b lo promueve a `createGovernedObject`.',
   },
 
-  // ── I·2a · los cinco cuerpos DUPLICADOS. Pasan a llamar al chokepoint. ──
-  'lib/pipelines/transformPaths.ts': {
-    births: 3, fase: 'I·2a',
-    why: 'transform (:555), join (:983) y split (:1637) copian el cuerpo del chokepoint. ⚠️ NINGUNO propaga el `tier` ni estampa `schema_id`.',
-  },
-  'lib/pipelines/runtime.ts': {
-    births: 1, fase: 'I·2a',
-    why: 'transform legacy — copia del cuerpo, sin procedencia, sin tier, sin schema_id.',
-  },
+  // ── I·2a.1 · ✅ RETIRADOS (`transformPaths` ×3 y `runtime` ×1 llaman ya al
+  //    chokepoint). No se bajó su conteo: las entradas DESAPARECIERON, que es la
+  //    única forma en que un trinquete demuestra que la superficie se cerró. ──
+
+  // ── I·2a.2 · el que exige ampliar la firma (nacimiento SIN satélite). ──
   'lib/workers/pipelines/checkpoint-ephemeral.ts': {
-    births: 1, fase: 'I·2a',
+    births: 1, fase: 'I·2a.2',
     why: 'checkpoint efímero. Nace con `file_id NULL` — es el caso que obliga a admitir el nacimiento SIN satélite en la firma.',
   },
 

@@ -37,6 +37,8 @@ import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 import { lockDatasetForWrite, lockDatasetsForWrite } from './dataset-build-lock';
 import { writeOutputToTrident } from './native-output-write';
 import { mergeUpstreamProvenance } from '@/lib/compute/junction';
+import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
+import { inheritedTier, tierOrNull, type DatasetTier } from '@/lib/datasets/tier';
 import type { ReadMode } from './readMode';
 import { planArtifactBuild, watermarkLowerBound, windowAllowsDelta, nativeWritesInWindowSql } from './incremental';
 import type { WidgetState } from './transformSpecs';
@@ -108,7 +110,23 @@ interface SourceDatasetRow {
   project_id: string;
   file_id: string;
   schema: SchemaColumn[] | null;
+  /** El tier del medallón del source. Se lee porque el output lo HEREDA: derivar
+   *  limpia o transforma, no cambia la capa. No se leía, y por eso dos transform
+   *  paths de `bronze_clientes` viven en producción con `tier=null`. */
+  tier: DatasetTier | null;
 }
+
+/**
+ * Las columnas de `SourceDatasetRow`, en un solo sitio.
+ *
+ * `client.query<SourceDatasetRow>(…)` es un CAST, no una comprobación: si un
+ * `SELECT` deja de pedir una columna, TypeScript no se entera y el campo llega
+ * `undefined`. Con `tier` eso es especialmente traicionero — `tierOrNull(undefined)`
+ * devuelve `null`, que es un valor **legítimo** (= sin capa), así que la regresión
+ * no daría error: reaparecería el mismo fallo silencioso que I·2a acaba de arreglar.
+ * Con la lista aquí, quitar una columna exige tocar el sitio que está pegado al tipo.
+ */
+const SOURCE_DATASET_COLUMNS = 'id, workspace_id, project_id, file_id, schema, tier';
 
 export interface ApplyTransformPathInput {
   workspaceId: string;
@@ -201,7 +219,7 @@ export async function applyTransformPath(
       //    project JSONB → typed columns) and project_id (used when
       //    creating the output dataset on first Apply).
       const dsRes = await client.query<SourceDatasetRow>(
-        `SELECT id, workspace_id, project_id, file_id, schema
+        `SELECT ${SOURCE_DATASET_COLUMNS}
            FROM datasets
           WHERE id = $1`,
         [tp.source_dataset_id],
@@ -529,45 +547,27 @@ async function createTransformOutputDataset(
   // Fase D — la procedencia del source se propaga al output derivado (no se evapora).
   const provenance = await mergeUpstreamProvenance([{ datasetId: tp.source_dataset_id }]);
 
-  const newFileRes = await client.query<{ id: string }>(
-    `INSERT INTO project_files
-       (project_id, workspace_id, created_by, parent_id, name, type, source_id, metadata)
-     VALUES ($1, $2, $3, $4, $5, 'dataset', '', $6)
-     RETURNING id`,
-    [
-      sourceDataset.project_id,
-      tp.workspace_id,
-      appliedBy,
-      sourceParent,
-      outputName,
-      JSON.stringify({
-        intermediate: true,
-        service: 'transform_path',
-        transform_path_id: tp.id,
-        source_dataset_id: tp.source_dataset_id,
-        ...(provenance ? { provenance } : {}),
-      }),
-    ],
-  );
-  const newFileId = newFileRes.rows[0].id;
-
-  const newDsRes = await client.query<{ id: string }>(
-    `INSERT INTO datasets
-       (workspace_id, created_by, project_id, file_id, service,
-        name, display_name, schema, column_count)
-     VALUES ($1, $2, $3, $4, 'transform_path', $5, $5, $6, $7)
-     RETURNING id`,
-    [
-      tp.workspace_id,
-      appliedBy,
-      sourceDataset.project_id,
-      newFileId,
-      outputName,
-      JSON.stringify(seedSchema),
-      seedSchema.length,
-    ],
-  );
-  return newDsRes.rows[0].id;
+  // I·2a — por la PUERTA. Esto era una copia del cuerpo de `createDatasetArtifact`,
+  // y la copia había envejecido: no estampaba el `tier`, así que un transform sobre
+  // una tabla `bronze_` producía un output sin capa. Medido: 2 filas así en prod.
+  const { datasetId } = await createDatasetArtifact(client, {
+    workspaceId: tp.workspace_id,
+    projectId: sourceDataset.project_id,
+    createdBy: appliedBy,
+    parentId: sourceParent,
+    name: outputName,
+    service: 'transform_path',
+    metadata: {
+      intermediate: true,
+      service: 'transform_path',
+      transform_path_id: tp.id,
+      source_dataset_id: tp.source_dataset_id,
+      ...(provenance ? { provenance } : {}),
+    },
+    schema: seedSchema,
+    tier: inheritedTier([tierOrNull(sourceDataset.tier)]),
+  });
+  return datasetId;
 }
 
 
@@ -670,7 +670,7 @@ export async function applyJoinPath(
       // 2. Load both source datasets in a single query. Their schemas
       //    drive both the source CTEs and the join compile gate.
       const dsRes = await client.query<SourceDatasetRow>(
-        `SELECT id, workspace_id, project_id, file_id, schema
+        `SELECT ${SOURCE_DATASET_COLUMNS}
            FROM datasets
           WHERE id = ANY($1::uuid[])`,
         [[tp.source_dataset_id, tp.source_dataset_right]],
@@ -690,7 +690,7 @@ export async function applyJoinPath(
       let outputDatasetId = tp.output_dataset_id;
       if (!outputDatasetId) {
         outputDatasetId = await createJoinOutputDataset(
-          client, tp, leftDs, spec, [], appliedBy,
+          client, tp, leftDs, rightDs, spec, [], appliedBy,
         );
         await client.query(
           `UPDATE transform_paths SET output_dataset_id = $1 WHERE id = $2`,
@@ -937,6 +937,11 @@ async function createJoinOutputDataset(
   client: PoolClient,
   tp: JoinTransformPathRow,
   leftDs: SourceDatasetRow,
+  /** I·2a — el lado DERECHO. Hacía falta y no llegaba: la procedencia ya se
+   *  fusionaba de los dos lados (con los ids de `tp`), pero el `tier` se hereda del
+   *  ROW, y sólo entraba el izquierdo. La asimetría era el drift en estado puro:
+   *  la procedencia se actualizó a dos fuentes y la firma se quedó en una. */
+  rightDs: SourceDatasetRow | undefined,
   spec: JoinSpec,
   seedSchema: SchemaColumn[],
   appliedBy: string,
@@ -955,47 +960,29 @@ async function createJoinOutputDataset(
     ...(tp.source_dataset_right ? [{ datasetId: tp.source_dataset_right }] : []),
   ]);
 
-  const newFileRes = await client.query<{ id: string }>(
-    `INSERT INTO project_files
-       (project_id, workspace_id, created_by, parent_id, name, type, source_id, metadata)
-     VALUES ($1, $2, $3, $4, $5, 'dataset', '', $6)
-     RETURNING id`,
-    [
-      leftDs.project_id,
-      tp.workspace_id,
-      appliedBy,
-      sourceParent,
-      outputName,
-      JSON.stringify({
-        intermediate: true,
-        service: 'transform_path',
-        transform_path_id: tp.id,
-        source_dataset_id: tp.source_dataset_id,
-        source_dataset_right: tp.source_dataset_right,
-        join_type: spec.joinType,
-        ...(provenance ? { provenance } : {}),
-      }),
-    ],
-  );
-  const newFileId = newFileRes.rows[0].id;
-
-  const newDsRes = await client.query<{ id: string }>(
-    `INSERT INTO datasets
-       (workspace_id, created_by, project_id, file_id, service,
-        name, display_name, schema, column_count)
-     VALUES ($1, $2, $3, $4, 'transform_path', $5, $5, $6, $7)
-     RETURNING id`,
-    [
-      tp.workspace_id,
-      appliedBy,
-      leftDs.project_id,
-      newFileId,
-      outputName,
-      JSON.stringify(seedSchema),
-      seedSchema.length,
-    ],
-  );
-  return newDsRes.rows[0].id;
+  // I·2a — por la PUERTA. El tier del join es el MÁS ALTO de los dos lados
+  // (`inheritedTier` toma el máximo del rank): unir bronze con gold no degrada el
+  // resultado a bronze, y unir dos untiered no inventa capa.
+  const { datasetId } = await createDatasetArtifact(client, {
+    workspaceId: tp.workspace_id,
+    projectId: leftDs.project_id,
+    createdBy: appliedBy,
+    parentId: sourceParent,
+    name: outputName,
+    service: 'transform_path',
+    metadata: {
+      intermediate: true,
+      service: 'transform_path',
+      transform_path_id: tp.id,
+      source_dataset_id: tp.source_dataset_id,
+      source_dataset_right: tp.source_dataset_right,
+      join_type: spec.joinType,
+      ...(provenance ? { provenance } : {}),
+    },
+    schema: seedSchema,
+    tier: inheritedTier([tierOrNull(leftDs.tier), tierOrNull(rightDs?.tier)]),
+  });
+  return datasetId;
 }
 
 
@@ -1260,7 +1247,7 @@ export async function applySplitPath(
       // 4. Load source dataset (schema may be empty — that's an
       //    authoring error surfaced below, not a hard throw).
       const dsRes = await client.query<SourceDatasetRow>(
-        `SELECT id, workspace_id, project_id, file_id, schema
+        `SELECT ${SOURCE_DATASET_COLUMNS}
            FROM datasets
           WHERE id = $1`,
         [sourceDatasetId],
@@ -1611,43 +1598,28 @@ async function resolveSplitOutputDataset(
   // name verbatim.
   const datasetName = branchRow.name;
 
-  const newFileRes = await client.query<{ id: string }>(
-    `INSERT INTO project_files
-       (project_id, workspace_id, created_by, parent_id, name, type, source_id, metadata)
-     VALUES ($1, $2, $3, $4, $5, 'dataset', '', $6)
-     RETURNING id`,
-    [
-      sourceDataset.project_id,
-      branchRow.workspace_id,
-      appliedBy,
-      sourceParent,
-      datasetName,
-      JSON.stringify({
-        intermediate: true,
-        service: 'transform_path',
-        transform_path_id: branchRow.id,
-        source_dataset_id: sourceDataset.id,
-        split_branch: branch,
-      }),
-    ],
-  );
-  const newFileId = newFileRes.rows[0].id;
+  // I·2a — por la PUERTA, y de paso el split deja de tirar dos cosas que sus
+  // hermanos sí conservan: la procedencia del source y su tier. Un split es una
+  // derivación como el transform y el join; que no lo pareciera era el drift.
+  const provenance = await mergeUpstreamProvenance([{ datasetId: sourceDataset.id }]);
 
-  const newDsRes = await client.query<{ id: string }>(
-    `INSERT INTO datasets
-       (workspace_id, created_by, project_id, file_id, service,
-        name, display_name, schema, column_count)
-     VALUES ($1, $2, $3, $4, 'transform_path', $5, $5, $6, $7)
-     RETURNING id`,
-    [
-      branchRow.workspace_id,
-      appliedBy,
-      sourceDataset.project_id,
-      newFileId,
-      datasetName,
-      JSON.stringify(outputSchema),
-      outputSchema.length,
-    ],
-  );
-  return newDsRes.rows[0].id;
+  const { datasetId } = await createDatasetArtifact(client, {
+    workspaceId: branchRow.workspace_id,
+    projectId: sourceDataset.project_id,
+    createdBy: appliedBy,
+    parentId: sourceParent,
+    name: datasetName,
+    service: 'transform_path',
+    metadata: {
+      intermediate: true,
+      service: 'transform_path',
+      transform_path_id: branchRow.id,
+      source_dataset_id: sourceDataset.id,
+      split_branch: branch,
+      ...(provenance ? { provenance } : {}),
+    },
+    schema: outputSchema,
+    tier: inheritedTier([tierOrNull(sourceDataset.tier)]),
+  });
+  return datasetId;
 }

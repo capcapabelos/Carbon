@@ -23,6 +23,9 @@ import { buildSourceCTE, combineSourceWithChain } from './sourceCte';
 import { resolvePipelineSource } from './source-resolver';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 import { probeCapabilities, type RuntimeCapabilities } from './capabilities';
+import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
+import { mergeUpstreamProvenance } from '@/lib/compute/junction';
+import { inheritedTier, tierOrNull, type DatasetTier } from '@/lib/datasets/tier';
 import type { ProblemReport } from './problems';
 import type { WidgetState } from './transformSpecs';
 
@@ -204,6 +207,8 @@ interface InputDatasetRow {
   file_id: string;
   schema: SchemaColumn[] | null;
   name: string;
+  /** I·2a — el tier del medallón del input, que el output HEREDA. No se leía. */
+  tier: DatasetTier | null;
 }
 
 interface InputFileRow {
@@ -310,7 +315,7 @@ export async function runTransformStack(input: RunInput): Promise<RunResult> {
 
     // 1. Load input dataset + verify it belongs to the workspace.
     const dsRes = await client.query<InputDatasetRow>(
-      `SELECT id, workspace_id, project_id, file_id, schema, name
+      `SELECT id, workspace_id, project_id, file_id, schema, name, tier
          FROM datasets
         WHERE id = $1`,
       [inputDatasetId],
@@ -355,44 +360,26 @@ export async function runTransformStack(input: RunInput): Promise<RunResult> {
     const inputFile = fileRes.rows[0];
     if (!inputFile) throw new Error('Input dataset is missing its file_id row');
 
-    // 4. Insert project_file for the new derived dataset.
-    const newFileRes = await client.query<{ id: string }>(
-      `INSERT INTO project_files
-         (project_id, workspace_id, created_by, parent_id, name, type, source_id, metadata)
-       VALUES ($1, $2, $3, $4, $5, 'dataset', '', $6)
-       RETURNING id`,
-      [
-        inputDataset.project_id,
-        workspaceId,
-        createdBy,
-        inputFile.parent_id,
-        trimmedName,
-        JSON.stringify({
-          service: 'transform',
-          source_dataset_id: inputDatasetId,
-        }),
-      ],
-    );
-    const newFileId = newFileRes.rows[0].id;
+    // 4-5. I·2a — el satélite y la fila de `datasets` por la PUERTA. Esto era la
+    // cuarta copia del cuerpo de `createDatasetArtifact`, y como las otras tres
+    // había envejecido: sin tier heredado y sin procedencia.
+    const provenance = await mergeUpstreamProvenance([{ datasetId: inputDatasetId }]);
 
-    // 5. Insert dataset row with the compiled output schema.
-    const newDsRes = await client.query<{ id: string }>(
-      `INSERT INTO datasets
-         (workspace_id, created_by, project_id, file_id, service,
-          name, display_name, schema, column_count)
-       VALUES ($1, $2, $3, $4, 'transform', $5, $5, $6, $7)
-       RETURNING id`,
-      [
-        workspaceId,
-        createdBy,
-        inputDataset.project_id,
-        newFileId,
-        trimmedName,
-        JSON.stringify(compiled.outputSchema),
-        compiled.outputSchema.length,
-      ],
-    );
-    const newDatasetId = newDsRes.rows[0].id;
+    const { datasetId: newDatasetId, fileId: newFileId } = await createDatasetArtifact(client, {
+      workspaceId,
+      projectId: inputDataset.project_id,
+      createdBy,
+      parentId: inputFile.parent_id,
+      name: trimmedName,
+      service: 'transform',
+      metadata: {
+        service: 'transform',
+        source_dataset_id: inputDatasetId,
+        ...(provenance ? { provenance } : {}),
+      },
+      schema: compiled.outputSchema,
+      tier: inheritedTier([tierOrNull(inputDataset.tier)]),
+    });
 
     // 6. Build + execute the materializing INSERT. The leading
     //    `__source__` CTE projects the input JSONB back into typed
