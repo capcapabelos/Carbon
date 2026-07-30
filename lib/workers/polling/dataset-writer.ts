@@ -55,6 +55,7 @@
 
 import supabaseAdmin from '@/lib/db/client';
 import { workerDb } from '@/lib/db/worker-pool';
+import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
 import { workerLogger } from '@/lib/logger';
 import { from as copyFrom } from 'pg-copy-streams';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
@@ -1352,6 +1353,110 @@ export class DatasetWriter {
    * the Warehouse, not in Files. Returns + caches its meta. Shared by the
    * lookup-hit path and the UNIQUE-conflict refetch path.
    */
+  /**
+   * I·2b · el nacimiento del polling POR LA PUERTA de Index.
+   *
+   * Gemelo exacto del camino legacy — mismo satélite, mismas columnas, misma
+   * recuperación de carrera— salvo en lo único que cambia: satélite y fila van en
+   * UNA transacción, así que un fallo entre los dos ya no deja basura.
+   *
+   * La carrera de coordenada se conserva ENTERA y es lo más delicado del método:
+   * el índice parcial `idx_datasets_source_coordinate` rechaza un
+   * `(workspace, schema_id, name)` duplicado con `23505`, y la respuesta correcta
+   * no es fallar la sincronización sino ADOPTAR al ganador. Con `pg` el código de
+   * error viaja en `err.code` igual que venía en el de supabase.
+   */
+  private async createViaIndexDoor(args: {
+    workspaceId: string;
+    datasetName: string;
+    displayName: string | undefined;
+    fileType: string;
+    contentType: 'table' | 'page' | 'file';
+    targetSchemaId: string | null;
+    seedCols: any[];
+    foreignKeys: any[] | undefined;
+    satelliteCarrier: Record<string, unknown>;
+  }): Promise<DatasetMeta> {
+    const {
+      workspaceId, datasetName, displayName, fileType, contentType,
+      targetSchemaId, seedCols, foreignKeys, satelliteCarrier,
+    } = args;
+
+    let created: { datasetId: string; fileId: string | null };
+    try {
+      created = await workerDb.withClient(async (client) => {
+        await client.query('BEGIN');
+        try {
+          const res = await createDatasetArtifact(client, {
+            workspaceId,
+            projectId: this.projectId!,
+            createdBy: this.userId,
+            parentId: this.folderId || null,
+            // El satélite se llama como el display; la fila de `datasets`, como el
+            // dataset. La puerta usa `name` para las dos, así que el satélite
+            // necesita el suyo — es la única asimetría real de este sitio.
+            name: displayName || datasetName,
+            satelliteType: fileType,
+            satelliteSourceId: this.credentialId || '',
+            metadata: satelliteCarrier,
+            displayName: displayName || datasetName,
+            service: this.serviceType,
+            credentialId: this.credentialId,
+            syncFileId: this.syncFileId,
+            contentType,
+            storageBackend: 'postgres',
+            schema: seedCols,
+            schemaId: targetSchemaId,
+            foreignKeys,
+          });
+          await client.query('COMMIT');
+          return res;
+        } catch (err) {
+          await client.query('ROLLBACK').catch(() => { /* best-effort */ });
+          throw err;
+        }
+      });
+    } catch (err: any) {
+      // Carrera de coordenada: otro escritor creó el mismo (workspace, schema_id,
+      // name) entre nuestro lookup y el INSERT. El ROLLBACK ya se llevó el
+      // satélite, así que aquí no queda nada que limpiar a mano.
+      if (err?.code === '23505') {
+        let refetch = supabaseAdmin.from('datasets')
+          .select('id, file_id, project_id, storage_backend, sync_file_id')
+          .eq('workspace_id', workspaceId)
+          .eq('name', datasetName);
+        refetch = targetSchemaId
+          ? refetch.eq('schema_id', targetSchemaId)
+          : refetch.is('schema_id', null);
+        const { data: winnerRows } = await refetch
+          .order('updated_at', { ascending: false })
+          .limit(1);
+        const winner = (winnerRows && winnerRows[0]) || null;
+        if (winner) {
+          workerLogger.info(
+            { datasetName, winnerId: winner.id, syncFileId: this.syncFileId },
+            `🤝 [DatasetWriter] Coordinate race — adopting concurrently-created ${datasetName}`,
+          );
+          return this.adoptCoordinate(winner, datasetName, contentType, fileType);
+        }
+      }
+      throw new Error(`Dataset creation failed: ${err?.message ?? String(err)}`);
+    }
+
+    const meta: DatasetMeta = {
+      id: created.datasetId,
+      fileId: created.fileId as string,
+      projectId: this.projectId!,
+      storageBackend: 'postgres',
+    };
+    this.datasetCache.set(datasetName, meta);
+    workerLogger.info(
+      { datasetName, datasetId: meta.id, syncFileId: this.syncFileId, via: 'index-door' },
+      `🆕 [DatasetWriter] Created (puerta de Index): ${datasetName}`,
+    );
+    return meta;
+  }
+
   private async adoptCoordinate(
     existing: { id: string; file_id: string | null; project_id: string | null; storage_backend: string | null },
     datasetName: string,
@@ -1446,6 +1551,36 @@ export class DatasetWriter {
       return this.adoptCoordinate(existing, datasetName, contentType, fileType);
     }
 
+    // El carrier del satélite. Único, se use la puerta o el camino legacy — así el
+    // canario compara dos escrituras de LO MISMO y cualquier diferencia que salga
+    // es de la puerta, no del payload.
+    const satelliteCarrier = {
+      service: this.serviceType,
+      credential_id: this.credentialId,
+      sync_file_id: this.syncFileId,
+      auto_created: true,
+      content_type: contentType,
+      dataset_name: datasetName,
+    };
+
+    // ── I·2b · grupo C — el sink del polling, POR LA PUERTA (tras el canario) ──
+    //
+    // Es el último nacimiento fuera de la puerta y el más caliente del plan: por
+    // aquí pasa cada sincronización. Por eso va detrás de una env-var y con las
+    // DOS rutas vivas — el canario no es una ceremonia, es que este camino puede
+    // romper sincronizaciones en producción y los ocho anteriores no.
+    //
+    // Lo que la puerta aporta aquí: satélite + fila en UNA transacción. Hoy son
+    // dos round-trips con compensación a mano (`delete project_files` si el
+    // segundo falla), que no cubre una caída del proceso entre los dos.
+    if (process.env.INDEX_BIRTH_DOOR_POLLING === 'true') {
+      return this.createViaIndexDoor({
+        workspaceId, datasetName, displayName, fileType, contentType,
+        targetSchemaId, seedCols: ensurePrimaryKey(columns), foreignKeys,
+        satelliteCarrier,
+      });
+    }
+
     // ── Create project_file ──
     const { data: file, error: fileErr } = await supabaseAdmin
       .from('project_files')
@@ -1457,14 +1592,7 @@ export class DatasetWriter {
         name: displayName || datasetName,
         type: fileType,
         source_id: this.credentialId || '',
-        metadata: {
-          service: this.serviceType,
-          credential_id: this.credentialId,
-          sync_file_id: this.syncFileId,
-          auto_created: true,
-          content_type: contentType,
-          dataset_name: datasetName,
-        },
+        metadata: satelliteCarrier,
       })
       .select('id')
       .single();

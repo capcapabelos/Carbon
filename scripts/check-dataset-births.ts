@@ -88,8 +88,13 @@ const ALLOWED: Record<string, { births: number; fase: string; why: string }> = {
   // unstructured datasets pasan por la puerta con su `satelliteType` propio.
 
   'lib/workers/polling/dataset-writer.ts': {
-    births: 1, fase: 'I·2b · grupo C',
-    why: 'el sink del polling — LO ÚLTIMO que queda. Corre en workers (que sí tienen `workerDb`), así que ni comparte el bloqueante que definió I·2b, y es el camino más caliente del plan: merece su propio diff con su propio canario.',
+    births: 1, fase: 'I·2b · grupo C · EN CANARIO',
+    why: 'el sink del polling. La ruta por la puerta YA ESTÁ ESCRITA y su paridad MEDIDA ' +
+      '(`scripts/dataspaces/i2b-polling-birth-parity.ts`: 0 diferencias en las dos tablas). ' +
+      'Este INSERT es el camino LEGACY, que sigue siendo el default hasta que ' +
+      '`INDEX_BIRTH_DOOR_POLLING=true` lleve un tiempo encendido en producción. ' +
+      'El trinquete NO baja a 0 a propósito: la superficie no está cerrada mientras el ' +
+      'camino viejo pueda ejecutarse. Borrar este bloque es el último paso de I·2b.',
   },
 };
 

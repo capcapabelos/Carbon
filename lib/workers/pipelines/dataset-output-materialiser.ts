@@ -747,6 +747,19 @@ export interface DatasetArtifactInput {
    *  lo que hace que el átomo sea una View y no una Table (Anillo 1 de
    *  `warehouse-index.md`). Por eso entra en la puerta y no en un UPDATE. */
   viewDefinition?: string | null;
+  /** La sincronización que produce este dataset. Es procedencia, no estadística:
+   *  dice de dónde VIENE el objeto, que es exactamente lo que el catálogo no
+   *  puede saber. */
+  syncFileId?: string | null;
+  /**
+   * Relaciones introspectadas del origen (JSON opaco).
+   *
+   * ⚠️ `undefined` y `[]` NO son lo mismo aquí, y el llamante que lo trajo lo
+   * documenta: `undefined` = «no se miró» → se omite y manda el DEFAULT
+   * `'[]'::jsonb`; `[]` = «se miró y no hay» → se estampa. La puerta respeta esa
+   * distinción porque los opcionales ausentes no entran en la sentencia.
+   */
+  foreignKeys?: unknown[];
 }
 
 // ── I·2b · LO QUE ESTA PUERTA NO ACEPTA, Y POR QUÉ ────────────────────────────
@@ -830,6 +843,8 @@ export async function createDatasetArtifact(
   optional('content_type', input.contentType);
   optional('storage_backend', input.storageBackend);
   optional('view_definition', input.viewDefinition);
+  optional('sync_file_id', input.syncFileId);
+  optional('foreign_keys', input.foreignKeys === undefined ? undefined : JSON.stringify(input.foreignKeys));
 
   const dsRes = await client.query<{ id: string }>(
     `INSERT INTO datasets

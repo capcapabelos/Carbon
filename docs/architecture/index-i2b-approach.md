@@ -67,7 +67,8 @@ Con supabase-js, satélite y `datasets` son **dos round-trips sin transacción**
 |---|---|---|
 | **B** ✅ | 9 → **6** ✅ | `npm run check:dataset-births`; las entradas de `notebooks` y `sql-editor` **desaparecieron**, `datasets/route.ts` bajó 2 → 1 |
 | **A** ✅ | 6 → **3** ✅ | idem |
-| **C** 2/3 | 3 → **1** ✅ | idem — queda `dataset-writer`; con 0 la allowlist se queda sólo con la puerta |
+| **C** 2/3 | 3 → **1** ✅ | idem |
+| **C** 3/3 · `dataset-writer` | **1** (a propósito) | la ruta por la puerta está escrita y su paridad MEDIDA; el trinquete no baja hasta que el camino legacy se borre |
 
 **La aserción que prueba que B sirvió:** un `CREATE VIEW` deja una fila con `datasets.metadata` poblada. Hoy la deja vacía. Re-medible con `scripts/dataspaces/i3-carrier-census.ts`, que hoy dice **0 de 101**.
 
@@ -110,6 +111,20 @@ Y un detalle pequeño que dice algo: la creación de un media set **no necesita 
 - **El rol acotado.** `getRuntimePool()` usa `node_transform_runtime`. Empíricamente basta (manual-table crea datasets así en prod), pero si una migración futura le quita `INSERT` sobre `datasets`, se rompen a la vez todos los sitios migrados. **Es una dependencia nueva para seis rutas que hoy no la tienen.**
 - **Un pool más en el camino de una request.** Las rutas de B hacen hoy un `INSERT` por PostgREST; pasarán a tomar una conexión del pool (`max: 4` por defecto). Para un nacimiento —operación rara, del camino de CONTROL— es exactamente donde [index-frontier.md](index-frontier.md) dice que Index **debe** estar. No es el camino caliente.
 - **RLS.** Las rutas validan con `requirePermission` / `supabaseRLS` **antes**; el pool escribe sin RLS. Es el patrón que `manual-table` ya usa: comprobar con el cliente RLS, escribir con el pool. **No se relaja ninguna comprobación — se conserva la que hay.**
+
+---
+
+### 2.4 · `dataset-writer` — el único con canario, y por qué
+
+Es el sink del polling: por aquí pasa **cada sincronización**. Un cambio de comportamiento aquí no se manifiesta como un error sino como datasets que nacen sutilmente distintos, y eso se descubre semanas después cuando algo aguas abajo no cuadra. Los ocho nacimientos anteriores no tenían esa propiedad.
+
+**Las dos rutas conviven** tras `INDEX_BIRTH_DOOR_POLLING` (por defecto **off**), y el trinquete **se queda en 1 a propósito**: la superficie no está cerrada mientras el camino viejo pueda ejecutarse. Borrar ese bloque es el último paso de I·2b, y va después de que el flag lleve tiempo encendido.
+
+**Lo que se conserva entero, y es lo más delicado del sitio:** la recuperación de carrera de coordenada. El índice parcial `idx_datasets_source_coordinate` rechaza un `(workspace, schema_id, name)` duplicado con `23505`, y la respuesta correcta no es fallar la sincronización sino **adoptar al ganador**. Con `pg` el código viaja en `err.code` igual que venía en el de supabase. Con la transacción, además, el `ROLLBACK` se lleva el satélite — así que la limpieza a mano que hacía el camino viejo deja de ser necesaria en vez de tener que replicarse.
+
+**El canario: `scripts/dataspaces/i2b-polling-birth-parity.ts`.** No razona la equivalencia — **escribe por las dos rutas y compara las filas columna a columna**, en `datasets` y en `project_files`, con la única excepción de ids y timestamps. Resultado: **0 diferencias en las dos tablas**.
+
+> ⚠️ **Y la primera corrida salió en ROJO, por culpa del propio canario.** El carrier real embebe `dataset_name`, y las dos filas necesitan nombres distintos (la coordenada es única), así que el comparador estaba comparando dos payloads diferentes. **El canario funcionó —cazó algo— y lo que cazó era suyo.** Queda escrito en el fichero: un comparador que compara payloads distintos no mide la puerta, mide su propio ruido.
 
 ---
 
