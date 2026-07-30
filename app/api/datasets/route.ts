@@ -429,47 +429,49 @@ async function handlePOST(request: NextRequest) {
       return NextResponse.json({ error: 'projectId, name required' }, { status: 400 });
     }
 
-    const { data: file, error: fileErr } = await supabaseAdmin
-      .from('project_files')
-      .insert({
-        project_id: projectId,
-        workspace_id: workspaceId,
-        created_by: userId,
-        parent_id: folderId || null,
-        name,
-        type: 'dataset',
-        source_id: credentialId || '',
-        metadata: { service: svc, credential_id: credentialId },
-      })
-      .select()
-      .single();
-
-    if (fileErr) {
-      return NextResponse.json({ error: fileErr.message }, { status: 500 });
+    // I·2b · grupo A — satélite + fila de `datasets` POR LA PUERTA, y con ello
+    // dentro de UNA transacción. Antes eran dos round-trips de PostgREST con una
+    // compensación a mano (`delete project_files` si el segundo fallaba): el
+    // sustituto artesanal de lo que una transacción da gratis. Y sólo cubría el
+    // fallo del INSERT, no una caída del proceso entre los dos — que es de donde
+    // salen los 3 satélites huérfanos medidos en producción.
+    let created: { datasetId: string; fileId: string | null };
+    try {
+      const pool = getRuntimePool();
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        created = await createDatasetArtifact(client, {
+          workspaceId,
+          projectId,
+          createdBy: userId,
+          parentId: folderId || null,
+          name,
+          displayName: displayName || name,
+          service: svc,
+          credentialId: credentialId || null,
+          satelliteSourceId: credentialId || '',
+          schema: (schema || []) as SchemaColumn[],
+          metadata: { service: svc, credential_id: credentialId },
+        });
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => { /* best-effort */ });
+        throw err;
+      } finally {
+        client.release();
+      }
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : String(err) },
+        { status: 500 },
+      );
     }
 
-    const { data: dataset, error: dsErr } = await supabaseAdmin
-      .from('datasets')
-      .insert({
-        workspace_id: workspaceId,
-        created_by: userId,
-        project_id: projectId,
-        file_id: file.id,
-        credential_id: credentialId || null,
-        service: svc,
-        name,
-        display_name: displayName || name,
-        schema: schema || [],
-        column_count: schema?.length || 0,
-      })
-      .select()
-      .single();
-
-    if (dsErr) {
-      await supabaseAdmin.from('project_files').delete().eq('id', file.id);
-      return NextResponse.json({ error: dsErr.message }, { status: 500 });
-    }
-
+    const [{ data: dataset }, { data: file }] = await Promise.all([
+      supabaseAdmin.from('datasets').select().eq('id', created.datasetId).single(),
+      supabaseAdmin.from('project_files').select().eq('id', created.fileId as string).single(),
+    ]);
     return NextResponse.json({ dataset, file }, { status: 201 });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });

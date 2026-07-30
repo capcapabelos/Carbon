@@ -96,6 +96,68 @@ describe('createDatasetArtifact · dónde vive el carrier', () => {
     expect(emitted.some((e) => e.sql.includes('INSERT INTO project_files'))).toBe(true);
   });
 
+  // ── I·2b · el TERCER modo: adoptar un satélite que ya existe ──
+  //
+  // Lo destapó /api/datasets/parse: ahí el project_files nació antes (es el
+  // fichero que el usuario subió) y el dataset llega después, al parsearlo. No es
+  // «con satélite» ni «sin satélite».
+  it('ADOPTAR: con `fileId` no se crea satélite y la fila apunta al existente', async () => {
+    const { client, emitted } = fakeClient();
+    const res = await createDatasetArtifact(client, { ...base, fileId: 'file-preexistente' } as any);
+
+    expect(emitted.some((e) => e.sql.includes('INSERT INTO project_files'))).toBe(false);
+    expect(res.fileId).toBe('file-preexistente');
+    const dataset = emitted.find((e) => e.sql.includes('INSERT INTO datasets'))!;
+    expect(dataset.params[4]).toBe('file-preexistente');
+  });
+
+  it('ADOPTAR: el carrier va al CANÓNICO — la metadata del satélite es ajena', async () => {
+    const { client, emitted } = fakeClient();
+    await createDatasetArtifact(client, { ...base, fileId: 'file-preexistente' } as any);
+    const dataset = emitted.find((e) => e.sql.includes('INSERT INTO datasets'))!;
+    // Sobrescribir project_files.metadata pisaría el nombre/tamaño/parseo del
+    // fichero, que los escribió otro.
+    expect(carrierOf(dataset)).toBe(JSON.stringify(base.metadata));
+  });
+
+  it('`fileId` gana sobre `satellite: true` — la precedencia es explícita', async () => {
+    const { client, emitted } = fakeClient();
+    await createDatasetArtifact(client, { ...base, satellite: true, fileId: 'file-x' } as any);
+    expect(emitted.some((e) => e.sql.includes('INSERT INTO project_files'))).toBe(false);
+  });
+
+  it('`satelliteSourceId` llega al satélite (por defecto, cadena vacía)', async () => {
+    const { client, emitted } = fakeClient();
+    await createDatasetArtifact(client, { ...base, satelliteSourceId: 'cred-1' } as any);
+    const satelite = emitted.find((e) => e.sql.includes('INSERT INTO project_files'))!;
+    expect(satelite.params).toContain('cred-1');
+
+    const { client: c2, emitted: e2 } = fakeClient();
+    await createDatasetArtifact(c2, base as any);
+    expect(e2.find((e) => e.sql.includes('INSERT INTO project_files'))!.params).toContain('');
+  });
+
+  // ── I·2b · lo que la puerta OMITE, que no es lo mismo que estampar NULL ──
+  it('un opcional AUSENTE no se menciona en la sentencia (manda el DEFAULT)', async () => {
+    const { client, emitted } = fakeClient();
+    await createDatasetArtifact(client, base as any);
+    const dataset = emitted.find((e) => e.sql.includes('INSERT INTO datasets'))!;
+    // Los 28 datasets nacidos por esta puerta tienen content_type='table' y
+    // storage_backend='postgres' SIN que nadie los escriba: son DEFAULTs. Un NULL
+    // explícito los anularía.
+    expect(dataset.sql).not.toContain('content_type');
+    expect(dataset.sql).not.toContain('storage_backend');
+    expect(dataset.sql).not.toContain('credential_id');
+  });
+
+  it('un `null` EXPLÍCITO sí se transmite — es una intención, no una ausencia', async () => {
+    const { client, emitted } = fakeClient();
+    await createDatasetArtifact(client, { ...base, credentialId: null } as any);
+    const dataset = emitted.find((e) => e.sql.includes('INSERT INTO datasets'))!;
+    expect(dataset.sql).toContain('credential_id');
+    expect(dataset.params[dataset.params.length - 1]).toBeNull();
+  });
+
   it('el tier y la coordenada viajan en las dos modalidades', async () => {
     for (const satellite of [true, false]) {
       const { client, emitted } = fakeClient();

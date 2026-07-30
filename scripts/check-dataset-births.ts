@@ -81,14 +81,9 @@ const ALLOWED: Record<string, { births: number; fase: string; why: string }> = {
   //    `datasets.metadata` — el primer uso real del carrier canónico. ──
 
   // ── I·2b · los nacimientos por supabase directo. Se migran de uno en uno. ──
-  // Grupo B (los tres SIN satélite) ✅ RETIRADO — pasan por la puerta con
-  // `satellite: false`, así que además estrenan carrier en `datasets.metadata`.
-  'app/api/datasets/route.ts': {
-    births: 1, fase: 'I·2b · grupo A',
-    why: 'la creación SATELITADA (legacy Files path). La Warehouse-native ya pasa por la puerta.',
-  },
-  'app/api/datasets/ingest/route.ts': { births: 1, fase: 'I·2b · grupo A', why: 'ingest API.' },
-  'app/api/datasets/parse/route.ts': { births: 1, fase: 'I·2b · grupo A', why: 'parse de fichero.' },
+  // Grupo B (sin satélite) ✅ y grupo A (satélite canónico) ✅ RETIRADOS.
+  // Con A el nacimiento pasa además a ser ATÓMICO: satélite + fila en una
+  // transacción, en vez de dos round-trips con compensación a mano.
   'lib/projects/fileBackedDatasetUpload.ts': {
     births: 2, fase: 'I·2b', why: 'media sets y unstructured datasets — `fileRecord?.id ?? null`.',
   },

@@ -52,7 +52,7 @@ Con supabase-js, satélite y `datasets` son **dos round-trips sin transacción**
 | Grupo | Sitios | Qué necesita | Riesgo |
 |---|---|---|---|
 | **B · sin satélite** (3) ✅ **HECHO** | `datasets/route.ts:386` · `notebooks/…/upload:197` · `sql-editor/execute:406` (`CREATE VIEW`) | `satellite:false` (ya existe, I·2a.2) + `displayName`/`credentialId`/`contentType`/`storageBackend`/`viewDefinition` | **bajo** — filas del paradigma nuevo, pocos consumidores |
-| **A · satélite canónico** (3) | `datasets/route.ts:435` · `datasets/ingest:137` · `datasets/parse:361` | lo mismo, con satélite `type='dataset'` | medio |
+| **A · satélite canónico** (3) ✅ **HECHO** | `datasets/route.ts:435` · `datasets/ingest:137` · `datasets/parse:361` | lo mismo, con satélite `type='dataset'`, `satelliteSourceId` y el modo **adoptar** | medio |
 | **C · forma propia** (3) | `fileBackedDatasetUpload` ×2 (satélite `media_set`, `source_id=datasetId`, 5 columnas extra) · `dataset-writer:1513` (el sink del polling) | `satelliteType` + `satelliteSourceId` + el `UPDATE` de estadística | **alto** — `dataset-writer` es el más caliente del plan |
 
 **Orden: B → A → C**, y `dataset-writer` el último de todos. Es la misma regla que ordenó W·2: primero donde tocar **arregla** algo, después donde tocar puede **romper** algo.
@@ -66,7 +66,7 @@ Con supabase-js, satélite y `datasets` son **dos round-trips sin transacción**
 | | Trinquete | Cómo se comprueba |
 |---|---|---|
 | **B** ✅ | 9 → **6** ✅ | `npm run check:dataset-births`; las entradas de `notebooks` y `sql-editor` **desaparecieron**, `datasets/route.ts` bajó 2 → 1 |
-| **A** | 6 → **3** | idem |
+| **A** ✅ | 6 → **3** ✅ | idem |
 | **C** | 3 → **0** | idem — y con 0 la allowlist se queda sólo con la puerta |
 
 **La aserción que prueba que B sirvió:** un `CREATE VIEW` deja una fila con `datasets.metadata` poblada. Hoy la deja vacía. Re-medible con `scripts/dataspaces/i3-carrier-census.ts`, que hoy dice **0 de 101**.
@@ -82,6 +82,16 @@ Medido: **los 28 datasets nacidos por esta puerta tienen `content_type='table'` 
 La puerta construye ahora la sentencia con los opcionales **que vienen**; el que falta no se menciona y manda la base de datos. Un `null` **explícito** del llamante sí se transmite — es una intención, no una ausencia.
 
 > Es el mismo patrón que ya mordió tres veces en esta línea de trabajo (el namespace asumido, el `.env.local` rancio, el comentario del pool): **una ausencia y un valor vacío no son lo mismo, y tratarlos igual no da error — miente.**
+
+---
+
+### 2.2 · Lo que el grupo A destapó: un TERCER modo de satélite
+
+La puerta tenía dos (crear / ninguno). `/api/datasets/parse` no encaja en ninguno: **su satélite ya existe** —es el fichero que el usuario subió— y el dataset llega después, al parsearlo. No es «con satélite» ni «sin satélite»: es **adoptar**.
+
+Se modela con `fileId`, que gana sobre `satellite`. Y trae consigo una decisión que no es obvia: **el carrier de un satélite adoptado va al canónico**, no al satélite. Su `metadata` es del fichero (nombre, tamaño, parseo) y la escribió otro; sobrescribirla sería pisar información ajena.
+
+**Y aquí sí se gana atomicidad, que en el grupo B no.** Los dos sitios con satélite propio traían una **compensación a mano** —`delete project_files` si el segundo INSERT fallaba—: el sustituto artesanal de una transacción, y que sólo cubría el error del INSERT, no una caída del proceso entre los dos. De ahí salen los 3 satélites huérfanos de §0.3. La puerta los envuelve en `BEGIN`/`COMMIT`.
 
 ---
 

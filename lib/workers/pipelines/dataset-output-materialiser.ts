@@ -715,6 +715,20 @@ export interface DatasetArtifactInput {
    * carrier sigue exactamente donde estaba.
    */
   satellite?: boolean;
+  /**
+   * ADOPTAR un satélite que YA existe, en vez de crear uno.
+   *
+   * Es el tercer modo, y lo destapó `/api/datasets/parse`: ahí el
+   * `project_files` nació antes (es el fichero que el usuario subió) y el dataset
+   * llega DESPUÉS, al parsearlo. No es «con satélite» ni «sin satélite» — es un
+   * objeto que se acopla a una fila del árbol de Files que ya estaba.
+   *
+   * Precedencia: `fileId` gana sobre `satellite`. Si viene, no se crea nada.
+   */
+  fileId?: string;
+  /** `project_files.source_id` del satélite. Por defecto `''`, que es lo que esta
+   *  función hardcodeaba; los caminos con credencial estampan la suya. */
+  satelliteSourceId?: string;
   /** Nombre visible. Por defecto `name` — que es lo que esta función asumía
    *  siempre, y `app/api/datasets/route.ts` NO: usa `displayName || name`. */
   displayName?: string;
@@ -753,24 +767,32 @@ export async function createDatasetArtifact(
   client: PoolClient,
   input: DatasetArtifactInput,
 ): Promise<{ datasetId: string; fileId: string | null }> {
-  const withSatellite = input.satellite !== false;
+  // Tres modos, no dos: CREAR el satélite (el de siempre), ADOPTAR uno que ya
+  // existe (`fileId` — el caso de /api/datasets/parse), o NINGUNO.
+  const adopted = typeof input.fileId === 'string' && input.fileId.length > 0;
+  const creates = !adopted && input.satellite !== false;
 
-  let fileId: string | null = null;
-  if (withSatellite) {
+  let fileId: string | null = adopted ? (input.fileId as string) : null;
+  if (creates) {
     const fileRes = await client.query<{ id: string }>(
       `INSERT INTO project_files
          (project_id, workspace_id, created_by, parent_id, name, type, source_id, metadata)
-       VALUES ($1, $2, $3, $4, $5, 'dataset', '', $6)
+       VALUES ($1, $2, $3, $4, $5, 'dataset', $6, $7)
        RETURNING id`,
-      [input.projectId, input.workspaceId, input.createdBy, input.parentId, input.name, JSON.stringify(input.metadata)],
+      [input.projectId, input.workspaceId, input.createdBy, input.parentId, input.name, input.satelliteSourceId ?? '', JSON.stringify(input.metadata)],
     );
     fileId = fileRes.rows[0].id;
   }
 
-  // El carrier va al satélite (como siempre) o a `datasets.metadata` cuando no lo
-  // hay. NUNCA a los dos: duplicarlo reintroduce el problema que el pilar 3 tiene
-  // con `row_count` — dos copias del mismo hecho y nadie sabe cuál manda.
-  const carrier = withSatellite ? null : JSON.stringify(input.metadata);
+  // El carrier va al satélite (cuando esta puerta lo escribe) o a
+  // `datasets.metadata`. NUNCA a los dos: duplicarlo reintroduce el problema que
+  // el pilar 3 tiene con `row_count` — dos copias del mismo hecho y nadie sabe
+  // cuál manda.
+  //
+  // Un satélite ADOPTADO cuenta como «no lo escribe esta puerta»: su metadata es
+  // del fichero (nombre, tamaño, parseo), la escribió otro y sobrescribirla sería
+  // pisar información ajena. Así que el carrier de gobernanza va al canónico.
+  const carrier = creates ? null : JSON.stringify(input.metadata);
 
   const params: unknown[] = [
     input.id ?? null, input.workspaceId, input.createdBy, input.projectId, fileId,

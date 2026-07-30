@@ -14,10 +14,16 @@
  * Supports: .csv, .tsv, .xlsx, .xls
  *
  * Architecture note:
- *   Uses supabaseAdmin (PostgREST) for row inserts since API routes
- *   don't have access to the workerDb pool. For files under 50K rows
+ *   Uses supabaseAdmin (PostgREST) for row inserts. For files under 50K rows
  *   this is fine (~2-3s). For larger files, consider offloading to a
  *   background worker that uses the PostgresBackend from dataset-writer.
+ *
+ *   ⚠️ Esta nota decía «API routes don't have access to the workerDb pool», y era
+ *   FALSO — cerró la fase I·2b durante una iteración entera. `workerDb` no está,
+ *   cierto, pero `getRuntimePool()` (`lib/pipelines/runtime.ts`) SÍ es alcanzable
+ *   desde una ruta, y varias lo usan en producción. El NACIMIENTO del dataset va
+ *   ahora por ahí (por la puerta de Index); lo que sigue en PostgREST son las
+ *   FILAS, que es otra decisión y sí está justificada arriba.
  *
  * @module app/api/datasets/parse/route
  */
@@ -31,6 +37,9 @@ import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 import { writeIcebergNativeSnapshot } from '@/lib/lakehouse/iceberg-native-write';
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
+import { getRuntimePool } from '@/lib/pipelines/runtime';
+import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
+import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
 
 // ============================================================================
 // CONFIG
@@ -356,37 +365,50 @@ export async function POST(request: NextRequest) {
     const resolvedProjectId = projectId || fileRecord.project_id;
     const displayName = fileName.replace(/\.(csv|tsv|xlsx|xls|xlsm|txt)$/i, '');
 
-    const { data: dataset, error: dsErr } = await supabaseAdmin
-      .from('datasets')
-      .insert({
-        workspace_id: workspaceId,
-        created_by: userId,
-        project_id: resolvedProjectId,
-        file_id: fileId,
-        credential_id: null,
-        service: 'file_upload',
-        name: displayName,
-        display_name: displayName,
-        schema,
-        row_count: rows.length,
-        column_count: schema.length,
-        size_bytes: sizeBytes,
-        status: 'active',
-        content_type: 'table',
-        storage_backend: 'postgres',
-        last_sync_at: new Date().toISOString(),
-      })
-      .select()
-      .single();
-
-    if (dsErr || !dataset) {
+    // I·2b · grupo A — POR LA PUERTA, en el modo ADOPTAR: aquí el satélite YA
+    // existe (es el fichero que el usuario subió) y el dataset llega después, al
+    // parsearlo. Ése fue el tercer modo que este sitio destapó — no es «con
+    // satélite» ni «sin satélite».
+    //
+    // Las estadísticas (`row_count`, `size_bytes`, `last_sync_at`) NO entran por
+    // la puerta: son §4 de warehouse-index.md, el andamio cuya autoridad reclama
+    // el reconciliador de N·2c. Van en el UPDATE de abajo, visibles y retirables.
+    let dataset: { id: string };
+    try {
+      const pool = getRuntimePool();
+      const client = await pool.connect();
+      try {
+        const created = await createDatasetArtifact(client, {
+          workspaceId,
+          projectId: resolvedProjectId,
+          createdBy: userId,
+          parentId: null,
+          fileId,
+          name: displayName,
+          service: 'file_upload',
+          credentialId: null,
+          contentType: 'table',
+          storageBackend: 'postgres',
+          schema: schema as unknown as SchemaColumn[],
+          metadata: { service: 'file_upload', origin: 'file_parse' },
+        });
+        dataset = { id: created.datasetId };
+      } finally {
+        client.release();
+      }
+    } catch (err) {
       // Cleanup transaction
       await supabaseAdmin.from('dataset_transactions').delete().eq('id', txn.id);
       return NextResponse.json(
-        { error: `Failed to create dataset: ${dsErr?.message}` },
+        { error: `Failed to create dataset: ${err instanceof Error ? err.message : String(err)}` },
         { status: 500 },
       );
     }
+
+    await supabaseAdmin
+      .from('datasets')
+      .update({ row_count: rows.length, size_bytes: sizeBytes, last_sync_at: new Date().toISOString() })
+      .eq('id', dataset.id);
 
     // ── 8. Update transaction with real dataset_id ──
     await supabaseAdmin

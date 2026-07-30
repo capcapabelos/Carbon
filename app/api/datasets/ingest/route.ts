@@ -25,6 +25,9 @@ import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
 import { ensurePrimaryKey, carryOverPrimaryKey } from '@/lib/schema/detectPrimaryKey';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
 import { writeIcebergNativeSnapshot } from '@/lib/lakehouse/iceberg-native-write';
+import { getRuntimePool } from '@/lib/pipelines/runtime';
+import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
+import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
 
 export async function POST(request: NextRequest) {
   try {
@@ -111,49 +114,46 @@ async function handleUpsertRows(body: any): Promise<NextResponse> {
       }, { status: 400 });
     }
 
-    // Create project_file
-    const { data: file, error: fileErr } = await supabaseAdmin
-      .from('project_files')
-      .insert({
-        project_id: projectId,
-        workspace_id: workspaceId,
-        created_by: userId,
-        parent_id: folderId,
-        name: datasetName,
-        type: 'dataset',
-        source_id: credentialId || '',
-        metadata: { service, credential_id: credentialId },
-      })
-      .select()
-      .single();
-
-    if (fileErr) {
-      return NextResponse.json({ error: `File creation failed: ${fileErr.message}` }, { status: 500 });
+    // I·2b · grupo A — satélite + fila de `datasets` POR LA PUERTA, en UNA
+    // transacción. La compensación a mano que había (`delete project_files` si el
+    // segundo INSERT fallaba) deja de hacer falta: sólo cubría el error del
+    // INSERT, no una caída entre los dos.
+    let createdId: string;
+    try {
+      const pool = getRuntimePool();
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const created = await createDatasetArtifact(client, {
+          workspaceId,
+          projectId,
+          createdBy: userId,
+          parentId: folderId,
+          name: datasetName,
+          displayName: displayName || datasetName,
+          service,
+          credentialId: credentialId || null,
+          satelliteSourceId: credentialId || '',
+          schema: (schema || []) as SchemaColumn[],
+          metadata: { service, credential_id: credentialId },
+        });
+        await client.query('COMMIT');
+        createdId = created.datasetId;
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => { /* best-effort */ });
+        throw err;
+      } finally {
+        client.release();
+      }
+    } catch (err) {
+      return NextResponse.json(
+        { error: `Dataset creation failed: ${err instanceof Error ? err.message : String(err)}` },
+        { status: 500 },
+      );
     }
 
-    // Create dataset
-    const { data: newDs, error: dsErr } = await supabaseAdmin
-      .from('datasets')
-      .insert({
-        workspace_id: workspaceId,
-        created_by: userId,
-        project_id: projectId,
-        file_id: file.id,
-        credential_id: credentialId || null,
-        service,
-        name: datasetName,
-        display_name: displayName || datasetName,
-        schema: schema || [],
-        column_count: schema?.length || 0,
-      })
-      .select()
-      .single();
-
-    if (dsErr) {
-      await supabaseAdmin.from('project_files').delete().eq('id', file.id);
-      return NextResponse.json({ error: `Dataset creation failed: ${dsErr.message}` }, { status: 500 });
-    }
-
+    const { data: newDs } = await supabaseAdmin
+      .from('datasets').select().eq('id', createdId).single();
     dataset = newDs;
   }
 
