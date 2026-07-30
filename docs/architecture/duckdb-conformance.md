@@ -157,6 +157,16 @@ El build incremental hace un JOIN vacío, anexa 0 filas y **aun así avanza el w
 >
 > *Confirmación definitiva pendiente (barata): medir el tamaño de los ficheros escritos por DuckDB sobre una tabla nativa. La evidencia documental es fuerte pero no es una medición.*
 >
+> **⭐ Y la compactación NO necesita una primitiva nueva — YA la tenemos, sin llamarla así.**
+>
+> Medido en los dos motores: **no existe ninguna API de compactación**. En DuckDB no hay función `compact`/`rewrite`/`optimize` en la extensión; en pyiceberg 0.11.1 no existen `rewrite_data_files`, `rewrite_manifests` ni `remove_orphan_files`.
+>
+> Pero **un `replace` sobre una tabla nativa YA ES una compactación**: reescribe todos los data files y **colapsa los delete files**, y `writer.py` re-estampa `__row_index` monótono, así que preserva la identidad y devuelve el SortOrder a verdadero. El compactador no es una capacidad de motor que nos falte — **es un scheduler sobre una primitiva que ya corre en producción**.
+>
+> Compone con lo construido en N·2b: `getTableStatus` devuelve `hasDeleteFiles`, así que el job puede apuntar **exactamente a las tablas que lo necesitan** en vez de reescribir todo.
+>
+> **Lo que hay que aceptar, y por eso merece entregable propio:** es una reescritura COMPLETA (cara en tablas grandes; a escala de mil millones de filas no valdría), publica snapshots nuevos, y reescribe **datos de producción** — así que necesita canary, dry-run y el mismo cortacircuitos que `ratify` y el reconciliador. No se improvisa.
+>
 > **Lo que SÍ sigue en pie es la compactación** — y ya no es cosmética: cada DML de DuckDB añade **delete files**, y con ellos `total-records` deja de ser el conteo visible. Eso hace que el reconciliador de N·2c **se salte esas tablas** (por diseño) y que el DML caiga al `count(*)`. **Sin compactación, la derivación se degrada según se extiende el DML.**
 
 
