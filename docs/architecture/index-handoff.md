@@ -1,10 +1,12 @@
 # HANDOFF — Index: separar la gobernanza (PG) del formato (R2 + Lakekeeper)
 
-> **Lee esto primero.** Handoff vivo, act. **2026-07-30**. `main` = `458c598`, todo pusheado.
+> **Lee esto primero.** Handoff vivo, act. **2026-07-30 (sesión 2)**. `main` = `38430a4` + lo de esta sesión.
 >
-> Esta sesión hizo dos cosas: **nombró y delimitó** el tercer pilar del Warehouse —**Index**, la gobernanza que vive en Postgres— y **empezó a levantarlo** de verdad, con código medido contra la infraestructura desplegada. 32 commits.
+> La sesión 1 hizo dos cosas: **nombró y delimitó** el tercer pilar del Warehouse —**Index**, la gobernanza que vive en Postgres— y **empezó a levantarlo** de verdad, con código medido contra la infraestructura desplegada. 32 commits.
 >
-> **Lo más valioso que hay aquí no es el código: son las premisas que resultaron FALSAS al medirlas.** Siete de ellas, listadas en §5. Cada una habría costado una iteración perdida. Si sólo lees una sección, que sea esa.
+> La sesión 2 **validó las prioridades contra el runtime vivo y las reordenó** (§7): la compactación baja, el carrier de procedencia sube. Y cerró **I·3a**.
+>
+> **Lo más valioso que hay aquí no es el código: son las premisas que resultaron FALSAS al medirlas.** Diez de ellas, listadas en §5. Cada una habría costado una iteración perdida. Si sólo lees una sección, que sea esa.
 
 ---
 
@@ -131,6 +133,16 @@ Forma adoptada: **`{env}.w_{workspace}`**. `env` porque dev y prod se aíslan po
 | `c4a21cb` | **Gate de W·2 — el censo** |
 | `6bf0666` `7ea3bd1` | **El control-plane del DML deja de mentir** + la atribución, medida |
 
+### 3.4 · Sesión 2 (2026-07-30) — validar las prioridades contra el runtime
+
+No se construyó nada nuevo del plan: se **midió lo que el plan daba por sabido**, y dos de esas medidas lo reordenan (§5·8-10 · §7).
+
+| | |
+|---|---|
+| **El censo del carrier** | `scripts/dataspaces/i3-carrier-census.ts` — sólo lectura, re-corrible. Es lo que convierte «I·1 desbloquea el linaje» en un número: **0 de 101** |
+| **I·3a — el lector mira las dos columnas** | `resolveCarrier` en `junction.ts` + 5 tests. La **tercera** fuga del carrier, y era de COLUMNA, no de forma ni de nombre |
+| **Re-medición en vivo** | sombra (15 nativos), reconciliador en dry-run (15 match · 0 skipped · 0 unknown), `table-status` crudo de `animal_events`, y el ledger del DML |
+
 ---
 
 ## 4 · Estado — qué está hecho, qué está inerte
@@ -144,8 +156,9 @@ Forma adoptada: **`{env}.w_{workspace}`**. `env` porque dev y prod se aíslan po
 | **N·2b** primitiva de pull | ✅ desplegada en ml-runner |
 | **N·2c** reconciliador | ✅ código + scheduler · **INERTE** (falta `ENABLE_LAKEHOUSE_RECONCILE`) |
 | **H4 · H5 · H6 · D·2 · H7** | ✅ cerrados |
+| **I·3a** el lector mira las DOS columnas del carrier | ✅ `resolveCarrier` en `junction.ts` · 5 tests · inerte para los 101 satelitados |
 | **W·2** retirar el oráculo | ⛔ gate medido: **toca camino vivo**, tres compuertas con canario |
-| **Compactación** | 🔓 diseñada, no construida |
+| **Compactación** | 🔒 **re-encuadrada**: la primitiva que se daba por hecha no existe (§5·8) y la incidencia hoy es **cero** (§5·9) |
 
 **Lo que está INERTE y cómo se enciende:**
 
@@ -175,6 +188,9 @@ DUCK_REQUIRE_WRITE_TARGET=true
 5. **«La guarda barata de H6 es excluir las txns nativas de la ventana.»** → **FALSO, y por poco se aplica.** Una ventana **vacía** también pasa el gate. Hay que **descalificarla**.
 6. **«duck-server puede estampar `snapshot_properties`.»** → **FALSO.** La extensión sólo tiene propiedades de **tabla** y **schema**. **No re-investigar.**
 7. **«Nadie configura el layout ⇒ ninguna propiedad honrada» (H8).** → **FALSO la mitad.** DuckDB trae `ignore_{target_file_size,row_group_size}_for_partitioned_tables`, y un setting para *ignorar* algo sólo existe si por defecto **se honra**. El layout viaja en la **metadata de la tabla**, no en la sesión.
+8. **«Un `replace` YA es una compactación ⇒ el compactador es un scheduler sobre una primitiva que ya corre.»** → **FALSO.** El `replace` publica `delete-all + add_files` en una transacción, sí — pero los `paths` salen de un **stream de filas EXTERNO** (`run_lakehouse_ingest(rows: AsyncIterator)` / un Parquet ya materializado). **No existe ningún camino que lea la tabla Iceberg y la reescriba.** Repetir el `replace` desde el ORIGEN sobre una tabla que ha recibido DML **borraría el DML**: eso no es compactar, es perder datos. Falta una primitiva *self-replace* — y además el `replace` **re-acuña `__row_id`** (uuid4 por fila), que la ontología usa como puntero de procedencia.
+9. **«Sin compactación la derivación se degrada» ⇒ la compactación es Prioridad 1.** → **El mecanismo es cierto; la incidencia es CERO.** Medido en vivo: **0 de 15 tablas nativas llevan delete files**, incluida `animal_events` — el único dataset con DML real (4 `DELETE` + 3 `UPDATE` commiteados el 2026-07-29): `total-delete-files="0"`, `total-records=4`, y el `count(*)` de DuckDB también 4. El reconciliador **no se salta ninguna tabla hoy**, y la guarda que lo haría está verificada, no supuesta.
+10. **«Las filas ya escritas en producción llevan el carrier roto: había que recuperarlas» (I·1).** → **FALSO, y por el motivo contrario al que parecería.** El censo (`i3-carrier-census.ts`): **0 de 101** datasets llevan procedencia, en ninguna de las dos formas. No hay nada que recuperar. La causa no es que el productor escriba mal — **es que no ha corrido nunca**: Fase D aterrizó el 2026-07-03 (`965d6e7`) y el derivado más reciente de producción es del **2026-06-18**. I·1 es correcto y protege **escrituras futuras**; su valor medido hoy es cero filas.
 
 ### Y la lección de proceso, que se repitió TRES veces
 
@@ -196,17 +212,26 @@ DUCK_REQUIRE_WRITE_TARGET=true
 
 ## 7 · Cómo continuar
 
-### ⭐ Prioridad 1 · La compactación
-Ya no es cosmética: sin ella los delete files se acumulan ⇒ `total-records` deja de ser el conteo visible ⇒ **el reconciliador de N·2c se salta esas tablas** y el DML cae al `count(*)`. **La derivación se degrada según se extiende el DML.** Diseño en `duckdb-conformance.md` §H8. Necesita entregable propio: reescribe datos de producción ⇒ canary + dry-run + cortacircuitos, como `ratify` y el reconciliador.
+> ⚠️ **Este orden se REORDENÓ el 2026-07-30 con medición, no con argumento.** La compactación era la Prioridad 1; baja porque su incidencia es **cero** y su primitiva **no existe** (§5·8-9). El hueco lo ocupa el carrier de procedencia, que resultó estar **vacío en producción** (§5·10) — y eso abre una ventana que se cierra sola.
+
+### ⭐ Prioridad 1 · Mover el carrier de procedencia AHORA, que no cuesta backfill
+El censo dice que **ninguno** de los 101 datasets satelitados lleva procedencia, y que ningún derivado ha nacido desde que existe la propagación. Consecuencia: trasladar la procedencia de `project_files.metadata` a `datasets.metadata` **no tiene que migrar ni una fila** — sólo hay que apuntar a los productores. Cada derivación que nazca a partir de hoy encarece ese movimiento.
+
+El lector ya está listo (**I·3a hecho**: `resolveCarrier` lee las dos columnas, canónico gana). Lo que falta es el lado productor, y va junto con **I·2** — porque «quién escribe la gobernanza» y «dónde la escribe» son la misma pregunta, y hoy hay **194 puntos de acceso** a `datasets` y ninguna puerta.
+
+⚠️ **Precisión que hay que conservar:** lo que no necesita backfill es **la procedencia**. `project_files.metadata` sí lleva config viva (media sets, formatos, `transaction_policy`) en las 101 filas — eso no se mueve con esto.
 
 ### Prioridad 2 · Encender lo que está inerte
-El reconciliador en observación una semana da la línea base con datos reales en vez de con una muestra de 15. Y `DUCK_REQUIRE_WRITE_TARGET=true` es un flip.
+Sin cambios, y ahora con la línea base re-medida hoy en dry-run: **15 escaneados · 15 match · 0 drifted · 0 skipped · 0 unknown** — ni una tabla inalcanzable, ni una saltada. Su cortacircuitos de merge-on-read está medido **efectivo** — `total-delete-files` viene poblado y correcto en los snapshots que escribe DuckDB, no ausente (que era el modo de fallo silencioso que habría hecho que la guarda no viera nada). Una semana en observación da la línea base con datos reales. `DUCK_REQUIRE_WRITE_TARGET=true` sigue siendo un flip.
 
 ### Prioridad 3 · W·2, con el orden que dicta el censo
 **Al revés que en el plan**: primero los 3 puertos aún en `off` (donde retirar la compuerta **arregla** algo), y sólo después el oráculo para los 5 que ya sirven Iceberg (donde tocar puede **romper** algo). Antes conviene decidir si los 45 pares expuestos son incidente o estado esperado — se acota midiendo uso real en vez del producto cartesiano.
 
+### La compactación — cuándo vuelve a la mesa
+No antes de que haya delete files que compactar. **El disparador es medible y ya está instrumentado**: `n2b-shadow` reporta «tablas con delete files». Cuando ese contador deje de ser 0, sube — y entra con el diseño corregido: una primitiva ***self-replace*** (leer lo visible → reescribir), no una re-ingesta desde el origen, que borraría el DML. Ojo con `__row_id`: el `replace` lo re-acuña (uuid4 por fila salvo en `upsert` con PK).
+
 ### Después
-I·2 (una puerta de escritura para Index — hoy hay una de lectura y ninguna de escritura, con 194 puntos de acceso a `datasets`) · I·3 (mover el carrier a `datasets.metadata`) · I·4 (aplicar o degradar las 7 piezas declaradas-y-no-aplicadas) · I·5 (consolidar los 5 almacenes de linaje) · N·3 (la cara Iceberg REST de Index).
+I·4 (aplicar o degradar las 7 piezas declaradas-y-no-aplicadas) · I·5 (consolidar los 5 almacenes de linaje) · N·3 (la cara Iceberg REST de Index).
 
 ---
 
@@ -223,7 +248,7 @@ I·2 (una puerta de escritura para Index — hoy hay una de lectura y ninguna de
 
 - **Responder al owner en ESPAÑOL.**
 - **Nunca `git add -A`** — por rutas explícitas. El owner tiene WIP sin trackear (`components/workspace/tabs/bi/`, `lib/icons/bi.ts`, `WorkspaceShell.tsx`).
-- **Harness-first**: cada fase tiene el suyo en `scripts/`. Los de esta sesión: `n1-opaque-namespace-gate`, `n2b-shadow`, `reconcile-row-counts`, `w2-strict-census`, `check-namespace-resolution`.
+- **Harness-first**: cada fase tiene el suyo en `scripts/`. `n1-opaque-namespace-gate`, `n2b-shadow`, `reconcile-row-counts`, `w2-strict-census`, `check-namespace-resolution`, y de la sesión 2 **`i3-carrier-census`** (el censo del carrier de procedencia — sólo lectura).
 - **Validar Python con `ast.parse`** antes de commitear en `services/`.
 - **`tsc` grande** → `NODE_OPTIONS=--max-old-space-size=8192 npx tsc --noEmit`.
 - **18 fallos de vitest son PRE-EXISTENTES** (medidos stasheando). El job `full-suite` los mantiene visibles sin bloquear.

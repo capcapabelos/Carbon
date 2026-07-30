@@ -157,7 +157,16 @@ El build incremental hace un JOIN vacío, anexa 0 filas y **aun así avanza el w
 >
 > *Confirmación definitiva pendiente (barata): medir el tamaño de los ficheros escritos por DuckDB sobre una tabla nativa. La evidencia documental es fuerte pero no es una medición.*
 >
-> **⭐ Y la compactación NO necesita una primitiva nueva — YA la tenemos, sin llamarla así.**
+> 🔴 **CORRECCIÓN (2026-07-30, sesión 2) — lo que sigue debajo está REFUTADO, y de dos formas independientes. No construir sobre ello.**
+>
+> **(a) La primitiva no es la que se creía.** Un `replace` publica `delete-all + add_files` en una `Transaction`, cierto — pero los `paths` salen de un **stream de filas EXTERNO**: `run_lakehouse_ingest(rows: AsyncIterator)` (`ingest_service.py:432-516`) o un Parquet ya materializado. **No existe en todo el stack un camino que LEA la tabla Iceberg y la reescriba.** Repetir el `replace` desde el ORIGEN sobre una tabla que ha recibido DML **borra el DML** — y las tablas que necesitarían compactarse son exactamente ésas. Eso no es compactar: es perder datos. Falta una primitiva ***self-replace*** (leer lo visible → reescribir), y no es un scheduler: es un camino de datos nuevo.
+> **Y un daño colateral que el encuadre no veía:** el `replace` **re-acuña `__row_id`** (uuid4 por fila; `ingest_service.py:318`, sólo estable con `upsert`+PK), que la ontología usa como puntero de procedencia y cascada de borrado.
+>
+> **(b) La urgencia es cero hoy.** Medido en vivo sobre los 15 datasets nativos: **0 tablas con delete files**. Incluida `animal_events`, el único dataset con DML real —4 `DELETE` + 3 `UPDATE` commiteados el 2026-07-29—: `total-delete-files="0"`, `total-records=4`, y el `count(*)` de DuckDB también **4**. El reconciliador de N·2c no se salta ninguna tabla, y de paso queda medido que la guarda **funciona**: DuckDB puebla `total-delete-files` en el summary que escribe (el modo de fallo silencioso habría sido que faltara la clave, porque el endpoint la trata como `False` si es `None`).
+>
+> **Disparador para volver a la mesa:** `n2b-shadow` reporta «tablas con delete files». Mientras sea 0, la compactación no es prioridad. Ver `index-handoff.md` §5·8-9 y §7.
+
+> ~~**⭐ Y la compactación NO necesita una primitiva nueva — YA la tenemos, sin llamarla así.**~~ *(refutado arriba)*
 >
 > Medido en los dos motores: **no existe ninguna API de compactación**. En DuckDB no hay función `compact`/`rewrite`/`optimize` en la extensión; en pyiceberg 0.11.1 no existen `rewrite_data_files`, `rewrite_manifests` ni `remove_orphan_files`.
 >
@@ -168,6 +177,8 @@ El build incremental hace un JOIN vacío, anexa 0 filas y **aun así avanza el w
 > **Lo que hay que aceptar, y por eso merece entregable propio:** es una reescritura COMPLETA (cara en tablas grandes; a escala de mil millones de filas no valdría), publica snapshots nuevos, y reescribe **datos de producción** — así que necesita canary, dry-run y el mismo cortacircuitos que `ratify` y el reconciliador. No se improvisa.
 >
 > **Lo que SÍ sigue en pie es la compactación** — y ya no es cosmética: cada DML de DuckDB añade **delete files**, y con ellos `total-records` deja de ser el conteo visible. Eso hace que el reconciliador de N·2c **se salte esas tablas** (por diseño) y que el DML caiga al `count(*)`. **Sin compactación, la derivación se degrada según se extiende el DML.**
+>
+> ⚠️ *El mecanismo es correcto; la premisa fáctica «cada DML de DuckDB añade delete files» **no se ha observado**: 0/15 hoy, con DML real ejercido. Ver la corrección de arriba.*
 
 
 `duck.py:378-421` es el setup completo del motor: extensiones, dos SECRETs y el `ATTACH`. **Ni un `SET`**, ni `target_file_size`, ni `row_group_size`. `config.py` no expone ninguna perilla de layout. Y no hay remedio aguas abajo: **no existe compactación en todo el repo** — el único job de mantenimiento es la retención.

@@ -111,6 +111,14 @@ Esta sección es la que decide si «nuestro Unity Catalog» es una afirmación o
 >
 > **La causa de que nadie lo viera está cerrada también:** el smoke escribía el carrier plano y en camelCase — la única forma que producción no usa. Ahora ejerce las dos reales.
 
+> 🔴 **CENSO (2026-07-30) — y corrige la frase de arriba.** *«Las filas ya escritas en producción llevan la forma rota: había que recuperarlas»* es **falso**: no hay ninguna que recuperar. `scripts/dataspaces/i3-carrier-census.ts` sobre la BD viva: **106 datasets · 101 con satélite · 0 con procedencia**, ni en la forma plana (EDC) ni en la anidada (derivación). Desglose por productor: **15 `transform_path` + 13 `pipeline_output` = 28 derivados, ninguno con `sourceDatasetIds`**.
+>
+> Y la causa no es que el productor escriba mal — **es que no ha corrido nunca desde que existe**: Fase D (`mergeUpstreamProvenance`, `965d6e7`) aterrizó el **2026-07-03**, y el derivado más reciente de producción es del **2026-06-18**.
+>
+> Dos consecuencias, y las dos importan:
+> 1. **I·1 es correcto y su valor medido hoy es CERO filas.** Protege escrituras futuras, que es exactamente para lo que sirve — pero no hay recuperación retroactiva que celebrar.
+> 2. **La frase que justifica el pilar no es 1/3 verdad: en los datos es 0/3.** El tipo la describe con precisión; el dato no existe.
+
 El diagnóstico, que conviene no perder:
 
 **Fuga 1 — desajuste de forma.** Los tres chokepoints de derivación **anidan** el bloque bajo la clave `provenance`:
@@ -125,7 +133,7 @@ Los dos lectores esperan camelCase: `contract.ts:147-148` y `junction.ts:299`. N
 
 `counterparty` funciona **por coincidencia de nombre**. `edcTransferId` no llega nunca (la fila «Transfer» del Warehouse está muerta para datos reales). `agreementId` **no lo escribe nadie** en producción.
 
-> La frase que justifica el pilar —*«se derivó de la contraparte Y bajo el acuerdo Z»*— es hoy **1/3 verdad**. El tipo la describe con precisión; el dato no.
+> La frase que justifica el pilar —*«se derivó de la contraparte Y bajo el acuerdo Z»*— se creía **1/3 verdad**. El censo de arriba la deja en **0/3**: no hay ni una fila con procedencia en producción.
 
 ### 5.2 · El patrón: registro y auditoría, sin aplicación
 
@@ -184,9 +192,11 @@ Las colisiones, medidas, y la regla que las desactiva:
 Ordenado por «lo que reduce superficie sin depender de ninguna decisión» primero.
 
 - **I·0 · Nombrar** *(este entregable)*. La regla de §6 + el barrido de docs. **Hecho.**
-- **I·1 · Cerrar las dos fugas del carrier** (§5.1). ✅ **HECHO** (`3a0a7bc`). *Lo que queda de cola: nadie ha medido cuántas filas de `project_files.metadata` en producción llevan procedencia recuperable — el arreglo la desbloquea, pero el censo no está hecho.*
+- **I·1 · Cerrar las dos fugas del carrier** (§5.1). ✅ **HECHO** (`3a0a7bc`). **Cola CERRADA:** el censo está hecho — **0 filas recuperables de 101** (§5.1). El arreglo protege escrituras futuras, no rescata pasado.
 - **I·2 · Una puerta de escritura** (§5.3). Promover `createDatasetArtifact` a chokepoint de mutación de Index y migrar los otros puntos de entrada. Es el simétrico de `loadItemForConsumption` y lo que convierte «Index» de nombre en frontera.
-- **I·3 · Decidir el carrier.** `project_files.metadata` es el carrier de hoy; `datasets.metadata` existe desde `20261239`, está declarado CANÓNICO en el contrato D1, **y no lo lee nadie** (`junction.ts:154` ni lo selecciona). Un dataset con `file_id` NULL —permitido desde `20260631`— hoy pierde toda su gobernanza en silencio.
+- **I·3 · Decidir el carrier.** `project_files.metadata` es el carrier histórico; `datasets.metadata` existe desde `20261239`, está declarado CANÓNICO en el contrato D1, y **el lector no lo miraba**: un dataset con `file_id` NULL —permitido desde `20260631`— perdía **el carrier entero**, no un campo.
+  - **I·3a · el LECTOR** ✅ **HECHO.** `resolveCarrier(canonical, satellite)` en `junction.ts` — canónico gana, satélite rellena. Inerte para los 101 satelitados (ninguno tiene las dos pobladas) y abre la puerta a los **5 sin satélite** que hoy no podían tener gobernanza *hagan lo que hagan sus productores*. Uno de ellos es `gold_order_risk_episodes`, una **VIEW nacida del DDL del SQL Editor** el 2026-07-11 — la prueba de que el agujero no es histórico, sino la forma en que nacen los objetos nuevos del Warehouse.
+  - **I·3b · los PRODUCTORES.** Apuntar la escritura de **procedencia** a `datasets.metadata`. **El censo lo abarata a casi nada: no hay backfill que hacer** (0 filas con procedencia). Va con I·2, y la ventana se cierra sola — cada derivación que nazca a partir de hoy encarece el movimiento. ⚠️ *Sólo la procedencia*: las 101 filas de `project_files.metadata` sí llevan config viva (media sets, formatos, `transaction_policy`), y eso no se mueve aquí.
 - **I·4 · Aplicar o degradar** (§5.2). Por cada una de las siete piezas declaradas-y-no-aplicadas: o se aplica, o se dice en la UI que es informativa. **Un catálogo de gobernanza que no aplica no es un catálogo de gobernanza; es documentación con esquema.**
 - **I·5 · Consolidar el linaje** (§5.4). Es la pieza menos consolidada del pilar y justo la que Unity Catalog sí tiene resuelta — la comparación que este documento usa a su favor.
 
