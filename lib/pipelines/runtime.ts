@@ -195,7 +195,9 @@ export interface RunInput {
 
 export interface RunResult {
   newDatasetId: string;
-  newFileId: string;
+  /** `null` cuando el artefacto nace SIN satélite de Files (I·2a.2). Este camino
+   *  hoy siempre lo crea, pero el tipo deja de mentir sobre la posibilidad. */
+  newFileId: string | null;
   rowCount: number;
   outputSchema: SchemaColumn[];
 }

@@ -65,8 +65,12 @@ jobs:
 
       # ── Las suites que hoy están verdes. Cubren la puerta (Junction), el
       #    Warehouse y los pipelines: donde vive el trabajo de esta línea.
+      # `lib/workers/pipelines` NO entra entero: sus 26 ficheros incluyen los 8
+      # fallos PRE-EXISTENTES de `dataset-write-strategies` (pglite/projection-sql),
+      # que viven en el job informativo. Entra el fichero suelto porque es la guarda
+      # de I·2a.2 y una guarda que no corre no es una guarda.
       - name: Tests · compute + warehouse + pipelines
-        run: npx vitest run lib/compute lib/warehouse lib/pipelines
+        run: npx vitest run lib/compute lib/warehouse lib/pipelines lib/workers/pipelines/dataset-artifact-satellite.test.ts
 
   # ── Motores en Python. duck-server NO tenía CI pese a servir el tráfico del
   #    SQL Editor; ml-runner sigue con su workflow propio (deps pesadas).

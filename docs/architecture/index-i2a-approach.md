@@ -61,11 +61,23 @@ Unificar significa que cuatro sitios empiezan a insertar columnas que hoy omiten
 
 > **I·2a.1 — los cuatro cuerpos homogéneos.** ✅ **HECHO.** Tres de `transformPaths` + `runtime.ts`. Todos crean satélite, todos tienen su source a mano. Es donde vive el arreglo del tier. **Retiró 4 de los 14.**
 >
-> **I·2a.2 — `checkpoint-ephemeral`.** 🔓 pendiente. Exige ampliar la firma del chokepoint con el nacimiento **sin satélite**, que es justo lo que I·3b va a necesitar después. **Retira 1 más.**
+> **I·2a.2 — `checkpoint-ephemeral`.** ✅ **HECHO.** Amplió la firma del chokepoint con el nacimiento **sin satélite**. **Retiró 1 más: 10 → 9.**
 
 **Por qué partirlo y no hacerlo del tirón:** a.1 no toca la firma del chokepoint — es un cambio de llamantes, reversible fichero a fichero. a.2 **sí** la toca, y una firma nueva es una decisión de diseño que merece su propio diff. Mezclarlos hace que un `revert` del diseño arrastre el arreglo del tier, que es lo que de verdad importa.
 
 **Lo que NO se hace aquí, y hay que decirlo:** las tres columnas de checkpoint **no** se meten en `DatasetArtifactInput`. Un chokepoint que acepta campos de un solo llamante deja de ser un chokepoint. Se resuelve en a.2 con un `UPDATE` posterior dentro de la misma transacción, o declarando `checkpoint` como un kind de primera clase — decisión de §6.
+
+### 3.1 · Lo que a.2 destapó, y no estaba en el plan: **el nacimiento sin satélite OBLIGA a mover el carrier**
+
+Al implementarlo aparece una consecuencia que el plan no había enunciado, y es de las buenas:
+
+> `input.metadata` viaja hoy en `project_files.metadata`. **Si no hay satélite, no hay dónde ponerlo.** La única columna que queda es `datasets.metadata` — la que `20261239` creó, el contrato D1 declara CANÓNICA, y el lector ya prefiere desde I·3a.
+
+O sea: **I·2a.2 estrena el carrier canónico sin que nadie lo planificara como tal**, y llega por donde tenía que llegar — un objeto que nace fuera del árbol de Files. Es la primera mitad de I·3b, entregada por la vía natural en vez de por una migración.
+
+Con una regla explícita, porque es donde el pilar 3 ya tropezó una vez: **el carrier va a uno de los dos sitios, nunca a los dos.** Duplicarlo reintroduce el patrón de `row_count` —dos copias del mismo hecho y nadie sabe cuál manda— justo en la columna que I·3b quiere convertir en autoridad.
+
+**Y el tipo dejó de mentir.** `createDatasetArtifact` devolvía `fileId: string`; ahora es `string | null`, y `tsc` sacó **7 sitios** que asumían lo contrario (`runtime.ts` + dos harnesses). Se propagó el `null` en vez de castear: un `as string` habría escondido exactamente la posibilidad que esta fase introduce.
 
 ---
 
@@ -74,7 +86,7 @@ Unificar significa que cuatro sitios empiezan a insertar columnas que hoy omiten
 | | Antes | Después | Cómo se comprueba |
 |---|---|---|---|
 | **I·2a.1** ✅ | trinquete a **14** | **10** ✅ | `npm run check:dataset-births` — las entradas de `transformPaths`/`runtime` **desaparecieron** de la allowlist, no bajaron de conteo |
-| **I·2a.2** | 10 | **9** | idem, `checkpoint-ephemeral` fuera |
+| **I·2a.2** ✅ | 10 | **9** ✅ | idem, `checkpoint-ephemeral` fuera |
 
 **La aserción que prueba que la fase sirvió de algo** —y no que el código quedó más bonito:
 

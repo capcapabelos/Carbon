@@ -699,6 +699,22 @@ export interface DatasetArtifactInput {
    *  pass the inherited tier so a silver/gold source keeps its tier. SSOT:
    *  lib/datasets/tier.ts. */
   tier?: DatasetTier | null;
+  /**
+   * I·2a.2 — nacer SIN satélite de Files (`file_id NULL`). Por defecto `true`
+   * (crea el satélite), que es lo que hacen todos los llamantes de hoy.
+   *
+   * **Y con ello cambia dónde vive el carrier de gobernanza, necesariamente.**
+   * `input.metadata` viaja hoy en `project_files.metadata`; sin satélite no hay
+   * dónde ponerlo, así que se estampa en **`datasets.metadata`** — la columna que
+   * `20261239` creó, que el contrato D1 declara CANÓNICA, y que el lector ya
+   * prefiere desde I·3a (`resolveCarrier`). No es un caso especial inventado para
+   * este llamante: es el primer uso real del carrier canónico, y llega por donde
+   * tenía que llegar — un objeto que nace fuera del árbol de Files.
+   *
+   * Los 101 datasets satelitados NO se tocan: con `satellite` por defecto, el
+   * carrier sigue exactamente donde estaba.
+   */
+  satellite?: boolean;
 }
 
 /** Create the project_files satellite + datasets row for a produced
@@ -708,23 +724,33 @@ export interface DatasetArtifactInput {
 export async function createDatasetArtifact(
   client: PoolClient,
   input: DatasetArtifactInput,
-): Promise<{ datasetId: string; fileId: string }> {
-  const fileRes = await client.query<{ id: string }>(
-    `INSERT INTO project_files
-       (project_id, workspace_id, created_by, parent_id, name, type, source_id, metadata)
-     VALUES ($1, $2, $3, $4, $5, 'dataset', '', $6)
-     RETURNING id`,
-    [input.projectId, input.workspaceId, input.createdBy, input.parentId, input.name, JSON.stringify(input.metadata)],
-  );
-  const fileId = fileRes.rows[0].id;
+): Promise<{ datasetId: string; fileId: string | null }> {
+  const withSatellite = input.satellite !== false;
+
+  let fileId: string | null = null;
+  if (withSatellite) {
+    const fileRes = await client.query<{ id: string }>(
+      `INSERT INTO project_files
+         (project_id, workspace_id, created_by, parent_id, name, type, source_id, metadata)
+       VALUES ($1, $2, $3, $4, $5, 'dataset', '', $6)
+       RETURNING id`,
+      [input.projectId, input.workspaceId, input.createdBy, input.parentId, input.name, JSON.stringify(input.metadata)],
+    );
+    fileId = fileRes.rows[0].id;
+  }
+
+  // El carrier va al satélite (como siempre) o a `datasets.metadata` cuando no lo
+  // hay. NUNCA a los dos: duplicarlo reintroduce el problema que el pilar 3 tiene
+  // con `row_count` — dos copias del mismo hecho y nadie sabe cuál manda.
+  const carrier = withSatellite ? null : JSON.stringify(input.metadata);
 
   const dsRes = await client.query<{ id: string }>(
     `INSERT INTO datasets
        (id, workspace_id, created_by, project_id, file_id, service,
-        name, display_name, schema, column_count, status, schema_id, tier)
-     VALUES (COALESCE($1, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $7, $8, $9, 'active', $10, $11)
+        name, display_name, schema, column_count, status, schema_id, tier, metadata)
+     VALUES (COALESCE($1, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $7, $8, $9, 'active', $10, $11, $12)
      RETURNING id`,
-    [input.id ?? null, input.workspaceId, input.createdBy, input.projectId, fileId, input.service, input.name, JSON.stringify(input.schema), input.schema.length, input.schemaId ?? null, input.tier ?? null],
+    [input.id ?? null, input.workspaceId, input.createdBy, input.projectId, fileId, input.service, input.name, JSON.stringify(input.schema), input.schema.length, input.schemaId ?? null, input.tier ?? null, carrier],
   );
   return { datasetId: dsRes.rows[0].id, fileId };
 }

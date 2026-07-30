@@ -39,7 +39,7 @@ async function main() {
   if (!proj) throw new Error('sin proyecto en el workspace');
   console.log(`workspace=${ws.id} · project=${proj.id}`);
 
-  let datasetId = ''; let fileId = '';
+  let datasetId = ''; let fileId: string | null = '';
   try {
     step('1. Crear dataset throwaway (gobernanza en project_files.metadata)');
     const created = await workerDb.withClient((client) =>

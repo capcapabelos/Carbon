@@ -76,11 +76,9 @@ const ALLOWED: Record<string, { births: number; fase: string; why: string }> = {
   //    chokepoint). No se bajó su conteo: las entradas DESAPARECIERON, que es la
   //    única forma en que un trinquete demuestra que la superficie se cerró. ──
 
-  // ── I·2a.2 · el que exige ampliar la firma (nacimiento SIN satélite). ──
-  'lib/workers/pipelines/checkpoint-ephemeral.ts': {
-    births: 1, fase: 'I·2a.2',
-    why: 'checkpoint efímero. Nace con `file_id NULL` — es el caso que obliga a admitir el nacimiento SIN satélite en la firma.',
-  },
+  // ── I·2a.2 · ✅ RETIRADO. `checkpoint-ephemeral` estrenó el nacimiento SIN
+  //    satélite (`satellite: false`), que además lleva el carrier a
+  //    `datasets.metadata` — el primer uso real del carrier canónico. ──
 
   // ── I·2b · los nacimientos por supabase directo. Se migran de uno en uno. ──
   'app/api/datasets/route.ts': {

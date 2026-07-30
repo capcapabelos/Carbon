@@ -44,6 +44,10 @@ import { workerDb } from '@/lib/db/worker-pool';
 import { workerLogger } from '@/lib/logger';
 import type { ReadMode } from '@/lib/pipelines/readMode';
 import type { CheckpointStrategy } from '@/lib/pipelines/checkpointStrategy';
+import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
+import { createDatasetArtifact } from './dataset-output-materialiser';
+import { mergeUpstreamProvenance } from '@/lib/compute/junction';
+import { inheritedTier, tierOrNull, type DatasetTier } from '@/lib/datasets/tier';
 import {
   buildReapplyArtifacts,
   loadTransformPathRows,
@@ -145,29 +149,54 @@ export async function materialiseEphemeralCheckpoints(
       const ephemeralId = await workerDb.withClient(async (client) => {
         await client.query('BEGIN');
         try {
+          // `column_count` ya no se lee: el chokepoint lo deriva de `schema.length`,
+          // que es el conteo del esquema que este clon COPIA de verdad. Si el padre
+          // tenía las dos cosas desalineadas, esto lo corrige en vez de heredarlo.
           const meta = await client.query<{
-            project_id: string; name: string; schema: unknown; column_count: number | null;
+            project_id: string; name: string; schema: unknown; tier: DatasetTier | null;
           }>(
-            `SELECT project_id, name, schema, column_count FROM datasets WHERE id = $1`,
+            `SELECT project_id, name, schema, tier FROM datasets WHERE id = $1`,
             [structuralId],
           );
           if (meta.rows.length === 0) { await client.query('ROLLBACK'); return null; }
           const m = meta.rows[0];
           const newId = randomUUID();
 
+          // I·2a.2 — por la PUERTA, y estrenando el nacimiento SIN satélite. Un
+          // checkpoint es una derivación del structural: hereda su tier y apunta a
+          // su procedencia, que es justo lo que la copia manual tiraba pese a leer
+          // la fila del padre en la consulta de arriba.
+          const provenance = await mergeUpstreamProvenance([{ datasetId: structuralId }]);
+          await createDatasetArtifact(client, {
+            id: newId,
+            workspaceId: args.workspaceId,
+            projectId: m.project_id,
+            createdBy: args.appliedBy,
+            parentId: null,
+            name: `${m.name} · checkpoint`,
+            service: 'transform_path',
+            satellite: false,
+            metadata: {
+              service: 'transform_path',
+              checkpoint: true,
+              source_dataset_id: structuralId,
+              ...(provenance ? { provenance } : {}),
+            },
+            schema: (Array.isArray(m.schema) ? m.schema : []) as SchemaColumn[],
+            tier: inheritedTier([tierOrNull(m.tier)]),
+          });
+
+          // Las tres columnas propias del checkpoint NO entran en la firma del
+          // chokepoint: una puerta que acepta campos de un solo llamante deja de
+          // ser una puerta y se convierte en un cajón. Van en un UPDATE dentro de
+          // la MISMA transacción, así que la fila nunca se ve sin ellas.
           await client.query(
-            `INSERT INTO datasets
-               (id, workspace_id, created_by, project_id, file_id, service,
-                name, display_name, schema, column_count, status,
-                kind, checkpoint_owner_pipeline_id, checkpoint_deployment_id)
-             VALUES ($1, $2, $3, $4, NULL, 'transform_path',
-                     $5, $5, $6, $7, 'active',
-                     'checkpoint', $8, $9)`,
-            [
-              newId, args.workspaceId, args.appliedBy, m.project_id,
-              `${m.name} · checkpoint`, JSON.stringify(m.schema ?? []), m.column_count ?? 0,
-              args.pipelineId, args.deploymentId,
-            ],
+            `UPDATE datasets
+                SET kind = 'checkpoint',
+                    checkpoint_owner_pipeline_id = $2,
+                    checkpoint_deployment_id = $3
+              WHERE id = $1`,
+            [newId, args.pipelineId, args.deploymentId],
           );
 
           // Cheap snapshot — copy row_index + data; transaction_id is left

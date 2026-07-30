@@ -94,11 +94,11 @@ async function main() {
   console.log(`workspace=${ws.id} · project=${proj.id}`);
 
   const stamp = Date.now();
-  let sourceId = ''; let sourceFile = '';
-  let outId = ''; let outFile = '';       // el output PINNED (canary → Iceberg)
-  let ctrlId = ''; let ctrlFile = '';     // el output CONTROL (sin flag → PG-sink → throw)
-  let deltaOutId = ''; let deltaFile = ''; // el output de DELTA (B4)
-  let modelOutId = ''; let modelFile = ''; // el output de MODEL-NODE (B5)
+  let sourceId = ''; let sourceFile: string | null = '';
+  let outId = ''; let outFile: string | null = '';       // el output PINNED (canary → Iceberg)
+  let ctrlId = ''; let ctrlFile: string | null = '';     // el output CONTROL (sin flag → PG-sink → throw)
+  let deltaOutId = ''; let deltaFile: string | null = ''; // el output de DELTA (B4)
+  let modelOutId = ''; let modelFile: string | null = ''; // el output de MODEL-NODE (B5)
 
   try {
     // ── SETUP ───────────────────────────────────────────────────────────────────
