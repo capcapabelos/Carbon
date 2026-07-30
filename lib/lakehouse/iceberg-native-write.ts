@@ -35,6 +35,7 @@ import type { IcebergIngestField } from './ingest-client';
 import { ingestDatasetToIceberg } from './ingest-client';
 import { ingestParquetToIceberg } from './parquet-ingest-client';
 import { defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
+import { opaqueNamespaceFor } from './opaque-namespace';
 
 export interface NativeWriteColumns {
   name: string;
@@ -105,9 +106,32 @@ interface NativeIngestOutcome {
 // ── W1.5-b: physical namespace resolution (born-in-place) ──────────────────────
 const DEFAULT_NAMESPACE = defaultIcebergNamespace();
 
-/** Derive the target physical namespace `{catalog.slug}.{schema.slug}` from a dataset's
- *  schema_id, or null if unresolved. Only used at table BIRTH. */
-async function deriveTargetNamespace(schemaId: string): Promise<string | null> {
+/**
+ * El namespace físico con el que NACE la tabla de un dataset, o null si no se
+ * puede resolver. **Este es el único sitio del sistema que acuña un namespace.**
+ *
+ * Dos regímenes que conviven sin coordinarse (N·1):
+ *
+ *  · **OPACO** (`{env}.w_{workspace}`) — cuando el canary está encendido para el
+ *    workspace. El namespace espeja el TENANT, que es inmutable, así que renombrar
+ *    o mover el dataset deja de tocar dónde viven los bytes.
+ *  · **ESPEJO** (`{catalog.slug}.{schema.slug}`) — el de siempre, y el que sigue
+ *    valiendo para todo lo ya nacido. Espeja la TAXONOMÍA, que es editable: por eso
+ *    renombrar un schema movería datos y por eso existe el pin defensivo.
+ *
+ * No hace falta migrar nada para pasar de uno a otro: la ubicación se persiste al
+ * commitear, así que cada tabla conserva la suya y `resolveWriteNamespace` la lee.
+ */
+async function deriveTargetNamespace(
+  schemaId: string,
+  workspaceId: string | null,
+): Promise<string | null> {
+  // N·1 · el régimen opaco gana cuando procede. `opaqueNamespaceFor` devuelve null
+  // si el canary está apagado, y LANZA si está encendido con config inválida — un
+  // fallback silencioso aquí acuñaría basura de forma permanente.
+  const opaque = opaqueNamespaceFor(workspaceId);
+  if (opaque) return opaque;
+
   const { data } = await supabaseAdmin
     .from('schemas')
     .select('slug, catalogs(slug)')
@@ -128,7 +152,7 @@ async function resolveWriteNamespace(datasetId: string, requested: string): Prom
   if (requested && requested !== DEFAULT_NAMESPACE) return requested; // already pinned
   const { data: ds } = await supabaseAdmin
     .from('datasets')
-    .select('schema_id, iceberg_namespace')
+    .select('schema_id, iceberg_namespace, workspace_id')
     .eq('id', datasetId)
     .maybeSingle();
   if ((ds as any)?.iceberg_namespace) return (ds as any).iceberg_namespace as string; // born/migrated
@@ -143,7 +167,8 @@ async function resolveWriteNamespace(datasetId: string, requested: string): Prom
     .limit(1)
     .maybeSingle();
   if (prior) return DEFAULT_NAMESPACE; // existing table → leave for the sweep (W1.5-c)
-  return (await deriveTargetNamespace(schemaId)) ?? DEFAULT_NAMESPACE; // first snapshot → born
+  const workspaceId = ((ds as any)?.workspace_id as string | null) ?? null;
+  return (await deriveTargetNamespace(schemaId, workspaceId)) ?? DEFAULT_NAMESPACE; // first snapshot → born
 }
 
 /**
