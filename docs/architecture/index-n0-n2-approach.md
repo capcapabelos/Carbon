@@ -49,9 +49,15 @@ No es un obstáculo: es un requisito que la forma del namespace opaco tiene que 
 |---|---|
 | **N·-1** ratchets en CI | ✅ **hecho** (`7ff8903` + `1646bba`) — `.github/workflows/ci.yml`, verde |
 | **N·0** un solo resolvedor | ✅ **hecho** (`7dd8035`) — 8 sitios migrados, 11 suelos → 4, ratchet propio |
-| **N·1** romper el espejo | ✅ **código hecho** (`0ac5a17`) — forma `{env}.w_{workspace}` ratificada · **inerte por defecto** (dos env-vars ausentes) · falta correr el gate en vivo |
+| **N·1** romper el espejo | ✅ **CERRADO** (`0ac5a17` + `7b4818c`) — **gate 6/6 VERDE en vivo**: se renombró un schema y la lectura siguió funcionando · **inerte por defecto** |
 | **N·2a** verificar CloudEvents | 🔓 **lista para arrancar** — es operación, no código |
 | **N·2b/c** sombra y flip | ⛔ depende de N·2a |
+
+**Lo que midió el gate de N·1 en vivo (2026-07-30), y no estaba en el plan:**
+- **`datasets.created_by` y `datasets.project_id` son NOT NULL en la BD viva.** Lo segundo **confirma empíricamente** lo que declaró `20261249`: *project & files* es portante, no legacy. Estaba refutado leyendo migraciones; ahora está medido.
+- **`/lakehouse/config` del despliegue:** `pyiceberg 0.11.1` (confirma el supuesto del GATE v3), `catalog_type=rest`, `replace_preserves_history=true`, y **`namespace=main.default`** — la trampa del `LAKEHOUSE_NAMESPACE=datasets` que avisaba INFRA.md **ya está corregida en el runtime**.
+- **Una aserción del gate llevaba `|| true`** y pasaba siempre. Una comprobación que no puede fallar no es una comprobación.
+- **ml-runner no expone un `drop`**, así que el gate deja una tabla huérfana por corrida. La recoge el barrido de retención.
 
 **Lo que se aprendió cableando el CI, y no estaba en el plan:**
 - **El único workflow del repo llevaba rojo en CADA push del día** — cuatro seguidos. Y no por los tests: `No space left on device` instalando el stack ML completo (torch + CUDA + autogluon) desde `requirements-dev.txt`. **Los tests de ml-runner no se han ejecutado en CI ni una vez hoy**, incluidos los tests gateados por pyiceberg que existen precisamente porque no corren en local. Es un fallo de infra disfrazado de fallo de tests, y es la mejor ilustración posible de por qué `guards` tenía que nacer verde.
