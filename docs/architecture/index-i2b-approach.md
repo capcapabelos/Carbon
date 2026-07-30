@@ -1,0 +1,103 @@
+# Sub-approach · I·2b — los nueve nacimientos por supabase directo
+
+> **Documento de ejecución (2026-07-30).** Sigue a [index-i2a-approach.md](index-i2a-approach.md), que cerró los cinco cuerpos duplicados y dejó el trinquete de G·0 en **9**. Estos nueve son la otra mitad: nacimientos por `supabase.from('datasets').insert()`.
+>
+> **El reconocimiento reformó la fase, y es la tercera vez seguida que pasa. No es «llamar a la función que ya existe».**
+
+---
+
+## 0 · Lo que el reconocimiento corrigió
+
+### 0.1 · El bloqueante que parecía un muro, y era una creencia rancia
+
+`createDatasetArtifact` recibe un **`PoolClient` de `pg`**. Los nueve sitios usan **`supabase-js`**. Nueve de nueve. Ese desajuste parece decidir la fase entera — y el propio repo lo declara imposible:
+
+> `app/api/datasets/parse/route.ts:17-18` — *«Uses supabaseAdmin (PostgREST) for row inserts since **API routes don't have access to the workerDb pool**»*.
+
+**Es falso.** Hay un pool alcanzable desde rutas API —`getRuntimePool()` (`lib/pipelines/runtime.ts:57`)— y **tres rutas ya lo usan para llamar a la puerta**: `manual-table:138-139`, `media-set-output`, `model-output`. No es teoría: son nacimientos gobernados que corren hoy en producción desde `app/api/`.
+
+> El comentario no está mintiendo a propósito: dice `workerDb`, y `workerDb` efectivamente no está. Lo que hay es **otro** pool. Pero leído como está, cierra la puerta a la fase entera. **Cuarta vez esta línea de trabajo que un comentario del repo describe un límite que el runtime no tiene.**
+
+⚠️ **Un matiz que sí hay que respetar:** `getRuntimePool()` conecta con `PIPELINE_RUNTIME_DB_URL` — el rol *acotado* `node_transform_runtime`, con fallback a `SUPABASE_DB_URL`. Que `manual-table` cree datasets por ahí en producción demuestra empíricamente que el rol puede, pero **es una dependencia de permisos que hay que nombrar**, no un detalle.
+
+### 0.2 · La puerta no tiene la forma del objeto gobernado — y lo que le falta dice qué es
+
+Los nueve no divergen sólo en el cliente. Divergen en **columnas**, y al ordenarlas sale sola la distinción que este pilar lleva persiguiendo:
+
+| Lo que los sitios estampan y la puerta NO tiene | ¿Qué es? |
+|---|---|
+| `display_name` (¡distinto de `name`! la puerta lo hardcodea igual), `credential_id`, `content_type`, `storage_backend` | **Del objeto gobernado.** Entran en la puerta. |
+| `type` del satélite (`dataset` · `media_set` · `unstructured_dataset` — medidos **90 · 4 · 3** en producción; la puerta hardcodea `'dataset'`) y su `source_id` (hardcodeado `''`) | **Del objeto gobernado.** Entran. |
+| `row_count`, `size_bytes`, `last_sync_at` | 🔴 **ANDAMIO.** Son literalmente §4 de [warehouse-index.md](warehouse-index.md): copias de lo que el catálogo ya sabe, y de lo que el reconciliador de N·2c ya reclama la autoridad. |
+
+> **Y de ahí sale el criterio, que es mejor que cualquier lista:** *la puerta acepta lo que hace que un objeto sea un objeto, y **rechaza los hechos que el catálogo cuenta**.* Un escritor que necesite estampar `row_count` tendrá que hacerlo en un `UPDATE` aparte —visible, greppable, retirable— en vez de colarlo dentro del nacimiento. **La firma de la puerta se convierte en la definición ejecutable de «objeto gobernado», y lo que rechaza es exactamente la lista que W·1 retira.**
+
+### 0.3 · El nacimiento no es atómico hoy, y hay huella
+
+Con supabase-js, satélite y `datasets` son **dos round-trips sin transacción**. Si el segundo falla, queda basura. Medido en la BD viva:
+
+- **3 satélites huérfanos** (`project_files type='dataset'` sin ninguna fila de `datasets` apuntando), todos de marzo de 2026.
+- **1 `file_id` colgando** (un dataset apunta a un satélite que no existe).
+
+*Calibración honesta: 4 filas sobre 106, y viejas. No es un incendio — es una clase de fallo que hoy no tiene quien la impida, y la puerta la cierra de paso porque envuelve las dos inserciones en una transacción.*
+
+⚠️ **Y este argumento NO aplica a los tres nacimientos sin satélite**: ahí sólo hay un `INSERT`, así que no hay atomicidad que ganar. Para ésos el motivo es otro —el carrier y la tenencia— y conviene no venderlo como lo que no es.
+
+> ⚠️ **Nota de método, porque casi cuela un número falso.** La primera medición de «`file_id` colgando» dio **11**, y era un artefacto: la sonda filtraba `project_files` por `type='dataset'`, así que contaba como inexistentes los satélites que existen con otro `type` (`media_set`, `file`, `unstructured_dataset`). Al quitar el filtro: **1**, que coincide con el censo de I·3. **El bug de la sonda fue el que reveló que hay cuatro tipos de satélite** — el hallazgo de §0.2 salió de perseguir el descuadre.
+
+---
+
+## 1 · Los nueve, agrupados por FORMA (no por fichero)
+
+| Grupo | Sitios | Qué necesita | Riesgo |
+|---|---|---|---|
+| **B · sin satélite** (3) ✅ **HECHO** | `datasets/route.ts:386` · `notebooks/…/upload:197` · `sql-editor/execute:406` (`CREATE VIEW`) | `satellite:false` (ya existe, I·2a.2) + `displayName`/`credentialId`/`contentType`/`storageBackend`/`viewDefinition` | **bajo** — filas del paradigma nuevo, pocos consumidores |
+| **A · satélite canónico** (3) | `datasets/route.ts:435` · `datasets/ingest:137` · `datasets/parse:361` | lo mismo, con satélite `type='dataset'` | medio |
+| **C · forma propia** (3) | `fileBackedDatasetUpload` ×2 (satélite `media_set`, `source_id=datasetId`, 5 columnas extra) · `dataset-writer:1513` (el sink del polling) | `satelliteType` + `satelliteSourceId` + el `UPDATE` de estadística | **alto** — `dataset-writer` es el más caliente del plan |
+
+**Orden: B → A → C**, y `dataset-writer` el último de todos. Es la misma regla que ordenó W·2: primero donde tocar **arregla** algo, después donde tocar puede **romper** algo.
+
+**Por qué B primero, y no porque sea fácil:** los tres nacen **sin carrier de gobernanza ninguno** —`file_id NULL` y nadie escribía `datasets.metadata`—, así que hoy son objetos del Warehouse literalmente sin registro en Index. Migrarlos no es mover código: es que **empiecen a tener gobernanza**. Y uno de ellos es el `CREATE VIEW` del SQL Editor, que es el caso de I·3c: sus fuentes están en su propio `view_definition` y hoy se tiran.
+
+---
+
+## 2 · La guarda
+
+| | Trinquete | Cómo se comprueba |
+|---|---|---|
+| **B** ✅ | 9 → **6** ✅ | `npm run check:dataset-births`; las entradas de `notebooks` y `sql-editor` **desaparecieron**, `datasets/route.ts` bajó 2 → 1 |
+| **A** | 6 → **3** | idem |
+| **C** | 3 → **0** | idem — y con 0 la allowlist se queda sólo con la puerta |
+
+**La aserción que prueba que B sirvió:** un `CREATE VIEW` deja una fila con `datasets.metadata` poblada. Hoy la deja vacía. Re-medible con `scripts/dataspaces/i3-carrier-census.ts`, que hoy dice **0 de 101**.
+
+---
+
+### 2.1 · Lo que el grupo B destapó al hacerse: **omitir ≠ pasar NULL**
+
+Ampliar la puerta con `content_type` y `storage_backend` casi rompe a todos sus llamantes actuales, y el fallo habría sido silencioso.
+
+Medido: **los 28 datasets nacidos por esta puerta tienen `content_type='table'` y `storage_backend='postgres'` — y la puerta no los escribe nunca.** Son DEFAULTs de columna. La primera implementación pasaba `input.contentType ?? null`, y **un `NULL` explícito ANULA el default**: los objetos habrían nacido sin forma física declarada.
+
+La puerta construye ahora la sentencia con los opcionales **que vienen**; el que falta no se menciona y manda la base de datos. Un `null` **explícito** del llamante sí se transmite — es una intención, no una ausencia.
+
+> Es el mismo patrón que ya mordió tres veces en esta línea de trabajo (el namespace asumido, el `.env.local` rancio, el comentario del pool): **una ausencia y un valor vacío no son lo mismo, y tratarlos igual no da error — miente.**
+
+---
+
+## 3 · Riesgos
+
+- **El rol acotado.** `getRuntimePool()` usa `node_transform_runtime`. Empíricamente basta (manual-table crea datasets así en prod), pero si una migración futura le quita `INSERT` sobre `datasets`, se rompen a la vez todos los sitios migrados. **Es una dependencia nueva para seis rutas que hoy no la tienen.**
+- **Un pool más en el camino de una request.** Las rutas de B hacen hoy un `INSERT` por PostgREST; pasarán a tomar una conexión del pool (`max: 4` por defecto). Para un nacimiento —operación rara, del camino de CONTROL— es exactamente donde [index-frontier.md](index-frontier.md) dice que Index **debe** estar. No es el camino caliente.
+- **RLS.** Las rutas validan con `requirePermission` / `supabaseRLS` **antes**; el pool escribe sin RLS. Es el patrón que `manual-table` ya usa: comprobar con el cliente RLS, escribir con el pool. **No se relaja ninguna comprobación — se conserva la que hay.**
+
+---
+
+## 4 · Decisiones
+
+1. **¿La puerta rechaza `row_count`/`size_bytes`/`last_sync_at`?** Recomendación: **sí, y es lo más valioso de la fase.** Convierte la firma en la definición ejecutable de «objeto gobernado» y deja el andamio a la vista, en `UPDATE`s que W·1 podrá retirar de un barrido.
+2. **¿`getRuntimePool` o un pool propio de Index?** Recomendación: **reusar** el que hay ahora, y anotar que el día que Index tenga puerta de escritura de verdad (N·3) querrá el suyo. Abrir un pool nuevo hoy es infraestructura sin usuario.
+3. **¿`dataset-writer` entra en esta fase?** Recomendación: **no.** Es el sink del polling, corre en workers (que **sí** tienen `workerDb`, así que ni siquiera comparte el bloqueante de §0.1) y merece su propio diff.
+
+---
+*Cruza con: [index-i2-i3-approach.md](index-i2-i3-approach.md) (el tramo) · [index-i2a-approach.md](index-i2a-approach.md) (la mitad anterior) · [warehouse-index.md](warehouse-index.md) §4 (lo que la puerta debe rechazar) · [index-handoff.md](index-handoff.md).*
