@@ -174,7 +174,8 @@ Sólo **uno** de los huecos es un límite del motor. Los demás son nuestros.
 | **D·2** restringir verbos en la puerta (H1/H2) | ✅ **hecho** (`e241e86`) — sólo `DELETE` y `MERGE`; motivo tipado `verb-not-allowed` |
 | **D·3** cerrar el read path (H5) | ✅ **hecho** (`989efdb`) — `scanTableRefs` + lista blanca de funciones de tabla |
 | **D·4** guarda de la ventana delta (H6) | ✅ **hecho** (`e241e86`) — ⚠️ **NO como decía este doc**: ver abajo |
-| **H7** `has_identity` literal | 🔓 abierto (medio) |
+| **H7** `has_identity` literal | ✅ **cerrado** (`6bf0666`) — se COMPRUEBA contra el esquema del catálogo; sólo cae al literal si el catálogo no contesta |
+| **Snapshot del DML** | ✅ **cerrado** (`6bf0666`) — `iceberg_snapshot_id` deja de ser `null` por definición: se registra el OBSERVADO. ⚠️ observación ≠ marca: la txn sigue `attributable:false` |
 | **H8** layout y compactación | 🔓 abierto (medio) |
 | `duck_require_write_target = True` | 🔓 abierto — es una env-var; la ruta gobernada ya manda siempre el destino |
 
