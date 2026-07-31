@@ -41,6 +41,26 @@ configuremos. Eso hace la decisión más importante, no menos.
 > límite por debajo del cual Databricks advierte de corrupción; no hay razón para inventar
 > otro número.
 
+> ### ✅ APLICADO (2026-07-31) — y la mitad que no se pudo
+>
+> **`delete-profile: hard → soft · 7 días (604.800s)`**, aplicado al warehouse `lakehouse`
+> y **releído del catálogo** para verificarlo. Script:
+> `scripts/dataspaces/warehouse-p3-soft-delete.ts` (en seco por defecto, `--apply` para
+> ejecutar). Un `DROP TABLE` es ahora recuperable durante una semana.
+>
+> **La expiración de snapshots NO se pudo configurar.** Lakekeeper 0.13.0 responde 200 en
+> `…/task-queue/expire_snapshots/config`, pero:
+> - la cola **no aparece** entre las activas del servidor (`/management/v1/info` lista
+>   `tabular_expiration`, `tabular_purge`, `task_log_cleanup` — y nada más);
+> - el config devuelto **no expone parámetros de retención**: sólo `queue-name` y
+>   `max-seconds-since-last-heartbeat`. No hay dónde poner `older-than-days` ni
+>   `retain-last`.
+>
+> ⇒ El patrón de Cloudflare —expirar por **edad + mínimo retenido**— **queda pendiente de
+> una versión de Lakekeeper que lo exponga**, o de hacerlo nosotros con un motor. Se anota
+> aquí para que no se dé por hecho: hoy los snapshots **no se expiran solos**, y eso
+> significa que la historia se acumula sin techo.
+
 ---
 
 ## P2 · Autorización — **el patrón que merece copiarse**
