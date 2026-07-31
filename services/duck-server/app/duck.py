@@ -532,14 +532,35 @@ def build_engine(settings: Settings) -> "DuckEngine":
             "rechazo de funciones de tabla en la puerta; fija DUCK_S3_SCOPE para la "
             "defensa en profundidad."
         )
+    # ⭐ SUPPORT_NESTED_NAMESPACES — SIN esto el motor lee un warehouse FANTASMA.
+    #
+    # Un namespace Iceberg tiene profundidad arbitraria (la REST API separa los
+    # niveles con 0x1F, por eso el punto queda libre como carácter de nombre),
+    # pero `duckdb-iceberg` sólo pide los anidados si se le indica: su default es
+    # `support_nested_namespaces = false` (iceberg_attach.hpp). Con el default,
+    # DuckDB veía `bench`/`datasets`/`main`/`test` —los de un solo nivel, legacy—
+    # y CERO tablas de `main.default`, que es donde vive el warehouse real. El
+    # SQL Editor consultaba un catálogo que no era el que escribe el writer.
+    #
+    # Medido contra nuestro Lakekeeper (DuckDB 1.5.4): false → main.default NO
+    # EXISTE · true → 78 tablas en main.default y 42 en main.test. Con el flag,
+    # el schema anidado se direcciona citado: lake."main.default".ds_<uuid>, que
+    # es justo lo que produce `datasetFqn`/`fqn.ts`.
+    #
+    # ⚠️ Ni DuckDB ni sus extensiones están pineados: un default como éste puede
+    # moverse entre despliegues sin que nadie toque el repo. Ver
+    # docs/architecture/warehouse-sql-layer-sota.md §1.
     con.execute(
         f"ATTACH {_lit(settings.lakehouse_rest_warehouse)} AS {alias} ("
         "TYPE ICEBERG,"
         "SECRET lake_oauth,"
         f"ENDPOINT {_lit(settings.lakehouse_rest_uri)},"
+        "SUPPORT_NESTED_NAMESPACES true,"
         "ACCESS_DELEGATION_MODE 'none')"
     )
-    logger.info("catalog attached: %s -> %s", alias, settings.lakehouse_rest_uri)
+    logger.info(
+        "catalog attached: %s -> %s (nested namespaces ON)", alias, settings.lakehouse_rest_uri
+    )
     return DuckEngine(con, alias)
 
 
