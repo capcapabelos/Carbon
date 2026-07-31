@@ -511,6 +511,29 @@ def _s3_host(endpoint: str) -> str:
     return re.sub(r"^https?://", "", endpoint).rstrip("/")
 
 
+def _sanea_no_finitos(rows: "list[dict]") -> None:
+    """`Infinity`/`-Infinity`/`NaN` → string, in-place.
+
+    **JSON no tiene no-finitos** (RFC 8259), pero `json.dumps` de Python los emite
+    crudos (`Infinity`, `NaN`) y **`JSON.parse` los rechaza**. Resultado medido en
+    prod: `SELECT 1/0` devolvía HTTP **200 con un cuerpo imparseable** — el peor tipo
+    de fallo, porque parece éxito.
+
+    Se emiten como **string**, no como `null`: `null` confundiría un `inf` con un
+    `NULL` real, y precisamente la división por cero es la divergencia ANSI que este
+    contrato publica (spec §7.6) — colapsarla sería borrar la evidencia. Es además lo
+    que hace la API REST de BigQuery, y es coherente con cómo ya serializamos
+    BIGINT/DECIMAL (string por precisión): el tipo lógico va aparte, en `columns`.
+
+    El camino **Arrow no se toca**: Arrow sí representa no-finitos de forma nativa.
+    Esto es una limitación del sobre JSON, y se arregla sólo ahí.
+    """
+    for r in rows:
+        for k, v in r.items():
+            if isinstance(v, float) and (v != v or v in (float("inf"), float("-inf"))):
+                r[k] = "NaN" if v != v else ("Infinity" if v > 0 else "-Infinity")
+
+
 def loaded_extensions(con: "duckdb.DuckDBPyConnection") -> "dict[str, str]":
     """Las extensiones NO enlazadas estáticamente y su versión exacta."""
     rows = con.execute(
@@ -833,6 +856,7 @@ class DuckEngine:
                     v = r.get(name)
                     if v is not None:
                         r[name] = str(v)
+        _sanea_no_finitos(rows)
         return columns, rows, total, truncated
 
     def list_schemas(self) -> list[str]:

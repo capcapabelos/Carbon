@@ -1,24 +1,14 @@
 # Bloque 1 — Exploración y Análisis de Datos
 
-> ## ⚠️ Esta matriz está SIN VERIFICAR contra el motor actual
+> ## 📐 La matriz MEDIDA vive en [carbon-sql-v0.md](carbon-sql-v0.md)
 >
-> Los estados (✅ hoy / ⚠️ parcial / 🔜) se midieron contra el **shim de Postgres**
-> —traducción a CTE sobre `dataset_rows` + traductor de dialecto Spark→PG— que se
-> **retiró el 2026-07-10** (F3-RETIRO); la tabla que lo sostenía se soltó el
-> 2026-07-31. Hoy ejecuta **DuckDB sobre Iceberg**, que habla otro dialecto y tiene
-> otras capacidades: hay cosas marcadas 🔜 que probablemente ya funcionen, y
-> equivalencias de shim que ya no aplican.
+> Los estados de este documento (✅ hoy / ⚠️ parcial / 🔜) se escribieron a mano contra
+> el **shim de Postgres**, retirado el 2026-07-10. Ya no describen el motor que ejecuta.
 >
-> **Trátalo como histórico hasta que se re-mida contra DuckDB.** El contrato de
-> dialecto que gobernará esa re-medición está en
-> [warehouse-sql-dialect-spec.md](../architecture/warehouse-sql-dialect-spec.md).
-
-
-> **Estado: ✅ Implementado.** Cubre descubrimiento, EDA, validación de calidad,
-> ad-hoc avanzado y el dialecto Spark. Es el primer "puesto de avanzada" para
-> operar el Warehouse desde el query con paridad práctica Databricks.
->
-> Índice: [README](README.md) · Motor: [engine.md](engine.md)
+> El contrato vigente se **genera midiendo** cada sintaxis contra el motor real
+> (`scripts/duckdb/carbon-sql-conformance.ts`) y lleva su fecha y su versión de motor.
+> **Éste queda como material histórico y de narrativa**; para saber qué funciona, mira
+> el medido.
 
 Los ejemplos usan el dominio de demo (flujos migratorios de estorninos). Recuerda
 la [convención de coordenada](README.md#cómo-funciona-en-una-frase): en `FROM` el

@@ -1,17 +1,14 @@
 # Bloque 2 — Desarrollo de Consultas
 
-> ## ⚠️ Esta matriz está SIN VERIFICAR contra el motor actual
+> ## 📐 La matriz MEDIDA vive en [carbon-sql-v0.md](carbon-sql-v0.md)
 >
-> Los estados (✅ hoy / ⚠️ parcial / 🔜) se midieron contra el **shim de Postgres**
-> —traducción a CTE sobre `dataset_rows` + traductor de dialecto Spark→PG— que se
-> **retiró el 2026-07-10** (F3-RETIRO); la tabla que lo sostenía se soltó el
-> 2026-07-31. Hoy ejecuta **DuckDB sobre Iceberg**, que habla otro dialecto y tiene
-> otras capacidades: hay cosas marcadas 🔜 que probablemente ya funcionen, y
-> equivalencias de shim que ya no aplican.
+> Los estados de este documento (✅ hoy / ⚠️ parcial / 🔜) se escribieron a mano contra
+> el **shim de Postgres**, retirado el 2026-07-10. Ya no describen el motor que ejecuta.
 >
-> **Trátalo como histórico hasta que se re-mida contra DuckDB.** El contrato de
-> dialecto que gobernará esa re-medición está en
-> [warehouse-sql-dialect-spec.md](../architecture/warehouse-sql-dialect-spec.md).
+> El contrato vigente se **genera midiendo** cada sintaxis contra el motor real
+> (`scripts/duckdb/carbon-sql-conformance.ts`) y lleva su fecha y su versión de motor.
+> **Este documento queda como material histórico y de narrativa**; para saber qué
+> funciona hoy, mira el medido.
 
 
 > **El lenguaje con el que el usuario le habla al Warehouse.** Este bloque no es

@@ -173,24 +173,57 @@ Lo entregado:
    el número de línea con una regex sobre el texto. *(Obligatorio, no opcional:
    activar `errors_as_json` cambia la forma del mensaje.)*
 
-- **Gate:** ✅ `tests/test_m0_pin.py` **13/13** · suite completa **119/119** · el
+- **Gate:** ✅ `tests/test_m0_pin.py` **15/15** · suite completa **121/121** · el
   comando del Dockerfile verificado en local (manifiesto correcto, `avro` presente).
 - **Borra:** la dependencia de egress en el arranque · la regex de extracción de línea.
-- **Pendiente:** desplegar. El pin no protege nada hasta que la imagen se reconstruya.
+6. **No-finitos en el sobre JSON.** Bug encontrado **por la verificación en vivo de
+   M0**, no por los tests: `SELECT 1/0` devolvía **HTTP 200 con un cuerpo imparseable**
+   — `json.dumps` de Python emite `Infinity`/`NaN` crudos y **`JSON.parse` los
+   rechaza** (RFC 8259 no tiene no-finitos). Éxito aparente, dato inalcanzable: el
+   peor tipo de fallo. Se serializan como **string** (`"Infinity"`, `"NaN"`), no como
+   `null`, porque `null` confundiría un `inf` con un `NULL` real y borraría la
+   evidencia de la única divergencia ANSI que publicamos. Es lo que hace la API REST
+   de BigQuery y es coherente con cómo ya serializamos BIGINT/DECIMAL. **El camino
+   Arrow no se toca**: Arrow sí representa no-finitos.
 
-### M1 · Carbon SQL v0 — el contrato, y **medido**
-El documento que hoy no existe: qué acepta Carbon SQL, en qué versión, con qué
-semántica. **La matriz de capacidades se GENERA ejecutando contra el motor real, no
-se escribe a mano** — es lo que falló la vez anterior.
+- **Verificado EN VIVO tras el despliegue:** contrato de dialecto activo (los 4
+  ajustes) · `avro` presente y el arranque sin lanzar ⇒ el pin casa con el manifiesto ·
+  errores estructurados con `error_type=Catalog`, `error_subtype=MISSING_ENTRY` y
+  `position`. El reloj de ejecución no se pudo forzar en vivo (DuckDB resuelve
+  `count(*) FROM range(…)` en ~18 s, por debajo del umbral) — su comportamiento lo
+  fijan los tests unitarios.
+- **Pendiente:** re-desplegar con el arreglo de no-finitos.
 
-- **Entregable:** `docs/warehouse-sql/carbon-sql-v0.md` (nombre, versión, gramática de
-  catálogo cerrada, gramática de query delegada, verbos, funciones de tabla, tipos,
-  **estrictez**) + `scripts/duckdb/carbon-sql-conformance.ts` que la produce.
-- **Decisión que cierra aquí:** la estrictez (§7.6 de la spec) — qué pasa ante
-  desbordamiento, división por cero y casts imposibles. Recomendado: **excepción, no
-  `null`**, como Spark 4 ANSI.
-- **Gate:** la matriz publicada es salida del harness, con fecha y versión de motor.
-- **Borra:** los avisos «SIN VERIFICAR» de `01-` y `02-`, sustituidos por medición.
+### M1 · Carbon SQL v0 — el contrato, y **medido** — ✅ **HECHO (2026-07-31)**
+El documento que no existía: qué acepta Carbon SQL, en qué versión, con qué semántica.
+**La matriz se GENERA ejecutando contra el motor real** — es la corrección al fallo que
+originó todo esto (una matriz escrita a mano describiendo un motor muerto).
+
+- **Entregables:** `scripts/duckdb/carbon-sql-conformance.ts` (68 sondas, 9 categorías)
+  → `docs/warehouse-sql/carbon-sql-v0.md`, con fecha, versión de motor y de extensiones
+  estampadas en cada ejecución. Matriz de escritura tras `--verbos` (tabla scratch en
+  `main.test`, con limpieza).
+- **Resultado de la 1ª medición: 63/68 conformes.**
+- **Gate:** ✅ el doc es salida del harness · lleva la marca «ESTE DOCUMENTO SE GENERA».
+- **Borra:** los avisos «SIN VERIFICAR» de `01-`/`02-`, que ahora **apuntan a la matriz
+  medida** y quedan como material histórico.
+
+#### Los cinco no-conformes — y sólo uno es del motor
+
+El harness distingue en la propia tabla **quién** rechaza, porque confundirlo falsearía
+la matriz: un ❌ del motor es un límite del dialecto; un ⚠️ de nuestra puerta es deuda
+propia.
+
+| Sintaxis | Quién rechaza | Qué significa |
+|---|---|---|
+| `PIVOT` · `UNPIVOT` | ⚠️ **nuestra puerta** | `classify_statement` los toma por ESCRITURA porque no empiezan por `SELECT`/`WITH`. **Son lecturas.** Es un falso positivo del clasificador heurístico, medido en vivo — el caso de estudio de por qué existe M2, y desaparece con él |
+| `RLIKE` | ❌ **el motor** | DuckDB no lo tiene (`syntax error at or near "RLIKE"`). La matriz vieja lo daba por ✅ porque el shim Spark→PG lo traducía a `~`; **al retirarse el shim se perdió y nadie se enteró**. Un hueco real de paridad Databricks, ahora visible |
+| División por cero · no-finitos | ⏳ **despliegue pendiente** | el arreglo de serialización (M0) aún no está en la imagen; el harness lo detecta porque **trata un cuerpo JSON imparseable como fallo aunque el HTTP diga 200** |
+
+**Lo que esto demuestra del método:** una matriz medida encuentra en su primera
+ejecución tres cosas que una escrita a mano ocultaba durante semanas — una capacidad
+perdida (`RLIKE`), un falso positivo de nuestro propio clasificador (`PIVOT`) y un bug
+sin desplegar. Ninguna se habría visto redactando.
 
 ### M2 · Una sola llamada: parsear · resolver · ejecutar
 *(funde los antiguos M2 «oráculo» y M3 «resolución por AST» — decisión ratificada §7.1

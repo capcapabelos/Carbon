@@ -156,3 +156,39 @@ def test_sin_errors_as_json_sigue_funcionando(caplog):
         d = parse_duck_error(err)
     assert d["message"], d
     assert "detail" in d
+
+
+# ── 4 · no-finitos: JSON no los tiene, y parecía éxito ────────────────────────
+
+def test_infinity_y_nan_salen_como_STRING_y_el_JSON_es_parseable():
+    """El fallo medido en prod: `SELECT 1/0` daba HTTP 200 con cuerpo imparseable.
+
+    `json.dumps` de Python emite `Infinity`/`NaN` crudos y `JSON.parse` los rechaza —
+    éxito aparente, dato inalcanzable. Es el peor tipo de fallo.
+    """
+    from app.duck import DuckEngine
+
+    con = duckdb.connect()
+    apply_dialect_contract(con)
+    eng = DuckEngine(con, "lake", query_timeout_s=30.0, lock_timeout_s=5.0)
+    # `normal` es DOUBLE explícito: un `1.5` pelado es DECIMAL, y los decimales ya se
+    # serializan como string por PRECISIÓN (comportamiento previo, correcto). Aquí se
+    # prueba el flotante, no aquello.
+    _, rows, _, _ = eng.query_typed(
+        "SELECT 1/0 AS pos, -1/0 AS neg, 0.0/0.0 AS nan, 1.5::DOUBLE AS normal", 10
+    )
+    assert rows[0] == {"pos": "Infinity", "neg": "-Infinity", "nan": "NaN", "normal": 1.5}
+    # Lo que de verdad se fija: que el sobre viaje.
+    assert json.loads(json.dumps(rows, default=str)) == rows
+
+
+def test_no_se_confunde_un_infinito_con_un_NULL():
+    """`null` habría borrado la evidencia de la única divergencia ANSI publicada."""
+    from app.duck import DuckEngine
+
+    con = duckdb.connect()
+    apply_dialect_contract(con)
+    eng = DuckEngine(con, "lake", query_timeout_s=30.0, lock_timeout_s=5.0)
+    _, rows, _, _ = eng.query_typed("SELECT 1/0 AS inf, NULL::DOUBLE AS nulo", 10)
+    assert rows[0]["inf"] == "Infinity"
+    assert rows[0]["nulo"] is None
