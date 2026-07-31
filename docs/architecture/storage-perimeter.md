@@ -97,6 +97,22 @@ creciera.
 **B5 · Rotar la credencial es una operación coordinada a tres bandas** y no está escrita.
 Con las llaves que están hoy en el historial de una conversación, esto no es teórico.
 
+**B6 · ⭐ La llave que escribe el warehouse vive en el proceso que ejecuta de todo.**
+`ml-runner` no es «el servicio del lakehouse»: son **100 módulos y 10 routers** —`train`,
+`train_v2`, `predict`, `llm`, `jobs`, `deploy`, `materialize`, `import_headless`— y
+`lakehouse` es **uno** de ellos. Sus variables lo confirman: `ANTHROPIC_API_KEY`,
+`GEMINI_API_KEY`, `JUPYTERHUB_PLATFORM_TOKEN`, `DATABASE_URL_READER`.
+
+Es decir: la credencial capaz de reescribir el warehouse entero comparte proceso con el
+código que entrena modelos, habla con LLMs externos e importa datos de terceros. La
+superficie de exposición no es «el writer»: es **toda la plataforma Python**.
+
+Y es exactamente lo que Databricks y Snowflake no hacen — **el proceso que commitea no es
+el que corre código de usuario**. De las seis, es la brecha más grave, porque las otras
+cinco acotan *quién tiene* la llave y ésta acota *qué puede pasarle a la llave que ya
+tenemos*. Censo de la extracción:
+[warehouse-writer-extraction.md](warehouse-writer-extraction.md).
+
 ---
 
 ## 2 · El approach — cuatro pasos, de menor a mayor coste
