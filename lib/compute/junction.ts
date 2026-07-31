@@ -1088,7 +1088,14 @@ export class QueryRejectedError extends Error {
 // capas lo daban por lectura; sólo lo frenaba un chequeo más estrecho de una route
 // concreta, que es exactamente aquello de lo que la defensa en profundidad NO debe
 // depender. Ver services/duck-server/scripts/shadow_differential.py
-const READ_VERBS = /^(SELECT|WITH|EXPLAIN|DESCRIBE|SHOW|VALUES|TABLE)\b/i;
+// M2b · `PIVOT`, `UNPIVOT`, `SUMMARIZE` y la sintaxis `FROM`-primero entran aquí.
+// No es relajar la seguridad: es dejar de decidir en Node lo que ahora decide el
+// PARSER DEL MOTOR. Esta expresión pasa de ser un veredicto a ser una **pista de
+// enrutado**; quien dice el sí o el no definitivo es duck-server, que tipa la
+// sentencia con la gramática que va a ejecutarla y falla cerrado. Un `PIVOT`
+// dinámico, por ejemplo, sigue rechazado —el motor lo tipa `CREATE`+`SELECT`—,
+// pero ahora por el motivo correcto y no por no empezar con `SELECT`.
+const READ_VERBS = /^(SELECT|WITH|EXPLAIN|DESCRIBE|SHOW|VALUES|TABLE|PIVOT|UNPIVOT|SUMMARIZE|FROM)\b/i;
 const WRITE_VERB =
   /^(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|COPY|ATTACH|DETACH|INSTALL|LOAD|SET|CALL|EXPORT)\b/i;
 

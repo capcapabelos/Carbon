@@ -91,7 +91,14 @@ function mergeWithCtes(cteStrings: string[], userSql: string): string {
 }
 
 /**
- * Check if a query is read-only (SELECT only).
+ * ¿El SQL es un SELECT? — **requisito de FORMA, no gate de seguridad.**
+ *
+ * M2b le quitó el papel de guardián: quien decide si algo lee o escribe es el parser
+ * del motor (duck-server), y `classifyForRouting` enruta. Aquí sobrevive un único uso
+ * legítimo: **el cuerpo de una vista**, que se expande a una CTE (`"vista" AS (…)`) y
+ * por tanto tiene que ser sintácticamente un SELECT. Un `PIVOT` sería una lectura
+ * válida y aun así un cuerpo de vista inválido, así que este requisito es MÁS estrecho
+ * a propósito y no debe reemplazarse por el clasificador general.
  */
 function isReadOnly(sql: string): boolean {
   const trimmed = sql.trim().toUpperCase();
@@ -1017,12 +1024,27 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Safety: only SELECT queries allowed for internal mode. Una escritura que
-    // llega aquí es una cuyo destino NO se pudo reconocer — fail-closed.
-    if (!isReadOnly(internalQuery)) {
+    // ── M2b · UNA sola heurística en Node, y ya no es la que manda ──────────────
+    //
+    // Aquí había un SEGUNDO gate propio (`isReadOnly`) que exigía empezar por
+    // `SELECT`/`WITH`/`EXPLAIN`. Era más estrecho que `classifyForRouting`, y esa
+    // estrechez tenía dos costes medidos:
+    //
+    //   · rechazaba lecturas legítimas antes de que nadie las mirara — `PIVOT … IN
+    //     (…)`, `UNPIVOT`, `SUMMARIZE`, la sintaxis `FROM`-primero;
+    //   · y, sobre todo, **hacía la sombra de M2a incapaz de informar**: al filtrar
+    //     el input a `SELECT`/`WITH`/`EXPLAIN` —donde los dos clasificadores
+    //     coinciden por construcción— el instrumento medía su propio filtro.
+    //
+    // Se retira. Queda `classifyForRouting` como **pista de enrutado**, y el veredicto
+    // lo da el PARSER DEL MOTOR en duck-server (M2b), que tipa la sentencia con la
+    // gramática que va a ejecutarla y falla cerrado. Esto NO abre la mano: el motor
+    // rechaza más y mejor que este regex — cerró la familia `PRAGMA`, que éste dejaba
+    // pasar. Ver docs/architecture/carbon-sql-milestones.md §M2b.
+    if (esEscritura) {
       return NextResponse.json({
         success: false,
-        error: 'Only SELECT queries are allowed in internal mode. Use external mode to run write operations against your connected databases.',
+        error: 'Esta sentencia escribe y no declara un destino reconocible. Usa el modo externo para escribir contra tus bases conectadas.',
       }, { status: 403 });
     }
 

@@ -321,3 +321,58 @@ def test_el_diagnostico_separa_tres_estados_pero_la_decision_sigue_binaria():
     assert eng.diagnosticar("SELECT id FROM t WHERE x RLIKE '.'") == "no_parsea"
     # Decidir NO cambia: lo que no se entiende, no se sirve como lectura.
     assert eng.clasificar("SELECT id FROM t WHERE x RLIKE '.'") == "write"
+
+
+# ── 6 · M2b · el parser DECIDE, la heurística verifica ────────────────────────
+
+def _decision(sql: str) -> bool:
+    """Reproduce la decisión de `/query` tras M2b: hacen falta AMBOS."""
+    from app.duck import is_read_only
+    from app.sqlast import diagnosticar
+
+    con = duckdb.connect()
+    heuristica = "read" if is_read_only(sql) else "write"
+    del_parser = "read" if diagnosticar(con, sql) == "read" else "write"
+    return del_parser == "read" and heuristica == "read"
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT 1",
+    "WITH x AS (SELECT 1) SELECT * FROM x",
+    "EXPLAIN SELECT 1",
+])
+def test_una_lectura_clara_pasa(sql):
+    assert _decision(sql) is True
+
+
+@pytest.mark.parametrize("sql", [
+    "DELETE FROM t",
+    "WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x",
+    "EXPLAIN ANALYZE DELETE FROM t",
+    "ATTACH 'x' AS y",
+    "COPY t TO 's3://ajeno/f.parquet'",
+    "PRAGMA memory_limit='1B'",
+])
+def test_ninguna_escritura_pasa(sql):
+    assert _decision(sql) is False
+
+
+def test_si_DISCREPAN_gana_el_NO():
+    """El cerrojo de M2b: dos opiniones discordantes sobre si algo escribe NO se
+    resuelven a favor de ejecutar.
+
+    `PRAGMA version` es el caso vivo: el parser lo tipa `SELECT` (es una lectura) y la
+    heurística lo manda a `write` desde el arreglo de seguridad. Gana el `write`.
+    """
+    from app.duck import is_read_only
+    from app.sqlast import diagnosticar
+
+    con = duckdb.connect()
+    assert diagnosticar(con, "PRAGMA version") == "read"     # el parser dice lectura
+    assert is_read_only("PRAGMA version") is False           # la heurística, escritura
+    assert _decision("PRAGMA version") is False              # y gana el NO
+
+
+def test_lo_que_no_parsea_tampoco_pasa():
+    assert _decision("SELECT id FROM t WHERE x RLIKE '.'") is False
+    assert _decision("esto no es sql ((") is False

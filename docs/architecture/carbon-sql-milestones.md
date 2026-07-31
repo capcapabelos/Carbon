@@ -347,11 +347,39 @@ Lo que hay que mirar en el canary es lo que **no** esté en esta tabla.
 | **Lectura analítica** | 10/10 sobre las tablas de 99k-112k filas. Join de **5 tablas en 471 ms**; ventana con `QUALIFY` en 292 ms; lo más lento, ingresos por categoría (112k ⋈ 32k) en 3,7 s |
 | **Modo estricto en prod** | `DUCK_REQUIRE_WRITE_TARGET` está **activo**: toda escritura debe declarar su destino fuera de banda. El deny-by-default de tenencia no es teórico |
 | **Sombra** | 258 sentencias · **0 bypasses reales** · 8 `lectura_rechazada` (todas `PIVOT`/`UNPIVOT`) · 3 `no_parsea` (`RLIKE`) |
-- **M2b · decide — RE-ALCANCE.** No es «duck-server decide»: es que **la route deje de
-  pre-filtrar** con `isReadOnly`/`classifyForRouting` y delegue en el parser. Ése es el
-  cambio que se nota. Gate: **el diferencial verde** (ya lo está: 101/101) + **paridad
-  del corpus a través de la route real**, no a través de duck-server. El canary pasa a
-  ser alarma post-flip.
+- **M2b · decide — ✅ HECHO (2026-07-31).**
+  1. **duck-server: el parser DECIDE.** `/query` ya no clasifica con `is_read_only`;
+     tipa la sentencia con la gramática que va a ejecutarla. La heurística **no se
+     borra**: baja a **verificador que falla cerrado** — hace falta que **ambos** digan
+     lectura. Dos opiniones discordantes sobre si algo escribe no se resuelven a favor
+     de ejecutar. Y los papeles de la sombra se **invierten**: ahora anota cuánto se
+     aparta la heurística de quien manda, para detectar una regresión del parser.
+  2. **La route se queda con UNA heurística, y ya no manda.** Se retiró el segundo gate
+     (`isReadOnly`, que exigía empezar por `SELECT`/`WITH`/`EXPLAIN`). `classifyForRouting`
+     pasa de veredicto a **pista de enrutado**, y gana `PIVOT`/`UNPIVOT`/`SUMMARIZE`/
+     `FROM`-primero. `isReadOnly` sobrevive en **un solo uso legítimo**: el cuerpo de
+     una vista, que se expande a CTE y por tanto ha de ser sintácticamente un SELECT —
+     más estrecho **a propósito**, documentado para que no se lea como incoherencia.
+
+  **Por qué es seguro retirar el gate de Node.** Lo que impide una escritura ya no es un
+  regex, es una cadena sin tercera vía:
+
+  | Si `classifyForRouting` dice… | Entonces |
+  |---|---|
+  | `read` (aunque se equivoque) | `op='read'` → **`allowWrites:false`** → lo rechaza el parser del motor |
+  | `write` | `runQuery` **exige** un `writeTarget` autorizado fuera de banda |
+
+  Ninguna rama alcanza el motor con permiso de escritura sin destino declarado **y**
+  autorizado. Fijado en `lib/compute/m2b-routing.test.ts` sobre el corpus adversarial.
+
+  - **Gate:** ✅ diferencial en frío 101/101 · ✅ 183/183 pytest · ✅ 6/6 la invariante de
+    enrutado · ✅ tsc 0 · ✅ `runquery-write` 26/26 · los 12 fallos de la suite Node
+    amplia son **pre-existentes** (verificado apartando los cambios).
+  - **Borra:** `isReadOnly` como gate de seguridad · `is_read_only` como decisor.
+  - **Pendiente:** desplegar. Y una acotación honesta — recuperar `PIVOT tabla ON …`
+    (con tabla **nombrada**) necesita además la **resolución por AST**: el constructor
+    de plan busca tablas con regex tras `FROM`/`JOIN` y no ve la de un `PIVOT`. Las
+    formas sobre subconsulta (`PIVOT (SELECT …) …`, `UNPIVOT (…)`) sí funcionan ya.
 - **Gate:** ventana de sombra sin discrepancias inexplicadas · **el corpus red-team de
   `test_redteam.py` pasa entero** · **paridad diferencial** sobre el corpus real de
   queries (`f3-equivalence`, `f1-differential-parity`) · el `EXPLAIN` se pela antes

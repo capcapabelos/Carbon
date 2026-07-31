@@ -107,34 +107,47 @@ async def post_query(
         raise HTTPException(status_code=400, detail="multiple_statements_not_allowed")
     # Clasificación ROBUSTA (no primer-keyword): pela EXPLAIN/ANALYZE + CTEs para
     # que `WITH … INSERT …` y `EXPLAIN ANALYZE INSERT …` NO se cuelen como lectura.
-    is_read = is_read_only(sql)
-
-    # ── M2a · SOMBRA: el parser del motor clasifica en paralelo y NO decide ──────
+    # ── M2b · DECIDE EL PARSER DEL MOTOR ────────────────────────────────────────
     #
-    # Hoy la decisión la toma `is_read_only`, una heurística de texto que debe
-    # coincidir con su gemela en Node. La autoridad futura es el parser del motor —
-    # la única fuente que no puede divergir del ejecutor. Antes de darle el mando se
-    # mide cuánto discrepan, sobre tráfico real. Discrepar NO altera la respuesta.
+    # La autoridad pasa a ser el parser que va a ejecutar la sentencia. Es la única
+    # que no puede divergir del ejecutor, y el diferencial en frío lo respalda: sobre
+    # 109 formas en la frontera con verdad conocida, el parser acierta 101/101 y la
+    # heurística 98/101 (`scripts/shadow_differential.py`).
+    #
+    # La heurística NO se borra: baja a **verificador que falla cerrado**. Si ella dice
+    # «escritura» y el parser «lectura», gana el NO — dos opiniones discordantes sobre
+    # si algo escribe no se resuelven a favor de ejecutar. Convierte «dos parsers que
+    # deben coincidir» —una carrera que se pierde tarde o temprano— en «una autoridad
+    # más un guardián que se cierra cuando no entiende».
+    #
+    # Y los papeles de la sombra se INVIERTEN: ahora se anota cuánto se aparta la
+    # heurística de quien manda, para detectar una regresión del parser.
+    heuristica = "read" if is_read_only(sql) else "write"
     try:
-        # Se DIAGNOSTICA (3 valores) para medir; decidir seguiría siendo binario.
-        via_parser = engine.diagnosticar(sql)
-        engine.anotar_sombra("read" if is_read else "write", via_parser, sql)
-        if via_parser not in ("no_parsea", "read" if is_read else "write"):
+        diagnostico = engine.diagnosticar(sql)
+    except Exception as err:  # noqa: BLE001 — si el parser no contesta, fail-closed
+        logger.warning("[m2] el parser no pudo clasificar (fail-closed a write): %s", err)
+        diagnostico = "write"
+
+    del_parser = "read" if diagnostico == "read" else "write"
+    # La conjunción es deliberada: hace falta que AMBOS digan lectura.
+    is_read = del_parser == "read" and heuristica == "read"
+
+    try:
+        engine.anotar_sombra(heuristica, diagnostico, sql)
+        if del_parser != heuristica and diagnostico != "no_parsea":
             logger.info(
-                "[m2-sombra] %s",
+                "[m2-divergencia] %s",
                 json.dumps({
-                    "heuristica": "read" if is_read else "write",
-                    "parser": via_parser,
-                    # El parser gana en ambas direcciones, pero por motivos distintos:
-                    # 'parser=write' = la heurística dejaba pasar una escritura (riesgo);
-                    # 'parser=read'  = la heurística rechazaba una lectura (capacidad).
-                    "clase": "escritura-colada" if via_parser == "write" else "lectura-rechazada",
+                    "manda_parser": del_parser,
+                    "heuristica": heuristica,
+                    "efecto": "bloqueado por el verificador" if heuristica == "write" else "el parser lo bloquea",
                     "ws": principal.workspace_id,
                     "sql": sql[:200],
                 }),
             )
-    except Exception as err:  # noqa: BLE001 — la sombra JAMÁS puede tumbar una query
-        logger.warning("[m2-sombra] fallo al clasificar (ignorado): %s", err)
+    except Exception as err:  # noqa: BLE001 — la anotación jamás tumba una query
+        logger.warning("[m2] fallo al anotar la divergencia (ignorado): %s", err)
 
     if not body.allow_writes and not is_read:
         raise HTTPException(
